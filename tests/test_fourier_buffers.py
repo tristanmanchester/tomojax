@@ -160,3 +160,41 @@ def test_a_slab_with_a_nonfinite_value_is_refused_when_collected(backend):
     assert np.isfinite(first.wait()).all()
     with pytest.raises(ValueError, match="finite"):
         _ = second.wait()
+
+
+@pytest.mark.gpu
+def test_queued_fourier_slab_retains_jax_continuation_buffers_until_download(monkeypatch):
+    import jax
+
+    from tomojax.geometry import Detector, Grid
+
+    views, depth, cols = 71, 8, 65
+    plan = _fourier_backend.FourierPlan(
+        Grid(cols, cols, depth, 1, 1, 1),
+        Detector(cols, depth, 1, 1),
+        views,
+        np.zeros(views, np.int8),
+        tuple(np.linspace(0, np.pi, views, endpoint=False)),
+        depth,
+        "cupy",
+        exterior="cylinder",
+        async_transfers=True,
+    )
+    borrowed = []
+    transform = plan.exterior.transform
+
+    def observe(*args, **kwargs):
+        raw, profiles, mass = transform(*args, **kwargs)
+        if kwargs["jax_rows"]:
+            borrowed.extend(weakref.ref(a) for a in (*profiles, mass))
+        return raw, profiles, mass
+
+    monkeypatch.setattr(plan.exterior, "transform", observe)
+    data = np.random.default_rng(7).uniform(0.1, 1, (views, depth, cols)).astype(np.float32)
+    pending = plan.enqueue_rows(jax.device_put(data), plan.xp.arange(views), np.arange(depth))
+    assert len(borrowed) == 3 and all(ref() is not None for ref in borrowed)
+    output = pending.wait()
+    del pending
+    assert all(ref() is None for ref in borrowed)
+    terminal = plan.reconstruct(np.ascontiguousarray(data.transpose(1, 0, 2)), count=depth)
+    np.testing.assert_allclose(output, terminal, atol=3e-6, rtol=3e-5)

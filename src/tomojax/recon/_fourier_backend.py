@@ -535,7 +535,7 @@ class FourierPlan:
         )
 
     def _compute_volume(
-        self, raw: np.ndarray | CuPyValue, count: int, *, jax_rows: bool = False
+        self, raw: np.ndarray | CuPyValue, count: int, *, jax_owners: list[object] | None = None
     ) -> np.ndarray | CuPyValue:
         xp = self.xp
         tails = (np.uint64(0), np.uint64(0))
@@ -544,8 +544,12 @@ class FourierPlan:
             raw = self.opposites.sample(raw)
         if self.exterior is not None:
             raw, tails, exterior_mass = self.exterior.transform(
-                raw, self.redundancy, jax_rows=jax_rows
+                raw, self.redundancy, jax_rows=jax_owners is not None
             )
+            if jax_owners is not None:
+                # XLA can reuse a DLPack allocation as soon as its CuPy view dies.
+                # The gridding and mass kernels still read these on the compute stream.
+                jax_owners.extend((*tails, exterior_mass))
         elif self.redundancy is not None:
             raw = raw * self.redundancy
         if self.cuda:
@@ -720,8 +724,11 @@ class FourierPlan:
                     rows, source, self.depth, xp, order=order
                 )
                 del rows
-                volume: CuPyValue = self._compute_volume(raw, len(positions), jax_rows=jax_rows)
-                return self._download_slab(volume, (data, source, raw, *metadata))
+                owners: list[object] = [data, source, raw, *metadata]
+                volume: CuPyValue = self._compute_volume(
+                    raw, len(positions), jax_owners=owners if jax_rows else None
+                )
+                return self._download_slab(volume, tuple(owners))
         except BaseException:
             self.synchronize()
             raise
