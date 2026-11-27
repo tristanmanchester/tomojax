@@ -953,7 +953,10 @@ def _reconstruct_slabs_context(
     checkpoint: str | PathLike[str] | None,
     info: dict[str, object] | None,
 ) -> Iterator[Iterator[tuple[slice, Reconstruction]]]:
+    import jax
+
     from tomojax.core.checkpoint import checkpointing, keep_checkpoint
+    from tomojax.core.devices import as_devices, current_device, sharing
     from tomojax.corrections.api import corrected_row_source
     from tomojax.geometry.api import is_cone_beam
     from tomojax.recon.api import reconstruct_slabs as array_slabs, solver_name
@@ -975,7 +978,21 @@ def _reconstruct_slabs_context(
         )
         raw = (frames.flats, frames.darks, frames.flat_positions, frames.white_level)
         timing = (frames.view_positions, frames.exposure_times, frames.flat_exposure_times)
+        devices = None
+        if (
+            method in {"fbp", "fourier"}
+            and not cone
+            and not getattr(frames.geometry, "detector_roll", 0)
+        ):
+            devices = as_devices(getattr(cfg, "devices", None))
+            if (
+                devices is None
+                and jax.config.jax_default_device is None
+                and current_device().platform == "gpu"
+            ):
+                devices = tuple(jax.local_devices())
         with (
+            sharing(devices),
             checkpointing(
                 checkpoint,
                 described={

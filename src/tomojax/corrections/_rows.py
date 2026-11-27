@@ -5,6 +5,8 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import jax
@@ -38,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
     from tomojax._data import FrameStack
+    from tomojax._typed_arrays import Device
 
 
 @dataclass(frozen=True)
@@ -353,7 +356,12 @@ def corrected_row_source(
             edge = linear_limit_edge(linear_limit[0], fields, view_scales)
             records[0].settings["linear_limit"] = float(linear_limit[0])
             records[0].settings["linear_limit_source"] = linear_limit[1]
-        device_interpolation = None if host else tuple(jax.device_put(v) for v in interpolation)
+        read_lock = Lock()
+
+        @cache
+        def device_interpolation(device: Device) -> tuple[jax.Array, ...]:
+            return tuple(jax.device_put(v, device) for v in interpolation)
+
         steps = tuple(s for _, s in ordered)
         line_steps = tuple(s for domain, s in ordered if domain == "line integrals")
         transmission_steps = tuple(s for domain, s in ordered if domain == "transmission")
@@ -373,8 +381,9 @@ def corrected_row_source(
                     edge,
                 )
             assert reader is not None
-            assert device_interpolation is not None
-            raw = reader.read(first, stop)
+            with read_lock:
+                raw = reader.read(first, stop)
+            device = current_device()
             raw = raw.astype(raw.dtype.newbyteorder("="), copy=False)
             selected = (
                 fields.flats[:, first:stop],
@@ -383,8 +392,8 @@ def corrected_row_source(
             )
             between = fields.weights
             projections, nonpositive, nonfinite, above = first_pass(
-                upload_host(raw, current_device()),
-                *device_interpolation,
+                upload_host(raw, device),
+                *device_interpolation(device),
                 *(jax.device_put(np.ascontiguousarray(value)) for value in selected),
                 weights=None if between is None else between.at(slice(first, stop)),
                 epsilon=epsilon,

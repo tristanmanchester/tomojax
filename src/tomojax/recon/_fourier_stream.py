@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from contextlib import closing
 from typing import Any
 
 import jax
 import numpy as np
 
-from tomojax import progress
-from tomojax.backends.api import is_oom_error
-from tomojax.core import checkpoint
 from tomojax.geometry import Detector, Grid, ParallelGeometry, grid_volume_origin
 from tomojax.geometry.coverage import full_parallel_turn
 
@@ -27,6 +23,7 @@ from ._fourier_grid import (
     sample_projection_rows,
     sorted_half_turn,
 )
+from ._slab_dispatch import dispatch_slabs
 from .fourier import FourierConfig
 from .types import ReconstructionSlab
 
@@ -117,42 +114,26 @@ def fourier_slabs[T](
     positions = (origin[2] + np.arange(grid.nz) * grid.vz - detector.center[1]) / detector.dv + (
         detector.nv - 1
     ) / 2
-    with checkpoint.slabs() as finished:
-        start = finished.prefix
-        while start < grid.nz:
-            plan = None
-            try:
-                plan = FourierPlan(
-                    grid,
-                    detector,
-                    len(order),
-                    flipped,
-                    angles,
-                    depth,
-                    backend,
-                    filter=config.filter,
-                    exterior=config.exterior if layout is None or layout.quarter_turn else "zero",
-                    full_turn=full_turn,
-                    weighted_chords=layout is not None and not layout.quarter_turn,
-                    async_transfers=backend == "cupy",
-                    order=order,
-                )
-                with closing(
-                    _run_plan(plan, read, order, positions, start, layout, config.exterior)
-                ) as completed:
-                    for slab in completed:
-                        start = slab.stop
-                        yield slab
-                        finished.add(slab.start, slab.stop)
-            except Exception as error:
-                if backend != "cupy" or depth == 1 or not is_oom_error(error):
-                    raise
-                progress.retried("slab depth")
-                depth = max(1, depth // 2)
-            finally:
-                if plan is not None:
-                    plan.synchronize()
-                plan = None
+
+    def run(depth: int, starts: range) -> Generator[ReconstructionSlab[T], None, None]:
+        plan = FourierPlan(
+            grid,
+            detector,
+            len(order),
+            flipped,
+            angles,
+            depth,
+            backend,
+            filter=config.filter,
+            exterior=config.exterior if layout is None or layout.quarter_turn else "zero",
+            full_turn=full_turn,
+            weighted_chords=layout is not None and not layout.quarter_turn,
+            async_transfers=backend == "cupy",
+            order=order,
+        )
+        yield from _run_plan(plan, read, order, positions, starts, layout, config.exterior)
+
+    yield from dispatch_slabs(grid.nz, depth, run, cuda=backend == "cupy")
 
 
 def _run_plan[T](
@@ -160,7 +141,7 @@ def _run_plan[T](
     read: Callable[[int, int], tuple[np.ndarray | jax.Array, T]],
     order: np.ndarray,
     positions: np.ndarray,
-    start: int,
+    starts: range,
     layout: DetectorRows | None,
     exterior: str,
 ) -> Generator[ReconstructionSlab[T], None, None]:
@@ -171,7 +152,7 @@ def _run_plan[T](
         with plan.compute:
             device_order = plan.xp.asarray(order)
     try:
-        for at in range(start, plan.grid.nz, plan.depth):
+        for at in starts:
             stop = min(at + plan.depth, plan.grid.nz)
             requested = positions[at:stop]
             det = plan.detector

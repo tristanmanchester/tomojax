@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 import math
 import operator
@@ -31,6 +31,7 @@ from tomojax.geometry.coverage import full_parallel_turn
 from ._backend import reconstruction_backend
 from ._fbp_filter import horizontal_projections
 from ._host_arrays import ProjectionRows, validate_host_arrays
+from ._slab_dispatch import dispatch_slabs
 from .fbp import (
     FBPConfig,
     _fbp_from_host,  # pyright: ignore[reportPrivateUsage]
@@ -530,33 +531,24 @@ def fbp_slabs[T](
         )
         host_poses = np.asarray(poses, np.float32)
         scale = np.asarray(_view_weights(poses, config.scale)[0], np.float32)
-        with checkpoint.slabs() as finished:
-            start = finished.prefix
-            while start < grid.nz:
-                try:
-                    with closing(
-                        _run_slabs(
-                            grid,
-                            detector,
-                            host_poses,
-                            scale,
-                            read,
-                            config,
-                            backend,
-                            depth,
-                            start,
-                            full_turn=full_parallel_turn(geometry),
-                        )
-                    ) as completed:
-                        for slab in completed:
-                            start = slab.stop
-                            yield slab
-                            finished.add(slab.start, slab.stop)
-                except Exception as error:
-                    if depth == 1 or not is_oom_error(error):
-                        raise
-                    progress.retried("slab depth")
-                    depth = max(1, depth // 2)
+
+        full_turn = full_parallel_turn(geometry)
+
+        def run(depth: int, starts: range) -> Generator[ReconstructionSlab[T], None, None]:
+            yield from _run_slabs(
+                grid,
+                detector,
+                host_poses,
+                scale,
+                read,
+                config,
+                backend,
+                depth,
+                starts,
+                full_turn=full_turn,
+            )
+
+        yield from dispatch_slabs(grid.nz, depth, run, cuda=backend == "cuda")
 
 
 def _finish[T](item: tuple[ReconstructionSlab[T], jax.Array, jax.Array]) -> ReconstructionSlab[T]:
@@ -578,7 +570,7 @@ def _run_slabs[T](
     config: FBPConfig,
     backend: str,
     depth: int,
-    start: int,
+    starts: range,
     *,
     full_turn: bool,
 ) -> Generator[ReconstructionSlab[T], None, None]:
@@ -587,7 +579,7 @@ def _run_slabs[T](
     params = np.zeros((len(poses), 6), np.float32)
     pending: list[tuple[ReconstructionSlab[T], jax.Array, jax.Array]] = []
     try:
-        for at in range(start, grid.nz, depth):
+        for at in starts:
             stop = min(at + depth, grid.nz)
             v = first + at * step
             source_start = math.floor(v)
