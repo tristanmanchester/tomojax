@@ -286,8 +286,11 @@ def test_visible_devices_share_slabs_without_partitioning_calibration(method):
         flats=flats,
         flat_positions=np.array([0, 0, views, views]),
     )
-    with jax.default_device(devices[0]), tj.reconstruct_slabs(frames, method) as single:
+    info = {}
+    with jax.default_device(devices[-1]), tj.reconstruct_slabs(frames, method, info=info) as single:
         reference = [(section, block.volume) for section, block in single]
+    if method == "fourier":
+        assert info["backend"] == "cupy"
     owners = set()
     with tj.reconstruct_slabs(frames, method) as parallel:
         for (section, block), (expected, volume) in zip(parallel, reference, strict=True):

@@ -815,9 +815,10 @@ def reconstruct_slabs(
     CUDA consumes corrected rows without a corrected-projection host round trip.
     Unfiltered HDF5 stacks use parallel positional reads with cached chunk
     offsets. Raw row blocks target 1 MiB per view (at least 1 GiB per block,
-    capped at 1/24 of available host memory, with at most three blocks held).
+    capped at 1/24 of available host memory).
     The first block prefetches while calibration runs, and calibration is reused
-    across slabs.
+    across slabs. Unrolled axial FBP and Fourier assign successive output slabs to
+    the visible CUDA devices in rotation. A JAX device context selects one card.
     The context drains pending work on normal completion, early exit or failure.
     Raw frames and calibration arrays must remain unchanged inside the context.
     Cone FDK corrects host row bands in device-sized view batches and retains

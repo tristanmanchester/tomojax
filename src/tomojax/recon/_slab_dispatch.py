@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, nullcontext
 from contextvars import copy_context
 from functools import partial
 from typing import TYPE_CHECKING
@@ -25,14 +25,21 @@ if TYPE_CHECKING:
 from .types import ReconstructionSlab
 
 
+def cuda_device(device: Device | None) -> AbstractContextManager[object]:
+    """Use the same CUDA ordinal for CuPy planning and execution as for JAX rows."""
+    if device is None or device.platform != "gpu":
+        return nullcontext()
+    from cupy.cuda import Device as CudaDevice
+
+    return CudaDevice(device.local_hardware_id)
+
+
 def _distributed[T](
     devices: tuple[Device, ...],
     run: Callable[[int, range], Generator[ReconstructionSlab[T]]],
     depth: int,
     starts: range,
 ) -> Generator[ReconstructionSlab[T]]:
-    from cupy.cuda import Device as CudaDevice
-
     # A plan owns CUDA streams and a JAX default-device context across yields.
     # Drain and close it on its own thread on early exit, OOM and normal completion.
     @contextmanager
@@ -40,7 +47,7 @@ def _distributed[T](
         device: Device, assigned: range
     ) -> Generator[Callable[[], Future[ReconstructionSlab[T]]]]:
         def slabs() -> Generator[ReconstructionSlab[T]]:
-            with jax.default_device(device), CudaDevice(device.local_hardware_id):
+            with jax.default_device(device), cuda_device(device):
                 yield from run(depth, assigned)
 
         context = copy_context()

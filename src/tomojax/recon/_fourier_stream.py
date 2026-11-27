@@ -8,6 +8,7 @@ from typing import Any
 import jax
 import numpy as np
 
+from tomojax.core.devices import shared_devices
 from tomojax.geometry import Detector, Grid, ParallelGeometry, grid_volume_origin
 from tomojax.geometry.coverage import full_parallel_turn
 
@@ -23,7 +24,7 @@ from ._fourier_grid import (
     sample_projection_rows,
     sorted_half_turn,
 )
-from ._slab_dispatch import dispatch_slabs
+from ._slab_dispatch import cuda_device, dispatch_slabs
 from .fourier import FourierConfig
 from .types import ReconstructionSlab
 
@@ -96,9 +97,6 @@ def fourier_slabs[T](
     """
     if type(geometry) is not ParallelGeometry:
         raise ValueError("reconstruct_slabs requires unposed axial ParallelGeometry")
-    backend = resolve_fourier_backend(config.backend)
-    if info is not None:
-        info["backend"] = backend
     asymmetric = detector.center[0] != 0 or geometry.detector_roll % 90 != 0
     full_turn = asymmetric and full_parallel_turn(geometry)
     layout = (
@@ -108,7 +106,12 @@ def fourier_slabs[T](
     )
     if layout is not None:
         detector = layout.filter_detector(config.exterior)
-    depth = fourier_slab_depth(grid, detector, config.slices_per_batch, backend)
+    devices = shared_devices()
+    with cuda_device(devices[0] if devices and config.backend != "numpy" else None):
+        backend = resolve_fourier_backend(config.backend)
+        depth = fourier_slab_depth(grid, detector, config.slices_per_batch, backend)
+    if info is not None:
+        info["backend"] = backend
     origin = grid_volume_origin(grid)
     order, flipped, angles = sorted_half_turn(np.asarray(geometry.angles))
     positions = (origin[2] + np.arange(grid.nz) * grid.vz - detector.center[1]) / detector.dv + (
