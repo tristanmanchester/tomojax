@@ -39,11 +39,12 @@ from tomojax.cli.config import parse_args_with_config
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from tomojax import Frames, Reconstruction, Scan
+    from tomojax import Frames, Scan
     from tomojax._workflow.operations import Region
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax.cli._watch import WatchDirectory
     from tomojax.cli.config import ConfigMetadata
+    from tomojax.geometry import ScanGeometry
     from tomojax.recon.api import MethodConfig
     from tomojax.wire.progress import Result
 
@@ -303,9 +304,9 @@ def _resolved_settings(
     args: _Args,
     metadata: ConfigMetadata,
     scan: Scan,
-    result: Reconstruction,
-    *,
-    masked: bool,
+    geometry: ScanGeometry,
+    method: str,
+    info: Mapping[str, object],
 ) -> dict[str, object]:
     """The command configuration and the solver result persisted with its pixels."""
     return {
@@ -317,19 +318,19 @@ def _resolved_settings(
         "explicit_cli_keys": metadata["explicit_cli_keys"],
         "effective_options": metadata["effective_options"],
         "settings": metadata["settings"],
-        "method": result.method,
+        "method": method,
         "input_projection_shape": list(np.shape(scan.projections)),
         "input_poses": scan.poses is not None,
         "region": {
             "requested": args.region,
-            "grid_changed": result.grid != scan.grid,
-            "cylindrical_output_mask": masked,
+            "grid_changed": geometry.grid != scan.grid,
+            "cylindrical_output_mask": args.region == "cyl",
         },
-        "reconstruction_grid": result.grid.to_dict(),
-        "detector": result.geometry.detector.to_dict(),
-        "volume_shape": list(np.shape(result.volume)),
+        "reconstruction_grid": geometry.grid.to_dict(),
+        "detector": geometry.detector.to_dict(),
+        "volume_shape": list(geometry.grid.shape),
         # The resolved configuration and the solver's record.
-        "reconstruction": result.info,
+        "reconstruction": info,
     }
 
 
@@ -363,38 +364,42 @@ def _raw_source(args: _Args) -> Frames | None:
     return frames
 
 
-def _stream_volume(args: _Args, frames: Frames, work: ResolvedReconstruction) -> Result | None:
+def _stream_volume(
+    args: _Args, frames: Frames, work: ResolvedReconstruction, resolved: Mapping[str, object]
+) -> Result | None:
     """Publish the raw axial reconstruction slab by slab, including its scan-wide diagnostics."""
     import tomojax as tj
     from tomojax.cli._runtime import beyond_detector, report_automatic
     from tomojax.cli._slab_output import write_raw_volume
-    from tomojax.core.files import replaced_when_complete
+    from tomojax.cli._provenance import recording
     from tomojax.recon import FBPConfig, FourierConfig
 
     assert args.out is not None
-    cfg, grid, info = work.config, work.scan.grid, dict(work.info)
+    cfg, grid, info = work.config, work.scan.grid, work.info
     assert isinstance(cfg, FBPConfig | FourierConfig)
     slabs = tj.reconstruct_slabs(
         frames, cfg.method, config=cfg, grid=grid, checkpoint=args.checkpoint, info=info
     )
-    with replaced_when_complete(args.out, "reconstructed volume") as stage:
-        write_raw_volume(stage, frames, grid, cfg.method, slabs, info=info)
+    path = Path(args.out)
+    write_raw_volume(
+        path,
+        frames,
+        grid,
+        cfg.method,
+        slabs,
+        info=info,
+        processing_record=recording("reconstruct", args, resolved),
+    )
     report_automatic(info)
     if args.progress == "json":
-        from tomojax.cli._results import report_result, unit_of
-        from tomojax.cli.execution import volume_metadata
-        from tomojax.cli.products import VOLUME_DATASET
-        from tomojax.wire.arrays import Hdf5
+        import h5py
 
-        array = volume_metadata(
-            grid,
-            storage=Hdf5(args.out, VOLUME_DATASET),
-            dtype=np.dtype(np.float32).str,
-            length_unit=unit_of(frames),
-        )
-        return report_result(
-            Path(args.out), (args.out,), info, arrays={"volume": array}, method=cfg.method
-        )
+        from tomojax.cli._results import report_result
+        from tomojax.io.api import registered_members
+
+        with h5py.File(path, "r") as handle:
+            arrays = registered_members(handle, path)
+        return report_result(path, (args.out,), info, arrays=arrays, method=cfg.method)
     beyond = beyond_detector(info)
     print(f"wrote {args.out}: {cfg.method} volume {grid.shape}" + (f", {beyond}" if beyond else ""))
     return None
@@ -472,14 +477,17 @@ def _solve(
         )
     if frames is not None:
         with progress.previews() if watch is not None else nullcontext():
-            return _stream_volume(args, frames, work)
+            resolved = _resolved_settings(
+                args, metadata, scan, work.scan.geometry, work.method, work.info
+            )
+            return _stream_volume(args, frames, work, resolved)
     with progress.previews() if watch is not None else nullcontext():
         result = reconstruct_resolved(work, checkpoint=args.checkpoint)
     report_automatic(result.info)
     progress.check_canceled()
     from tomojax.cli._provenance import recording
 
-    resolved = _resolved_settings(args, metadata, scan, result, masked=args.region == "cyl")
+    resolved = _resolved_settings(args, metadata, scan, result.geometry, result.method, result.info)
     with recording("reconstruct", args, resolved):
         tj.save(args.out, result, include_scan=args.include_scan)
     if args.preview is not None:

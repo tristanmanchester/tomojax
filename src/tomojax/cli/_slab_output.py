@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from tomojax import progress
-from tomojax._workflow.operations import saved_info
+from tomojax._scan.records import saved_info
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -25,6 +26,7 @@ def write_raw_volume(
     slabs: AbstractContextManager[Iterator[tuple[slice, tj.Reconstruction]]],
     *,
     info: dict[str, object],
+    processing_record: AbstractContextManager[object],
 ) -> None:
     """Stream a raw reconstruction and its diagnostics into a private NeXus destination."""
     from tomojax._scan.model import geometry_record
@@ -38,8 +40,7 @@ def write_raw_volume(
         record.geometry_metadata["view_positions"] = frames.view_positions.tolist()
     metadata = record.to_nxtomo_metadata()
     info["source"] = frames.source.source_path if frames.source else None
-    with slab_volume(path, metadata, grid.shape) as volume:
-        volume.attrs["long_name"] = "volume"
+    with ExitStack() as record_scope, slab_volume(path, metadata, grid.shape) as volume:
         # Resumed slabs begin after the checkpoint prefix. Keep their predecessors
         # until the outer command has published the complete volume.
         kept = work_file("volume.npy")
@@ -62,4 +63,8 @@ def write_raw_volume(
                 volume[start : start + 16] = target[start : start + 16]
             del target
         assert metadata.geometry_meta is not None
-        metadata.geometry_meta["reconstruction_info"] = saved_info(info)
+        resolved = saved_info(info)
+        metadata.geometry_meta["reconstruction_info"] = resolved
+        info.update(resolved)
+        # The file writes its processing record on close, after all devices report.
+        _ = record_scope.enter_context(processing_record)

@@ -64,6 +64,16 @@ def test_raw_cli_streams_a_checkpointed_volume_with_automatic_settings(tmp_path,
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert records[-1]["method"] == expected.method
     assert set(records[-1]["arrays"]) == {"volume"}
+    with h5py.File(out) as handle:
+        assert handle.attrs["file_name"] == out.name
+        storage = records[-1]["arrays"]["volume"]["storage"]
+        np.testing.assert_allclose(handle[storage["dataset"]][:], expected.volume, atol=1e-6)
+        provenance = json.loads(handle["entry/record"][()])["provenance"]
+        assert provenance["command"] == "tomojax reconstruct"
+        assert (
+            provenance["resolved_config"]["reconstruction"]["automatic"]["method"]
+            == expected.method
+        )
     with pytest.warns(UserWarning, match="without its scan"):
         actual = tj.load_reconstruction(out)
     np.testing.assert_allclose(actual.volume, expected.volume, atol=1e-6)

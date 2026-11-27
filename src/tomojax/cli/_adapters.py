@@ -21,7 +21,6 @@ from tomojax._loading.loader import (
 )
 from tomojax._loading.registration import unit_of
 from tomojax._scan.model import combined_geometry, describe
-from tomojax._scan.records import saved_info
 from tomojax._scan.simulation import build_sim_config, simulate_config
 from tomojax._typed_arrays import object_mapping
 from tomojax._workflow.operations import (
@@ -560,6 +559,7 @@ class Admission:
     def slabs(self, operation: op.ReconstructSlabs) -> Work:
         from tomojax._workflow.operations import slab_settings
         from tomojax.cli._slab_output import write_raw_volume
+        from tomojax.io.api import provenance as file_provenance
         from tomojax.io.dataset_paths import check_native_destination
         from tomojax.recon.api import validate_slab_grid
 
@@ -596,6 +596,7 @@ class Admission:
                     item, checkpoint=operation.checkpoint, info=self.details, **settings
                 ),
                 info=self.details,
+                processing_record=file_provenance({"resolved_config": self.details}),
             )
             return p.Files((str(path),))
 
