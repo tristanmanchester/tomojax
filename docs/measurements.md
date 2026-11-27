@@ -75,6 +75,10 @@ With its default settings SPDHG-TV matches FISTA-TV's held-out error on Diamond 
 
 ## Scaling and memory
 
+### Raw file to flushed volume on several GPUs
+
+K11-52544 has 8,000 views. Reconstructing the full volume reads 88.47 GB of sample counts and writes 56.62 GB of float32 voxels. The central 256 detector rows read 10.49 GB and write 6.71 GB. Both methods also read the flat and dark exposures, fit the default view-based flat weights and use cylinder continuation.
+
 ### Multiple GPUs
 
 Warm scaling with `devices=` on Diamond `k11-52567` (64 × 2,560 × 2,560, 50 iterations, PCIe V100S) and binned Walnut 1 (501³, 20 iterations, NVLink H100).
