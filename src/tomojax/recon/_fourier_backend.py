@@ -534,14 +534,18 @@ class FourierPlan:
             args,
         )
 
-    def _compute_volume(self, raw: np.ndarray | CuPyValue, count: int) -> np.ndarray | CuPyValue:
+    def _compute_volume(
+        self, raw: np.ndarray | CuPyValue, count: int, *, jax_rows: bool = False
+    ) -> np.ndarray | CuPyValue:
         xp = self.xp
         tails = (np.uint64(0), np.uint64(0))
         exterior_mass = None
         if self.opposites is not None:
             raw = self.opposites.sample(raw)
         if self.exterior is not None:
-            raw, tails, exterior_mass = self.exterior.transform(raw, self.redundancy)
+            raw, tails, exterior_mass = self.exterior.transform(
+                raw, self.redundancy, jax_rows=jax_rows
+            )
         elif self.redundancy is not None:
             raw = raw * self.redundancy
         if self.cuda:
@@ -729,9 +733,10 @@ class FourierPlan:
         assert self.download is not None
         try:
             with self.compute:
-                if isinstance(data, jax.Array) and all(
+                jax_rows = isinstance(data, jax.Array) and all(
                     device.platform == "gpu" for device in data.devices()
-                ):
+                )
+                if jax_rows:
                     source = xp.from_dlpack(data)
                 else:
                     source = xp.asarray(np.asarray(data))
@@ -749,7 +754,7 @@ class FourierPlan:
                     rows, source, self.depth, xp, order=order
                 )
                 del rows
-                volume: CuPyValue = self._compute_volume(raw, len(positions))
+                volume: CuPyValue = self._compute_volume(raw, len(positions), jax_rows=jax_rows)
                 finite = all_finite_kernel()(volume)
                 computed = xp.cuda.Event()
                 computed.record()

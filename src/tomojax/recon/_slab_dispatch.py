@@ -44,15 +44,16 @@ def _distributed[T](
             pool = stack.enter_context(ThreadPoolExecutor(1))
             context = copy_context()
             slabs = on_device(device, assigned)
-            submit = partial(pool.submit, context.run)
-            stack.callback(lambda s=submit, g=slabs: s(g.close).result())
-            pending.append((submit, slabs, len(assigned), submit(next, slabs)))
+            advance = partial(pool.submit, context.run, slabs.__next__)
+            close = partial(pool.submit, context.run, slabs.close)
+            stack.callback(lambda finish=close: finish().result())
+            pending.append((advance, len(assigned), advance()))
 
         while pending:
-            submit, slabs, remaining, ready = pending.popleft()
+            advance, remaining, ready = pending.popleft()
             slab = ready.result()
             if remaining > 1:
-                pending.append((submit, slabs, remaining - 1, submit(next, slabs)))
+                pending.append((advance, remaining - 1, advance()))
             yield slab
 
 

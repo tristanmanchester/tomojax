@@ -429,13 +429,17 @@ def reconstruct_slabs[T](
         )
         return
 
+    from threading import Lock
+
     sample = ChordSample.for_band(
         geometry, detector, len(geometry.angles), 0, detector.nv
     ) or ScanSample(geometry, detector)
+    sample_lock = Lock()
 
     def sampled(first: int, stop: int) -> tuple[np.ndarray | jnp.ndarray, T]:
         data, context = read(first, stop)
-        sample.add(first, data)
+        with sample_lock:
+            sample.add(first, data)
         return data, context
 
     diagnostics: dict[str, object] = {}
