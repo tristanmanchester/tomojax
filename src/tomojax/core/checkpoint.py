@@ -170,6 +170,7 @@ class Session:
             if entry.name not in referenced:  # written by a save a kill interrupted
                 _remove_directory(entry)
         self.guard = threading.RLock()
+        self.work_files: set[Path] = set()
         self.kept = False
         self.loops = 0
         self.stop: int | None = None
@@ -321,6 +322,8 @@ class Session:
                 for entry in self.manifest["entries"].values():
                     _remove_directory(self.path / entry["directory"])
                 (self.path / _MANIFEST).unlink(missing_ok=True)
+                for path in self.work_files:
+                    path.unlink(missing_ok=True)
                 (self.path / _LOCK).unlink(missing_ok=True)
                 with suppress(OSError):
                     self.path.rmdir()
@@ -341,6 +344,16 @@ type _Handler = Callable[[int, FrameType | None], object] | int | signal.Handler
 def active() -> bool:
     """Whether the calling context is in a checkpointed run."""
     return _place.get() is not None
+
+
+def work_file(name: str) -> Path | None:
+    """A file owned by the active checkpoint until its output is published."""
+    place = _place.get()
+    if place is None:
+        return None
+    path = place.session.path / name
+    place.session.work_files.add(path)
+    return path
 
 
 def _deliver(handler: _Handler, signum: int, frame: FrameType | None) -> None:

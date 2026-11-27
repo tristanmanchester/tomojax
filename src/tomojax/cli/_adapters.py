@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import partial, singledispatchmethod
 from pathlib import Path
@@ -54,8 +53,6 @@ from tomojax.wire.arrays import Array, Axis, Hdf5, Record, Uniform
 from tomojax.wire.progress import Event, Preview
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from contextlib import AbstractContextManager
     from os import PathLike
 
     from tomojax._workflow.evaluation import SplitSettings
@@ -562,6 +559,7 @@ class Admission:
     @prepare.register
     def slabs(self, operation: op.ReconstructSlabs) -> Work:
         from tomojax._workflow.operations import slab_settings
+        from tomojax.cli._slab_output import write_raw_volume
         from tomojax.io.dataset_paths import check_native_destination
         from tomojax.recon.api import validate_slab_grid
 
@@ -589,19 +587,19 @@ class Admission:
 
         def fill() -> p.Files:
             stage = self.context.staging.output(path, force=operation.force)
-            info = write_raw_volume(
+            write_raw_volume(
                 stage,
                 item,
                 grid,
                 operation.method,
-                partial(tj.reconstruct_slabs, item, **settings),
-                checkpoint=operation.checkpoint,
-                request=self.request(),
+                tj.reconstruct_slabs(
+                    item, checkpoint=operation.checkpoint, info=self.details, **settings
+                ),
+                info=self.details,
             )
-            self.details.update(info)
             return p.Files((str(path),))
 
-        return fill
+        return partial(checkpointed, operation.checkpoint, fill, request=self.request())
 
     @prepare.register
     def correct(self, operation: op.Correct) -> Work:
@@ -740,77 +738,6 @@ class Admission:
             return p.Files(tuple(map(str, paths)))
 
         return write
-
-
-def write_raw_volume(
-    path: Path,
-    frames: tj.Frames,
-    grid: tj.Grid,
-    method: str,
-    solve: Callable[..., AbstractContextManager[Iterator[tuple[slice, tj.Reconstruction]]]],
-    *,
-    checkpoint: str | None,
-    request: JsonValue,
-) -> dict[str, object]:
-    """Stream a raw reconstruction and its diagnostics into a private NeXus destination."""
-    from tomojax._scan.model import geometry_record
-    from tomojax.io.api import slab_volume
-
-    record = geometry_record(frames.geometry, name=frames.name, grid=grid, source=frames.source)
-    record.geometry_metadata.pop("volume_role", None)
-    record.geometry_metadata["reconstruction_method"] = method
-    metadata = record.to_nxtomo_metadata()
-    info: dict[str, object] = {"source": frames.source.source_path if frames.source else None}
-    with slab_volume(path, metadata, grid.shape) as volume:
-        volume.attrs["long_name"] = "volume"
-        write_slabs(
-            partial(solve, info=info), volume, Path(checkpoint) if checkpoint else None, request
-        )
-        assert metadata.geometry_meta is not None
-        metadata.geometry_meta["reconstruction_info"] = saved_info(info)
-    return info
-
-
-def write_slabs(
-    slabs: Callable[..., AbstractContextManager[Iterator[tuple[slice, tj.Reconstruction]]]],
-    volume: h5py.Dataset,
-    checkpoint: Path | None,
-    request: JsonValue,
-) -> None:
-    """Fill ``volume`` from ``slabs(checkpoint=...)``, keeping finished slabs in ``checkpoint``.
-
-    The staged output does not survive a kill, so with a checkpoint the finished
-    slabs go to ``volume.npy`` in it, which a resumed run reopens; the slabs after
-    the last finished one are made and the whole volume is copied out at the end.
-    The checkpoint's own records go first when it completes, so a directory left
-    holding only ``volume.npy`` is refused rather than mistaken for a finished run.
-    """
-    from tomojax.core.checkpoint import opened
-
-    kept = None if checkpoint is None else checkpoint / "volume.npy"
-    with nullcontext() if checkpoint is None else opened(checkpoint, request=request):
-        with slabs(checkpoint=checkpoint) as finished:
-            target = (
-                volume
-                if kept is None
-                else np.lib.format.open_memmap(
-                    kept, mode="r+" if kept.exists() else "w+", dtype=np.float32, shape=volume.shape
-                )
-            )
-            for interval, slab in finished:
-                target[interval] = slab.volume
-                if isinstance(target, np.memmap):
-                    target.flush()
-                del slab
-                progress.check_canceled()  # a pause holds here; a cancel waits for the save
-        if isinstance(target, np.memmap):
-            for start in range(0, len(target), 16):
-                volume[start : start + 16] = target[start : start + 16]
-            del target
-    if kept is not None and checkpoint is not None:
-        kept.unlink()
-        with suppress(OSError):
-            checkpoint.rmdir()
 
 
 def provenance(

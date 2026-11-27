@@ -44,6 +44,35 @@ def test_recon_cli_defaults_defer_policy_and_report_limitations(monkeypatch, tmp
     assert record["reconstruction"]["automatic"] == automatic
 
 
+def test_raw_cli_streams_a_checkpointed_volume_with_automatic_settings(tmp_path, capsys):
+    import tomojax as tj
+
+    raw, out, checkpoint = (tmp_path / name for name in ("raw.nxs", "recon.nxs", "checkpoint"))
+    write_raw_nxtomo(raw)
+    expected = tj.reconstruct(tj.load(raw))
+    args = [
+        "reconstruct",
+        str(raw),
+        "-o",
+        str(out),
+        "--checkpoint",
+        str(checkpoint),
+        "--progress",
+        "json",
+    ]
+    assert main(args) == 0
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert records[-1]["method"] == expected.method
+    assert set(records[-1]["arrays"]) == {"volume"}
+    with pytest.warns(UserWarning, match="without its scan"):
+        actual = tj.load_reconstruction(out)
+    np.testing.assert_allclose(actual.volume, expected.volume, atol=1e-6)
+    assert actual.method == actual.info["automatic"]["method"] == expected.method
+    assert actual.info["source"] == str(raw)
+    assert actual.info["host_slabs"] and "truncation" in actual.info
+    assert not checkpoint.exists()
+
+
 def test_recon_cli_requires_a_method_for_expert_settings(tmp_path, capsys):
     path, output, config = tmp_path / "scan.nxs", tmp_path / "result.nxs", tmp_path / "expert.toml"
     write_projection_dataset(path)
@@ -248,6 +277,7 @@ def test_recon_cli_routes_tiny_workflow(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert (calls.pop("shape"), calls.pop("config").iterations) == ((2, 4, 4), None)
     # Options not given are left to the configuration.
     assert calls == {
+        "metadata_only": False,
         "region": None,
         "filter": None,
         "iterations": 7,

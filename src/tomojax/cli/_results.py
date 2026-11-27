@@ -101,6 +101,7 @@ def report_result(
     report: Mapping[str, object],
     *,
     arrays: dict[str, Array] | None = None,
+    method: str | None = None,
 ) -> Result:
     """Terminal record for a report or an interchange export."""
     from tomojax.cli.execution import summarize
@@ -108,6 +109,6 @@ def report_result(
     with ExitStack() as cleanup:
         files = TerminalFiles(path, cleanup)
         info = summarize(report, externalize=files.diagnostic)
-        record = Result(2, (*outputs, *files.paths), None, arrays or {}, info)
+        record = Result(2, (*outputs, *files.paths), method, arrays or {}, info)
         _ = cleanup.pop_all()
         return record
