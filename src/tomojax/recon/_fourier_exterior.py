@@ -46,15 +46,15 @@ class FourierExterior:
             circles = np.concatenate(
                 (np.where(swap, idx, idx + views), np.where(swap, idx + views, idx))
             )[None, :]
-        self.circles = xp.asarray(circles)
-        self.restore = xp.asarray(np.argsort(circles.ravel()))
+        self.circles: Rows = xp.asarray(circles)
+        self.restore: Rows = xp.asarray(np.argsort(circles.ravel()))
         self.fits = row_fits(detector, edge=edge)
         self.detector = detector
-        self.sharing = xp.asarray(radius_views(views, order))
+        self.sharing: Rows = xp.asarray(radius_views(views, order))
         if xp is not np:
             phase, taper, _ = radial_coefficients(3 * detector.nu, 3 * nfft, detector.du)
-            self.tail_phase = xp.asarray(phase, dtype=xp.complex64)
-            self.tail_taper = xp.asarray(taper, dtype=xp.float32)
+            self.tail_phase: Rows = xp.asarray(phase, dtype=np.complex64)
+            self.tail_taper: Rows = xp.asarray(taper, dtype=np.float32)
 
     def transform(
         self, raw: Rows, redundancy: Rows | None = None, *, jax_rows: bool = False
@@ -75,7 +75,7 @@ class FourierExterior:
                     self.tail_phase,
                 )
                 basis, amplitudes, mass = _device_exterior(
-                    self.detector, self.nfft, self.fits.edge
+                    self.detector, self.nfft, edge=self.fits.edge
                 )(*(jax.dlpack.from_dlpack(a) for a in arrays))
                 return (
                     measured,
@@ -156,8 +156,8 @@ def _spectra(
     unit = xp.ones_like(radius)
     left, right = fits.tails(partial(xp.asarray, dtype=raw.dtype), unit, unit, radius)
     mass = (
-        left.sum(axis=-1, dtype=xp.float64) * low[..., 0]
-        + right.sum(axis=-1, dtype=xp.float64) * high[..., 0]
+        left.sum(axis=-1, dtype=np.float64) * low[..., 0]
+        + right.sum(axis=-1, dtype=np.float64) * high[..., 0]
     )
     # Both profiles use the original, three-width centered coordinate.
     pair = xp.concatenate(
@@ -173,7 +173,7 @@ def _spectra(
 
 @lru_cache(maxsize=16)
 def _device_exterior(
-    detector: Detector, nfft: int, edge: int | None
+    detector: Detector, nfft: int, *, edge: int | None
 ) -> Callable[..., tuple[jax.Array, jax.Array, jax.Array]]:
     """Compile the complete edge fit once for device-resident corrected rows."""
     import jax
