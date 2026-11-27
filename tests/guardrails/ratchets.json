@@ -26,7 +26,7 @@
     "tomojax.alignment": 1,
     "tomojax.datasets": 14,
     "tomojax.geometry.api": 12,
-    "tomojax.corrections.api": 8,
+    "tomojax.corrections.api": 9,
     "tomojax.recon.api": 14,
     "tomojax.io.api": 40,
     "tomojax.alignment.api": 5
@@ -109,7 +109,7 @@
     "studio/crates/tomojax-studio/src/volume/compositor.rs::render": 109,
     "studio/crates/tomojax-studio/src/volume/ray.rs::prepare": 130
   },
-  "cuda_kernels": 47,
+  "cuda_kernels": 48,
   "cuda_switches": 37,
   "environment_reads": 21,
   "suppressions": {
