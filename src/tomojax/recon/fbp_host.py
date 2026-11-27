@@ -484,7 +484,7 @@ def fbp_slabs[T](
     remain valid after advancing or closing the iterator. Inputs must not change.
     Slabs use at most eight output rows and reduce depth on OOM. Aligned CUDA slabs
     retain filtered rows for one all-view gather. Filtering uses bounded view batches.
-    The first configured device does the work, as for host-returning FBP.
+    Shared CUDA devices own interleaved z-slabs, yielded in global order.
     Closing the generator drains all pending downloads before releasing inputs.
 
     Parameters

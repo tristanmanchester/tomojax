@@ -213,12 +213,17 @@ def shared_devices() -> tuple[Device, ...] | None:
     return _SHARING.get()
 
 
-def current_device() -> Device:
-    """The local dispatch device selected by JAX's default-device context."""
+def local_devices() -> tuple[Device, ...]:
+    """Local devices eligible for this run, respecting JAX's default-device context."""
     selected = jax.config.jax_default_device
     if selected is None or isinstance(selected, str):
-        return next(iter(jax.local_devices(backend=selected)))
-    return selected
+        return tuple(jax.local_devices(backend=selected))
+    return (selected,)
+
+
+def current_device() -> Device:
+    """The local dispatch device selected by JAX's default-device context."""
+    return local_devices()[0]
 
 
 def announce(devices: Iterable[Device] | None = None, *, array: object = None) -> None:

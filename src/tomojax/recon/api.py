@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import jax.numpy as jnp
     import numpy as np
 
+    from tomojax._typed_arrays import Device
     from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, ScanGeometry
     from tomojax.recon._operators import Projector, backproject, project
     from tomojax.recon.cgls import CGLSConfig
@@ -378,6 +379,21 @@ def validate_slab_grid(
                 "iterative slabs require independent axial Joseph planes "
                 "(matching grid and detector rows)",
             )
+
+
+def raw_slab_devices(geometry: ScanGeometry, cfg: MethodConfig) -> tuple[Device, ...] | None:
+    """Devices for parallel raw rows. A caller's device context takes precedence over discovery."""
+    from tomojax.core.devices import as_devices, local_devices
+    from tomojax.geometry import ParallelGeometry
+
+    if type(geometry) is not ParallelGeometry or geometry.detector_roll:
+        return None
+    if isinstance(cfg, recon.FBPConfig) and cfg.devices is not None:
+        return as_devices(cfg.devices)
+    if cfg.method in {"fbp", "fourier"}:
+        devices = local_devices()
+        return devices if devices[0].platform == "gpu" else None
+    return None
 
 
 def reconstruct_slabs[T](

@@ -647,8 +647,6 @@ class FourierPlan:
     def enqueue(self, host: np.ndarray | ProjectionRows, *, count: int) -> PendingSlab:
         import cupy as xp
 
-        from ._fourier_cuda import finite_blocks
-
         assert self.upload is not None
         assert self.compute is not None
         assert self.download is not None
@@ -681,43 +679,16 @@ class FourierPlan:
                 if isinstance(host, ProjectionRows):
                     raw, owners = interpolate_projection_rows(host, source, self.depth, xp)
                 volume: CuPyValue = self._compute_volume(raw, count)
-                finite = finite_blocks(volume)
-                computed = xp.cuda.Event()
-                computed.record()
-            output = self._pinned.empty(volume.shape)
-            flag = self._pinned.empty(finite.shape, np.bool_)
-            self.download.wait_event(computed)
-            with self.download:
-                volume.get(out=output, stream=self.download, blocking=False)
-                finite.get(out=flag, stream=self.download, blocking=False)
-                downloaded = xp.cuda.Event()
-                downloaded.record()
-            # Keep the asynchronous upload input and output device storage alive
-            # until the final copy event, including every cross-stream use.
-            return PendingSlab(
-                output,
-                flag,
-                downloaded,
-                (
-                    *(
-                        (host.lower, host.upper, host.fraction)
-                        if isinstance(host, ProjectionRows)
-                        else ()
-                    ),
-                    staged,
-                    source,
-                    raw,
-                    volume,
-                    finite,
-                    uploaded,
-                    computed,
-                    *owners,
-                ),
-            )
+                interpolation = (
+                    (host.lower, host.upper, host.fraction)
+                    if isinstance(host, ProjectionRows)
+                    else ()
+                )
+                return self._download_slab(
+                    volume, (staged, source, raw, uploaded, *interpolation, *owners)
+                )
         except BaseException:
-            self.upload.synchronize()
-            self.compute.synchronize()
-            self.download.synchronize()
+            self.synchronize()
             raise
 
     def enqueue_rows(
@@ -725,8 +696,6 @@ class FourierPlan:
     ) -> PendingSlab:
         """Borrow device source rows, making an owned FFT slab and output download."""
         import jax
-
-        from ._fourier_cuda import finite_blocks
 
         xp: Any = self.xp
         assert self.compute is not None
@@ -752,24 +721,32 @@ class FourierPlan:
                 )
                 del rows
                 volume: CuPyValue = self._compute_volume(raw, len(positions), jax_rows=jax_rows)
-                finite = finite_blocks(volume)
-                computed = xp.cuda.Event()
-                computed.record()
-            assert self._pinned is not None
-            host = self._pinned.empty(volume.shape)
-            flag = self._pinned.empty(finite.shape, np.bool_)
-            self.download.wait_event(computed)
-            with self.download:
-                volume.get(out=host, stream=self.download, blocking=False)
-                finite.get(out=flag, stream=self.download, blocking=False)
-                downloaded = xp.cuda.Event()
-                downloaded.record()
-            return PendingSlab(
-                host, flag, downloaded, (data, source, raw, volume, finite, computed, *metadata)
-            )
+                return self._download_slab(volume, (data, source, raw, *metadata))
         except BaseException:
             self.synchronize()
             raise
+
+    def _download_slab(self, volume: CuPyValue, owners: tuple[object, ...]) -> PendingSlab:
+        """Queue copies from the active compute stream and retain cross-stream inputs."""
+        from ._fourier_cuda import finite_kernel
+
+        xp: CuPyValue = self.xp
+        assert self._pinned is not None
+        assert self.download is not None
+        count = min(1024, (volume.size + 255) // 256)
+        flags = xp.empty(count, dtype=np.bool_)
+        finite_kernel()((count,), (256,), (volume, np.int64(volume.size), flags))
+        computed = xp.cuda.Event()
+        computed.record()
+        output = self._pinned.empty(volume.shape)
+        host_flags = self._pinned.empty((count,), np.bool_)
+        self.download.wait_event(computed)
+        with self.download:
+            volume.get(out=output, stream=self.download, blocking=False)
+            flags.get(out=host_flags, stream=self.download, blocking=False)
+            copied = xp.cuda.Event()
+            copied.record()
+        return PendingSlab(output, host_flags, copied, (*owners, volume, flags, computed))
 
     def synchronize(self) -> None:
         """Drain every queue before releasing borrowed producers or retrying a slab."""

@@ -5,6 +5,8 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
+import cupy
+
 if TYPE_CHECKING:
     from tomojax.core.cuda_types import CuPyValue
 
@@ -224,8 +226,6 @@ def interpolation_kernel(
     translated: bool = False,
     exterior: bool = False,
 ) -> CuPyValue:
-    import cupy
-
     options = (
         ("--fmad=false", f"-DEXTERIOR={int(exterior)}")
         + (("-DFUSE_Y_BOUNDARY",) if y_boundary else ())
@@ -236,9 +236,8 @@ def interpolation_kernel(
 
 
 @functools.lru_cache(maxsize=1)
-def _finite_kernel() -> CuPyValue:
-    import cupy
-
+def finite_kernel() -> CuPyValue:
+    """Reduce the packed float32 slab to one finite flag per CUDA block."""
     return cupy.RawKernel(
         r"""
 extern "C" __global__ void finite_blocks(const float *values, long long n, bool *blocks) {
@@ -254,22 +253,9 @@ extern "C" __global__ void finite_blocks(const float *values, long long n, bool 
     )
 
 
-def finite_blocks(volume: CuPyValue) -> CuPyValue:
-    """One finite flag per block for the owned, packed FP32 slab about to be downloaded."""
-    import cupy
-    import numpy as np
-
-    count = min(1024, (volume.size + 255) // 256)
-    flags = cupy.empty(count, dtype=cupy.bool_)
-    _finite_kernel()((count,), (256,), (volume, np.int64(volume.size), flags))
-    return flags
-
-
 @functools.lru_cache(maxsize=1)
 def mass_deapod_kernel() -> CuPyValue:
     """Sum each profile in FP64 while writing its tapered, zero-padded FP32 transform input."""
-    import cupy
-
     return cupy.RawKernel(_MASS_SOURCE, "mass_deapod", options=("--fmad=false",))
 
 
@@ -321,6 +307,4 @@ extern "C" __global__ void coordinates(
 @functools.lru_cache(maxsize=1)
 def coordinates_kernel() -> CuPyValue:
     """Build immutable physical Fourier coordinates in one FP64 device pass."""
-    import cupy
-
     return cupy.RawKernel(_COORDINATE_SOURCE, "coordinates", options=("--fmad=false",))
