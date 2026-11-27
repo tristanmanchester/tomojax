@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager
 from contextvars import copy_context
 from functools import partial
 from typing import TYPE_CHECKING
@@ -25,13 +25,16 @@ if TYPE_CHECKING:
 from .types import ReconstructionSlab
 
 
-def cuda_device(device: Device | None) -> AbstractContextManager[object]:
+@contextmanager
+def cuda_device(device: Device | None) -> Generator[None]:
     """Use the same CUDA ordinal for CuPy planning and execution as for JAX rows."""
     if device is None or device.platform != "gpu":
-        return nullcontext()
+        yield
+        return
     from cupy.cuda import Device as CudaDevice
 
-    return CudaDevice(device.local_hardware_id)
+    with CudaDevice(device.local_hardware_id):
+        yield
 
 
 def _distributed[T](
