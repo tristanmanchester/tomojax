@@ -87,7 +87,7 @@ class HostCopies(AbstractContextManager["HostCopies"]):
         self.pending.clear()
 
 
-def bands(extent: int, parts: int) -> list[slice]:
+def bands(extent: int, parts: int) -> list[slice[int, int, None]]:
     """Up to ``parts`` nonempty, nearly equal slices that together cover ``range(extent)``."""
     parts = max(1, min(parts, extent))
     return [slice(extent * i // parts, extent * (i + 1) // parts) for i in range(parts)]

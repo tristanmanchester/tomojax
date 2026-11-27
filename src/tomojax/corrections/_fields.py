@@ -173,7 +173,7 @@ def _moments(
     total, squares = np.zeros(shape), np.zeros(shape)
     rows_of = bands(shape[0], HOST_THREADS)
 
-    def accumulate(raw: np.ndarray, which: slice | np.ndarray, rows: slice) -> None:
+    def accumulate(raw: np.ndarray, which: slice | np.ndarray, rows: slice[int, int, None]) -> None:
         for first in range(rows.start, rows.stop, tile_rows):
             tile = slice(first, min(first + tile_rows, rows.stop))
             values = np.asarray(raw[:, tile], np.float64)
