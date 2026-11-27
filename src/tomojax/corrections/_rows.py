@@ -186,11 +186,12 @@ class _RowReader:
         self.counts = counts
         views, rows, cols = counts.shape
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tomojax-raw-rows")
-        self.current: np.ndarray | None = None
-        self.first, self.next_first, self.future = -1, 0, None
+        # Different GPUs can finish either side of a block boundary first.
+        self.blocks: dict[int, np.ndarray] = {}
+        self.next_first, self.future = 0, None
         self.batch: int = rows
         if isinstance(counts, np.ndarray):  # already in memory: one block, never read
-            self.current, self.first = counts, 0
+            self.blocks[0] = counts
         else:
             self.batch = _block_rows((views, rows, cols), counts.dtype.itemsize)
             self.future = self.pool.submit(self._read, 0)
@@ -206,15 +207,16 @@ class _RowReader:
         at = first
         while at < stop:
             block = at // self.batch * self.batch
-            if block != self.first:
+            if block not in self.blocks:
                 if block != self.next_first:
                     if self.future is not None and not self.future.cancel():
                         _ = self.future.result()
                         del _
                     self.future = self.pool.submit(self._read, block)
                 assert self.future is not None
-                self.current = self.future.result()
-                self.first = block
+                if len(self.blocks) == 2:
+                    del self.blocks[next(iter(self.blocks))]
+                self.blocks[block] = self.future.result()
                 self.next_first = block + self.batch
                 self.future = (
                     self.pool.submit(self._read, self.next_first)
@@ -222,14 +224,14 @@ class _RowReader:
                     else None
                 )
             end = min(stop, block + self.batch)
-            assert self.current is not None
-            parts.append(self.current[:, at - block : end - block])
+            parts.append(self.blocks[block][:, at - block : end - block])
             at = end
         return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
 
     def close(self) -> None:
         self.pool.shutdown(wait=True, cancel_futures=True)
-        self.current = self.future = None
+        self.blocks.clear()
+        self.future = None
 
 
 def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:

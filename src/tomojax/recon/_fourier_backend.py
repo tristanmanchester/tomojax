@@ -380,7 +380,7 @@ class PendingSlab:
             If any value of the slab is not finite.
         """
         self.synchronize()
-        if not self.finite:
+        if not self.finite.all():
             raise ValueError(_NONFINITE)
         return self.output
 
@@ -647,7 +647,7 @@ class FourierPlan:
     def enqueue(self, host: np.ndarray | ProjectionRows, *, count: int) -> PendingSlab:
         import cupy as xp
 
-        from ._fourier_cuda import all_finite_kernel
+        from ._fourier_cuda import finite_blocks
 
         assert self.upload is not None
         assert self.compute is not None
@@ -681,11 +681,11 @@ class FourierPlan:
                 if isinstance(host, ProjectionRows):
                     raw, owners = interpolate_projection_rows(host, source, self.depth, xp)
                 volume: CuPyValue = self._compute_volume(raw, count)
-                finite = all_finite_kernel()(volume)
+                finite = finite_blocks(volume)
                 computed = xp.cuda.Event()
                 computed.record()
             output = self._pinned.empty(volume.shape)
-            flag = self._pinned.empty((), np.bool_)
+            flag = self._pinned.empty(finite.shape, np.bool_)
             self.download.wait_event(computed)
             with self.download:
                 volume.get(out=output, stream=self.download, blocking=False)
@@ -726,7 +726,7 @@ class FourierPlan:
         """Borrow device source rows, making an owned FFT slab and output download."""
         import jax
 
-        from ._fourier_cuda import all_finite_kernel
+        from ._fourier_cuda import finite_blocks
 
         xp: Any = self.xp
         assert self.compute is not None
@@ -736,10 +736,7 @@ class FourierPlan:
                 jax_rows = isinstance(data, jax.Array) and all(
                     device.platform == "gpu" for device in data.devices()
                 )
-                if jax_rows:
-                    source = xp.from_dlpack(data)
-                else:
-                    source = xp.asarray(np.asarray(data))
+                source = xp.from_dlpack(data) if jax_rows else xp.asarray(np.asarray(data))
                 positions = np.clip(positions, -1, data.shape[1])
                 indices = np.floor(positions).astype(np.int64)
                 fraction = (positions - indices).astype(np.float32)
@@ -755,12 +752,12 @@ class FourierPlan:
                 )
                 del rows
                 volume: CuPyValue = self._compute_volume(raw, len(positions), jax_rows=jax_rows)
-                finite = all_finite_kernel()(volume)
+                finite = finite_blocks(volume)
                 computed = xp.cuda.Event()
                 computed.record()
             assert self._pinned is not None
             host = self._pinned.empty(volume.shape)
-            flag = self._pinned.empty((), np.bool_)
+            flag = self._pinned.empty(finite.shape, np.bool_)
             self.download.wait_event(computed)
             with self.download:
                 volume.get(out=host, stream=self.download, blocking=False)

@@ -236,13 +236,33 @@ def interpolation_kernel(
 
 
 @functools.lru_cache(maxsize=1)
-def all_finite_kernel() -> CuPyValue:
-    """Whether every value of an array is finite, reduced without an array of flags."""
+def _finite_kernel() -> CuPyValue:
     import cupy
 
-    return cupy.ReductionKernel(
-        "T x", "bool y", "isfinite(x)", "a && b", "y = a", "true", "tomojax_all_finite"
+    return cupy.RawKernel(
+        r"""
+extern "C" __global__ void finite_blocks(const float *values, long long n, bool *blocks) {
+    bool finite = true;
+    for (long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+         i < n; i += (long long)gridDim.x * blockDim.x)
+        finite &= isfinite(values[i]);
+    int all_finite = __syncthreads_and(finite);
+    if (threadIdx.x == 0) blocks[blockIdx.x] = all_finite;
+}
+""",
+        "finite_blocks",
     )
+
+
+def finite_blocks(volume: CuPyValue) -> CuPyValue:
+    """One finite flag per block for the owned, packed FP32 slab about to be downloaded."""
+    import cupy
+    import numpy as np
+
+    count = min(1024, (volume.size + 255) // 256)
+    flags = cupy.empty(count, dtype=cupy.bool_)
+    _finite_kernel()((count,), (256,), (volume, np.int64(volume.size), flags))
+    return flags
 
 
 @functools.lru_cache(maxsize=1)

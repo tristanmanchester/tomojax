@@ -262,3 +262,36 @@ def test_cone_raw_slab_early_close_keeps_completed_result(backend):
         next(slabs)
     np.testing.assert_array_equal(retained.volume, saved)
     np.testing.assert_allclose(retained.scan.projections, np.log(2), atol=1e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("method", ["fourier", "fbp"])
+def test_visible_devices_share_slabs_without_partitioning_calibration(method):
+    import jax
+
+    devices = jax.local_devices()
+    if len(devices) < 2 or devices[0].platform != "gpu":
+        pytest.skip("requires at least two GPUs")
+    rng = np.random.default_rng(19)
+    rows, cols, views = 41, 47, 61
+    angles = np.linspace(0, 180, views, endpoint=False)
+    geometry = tj.ParallelGeometry(
+        tj.Grid(cols, cols, rows, 1, 1, 1), tj.Detector(cols, rows, 1, 1), angles
+    )
+    flats = rng.uniform(990, 1010, (4, rows, cols)).astype(np.float32)
+    flats[2:, 12:34, ::2] += 100
+    frames = tj.Frames(
+        rng.uniform(300, 800, (views, rows, cols)).astype(np.float32),
+        geometry,
+        flats=flats,
+        flat_positions=np.array([0, 0, views, views]),
+    )
+    with jax.default_device(devices[0]), tj.reconstruct_slabs(frames, method) as single:
+        reference = [(section, block.volume) for section, block in single]
+    owners = set()
+    with tj.reconstruct_slabs(frames, method) as parallel:
+        for (section, block), (expected, volume) in zip(parallel, reference, strict=True):
+            assert section == expected
+            owners.update(block.scan.projections.devices())
+            np.testing.assert_allclose(block.volume, volume, atol=3e-7, rtol=2e-6)
+    assert len(owners) >= 2

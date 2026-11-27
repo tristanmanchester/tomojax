@@ -44,9 +44,9 @@ def _distributed[T](
             pool = stack.enter_context(ThreadPoolExecutor(1))
             context = copy_context()
             slabs = on_device(device, assigned)
-            advance = partial(pool.submit, context.run, slabs.__next__)
-            close = partial(pool.submit, context.run, slabs.close)
-            stack.callback(lambda finish=close: finish().result())
+            advance = partial(pool.submit, partial(context.run, slabs.__next__))
+            close = partial(context.run, slabs.close)
+            stack.callback(lambda owner=pool, finish=close: owner.submit(finish).result())
             pending.append((advance, len(assigned), advance()))
 
         while pending:
@@ -75,7 +75,7 @@ def dispatch_slabs[T](
                 announce(active or None)
                 work = (
                     _distributed(active, run, depth, starts)
-                    if len(active) > 1
+                    if active and len(starts) > 1
                     else run(depth, starts)
                 )
                 with closing(work):
