@@ -176,7 +176,20 @@ def _block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
 
 
 def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
-    """Logical counts held by the reader's two cached blocks and its prefetch."""
+    """Estimate the bytes held in the raw reader's two cached blocks and its prefetch.
+
+    Parameters
+    ----------
+    counts : numpy.ndarray or FrameStack
+        Raw acquisition in (view, row, column) order. A lazy stack supplies its
+        shape and dtype without reading detector pixels.
+
+    Returns
+    -------
+    int
+        Bytes of resident counts for an array, or bytes of raw blocks cached
+        for a file. In-flight transfers can retain older blocks.
+    """
     if isinstance(counts, np.ndarray):
         return counts.nbytes
     views, rows, cols = counts.shape

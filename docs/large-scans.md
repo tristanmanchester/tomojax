@@ -217,6 +217,8 @@ Uncompressed (unfiltered) HDF5 frames, chunked or contiguous and including exter
 
 For raw axial parallel scans with an unrolled detector, launch one process with the GPUs visible to the job. FBP and Fourier fit the calibration once for the requested detector region, prefetch successive raw blocks, and assign output slabs to the GPUs in rotation. The iterator yields slabs in increasing z order while devices prepare later slabs. A JAX default-device context limits the run to the selected device. FBP also accepts an explicit device list in `FBPConfig`.
 
+For these scans, `tomojax reconstruct scan.nxs --dry-run` reads the acquisition metadata and reports the devices for the output slabs. Its memory estimate counts the raw block cache, flat and dark fields, queued slabs and solver workspace. On K11-52544, the CLI used 25.44 GiB of host memory to write a 56.62 GB NeXus volume with Fourier on two RTX PRO 6000 Blackwell GPUs and six CPU cores.
+
 Use `tj.reconstruct_slabs(frames, "fourier")` or `tj.reconstruct_slabs(frames, "fbp")` in Python and the `reconstruct_slabs` operation on the MCP server. The CLI uses this path when it writes an axial raw acquisition directly to NeXus/HDF5, including when `--method auto` selects an analytic method. A saved volume from this path records the raw source path. Requests for a region, a preview image, a manifest, or embedded projections take the scan-based path.
 
 - **Cone-beam FDK:** `tj.reconstruct_slabs(frames, "fbp")` keeps full-scan angular weights while correcting one row band at a time.

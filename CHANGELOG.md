@@ -57,7 +57,8 @@
 - Raw axial FBP and Fourier reconstruction distribute output slabs across the visible
   CUDA devices in one process. Each GPU uses the flat weights fitted to the same acquisition.
   Python and MCP `reconstruct_slabs` and plain `tomojax reconstruct raw.nxs -o volume.nxs`
-  runs choose the devices and slab depth.
+  runs choose the devices and slab depth. The CLI dry run reads acquisition metadata
+  and estimates the raw blocks and slabs held on the host and each active GPU.
 - FDK, parallel FBP and Fourier inversion filter rolled measurements on physical detector lines. A quarter turn exchanges rows and columns exactly.
 - FDK computes angular weights and short-scan coverage from the corrected source trajectory. Fourier inversion accepts per-view axial rotations.
 - Feature bands, overlays, grid comparisons, and registered solver inputs report mismatched physical coordinates before combining samples. Matching grids can be reused across handles and saved files.
