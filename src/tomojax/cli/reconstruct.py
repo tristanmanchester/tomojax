@@ -343,6 +343,60 @@ def main() -> int:
     return run_command("reconstruct", args.progress, work, watch=watch)
 
 
+def _stream_raw(args: _Args, config: MethodConfig | None) -> bool:
+    """Write independent raw axial slabs directly when the command needs only a volume."""
+    import tomojax as tj
+    from tomojax._loading.loader import discover_frames
+    from tomojax.cli._adapters import write_raw_volume
+    from tomojax.cli._arguments import scan_layout
+    from tomojax.core.files import replaced_when_complete
+    from tomojax.geometry import ParallelGeometry
+    from tomojax.io.api import dataset_output_format
+    from tomojax.recon.api import method_config
+
+    if (
+        args.method not in {"fourier", "fbp"}
+        or args.out is None
+        or args.dry_run
+        or args.include_scan
+        or args.region
+        or args.preview
+        or args.manifest
+        or args.watch_dir
+        or args.progress == "json"
+        or dataset_output_format(Path(args.out)) != "hdf5"
+    ):
+        return False
+    frames, _ = discover_frames(Path(args.data), angles=None, apply_poses=args.apply_poses)
+    if frames is None or type(frames.geometry) is not ParallelGeometry:
+        return False
+    method = args.method
+    cfg = method_config(
+        method,
+        config=config,
+        warm_start=args.warm_start,
+        **{k: v for k, v in args.settings().items() if v is not None},
+    )
+    from tomojax.recon import FBPConfig, FourierConfig
+
+    assert isinstance(cfg, FBPConfig | FourierConfig)
+    grid = scan_layout(frames, raw=True).grid
+    if args.grid:
+        grid = grid.resampled(shape=(args.grid[2], args.grid[1], args.grid[0]))
+    with replaced_when_complete(args.out, "reconstructed volume") as stage:
+        write_raw_volume(
+            stage,
+            frames,
+            grid,
+            method,
+            partial(tj.reconstruct_slabs, frames, cfg.method, config=cfg, grid=grid),
+            checkpoint=args.checkpoint,
+            request={"input": args.data, "output": args.out},
+        )
+    print(f"wrote {args.out}: {method} volume {grid.shape}")
+    return True
+
+
 def _run(
     parser: ProgressParser,
     args: _Args,
@@ -355,6 +409,8 @@ def _run(
     config = args.validate(parser, metadata["settings"])
     progress.check_canceled()
 
+    if _stream_raw(args, config):
+        return None
     scan = tj.load(args.data, apply_poses=args.apply_poses)
     progress.check_canceled()
     if not args.dry_run:

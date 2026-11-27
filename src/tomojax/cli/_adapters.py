@@ -561,9 +561,7 @@ class Admission:
 
     @prepare.register
     def slabs(self, operation: op.ReconstructSlabs) -> Work:
-        from tomojax._scan.model import geometry_record
         from tomojax._workflow.operations import slab_settings
-        from tomojax.io.api import provenance as file_provenance, slab_volume
         from tomojax.io.dataset_paths import check_native_destination
         from tomojax.recon.api import validate_slab_grid
 
@@ -590,27 +588,17 @@ class Admission:
         check_destinations((path,), force=operation.force)
 
         def fill() -> p.Files:
-            record = geometry_record(item.geometry, name=item.name, grid=grid, source=item.source)
-            record.geometry_metadata.pop("volume_role", None)
-            record.geometry_metadata["reconstruction_method"] = operation.method
-            metadata = record.to_nxtomo_metadata()
-            info: dict[str, object] = {"source": item.source.source_path if item.source else None}
             stage = self.context.staging.output(path, force=operation.force)
-            with (
-                file_provenance({"resolved_config": info}),
-                slab_volume(stage, metadata, grid.shape) as volume,
-            ):
-                write_slabs(
-                    partial(tj.reconstruct_slabs, item, info=info, **settings),
-                    volume,
-                    None if operation.checkpoint is None else Path(operation.checkpoint),
-                    self.request(),
-                )
-                assert metadata.geometry_meta is not None
-                resolved = saved_info(info)
-                info.update(resolved)
-                metadata.geometry_meta["reconstruction_info"] = resolved
-                self.details.update(info)
+            info = write_raw_volume(
+                stage,
+                item,
+                grid,
+                operation.method,
+                partial(tj.reconstruct_slabs, item, **settings),
+                checkpoint=operation.checkpoint,
+                request=self.request(),
+            )
+            self.details.update(info)
             return p.Files((str(path),))
 
         return fill
@@ -752,6 +740,35 @@ class Admission:
             return p.Files(tuple(map(str, paths)))
 
         return write
+
+
+def write_raw_volume(
+    path: Path,
+    frames: tj.Frames,
+    grid: tj.Grid,
+    method: str,
+    solve: Callable[..., AbstractContextManager[Iterator[tuple[slice, tj.Reconstruction]]]],
+    *,
+    checkpoint: str | None,
+    request: JsonValue,
+) -> dict[str, object]:
+    """Stream a raw reconstruction and its diagnostics into a private NeXus destination."""
+    from tomojax._scan.model import geometry_record
+    from tomojax.io.api import slab_volume
+
+    record = geometry_record(frames.geometry, name=frames.name, grid=grid, source=frames.source)
+    record.geometry_metadata.pop("volume_role", None)
+    record.geometry_metadata["reconstruction_method"] = method
+    metadata = record.to_nxtomo_metadata()
+    info: dict[str, object] = {"source": frames.source.source_path if frames.source else None}
+    with slab_volume(path, metadata, grid.shape) as volume:
+        volume.attrs["long_name"] = "volume"
+        write_slabs(
+            partial(solve, info=info), volume, Path(checkpoint) if checkpoint else None, request
+        )
+        assert metadata.geometry_meta is not None
+        metadata.geometry_meta["reconstruction_info"] = saved_info(info)
+    return info
 
 
 def write_slabs(
