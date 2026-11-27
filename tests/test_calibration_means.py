@@ -112,3 +112,22 @@ def test_each_view_divides_by_the_flat_sets_either_side_of_it(views_per_batch: i
     np.testing.assert_allclose(
         actual.projections, np.broadcast_to(expected, counts.shape), rtol=2e-6, atol=2e-7
     )
+
+
+def test_calibration_moments_across_read_blocks_and_row_tiles(monkeypatch):
+    from tomojax.corrections import _batches
+    from tomojax.corrections._fields import flat_fields
+
+    rng = np.random.default_rng(183)
+    shape = (512, 1280)
+    raw = rng.integers(800, 1200, size=(7, *shape), dtype=np.uint16)
+    dark = rng.integers(0, 12, size=(1, *shape), dtype=np.uint16)
+    scales = np.linspace(0.9, 1.1, len(raw))
+    monkeypatch.setattr(_batches, "_READ_BYTES", 3 * raw[0].nbytes)
+    fields, _ = flat_fields(raw, None, dark, None, shape, 1e-6, flat_scales=scales)
+
+    corrected = (raw.astype(np.float64) - dark[0]) * scales[:, None, None]
+    mean = corrected.mean(axis=0)
+    variance = corrected.var(axis=0, ddof=1) / len(raw)
+    np.testing.assert_array_equal(fields.flats[0], mean.astype(np.float32))
+    np.testing.assert_allclose(fields.noise[0], variance / mean**2, rtol=1e-7)
