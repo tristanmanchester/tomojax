@@ -163,9 +163,8 @@ _BLOCK_BYTES = 1 << 30
 def _block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
     """Rows per raw block: a megabyte per view, at least 1 GiB, within the host's room.
 
-    At most three blocks are held: the current one, the next, being read, and
-    the previous one while slabs still use it. They take at most an eighth of
-    the available host memory, or 1 GiB each when that is less.
+    The two cached blocks and one prefetch take up to an eighth of available
+    host memory, or 1 GiB each on smaller hosts. Transfers can retain older blocks.
     """
     views, rows, cols = shape
     row = views * cols * itemsize
@@ -177,7 +176,7 @@ def _block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
 
 
 class _RowReader:
-    """One current raw block and one prefetched block; requests are views of a block.
+    """Cache two raw blocks and prefetch the next. Reads within a block return views.
 
     The first block is read from the start, while the calibration is computed.
     """
