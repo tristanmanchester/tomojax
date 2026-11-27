@@ -7,12 +7,13 @@ from typing import TYPE_CHECKING
 import msgspec
 
 from tomojax._workflow.planning import ResolvedReconstruction
-from tomojax._workflow.resources import estimate, sample
+from tomojax._workflow.resources import estimate, raw_placement, sample
 from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
 from tomojax.cli import products as p
 from tomojax.cli.wire_options import Grid
 
 if TYPE_CHECKING:
+    from tomojax._loading.loader import Frames
     from tomojax._scan.model import Scan
     from tomojax.wire.progress import Result
 
@@ -22,9 +23,14 @@ def plan_product(
     work: CenterSelection | JointSelection | ResolvedReconstruction,
     *,
     snapshot: tuple[p.Snapshot, ...] | None = None,
+    frames: Frames | None = None,
 ) -> p.CenterPlan | p.FocusPlan | p.JointPlan | p.ReconPlan:
     """Keep the working arrays and numerical configuration out of the wire record."""
-    placement = estimate(scan, work, sample(work) if snapshot is None else snapshot)
+    if frames is not None:
+        assert isinstance(work, ResolvedReconstruction)
+        placement = raw_placement(frames, work, snapshot)
+    else:
+        placement = estimate(scan, work, sample(work) if snapshot is None else snapshot)
     if isinstance(work, CenterSelection):
         if work.focus is not None:
             return p.FocusPlan(
@@ -68,6 +74,7 @@ def announce(
     work: CenterSelection | JointSelection | ResolvedReconstruction,
     *,
     used: tuple[str, ...] = (),
+    frames: Frames | None = None,
 ) -> p.CenterPlan | p.FocusPlan | p.JointPlan | p.ReconPlan:
     """Estimate the plan, say what the run will do, and keep a memory hint for a failure.
 
@@ -78,7 +85,7 @@ def announce(
     from tomojax.cli._plan_view import plan_header, size
     from tomojax.cli._progress import memory_hint
 
-    plan = plan_product(scan, work)
+    plan = plan_product(scan, work, frames=frames)
     placement = plan.placement
     progress.note("info", plan_header(command, scan, work, placement))
     available = [s.available for s in placement.snapshot if s.available is not None]

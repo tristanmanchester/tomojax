@@ -73,6 +73,11 @@ def _free_device_memory() -> int:
     return int(cupy.cuda.runtime.memGetInfo()[0])
 
 
+def fourier_device_memory() -> tuple[int, int]:
+    """Current CUDA ordinal and free driver bytes used for Fourier slab planning."""
+    return _cupy_device(), _free_device_memory()
+
+
 def fourier_slab_depth(
     grid: Grid,
     detector: Detector,

@@ -353,9 +353,8 @@ def _raw_source(args: _Args) -> Frames | None:
 
     if (
         args.method not in {"auto", "fourier", "fbp"}
-        or args.out is None
         or any((args.include_scan, args.region, args.preview, args.manifest))
-        or dataset_output_format(Path(args.out)) != "hdf5"
+        or (args.out is not None and dataset_output_format(Path(args.out)) != "hdf5")
     ):
         return None
     frames, raw = projection_frames(Path(args.data), apply_poses=args.apply_poses)
@@ -461,9 +460,11 @@ def _solve(
         **args.settings(),
     )
     if args.dry_run:
-        return dry_run(args.progress, args.data, plan_product(scan, work), scan, work)
+        return dry_run(
+            args.progress, args.data, plan_product(scan, work, frames=frames), scan, work
+        )
     used = tuple(f for f, v in (("--region", args.region), ("--grid", args.grid)) if v is not None)
-    _ = announce("reconstruct", scan, work, used=used)
+    _ = announce("reconstruct", scan, work, used=used, frames=frames)
     assert args.out is not None
     source = scan.source
     if (

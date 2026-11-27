@@ -12,10 +12,13 @@ from tomojax.wire.resources import Placement, Snapshot
 if TYPE_CHECKING:
     import jax
 
-    from tomojax.geometry import Grid, ScanGeometry
+    from tomojax._typed_arrays import Device
+    from tomojax.geometry import Detector, Grid, ParallelGeometry, ScanGeometry
     from tomojax.recon.api import MethodConfig
 
     from .cgls import CGLSConfig
+    from .fbp import FBPConfig
+    from .fourier import FourierConfig
     from .mlem import MLEMConfig
     from .sirt import SIRTConfig
 
@@ -39,6 +42,85 @@ def prediction_block_views(geometry: ScanGeometry, config: MethodConfig) -> int 
     return PROJECTOR_BLOCK_VIEWS * (len(devices) if devices else 1)
 
 
+def fourier_snapshot(
+    backend: str, devices: tuple[Device, ...] | None, clock: float
+) -> tuple[Snapshot, ...]:
+    """Sample the Fourier allocator on the same CUDA ordinals as the selected solvers."""
+    from tomojax._typed_arrays import device_id
+    from tomojax.core.host_volume import host_available_memory_bytes
+
+    from ._fourier_backend import fourier_device_memory, resolve_fourier_backend
+    from ._slab_dispatch import cuda_device
+
+    with cuda_device(devices[0] if devices and backend != "numpy" else None):
+        if resolve_fourier_backend(backend) == "numpy":
+            return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
+        samples: list[Snapshot] = []
+        for device in devices or (None,):
+            with cuda_device(device):
+                ordinal, free = fourier_device_memory()
+            name = device_id(device) if device else f"gpu:{ordinal}"
+            samples.append(Snapshot(clock, name, "cuda_driver", None, None, free))
+        return tuple(samples)
+
+
+def _fourier_storage(
+    grid: Grid,
+    detector: Detector,
+    views: int,
+    requested: int | None,
+    *,
+    cpu: bool,
+    room: int | None,
+) -> tuple[int, int]:
+    from ._fourier_backend import fourier_slab_depth
+    from ._fourier_grid import transform_grid
+
+    depth = fourier_slab_depth(
+        grid, detector, requested, "numpy" if cpu else "cupy", available=room
+    )
+    shape, _ = transform_grid(grid, detector)
+    return depth, depth * (16 * math.prod(shape) + 4 * views * detector.nu)
+
+
+def raw_slab_storage(
+    cfg: FBPConfig | FourierConfig,
+    geometry: ParallelGeometry,
+    host_inputs: int,
+    raw_itemsize: int,
+    snapshot: tuple[Snapshot, ...],
+) -> Placement:
+    """Count raw blocks, queued output slabs and the working arrays of one axial solver."""
+    from .fbp_host import axial_depth, slab_layout
+    from .fourier import FourierConfig
+
+    grid, detector, views = geometry.grid, geometry.detector, len(geometry.angles)
+    cpu = all(s.scope == "host" for s in snapshot)
+    if isinstance(cfg, FourierConfig):
+        depth, working = _fourier_storage(
+            grid,
+            detector,
+            views,
+            cfg.slices_per_batch,
+            cpu=cpu,
+            room=snapshot[0].available if snapshot else None,
+        )
+        rows = min(detector.nv, math.ceil((depth - 1) * grid.vz / detector.dv) + 2)
+    else:
+        depth = axial_depth(grid.nz, None, maximum=8)
+        _, local, _, _, _ = slab_layout(grid, detector, depth)
+        rows = local.nv
+        working = 4 * views * rows * local.nu  # filtered views for the slab
+    cards = tuple(dict.fromkeys(s.device for s in snapshot))[: math.ceil(grid.nz / depth)]
+    plane_stack = 4 * depth * grid.nx * grid.ny
+    # Two corrected inputs and output slabs can be in flight on each worker.
+    working += (raw_itemsize + 8) * views * rows * detector.nu + 2 * plane_stack
+    host = host_inputs + (1 + 2 * max(1, len(cards))) * plane_stack
+    return Placement(
+        cards, "slabbed", host + (working if cpu else 0), 0 if cpu else working, snapshot
+    )
+
+
 def inversion_storage(
     cfg: MethodConfig,
     geometry: ScanGeometry,
@@ -59,19 +141,10 @@ def inversion_storage(
     volume = 4 * math.prod(grid.shape)
     resident = _recon_bytes(cfg, volume, projections, grid, data.shape)
     if cfg.method == "fourier":
-        from ._fourier_backend import fourier_slab_depth
-        from ._fourier_grid import transform_grid
-
         cpu = all(s.scope == "host" for s in snapshot)
-        depth = fourier_slab_depth(
-            grid,
-            detector,
-            getattr(cfg, "slices_per_batch", None),
-            "numpy" if cpu else "cupy",
-            available=room,
+        _, buffers = _fourier_storage(
+            grid, detector, views, getattr(cfg, "slices_per_batch", None), cpu=cpu, room=room
         )
-        shape, _ = transform_grid(grid, detector)
-        buffers = depth * (16 * math.prod(shape) + 4 * views * cols)
         return Placement(
             devices,
             "slabbed",

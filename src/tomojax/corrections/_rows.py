@@ -175,6 +175,15 @@ def _block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
     return max(1, min(rows, size // row))
 
 
+def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
+    """Logical counts held by the reader's two cached blocks and its prefetch."""
+    if isinstance(counts, np.ndarray):
+        return counts.nbytes
+    views, rows, cols = counts.shape
+    itemsize = np.dtype(counts.dtype).itemsize
+    return views * min(rows, 3 * _block_rows((views, rows, cols), itemsize)) * cols * itemsize
+
+
 class _RowReader:
     """Cache two raw blocks and prefetch the next. Reads within a block return views.
 

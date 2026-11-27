@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import h5py
 import numpy as np
 import pytest
 
@@ -21,6 +22,38 @@ def scan_path(tmp_path_factory):
     path = tmp_path_factory.mktemp("scan") / "scan.nxs"
     assert main(["simulate", "-o", str(path), "--size", "16", "--progress", "none"]) == 0
     return path
+
+
+@pytest.mark.parametrize("method", ["fbp", "fourier"])
+def test_raw_dry_run_needs_only_metadata_and_bounded_slabs(tmp_path, monkeypatch, capsys, method):
+    # A sparse HDF5 dataset with 80 GiB of logical counts and no allocated chunks.
+    views, rows, cols = 8192, 2560, 2048
+    raw = tmp_path / "raw.nxs"
+    with h5py.File(raw, "w") as handle:
+        entry = handle.create_group("entry")
+        entry.attrs["definition"] = "NXtomo"
+        detector = entry.create_group("instrument/detector")
+        data = detector.create_dataset(
+            "data", (views + 2, rows, cols), dtype="u2", chunks=(1, rows, cols)
+        )
+        assert data.id.get_storage_size() == 0
+        detector["image_key"] = np.r_[2, 1, np.zeros(views, np.int32)]
+        rotation = entry.create_dataset(
+            "sample/transformations/rotation_angle",
+            data=np.r_[0, 0, np.arange(views) * 180 / views],
+        )
+        rotation.attrs["units"] = "degree"
+    monkeypatch.setattr(
+        tj, "load", lambda *a, **kw: pytest.fail("raw dry run materialized the scan")
+    )
+    assert (
+        main(["reconstruct", str(raw), "--method", method, "--dry-run", "--progress", "json"]) == 0
+    )
+    summary = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
+    assert summary["method"] == method and summary["grid"]["nz"] == rows
+    plan = summary["placement"]
+    assert plan["strategy"] == "slabbed" and plan["devices"]
+    assert 0 < plan["host_bytes"] < views * rows * cols * 2
 
 
 def test_plan_text_names_the_method_grid_and_estimated_memory(scan_path):

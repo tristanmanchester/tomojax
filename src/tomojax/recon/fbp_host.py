@@ -88,11 +88,11 @@ class FBPHostConfig:
     fbp: FBPConfig = field(default_factory=FBPConfig)
 
 
-def axial_depth(nz: int, requested: int | None) -> int:
-    """Balance automatic slabs without exceeding 16 slices or adding a slab."""
+def axial_depth(nz: int, requested: int | None, *, maximum: int = 16) -> int:
+    """Balance automatic slabs without exceeding the depth limit or adding a slab."""
     if requested is not None:
         return min(requested, nz)
-    batches = (nz + 15) // 16
+    batches = -(-nz // maximum)
     return (nz + batches - 1) // batches
 
 
@@ -519,8 +519,7 @@ def fbp_slabs[T](
     validate_angles(geometry, "reconstruct_slabs")
     if config.backend not in {"auto", "jax", "cuda"}:
         raise ValueError("FBP backend must be 'auto', 'jax' or 'cuda'")
-    batches = (grid.nz + 7) // 8
-    depth = (grid.nz + batches - 1) // batches
+    depth = axial_depth(grid.nz, None, maximum=8)
     devices = as_devices(config.devices)
     context = jax.default_device(devices[0]) if devices else nullcontext()
     with context:
