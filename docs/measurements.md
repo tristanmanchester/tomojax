@@ -12,8 +12,8 @@ Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 
 
 | Library and method | 1 V100S (s) | 4 V100S (s) | 1 Blackwell (s) | 8 Blackwell (s) |
 | --- | ---: | ---: | ---: | ---: |
-| TomoJAX Fourier (streaming) | 74.51 | 41.28 | 27.87 | 35.91 |
-| TomoJAX FBP (streaming) | 367.4 | 101.2 | 59.61 | 28.99 |
+| TomoJAX Fourier (one process per GPU) | 74.51 | 41.28 | 27.87 | 35.91 |
+| TomoJAX FBP (one process per GPU) | 367.4 | 101.2 | 59.61 | 28.99 |
 | tomocupy (`fourierrec` / `linerec`) | 109.8 `fourierrec` | 66.35 `fourierrec` | 69.71 `fourierrec` | 45.77 `linerec` |
 | TomoPy `gridrec` (40 CPU cores) | 430.4 | — | 143.9 | — |
 | TIGRE FBP | 558.3 | 172.3 | 180.5 | 48.91 |
@@ -23,9 +23,9 @@ Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 
 | ASTRA FBP | 768.6 | 199.6 | 182.0 | 46.21 |
 | CIL FBP (TIGRE backend) | 1240 | 320.2 | 360.4 | 80.02 |
 
-TomoJAX had the lowest full-volume median in every GPU setup. On one card, streaming runs used under 25 GiB host RAM and under 5.2 GiB VRAM.
+TomoJAX had the lowest full-volume median in all four setups in this comparison. Its one-card runs used under 25 GiB host RAM and under 5.2 GiB VRAM.
 
-Where TomoJAX does not win:
+The one-process-per-GPU comparison exposed two limits.
 
 - **Fourier beyond one Blackwell card:** adding cards slowed streaming Fourier from 27.87 s on one card to 35.91 s on eight. Streaming FBP sped up from 59.61 s to 28.99 s instead.
 - **256-row band on eight Blackwell cards:** LEAP FBP finished in 9.24 s against TomoJAX's 11.95 s, with ASTRA and TIGRE between them. Those three read the row-chunked copy; TomoJAX led the band on the other three setups.
@@ -78,6 +78,10 @@ With its default settings SPDHG-TV matches FISTA-TV's held-out error on Diamond 
 ### Raw file to flushed volume on several GPUs
 
 K11-52544 has 8,000 views. Reconstructing the full volume reads 88.47 GB of sample counts and writes 56.62 GB of float32 voxels. The central 256 detector rows read 10.49 GB and write 6.71 GB. Both methods also read the flat and dark exposures, fit the default view-based flat weights and use cylinder continuation.
+
+In a separate three-repeat comparison on exclusive 40-core nodes, sharing one raw reader and flat-weight fit reduced the eight-Blackwell full-volume Fourier median from 38.99 to 28.64 s. The flat fit on the last worker fell from 12.24 to 1.50 s, compilation from 14.84 to 4.98 s, and the first write began at 10.91 s instead of 29.67 s. Fourier on one Blackwell took 24.71 s. Reading and writing the full volume concurrently with one writer took 14.65 s without reconstruction.
+
+On eight Blackwells the 256-row FBP median fell from 13.15 to 11.10 s. LEAP took 9.24 s, ASTRA 10.86 s, and TIGRE 11.75 s on the converted input. Four-card full-volume Fourier used 26.62 GiB of host memory on V100S in the native half-acquisition comparison. The largest central-slice relative L2 difference across its 36 candidate runs was 2.32 × 10⁻⁶ against single-card reconstruction.
 
 ### Multiple GPUs
 
