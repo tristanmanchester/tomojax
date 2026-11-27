@@ -12,7 +12,7 @@ import numpy as np
 from tomojax import progress
 from tomojax.core.host_volume import host_array, release_planes
 
-from ._batches import HOST_THREADS, bands, view_batches
+from ._batches import HOST_THREADS, bands, view_batches, views_per_read
 from ._records import Correction, Json
 from ._validation import positive_finite
 
@@ -165,17 +165,23 @@ def _moments(
     """
     check_stack(frames, shape, name)
     count = len(frames) if indices is None else len(indices)
-    batch = max(1, (32 << 20) // (8 * shape[0] * shape[1]))
+    # Reduce a block of views before moving on to the next detector rows. On
+    # full frames the two FP64 accumulator planes are larger than the CPU cache.
+    tile_values = (1 << 20) // np.dtype(np.float64).itemsize
+    batch = min(count, views_per_read(frames), max(1, tile_values // shape[1]))
+    tile_rows = max(1, tile_values // (batch * shape[1]))
     total, squares = np.zeros(shape), np.zeros(shape)
     rows_of = bands(shape[0], HOST_THREADS)
 
     def accumulate(raw: np.ndarray, which: slice | np.ndarray, rows: slice) -> None:
-        values = np.asarray(raw[:, rows], np.float64)
-        if scales is not None:
-            below = 0 if offset is None else offset[rows]
-            values = (values - below) * scales[which, None, None]
-        total[rows] += values.sum(axis=0)
-        squares[rows] += np.einsum("ijk,ijk->jk", values, values)
+        for first in range(rows.start, rows.stop, tile_rows):
+            tile = slice(first, min(first + tile_rows, rows.stop))
+            values = np.asarray(raw[:, tile], np.float64)
+            if scales is not None:
+                below = 0 if offset is None else offset[tile]
+                values = (values - below) * scales[which, None, None]
+            total[tile] += values.sum(axis=0)
+            squares[tile] += np.einsum("ijk,ijk->jk", values, values)
 
     with (
         ThreadPoolExecutor(len(rows_of), thread_name_prefix="tomojax-moments") as pool,
