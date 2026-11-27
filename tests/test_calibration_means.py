@@ -115,19 +115,30 @@ def test_each_view_divides_by_the_flat_sets_either_side_of_it(views_per_batch: i
 
 
 def test_calibration_moments_across_read_blocks_and_row_tiles(monkeypatch):
-    from tomojax.corrections import _batches
-    from tomojax.corrections._fields import flat_fields
+    from tomojax.corrections import correct_frames
 
     rng = np.random.default_rng(183)
     shape = (512, 1280)
     raw = rng.integers(800, 1200, size=(7, *shape), dtype=np.uint16)
     dark = rng.integers(0, 12, size=(1, *shape), dtype=np.uint16)
+    raw[:-1, :, -1] = dark[:, :, -1]  # The noisy last column has no resolved illumination.
     scales = np.linspace(0.9, 1.1, len(raw))
-    monkeypatch.setattr(_batches, "_READ_BYTES", 3 * raw[0].nbytes)
-    fields, _ = flat_fields(raw, None, dark, None, shape, 1e-6, flat_scales=scales)
+    monkeypatch.setattr("tomojax.corrections._batches._READ_BYTES", 3 * raw[0].nbytes)
+    result = correct_frames(
+        dark + 500,
+        flats=raw,
+        darks=dark,
+        flat_positions=None,
+        white_level=None,
+        exposure_times=1.0,
+        flat_exposure_times=1 / scales,
+        epsilon=1e-6,
+        steps=(),
+    )
 
     corrected = (raw.astype(np.float64) - dark[0]) * scales[:, None, None]
     mean = corrected.mean(axis=0)
-    variance = corrected.var(axis=0, ddof=1) / len(raw)
-    np.testing.assert_array_equal(fields.flats[0], mean.astype(np.float32))
-    np.testing.assert_allclose(fields.noise[0], variance / mean**2, rtol=1e-7)
+    usable = mean > 3 * corrected.std(axis=0, ddof=1) / np.sqrt(len(raw))
+    expected = np.where(usable, -np.log(500 / mean), 0)
+    assert result.records[0].found["pixels_without_light"] == shape[0]
+    np.testing.assert_allclose(result.projections[0], expected, atol=2e-7)
