@@ -281,6 +281,7 @@ fn password_login_on_both_hosts_is_reused() {
                     "openssh::password_login_on_both_hosts_is_reused",
                     "--nocapture",
                 ])
+                .env("TMPDIR", "/tmp")
                 .env("TOMOJAX_TEST_PRIVATE_LOOPBACK", "1")
                 .output()
                 .unwrap(),
