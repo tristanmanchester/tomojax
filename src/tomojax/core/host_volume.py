@@ -350,18 +350,19 @@ def _mapped_file_stat(bounds: str) -> os.stat_result | None:
     found = None
     for fd in Path("/proc/self/fd").iterdir():
         try:
-            if fd.readlink() != name:
-                continue
-            # Pin the candidate while checking its name and its filesystem identity.
-            copy = os.dup(int(fd.name))
-            try:
-                if Path(f"/proc/self/fd/{copy}").readlink() != name:
-                    continue
-                stat = os.fstat(copy)
-            finally:
-                os.close(copy)
-        except OSError:
-            continue  # Another thread may have closed the descriptor.
+            candidate = fd.readlink()
+        except FileNotFoundError:
+            continue  # A directory scan can list its own already-closed descriptor.
+        if candidate != name:
+            continue
+        # Pin the candidate while checking its name and its filesystem identity.
+        copy = os.dup(int(fd.name))
+        try:
+            if Path(f"/proc/self/fd/{copy}").readlink() != name:
+                return None
+            stat = os.fstat(copy)
+        finally:
+            os.close(copy)
         if found is not None and not os.path.samestat(found, stat):
             return None  # Distinct open generations can have the same deleted name.
         found = stat

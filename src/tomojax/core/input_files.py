@@ -216,21 +216,24 @@ def check_output(
         pass
 
 
+def _storage_collision(
+    path: Path | None, identity: tuple[int, int] | None, field: str, groups: tuple[InputFiles, ...]
+) -> InvalidParameter | None:
+    if identity is None:
+        return InvalidParameter(field, "cannot verify the mapped output file against live inputs")
+    for group in groups:
+        if source := group.identities.get(identity):
+            return _conflict(path or source, source, group.paths[source], field)
+    return None
+
+
 def _collision(
     path: Path | None, identity: tuple[int, int] | None, field: str, groups: tuple[InputFiles, ...]
 ) -> InvalidParameter | None:
     if not any(group.paths for group in groups):
         return None
     if path is None:
-        # A mapped buffer can still write its open inode after its name is gone.
-        if identity is None:
-            return InvalidParameter(
-                field, "cannot verify the mapped output file against live inputs"
-            )
-        for group in groups:
-            if source := group.identities.get(identity):
-                return _conflict(source, source, group.paths[source], field)
-        return None
+        return _storage_collision(None, identity, field, groups)
     resolved = path.resolve()
     lexical = path.absolute()
     for group in groups:
@@ -249,9 +252,8 @@ def _collision(
             except FileNotFoundError:
                 continue
             key = stat.st_dev, stat.st_ino
-        for group in groups:
-            if source := group.identities.get(key):
-                return _conflict(path, source, group.paths[source], field)
+        if error := _storage_collision(path, key, field, groups):
+            return error
     return None
 
 
