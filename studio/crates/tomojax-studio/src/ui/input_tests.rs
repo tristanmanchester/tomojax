@@ -399,3 +399,124 @@ fn panning_never_drags_the_image_out_of_its_pane() {
         );
     }
 }
+
+/// A one-slice volume of `height` × `width` whose every pixel holds `row * 10000 + column`.
+fn numbered_runtime(height: usize, width: usize) -> Runtime<AppState> {
+    use std::io::Write;
+    let (directory, mut state) = viewing_state();
+    let path = directory.path().join("numbered.npy");
+    std::mem::forget(directory);
+    let mut header =
+        format!("{{'descr': '<f4', 'fortran_order': False, 'shape': (1, {height}, {width}), }}");
+    while !(10 + header.len() + 1).is_multiple_of(64) {
+        header.push(' ');
+    }
+    header.push('\n');
+    let mut file = std::fs::File::create(&path).unwrap();
+    file.write_all(b"\x93NUMPY\x01\x00").unwrap();
+    file.write_all(&(header.len() as u16).to_le_bytes())
+        .unwrap();
+    file.write_all(header.as_bytes()).unwrap();
+    for row in 0..height {
+        for column in 0..width {
+            file.write_all(&((row * 10000 + column) as f32).to_le_bytes())
+                .unwrap();
+        }
+    }
+    drop(file);
+    let mut descriptor = array(["z", "y", "x"], [1, height, width]);
+    descriptor.storage =
+        serde_json::from_value(serde_json::json!({"type":"npy","path":path,"artifact":null}))
+            .unwrap();
+    let asset = &mut state.project.as_mut().unwrap().document.assets[0];
+    asset.arrays.insert("volume".into(), descriptor);
+    state.ui.workspace = Workspace::Explore;
+    state.ui.main_view = PlaneKind::Axial;
+    let mut runtime = runtime(state, (1440., 900.));
+    runtime.update(|s, tx| s.dispatch(UiAction::SetMainView(PlaneKind::Axial), tx));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !runtime.state.imaging.plane(1).is_some_and(|p| p.lossless) {
+        assert!(std::time::Instant::now() < until, "the slice loads");
+        runtime.state.poll();
+        runtime.frame(1. / 60.);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // The slice's arrival slides in the thumbnail strip; let it finish.
+    for _ in 0..90 {
+        runtime.invalidate();
+        runtime.frame(1. / 60.);
+    }
+    runtime
+}
+
+/// Where the middle of pixel (`row`, `column`) of a `shape` image is drawn in the main pane.
+fn pixel_at(runtime: &Runtime<AppState>, shape: [usize; 2], [row, column]: [usize; 2]) -> [f32; 2] {
+    let pane = main_pane(runtime);
+    let aspect = runtime.state.model.planes[&PlaneKind::Axial].aspect();
+    let image = crate::imaging::image_rect(pane, aspect, &runtime.state.display_settings());
+    [
+        image[0] + image[2] * (column as f32 + 0.5) / shape[1] as f32,
+        image[1] + image[3] * (row as f32 + 0.5) / shape[0] as f32,
+    ]
+}
+
+fn readout(runtime: &Runtime<AppState>) -> Option<String> {
+    runtime.state.probe_text(9, PlaneKind::Axial)
+}
+
+#[test]
+fn hovering_over_a_slice_reads_the_stored_pixel_under_the_pointer() {
+    let shape = [30, 40];
+    let mut runtime = numbered_runtime(shape[0], shape[1]);
+    let [x, y] = pixel_at(&runtime, shape, [7, 11]);
+    runtime.pointer_move(x, y);
+    runtime.frame(1. / 60.);
+    let text = readout(&runtime).expect("hovering shows the value");
+    assert!(text.contains("y[7]  x[11]   70011.00000"), "{text}");
+    assert!(!text.contains(" in "), "every pixel is shown: {text}");
+    // With a measuring tool chosen, the pointer still reads the image.
+    runtime.state.ui.inspect_tool = InspectTool::Distance;
+    let [x, y] = pixel_at(&runtime, shape, [20, 3]);
+    runtime.pointer_move(x, y);
+    runtime.frame(1. / 60.);
+    let text = readout(&runtime).expect("hovering shows the value");
+    assert!(text.contains("y[20]  x[3]   200003.00000"), "{text}");
+    // Moving across the slice reads the pixels already on screen; it asks for nothing new.
+    let shown = runtime.state.imaging.plane(1).unwrap().id;
+    for column in 0..shape[1] {
+        let [x, y] = pixel_at(&runtime, shape, [column % shape[0], column]);
+        runtime.pointer_move(x, y);
+        runtime.frame(1. / 60.);
+        runtime.state.poll();
+    }
+    assert_eq!(runtime.state.imaging.plane(1).unwrap().id, shown);
+    assert_eq!(
+        runtime.state.imaging.status(1),
+        &crate::imaging::ImagingStatus::Ready
+    );
+    // Leaving the pane takes the readout away.
+    runtime.pointer_move(5., 5.);
+    runtime.frame(1. / 60.);
+    assert_eq!(readout(&runtime), None);
+}
+
+#[test]
+fn a_slice_shown_one_pixel_in_several_says_so_under_the_pointer() {
+    // Wider than the pane has pixels, so the overview keeps one stored pixel in three.
+    let shape = [12, 3000];
+    let mut runtime = numbered_runtime(shape[0], shape[1]);
+    let stride = runtime.state.imaging.plane(1).unwrap().stride;
+    assert!(stride > 1, "the overview is decimated");
+    let [x, y] = pixel_at(&runtime, shape, [6, 1501]);
+    runtime.pointer_move(x, y);
+    runtime.frame(1. / 60.);
+    let text = readout(&runtime).expect("hovering shows the value");
+    // The value is a stored pixel's, named by its own index, and the readout says how sparse.
+    let column = 1501 / stride * stride;
+    assert!(
+        text.contains(&format!("x[{column}]   {}.00000", 60000 + column)),
+        "{text}"
+    );
+    assert!(text.contains(&format!("1 in {stride}")), "{text}");
+}
+

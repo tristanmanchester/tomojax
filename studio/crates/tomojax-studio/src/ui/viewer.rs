@@ -4,7 +4,7 @@ pub(super) mod fit;
 mod footer;
 mod labels;
 mod marks;
-mod wheel;
+pub(super) mod wheel;
 use fit::{Fit, drawn};
 use footer::image_footer;
 use labels::{axes_label, plane_title};
@@ -529,16 +529,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         surface = surface.child(measurements(state, fit, kind, interactive));
     }
     if interactive {
-        surface = surface
-            .focusable(true)
-            .focus_ring(1.5, -2., axis(kind.axis().unwrap_or(0)))
-            .pointer_buttons([PointerButton::Middle])
-            .on_drag(move |s: &mut AppState, event, tx| {
-                drag::handle(s, (kind, mark, fit), comparison, event, tx)
-            })
-            .on_wheel(wheel::on_wheel(kind, mark, fit))
-            .on_magnify(wheel::on_magnify(mark, fit))
-            .on_double_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::FitView, tx));
+        surface = drag::interactive(surface, (kind, mark, fit), comparison);
     }
     area = area.child(surface);
     if interactive && let Some(readout) = state.probe_text(mark, kind) {
