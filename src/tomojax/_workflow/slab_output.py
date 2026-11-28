@@ -116,8 +116,9 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
         Raises
         ------
         ValueError
-            If the destination shape differs from the requested output grid or
-            its backing file is a live input.
+            If the destination shape differs from the requested output grid,
+            its backing file is a live input, or the mapping's backing file
+            cannot be identified while input files are live.
         """
         import h5py
 

@@ -395,7 +395,15 @@ def test_write_slabs_respects_the_mapped_view(tmp_path, layout):
         np.testing.assert_array_equal(np.load(path), sentinel + 5)
 
 
-@pytest.fixture(params=["pytest", "scratch"])
+def storage_layouts(*layouts):
+    cases = [pytest.param("pytest", layout, id=layout) for layout in layouts]
+    cases.extend(pytest.param("scratch", layout, id=f"scratch-{layout}") for layout in layouts)
+    return pytest.mark.parametrize(
+        ("storage_directory", "layout"), cases, indirect=["storage_directory"]
+    )
+
+
+@pytest.fixture
 def storage_directory(tmp_path, request):
     if request.param == "pytest":
         yield tmp_path
@@ -407,7 +415,7 @@ def storage_directory(tmp_path, request):
         yield Path(directory)
 
 
-@pytest.mark.parametrize("layout", ["dataset", "mapped_view", "external_raw", "virtual"])
+@storage_layouts("dataset", "mapped_view", "external_raw", "virtual")
 def test_write_slabs_preserves_live_input_storage(storage_directory, layout):
     angles = np.arange(7) * 180 / 7
     geometry = tj.ParallelGeometry(tj.Grid(7, 7, 7, 1, 1, 1), tj.Detector(7, 7, 1, 1), angles)
@@ -442,7 +450,7 @@ def test_write_slabs_preserves_live_input_storage(storage_directory, layout):
         np.testing.assert_array_equal(source["data"][:], original)
 
 
-@pytest.mark.parametrize("layout", ["dataset", "mapped_view", "unnamed_map", "unverifiable_map"])
+@storage_layouts("dataset", "mapped_view", "unnamed_map", "unverifiable_map")
 def test_slab_output_protects_input_after_its_hard_link_is_replaced(
     storage_directory, layout, monkeypatch
 ):
