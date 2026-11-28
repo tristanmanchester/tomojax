@@ -225,8 +225,16 @@ Session.due = slow_boundary""",
                 path=str(visible / "result.nxs"),
             )
     assert not (disk / "run").exists()
-    whole = tj.reconstruct(tj.load(disk / "scan.nxs"), "sirt", iterations=8)
-    np.testing.assert_array_equal(tj.load_reconstruction(disk / "result.nxs").volume, whole.volume)
+    # The uninterrupted reference runs on the same machine and device as the resumed solve.
+    whole = str(visible / "whole.nxs")
+    with native(name) as client:
+        ready(client)
+        uninterrupted = f"tj.reconstruct(tj.load({source!r}), 'sirt', iterations=8)"
+        checked(client, "python", code=f"tj.save({whole!r}, {uninterrupted})")
+    np.testing.assert_array_equal(
+        tj.load_reconstruction(disk / "result.nxs").volume,
+        tj.load_reconstruction(disk / "whole.nxs").volume,
+    )
 
 
 def test_detached_job_survives_mcp_restart(tmp_path, monkeypatch, native):
