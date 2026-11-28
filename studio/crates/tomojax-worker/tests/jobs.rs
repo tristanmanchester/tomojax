@@ -331,15 +331,10 @@ fn reconnect_recovers_a_job_after_the_submitter_dies_before_the_sbatch_reply() {
     assert!(!dir.join("runner.json").exists());
 }
 
-// The parent-death signal and pidfds are Linux facilities.
-#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "kills a live runner and checks its child with a pidfd"]
+#[ignore = "kills a live runner and checks that its executor exits"]
 fn a_killed_runner_takes_its_executor_with_it() {
-    use rustix::{
-        event::{PollFd, PollFlags, Timespec, poll},
-        process::{Pid, PidfdFlags, Signal, pidfd_open},
-    };
+    use rustix::process::{Pid, Signal, test_kill_process};
     let root = tempfile::tempdir().unwrap();
     let wrapper = root.path().join("python");
     let script = format!(
@@ -358,24 +353,22 @@ exec '{}' "$@"
     );
     fs::write(&wrapper, script).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut worker = Worker::start(root.path(), "slurm", &wrapper);
+    let mut worker = Worker::start(root.path(), "process", &wrapper);
     let dir = worker.submit("owned", vec![simulate()]);
     let pid = dir.join("work/session/pid");
     until(|| pid.exists());
     let pid = Pid::from_raw(fs::read_to_string(pid).unwrap().trim().parse().unwrap()).unwrap();
-    let child = pidfd_open(pid, PidfdFlags::empty()).unwrap();
     signal(&dir, Signal::KILL);
-    assert_eq!(
-        poll(
-            &mut [PollFd::new(&child, PollFlags::IN)],
-            Some(&Timespec {
-                tv_sec: 5,
-                tv_nsec: 0
-            })
-        )
-        .unwrap(),
-        1
-    );
+    // The executor ignores TERM, so only the runner's death signal (Linux) or its
+    // guard (macOS) can stop it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test_kill_process(pid).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "executor {pid:?} outlived its runner"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
     worker.finished(&dir, "interrupted");
 }
 

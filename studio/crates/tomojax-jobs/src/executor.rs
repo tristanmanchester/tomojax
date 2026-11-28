@@ -7,7 +7,7 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
     time::Duration,
@@ -30,7 +30,7 @@ impl ChildExecutor {
             .append(true)
             .create(true)
             .open(dir.join("log.txt"))?;
-        let mut command = Command::new(python);
+        let mut command = crate::guard::command(python)?;
         command
             .args(["-u", "-m", "tomojax.cli.main", "serve"])
             .env("TMPDIR", dir.join("work/session"))
@@ -40,7 +40,7 @@ impl ChildExecutor {
             .process_group(0);
         let parent = rustix::process::getpid();
         // SAFETY: prctl and getppid are syscalls and no process-shared resources are touched.
-        // macOS has no parent-death signal; there the executor exits when its stdin closes.
+        // On macOS, crate::guard stops the executor with this runner instead.
         unsafe {
             command.pre_exec(move || {
                 #[cfg(target_os = "linux")]
@@ -94,7 +94,10 @@ impl Drop for ChildExecutor {
     fn drop(&mut self) {
         // Each request has already drained its terminal; a process still starting has
         // no live request. A detached job owns no executor after its attempt closes.
-        let _ = self.child.kill();
+        // The executor leads its own group, which also holds the guard on macOS.
+        if let Some(group) = rustix::process::Pid::from_raw(self.child.id() as i32) {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
         let _ = self.child.wait();
     }
 }
