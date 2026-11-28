@@ -109,23 +109,29 @@ pub(super) fn isolated_scene(test: &str, scene: &str) {
         .join("../../..")
         .canonicalize()
         .unwrap();
+    let worker = WorkerCommand::binary().unwrap();
+    assert!(
+        worker.is_file(),
+        "{} is missing: build it first with `cargo build --locked -p tomojax-worker` and the same CARGO_TARGET_DIR",
+        worker.display()
+    );
+    let python = std::env::var_os("TOMOJAX_TEST_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| project_dir.join(".venv/bin/python"));
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--ignored", "--nocapture"])
         .env("TOMOJAX_CONNECTION_FIXTURE", root.path())
         .env("TOMOJAX_CONNECTION_SCENE", scene)
         .env("XDG_CONFIG_HOME", root.path().join("config"))
         .env("TOMOJAX_STUDIO_SETTINGS", root.path().join("studio.json"))
-        .env("TOMOJAX_TEST_WORKER", WorkerCommand::binary().unwrap())
+        .env("TOMOJAX_TEST_WORKER", worker)
         .env(
             "TOMOJAX_TEST_SLOWLINK",
             project_dir.join("tools/slowlink.py"),
         )
-        .env(
-            "TOMOJAX_TEST_PYTHON",
-            std::env::var_os("TOMOJAX_TEST_PYTHON")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| project_dir.join(".venv/bin/python")),
-        )
+        // This computer's TomoJAX is the test interpreter too.
+        .env("TOMOJAX_STUDIO_PYTHON", &python)
+        .env("TOMOJAX_TEST_PYTHON", python)
         .env_remove("TOMOJAX_STUDIO_INPUT")
         .env("JAX_PLATFORMS", "cpu")
         .status()
