@@ -56,7 +56,18 @@ impl Executor {
             .iter()
             .map(OsString::from)
             .chain(assignments.into_iter().flatten())
-            .chain([&options.python, "-u", "-m", "tomojax.cli.main", "serve"].map(OsString::from))
+            // -P keeps files in the working directory from shadowing Python modules.
+            .chain(
+                [
+                    &options.python,
+                    "-P",
+                    "-u",
+                    "-m",
+                    "tomojax.cli.main",
+                    "serve",
+                ]
+                .map(OsString::from),
+            )
             .collect::<Vec<_>>();
         let mut command = if options.session.is_empty() {
             tomojax_jobs::guard::command(&args[0])?

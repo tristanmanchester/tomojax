@@ -32,7 +32,8 @@ impl ChildExecutor {
             .open(dir.join("log.txt"))?;
         let mut command = crate::guard::command(python)?;
         command
-            .args(["-u", "-m", "tomojax.cli.main", "serve"])
+            // -P keeps files in the working directory from shadowing Python modules.
+            .args(["-P", "-u", "-m", "tomojax.cli.main", "serve"])
             .env("TMPDIR", dir.join("work/session"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

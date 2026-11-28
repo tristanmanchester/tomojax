@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Studio and the MCP server start TomoJAX's Python with `-P`, so a file in the working directory named like a Python module (`queue.py`, `json.py`) no longer stops it.
 - In Studio's 3D view, dragging turns the volume with the pointer, each wheel notch zooms by the toolbar's 1.25× step, and middle-drag or Shift-drag pans.
 - A connection to a host whose name resolves to several addresses waits for the one that answers, and Studio shows which address SSH is trying.
 - Studio and the worker build on macOS. When the data host runs another platform, Studio sends it the matching worker: one beside its own, a cached copy, or the worker from the same-version `tomojax-studio` wheel on PyPI, checked against the index's SHA-256. `TOMOJAX_WORKER_INDEX` names another package index.

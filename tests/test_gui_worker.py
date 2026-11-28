@@ -133,6 +133,23 @@ def client(schema, tmp_path):
                 proc.wait(8)
 
 
+def test_executor_starts_beside_a_file_named_like_a_standard_module(tmp_path):
+    # A user's folder may hold queue.py or json.py; the executor must not import them.
+    (tmp_path / "queue.py").write_text("raise SystemExit('imported the working directory')\n")
+    proc = subprocess.Popen(
+        command(), cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert proc.stdout is not None
+        assert json.loads(proc.stdout.readline())["type"] == "ready"
+        while (row := json.loads(proc.stdout.readline()))["state"] == "starting":
+            pass
+        assert row["state"] == "ready", row
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def test_cli_handshake_and_terminal_pairing(schema):
     requests = [
         dict(id="d", command=dict(type="devices")),
