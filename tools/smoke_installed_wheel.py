@@ -138,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
                 str(python),
                 "-c",
                 "from pathlib import Path; import jax, tomojax; "
-                f"assert Path({str(venv)!r}) in Path(tomojax.__file__).resolve().parents; "
+                f"venv = Path({str(venv)!r}).resolve(); "
+                "assert venv in Path(tomojax.__file__).resolve().parents; "
                 f"assert jax.default_backend() == {'gpu' if args.extra == 'cuda12' else 'cpu'!r}; "
                 "print('Installed:', tomojax.__file__); print('Devices:', jax.devices())",
             ],
