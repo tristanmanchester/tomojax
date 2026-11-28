@@ -361,6 +361,8 @@ impl PlaneData {
 #[derive(Clone, Debug)]
 pub struct VolumeData {
     pub id: u64,
+    /// The stored array the samples come from: equal for every preview of one array.
+    pub source: u64,
     /// Normalized scalar half floats, C order (z,y,x); original values use scalar_range.
     pub texels: Arc<[u16]>,
     pub shape: [usize; 3],

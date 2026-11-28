@@ -28,6 +28,8 @@ struct Resident {
     texture: wgpu::Texture,
     bind: wgpu::BindGroup,
     uploaded_z: usize,
+    /// Measured GPU milliseconds per framebuffer pixel of a ray pass through this volume.
+    ms_per_pixel: Option<f32>,
 }
 
 pub(super) struct GpuFrame<'a> {
@@ -41,6 +43,8 @@ pub(super) struct GpuFrame<'a> {
 pub(super) struct VolumeGpu {
     active: Option<Resident>,
     pending: Option<Resident>,
+    /// A coarser preview of the same array, kept for turning on a GPU too slow for the fine one.
+    coarse: Option<Resident>,
     uniform: wgpu::Buffer,
     lut: wgpu::Texture,
     lut_view: wgpu::TextureView,
@@ -48,16 +52,16 @@ pub(super) struct VolumeGpu {
     last_settings: Option<VolumeSettings>,
     pub draws: u64,
     timer: Option<GpuTimer>,
-    /// Measured GPU milliseconds per framebuffer pixel of the ray pass.
-    ms_per_pixel: Option<f32>,
-    /// The size and motion of the pass being timed.
-    timed: Option<((u32, u32), bool)>,
+    /// The size and motion of the pass being timed, and whether it read the coarse volume.
+    timed: Option<((u32, u32), bool, bool)>,
     /// Measured passes: moving, framebuffer pixels, GPU milliseconds.
     pub timings: Vec<(bool, (u32, u32), f32)>,
     /// Seconds since the picture's settings last changed.
     still_for: f64,
     /// The last frame drawn was a moving one, so a sharp one is owed.
     drawn_moving: bool,
+    /// The last frame drawn read the coarse volume.
+    drawn_coarse: bool,
     /// The still picture at the pane's full pixels, drawn band by band behind the one shown.
     refine: Option<Refine>,
 }
@@ -78,6 +82,19 @@ const MOVING_BUDGET_MS: f32 = 6.;
 const STILL_BUDGET_MS: f32 = 25.;
 /// The coarsest framebuffer scale a picture drops to.
 const MIN_SCALE: f32 = 0.15;
+/// Voxels a preview may hold to be kept as the coarse volume for turning.
+const COARSE_VOXELS: usize = 256 * 256 * 256;
+
+/// Whether a moving picture is drawn from the coarse volume: within the moving budget the fine
+/// one would keep under two thirds of the pane's pixels a side, upscaled into blocks, and the
+/// coarse one keeps more. Both costs per pixel must be measured.
+pub(super) fn turns_on_coarse(fine: Option<f32>, coarse: Option<f32>, pixels: f32) -> bool {
+    let (Some(fine), Some(coarse)) = (fine, coarse) else {
+        return false;
+    };
+    let fine = fitting_scale(fine, pixels, MOVING_BUDGET_MS);
+    fine < 2. / 3. && fitting_scale(coarse, pixels, MOVING_BUDGET_MS) > fine
+}
 
 /// The framebuffer scale whose ray pass fits `budget` milliseconds on a pane of `pixels`,
 /// given the measured cost per pixel: ray cost grows with the pixel count, so the linear
@@ -116,6 +133,7 @@ impl VolumeGpu {
         Self {
             active: None,
             pending: None,
+            coarse: None,
             uniform,
             lut,
             lut_view,
@@ -123,11 +141,11 @@ impl VolumeGpu {
             last_settings: None,
             draws: 0,
             timer: None,
-            ms_per_pixel: None,
             timed: None,
             timings: Vec::new(),
             still_for: 0.,
             drawn_moving: false,
+            drawn_coarse: false,
             refine: None,
         }
     }
@@ -180,6 +198,7 @@ impl VolumeGpu {
             texture,
             bind,
             uploaded_z: 0,
+            ms_per_pixel: None,
         }
     }
 
@@ -216,7 +235,19 @@ impl VolumeGpu {
         self.still_for = if changed { 0. } else { self.still_for + dt };
         let moving = settings.interacting || self.still_for < SETTLE;
         let limit = device.limits().max_texture_dimension_2d as f32;
-        let (size, full) = self.sizes(canvas, moving, limit);
+        let cost = |r: &Option<Resident>| r.as_ref().and_then(|r| r.ms_per_pixel);
+        let on_coarse = moving
+            && turns_on_coarse(
+                cost(&self.active),
+                cost(&self.coarse),
+                canvas[2] * canvas[3],
+            );
+        let source = if on_coarse {
+            &self.coarse
+        } else {
+            &self.active
+        };
+        let (size, full) = self.sizes(canvas, moving, limit, cost(source));
         // Motion alone does not change the picture; the switch from moving to still does.
         dirty |= changed || (self.drawn_moving && !moving);
         if self.frame.as_ref().is_none_or(|f| f.size != size) {
@@ -224,9 +255,15 @@ impl VolumeGpu {
             self.frame = Some(ImageTexture::new(device, pipes, id, size, FRAME_FORMAT));
             dirty = true;
         }
-        let Some(active) = &self.active else {
+        let drawn = if on_coarse {
+            &self.coarse
+        } else {
+            &self.active
+        };
+        let Some(drawn) = drawn else {
             return false;
         };
+        dirty |= on_coarse != self.drawn_coarse;
         if dirty {
             queue.write_texture(
                 self.lut.as_image_copy(),
@@ -238,21 +275,22 @@ impl VolumeGpu {
                 },
                 self.lut.size(),
             );
-            let uniform = camera(&active.data, settings, size);
+            let uniform = camera(&drawn.data, settings, size);
             queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
             if let Some(frame) = &self.frame {
                 let timed = timed_pass(
                     &mut self.timer,
                     encoder,
                     pipes,
-                    &active.bind,
+                    &drawn.bind,
                     &frame.view,
                     None,
                 );
                 if timed {
-                    self.timed = Some((size, moving));
+                    self.timed = Some((size, moving, on_coarse));
                 }
             }
+            self.drawn_coarse = on_coarse;
             self.last_settings = Some(settings.clone());
             self.draws += 1;
             self.drawn_moving = moving;
@@ -319,7 +357,22 @@ impl VolumeGpu {
         if pending.uploaded_z < nz {
             return false;
         }
-        self.active = self.pending.take();
+        let previous = std::mem::replace(&mut self.active, self.pending.take());
+        if let Some(fine) = &mut self.active {
+            // Until it is timed, a new volume costs what the last one did.
+            fine.ms_per_pixel = previous.as_ref().and_then(|p| p.ms_per_pixel);
+            // A coarser pass of the same array stays for turning; anything else goes.
+            let coarser = |r: &Resident| {
+                r.data.source == fine.data.source
+                    && r.data.stride > fine.data.stride
+                    && r.data.shape.iter().product::<usize>() <= COARSE_VOXELS
+            };
+            if let Some(previous) = previous.filter(coarser) {
+                self.coarse = Some(previous);
+            } else if !self.coarse.as_ref().is_some_and(coarser) {
+                self.coarse = None;
+            }
+        }
         true
     }
 
@@ -328,14 +381,22 @@ impl VolumeGpu {
         let Some(ms) = self.timer.as_mut().and_then(|t| t.poll(device)) else {
             return;
         };
-        let Some((size, moving)) = self.timed.take() else {
+        let Some((size, moving, coarse)) = self.timed.take() else {
             return;
         };
         self.timings.push((moving, size, ms));
+        let timed = if coarse {
+            &mut self.coarse
+        } else {
+            &mut self.active
+        };
+        let Some(timed) = timed else {
+            return;
+        };
         // A pass slower than the last estimate counts at once; a faster one half way, so one
         // quick frame does not overshoot the next.
         let measured = ms / (size.0 * size.1).max(1) as f32;
-        self.ms_per_pixel = Some(match self.ms_per_pixel {
+        timed.ms_per_pixel = Some(match timed.ms_per_pixel {
             Some(known) if measured < known => (known + measured) / 2.,
             _ => measured,
         });
@@ -344,15 +405,19 @@ impl VolumeGpu {
     /// The framebuffer for this frame, and the pane's full pixels: as many as the budget
     /// allows, on a 16-pixel grid so a settling scale reuses its framebuffer. Until the cost is
     /// known, a half-size first frame measures it.
-    fn sizes(&self, canvas: [f32; 4], moving: bool, limit: f32) -> ((u32, u32), (u32, u32)) {
+    fn sizes(
+        &self,
+        canvas: [f32; 4],
+        moving: bool,
+        limit: f32,
+        ms_per_pixel: Option<f32>,
+    ) -> ((u32, u32), (u32, u32)) {
         let budget = if moving {
             MOVING_BUDGET_MS
         } else {
             STILL_BUDGET_MS
         };
-        let scale = self
-            .ms_per_pixel
-            .map_or(0.5, |k| fitting_scale(k, canvas[2] * canvas[3], budget));
+        let scale = ms_per_pixel.map_or(0.5, |k| fitting_scale(k, canvas[2] * canvas[3], budget));
         let largest = limit / canvas[2].max(canvas[3]).max(1.);
         let snap = |n: f32, factor: f32| ((n * factor / 16.).round().max(1.) * 16.) as u32;
         let full = (
@@ -396,7 +461,7 @@ impl VolumeGpu {
             image: ImageTexture::new(device, pipes, active.data.id, full, FRAME_FORMAT),
             rows_done: 0,
         });
-        let rows = self
+        let rows = active
             .ms_per_pixel
             .map_or(64., |k| STILL_BUDGET_MS / (k * full.0 as f32));
         let band = (rows as u32).max(16).min(full.1 - refine.rows_done);
@@ -411,7 +476,7 @@ impl VolumeGpu {
             &refine.image.view,
             rows,
         ) {
-            self.timed = Some(((full.0, band), false));
+            self.timed = Some(((full.0, band), false, false));
         }
         refine.rows_done += band;
         if refine.rows_done >= full.1 {
@@ -672,7 +737,26 @@ mod invert_tests {
 
 #[cfg(test)]
 mod scale_tests {
-    use super::{MIN_SCALE, MOVING_BUDGET_MS, STILL_BUDGET_MS, fitting_scale};
+    use super::{MIN_SCALE, MOVING_BUDGET_MS, STILL_BUDGET_MS, fitting_scale, turns_on_coarse};
+
+    #[test]
+    fn a_turning_picture_stays_sharp_on_a_gpu_too_slow_for_the_fine_volume() {
+        let pixels = 1728. * 928.;
+        // The fine volume costs 25 times the moving budget at full size: turning on it would
+        // keep a fifth of the pane's pixels a side. The coarse one fits at full size.
+        let fine = 25. * MOVING_BUDGET_MS / pixels;
+        let coarse = 0.8 * MOVING_BUDGET_MS / pixels;
+        assert!(turns_on_coarse(Some(fine), Some(coarse), pixels));
+        // A GPU that turns the fine volume at two thirds of the pane's pixels or more keeps it.
+        assert!(!turns_on_coarse(
+            Some(2. * MOVING_BUDGET_MS / pixels),
+            Some(coarse),
+            pixels
+        ));
+        // Until both costs are measured, the fine volume is drawn and its cost learned.
+        assert!(!turns_on_coarse(None, Some(coarse), pixels));
+        assert!(!turns_on_coarse(Some(fine), None, pixels));
+    }
 
     #[test]
     fn a_picture_keeps_as_many_pixels_as_its_frame_budget_allows() {
