@@ -81,6 +81,8 @@ K11-52544 has 8,000 views. Reconstructing the full volume reads 88.47 GB of samp
 
 In a separate three-repeat comparison on exclusive 40-core nodes, sharing one raw reader and flat-weight fit reduced the eight-Blackwell full-volume Fourier median from 38.99 to 28.64 s. The flat fit on the last worker fell from 12.24 to 1.50 s, compilation from 14.84 to 4.98 s, and the first write began at 10.91 s instead of 29.67 s. Fourier on one Blackwell took 24.71 s. Reading and writing the full volume concurrently with one writer took 14.65 s without reconstruction.
 
+On V100S, full-volume Fourier fell from 79.25 to 41.18 s on one card and from 41.82 to 40.50 s on four. The four-card ranges overlapped (38.72–44.22 s before and 37.55–41.62 s after). After the change, the four-card writer spent 18.27 s writing and flushing the volume. The warm read and write together took 16.70 s with one writer and 13.23 s with four. On two V100S cards, 256-row FBP rose from 27.65 to 29.71 s. Its first write moved from 9.38 to 11.03 s.
+
 On eight Blackwells the 256-row FBP median fell from 13.15 to 11.10 s. LEAP took 9.24 s, ASTRA 10.86 s, and TIGRE 11.75 s on the converted input. Four-card full-volume Fourier used 26.62 GiB of host memory on V100S in the native half-acquisition comparison. The largest central-slice relative L2 difference across its 36 candidate runs was 2.32 × 10⁻⁶ against single-card reconstruction.
 
 ### Multiple GPUs
