@@ -103,7 +103,7 @@ pub(crate) struct Queue {
     waiting: VecDeque<(u64, Sender<Value>)>,
     active: Option<(u64, Sender<Value>)>,
     // A script that drops early still owns its outstanding replies.
-    requests: HashMap<String, (u64, Sender<Value>)>,
+    requests: HashMap<String, (Sender<Value>, bool)>,
 }
 
 impl Queue {
@@ -136,11 +136,14 @@ impl Queue {
         }
         Some(tx.clone())
     }
-    pub fn track(&mut self, id: &str, ticket: u64, tx: Sender<Value>) {
-        self.requests.insert(id.into(), (ticket, tx));
+    pub fn track(&mut self, id: &str, tx: Sender<Value>, checkpoint: bool) {
+        self.requests.insert(id.into(), (tx, checkpoint));
+    }
+    pub fn may_checkpoint(&self) -> bool {
+        self.requests.values().any(|(_, checkpoint)| *checkpoint)
     }
     pub fn reply(&mut self, id: &str, row: &Value, terminal: bool) -> bool {
-        if let Some((_, send)) = self.requests.get(id) {
+        if let Some((send, _)) = self.requests.get(id) {
             let _ = send.send(row.clone());
             if terminal {
                 self.requests.remove(id);

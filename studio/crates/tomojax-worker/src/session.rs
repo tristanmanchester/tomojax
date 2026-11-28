@@ -5,7 +5,9 @@ use crate::{
     files, transfer,
     wire::{Input, Outbox, Reply},
 };
+mod shutdown;
 mod work;
+use shutdown::may_checkpoint;
 pub use work::Output;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -53,6 +55,7 @@ enum Side {
 }
 
 struct Active {
+    may_checkpoint: bool,
     reply: Reply,
     fetch: bool,
     side: Side,
@@ -69,7 +72,7 @@ struct Token {
 pub struct Session {
     opts: Options,
     pub out: Outbox,
-    pub closing: Option<Instant>,
+    pub shutdown_deadline: Option<Instant>,
     shutdown: Option<Reply>,
     pub executor: Option<Executor>,
     generation: u64,
@@ -107,7 +110,7 @@ impl Session {
         Ok(Self {
             opts,
             out,
-            closing: None,
+            shutdown_deadline: None,
             shutdown: None,
             executor: None,
             generation: 0,
@@ -142,7 +145,7 @@ impl Session {
     }
 
     pub fn tick(&mut self) -> Result<()> {
-        if self.closing.is_none()
+        if self.shutdown_deadline.is_none()
             && let Some(placement) = &mut self.placement
         {
             let idle =
@@ -156,7 +159,10 @@ impl Session {
                 None => {}
             }
         }
-        if self.closing.is_none() && self.executor.is_none() && Instant::now() >= self.retry {
+        if self.shutdown_deadline.is_none()
+            && self.executor.is_none()
+            && Instant::now() >= self.retry
+        {
             self.generation += 1;
             self.state("starting", Value::Null);
             match Executor::start(&self.opts, self.generation, &self.events, self.cpu_only) {
@@ -182,7 +188,7 @@ impl Session {
         }
         self.retry = Instant::now() + self.delay;
         self.delay = (self.delay * 2).min(Duration::from_secs(300));
-        if self.closing.is_none() {
+        if self.shutdown_deadline.is_none() {
             self.state("gone", json!(reason));
         }
         let failed = self
@@ -211,7 +217,7 @@ impl Session {
 
     pub fn script(&mut self, action: crate::inline::Action) {
         use crate::inline::Action;
-        if self.closing.is_some() {
+        if self.shutdown_deadline.is_some() {
             return;
         }
         match action {
@@ -235,16 +241,12 @@ impl Session {
                         let error = json!({"type":"protocol_error","request":id,"kind":"invalid_request","message":e.to_string()});
                         let _ = tx.send(error);
                     } else {
-                        self.scripts.track(id, ticket, tx);
+                        self.scripts.track(id, tx, may_checkpoint(&row["command"]));
                     }
                 }
             }
         }
     }
-    pub fn expired(&mut self) {
-        self.gone(self.generation, "executor did not shut down".into());
-    }
-
     pub fn diagnostic(&mut self, generation: u64, message: String) {
         if self.generation == generation && self.executor.is_some() {
             if self.root.is_none() {
@@ -493,7 +495,10 @@ impl Session {
                 "eight unchanneled fetches pending"
             );
         }
-        ensure!(self.active.len() < 1024, "too many pending requests");
+        ensure!(
+            kind == "shutdown" || self.active.len() < 1024,
+            "too many pending requests"
+        );
         ensure!(
             matches!(kind, "shutdown" | "fetch" | "job" | "jobs") || self.permanent.len() < 100000,
             "session id limit reached"
@@ -523,6 +528,7 @@ impl Session {
         self.active.insert(
             r.id.clone(),
             Active {
+                may_checkpoint: may_checkpoint(cmd),
                 fetch: kind == "fetch",
                 side,
                 sequence,
@@ -617,14 +623,6 @@ impl Session {
                 status["requests"][id] = json!("running");
             }
         }
-    }
-
-    pub fn finish_shutdown(&mut self) -> bool {
-        if let Some(reply) = self.shutdown.take() {
-            self.out.send(reply.result(json!({"type":"ack"})));
-            return false;
-        }
-        true
     }
 
     fn fast(&mut self, kind: &str, cmd: &Value, reply: &Reply) -> Result<()> {
@@ -747,31 +745,10 @@ impl Session {
     }
 
     pub fn flush(&mut self) {
-        if let Err(e) = self.flush_deferred() {
+        if self.shutdown_deadline.is_none()
+            && let Err(e) = self.flush_deferred()
+        {
             self.gone(self.generation, e.to_string());
-        }
-    }
-
-    pub fn stop(&mut self) {
-        if self.closing.is_some() {
-            return;
-        }
-        self.jobs.stop_inline();
-        self.closing = Some(Instant::now());
-        self.scripts = Default::default();
-        let local = self
-            .active
-            .values()
-            .filter(|a| a.side == Side::Native)
-            .map(|a| a.reply.id.clone())
-            .collect::<Vec<_>>();
-        for id in local {
-            self.cancel(&id, "canceled", "canceled");
-        }
-        if self.root.is_none() {
-            self.executor.take();
-        } else if let Some(executor) = &mut self.executor {
-            executor.eof();
         }
     }
 }

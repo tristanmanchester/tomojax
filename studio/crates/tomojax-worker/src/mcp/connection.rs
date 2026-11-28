@@ -86,9 +86,7 @@ impl Connections {
         if let Some((_, session)) = self.current.lock().await.take() {
             self.history
                 .retire(&session.inventory.borrow().space, reason);
-            session.stop.send_replace(true);
-            let mut state = session.inventory.clone();
-            let _ = state.wait_for(|s| s.failure.is_some()).await;
+            session.shutdown().await;
         }
     }
 
@@ -157,7 +155,7 @@ impl Reply {
 }
 struct Pending {
     activity: Option<super::activity::Activity>,
-    upload_ready: Option<oneshot::Sender<()>>,
+    admitted: Option<oneshot::Sender<()>>,
     done: oneshot::Sender<Result<Reply>>,
     bytes: Vec<u8>,
 }
@@ -321,10 +319,35 @@ impl Session {
     }
 }
 impl Transport {
+    // Keep reading the connector's stdout while the worker cancels its executor.
+    // A live worker reports progress on shutdown when it needs the checkpoint grace.
+    async fn shutdown(&self) {
+        let short = Duration::from_secs(2);
+        let (started, progress) = oneshot::channel();
+        let drain = async {
+            let _ = self.begin(json!({"type":"shutdown"}), Some(started)).await;
+            let mut state = self.inventory.clone();
+            let _ = state.wait_for(|s| s.failure.is_some()).await;
+        };
+        tokio::pin!(drain);
+        tokio::select! {
+            () = &mut drain => return,
+            Ok(()) = progress => {
+                if tokio::time::timeout(studio_core::protocol::CHECKPOINT_GRACE + short, drain).await.is_ok() {
+                    return;
+                }
+            }
+            _ = tokio::time::sleep(short) => {}
+        }
+        self.stop.send_replace(true);
+        let mut state = self.inventory.clone();
+        let _ = state.wait_for(|s| s.failure.is_some()).await;
+    }
+
     async fn begin(
         &self,
         command: Value,
-        upload_ready: Option<oneshot::Sender<()>>,
+        admitted: Option<oneshot::Sender<()>>,
     ) -> Result<(String, oneshot::Receiver<Result<Reply>>)> {
         let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
         let mut line = serde_json::to_vec(&json!({"id":id,"command":command}))?;
@@ -345,7 +368,7 @@ impl Transport {
                 id.clone(),
                 Pending {
                     activity: super::activity::CURRENT.try_with(Clone::clone).ok(),
-                    upload_ready,
+                    admitted,
                     done,
                     bytes: Vec::new(),
                 },
@@ -405,10 +428,8 @@ fn progress(pending: &PendingCalls, row: &Value) -> Result<()> {
     let owner = row["request"].as_str().context("Missing progress owner")?;
     let mut pending = pending.lock().unwrap();
     if let Some(call) = pending.as_mut().and_then(|calls| calls.get_mut(owner)) {
-        if row["stage"] == "upload_ready" {
-            if let Some(ready) = call.upload_ready.take() {
-                let _ = ready.send(());
-            }
+        if let Some(ready) = call.admitted.take() {
+            let _ = ready.send(());
         } else if let Some(activity) = &call.activity {
             activity.record(&row["record"]);
         }

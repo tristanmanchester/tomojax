@@ -457,10 +457,12 @@ impl Engine {
     /// the project; unfinished requests must be recorded as interrupted.
     pub fn drain_shutdown(&mut self, grace: Duration) -> Vec<EngineEvent> {
         let mut events = Vec::new();
-        if matches!(self.lifecycle, Lifecycle::Ready | Lifecycle::Starting)
-            && let Err(error) = self.shutdown()
-        {
-            events.push(EngineEvent::Diagnostic(error));
+        let mut shutdown = None;
+        if matches!(self.lifecycle, Lifecycle::Ready | Lifecycle::Starting) {
+            match self.shutdown() {
+                Ok(id) => shutdown = Some(id),
+                Err(error) => events.push(EngineEvent::Diagnostic(error)),
+            }
         }
         if self.lifecycle == Lifecycle::Exited {
             return events;
@@ -469,6 +471,17 @@ impl Engine {
         let mut forced = false;
         loop {
             let next = self.poll();
+            if !forced
+                && next.iter().any(|event| {
+                    matches!(event,
+                        EngineEvent::Reply {response: Response::Progress {request, ..}, ..}
+                        if Some(request) == shutdown.as_ref()
+                    )
+                })
+            {
+                shutdown = None;
+                deadline = Instant::now() + crate::protocol::CHECKPOINT_GRACE + grace;
+            }
             let ended = next
                 .iter()
                 .any(|event| matches!(event, EngineEvent::Disconnected { .. }));

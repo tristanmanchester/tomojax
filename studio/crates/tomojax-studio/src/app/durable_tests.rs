@@ -273,9 +273,77 @@ fn late_receipt_is_read_after_the_scheduler_reports_interruption() {
 #[test]
 #[ignore = "pauses a real inline solve, cancels it and resumes its checkpoint"]
 fn resume_a_paused_job_and_a_canceled_checkpoint() {
+    resume_inline_solve(false, None);
+}
+
+#[test]
+#[ignore = "quits Studio during a real inline solve, reopens the project and resumes it"]
+fn resume_an_inline_checkpoint_after_quit() {
+    use crate::app::connection_tests::isolated_scene;
+    if let Ok(scene) = std::env::var("TOMOJAX_CONNECTION_SCENE") {
+        resume_inline_solve(true, (scene == "named").then_some("Beamline"));
+    } else {
+        for scene in ["local", "named"] {
+            isolated_scene(
+                "app::durable::tests::resume_an_inline_checkpoint_after_quit",
+                scene,
+            );
+        }
+    }
+}
+
+fn wait_job(s: &mut AppState, id: &str, why: &str, predicate: impl Fn(&Job) -> bool) {
+    let until = Instant::now() + Duration::from_secs(120);
+    loop {
+        s.poll();
+        let job = s
+            .project
+            .as_ref()
+            .unwrap()
+            .document
+            .jobs
+            .iter()
+            .find(|j| j.id == id)
+            .unwrap();
+        if predicate(job) {
+            break;
+        }
+        assert!(
+            Instant::now() < until && job.status.active(),
+            "{why}: {:?}, {:?}, {:?}",
+            job.status,
+            job.error,
+            s.model.error
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn resume_inline_solve(quit: bool, connection: Option<&str>) {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
-    state.open_project(tmp.path(), true).unwrap();
+    let project = tmp.path().join("Study");
+    if let Some(name) = connection {
+        use studio_core::connection::Profile;
+        let profile = serde_json::from_value(json!({
+            "python":std::env::var("TOMOJAX_TEST_PYTHON").unwrap(),
+            "results":tmp.path(),
+        }))
+        .unwrap();
+        Profile::save(name, None, &profile).unwrap();
+        state.files.new_connection = Some(name.into());
+    }
+    state.open_project(&project, true).unwrap();
+    if connection.is_some() {
+        use crate::app::connection_tests::wait;
+        wait(&mut state, "results folder", |s| s.files.listing.is_some());
+        state
+            .file_action(files::Action::Accept, &mut rune::Tx::default())
+            .unwrap();
+        wait(&mut state, "verified results folder", |s| {
+            s.engine.as_ref().is_some()
+        });
+    }
     let scan = run(
         &mut state,
         "simulate",
@@ -292,47 +360,30 @@ fn resume_a_paused_job_and_a_canceled_checkpoint() {
         .unwrap()
         .pop()
         .unwrap();
-    let wait = |s: &mut AppState, why: &str, predicate: &dyn Fn(&Job) -> bool| {
-        let until = Instant::now() + Duration::from_secs(120);
-        loop {
-            s.poll();
-            let job = s
-                .project
-                .as_ref()
-                .unwrap()
-                .document
-                .jobs
-                .iter()
-                .find(|j| j.id == id)
-                .unwrap();
-            if predicate(job) {
-                break;
-            }
-            assert!(
-                Instant::now() < until && job.status.active(),
-                "{why}: {:?}, {:?}, {:?}",
-                job.status,
-                job.error,
-                s.model.error
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    wait(&mut state, "solver began", &|j| {
+    wait_job(&mut state, &id, "solver began", |j| {
         j.telemetry
             .tasks
             .iter()
             .any(|t| t.unit == "iterations" && t.done > 0)
     });
-    state.control_job(&id, "pause").unwrap();
-    wait(&mut state, "paused", &|j| j.status == JobStatus::Paused);
-    state.control_job(&id, "resume").unwrap();
-    wait(&mut state, "resumed", &|j| {
-        j.status == JobStatus::Running && j.script.as_ref().is_some_and(|s| !s.pause_requested)
-    });
-    state.control_job(&id, "cancel").unwrap();
-    wait(&mut state, "checkpoint saved", &|j| {
-        j.status == JobStatus::Canceled
+    let stopped = if quit {
+        state.shutdown();
+        drop(state);
+        state = AppState::init();
+        state.open_project(&project, false).unwrap();
+        JobStatus::Interrupted
+    } else {
+        state.control_job(&id, "pause").unwrap();
+        wait_job(&mut state, &id, "paused", |j| j.status == JobStatus::Paused);
+        state.control_job(&id, "resume").unwrap();
+        wait_job(&mut state, &id, "resumed", |j| {
+            j.status == JobStatus::Running && j.script.as_ref().is_some_and(|s| !s.pause_requested)
+        });
+        state.control_job(&id, "cancel").unwrap();
+        JobStatus::Canceled
+    };
+    wait_job(&mut state, &id, "checkpoint saved", |j| {
+        j.status == stopped
             && j.script
                 .as_ref()
                 .and_then(|s| s.checkpoint.as_ref())

@@ -18,7 +18,7 @@ fn executable(path: &Path, script: &str) {
     fs::write(path, script).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
-fn wait(state: &mut AppState, why: &str, done: impl Fn(&AppState) -> bool) {
+pub(super) fn wait(state: &mut AppState, why: &str, done: impl Fn(&AppState) -> bool) {
     let until = Instant::now() + Duration::from_secs(35);
     while !done(state) {
         state.poll();
@@ -103,7 +103,7 @@ fn named_project_reads_and_reconnects() {
     }
 }
 
-fn isolated_scene(test: &str, scene: &str) {
+pub(super) fn isolated_scene(test: &str, scene: &str) {
     let root = tempfile::tempdir().unwrap();
     let project_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
