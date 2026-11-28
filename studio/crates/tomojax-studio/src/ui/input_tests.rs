@@ -375,3 +375,27 @@ fn a_zoomed_image_reaches_the_edges_of_its_pane() {
     let edge = under(&runtime, [0.03, 0.5]);
     assert!((0. ..=1.).contains(&edge[0]), "{edge:?}");
 }
+
+#[test]
+fn panning_never_drags_the_image_out_of_its_pane() {
+    let mut runtime = view_runtime(PlaneKind::Axial);
+    let pane = main_pane(&runtime);
+    let aspect = runtime.state.model.planes[&PlaneKind::Axial].aspect();
+    let fitted = crate::imaging::image_rect(pane, aspect, &Default::default());
+    for by in [[5000., 0.], [-9000., 4000.]] {
+        let [x, y] = [pane[0] + pane[2] / 2., pane[1] + pane[3] / 2.];
+        runtime.pointer_move(x, y);
+        runtime.button_down(x, y, PointerButton::Middle);
+        runtime.pointer_move(x + by[0], y + by[1]);
+        runtime.button_up(x + by[0], y + by[1], PointerButton::Middle);
+        runtime.frame(1. / 60.);
+        let drawn = crate::imaging::image_rect(pane, aspect, &runtime.state.display_settings());
+        // A quarter of the image still overlaps the square it fits at 100%.
+        let overlap = |a: f32, aw: f32, b: f32, bw: f32| (a + aw).min(b + bw) - a.max(b);
+        assert!(
+            overlap(drawn[0], drawn[2], fitted[0], fitted[2]) >= fitted[2] * 0.249
+                && overlap(drawn[1], drawn[3], fitted[1], fitted[3]) >= fitted[3] * 0.249,
+            "{drawn:?} against {fitted:?}"
+        );
+    }
+}
