@@ -107,6 +107,8 @@ pub struct AppState {
     pub(crate) files: files::FilePanel,
     relay: Option<Vec<String>>,
     pane_edges: [usize; 8],
+    /// Voxels a side the 3D pane can show: its pixels on the longer side.
+    volume_edge: usize,
     pub(crate) catalog: SchemaCatalog,
     pending: HashMap<String, Pending>,
     jobs: JobSession,
@@ -173,6 +175,7 @@ impl AppState {
             files: Default::default(),
             relay: None,
             pane_edges: [1024; 8],
+            volume_edge: 256,
             catalog,
             pending: HashMap::new(),
             jobs: JobSession::default(),

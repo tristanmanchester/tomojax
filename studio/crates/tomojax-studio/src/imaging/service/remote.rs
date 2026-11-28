@@ -267,6 +267,11 @@ impl Remote {
         None
     }
 
+    /// Planes are on their way from the worker.
+    pub(super) fn busy(&self) -> bool {
+        !self.flights.is_empty()
+    }
+
     pub(super) fn poll(&self) -> Option<Completion> {
         self.completed.as_ref()?.try_recv().ok()
     }
