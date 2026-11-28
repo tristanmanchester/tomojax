@@ -281,20 +281,30 @@ proptest! {
 
 const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(120);
 
-// Wait for a fixture message or EOF, with a watchdog for broken fixtures.
+// Wait for a fixture message or EOF, with a watchdog for broken fixtures. This uses
+// select: macOS's poll never reports a FIFO whose writers have all closed.
 fn readable<R: Read + AsRawFd>(reader: &BufReader<R>) {
     if reader.buffer().is_empty() {
-        let mut fd = libc::pollfd {
-            fd: reader.get_ref().as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
+        let fd = reader.get_ref().as_raw_fd();
+        // SAFETY: reader owns the open fd, below FD_SETSIZE in a test process, and select
+        // receives a set and a timeout that live for the call.
+        let ready = unsafe {
+            let mut set: libc::fd_set = std::mem::zeroed();
+            libc::FD_ZERO(&mut set);
+            libc::FD_SET(fd, &mut set);
+            let mut timeout = libc::timeval {
+                tv_sec: WATCHDOG.as_secs() as _,
+                tv_usec: 0,
+            };
+            libc::select(
+                fd + 1,
+                &mut set,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut timeout,
+            )
         };
-        // SAFETY: reader owns the open fd and poll receives one pollfd.
-        assert_eq!(
-            unsafe { libc::poll(&mut fd, 1, WATCHDOG.as_millis() as i32) },
-            1,
-            "fixture did not signal readiness"
-        );
+        assert_eq!(ready, 1, "fixture did not signal readiness");
     }
 }
 
