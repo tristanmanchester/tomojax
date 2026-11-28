@@ -46,6 +46,8 @@ tomojax-worker connect cluster --check
 tomojax studio
 ```
 
+When a host has several addresses, Studio shows the address SSH is trying. Once SSH reaches the data host and starts the worker, the worker has 20 seconds to announce it is ready. Studio retries a silent connection and asks you to log in if SSH refuses authentication on the first hop.
+
 The check prints executor startup messages and reports the host, executor version, devices, and job launcher; if the executor exits before becoming ready, it reports the reason. The first connection copies the laptop's worker to the data host. The Slurm executor can take longer to answer if its allocation is queued.
 
 ## Choose the project and results folders

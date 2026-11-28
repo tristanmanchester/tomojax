@@ -1,10 +1,12 @@
 //! Exercise the transport as a separate client, with a fake system ssh on PATH.
 
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use studio_core::connection::connect;
+use studio_core::connection::{connect, worker_path};
 use tempfile::TempDir;
 
 // Re-enter this test in a fresh process so each SSH client gets its own PATH,
@@ -20,7 +22,14 @@ fn driver() {
     if let Ok(action) = std::env::var("TEST_ACTION") {
         args.push(format!("--{action}"));
     }
-    let code = connect(&args, |_| Ok(worker), helper.as_deref()).unwrap_or_else(|e| {
+    let executable = |profile: &_| {
+        if std::env::var_os("TEST_DEPLOY").is_some() {
+            worker_path(profile, Path::new(&worker))
+        } else {
+            Ok(worker)
+        }
+    };
+    let code = connect(&args, executable, helper.as_deref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         e.status as i32
     });
@@ -142,6 +151,55 @@ fn local_one_and_two_hops_deliver_the_exact_worker_arguments() {
     }
 }
 
+// OpenSSH tries each address returned for a destination in order. Keep DNS and
+// unroutable addresses out of the test while exercising the client's real clock.
+#[test]
+fn ssh_can_reach_a_later_address_before_starting_the_worker() {
+    let f = Fixture::new();
+    let root = f.root.path();
+    fs::write(
+        f.config.join("connections.toml"),
+        "[lab]\nssh=['lab-host']\n",
+    )
+    .unwrap();
+    fs::rename(root.join("ssh"), root.join("fixture-ssh")).unwrap();
+    script(
+        &root.join("ssh"),
+        r#"#!/bin/sh
+if [ "$1" != -G ]; then
+    for addr in fd00::1 fd00::2 192.0.2.1; do
+        case " $* " in *" -v "*) echo "debug1: Connecting to lab-host [$addr] port 22." >&2 ;; esac
+        case "$addr" in *:*) sleep 10 ;; esac
+    done
+fi
+exec fixture-ssh "$@"
+"#,
+    );
+    // Cache the fixture worker as a previous session would. Both the cache
+    // probe and the worker launch must survive the address fallback.
+    use sha2::{Digest, Sha256};
+    let worker = root.join("worker ' ;");
+    let hash = Sha256::digest(fs::read(&worker).unwrap());
+    let cache = root.join(".cache/tomojax");
+    fs::create_dir_all(&cache).unwrap();
+    fs::copy(&worker, cache.join(format!("worker-{hash:x}"))).unwrap();
+    let result = f
+        .command("lab")
+        .env("HOME", root)
+        .env("TEST_DEPLOY", "1")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("[fd00::2]") && stderr.contains("[192.0.2.1]"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Waiting for the worker"), "{stderr}");
+    assert!(result.stdout.ends_with(b"\x00\xffabc\n"));
+}
+
 #[test]
 fn scheduler_never_gates_the_handshake_and_a_missing_worker_blocks() {
     let f = Fixture::new();
@@ -221,12 +279,92 @@ proptest! {
     }
 }
 
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(120);
+
+// Wait for a fixture message or EOF, with a watchdog for broken fixtures.
+fn readable<R: Read + AsRawFd>(reader: &BufReader<R>) {
+    if reader.buffer().is_empty() {
+        let mut fd = libc::pollfd {
+            fd: reader.get_ref().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: reader owns the open fd and poll receives one pollfd.
+        assert_eq!(
+            unsafe { libc::poll(&mut fd, 1, WATCHDOG.as_millis() as i32) },
+            1,
+            "fixture did not signal readiness"
+        );
+    }
+}
+
+fn next_line<R: Read + AsRawFd>(reader: &mut BufReader<R>) -> String {
+    readable(reader);
+    let mut line = String::new();
+    assert_ne!(
+        reader.read_line(&mut line).unwrap(),
+        0,
+        "fixture exited before signalling readiness"
+    );
+    line.trim_end().to_owned()
+}
+
+fn events(root: &Path) -> BufReader<fs::File> {
+    let fifo = root.join("events");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    BufReader::new(
+        fs::File::options()
+            .read(true)
+            .write(true)
+            .open(fifo)
+            .unwrap(),
+    )
+}
+
+// Drive the same wake callback and scheduled polls as Studio.
+struct Wakes(std::sync::mpsc::Receiver<()>);
+impl Wakes {
+    fn new() -> (Self, studio_core::engine::Wake) {
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        (
+            Self(receive),
+            std::sync::Arc::new(move || {
+                let _ = send.try_send(());
+            }),
+        )
+    }
+
+    fn wait(&self, mut poll: impl FnMut() -> (bool, Option<std::time::Instant>)) {
+        use std::{sync::mpsc::RecvTimeoutError, time::Instant};
+        let watchdog = Instant::now() + WATCHDOG;
+        while let (false, timer) = poll() {
+            assert!(
+                Instant::now() < watchdog,
+                "Connection stopped making progress"
+            );
+            let until = timer.unwrap_or(watchdog).min(watchdog);
+            match self
+                .0
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+            {
+                Ok(()) => {}
+                Err(RecvTimeoutError::Timeout) if until < watchdog => {}
+                other => panic!("Connection stopped making progress: {other:?}"),
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(16))]
     #[test]
     fn reconnect_never_resends_an_admitted_request(drops in prop::collection::vec(any::<bool>(),2..12)) {
-        use std::sync::Arc;
-        use std::time::{Duration, Instant};
         use studio_core::connection::{Owner, State};
         let f = Fixture::new();
         let program = f.root.path().join("connector");
@@ -241,26 +379,24 @@ while IFS= read -r request; do
  case "$request" in *'"type":"record"'*) echo "$request" >> "$2"; case "$request" in *'"drop":true'*) exit 4;; esac;; esac
 done"#,
         );
+        let (events, wake) = Wakes::new();
         let mut connection = Owner::new(
             program,
             log.to_string_lossy().into_owned(),
             &["record"],
-            Arc::new(|| {}),
+            wake,
         );
         let wait = |c: &mut Owner, up: bool| {
-            let end = Instant::now() + Duration::from_secs(3);
-            loop {
+            events.wait(|| {
                 c.poll();
-                if if up {
+                let reached = if up {
                     matches!(c.state(), State::Connected(_))
                 } else {
                     matches!(c.state(), State::Waiting(_))
-                } {
-                    return;
-                }
-                assert!(Instant::now() < end, "{:?} {}", c.state(), c.diagnostic());
-                std::thread::sleep(Duration::from_millis(2));
-            }
+                };
+                assert!(!matches!(c.state(), State::Blocked | State::LoginNeeded), "{}", c.diagnostic());
+                (reached, c.next_wake())
+            });
         };
         wait(&mut connection, true);
         for (nonce, drop) in drops.iter().copied().chain([true]).enumerate() {
@@ -292,8 +428,6 @@ done"#,
 
 #[test]
 fn the_registry_keeps_each_named_connection_and_its_login_independent() {
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
     use studio_core::connection::{Registry, State};
     let f = Fixture::new();
     let worker = f.root.path().join("connector");
@@ -309,27 +443,23 @@ echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","
 echo '{"type":"executor","state":"gone","detail":"allocation unavailable"}'
 cat >/dev/null"#,
     );
-    let mut registry = Registry::new(worker, &["status"], Arc::new(|| {}));
+    let (events, wake) = Wakes::new();
+    let mut registry = Registry::new(worker, &["status"], wake);
     registry.open(&a);
     registry.open(&b);
     let wait = |registry: &mut Registry, b_up: bool| {
-        let until = Instant::now() + Duration::from_secs(4);
-        loop {
+        events.wait(|| {
             registry.poll();
             let first = registry.open(&a).state();
             let second = registry.open(&b).state();
-            if matches!(first, State::Connected(_))
+            let reached = matches!(first, State::Connected(_))
                 && if b_up {
                     matches!(second, State::Connected(_))
                 } else {
                     second == State::LoginNeeded
-                }
-            {
-                break;
-            }
-            assert!(Instant::now() < until, "{first:?}, {second:?}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+                };
+            (reached, registry.next_wake())
+        });
     };
     wait(&mut registry, false);
     registry.open(&b).login(Path::new("/unused")).unwrap();
@@ -353,9 +483,11 @@ case " $* " in
 *" -O check "*) exit 0 ;;
 esac
 stty -echo </dev/tty || exit 1
+echo ready > "$TTY_READY"
 IFS= read -r response </dev/tty && test "$response" = consent
 "#,
     );
+    let mut ready = events(f.root.path());
     let client = f.command("tty");
     let check = r#"before=$(stty -g); "$DRIVER" --exact driver --nocapture && test "$before" = "$(stty -g)""#;
     let mut shell = Command::new("script");
@@ -367,6 +499,7 @@ IFS= read -r response </dev/tty && test "$response" = consent
     shell
         .env("DRIVER", client.get_program())
         .env("TEST_ACTION", "login")
+        .env("TTY_READY", f.root.path().join("events"))
         .env_remove("SSH_ASKPASS_REQUIRE");
     shell.envs(client.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))));
     let mut child = shell
@@ -375,6 +508,7 @@ IFS= read -r response </dev/tty && test "$response" = consent
         .spawn()
         .unwrap();
     // BSD script drops the last line typed before its stdin closes.
+    assert_eq!(next_line(&mut ready), "ready");
     let mut keyboard = child.stdin.take().unwrap();
     keyboard.write_all(b"consent\n").unwrap();
     let out = child.wait_with_output().unwrap();

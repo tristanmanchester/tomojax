@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use super::diagnostics::{ARRIVED, Diagnostics, Stage};
 use super::process::{Owned, login_lock, runtime_dir};
 use super::{Failure, Profile, Status, auth};
 
@@ -28,22 +29,23 @@ pub(super) struct Output {
     pub out: String,
     pub err: String,
 }
-fn probe(command: &mut Command, timeout: Duration) -> Result<Output, Failure> {
-    run_probe(command, timeout, false, Stdio::null())
+fn probe(command: &mut Command, timeout: Duration, stage: Stage) -> Result<Output, Failure> {
+    run_probe(command, timeout, stage, false, Stdio::null())
 }
 
 pub(super) fn run_probe(
     command: &mut Command,
     timeout: Duration,
+    stage: Stage,
     interactive: bool,
     input: Stdio,
 ) -> Result<Output, Failure> {
     let mut out = tempfile::tempfile()?;
-    let mut err = tempfile::tempfile()?;
+
     command
         .stdin(input)
         .stdout(out.try_clone()?)
-        .stderr(err.try_clone()?);
+        .stderr(Stdio::piped());
     let terminal;
     let mut child = Owned::spawn(command)?;
     terminal = if interactive {
@@ -51,20 +53,23 @@ pub(super) fn run_probe(
     } else {
         None
     };
-    let status = child.wait(Some(Instant::now() + timeout))?;
+    let pipe = child
+        .0
+        .stderr
+        .take()
+        .ok_or_else(|| Failure::blocked("Missing command stderr"))?;
+    let mut diagnostics = Diagnostics::new(pipe, stage, timeout, false);
+    let status = diagnostics.wait(&mut child, "The command did not finish")?;
     drop(terminal);
-    let read = |file: &mut std::fs::File| -> Result<String, Failure> {
-        let offset = file.metadata()?.len().saturating_sub(65536);
-        file.seek(SeekFrom::Start(offset))?;
-        let mut bytes = Vec::new();
-        file.take(65536).read_to_end(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
-    };
+    let offset = out.metadata()?.len().saturating_sub(65536);
+    out.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    out.take(65536).read_to_end(&mut bytes)?;
     Ok(Output {
         success: status.success(),
         code: status.code(),
-        out: read(&mut out)?,
-        err: read(&mut err)?,
+        out: String::from_utf8_lossy(&bytes).trim().to_owned(),
+        err: String::from_utf8_lossy(&diagnostics.tail).trim().to_owned(),
     })
 }
 
@@ -80,7 +85,11 @@ impl<'a> Route<'a> {
         let Some(first) = hops.first() else {
             return Ok(None);
         };
-        let output = probe(Command::new("ssh").args(["-G", "--", first]), RECHECK)?;
+        let output = probe(
+            Command::new("ssh").args(["-G", "--", first]),
+            RECHECK,
+            Stage::Local,
+        )?;
         if !output.success {
             return Err(Failure::blocked(output.err));
         }
@@ -124,6 +133,7 @@ impl<'a> Route<'a> {
 
     fn args(batch: bool) -> Vec<String> {
         [
+            "-v",
             "-T",
             "-o",
             if batch {
@@ -141,6 +151,7 @@ impl<'a> Route<'a> {
     }
 
     pub(super) fn command(&self, depth: usize, mut remote: String, batch: bool) -> Command {
+        remote = format!("printf '%s\\n' '{ARRIVED}' >&2; {remote}");
         for hop in self.hops[1..depth].iter().rev() {
             let mut args = vec!["ssh".into()];
             args.extend(Self::args(true));
@@ -169,7 +180,11 @@ impl<'a> Route<'a> {
         if !matches!(error.status, Status::Transient | Status::LoginNeeded) {
             return error;
         }
-        let recheck = probe(&mut self.command(1, "true".into(), true), RECHECK);
+        let recheck = probe(
+            &mut self.command(1, "true".into(), true),
+            RECHECK,
+            Stage::Ssh(RECHECK),
+        );
         if recheck
             .as_ref()
             .is_err_and(|e| e.status == Status::Interrupted)
@@ -209,12 +224,17 @@ impl<'a> Route<'a> {
                 run_probe(
                     &mut first,
                     LOGIN,
+                    Stage::Ssh(LOGIN),
                     helper.is_none()
                         && std::env::var("SSH_ASKPASS_REQUIRE").as_deref() != Ok("force"),
                     Stdio::null(),
                 )
             } else {
-                probe(&mut self.command(depth, "true".into(), true), STARTUP)
+                probe(
+                    &mut self.command(depth, "true".into(), true),
+                    STARTUP,
+                    Stage::Ssh(STARTUP),
+                )
             };
             result
                 .and_then(|o| {
@@ -234,6 +254,7 @@ impl<'a> Route<'a> {
                         &self.hops[0],
                     ]),
                     RECHECK,
+                    Stage::Local,
                 )?;
                 if !checked.success {
                     return Err(Failure::blocked(format!(

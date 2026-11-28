@@ -116,6 +116,7 @@ impl Owner {
     pub fn status_text(&self, now: Instant) -> String {
         match self.state() {
             State::Closed => "Not connected".into(),
+            State::Connecting if !self.diagnostic.is_empty() => self.diagnostic.clone(),
             State::Connecting => format!("Connecting to {}…", self.profile),
             State::Connected(_) => format!("Connected to {}", self.profile),
             State::Waiting(at) => format!(
@@ -239,6 +240,7 @@ impl Owner {
                         engine.abort(&self.diagnostic);
                         continue;
                     }
+                    self.diagnostic.clear();
                     self.retry.connected(now);
                     self.next_ping = now + Duration::from_secs(15);
                 }

@@ -129,18 +129,6 @@ impl Owned {
             Failure::blocked(format!("Could not start {:?}: {e}", command.get_program()))
         })
     }
-    pub fn wait(&mut self, deadline: Option<Instant>) -> Result<ExitStatus, Failure> {
-        loop {
-            active()?;
-            if let Some(status) = self.0.try_wait()? {
-                return Ok(status);
-            }
-            if deadline.is_some_and(|end| Instant::now() >= end) {
-                return Err(Failure::silent("Timed out waiting for the command"));
-            }
-            std::thread::sleep(TICK);
-        }
-    }
 }
 impl Drop for Owned {
     fn drop(&mut self) {

@@ -1,8 +1,9 @@
 //! A real, private OpenSSH daemon, run under the account executing cargo test.
-use super::{Fixture, script};
+use super::{Fixture, events, next_line, readable, script};
 use std::{
     fs,
-    net::{TcpListener, TcpStream},
+    io::{BufRead, BufReader},
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread,
@@ -73,18 +74,18 @@ impl Server {
         let mut child = Command::new(sshd)
             .args(["-D", "-e", "-f"])
             .arg(d.join("sshd.conf"))
-            .stderr(Stdio::from(fs::File::create(d.join("daemon.log")).unwrap()))
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let end = Instant::now() + Duration::from_secs(5);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(
-                child.try_wait().unwrap().is_none() && Instant::now() < end,
-                "{}",
-                fs::read_to_string(d.join("daemon.log")).unwrap()
-            );
-            thread::sleep(Duration::from_millis(10));
+        let mut log = BufReader::new(child.stderr.take().unwrap());
+        loop {
+            let line = next_line(&mut log);
+            if line.starts_with("Server listening on ") {
+                break;
+            }
+            eprintln!("{line}");
         }
+        thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
         script(
             &d.join("ask"),
             &format!(
@@ -142,7 +143,9 @@ fn encrypted_key_login_reuse_refusals_and_silent_inner_hop() {
         return;
     };
     let d = server.f.root.path();
-    success(server.action("one", "login"));
+    let login = server.action("one", "login");
+    assert!(String::from_utf8_lossy(&login.stderr).contains("SSH is connecting to 127.0.0.1"));
+    success(login);
     assert_eq!(
         fs::read_to_string(d.join("prompts")).unwrap(),
         "trust\nwrong\nright\n"
@@ -261,7 +264,7 @@ fn an_inner_key_waiting_for_agent_confirmation_times_out() {
         &format!("#!/bin/sh\ntouch '{}'\nexec sleep 45\n", proof.display()),
     );
     use std::os::unix::process::CommandExt;
-    let _agent = Agent(
+    let mut agent = Agent(
         Command::new("ssh-agent")
             .process_group(0)
             .args(["-D", "-a"])
@@ -269,15 +272,12 @@ fn an_inner_key_waiting_for_agent_confirmation_times_out() {
             .env("SSH_ASKPASS", &ask)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("DISPLAY", "fixture")
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
     );
-    let end = Instant::now() + Duration::from_secs(5);
-    while !socket.exists() {
-        assert!(Instant::now() < end);
-        thread::sleep(Duration::from_millis(10));
-    }
+    let mut output = BufReader::new(agent.0.stdout.take().unwrap());
+    assert!(next_line(&mut output).contains("SSH_AUTH_SOCK"));
     success(
         Command::new("ssh-add")
             .arg("-c")
@@ -316,13 +316,6 @@ fn an_inner_key_waiting_for_agent_confirmation_times_out() {
     assert!(begin.elapsed() < Duration::from_secs(32));
 }
 
-fn wait_for_file(path: &Path) {
-    let end = Instant::now() + Duration::from_secs(4);
-    while !path.exists() {
-        assert!(Instant::now() < end, "{} was never created", path.display());
-        thread::sleep(Duration::from_millis(10));
-    }
-}
 #[test]
 fn killing_the_owner_before_ready_ends_its_worker_and_preserves_the_master() {
     let Some(server) = Server::start() else {
@@ -330,10 +323,11 @@ fn killing_the_owner_before_ready_ends_its_worker_and_preserves_the_master() {
     };
     success(server.action("one", "login"));
     let root = server.f.root.path();
+    let mut events = events(root);
     script(
         &root.join("worker ' ;"),
         &format!(
-            "#!/bin/sh\ntouch '{0}/started'\ncat >/dev/null\ntouch '{0}/stopped'\n",
+            "#!/bin/sh\necho started > '{0}/events'\ncat >/dev/null\necho stopped > '{0}/events'\n",
             root.display()
         ),
     );
@@ -354,10 +348,10 @@ fn killing_the_owner_before_ready_ends_its_worker_and_preserves_the_master() {
         .spawn()
         .unwrap();
     let _still_open = owner.stdin.take();
-    wait_for_file(&root.join("started"));
+    assert_eq!(next_line(&mut events), "started");
     owner.kill().unwrap();
     owner.wait().unwrap();
-    wait_for_file(&root.join("stopped"));
+    assert_eq!(next_line(&mut events), "stopped");
     success(
         server
             .ssh()
@@ -373,12 +367,14 @@ fn cancelling_a_login_closes_its_active_prompt() {
         return;
     };
     let root = server.f.root.path();
-    let pidfile = root.join("prompt-pid");
+    let setup = events(root);
+    let fifo = root.join("events");
+    let mut prompt = BufReader::new(fs::File::open(&fifo).unwrap());
     script(
         &root.join("ask"),
         &format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n",
-            pidfile.display()
+            "#!/bin/sh\nexec 3>'{}'\necho open >&3\nexec sleep 600\n",
+            fifo.display()
         ),
     );
     let mut login = server
@@ -389,17 +385,16 @@ fn cancelling_a_login_closes_its_active_prompt() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    wait_for_file(&pidfile);
+    assert_eq!(next_line(&mut prompt), "open");
+    drop(setup); // Only the prompt now holds the write end.
     // SAFETY: login is our live, unreaped child.
     unsafe {
         libc::kill(login.id() as i32, libc::SIGTERM);
     }
     assert_eq!(login.wait().unwrap().code(), Some(130));
-    let pid = fs::read_to_string(pidfile).unwrap();
-    let stat = Command::new("ps")
-        .args(["-o", "stat=", "-p", pid.trim()])
-        .output()
-        .unwrap();
-    let stat = String::from_utf8(stat.stdout).unwrap();
-    assert!(stat.trim().is_empty() || stat.starts_with('Z'), "{stat}");
+    readable(&prompt);
+    assert!(
+        prompt.fill_buf().unwrap().is_empty(),
+        "prompt kept the pipe open"
+    );
 }

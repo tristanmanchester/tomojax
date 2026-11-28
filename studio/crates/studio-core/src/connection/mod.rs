@@ -4,6 +4,7 @@ mod auth;
 mod command;
 mod config;
 mod deploy;
+mod diagnostics;
 pub use deploy::worker_path;
 pub mod process;
 mod registry;
@@ -110,6 +111,9 @@ pub fn connect(
         println!("python = {}", toml::Value::String(python));
         return Ok(0);
     }
+    if let Some(host) = profile.hops().last() {
+        eprintln!("Checking the worker on {host}…");
+    }
     let program = executable(&profile)?;
     let mut command = if let Some(route) = &route {
         route.worker(&profile, &program)
@@ -118,7 +122,16 @@ pub fn connect(
         cmd.args(profile.worker_args());
         cmd
     };
-    match stream::session(&mut command, option == "--check", command::STARTUP) {
+    match stream::session(
+        &mut command,
+        option == "--check",
+        if route.is_some() {
+            diagnostics::Stage::Ssh(command::STARTUP)
+        } else {
+            diagnostics::Stage::Local
+        },
+        command::STARTUP,
+    ) {
         Err(e) if let Some(route) = route => Err(route.classify(e, profile.hops().len())),
         other => other,
     }

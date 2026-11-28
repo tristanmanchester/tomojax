@@ -1,7 +1,8 @@
 //! An SSH session runs the same executable as its client, addressed by its digest.
 use super::{
     Failure, Profile,
-    command::{Route, run_probe},
+    command::{Route, STARTUP, run_probe},
+    diagnostics::Stage,
 };
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
@@ -24,6 +25,7 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         let output = run_probe(
             &mut route.command(depth, command, true),
             timeout,
+            Stage::Ssh(STARTUP),
             false,
             input,
         )
@@ -42,7 +44,7 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
     let probe = run(
         format!("cd \"$HOME\" && uname -sm && {}", present(&native)),
         Stdio::null(),
-        Duration::from_secs(20),
+        STARTUP,
     )?;
     let mut lines = probe.lines();
     let platform = lines.next().unwrap_or_default().trim().to_owned();
@@ -57,7 +59,7 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         let existing = run(
             format!("cd \"$HOME\" && {}", present(&hash)),
             Stdio::null(),
-            Duration::from_secs(20),
+            STARTUP,
         )?;
         if existing.trim() == "present" {
             return Ok(format!(".cache/tomojax/worker-{hash}"));
@@ -220,7 +222,7 @@ fn foreign_worker(uname: &str, binary: &Path) -> Result<PathBuf, Failure> {
 
 fn fetch(command: &mut Command, timeout: Duration) -> Result<(), Failure> {
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = run_probe(command, timeout, false, Stdio::null())?;
+    let output = run_probe(command, timeout, Stage::Local, false, Stdio::null())?;
     if output.success {
         Ok(())
     } else {
@@ -279,6 +281,11 @@ printf '%s\n' "$base/$version/bin/python"
     let result = run_probe(
         &mut command,
         Duration::from_secs(1800),
+        if route.is_some() {
+            Stage::Ssh(STARTUP)
+        } else {
+            Stage::Local
+        },
         false,
         Stdio::null(),
     )?;

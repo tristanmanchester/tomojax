@@ -1,13 +1,14 @@
 //! Bound the first record even if ssh dribbles bytes. After ready the stream is
 //! opaque, including any binary blocks following the newline in the same read.
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::{
     Failure,
-    process::{Owned, active},
+    diagnostics::{self, Diagnostics},
+    process::Owned,
 };
 use crate::protocol::{ExecutorState, Peer, Ready};
 use serde_json::Value;
@@ -134,28 +135,10 @@ impl Handshake {
     }
 }
 
-/// A ready fd can contain just one byte. Read it once and recheck the deadline.
-fn readable(fds: [RawFd; 2]) -> std::io::Result<[bool; 2]> {
-    let mut poll = fds.map(|fd| libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    });
-    // SAFETY: poll receives a live array of exactly two pollfd values.
-    let result = unsafe { libc::poll(poll.as_mut_ptr(), 2, 50) };
-    if result < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-        return Ok([false; 2]);
-    }
-    Ok(poll.map(|p| p.revents != 0))
-}
-
 pub(super) fn session(
     command: &mut Command,
     check: bool,
+    transport: diagnostics::Stage,
     timeout: Duration,
 ) -> Result<i32, Failure> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -168,34 +151,23 @@ pub(super) fn session(
         .stdout
         .take()
         .ok_or_else(|| Failure::blocked("Missing worker stdout"))?;
-    let mut errors = worker
+    let errors = worker
         .0
         .stderr
         .take()
         .ok_or_else(|| Failure::blocked("Missing worker stderr"))?;
-    let mut fds = [output.as_raw_fd(), errors.as_raw_fd()];
+    let mut stdout = output.as_raw_fd();
+    let mut diagnostics = Diagnostics::new(errors, transport, timeout, true);
     let mut handshake = Handshake {
         line: Vec::new(),
         stage: Stage::Starting,
         check,
         said: None,
     };
-    let mut deadline = Some(Instant::now() + timeout);
-    let mut tail = Vec::new();
     let mut next_ping = Instant::now() + Duration::from_secs(15);
     let mut sequence = 0u64;
     let mut buf = [0; 32768];
-    while fds != [-1, -1] {
-        active()?;
-        if deadline.is_some_and(|d| Instant::now() >= d) {
-            return Err(Failure::silent(
-                if matches!(handshake.stage, Stage::Shutdown) {
-                    "Worker did not shut down after check".to_string()
-                } else {
-                    format!("Worker did not send ready within {} s", timeout.as_secs())
-                },
-            ));
-        }
+    while stdout != -1 {
         if matches!(handshake.stage, Stage::Executor(_)) && Instant::now() >= next_ping {
             sequence += 1;
             if let Some(stdin) = worker.0.stdin.as_mut() {
@@ -207,33 +179,30 @@ pub(super) fn session(
             }
             next_ping = Instant::now() + Duration::from_secs(15);
         }
-        let [out, err] = readable(fds)?;
-        if err {
-            let n = errors.read(&mut buf)?;
-            if n == 0 {
-                fds[1] = -1;
-            } else {
-                std::io::stderr().lock().write_all(&buf[..n])?;
-                tail.extend_from_slice(&buf[..n]);
-                tail.drain(..tail.len().saturating_sub(65536));
-            }
-        }
-        if out {
+        if diagnostics.poll(stdout)? {
             let n = output.read(&mut buf)?;
             if n == 0 {
-                fds[0] = -1;
+                stdout = -1;
             } else {
                 let was_shutdown = matches!(handshake.stage, Stage::Shutdown);
                 handshake.output(&buf[..n], &mut worker)?;
                 match handshake.stage {
-                    Stage::Shutdown if !was_shutdown => deadline = Some(Instant::now() + timeout),
-                    Stage::Forward | Stage::Executor(_) => deadline = None,
+                    Stage::Shutdown if !was_shutdown => {
+                        diagnostics.ready();
+                        diagnostics.deadline = Some(Instant::now() + timeout)
+                    }
+                    Stage::Forward | Stage::Executor(_) => diagnostics.ready(),
                     _ => {}
                 }
             }
         }
+        diagnostics.check(if matches!(handshake.stage, Stage::Shutdown) {
+            "Worker did not shut down after check"
+        } else {
+            "Worker did not send ready"
+        })?;
     }
-    let status = worker.wait(deadline)?;
+    let status = diagnostics.wait(&mut worker, "Worker did not exit")?;
     let code = status.code().unwrap_or(1);
     if matches!(handshake.stage, Stage::Forward | Stage::Shutdown) {
         return Ok(code);
@@ -243,7 +212,7 @@ pub(super) fn session(
             "Worker exited before the executor was ready",
         ));
     }
-    Err(startup_failure(status, &tail))
+    Err(startup_failure(status, &diagnostics.tail))
 }
 
 fn startup_failure(status: std::process::ExitStatus, stderr: &[u8]) -> Failure {
