@@ -4,6 +4,37 @@ use crate::imaging::{ColorMap, DisplaySettings};
 use crate::volume::VolumeSettings;
 
 impl AppState {
+    /// The zoom in effect on screen: the 3D camera keeps to its own range.
+    pub(crate) fn shown_zoom(&self) -> f32 {
+        let zoom = self.ui.display.zoom;
+        if self.ui.main_view == PlaneKind::Volume && self.ui.workspace != Workspace::Compare {
+            zoom.clamp(crate::volume::ZOOM[0], crate::volume::ZOOM[1])
+        } else {
+            zoom
+        }
+    }
+
+    /// Leaves the active image's zoom and pan with it and takes up `id`'s: each image keeps
+    /// its own, and one not looked at yet opens fitted.
+    pub(super) fn switch_zoom_and_pan(&mut self, id: &str) {
+        if let Some(left) = self.model.active_asset.clone() {
+            let display = &self.ui.display;
+            self.views.insert(left, (display.zoom, display.pan));
+        }
+        (self.ui.display.zoom, self.ui.display.pan) =
+            self.views.remove(id).unwrap_or((1., [0.; 2]));
+    }
+
+    /// The zoom and pan of each image still in the project, to save with it.
+    pub(super) fn kept_views(&self) -> BTreeMap<String, (f32, [f32; 2])> {
+        let document = self.project.as_ref().map(|p| &p.document);
+        self.views
+            .iter()
+            .filter(|(id, _)| document.is_some_and(|d| d.asset(id).is_some()))
+            .map(|(id, view)| (id.clone(), *view))
+            .collect()
+    }
+
     /// The plane the main pane shows: Compare's plane in Compare.
     pub(super) fn shown_view(&self) -> PlaneKind {
         if self.ui.workspace == Workspace::Compare {

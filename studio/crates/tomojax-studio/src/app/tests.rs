@@ -2068,3 +2068,58 @@ fn a_view_saved_panned_off_the_image_reopens_showing_it() {
         "{x} {y}"
     );
 }
+
+#[test]
+fn each_image_opens_fitted_and_returns_to_its_own_zoom_and_pan() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
+    let first = ramp_volume(directory.path(), "first", 8);
+    let second = ramp_volume(directory.path(), "second", 8);
+    let ids = [first.id.clone(), second.id.clone()];
+    state.project.as_mut().unwrap().document.assets = vec![first, second];
+    let tx = &mut rune::Tx::default();
+    let select = |state: &mut AppState, id: &str, tx: &mut rune::Tx| {
+        state.dispatch(
+            UiAction::SelectAsset {
+                id: id.into(),
+                extend: false,
+            },
+            tx,
+        );
+    };
+    let view = |state: &AppState| (state.ui.display.zoom, state.ui.display.pan);
+    select(&mut state, &ids[0], tx);
+    state.dispatch(
+        UiAction::Zoom {
+            factor: 4.,
+            at: [0.8, 0.3],
+        },
+        tx,
+    );
+    let first_view = view(&state);
+    assert_ne!(first_view, (1., [0.; 2]));
+    // The second image has not been looked at: it opens fitted.
+    select(&mut state, &ids[1], tx);
+    assert_eq!(view(&state), (1., [0.; 2]));
+    state.dispatch(
+        UiAction::Zoom {
+            factor: 2.,
+            at: [0.2, 0.6],
+        },
+        tx,
+    );
+    let second_view = view(&state);
+    select(&mut state, &ids[0], tx);
+    assert_eq!(view(&state), first_view);
+    select(&mut state, &ids[1], tx);
+    assert_eq!(view(&state), second_view);
+    // Saved with the project, so reopening it returns each image to where it was.
+    let saved = state.capture_workspace();
+    let mut reopened = AppState::init();
+    reopened.restore_workspace(&saved);
+    assert_eq!(view(&reopened), second_view);
+    reopened.project = state.project.take();
+    select(&mut reopened, &ids[0], tx);
+    assert_eq!(view(&reopened), first_view);
+}

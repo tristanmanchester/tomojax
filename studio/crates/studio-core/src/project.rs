@@ -469,6 +469,9 @@ pub struct Workspace {
     pub lighting: f32,
     pub zoom: f32,
     pub pan: [f32; 2],
+    /// Zoom and pan each image other than the active one was left at, by asset.
+    #[serde(default)]
+    pub views: BTreeMap<String, (f32, [f32; 2])>,
     pub operation: String,
     pub parameters: Value,
     #[serde(default)]
