@@ -54,6 +54,16 @@ impl Diagnostics {
 
     fn line(&mut self, line: &[u8]) -> std::io::Result<()> {
         if !matches!(self.stage, Stage::Local) {
+            // Ubuntu OpenSSH logs the server's keyboard-interactive name and
+            // instructions at debug1. Preserve its words alongside ordinary stderr.
+            for prefix in [
+                b"debug1: input_userauth_info_req: kbd int inst: ".as_slice(),
+                b"debug1: input_userauth_info_req: kbd int name: ",
+            ] {
+                if let Some(message) = line.strip_prefix(prefix) {
+                    return self.record(message);
+                }
+            }
             let text = String::from_utf8_lossy(line);
             let text = text.trim_end();
             if let Some(debug) = text.strip_prefix("debug1: ") {
@@ -84,6 +94,10 @@ impl Diagnostics {
                 return Ok(());
             }
         }
+        self.record(line)
+    }
+
+    fn record(&mut self, line: &[u8]) -> std::io::Result<()> {
         if self.forward {
             std::io::stderr().lock().write_all(line)?;
         }
