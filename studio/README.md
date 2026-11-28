@@ -119,14 +119,19 @@ On this computer, Studio runs one job at a time in its worker. You can reorder w
 | Wheel in **3D**, Ctrl+wheel over an image, or Cmd+wheel on macOS | Zoom about the pointer, 1.2× per notch |
 | Middle-button drag over a slice | Pan |
 | Click or drag in **Navigate** mode | Move linked crosshairs across all orthogonal views |
-| Double-click or **Fit image** | Reset zoom and pan |
+| Double-click, **Fit image** or F | Reset zoom and pan |
+| = and − | Zoom in and out about the pane's centre |
+| ← and →, Page Up and Page Down, Home and End | Step one image, ten images, or to the first or last |
+| Shift with the arrow keys | Turn or tilt the **3D** view 15° |
 | **Distance**, then drag on a slice | Measure physical distance between sample centers |
 | **Region**, then drag a box on a slice | Compute mean, standard deviation, and range of finite samples |
 
 - **Display controls:** adjust the grayscale window (**Apply window** commits typed bounds; **Auto** resets from the image), choose a color map (**Gray**, **Bone**, **Viridis**, **Magma**), or invert display contrast. Display settings change rendering on the GPU without altering stored float values.
-- **Pixel probe and zoom detail:** in **Navigate** mode, press a plane to read the nearest displayed sample and its source row and column. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels. The probe appears when lossless samples arrive.
+- **Keys:** **Keyboard shortcuts** lists and rebinds every key above. Keys without Cmd or Ctrl act on the view while no text field has focus; a focused field keeps them.
+- **Pixel probe and zoom detail:** rest the pointer on a 2D pane to read the stored sample under it and its source row and column. While the pane shows a coarse overview, one stored pixel in several, the readout gives that sample's own row and column and says how many pixels it stands for. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels. The probe appears when lossless samples arrive.
+- **Zoom and pan per image:** each scan and result keeps its own zoom and pan, saved with the project. One opened for the first time is fitted to its pane.
 
-- **3D volume rendering:** tune **Opacity threshold**, **Density**, **Lighting**, and **X / Y / Z extent** clipping planes. Studio renders interactive 3D previews at up to 192³ voxels.
+- **3D volume rendering:** tune **Opacity threshold**, **Density**, **Lighting**, and **X / Y / Z extent** clipping planes. The 3D view arrives coarse in a fraction of a second and refines to as many voxels a side as the pane has pixels, up to 64 million voxels in all. On a connection the refinement reads in small pieces and waits while slices are on their way, so it never holds up the main pane.
 - **Measurements:** saved distance and ROI measurements stay tied to their asset, slice index, and physical coordinate frame, and reappear whenever you return to that slice.
 
 ### Compare results
@@ -178,6 +183,7 @@ Press **Ctrl+K** or click **Search commands** to run any command or open any ope
 | `TOMOJAX_STUDIO_SLOWLINK` | Development override for the whole project. Fetch planes through the worker using a JSON array of relay arguments, or `[]` for a direct pipe. |
 | `TOMOJAX_STUDIO_SETTINGS` | Override the preferences file path (recent projects and custom shortcuts) for isolated runs |
 | `TOMOJAX_STUDIO_INPUT` | Project directory or acquisition path opened on startup |
+| `WGPU_POWER_PREF` | `high` draws Studio on the discrete GPU of a laptop whose screen runs on the integrated one, which makes the 3D view sharper while it turns and keeps the discrete GPU powered, several watts, for as long as Studio is open. By default Studio draws on the GPU that drives the display |
 | `TOMOJAX_WORKER_INDEX` | Package index (PyPI simple API) from which a connection downloads the Linux worker for a data host on another platform; default `https://pypi.org/simple` |
 
 ## Export from Explore
