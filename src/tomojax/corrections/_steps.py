@@ -17,9 +17,7 @@ from typing import ClassVar, Literal
 
 import jax
 import jax.numpy as jnp
-from jax.scipy.ndimage import map_coordinates
 import numpy as np
-from scipy.fft import next_fast_len
 
 from tomojax.errors import InvalidParameter
 
@@ -517,6 +515,8 @@ def radial_coordinates(
 
 def apply_radial_window(step: RadialDistortion, batch: jax.Array, first: int) -> jax.Array:
     """Sample a cropped buffer with the same native map and bilinear neighbors."""
+    from jax.scipy.ndimage import map_coordinates
+
     _, rows, cols = batch.shape
     y, x = radial_coordinates(step, first, first + rows, cols)
     # Round in the native frame before translation, as on the full detector.
@@ -596,6 +596,8 @@ class Paganin(Step):
         return self.distance * wavelength * self.delta_beta / (4 * np.pi)
 
     def _padding(self, rows: int, cols: int) -> tuple[tuple[int, int], tuple[int, int]]:
+        from scipy.fft import next_fast_len
+
         # The filter's point response decays over sqrt(scale) meters. Half a view
         # is too little for a narrow crop and wasteful for a large detector.
         decay = 16 * np.sqrt(self._scale()) / self.pixel_size

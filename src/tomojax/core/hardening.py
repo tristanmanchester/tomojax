@@ -21,8 +21,6 @@ from typing import TYPE_CHECKING
 import jax
 import jax.numpy as jnp
 import numpy as np
-from scipy.optimize import nnls
-from scipy.special import logsumexp
 
 from tomojax.errors import InvalidParameter
 
@@ -85,12 +83,16 @@ def _pointwise(function: Callable[[np.ndarray], np.ndarray], p: np.ndarray) -> n
 
 def curve(rates: tuple[float, ...], weights: tuple[float, ...], p: np.ndarray) -> np.ndarray:
     """The measured line integral ``g(p)`` of material line integral ``p``."""
+    from scipy.special import logsumexp
+
     log_w, k = np.log(np.asarray(weights)), np.asarray(rates)
     return _pointwise(lambda x: -np.asarray(logsumexp(log_w - np.multiply.outer(x, k), axis=-1)), p)
 
 
 def slope(rates: tuple[float, ...], weights: tuple[float, ...], p: np.ndarray) -> np.ndarray:
     """``g'(p)``, the mean rate of the spectrum hardened by ``p``."""
+    from scipy.special import logsumexp
+
     log_w, k = np.log(np.asarray(weights)), np.asarray(rates)
 
     def mean_rate(x: np.ndarray) -> np.ndarray:
@@ -169,6 +171,8 @@ def _nnls(
     length: np.ndarray, transmission: np.ndarray, weight: np.ndarray, rates: np.ndarray
 ) -> tuple[tuple[float, ...], tuple[float, ...]]:
     """Nonnegative weights of ``rates`` summing to one that best predict binned transmission."""
+    from scipy.optimize import nnls
+
     root = np.sqrt(weight)
     design = root[:, None] * np.exp(-np.multiply.outer(length, rates))
     target = root * transmission
