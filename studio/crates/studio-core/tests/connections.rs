@@ -18,7 +18,7 @@ fn driver() {
     };
     if let Ok(mode) = std::env::var("TEST_STUDIO_LOGIN") {
         let worker = PathBuf::from(std::env::var_os("TEST_RELAY_WORKER").unwrap());
-        return openssh::drive_studio_login(&mode, &worker);
+        return openssh::drive_studio_login(&profile, &mode, &worker);
     }
     let worker = std::env::var("TEST_WORKER").unwrap();
     let helper = std::env::var_os("TEST_ASKPASS").map(PathBuf::from);

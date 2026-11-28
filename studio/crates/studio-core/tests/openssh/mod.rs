@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+mod interactive;
+
 struct Server {
     f: Fixture,
     sshd: Child,
@@ -319,6 +322,7 @@ fn password_login_on_both_hosts_is_reused() {
         drive("login");
         success(server.action("two", "check"));
         drive("reuse");
+        interactive::through_gateway(&server, &worker);
         return;
     }
     script(
@@ -574,29 +578,54 @@ fn cancelling_a_login_closes_its_active_prompt() {
 
 /// The parent creates the private daemon and this client gets the fixture's
 /// PATH and config in a fresh process, like a running Studio window.
-pub(super) fn drive_studio_login(mode: &str, worker: &Path) {
+pub(super) fn drive_studio_login(name: &str, mode: &str, worker: &Path) {
     use studio_core::connection::{Challenge, Profile, SetupStep, SetupTask};
-    let profile = Profile::load("two").unwrap();
+    let profile = Profile::load(name).unwrap();
     let mut login = SetupTask::draft(worker, &profile, worker, SetupStep::Login).unwrap();
     let mut questions = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(35);
     loop {
         assert!(Instant::now() < deadline, "{mode} {questions:?}");
         if let Some(prompt) = login.next_prompt().unwrap() {
-            assert_eq!(mode, "login", "unexpected prompt for {mode}");
+            assert!(
+                matches!(mode, "login" | "otp"),
+                "unexpected prompt for {mode}"
+            );
             assert_eq!(prompt.total, 2);
-            assert_eq!(prompt.host, if prompt.hop == 1 { "outer" } else { "inner" });
+            assert_eq!(prompt.host, profile.hops()[prompt.hop - 1]);
             let (kind, answer) = match prompt.challenge {
                 Challenge::Trust(key) => {
                     assert!(key.starts_with("SHA256:"));
                     ("trust", "yes")
                 }
+                Challenge::Answer(q) if mode == "otp" && prompt.hop == 2 => {
+                    if q.trim().ends_with("Instrument password:") {
+                        ("password", "instrument-password")
+                    } else {
+                        assert!(q.trim().ends_with("One-time code from your token:"), "{q}");
+                        if questions.last() == Some(&(2, "code")) {
+                            assert!(
+                                q.contains("Your token code was rejected.")
+                                    || prompt
+                                        .retry
+                                        .as_deref()
+                                        .unwrap_or("")
+                                        .contains("Your token code was rejected."),
+                                "question {q:?}, retry {:?}",
+                                prompt.retry
+                            );
+                            ("code", "219306")
+                        } else {
+                            ("code", "wrong")
+                        }
+                    }
+                }
                 Challenge::Answer(q) => {
                     assert!(q.contains("password"), "{q}");
-                    if prompt.hop == 1 && questions.len() == 1 {
+                    if mode == "login" && prompt.hop == 1 && questions.len() == 1 {
                         ("password", "wrong")
                     } else {
-                        if prompt.hop == 1 {
+                        if mode == "login" && prompt.hop == 1 {
                             assert!(prompt.retry.as_deref().unwrap().contains("try again"));
                         }
                         ("password", "fixture-password")
@@ -626,7 +655,19 @@ pub(super) fn drive_studio_login(mode: &str, worker: &Path) {
         }
         thread::sleep(Duration::from_millis(5));
     }
-    if mode == "login" {
+    if mode == "otp" {
+        assert_eq!(
+            questions,
+            [
+                (1, "trust"),
+                (1, "password"),
+                (2, "trust"),
+                (2, "password"),
+                (2, "code"),
+                (2, "code")
+            ]
+        );
+    } else if mode == "login" {
         assert_eq!(
             questions,
             [
