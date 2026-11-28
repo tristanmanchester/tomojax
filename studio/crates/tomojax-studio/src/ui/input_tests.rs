@@ -1,10 +1,10 @@
 //! How the viewer answers the hand: real pointer and wheel input through the native runtime,
 //! judged by where the volume ends up on screen.
-use rune::{Key, KeyEvent, Mods, PhysicalInput, PointerButton, Runtime, WheelEvent};
+use rune::{Key, KeyEvent, MagnifyEvent, Mods, PhysicalInput, PointerButton, Runtime, WheelEvent};
 
 use super::{
     model::*,
-    tests::{find, runtime, viewing_state},
+    tests::{click, find, runtime, viewing_state},
 };
 use crate::AppState;
 
@@ -177,7 +177,7 @@ fn rolling_the_wheel_away_zooms_into_the_volume_one_step_a_notch() {
     };
     let start = size(&runtime);
     // One notch of a mouse wheel rolled away from you: content moves down, as Rune reports it.
-    let notch = if cfg!(target_os = "linux") { 120. } else { 40. };
+    let notch = NOTCH;
     wheel(&mut runtime, notch, false);
     let closer = size(&runtime);
     assert!(
@@ -286,42 +286,34 @@ fn under(runtime: &Runtime<AppState>, at: [f32; 2]) -> [f32; 2] {
 }
 
 #[test]
-fn zooming_keeps_what_is_under_the_pointer_under_it() {
-    let mut runtime = view_runtime(PlaneKind::Axial);
+fn a_wheel_pinch_and_the_toolbar_zoom_one_step_about_their_anchors() {
     let at = [0.3, 0.7];
-    let before = under(&runtime, at);
-    let mods = Mods {
-        cmd: true,
-        ctrl: !cfg!(target_os = "macos"),
-        ..Default::default()
-    };
-    wheel_at(
-        &mut runtime,
-        at,
-        WheelEvent::new(0., NOTCH).precise(false).mods(mods),
-    );
-    assert!(
-        runtime.state.ui.display.zoom > 1.2,
-        "Ctrl + wheel away zooms in"
-    );
-    let after = under(&runtime, at);
-    assert!(
-        (after[0] - before[0]).abs() < 1e-4 && (after[1] - before[1]).abs() < 1e-4,
-        "{before:?} -> {after:?}"
-    );
-    // The toolbar zooms about the pane's centre.
-    let centre = under(&runtime, [0.5; 2]);
-    runtime.update(|s, tx| {
-        s.dispatch(
-            UiAction::Zoom {
-                factor: 1.25,
-                at: [0.5; 2],
-            },
-            tx,
-        )
-    });
-    let still = under(&runtime, [0.5; 2]);
-    assert!((still[0] - centre[0]).abs() < 1e-4 && (still[1] - centre[1]).abs() < 1e-4);
+    for view in [PlaneKind::Axial, PlaneKind::Volume] {
+        let mut runtime = view_runtime(view);
+        let rect = main_pane(&runtime);
+        let x = rect[0] + rect[2] * at[0];
+        let y = rect[1] + rect[3] * at[1];
+        let before = under(&runtime, at);
+        runtime.magnify_event(MagnifyEvent::new(0.2).wheel(true).at(x, y));
+        runtime.frame(1. / 60.);
+        assert!((runtime.state.shown_zoom() - 1.2).abs() < 1e-5, "{view:?}");
+        let after = under(&runtime, at);
+        assert!(
+            (after[0] - before[0]).abs() < 1e-4 && (after[1] - before[1]).abs() < 1e-4,
+            "{view:?} must zoom about the pointer: {before:?} -> {after:?}"
+        );
+
+        let centre = under(&runtime, [0.5; 2]);
+        click(&mut runtime, "zoom-out");
+        assert!(
+            (runtime.state.shown_zoom() - 1.).abs() < 1e-5,
+            "toolbar must undo one Rune wheel pinch"
+        );
+        click(&mut runtime, "zoom-in");
+        assert!((runtime.state.shown_zoom() - 1.2).abs() < 1e-5, "{view:?}");
+        let still = under(&runtime, [0.5; 2]);
+        assert!((still[0] - centre[0]).abs() < 1e-4 && (still[1] - centre[1]).abs() < 1e-4);
+    }
 }
 
 #[test]

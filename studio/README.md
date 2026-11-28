@@ -100,7 +100,7 @@ On this computer, Studio runs one job at a time in its worker. You can reorder w
 | --- | --- |
 | Drag in **3D** mode | Orbit the volume camera |
 | Scroll wheel over a slice | Step through slices |
-| Scroll wheel in **3D**, or primary-modifier + wheel on a slice | Zoom |
+| Wheel in **3D**, Ctrl+wheel over an image, or Cmd+wheel on macOS | Zoom about the pointer, 1.2× per notch |
 | Middle-button drag over a slice | Pan |
 | Click or drag in **Navigate** mode | Move linked crosshairs across all orthogonal views |
 | Double-click or **Fit image** | Reset zoom and pan |

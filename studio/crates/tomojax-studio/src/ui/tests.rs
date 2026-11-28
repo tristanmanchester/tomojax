@@ -23,7 +23,7 @@ pub(super) fn find(runtime: &Runtime<AppState>, key: &str) -> ElementInfo {
         .unwrap_or_else(|| panic!("missing native element: {key}"))
 }
 
-fn click(runtime: &mut Runtime<AppState>, key: &str) {
+pub(super) fn click(runtime: &mut Runtime<AppState>, key: &str) {
     let rect = find(runtime, key).rect;
     let (x, y) = (rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.);
     runtime.pointer_move(x, y);

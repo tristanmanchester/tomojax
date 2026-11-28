@@ -355,7 +355,7 @@ fn zoom_controls(state: &AppState) -> El {
             |s, tx| {
                 s.dispatch(
                     UiAction::Zoom {
-                        factor: 0.8,
+                        factor: wheel::ZOOM_STEP.recip(),
                         at: [0.5; 2],
                     },
                     tx,
@@ -379,7 +379,7 @@ fn zoom_controls(state: &AppState) -> El {
             |s, tx| {
                 s.dispatch(
                     UiAction::Zoom {
-                        factor: 1.25,
+                        factor: wheel::ZOOM_STEP,
                         at: [0.5; 2],
                     },
                     tx,
@@ -539,12 +539,8 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
                 drag::handle(s, kind, mark, comparison, event, tx)
             })
             .on_wheel(wheel::on_wheel(kind, mark))
+            .on_magnify(wheel::on_magnify(mark))
             .on_double_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::FitView, tx));
-        // Only macOS delivers trackpad pinches. Elsewhere Rune hands Ctrl + wheel to a pinch
-        // handler with the wheel's sign reversed, so there Ctrl + wheel stays a wheel.
-        if cfg!(target_os = "macos") {
-            surface = surface.on_magnify(wheel::on_magnify(mark));
-        }
     }
     area = area.child(surface);
     if interactive && let Some(readout) = state.probe_text(mark, kind) {

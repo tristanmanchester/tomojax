@@ -2,6 +2,9 @@
 use super::*;
 use rune::{GesturePhase, MagnifyEvent, Tx, WheelEvent};
 
+/// One toolbar step, matching Rune’s Ctrl+wheel line gesture.
+pub(super) const ZOOM_STEP: f32 = 1.2;
+
 /// Points of wheel travel in one notch of a mouse wheel, as Rune reports it.
 const NOTCH: f32 = if cfg!(target_os = "linux") { 120. } else { 40. };
 /// Points of trackpad travel that zoom as far as one notch.
@@ -11,10 +14,10 @@ const PRECISE_IMAGE: f32 = 8.;
 
 /// The zoom factor for one wheel event. Rolling the wheel away from you (content moving down)
 /// zooms in, as in ImageJ, napari, ParaView and web maps, and follows the system's natural
-/// scrolling setting because Rune's deltas do. One notch matches the toolbar's 1.25× step.
+/// scrolling setting because Rune's deltas do. One notch matches the toolbar step.
 fn zoom(event: &WheelEvent) -> f32 {
     let notches = event.dy / if event.precise { PRECISE_NOTCH } else { NOTCH };
-    1.25f32.powf(notches.clamp(-4., 4.))
+    ZOOM_STEP.powf(notches.clamp(-4., 4.))
 }
 
 /// Pane `mark`'s size as last laid out, read while the view builds.
@@ -79,7 +82,7 @@ pub(super) fn on_wheel(
     move |s, event, tx| handle(s, kind, anchor(size, event.x, event.y), &event, tx)
 }
 
-/// A trackpad pinch for pane `mark`, about the point between the fingers.
+/// Zoom about the pointer for Ctrl+wheel, or between the fingers for a pinch.
 pub(super) fn on_magnify(mark: u32) -> impl Fn(&mut AppState, MagnifyEvent, &mut Tx) -> bool {
     let size = pane_size(mark);
     move |s, event, tx| {
