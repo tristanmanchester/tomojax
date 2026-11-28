@@ -76,6 +76,9 @@ fn named_project_reads_and_reconnects() {
         vec![
             "connections",
             "editor",
+            "connect",
+            "ssh-login",
+            "ssh-error",
             "connecting",
             "closed",
             "login-needed",
@@ -120,6 +123,15 @@ pub(super) fn isolated_scene(test: &str, scene: &str) {
         .unwrap_or_else(|| project_dir.join(".venv/bin/python"));
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--ignored", "--nocapture"])
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                root.path().display(),
+                std::env::var("PATH").unwrap()
+            ),
+        )
+        .env("XDG_RUNTIME_DIR", root.path())
         .env("TOMOJAX_CONNECTION_FIXTURE", root.path())
         .env("TOMOJAX_CONNECTION_SCENE", scene)
         .env("XDG_CONFIG_HOME", root.path().join("config"))
@@ -158,14 +170,22 @@ fn exercise(root: &Path, scene: &str) {
     Profile::save("Beamline", None, &profile).unwrap();
     let mut state = AppState::init();
     let mut tx = Tx::default();
-    if scene == "connections" || scene == "editor" {
+    if scene.starts_with("ssh-") {
+        exercise_connect(state, &mut tx, root, scene);
+        return;
+    }
+    if matches!(scene, "connections" | "editor" | "connect") {
         state
             .file_action(Action::Connections(true), &mut tx)
             .unwrap();
+        if scene == "connect" {
+            state.file_action(Action::NewConnection, &mut tx).unwrap();
+        }
         if scene == "editor" {
             state
                 .file_action(Action::Edit(Some("Beamline".into())), &mut tx)
                 .unwrap();
+            state.files.advanced = true;
         }
         return snap(state, scene);
     }
@@ -995,3 +1015,71 @@ fn import_named(
 }
 
 mod inspection;
+
+// Drive the same draft worker, config writer and project dialog as a first connection.
+#[test]
+fn connect_form_saves_only_after_login() {
+    const TEST: &str = "app::connection_tests::connect_form_saves_only_after_login";
+    if let Ok(root) = std::env::var("TOMOJAX_CONNECTION_FIXTURE") {
+        exercise_connect(
+            AppState::init(),
+            &mut Tx::default(),
+            Path::new(&root),
+            "ssh-save",
+        );
+    } else {
+        isolated_scene(TEST, "ssh-save");
+    }
+}
+
+fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) {
+    executable(
+        &root.join("ssh"),
+        r#"#!/bin/sh
+case "$1" in -G) echo "hostname $3"; exit;; esac
+case "$*" in *' -O check '*) exit;; esac
+if test -f "$TOMOJAX_CONNECTION_FIXTURE/reject"; then echo "Permission denied (keyboard-interactive)." >&2; exit 255; fi
+exit 0
+"#,
+    );
+    state.file_action(Action::NewConnection, tx).unwrap();
+    state.files.editor[1] = rune::TextEdit::new("scientist@beamline");
+    state.files.gateway = rune::TextEdit::new("gateway");
+    let finish = |s: &mut AppState, tx: &mut Tx| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.poll_connection_form(tx) {
+            assert!(Instant::now() < deadline, "login timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    fs::write(root.join("reject"), "").unwrap();
+    state.file_action(Action::Connect, tx).unwrap();
+    if scene == "ssh-login" {
+        return snap(state, scene);
+    }
+    finish(&mut state, tx);
+    assert!(
+        state
+            .files
+            .connection_error
+            .as_deref()
+            .unwrap()
+            .contains("Permission denied")
+    );
+    assert!(!Profile::catalog().unwrap().contains_key("beamline"));
+    if scene == "ssh-error" {
+        return snap(state, scene);
+    }
+    fs::remove_file(root.join("reject")).unwrap();
+    state.file_action(Action::Connect, tx).unwrap();
+    finish(&mut state, tx);
+    assert!(
+        matches!(state.files.panel, Panel::Closed),
+        "{:?}",
+        state.files.connection_error
+    );
+    assert_eq!(
+        Profile::load("beamline").unwrap().hops(),
+        ["gateway", "scientist@beamline"]
+    );
+}

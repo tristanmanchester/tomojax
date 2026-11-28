@@ -44,6 +44,9 @@ PROJECT_VIEWS = {
 CONNECTION_VIEWS = (
     "connections",
     "editor",
+    "connect",
+    "ssh-login",
+    "ssh-error",
     "connecting",
     "closed",
     "login-needed",

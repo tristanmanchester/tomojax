@@ -4,7 +4,15 @@ Run Studio on your laptop and keep the scan and reconstruction on the machine th
 
 ![A laptop running Studio or the MCP server connects over SSH to the file worker on the data host. Interactive work and durable jobs have separate Python executors there.](images/remote-session.svg)
 
-## Install Studio and connect
+## Connect from Studio
+
+1. Open TomoJAX Studio on your Mac or Linux laptop. Choose **Connect to a computer**. Enter the host name or IP address of the computer that holds the scans. Use `user@host` if your account there has a different name. If you reach it through a gateway, enter the gateway address in the second field.
+2. Choose **Connect**. On a first visit SSH shows the host key fingerprint. Compare it with the fingerprint from your site before approving. Answer the password, key passphrase or one-time code prompts as they appear. Both machines can ask. Studio sends each answer to SSH and never saves it.
+3. After login Studio saves the connection under the host name. Choose a folder on the laptop for the project, then choose the results folder on the data host. For another project on the same machine, choose **Create a project** and **Use connection** beside its saved name. SSH reuses the login until it expires.
+
+The data host needs the matching TomoJAX package. If your site provides a Python environment, open **Advanced** and enter its interpreter path. For sites with custom session launchers or scheduler requirements, the same disclosure contains the launcher, scheduler options and default results folder. You can reopen it with **Edit** in Connections.
+
+## Install the command-line tools or configure a profile by hand
 
 The laptop needs Linux on x86-64 or Arm64 with a Vulkan driver, or macOS on Apple silicon, and SSH. The data host needs Linux on x86-64 or Arm64 with glibc 2.28 or later. Install TomoJAX and Studio in a Python 3.12, 3.13 or 3.14 environment on the laptop. Studio supplies the worker executable. When the data host’s platform differs from the laptop’s, the first connection downloads the Linux worker from the `tomojax-studio` wheel of the same version on PyPI, checks the wheel’s SHA-256 digest from the index and keeps the worker in the laptop’s cache. Set `TOMOJAX_WORKER_INDEX` to use another package index, such as a mirror, or place the Linux worker from that wheel beside `tomojax-worker` as `tomojax-worker-linux-x86_64` or `tomojax-worker-linux-aarch64`. On a Mac, the same commands install the macOS `tomojax-studio` wheel.
 
@@ -14,7 +22,7 @@ python3 -m venv .venv
 python -m pip install --pre tomojax tomojax-studio
 ```
 
-On the laptop, create `~/.config/tomojax/connections.toml`. The example names the connection `cluster`. Replace the SSH destinations, partition and writable results path with yours. Use the SSH destinations in the order you normally reach them. With direct access to the submit host, give just that host.
+Studio and the command-line tools share `~/.config/tomojax/connections.toml`. To configure a connection by hand, add an entry on the laptop. The example names the connection `cluster`. Replace the SSH destinations, partition and writable results path with yours. Use the SSH destinations in the order you normally reach them. With direct access to the submit host, give just that host.
 
 ```toml
 [cluster]
@@ -46,7 +54,7 @@ tomojax-worker connect cluster --check
 tomojax studio
 ```
 
-When a host has several addresses, Studio shows the address SSH is trying. Once SSH reaches the data host and starts the worker, the worker has 20 seconds to announce it is ready. Studio retries a silent connection and asks you to log in if SSH refuses authentication on the first hop.
+When a host has several addresses, Studio shows the address SSH is trying. Once SSH reaches the data host and starts the worker, the worker has 20 seconds to announce it is ready. Studio retries a silent connection and asks you to log in if SSH refuses authentication on either hop.
 
 The check prints executor startup messages and reports the host, executor version, devices, and job launcher; if the executor exits before becoming ready, it reports the reason. The first connection copies the laptop's worker to the data host. The Slurm executor can take longer to answer if its allocation is queued.
 

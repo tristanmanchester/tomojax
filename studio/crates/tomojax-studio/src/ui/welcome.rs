@@ -23,15 +23,6 @@ fn without_tomojax(state: &AppState) -> Option<El> {
             .child(help(format!(
                 "TomoJAX is not running on this computer ({reason}), so the demo, which simulates a scan here, is unavailable. Projects open and display without it. To work with TomoJAX on another computer, connect to it."
             )).wrap())
-            .child(
-                quiet_button("connect-elsewhere", "Connect to a computer", false, |s, tx| {
-                    s.dispatch(
-                        UiAction::Files(crate::app::files::Action::Connections(false)),
-                        tx,
-                    )
-                })
-                .h(32.),
-            ),
     )
 }
 
@@ -77,6 +68,7 @@ pub(super) fn welcome(state: &AppState) -> El {
                     .h(42.),
                 ),
         );
+    content = content.child(connect_button());
     if let Some(note) = without_tomojax(state) {
         content = content.child(note);
     }
@@ -130,4 +122,19 @@ pub(super) fn welcome(state: &AppState) -> El {
         .center()
         .padding(40.)
         .child(content)
+}
+
+fn connect_button() -> El {
+    quiet_button(
+        "connect-elsewhere",
+        "Connect to a computer",
+        false,
+        |s, tx| {
+            s.dispatch(
+                UiAction::Files(crate::app::files::Action::NewConnection),
+                tx,
+            )
+        },
+    )
+    .h(32.)
 }

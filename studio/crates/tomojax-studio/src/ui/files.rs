@@ -22,7 +22,7 @@ pub fn view(state: &AppState) -> El {
             },
             catalog(state),
         ),
-        Panel::Editor => ("Connection settings", editor(state)),
+        Panel::Editor => ("Connect to a computer", editor(state)),
         Panel::Browser(purpose) => {
             let title = match purpose {
                 Purpose::Results => "Where should this project save results?",
@@ -58,19 +58,88 @@ pub fn view(state: &AppState) -> El {
 
 fn editor(state: &AppState) -> El {
     let panel = &state.files;
+    if let Some(attempt) = &panel.setup {
+        return col()
+            .gap(12.)
+            .child(strong(
+                format!("Logging in to {}…", attempt.name),
+                16.,
+                ink(),
+            ))
+            .child(help("Answer the SSH prompts in the login window."))
+            .child(action(
+                "cancel-connect",
+                "Cancel",
+                false,
+                true,
+                Action::Close,
+            ));
+    }
+    let mut fields = col()
+        .w_full()
+        .max_w(650.)
+        .gap(14.)
+        .child(field_hint(
+            "host",
+            &panel.editor[1],
+            "Computer address",
+            "",
+            "Host name, IP address or user@host",
+            |s| &mut s.files.editor[1],
+        ))
+        .child(field_hint(
+            "gateway",
+            &panel.gateway,
+            "SSH gateway (optional)",
+            "",
+            "Gateway host name or user@gateway",
+            |s| &mut s.files.gateway,
+        ))
+        .child(quiet_button(
+            "advanced-connection",
+            if panel.advanced {
+                "▾  Advanced"
+            } else {
+                "▸  Advanced"
+            },
+            false,
+            |s, _| s.files.advanced = !s.files.advanced,
+        ));
+    if panel.advanced {
+        fields = fields.child(advanced_fields(panel));
+    }
+    if let Some(message) = &panel.connection_error {
+        fields = fields.child(label(message, 12., error()).wrap());
+    }
+    let editing = panel.original.is_some();
+    fields.child(row().pt(4.).child(action(
+        "save-profile",
+        if editing {
+            "Save connection"
+        } else {
+            "Connect"
+        },
+        true,
+        !panel.editor[1].text.trim().is_empty()
+            || (panel.advanced && !panel.editor[0].text.trim().is_empty()),
+        if editing || (panel.advanced && panel.editor[1].text.trim().is_empty()) {
+            Action::Save
+        } else {
+            Action::Connect
+        },
+    )))
+}
+
+fn advanced_fields(panel: &crate::app::files::FilePanel) -> El {
     let launcher = launcher(panel);
-    let mut fields = col().w_full().max_w(650.).gap(16.);
+    let mut fields = col().w_full().gap(14.);
     for (i, (title, hint, explanation)) in [
         (
             "Connection name",
-            "Workstation",
+            "Use the host name",
             "How Studio lists this machine.",
         ),
-        (
-            "SSH destinations",
-            "gateway compute-node",
-            "One or two hosts, separated by a space, in the order you reach them. Leave empty for this computer.",
-        ),
+        ("", "", ""), // The SSH destinations are on the main form.
         (
             "Python interpreter",
             "python3",
@@ -97,6 +166,7 @@ fn editor(state: &AppState) -> El {
     .enumerate()
     {
         let field = match i {
+            1 => continue,
             0 if panel.original.is_some() => property(title, &panel.editor[0].text),
             4 => {
                 fields = fields.child(launcher_choice(launcher));
@@ -114,13 +184,7 @@ fn editor(state: &AppState) -> El {
         };
         fields = fields.child(col().w_full().gap(5.).child(field).child(help(explanation)));
     }
-    fields.child(row().pt(4.).child(action(
-        "save-profile",
-        "Save connection",
-        true,
-        true,
-        Action::Save,
-    )))
+    fields
 }
 
 /// The launcher the editor shows as chosen: the saved one, or the worker's default for
@@ -243,6 +307,9 @@ fn catalog(state: &AppState) -> El {
         })
         .pb(12.),
     );
+    if let Some(error_message) = &panel.connection_error {
+        list = list.child(label(error_message, 12., error()).wrap());
+    }
     if panel.creating {
         list = list.child(separator()).child(machine(
             "machine-local",
@@ -309,7 +376,7 @@ fn catalog(state: &AppState) -> El {
     }
     list.child(separator()).child(row().pt(14.).child(action(
         "profile-add",
-        "Add connection…",
+        "Connect to a computer",
         false,
         true,
         Action::Edit(None),

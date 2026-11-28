@@ -64,7 +64,7 @@ fn view(s: &Prompt, cx: &mut Cx<Prompt>) -> El {
                 el().padding(8.)
                     .fill(t.card)
                     .child(text("Cancel").color(t.text))
-                    .on_press(|_: &mut Prompt| std::process::exit(1)),
+                    .on_press(|_: &mut Prompt| studio_core::connection::cancel_prompt()),
             )
             .child(
                 el().padding(8.)
@@ -76,12 +76,13 @@ fn view(s: &Prompt, cx: &mut Cx<Prompt>) -> El {
 }
 
 pub fn run() -> ! {
-    rune::App::new(AppSpec::new(
-        "TomoJAX SSH login",
-        (540., 260.),
-        Prompt::new,
-        view,
-    ))
-    .run();
-    std::process::exit(1)
+    let mut spec = AppSpec::new("TomoJAX SSH login", (540., 260.), Prompt::new, view);
+    spec.on_key = Some(|_, event, _| {
+        if event.key == rune::Key::Escape {
+            studio_core::connection::cancel_prompt();
+        }
+        false
+    });
+    rune::App::new(spec).run();
+    studio_core::connection::cancel_prompt()
 }

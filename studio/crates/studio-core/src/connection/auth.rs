@@ -27,7 +27,7 @@ pub(super) fn refused(message: &str) -> bool {
 }
 
 use super::{
-    Failure,
+    Failure, Profile,
     process::{own_group, terminate},
 };
 use std::{
@@ -36,17 +36,39 @@ use std::{
     process::{Child, ExitStatus, Stdio},
 };
 
-pub(super) struct Login {
+pub struct Login {
     child: Child,
     diagnostics: File,
 }
 impl Login {
     pub fn start(worker: &Path, name: &str, helper: &Path) -> Result<Self, Failure> {
         let mut command = Command::new(worker);
+        command.args(["connect", name, "--login"]);
+        Self::spawn(command, None, helper)
+    }
+
+    pub fn draft(worker: &Path, profile: &Profile, helper: &Path) -> Result<Self, Failure> {
+        let mut command = Command::new(worker);
+        command.args(["connect", "--login", "--profile-stdin"]);
+        Self::spawn(command, Some(profile), helper)
+    }
+
+    fn spawn(
+        mut command: Command,
+        profile: Option<&Profile>,
+        helper: &Path,
+    ) -> Result<Self, Failure> {
         let diagnostics = tempfile::tempfile()?;
+        let input = if let Some(profile) = profile {
+            let mut input = tempfile::tempfile()?;
+            serde_json::to_writer(&input, profile).map_err(|e| Failure::blocked(e.to_string()))?;
+            input.rewind()?;
+            Stdio::from(input)
+        } else {
+            Stdio::null()
+        };
         command
-            .args(["connect", name, "--login"])
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(Stdio::null())
             .stderr(diagnostics.try_clone()?);
         askpass(&mut command, Some(helper));
@@ -77,4 +99,20 @@ impl Drop for Login {
             let _ = terminate(&mut self.child);
         }
     }
+}
+
+/// End the explicit login that launched this askpass window, including any
+/// remaining OpenSSH password attempts.
+pub fn cancel_prompt() -> ! {
+    if let Some(pid) = std::env::var("TOMOJAX_LOGIN_PID")
+        .ok()
+        .and_then(|p| p.parse::<i32>().ok())
+        .filter(|p| *p > 1)
+    {
+        // SAFETY: the dedicated login process handles SIGTERM by ending this prompt and SSH.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+    std::process::exit(1)
 }

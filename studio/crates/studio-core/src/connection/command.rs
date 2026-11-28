@@ -78,29 +78,47 @@ pub(super) struct Route<'a> {
     options: Vec<String>,
     dir: PathBuf,
     key: String,
+    jump: Option<Jump>,
 }
+// The local SSH client can answer challenges on the data host through a gateway.
+struct Jump {
+    socket: PathBuf,
+    proxy: String,
+}
+
+fn settings(host: &str) -> Result<BTreeMap<String, String>, Failure> {
+    let output = probe(
+        Command::new("ssh").args(["-G", "--", host]),
+        RECHECK,
+        Stage::Local,
+    )?;
+    if !output.success {
+        return Err(Failure::blocked(output.err));
+    }
+    let mut values = BTreeMap::new();
+    for (key, value) in output
+        .out
+        .lines()
+        .filter_map(|l| l.trim().split_once(char::is_whitespace))
+    {
+        values
+            .entry(key.to_owned())
+            .or_insert_with(|| value.trim().to_owned());
+    }
+    Ok(values)
+}
+
 impl<'a> Route<'a> {
     pub fn resolve(profile: &'a Profile) -> Result<Option<Self>, Failure> {
         let hops = profile.hops();
         let Some(first) = hops.first() else {
             return Ok(None);
         };
-        let output = probe(
-            Command::new("ssh").args(["-G", "--", first]),
-            RECHECK,
-            Stage::Local,
-        )?;
-        if !output.success {
-            return Err(Failure::blocked(output.err));
-        }
-        let mut values = BTreeMap::new();
-        for (key, value) in output
-            .out
-            .lines()
-            .filter_map(|l| l.trim().split_once(char::is_whitespace))
-        {
-            values.entry(key).or_insert(value.trim());
-        }
+        let resolved = settings(first)?;
+        let values: BTreeMap<_, _> = resolved
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         let dir = runtime_dir()?;
         let socket = values.get("controlpath").copied().filter(|p| *p != "none");
         let identity = ["hostname", "user", "port", "proxyjump", "proxycommand"]
@@ -123,11 +141,35 @@ impl<'a> Route<'a> {
         {
             options.extend(["-o".into(), "ControlPersist=8h".into()]);
         }
+        let jump = if let Some(inner) = hops.get(1) {
+            let config = settings(inner)?;
+            let host = config.get("hostname").unwrap_or(inner);
+            let port = config.get("port").map_or("22", String::as_str);
+            let user = config.get("user").map_or("", String::as_str);
+            let identity = format!("{key}\0{first}\0{inner}\0{host}\0{port}\0{user}");
+            let hash = blake3::hash(identity.as_bytes()).to_hex();
+            let mut proxy = vec!["ssh".into(), "-o".into(), "BatchMode=yes".into()];
+            proxy.extend(options.clone());
+            proxy.extend([
+                "-W".into(),
+                format!("[{host}]:{port}"),
+                "--".into(),
+                first.clone(),
+            ]);
+            Some(Jump {
+                socket: dir.join(format!("via-{}", &hash[..16])),
+                // OpenSSH expands percent tokens before passing this string to the shell.
+                proxy: format!("ProxyCommand={}", shell_command(&proxy).replace('%', "%%")),
+            })
+        } else {
+            None
+        };
         Ok(Some(Self {
             hops,
             options,
             dir,
             key,
+            jump,
         }))
     }
 
@@ -152,6 +194,33 @@ impl<'a> Route<'a> {
 
     pub(super) fn command(&self, depth: usize, mut remote: String, batch: bool) -> Command {
         remote = format!("printf '%s\\n' '{ARRIVED}' >&2; {remote}");
+        if depth == 2
+            && let Some(jump) = &self.jump
+            && (!batch || jump.socket.exists())
+        {
+            let mut command = Command::new("ssh");
+            command
+                .args(Self::args(batch))
+                .arg("-S")
+                .arg(&jump.socket)
+                .args([
+                    "-o",
+                    "ControlMaster=auto",
+                    "-o",
+                    "ControlPersist=8h",
+                    "-o",
+                    &jump.proxy,
+                    "--",
+                    &self.hops[1],
+                    &remote,
+                ])
+                .env("LC_ALL", "C");
+            if batch {
+                command.env("SSH_ASKPASS_REQUIRE", "never");
+            }
+            return command;
+        }
+        // A preconfigured gateway can itself own the key or SSH alias for the next hop.
         for hop in self.hops[1..depth].iter().rev() {
             let mut args = vec!["ssh".into()];
             args.extend(Self::args(true));
@@ -215,53 +284,51 @@ impl<'a> Route<'a> {
         )
     }
 
-    pub fn login(&self, helper: Option<&Path>) -> Result<(), Failure> {
+    pub fn login(&self, helper: Option<&Path>, saved: bool) -> Result<(), Failure> {
         let _lock = login_lock(&self.dir, &self.key, Instant::now() + LOGIN)?;
-        let mut first = self.command(1, "true".into(), false);
-        auth::askpass(&mut first, helper);
         for depth in 1..=self.hops.len() {
-            let result = if depth == 1 {
-                run_probe(
-                    &mut first,
-                    LOGIN,
-                    Stage::Ssh(LOGIN),
-                    helper.is_none()
-                        && std::env::var("SSH_ASKPASS_REQUIRE").as_deref() != Ok("force"),
-                    Stdio::null(),
-                )
-            } else {
-                probe(
+            if depth == 2 && saved && self.jump.as_ref().is_some_and(|j| !j.socket.exists()) {
+                let nested = probe(
                     &mut self.command(depth, "true".into(), true),
                     STARTUP,
                     Stage::Ssh(STARTUP),
-                )
-            };
-            result
-                .and_then(|o| {
-                    if o.success {
-                        Ok(())
-                    } else {
-                        Err(Failure::ssh(&o.err))
-                    }
-                })
-                .map_err(|e| self.classify(e, depth))?;
-            if depth == 1 {
-                let checked = probe(
-                    Command::new("ssh").args(&self.options).args([
-                        "-O",
-                        "check",
-                        "--",
-                        &self.hops[0],
-                    ]),
-                    RECHECK,
-                    Stage::Local,
                 )?;
-                if !checked.success {
-                    return Err(Failure::blocked(format!(
-                        "SSH login succeeded but no persistent control master is available: {}",
-                        checked.err
-                    )));
+                if nested.success {
+                    eprintln!("{} answered", self.hops[1]);
+                    continue;
                 }
+            }
+            let mut command = self.command(depth, "true".into(), false);
+            command.env("TOMOJAX_LOGIN_PID", std::process::id().to_string());
+            auth::askpass(&mut command, helper);
+            let output = run_probe(
+                &mut command,
+                LOGIN,
+                Stage::Ssh(LOGIN),
+                helper.is_none() && std::env::var("SSH_ASKPASS_REQUIRE").as_deref() != Ok("force"),
+                Stdio::null(),
+            )?;
+            if !output.success {
+                return Err(self.classify(Failure::ssh(&output.err), depth));
+            }
+            let mut check = Command::new("ssh");
+            if depth == 2
+                && let Some(jump) = &self.jump
+            {
+                check.arg("-S").arg(&jump.socket);
+            } else {
+                check.args(&self.options);
+            }
+            let checked = probe(
+                check.args(["-O", "check", "--", &self.hops[depth - 1]]),
+                RECHECK,
+                Stage::Local,
+            )?;
+            if !checked.success {
+                return Err(Failure::blocked(format!(
+                    "SSH login succeeded but no persistent control master is available: {}",
+                    checked.err
+                )));
             }
             eprintln!("{} answered", self.hops[depth - 1]);
         }

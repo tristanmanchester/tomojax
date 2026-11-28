@@ -58,18 +58,40 @@ impl Profile {
         toml::from_str(&contents).map_err(|e| Failure::blocked(format!("{}: {e}", path.display())))
     }
 
-    fn validate(&self) -> Result<(), Failure> {
+    pub(super) fn validate(&self) -> Result<(), Failure> {
         if self.ssh.len() > 2
-            || self
-                .ssh
-                .iter()
-                .any(|h| h.is_empty() || h.starts_with('-') || h.contains(['\0', '\n', '\r', ' ']))
+            || self.ssh.iter().any(|h| {
+                h.is_empty()
+                    || h.starts_with('-')
+                    || h.chars().any(|c| c.is_control() || c.is_whitespace())
+            })
         {
             return Err(Failure::blocked(
                 "ssh needs zero, one or two SSH destinations",
             ));
         }
         Ok(())
+    }
+
+    /// Use the host as the display name. Accounts and routes to the same host
+    /// keep separate entries, and an existing advanced profile is never overwritten.
+    pub fn suggested_name(&self, catalog: &BTreeMap<String, Self>) -> Result<String, Failure> {
+        let host = self
+            .ssh
+            .last()
+            .ok_or_else(|| Failure::blocked("Enter a computer address"))?;
+        let base = host.rsplit('@').next().unwrap_or(host);
+        for index in 1.. {
+            let name = if index == 1 {
+                base.to_owned()
+            } else {
+                format!("{base} ({index})")
+            };
+            if name != "local" && !catalog.contains_key(&name) {
+                return Ok(name);
+            }
+        }
+        unreachable!()
     }
 
     /// Save one entry under a lock. An editor opened before another edit to

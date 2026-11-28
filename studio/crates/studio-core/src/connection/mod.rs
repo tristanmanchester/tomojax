@@ -13,6 +13,7 @@ mod stream;
 mod supervisor;
 mod terminal;
 
+pub use auth::{Login, cancel_prompt};
 pub use config::Profile;
 use std::{fmt, io, path::Path, process::Command};
 pub use supervisor::{Owner, State};
@@ -85,8 +86,10 @@ pub fn connect(
     executable: impl FnOnce(&Profile) -> Result<String, Failure>,
     askpass: Option<&Path>,
 ) -> Result<i32, Failure> {
+    let draft = matches!(args, [option, flag] if flag == "--profile-stdin" && option == "--login");
     let (name, option) = match args {
         [name] => (name, ""),
+        [option, flag] if draft => (flag, option.as_str()),
         [name, option] if matches!(option.as_str(), "--check" | "--login" | "--install") => {
             (name, option.as_str())
         }
@@ -98,11 +101,18 @@ pub fn connect(
         }
     };
     process::handle_signals()?;
-    let profile = Profile::load(name)?;
+    let profile: Profile = if draft {
+        let profile: Profile = serde_json::from_reader(io::stdin().lock())
+            .map_err(|e| Failure::blocked(e.to_string()))?;
+        profile.validate()?;
+        profile
+    } else {
+        Profile::load(name)?
+    };
     let route = command::Route::resolve(&profile)?;
     if option == "--login" {
         if let Some(route) = route {
-            route.login(askpass)?;
+            route.login(askpass, !draft)?;
         }
         return Ok(0);
     }

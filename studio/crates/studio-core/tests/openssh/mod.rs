@@ -17,6 +17,18 @@ struct Server {
 }
 impl Drop for Server {
     fn drop(&mut self) {
+        if let Ok(entries) = fs::read_dir(self.f.root.path().join("run/tomojax")) {
+            for entry in entries
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("via-"))
+            {
+                let _ = Command::new(&self.bin)
+                    .arg("-S")
+                    .arg(entry.path())
+                    .args(["-O", "exit", "inner"])
+                    .output();
+            }
+        }
         let _ = self.ssh().args(["-O", "exit", "outer"]).output();
         let _ = self.sshd.kill();
         let _ = self.sshd.wait();
@@ -41,6 +53,9 @@ fn key(path: &Path, pass: &str) {
 }
 impl Server {
     fn start() -> Option<Self> {
+        Self::with_password(false)
+    }
+    fn with_password(password: bool) -> Option<Self> {
         let Some(sshd) = ["/usr/sbin/sshd", "/usr/bin/sshd", "/sbin/sshd"]
             .into_iter()
             .find(|p| Path::new(p).is_file())
@@ -50,11 +65,6 @@ impl Server {
         };
         let f = Fixture::new();
         let d = f.root.path();
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         key(&d.join("host"), "");
         key(&d.join("client"), "fixture-passphrase");
         let host = d.display();
@@ -63,7 +73,12 @@ impl Server {
             &bin,
             &format!("#!/bin/sh\nexec /usr/bin/ssh -F '{host}/client.conf' \"$@\""),
         );
-        fs::write(d.join("client.conf"),format!("Host outer inner\n HostName 127.0.0.1\n Port {port}\n UserKnownHostsFile '{host}/known'\n GlobalKnownHostsFile /dev/null\n IdentitiesOnly yes\n IdentityAgent none\n IdentityFile '{host}/client'\nHost inner\n ControlPath none\nHost silent\n ProxyCommand sleep 90\n")).unwrap();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        fs::write(d.join("client.conf"),format!("Host outer inner\n HostName 127.0.0.1\n Port {port}\n UserKnownHostsFile '{host}/known'\n GlobalKnownHostsFile /dev/null\n IdentitiesOnly yes\n IdentityAgent none\n IdentityFile '{host}/client'\nHost inner\n HostKeyAlias data-host\n ControlPath none\nHost silent\n ProxyCommand sleep 90\n")).unwrap();
         script(
             &d.join("remote"),
             &format!(
@@ -71,7 +86,58 @@ impl Server {
             ),
         );
         fs::write(d.join("sshd.conf"),format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {host}/host\nPidFile {host}/sshd.pid\nAuthorizedKeysFile {host}/client.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nForceCommand {host}/remote\n")).unwrap();
-        let mut child = Command::new(sshd)
+        let mut daemon = Command::new(sshd);
+        if password {
+            if !Command::new("bwrap")
+                .args(["--ro-bind", "/", "/", "true"])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                eprintln!("Skipping isolated password fixture: bubblewrap unavailable");
+                return None;
+            }
+            // Only the daemon sees this fixture account database. The user running
+            // the test needs no privileges, and their real password is never used.
+            let name =
+                String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
+            let passwd = fs::read_to_string("/etc/passwd").unwrap().lines().map(|line| {
+                let mut fields: Vec<_> = line.split(':').collect();
+                if fields.first() == Some(&name.trim()) {
+                    fields[1] = "$6$studio-fixture$5GQOeYuevumX5yolua4T4ZxZDu2ehkwWINlVPxP8d.KEnR2T8UoHTRJCNV0dgwTiTNghv8kWVR8ZJoinrL1Eu/";
+                }
+                fields.join(":")
+            }).collect::<Vec<_>>().join("\n");
+            fs::write(d.join("passwd"), format!("{passwd}\n")).unwrap();
+            let conf = d.join("sshd.conf");
+            fs::write(
+                &conf,
+                fs::read_to_string(&conf).unwrap().replace(
+                    "PasswordAuthentication no",
+                    "PasswordAuthentication yes\nPubkeyAuthentication no",
+                ),
+            )
+            .unwrap();
+            daemon = Command::new("bwrap");
+            daemon
+                .args([
+                    "--die-with-parent",
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--dev",
+                    "/dev",
+                    "--proc",
+                    "/proc",
+                    "--bind",
+                ])
+                .arg(d)
+                .arg(d)
+                .arg("--ro-bind")
+                .arg(d.join("passwd"))
+                .arg("/etc/passwd")
+                .arg(sshd);
+        }
+        let mut child = daemon
             .args(["-D", "-e", "-f"])
             .arg(d.join("sshd.conf"))
             .stderr(Stdio::piped())
@@ -120,7 +186,9 @@ cat >/dev/null
         if let Ok(mut entries) = fs::read_dir(sockets)
             && let Some(path) = entries.find_map(|result| {
                 let entry = result.ok()?;
-                entry.file_type().ok()?.is_socket().then(|| entry.path())
+                (entry.file_type().ok()?.is_socket()
+                    && !entry.file_name().to_string_lossy().starts_with("via-"))
+                .then(|| entry.path())
             })
         {
             c.arg("-S").arg(path);
@@ -153,14 +221,12 @@ fn encrypted_key_login_reuse_refusals_and_silent_inner_hop() {
     let checked = server.action("one", "check");
     assert!(String::from_utf8_lossy(&checked.stdout).contains("\"host\":\"fixture\""));
     success(checked);
+    assert_eq!(server.action("two", "check").status.code(), Some(6));
+    success(server.action("two", "login"));
+    success(server.action("two", "check"));
+    let prompts = fs::read_to_string(d.join("prompts")).unwrap();
+    assert_eq!(prompts, "trust\nwrong\nright\ntrust\nright\n");
     for action in ["check", "login"] {
-        let inner = server.action("two", action);
-        assert_eq!(
-            inner.status.code(),
-            Some(6),
-            "{}",
-            String::from_utf8_lossy(&inner.stderr)
-        );
         let begin = Instant::now();
         let silent = server.action("silent", action);
         assert_eq!(
@@ -181,9 +247,41 @@ fn encrypted_key_login_reuse_refusals_and_silent_inner_hop() {
         String::from_utf8_lossy(&denied.stderr)
     );
     assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(fs::read_to_string(d.join("prompts")).unwrap(), prompts);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn password_login_on_both_hosts_is_reused() {
+    let Some(server) = Server::with_password(true) else {
+        return;
+    };
+    let root = server.f.root.path();
+    script(
+        &root.join("ask"),
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+*authenticity*) printf '%s\n' "$1" >> '{d}/fingerprints'; echo yes ;;
+*assword*) echo password >> '{d}/questions'; echo fixture-password ;;
+*) exit 1 ;;
+esac"#,
+            d = root.display()
+        ),
+    );
+    success(server.action("two", "login"));
+    success(server.action("two", "check"));
+    success(server.action("two", "login"));
     assert_eq!(
-        fs::read_to_string(d.join("prompts")).unwrap(),
-        "trust\nwrong\nright\n"
+        fs::read_to_string(root.join("questions")).unwrap(),
+        "password\npassword\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("fingerprints"))
+            .unwrap()
+            .matches("SHA256:")
+            .count(),
+        2
     );
 }
 
@@ -294,9 +392,20 @@ fn an_inner_key_waiting_for_agent_confirmation_times_out() {
     fs::write(
         path,
         format!(
-            "Host inner\n IdentityAgent '{}'\n{config}",
+            "Host inner\n IdentityAgent '{}'\n HostKeyAlias data-host\n{config}",
             socket.display()
         ),
+    )
+    .unwrap();
+    // This test exercises agent confirmation after host verification has succeeded.
+    let public = fs::read_to_string(d.join("host.pub")).unwrap();
+    use std::io::Write;
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(d.join("known"))
+            .unwrap(),
+        "data-host {public}"
     )
     .unwrap();
     let begin = Instant::now();

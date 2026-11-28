@@ -2,7 +2,11 @@
 use super::*;
 use crate::protocol::Listing;
 use rune::{FileDialogOptions, TextEdit, Tx};
-use studio_core::{connection::Profile, engine::FileReads, worker_path::WorkerPath};
+use studio_core::{
+    connection::{Login, Profile},
+    engine::FileReads,
+    worker_path::WorkerPath,
+};
 
 const BROWSER_PAGE: usize = 128;
 
@@ -36,6 +40,10 @@ pub(crate) struct FilePanel {
     pub new_connection: Option<String>,
     pub editor: [TextEdit; 7],
     pub original: Option<Profile>,
+    pub gateway: TextEdit,
+    pub advanced: bool,
+    pub setup: Option<ConnectionAttempt>,
+    pub connection_error: Option<String>,
     pub path: TextEdit,
     pub listing: Option<Listing>,
     pub selected: Option<(WorkerPath, u64)>,
@@ -43,6 +51,12 @@ pub(crate) struct FilePanel {
     pub loading: bool,
     pub first_scan: Option<(WorkerPath, bool)>,
     revision: u64,
+}
+
+pub(crate) struct ConnectionAttempt {
+    login: Login,
+    pub name: String,
+    profile: Profile,
 }
 
 impl Default for FilePanel {
@@ -54,6 +68,10 @@ impl Default for FilePanel {
             new_connection: None,
             editor: Default::default(),
             original: None,
+            gateway: Default::default(),
+            advanced: false,
+            setup: None,
+            connection_error: None,
             path: Default::default(),
             listing: None,
             selected: None,
@@ -66,6 +84,7 @@ impl Default for FilePanel {
 }
 impl FilePanel {
     pub fn close_browser(&mut self) {
+        self.setup = None;
         self.panel = Panel::Closed;
         self.transfer = None;
         self.listing = None;
@@ -85,6 +104,8 @@ pub(super) enum FileReply {
 #[derive(Clone, Debug)]
 pub enum Action {
     Connections(bool),
+    NewConnection,
+    Connect,
     Choose(Option<String>),
     Edit(Option<String>),
     Save,
@@ -260,13 +281,13 @@ impl AppState {
             .transpose()
             .map_err(|e| e.to_string())?;
         let value = serde_json::to_value(&profile).map_err(|e| e.to_string())?;
-        let hops = profile
-            .as_ref()
-            .map(|p| p.hops().join(" "))
-            .unwrap_or_default();
+        let hops = profile.as_ref().map_or(&[][..], |p| p.hops());
+        self.files.gateway = TextEdit::new(if hops.len() == 2 { &hops[0] } else { "" });
+        self.files.advanced = false;
+        self.files.connection_error = None;
         self.files.editor = [
             name.as_deref().unwrap_or(""),
-            &hops,
+            hops.last().map_or("", String::as_str),
             value["python"].as_str().unwrap_or(""),
             value["session"].as_str().unwrap_or(""),
             value["jobs"].as_str().unwrap_or(""),
@@ -278,12 +299,20 @@ impl AppState {
         self.files.panel = Panel::Editor;
         Ok(())
     }
-    fn save_connection(&mut self, tx: &mut Tx) -> Result<(), String> {
-        let [name, ssh, python, session, jobs, sbatch, results] =
+    fn connection_draft(&self) -> Result<(String, Profile), String> {
+        let [name, host, python, session, jobs, sbatch, results] =
             self.files.editor.each_ref().map(|edit| edit.text.trim());
+        let gateway = self.files.gateway.text.trim();
+        if host.is_empty() && (!gateway.is_empty() || !self.files.advanced) {
+            return Err("Enter the host name or IP address of the computer.".into());
+        }
         // Scheduler options only mean something to Slurm; the editor hides them otherwise.
         let sbatch = if jobs == "slurm" { sbatch } else { "" };
-        let mut draft = json!({"ssh":ssh.split_whitespace().collect::<Vec<_>>()});
+        let ssh = [gateway, host]
+            .into_iter()
+            .filter(|h| !h.is_empty())
+            .collect::<Vec<_>>();
+        let mut draft = json!({"ssh":ssh});
         for (key, value) in [
             ("python", python),
             ("session", session),
@@ -295,15 +324,78 @@ impl AppState {
                 draft[key] = json!(value);
             }
         }
-        let profile = serde_json::from_value(draft).map_err(|e| e.to_string())?;
-        Profile::save(name, self.files.original.as_ref(), &profile).map_err(|e| e.to_string())?;
-        self.file_action(Action::Connections(self.files.creating), tx)?;
+        let profile: Profile = serde_json::from_value(draft).map_err(|e| e.to_string())?;
+        let name = if name.is_empty() {
+            profile
+                .suggested_name(&Profile::catalog().map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
+        } else {
+            name.to_owned()
+        };
+        Ok((name, profile))
+    }
+
+    fn begin_login(&mut self) -> Result<(), String> {
+        let (name, profile) = self.connection_draft()?;
+        let worker = studio_core::engine::WorkerCommand::binary()?;
+        let helper = std::env::current_exe().map_err(|e| e.to_string())?;
+        let login = if self.files.original.is_some() {
+            Login::start(&worker, &name, &helper)
+        } else {
+            Login::draft(&worker, &profile, &helper)
+        }
+        .map_err(|e| e.to_string())?;
+        self.files.connection_error = None;
+        self.files.setup = Some(ConnectionAttempt {
+            login,
+            name,
+            profile,
+        });
         Ok(())
+    }
+
+    pub(crate) fn poll_connection_form(&mut self, tx: &mut Tx) -> bool {
+        let Some(attempt) = &mut self.files.setup else {
+            return false;
+        };
+        let result = match attempt.login.poll() {
+            Ok(None) => {
+                tx.wake_after(Duration::from_millis(80));
+                return false;
+            }
+            Ok(Some((status, message))) if !status.success() => Err(message),
+            Ok(_) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        };
+        let Some(attempt) = self.files.setup.take() else {
+            return false;
+        };
+        let result = result.and_then(|()| {
+            if self.files.original.is_none() {
+                Profile::save(&attempt.name, None, &attempt.profile).map_err(|e| e.to_string())?;
+                self.files.original = Some(attempt.profile);
+                self.files.editor[0] = TextEdit::new(&attempt.name);
+            }
+            if self.files.creating {
+                self.choose_connection(Some(attempt.name), tx)
+            } else {
+                self.file_action(Action::Connections(false), tx)
+            }
+        });
+        if let Err(error) = result {
+            if self.files.original.is_some() {
+                self.files.panel = Panel::Connections;
+            }
+            self.files.connection_error = Some(error);
+        }
+        true
     }
 
     pub(super) fn file_action(&mut self, action: Action, tx: &mut Tx) -> Result<(), String> {
         match action {
             Action::Connections(creating) => {
+                self.files.setup = None;
+                self.files.connection_error = None;
                 self.files.names = Profile::catalog()
                     .map_err(|e| e.to_string())?
                     .into_keys()
@@ -312,39 +404,33 @@ impl AppState {
                 self.files.creating = creating;
             }
             Action::Choose(connection) => {
-                if self.files.creating {
-                    self.files.panel = Panel::Closed;
-                    let options = FileDialogOptions {
-                        title: "Create a project on this computer".into(),
-                        file_name: Some("TomoJAX project".into()),
-                        ..Default::default()
-                    };
-                    tx.save_file(options, move |s: &mut AppState, result, _| match result {
-                        Ok(Some(path)) => {
-                            s.files.new_connection = connection.clone();
-                            s.files.first_scan = None;
-                            if let Err(error) = s.open_project(&path, true) {
-                                s.model.error = Some(error);
-                            }
-                            s.files.new_connection = None;
-                        }
-                        Err(e) => s.model.error = Some(e.to_string()),
-                        Ok(None) => {}
-                    });
-                } else if self.data_offline()
-                    && let Some(project) = &mut self.project
-                    && project.document.connection.is_some()
+                if let Some(name) = &connection
+                    && self.files.creating
                 {
-                    project.document.connection =
-                        Some(connection.ok_or("Choose a connection to the project's results")?);
-                    project.changed()?;
-                    self.connection_epoch += 1;
-                    self.files.close_browser();
-                    self.select_project_source();
+                    self.edit_connection(Some(name.clone()))?;
+                    if self
+                        .files
+                        .original
+                        .as_ref()
+                        .is_some_and(|p| !p.hops().is_empty())
+                    {
+                        return self.begin_login();
+                    }
                 }
+                self.choose_connection(connection, tx)?;
             }
+            Action::NewConnection => {
+                self.files.creating = self.project.is_none();
+                self.edit_connection(None)?;
+            }
+            Action::Connect => self.begin_login()?,
             Action::Edit(name) => self.edit_connection(name)?,
-            Action::Save => self.save_connection(tx)?,
+            Action::Save => {
+                let (name, profile) = self.connection_draft()?;
+                Profile::save(&name, self.files.original.as_ref(), &profile)
+                    .map_err(|e| e.to_string())?;
+                self.file_action(Action::Connections(self.files.creating), tx)?;
+            }
             Action::Retry => {
                 if let Some(owner) = self.engine.owner_mut() {
                     owner.retry_now();
@@ -394,6 +480,40 @@ impl AppState {
             Action::Select(path, size) => self.files.selected = Some((path, size)),
             Action::Accept => self.accept_file()?,
             Action::Download | Action::Upload => self.transfer_dialog(action, tx)?,
+        }
+        Ok(())
+    }
+
+    fn choose_connection(&mut self, connection: Option<String>, tx: &mut Tx) -> Result<(), String> {
+        if self.files.creating {
+            self.files.panel = Panel::Closed;
+            let options = FileDialogOptions {
+                title: "Create a project on this computer".into(),
+                file_name: Some("TomoJAX project".into()),
+                ..Default::default()
+            };
+            tx.save_file(options, move |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => {
+                    s.files.new_connection = connection.clone();
+                    s.files.first_scan = None;
+                    if let Err(error) = s.open_project(&path, true) {
+                        s.model.error = Some(error);
+                    }
+                    s.files.new_connection = None;
+                }
+                Err(e) => s.model.error = Some(e.to_string()),
+                Ok(None) => {}
+            });
+        } else if self.data_offline()
+            && let Some(project) = &mut self.project
+            && project.document.connection.is_some()
+        {
+            project.document.connection =
+                Some(connection.ok_or("Choose a connection to the project's results")?);
+            project.changed()?;
+            self.connection_epoch += 1;
+            self.files.close_browser();
+            self.select_project_source();
         }
         Ok(())
     }

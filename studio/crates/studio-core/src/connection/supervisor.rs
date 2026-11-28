@@ -57,8 +57,8 @@ impl Retry {
             self.failures = 0;
         }
         self.state = match code {
-            Some(3) => State::LoginNeeded,
-            Some(5 | 6) => State::Blocked,
+            Some(3 | 6) => State::LoginNeeded,
+            Some(5) => State::Blocked,
             Some(130) => State::Closed,
             _ => {
                 let ceiling = (2000u64 << self.failures.min(8)).min(300000);
