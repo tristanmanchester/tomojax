@@ -88,14 +88,6 @@ impl Server {
         fs::write(d.join("sshd.conf"),format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {host}/host\nPidFile {host}/sshd.pid\nAuthorizedKeysFile {host}/client.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nForceCommand {host}/remote\n")).unwrap();
         let mut daemon = Command::new(sshd);
         if password {
-            if !Command::new("bwrap")
-                .args(["--ro-bind", "/", "/", "true"])
-                .status()
-                .is_ok_and(|s| s.success())
-            {
-                eprintln!("Skipping isolated password fixture: bubblewrap unavailable");
-                return None;
-            }
             // Only the daemon sees this fixture account database. The user running
             // the test needs no privileges, and their real password is never used.
             let name =
@@ -113,7 +105,7 @@ impl Server {
                 &conf,
                 fs::read_to_string(&conf).unwrap().replace(
                     "PasswordAuthentication no",
-                    "PasswordAuthentication yes\nPubkeyAuthentication no",
+                    "PasswordAuthentication yes\nPubkeyAuthentication no\nPermitRootLogin yes",
                 ),
             )
             .unwrap();
@@ -134,8 +126,11 @@ impl Server {
                 .arg(d)
                 .arg("--ro-bind")
                 .arg(d.join("passwd"))
-                .arg("/etc/passwd")
-                .arg(sshd);
+                .arg("/etc/passwd");
+            if Path::new("/etc/shadow").exists() {
+                daemon.args(["--ro-bind", "/dev/null", "/etc/shadow"]);
+            }
+            daemon.arg(sshd);
         }
         let mut child = daemon
             .args(["-D", "-e", "-f"])
@@ -253,6 +248,45 @@ fn encrypted_key_login_reuse_refusals_and_silent_inner_hop() {
 #[cfg(target_os = "linux")]
 #[test]
 fn password_login_on_both_hosts_is_reused() {
+    // The fixture password is accepted only on a private loopback network.
+    // Both the client and sshd run inside it with a fresh /tmp.
+    if std::env::var_os("TOMOJAX_TEST_PRIVATE_LOOPBACK").is_none() {
+        let sandbox = [
+            "--unshare-net",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+        ];
+        if !Command::new("bwrap")
+            .args(sandbox)
+            .arg("true")
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            eprintln!("Skipping isolated password fixture: private loopback unavailable");
+            return;
+        }
+        success(
+            Command::new("bwrap")
+                .args(sandbox)
+                .arg(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "openssh::password_login_on_both_hosts_is_reused",
+                    "--nocapture",
+                ])
+                .env("TOMOJAX_TEST_PRIVATE_LOOPBACK", "1")
+                .output()
+                .unwrap(),
+        );
+        return;
+    }
     let Some(server) = Server::with_password(true) else {
         return;
     };
