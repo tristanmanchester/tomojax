@@ -58,7 +58,10 @@ pub(super) fn run_probe(
         .stderr
         .take()
         .ok_or_else(|| Failure::blocked("Missing command stderr"))?;
-    let mut diagnostics = Diagnostics::new(pipe, stage, timeout, false);
+    let forward = command
+        .get_envs()
+        .any(|(key, _)| key == "TOMOJAX_LOGIN_HOP");
+    let mut diagnostics = Diagnostics::new(pipe, stage, timeout, forward);
     let status = diagnostics.wait(&mut child, "The command did not finish")?;
     drop(terminal);
     let offset = out.metadata()?.len().saturating_sub(65536);
@@ -108,6 +111,22 @@ fn settings(host: &str) -> Result<BTreeMap<String, String>, Failure> {
     Ok(values)
 }
 
+// Newly opened masters should outlive a completed login only. Stop accepting
+// new sessions on failure without interrupting existing users of a shared master.
+#[derive(Default)]
+struct ProvisionalMasters(Vec<Command>);
+impl Drop for ProvisionalMasters {
+    fn drop(&mut self) {
+        for stop in self.0.iter_mut().rev() {
+            let _ = stop
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
 impl<'a> Route<'a> {
     pub fn resolve(profile: &'a Profile) -> Result<Option<Self>, Failure> {
         let hops = profile.hops();
@@ -148,7 +167,15 @@ impl<'a> Route<'a> {
             let user = config.get("user").map_or("", String::as_str);
             let identity = format!("{key}\0{first}\0{inner}\0{host}\0{port}\0{user}");
             let hash = blake3::hash(identity.as_bytes()).to_hex();
-            let mut proxy = vec!["ssh".into(), "-o".into(), "BatchMode=yes".into()];
+            let mut proxy = [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+            ]
+            .map(String::from)
+            .to_vec();
             proxy.extend(options.clone());
             proxy.extend([
                 "-W".into(),
@@ -182,6 +209,12 @@ impl<'a> Route<'a> {
                 "BatchMode=yes"
             } else {
                 "BatchMode=no"
+            },
+            "-o",
+            if batch {
+                "StrictHostKeyChecking=yes"
+            } else {
+                "StrictHostKeyChecking=ask"
             },
             "-o",
             "ConnectTimeout=10",
@@ -284,8 +317,30 @@ impl<'a> Route<'a> {
         )
     }
 
+    fn login_failure(&self, message: &str, depth: usize) -> Failure {
+        let error = self.classify(Failure::ssh(message), depth);
+        Failure::new(
+            error.status,
+            format!("{}: {}", self.hops[depth - 1], error.message),
+        )
+    }
+
+    fn control(&self, depth: usize, operation: &str) -> Command {
+        let mut cmd = Command::new("ssh");
+        if depth == 2
+            && let Some(jump) = &self.jump
+        {
+            cmd.arg("-S").arg(&jump.socket);
+        } else {
+            cmd.args(&self.options);
+        }
+        cmd.args(["-O", operation, "--", &self.hops[depth - 1]]);
+        cmd
+    }
+
     pub fn login(&self, helper: Option<&Path>, saved: bool) -> Result<(), Failure> {
         let _lock = login_lock(&self.dir, &self.key, Instant::now() + LOGIN)?;
+        let mut opened = ProvisionalMasters::default();
         for depth in 1..=self.hops.len() {
             if depth == 2 && saved && self.jump.as_ref().is_some_and(|j| !j.socket.exists()) {
                 let nested = probe(
@@ -297,15 +352,22 @@ impl<'a> Route<'a> {
                     .err
                     .contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
                 {
-                    return Err(Failure::blocked(nested.err));
+                    return Err(self.login_failure(&nested.err, depth));
                 }
                 if nested.success {
                     eprintln!("{} answered", self.hops[1]);
                     continue;
                 }
             }
+            if !probe(&mut self.control(depth, "check"), RECHECK, Stage::Local)?.success {
+                opened.0.push(self.control(depth, "stop"));
+            }
             let mut command = self.command(depth, "true".into(), false);
-            command.env("TOMOJAX_LOGIN_PID", std::process::id().to_string());
+            command
+                .env("TOMOJAX_LOGIN_HOST", &self.hops[depth - 1])
+                .env("TOMOJAX_LOGIN_HOP", depth.to_string())
+                .env("TOMOJAX_LOGIN_HOPS", self.hops.len().to_string())
+                .env("TOMOJAX_ASKPASS_RELAY", "1");
             auth::askpass(&mut command, helper);
             let output = run_probe(
                 &mut command,
@@ -315,21 +377,9 @@ impl<'a> Route<'a> {
                 Stdio::null(),
             )?;
             if !output.success {
-                return Err(self.classify(Failure::ssh(&output.err), depth));
+                return Err(self.login_failure(&output.err, depth));
             }
-            let mut check = Command::new("ssh");
-            if depth == 2
-                && let Some(jump) = &self.jump
-            {
-                check.arg("-S").arg(&jump.socket);
-            } else {
-                check.args(&self.options);
-            }
-            let checked = probe(
-                check.args(["-O", "check", "--", &self.hops[depth - 1]]),
-                RECHECK,
-                Stage::Local,
-            )?;
+            let checked = probe(&mut self.control(depth, "check"), RECHECK, Stage::Local)?;
             if !checked.success {
                 return Err(Failure::blocked(format!(
                     "SSH login succeeded but no persistent control master is available: {}",
@@ -338,6 +388,7 @@ impl<'a> Route<'a> {
             }
             eprintln!("{} answered", self.hops[depth - 1]);
         }
+        opened.0.clear();
         Ok(())
     }
 }

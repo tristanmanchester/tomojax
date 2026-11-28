@@ -159,6 +159,16 @@ impl Owner {
         Ok(())
     }
 
+    pub fn active_login(&mut self) -> Option<&mut Login> {
+        self.login.as_mut()
+    }
+    pub fn cancel_login(&mut self) {
+        if self.login.take().is_some() {
+            self.retry.state = State::LoginNeeded;
+            (self.wake)();
+        }
+    }
+
     fn poll_login(&mut self, now: Instant) {
         let Some(login) = self.login.as_mut() else {
             return;

@@ -7,13 +7,15 @@ mod deploy;
 mod diagnostics;
 pub use deploy::worker_path;
 pub mod process;
+mod prompt;
+pub use prompt::{Challenge, SshPrompt, relay_prompt};
 mod registry;
 pub use registry::Registry;
 mod stream;
 mod supervisor;
 mod terminal;
 
-pub use auth::{Login, cancel_prompt};
+pub use auth::Login;
 pub use config::Profile;
 use std::{fmt, io, path::Path, process::Command};
 pub use supervisor::{Owner, State};
@@ -51,6 +53,14 @@ impl Failure {
         Self::new(Status::Interrupted, "Connection cancelled")
     }
     fn ssh(message: &str) -> Self {
+        if message
+            .to_ascii_lowercase()
+            .contains("remote host identification has changed")
+        {
+            return Self::blocked(
+                "The host key has changed. SSH stopped because another computer may be answering at this address. Verify the new fingerprint with your site administrator before updating the trusted key.",
+            );
+        }
         let status = if auth::refused(message) {
             Status::LoginNeeded
         } else {

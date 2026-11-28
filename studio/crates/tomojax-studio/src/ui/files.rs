@@ -1,4 +1,5 @@
 //! The connection catalog and the file browser occupy the central workspace.
+mod login;
 use super::{controls::*, model::UiAction, tokens::*};
 use crate::{
     AppState,
@@ -14,6 +15,10 @@ fn action(key: &str, title: &str, primary: bool, enabled: bool, act: Action) -> 
 pub fn view(state: &AppState) -> El {
     let panel = &state.files;
     let (title, body) = match &panel.panel {
+        Panel::Connections if state.connection_state() == Some(State::LoggingIn) => (
+            "Connect to a computer",
+            login::screen(state, state.remote_project().unwrap_or("computer")),
+        ),
         Panel::Connections => (
             if panel.creating {
                 "Where are the project’s scans?"
@@ -49,7 +54,17 @@ pub fn view(state: &AppState) -> El {
                 .items_center()
                 .gap(12.)
                 .child(strong(title, 23., ink()).grow(1.))
-                .child(action("close-files", "Close", false, true, Action::Close)),
+                .child(action(
+                    "close-files",
+                    if panel.setup.is_some() || state.connection_state() == Some(State::LoggingIn) {
+                        "Cancel"
+                    } else {
+                        "Close"
+                    },
+                    false,
+                    true,
+                    Action::Close,
+                )),
         )
         .child(body.min_h(0.).grow(1.).scroll(ScrollSpec {
             stick_bottom: false,
@@ -59,21 +74,7 @@ pub fn view(state: &AppState) -> El {
 fn editor(state: &AppState) -> El {
     let panel = &state.files;
     if let Some(attempt) = &panel.setup {
-        return col()
-            .gap(12.)
-            .child(strong(
-                format!("Logging in to {}…", attempt.name),
-                16.,
-                ink(),
-            ))
-            .child(help("Answer the SSH prompts in the login window."))
-            .child(action(
-                "cancel-connect",
-                "Cancel",
-                false,
-                true,
-                Action::Close,
-            ));
+        return login::screen(state, &attempt.name);
     }
     let mut fields = col()
         .w_full()

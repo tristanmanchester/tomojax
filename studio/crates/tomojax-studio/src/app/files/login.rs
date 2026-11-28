@@ -1,0 +1,66 @@
+//! Challenges for a new connection and a reopened project use the same field.
+use super::*;
+use studio_core::connection::Challenge;
+
+impl AppState {
+    fn active_login(&mut self) -> Option<&mut Login> {
+        if let Some(attempt) = &mut self.files.setup {
+            return Some(&mut attempt.login);
+        }
+        self.engine.owner_mut()?.active_login()
+    }
+
+    pub(crate) fn poll_ssh_prompt(&mut self, tx: &mut Tx) -> bool {
+        let Some(login) = self.active_login() else {
+            if self.files.prompt.take().is_some() {
+                self.files.answer = TextEdit::new("").secure();
+                return true;
+            }
+            return false;
+        };
+        tx.wake_after(Duration::from_millis(50));
+        match login.next_prompt() {
+            Ok(Some(prompt)) => {
+                self.files.answer = TextEdit::new("").secure();
+                if matches!(prompt.challenge, Challenge::Answer(_)) {
+                    tx.focus_when_shown("ssh-answer", true);
+                }
+                self.files.prompt = Some(prompt);
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.close_file_panel();
+                self.model.error = Some(error.to_string());
+                true
+            }
+        }
+    }
+
+    pub(super) fn answer_ssh(&mut self) -> Result<(), String> {
+        let Some(prompt) = self.files.prompt.take() else {
+            return Ok(());
+        };
+        // Secure TextEdit wipes its model and editing buffers on drop, including on error.
+        let field = std::mem::replace(&mut self.files.answer, TextEdit::new("").secure());
+        let answer = match prompt.challenge {
+            Challenge::Trust(_) | Challenge::Confirm(_) => "yes",
+            Challenge::Answer(_) => field.text.as_str(),
+            Challenge::Notice(_) => return Ok(()),
+        };
+        if let Some(login) = self.active_login()
+            && let Err(error) = login.answer(answer)
+        {
+            self.close_file_panel();
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn close_file_panel(&mut self) {
+        if let Some(owner) = self.engine.owner_mut() {
+            owner.cancel_login();
+        }
+        self.files.close_browser();
+    }
+}

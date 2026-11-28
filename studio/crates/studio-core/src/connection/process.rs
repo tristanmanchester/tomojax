@@ -181,11 +181,15 @@ pub(super) fn login_lock(dir: &Path, key: &str, deadline: Instant) -> Result<Fil
     }
 }
 
-pub(crate) fn terminate(child: &mut Child) -> io::Result<ExitStatus> {
-    // SAFETY: caller owns the unreaped leader created by own_group.
+pub(super) fn request_termination(child: &Child) {
+    // SAFETY: the caller owns the unreaped leader created by own_group.
     unsafe {
         libc::kill(-(child.id() as i32), libc::SIGTERM);
     }
+}
+
+pub(crate) fn terminate(child: &mut Child) -> io::Result<ExitStatus> {
+    request_termination(child);
     let deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {

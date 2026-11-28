@@ -292,6 +292,35 @@ fn password_login_on_both_hosts_is_reused() {
         return;
     };
     let root = server.f.root.path();
+    let worker = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("tomojax-worker");
+    if worker.is_file() {
+        let drive = |mode| {
+            success(
+                server
+                    .f
+                    .command("two")
+                    .env("TEST_STUDIO_LOGIN", mode)
+                    .env("TEST_RELAY_WORKER", &worker)
+                    .output()
+                    .unwrap(),
+            )
+        };
+        // A previously trusted but different key blocks before the first question.
+        let other = fs::read_to_string(root.join("client.pub")).unwrap();
+        fs::write(root.join("known"), format!("* {other}")).unwrap();
+        drive("changed");
+        fs::remove_file(root.join("known")).unwrap();
+        drive("login");
+        success(server.action("two", "check"));
+        drive("reuse");
+        return;
+    }
     script(
         &root.join("ask"),
         &format!(
@@ -541,4 +570,66 @@ fn cancelling_a_login_closes_its_active_prompt() {
         prompt.fill_buf().unwrap().is_empty(),
         "prompt kept the pipe open"
     );
+}
+
+/// The parent creates the private daemon and this client gets the fixture's
+/// PATH and config in a fresh process, like a running Studio window.
+pub(super) fn drive_studio_login(mode: &str, worker: &Path) {
+    use studio_core::connection::{Challenge, Login, Profile};
+    let profile = Profile::load("two").unwrap();
+    let mut login = Login::draft(worker, &profile, worker).unwrap();
+    let mut questions = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(35);
+    loop {
+        assert!(Instant::now() < deadline, "{mode} {questions:?}");
+        if let Some(prompt) = login.next_prompt().unwrap() {
+            assert_eq!(mode, "login", "unexpected prompt for {mode}");
+            assert_eq!(prompt.total, 2);
+            assert_eq!(prompt.host, if prompt.hop == 1 { "outer" } else { "inner" });
+            let (kind, answer) = match prompt.challenge {
+                Challenge::Trust(key) => {
+                    assert!(key.starts_with("SHA256:"));
+                    ("trust", "yes")
+                }
+                Challenge::Answer(q) => {
+                    assert!(q.contains("password"), "{q}");
+                    if prompt.hop == 1 && questions.len() == 1 {
+                        ("password", "wrong")
+                    } else {
+                        if prompt.hop == 1 {
+                            assert!(prompt.retry.as_deref().unwrap().contains("try again"));
+                        }
+                        ("password", "fixture-password")
+                    }
+                }
+                other => panic!("unexpected challenge {other:?}"),
+            };
+            questions.push((prompt.hop, kind));
+            login.answer(answer).unwrap();
+        }
+        if let Some((status, message)) = login.poll().unwrap() {
+            if mode == "changed" {
+                assert!(
+                    !status.success() && message.starts_with("outer: The host key has changed"),
+                    "{status} {message}"
+                );
+            } else {
+                assert!(status.success(), "{message}");
+            }
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    if mode == "login" {
+        assert_eq!(
+            questions,
+            [
+                (1, "trust"),
+                (1, "password"),
+                (1, "password"),
+                (2, "trust"),
+                (2, "password")
+            ]
+        );
+    }
 }

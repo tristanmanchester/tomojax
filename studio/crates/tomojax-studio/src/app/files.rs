@@ -1,4 +1,5 @@
 //! File selections belong to the current project and connection generation.
+mod login;
 use super::*;
 use crate::protocol::Listing;
 use rune::{FileDialogOptions, TextEdit, Tx};
@@ -44,6 +45,8 @@ pub(crate) struct FilePanel {
     pub advanced: bool,
     pub setup: Option<ConnectionAttempt>,
     pub connection_error: Option<String>,
+    pub prompt: Option<studio_core::connection::SshPrompt>,
+    pub answer: TextEdit,
     pub path: TextEdit,
     pub listing: Option<Listing>,
     pub selected: Option<(WorkerPath, u64)>,
@@ -72,6 +75,8 @@ impl Default for FilePanel {
             advanced: false,
             setup: None,
             connection_error: None,
+            prompt: None,
+            answer: TextEdit::new("").secure(),
             path: Default::default(),
             listing: None,
             selected: None,
@@ -84,6 +89,8 @@ impl Default for FilePanel {
 }
 impl FilePanel {
     pub fn close_browser(&mut self) {
+        self.prompt = None;
+        self.answer = TextEdit::new("").secure();
         self.setup = None;
         self.panel = Panel::Closed;
         self.transfer = None;
@@ -111,6 +118,7 @@ pub enum Action {
     Save,
     Close,
     Login,
+    AnswerSsh,
     Retry,
     Browse(Purpose),
     List(Option<WorkerPath>),
@@ -338,11 +346,11 @@ impl AppState {
     fn begin_login(&mut self) -> Result<(), String> {
         let (name, profile) = self.connection_draft()?;
         let worker = studio_core::engine::WorkerCommand::binary()?;
-        let helper = std::env::current_exe().map_err(|e| e.to_string())?;
+        let helper = &worker;
         let login = if self.files.original.is_some() {
-            Login::start(&worker, &name, &helper)
+            Login::start(&worker, &name, helper)
         } else {
-            Login::draft(&worker, &profile, &helper)
+            Login::draft(&worker, &profile, helper)
         }
         .map_err(|e| e.to_string())?;
         self.files.connection_error = None;
@@ -436,14 +444,16 @@ impl AppState {
                     owner.retry_now();
                 }
             }
+            Action::AnswerSsh => self.answer_ssh()?,
             Action::Login => {
-                let bin = std::env::current_exe().map_err(|e| e.to_string())?;
+                self.files.panel = Panel::Connections;
+                let bin = studio_core::engine::WorkerCommand::binary()?;
                 self.engine
                     .owner_mut()
                     .ok_or("Select a connection")?
                     .login(&bin)?;
             }
-            Action::Close => self.files.close_browser(),
+            Action::Close => self.close_file_panel(),
             Action::Browse(purpose) => {
                 if self.data_offline() && !matches!(purpose, Purpose::Results | Purpose::FirstScan)
                 {

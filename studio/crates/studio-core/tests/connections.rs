@@ -16,6 +16,10 @@ fn driver() {
     let Ok(profile) = std::env::var("TEST_PROFILE") else {
         return;
     };
+    if let Ok(mode) = std::env::var("TEST_STUDIO_LOGIN") {
+        let worker = PathBuf::from(std::env::var_os("TEST_RELAY_WORKER").unwrap());
+        return openssh::drive_studio_login(&mode, &worker);
+    }
     let worker = std::env::var("TEST_WORKER").unwrap();
     let helper = std::env::var_os("TEST_ASKPASS").map(PathBuf::from);
     let mut args = vec![profile];

@@ -5,8 +5,7 @@ pub(super) fn askpass(command: &mut Command, helper: Option<&Path>) {
     if let Some(helper) = helper {
         command
             .env("SSH_ASKPASS", helper)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env("TOMOJAX_STUDIO_ASKPASS", "1");
+            .env("SSH_ASKPASS_REQUIRE", "force");
         if std::env::var_os("DISPLAY").is_none() {
             command.env("DISPLAY", "tomojax");
         }
@@ -37,8 +36,10 @@ use std::{
 };
 
 pub struct Login {
-    child: Child,
+    child: Option<Child>,
     diagnostics: File,
+    prompts: super::prompt::Prompts,
+    answered_at: u64,
 }
 impl Login {
     pub fn start(worker: &Path, name: &str, helper: &Path) -> Result<Self, Failure> {
@@ -72,12 +73,36 @@ impl Login {
             .stdout(Stdio::null())
             .stderr(diagnostics.try_clone()?);
         askpass(&mut command, Some(helper));
+        let prompts = super::prompt::Prompts::open(&mut command)?;
         let child = own_group(&mut command).spawn()?;
-        Ok(Self { child, diagnostics })
+        Ok(Self {
+            child: Some(child),
+            diagnostics,
+            prompts,
+            answered_at: 0,
+        })
+    }
+
+    pub fn next_prompt(&mut self) -> Result<Option<super::SshPrompt>, Failure> {
+        use std::os::unix::fs::FileExt;
+        let end = self.diagnostics.metadata()?.len();
+        let start = self.answered_at.max(end.saturating_sub(4096));
+        let mut bytes = vec![0; end.saturating_sub(start) as usize];
+        let n = self.diagnostics.read_at(&mut bytes, start)?;
+        self.prompts.poll(&String::from_utf8_lossy(&bytes[..n]))
+    }
+    pub fn answer(&mut self, answer: &str) -> Result<(), Failure> {
+        self.answered_at = self.diagnostics.metadata()?.len();
+        self.prompts.answer(answer)
     }
 
     pub fn poll(&mut self) -> Result<Option<(ExitStatus, String)>, Failure> {
-        let Some(status) = self.child.try_wait()? else {
+        let Some(status) = self
+            .child
+            .as_mut()
+            .ok_or_else(Failure::interrupted)?
+            .try_wait()?
+        else {
             return Ok(None);
         };
         let offset = self.diagnostics.metadata()?.len().saturating_sub(65536);
@@ -87,32 +112,24 @@ impl Login {
             .by_ref()
             .take(65536)
             .read_to_end(&mut bytes)?;
-        Ok(Some((
-            status,
-            String::from_utf8_lossy(&bytes).trim().into(),
-        )))
+        let log = String::from_utf8_lossy(&bytes);
+        let detail = log
+            .rsplit_once("TomoJAX login failed: ")
+            .map_or(log.as_ref(), |(_, error)| error);
+        Ok(Some((status, detail.trim().into())))
     }
 }
 impl Drop for Login {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = terminate(&mut self.child);
+        if let Some(mut child) = self.child.take()
+            && matches!(child.try_wait(), Ok(None))
+        {
+            // The UI releases its socket and secure field immediately. The reaper
+            // waits for the connector to stop SSH and any provisional masters.
+            super::process::request_termination(&child);
+            std::thread::spawn(move || {
+                let _ = terminate(&mut child);
+            });
         }
     }
-}
-
-/// End the explicit login that launched this askpass window, including any
-/// remaining OpenSSH password attempts.
-pub fn cancel_prompt() -> ! {
-    if let Some(pid) = std::env::var("TOMOJAX_LOGIN_PID")
-        .ok()
-        .and_then(|p| p.parse::<i32>().ok())
-        .filter(|p| *p > 1)
-    {
-        // SAFETY: the dedicated login process handles SIGTERM by ending this prompt and SSH.
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
-        }
-    }
-    std::process::exit(1)
 }

@@ -214,6 +214,13 @@ fn serve(opts: Options) -> Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::var_os("TOMOJAX_ASKPASS_RELAY").is_some()
+        && std::env::var_os("TOMOJAX_PROMPT_SOCKET").is_some()
+    {
+        return std::process::ExitCode::from(u8::from(
+            studio_core::connection::relay_prompt().is_err(),
+        ));
+    }
     let mut args = std::env::args().skip(1);
     let result = match args.next().as_deref() {
         Some("connect") => {
@@ -225,7 +232,11 @@ fn main() -> std::process::ExitCode {
             return match result {
                 Ok(code) => std::process::ExitCode::from(code as u8),
                 Err(e) => {
-                    eprintln!("{e}");
+                    if std::env::var_os("TOMOJAX_PROMPT_SOCKET").is_some() {
+                        eprintln!("TomoJAX login failed: {e}");
+                    } else {
+                        eprintln!("{e}");
+                    }
                     std::process::ExitCode::from(e.status as u8)
                 }
             };

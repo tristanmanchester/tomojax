@@ -29,26 +29,32 @@ pub(crate) fn render_native_viewport(mut state: AppState, path: &Path, size: &st
     }
     let mut spec = crate::app_spec();
     spec.setup = None;
-    spec.poll = Some(|state, _, tx| {
-        if let Some(control) = state
-            .model
-            .validation
-            .issues
-            .first()
-            .and_then(|issue| issue.control.as_ref())
-        {
-            tx.focus(control.clone(), true);
-            tx.scroll_into_view(format!("validation-field-{control}"));
-        } else if state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.count.is_some())
-        {
-            tx.scroll_into_view("preview-index");
-        }
-        false
-    });
+    spec.poll =
+        Some(|state, _, tx| {
+            if state.files.prompt.as_ref().is_some_and(|p| {
+                matches!(p.challenge, studio_core::connection::Challenge::Answer(_))
+            }) {
+                tx.focus_when_shown("ssh-answer", true);
+            }
+            if let Some(control) = state
+                .model
+                .validation
+                .issues
+                .first()
+                .and_then(|issue| issue.control.as_ref())
+            {
+                tx.focus(control.clone(), true);
+                tx.scroll_into_view(format!("validation-field-{control}"));
+            } else if state
+                .model
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.count.is_some())
+            {
+                tx.scroll_into_view("preview-index");
+            }
+            false
+        });
     spec.on_key = None;
     let app = rune::App::new(spec).init(move || state).compositor(
         crate::volume::ScientificCompositor::new(AppState::render_panes),

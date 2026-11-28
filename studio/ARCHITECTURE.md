@@ -24,7 +24,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 
 | `studio-core` module | Responsibility |
 | --- | --- |
-| `connection/` | SSH profiles (`connections.toml`), login prompts, worker deployment by digest, and session supervision |
+| `connection/` | SSH profiles (`connections.toml`), a private askpass relay to the Studio window, worker deployment by digest, and session supervision |
 | `protocol.rs` | Typed official protocol responses and parameter schema |
 | `pixels/` | Binary block framing and credit, plane selection and decoding, per-pane fetch state and bounded decode queue |
 | `transfer.rs` | SHA-256 verified file upload and download up to 100 MiB |
@@ -38,7 +38,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `tomojax-studio` module | Responsibility |
 | --- | --- |
 | `app/` | Workflow scheduling, dialogs, project actions, presentation model and view coordination |
-| `askpass.rs` | OpenSSH login prompt helper for interactive SSH authentication |
+| `ui/files/login.rs` | Host-key confirmation and secure SSH challenge fields in the connection screen |
 | `forms.rs`, `app/validation.rs` | Schema-derived drafts, exact field paths, debounced worker validation and plans |
 | `app/durable.rs` | Sends captured scripts after a manifest save, polls the job directory and handles controls and receipts |
 | `app/previewing.rs` | Edit intents to preview requests, and explicit Keep |

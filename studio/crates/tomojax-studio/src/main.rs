@@ -7,7 +7,6 @@
     clippy::unwrap_used
 )]
 mod app;
-mod askpass;
 mod forms;
 mod preferences;
 mod ui;
@@ -22,7 +21,10 @@ fn setup(state: &mut AppState, wake: rune::Waker) {
     state.setup(wake);
 }
 fn poll(state: &mut AppState, _: f64, tx: &mut Tx) -> bool {
-    let changed = state.poll() | state.step_closing(tx) | state.poll_connection_form(tx);
+    let changed = state.poll()
+        | state.step_closing(tx)
+        | state.poll_connection_form(tx)
+        | state.poll_ssh_prompt(tx);
     if state.project.as_ref().is_some_and(|p| p.dirty()) || state.has_pending_work() {
         tx.wake_after(std::time::Duration::from_millis(16));
     } else if state.project.is_some() {
@@ -42,7 +44,7 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.key == Key::Escape {
         if !matches!(state.files.panel, app::files::Panel::Closed) {
-            state.files.close_browser();
+            state.close_file_panel();
             return true;
         }
         // The topmost layer closes first: dialogs, then open menus, then Activity.
@@ -149,9 +151,6 @@ fn app_spec() -> AppSpec<AppState> {
 }
 
 fn main() {
-    if std::env::var_os("TOMOJAX_STUDIO_ASKPASS").is_some() {
-        askpass::run();
-    }
     rune::tooling::set_app_id("org.tomojax.studio");
     let app = rune::App::new(app_spec())
         .compositor(volume::ScientificCompositor::new(AppState::render_panes))

@@ -77,6 +77,12 @@ fn named_project_reads_and_reconnects() {
             "connections",
             "editor",
             "connect",
+            "prompt-trust",
+            "prompt-password",
+            "prompt-passphrase",
+            "prompt-code",
+            "prompt-retry",
+            "prompt-changed",
             "ssh-login",
             "ssh-error",
             "connecting",
@@ -170,6 +176,9 @@ fn exercise(root: &Path, scene: &str) {
     Profile::save("Beamline", None, &profile).unwrap();
     let mut state = AppState::init();
     let mut tx = Tx::default();
+    if scene.starts_with("prompt-") {
+        return login::exercise(state, &mut tx, root, scene);
+    }
     if scene.starts_with("ssh-") {
         exercise_connect(state, &mut tx, root, scene);
         return;
@@ -975,6 +984,7 @@ fn capture_batch_state(mut state: AppState, batch: &Path, scan: &Path, scene: &s
     );
 }
 
+mod login;
 mod zoom;
 
 fn import_named(
