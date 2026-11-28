@@ -903,6 +903,10 @@ fn a_close_waiting_for_a_checkpoint_says_so_and_offers_quit_now() {
     let saving = runtime(state, (1440., 900.));
     let dialog = find(&saving, "closing-dialog");
     assert!(dialog.visible[2] > 300., "{dialog:?}");
+    assert_eq!(
+        dialog.label.as_deref(),
+        Some("Saving a checkpoint before closing")
+    );
     assert!(find(&saving, "quit-now").focusable);
     assert!(
         saving
@@ -910,4 +914,17 @@ fn a_close_waiting_for_a_checkpoint_says_so_and_offers_quit_now() {
             .iter()
             .any(|e| e.text.as_deref() == Some("Waiting 1:12"))
     );
+    // Without word of a checkpoint after a moment, the job has none: it is being stopped.
+    let mut state = saving.state;
+    state.model.closing = Some(ClosingView {
+        jobs: vec!["Reconstruct · SIRT".into()],
+        saving: false,
+        seconds: 2,
+    });
+    let stopping = runtime(state, (1440., 900.));
+    assert_eq!(
+        find(&stopping, "closing-dialog").label.as_deref(),
+        Some("Stopping a running job before closing")
+    );
+    assert!(find(&stopping, "quit-now").focusable);
 }
