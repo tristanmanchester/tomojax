@@ -6,7 +6,7 @@ TomoJAX Studio is a native desktop workspace for tomography. A project on this c
 
 ## Install and run
 
-TomoJAX Studio runs on Linux `x86_64` and `aarch64` (for example an NVIDIA DGX Spark) with a working Vulkan driver.
+TomoJAX Studio runs on Linux `x86_64` and `aarch64` (for example an NVIDIA DGX Spark) with a working Vulkan driver, and on macOS 13 or later on Apple silicon. On a Mac, a project on this computer reconstructs on the CPU. To reconstruct on a GPU, keep the project's data on a Linux machine and [connect to it](../docs/remote.md).
 
 ### Install a prebuilt wheel
 
@@ -18,7 +18,15 @@ uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" to
 .venv/bin/tomojax studio
 ```
 
-The `tomojax-studio` wheels (`manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`) bundle `tomojax-studio` and `tomojax-worker` with HDF5 and `zlib-ng` statically linked, so they require no Rust toolchain or system `libhdf5` package. Prebuilt wheels and standalone tarballs are also attached to each GitHub Release.
+On a Mac, install the `cpu` extra:
+
+```sh
+uv venv --python 3.12
+uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cpu]" tomojax-studio
+.venv/bin/tomojax studio
+```
+
+The `tomojax-studio` wheels (`manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` and `macosx_13_0_arm64`) bundle `tomojax-studio` and `tomojax-worker` with HDF5 and `zlib-ng` statically linked, so they require no Rust toolchain or system `libhdf5` package. The macOS wheel uses only libraries that come with macOS. Prebuilt wheels and standalone tarballs are also attached to each GitHub Release.
 
 ### Build from source
 
@@ -27,6 +35,14 @@ To build Studio from a source checkout, install Rust **1.99.1**, a C compiler, a
 ```sh
 uv sync --locked --extra cuda12 --dev
 uv run --no-sync tomojax studio --build
+```
+
+On macOS, install the Xcode Command Line Tools and `cmake`, build with static HDF5, and start Studio with the launcher, which finds the build in `studio/target/release`:
+
+```sh
+uv sync --locked --extra cpu --dev
+cargo build --locked --release --manifest-path studio/Cargo.toml -p tomojax-studio -p tomojax-worker --features static-hdf5
+uv run --no-sync tomojax studio
 ```
 
 The launcher forwards the active Python interpreter to Studio and checks source builds, the active environment's `bin/`, and `PATH`. Subsequent launches reuse the compiled or installed binary:
@@ -60,7 +76,7 @@ Choose **Create a project**, name its folder, and add acquisitions in **Prepare*
 - **Saved datasets:** Studio reads the registration and default plot of format-2 TomoJAX files directly. Opening an rc6 file gives the Python commands to re-save it before importing.
 - **Calibration:** use **Open & calibrate** when an acquisition needs explicit loader settings (raw-frame kind, flats, darks, angles, pixel pitch, or declared geometry). The form is generated from the worker's parameter schema and reports any missing fields before queuing.
 
-To try Studio without scan files on disk, choose **Try a demo project** on the start screen or launch with `tomojax studio --demo`. Studio creates a new project under its data folder (`~/.local/share/tomojax/Demo projects` on Linux) and simulates a phantom scan with its ground truth; reconstruct it in **Reconstruct**. In any project, **Simulation** in **Prepare** does the same, and **Per-view shift (SD)** adds random per-view motion to try **Alignment** on.
+To try Studio without scan files on disk, choose **Try a demo project** on the start screen or launch with `tomojax studio --demo`. Studio creates a new project under its data folder (`~/.local/share/tomojax/Demo projects` on Linux, `~/Library/Application Support/tomojax/Demo projects` on macOS) and simulates a phantom scan with its ground truth; reconstruct it in **Reconstruct**. In any project, **Simulation** in **Prepare** does the same, and **Per-view shift (SD)** adds random per-view motion to try **Alignment** on.
 
 ## Create a project on another machine
 

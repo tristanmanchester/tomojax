@@ -1,6 +1,6 @@
 # Install TomoJAX
 
-TomoJAX runs on Linux with Python 3.12–3.14 on CPU or NVIDIA CUDA 12. Both CPU and CUDA installs include `imagecodecs` for compressed TIFFs (including LZW-compressed beamline files). Python 3.15 is unsupported because `h5py` and `CuPy` publish no 3.15 wheels.
+TomoJAX runs on Linux with Python 3.12–3.14 on CPU or NVIDIA CUDA 12, and on macOS 13 or later on Apple silicon on CPU. Both CPU and CUDA installs include `imagecodecs` for compressed TIFFs (including LZW-compressed beamline files). Python 3.15 is unsupported because `h5py` and `CuPy` publish no 3.15 wheels.
 
 ## Install a published release
 
@@ -38,7 +38,7 @@ Combine extras in one install command, such as `tomojax[cuda12,spectra]`:
 | `fourier-cuda12` | CuPy alone for GPU-accelerated Fourier-slice inversion (`method="fourier"`) alongside `cpu` |
 | `spectra` | `xraylib` for physical X-ray tube spectra (`corrections.tube_spectrum`) and beam-hardening curves |
 
-To run the native desktop workspace ([TomoJAX Studio](../studio/README.md)), remote SSH sessions ([remote sessions](remote.md)), or the MCP server (`tomojax mcp`; [MCP guide](mcp.md)) on Linux `x86_64` or `aarch64`, install the matching `tomojax-studio` wheel alongside `tomojax` (`uv pip install --prerelease=allow "tomojax[cuda12]" tomojax-studio` while `1.0.0` is in release candidate). The `tomojax-studio` wheel bundles both `tomojax-studio` and `tomojax-worker` with HDF5 statically linked. From a source checkout, build with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`).
+To run the native desktop workspace ([TomoJAX Studio](../studio/README.md)), remote SSH sessions ([remote sessions](remote.md)), or the MCP server (`tomojax mcp`; [MCP guide](mcp.md)) on Linux `x86_64` or `aarch64`, or on an Apple silicon Mac, install the matching `tomojax-studio` wheel alongside `tomojax` (`uv pip install --prerelease=allow "tomojax[cuda12]" tomojax-studio` while `1.0.0` is in release candidate; use `tomojax[cpu]` on a Mac). On a Mac, Studio reconstructs local projects on the CPU and reaches a GPU on a Linux machine through a [connection](remote.md). The `tomojax-studio` wheel bundles both `tomojax-studio` and `tomojax-worker` with HDF5 statically linked. From a source checkout, build with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`).
 
 ## Build and install an unreleased wheel
 
@@ -85,4 +85,4 @@ uv run --no-sync python tools/smoke_installed_wheel.py --python 3.12 --extra cud
 uv run --no-sync python tools/smoke_installed_wheel.py --python 3.12 --artifact sdist
 ```
 
-Check CPU wheels and sdists on Python 3.12, 3.13, and 3.14, and CUDA wheels on Python 3.12 and 3.14. Pass `--find-links /path/to/wheelhouse` for offline verification (an sdist also needs its build backend in the wheelhouse). Pull requests to `main` run lint, type checks, package build, and surface tests on Python 3.12; release workflows run the full CPU suite and uncached wheel/sdist matrix across Python 3.12–3.14, while CUDA checks run separately on NVIDIA hardware.
+Check CPU wheels and sdists on Python 3.12, 3.13, and 3.14, and CUDA wheels on Python 3.12 and 3.14. Pass `--find-links /path/to/wheelhouse` for offline verification (an sdist also needs its build backend in the wheelhouse). Pull requests to `main` run lint, type checks, package build, and surface tests on Python 3.12; release workflows run the full CPU suite and uncached wheel/sdist matrix across Python 3.12–3.14, and install the macOS Studio wheel with the CPU wheel on Python 3.12–3.14 on Apple silicon, while CUDA checks run separately on NVIDIA hardware.
