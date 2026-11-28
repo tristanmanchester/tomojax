@@ -30,8 +30,10 @@ def native(tmp_path, monkeypatch):
     monkeypatch.setenv("TOMOJAX_STUDIO_PYTHON", sys.executable)
     executable = binary()
 
-    def connect(profile=None, *, legacy=False):
-        return connection(tmp_path, executable=executable, profile=profile, legacy=legacy)
+    def connect(profile=None, *, legacy=False, exit_code=0):
+        return connection(
+            tmp_path, executable=executable, profile=profile, legacy=legacy, exit_code=exit_code
+        )
 
     return connect
 
@@ -85,7 +87,7 @@ def image(block):
         return np.array(decoded)
 
 
-def test_worker_filesystem_namespace(tmp_path, monkeypatch, native):
+def remote_filesystem(tmp_path, monkeypatch):
     if not shutil.which("bwrap"):
         pytest.skip("bwrap is required for two filesystems at the same absolute path")
     local, remote = (tmp_path / name for name in ("local", "remote"))
@@ -107,6 +109,11 @@ def test_worker_filesystem_namespace(tmp_path, monkeypatch, native):
     monkeypatch.setenv("LOCAL_DATA", str(local))
     monkeypatch.setenv("REMOTE_DATA", str(remote))
     profile(tmp_path, monkeypatch, 'ssh = ["fixture"]\n')
+    return local, remote
+
+
+def test_worker_filesystem_namespace(tmp_path, monkeypatch, native):
+    local, remote = remote_filesystem(tmp_path, monkeypatch)
     (local / "laptop.tif").touch()
     for i in range(4201):
         (remote / f"{i}.tif").touch()
@@ -155,6 +162,71 @@ def test_worker_filesystem_namespace(tmp_path, monkeypatch, native):
         assert client.call("upload", **transfer)["isError"]
         assert client.call("download", path=str(local / "sample.bin"), to="display.png")["isError"]
         assert checked(client, "status")["structuredContent"]["connection"] == "fixture"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("tool", ["reconstruct", "python"])
+@pytest.mark.parametrize("named", [False, True], ids=["local", "ssh"])
+def test_session_end_saves_inline_checkpoint(tmp_path, monkeypatch, native, named, tool):
+    visible, disk = remote_filesystem(tmp_path, monkeypatch) if named else (tmp_path, tmp_path)
+    name = "fixture" if named else None
+    scan = tj.simulate("shepp", size=12, n_views=16, seed=7).scan
+    tj.save(disk / "scan.nxs", scan)
+    source, checkpoint = str(visible / "scan.nxs"), str(visible / "run")
+    args = dict(source=source, method="sirt", iterations=8, checkpoint=checkpoint)
+    solve = f"tj.reconstruct(tj.load({source!r}), 'sirt', iterations=8, checkpoint={checkpoint!r})"
+    if tool == "python":
+        args = {"code": f"tj.save({str(visible / 'result.nxs')!r}, {solve})"}
+    term = tool == "python"
+    with native(name, exit_code=-signal.SIGTERM if term else 0) as client:
+        ready(client)
+        # Hold the real solver at a boundary until shutdown requests cancellation.
+        # Seven seconds models a save that exceeded both old process deadlines.
+        checked(
+            client,
+            "python",
+            code=f"""
+import time
+from pathlib import Path
+from tomojax.core.checkpoint import Session
+original_due = Session.due
+def slow_boundary(self):
+    Path({str(visible / "boundary")!r}).touch()
+    deadline = time.monotonic() + 60
+    while not self.canceled():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    time.sleep(7)
+    return original_due(self)
+Session.due = slow_boundary""",
+        )
+        client.send("tools/call", {"name": tool, "arguments": args})
+        deadline = time.monotonic() + 60
+        while not (disk / "boundary").exists():
+            assert time.monotonic() < deadline, "solver did not reach its first boundary"
+            time.sleep(0.02)
+        if term:
+            client.process.terminate()
+        else:
+            client.process.stdin.close()
+        client.process.wait(timeout=30)
+
+    with native(name) as client:
+        ready(client)
+        report = checked(client, "inspect", path=checkpoint)["structuredContent"]
+        assert report["saved"] and not report["in_use"], report
+        assert any(key.endswith("solve-0") for key in report["entries"]), report["entries"]
+        result = checked(client, tool, **args)
+        if tool == "reconstruct":
+            checked(
+                client,
+                "save",
+                source=result["structuredContent"]["handle"],
+                path=str(visible / "result.nxs"),
+            )
+    assert not (disk / "run").exists()
+    whole = tj.reconstruct(tj.load(disk / "scan.nxs"), "sirt", iterations=8)
+    np.testing.assert_array_equal(tj.load_reconstruction(disk / "result.nxs").volume, whole.volume)
 
 
 def test_detached_job_survives_mcp_restart(tmp_path, monkeypatch, native):
