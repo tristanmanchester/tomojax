@@ -327,6 +327,13 @@ impl<'a> Route<'a> {
 
     fn login_failure(&self, message: &str, depth: usize) -> Failure {
         let error = self.classify(Failure::ssh(message), depth);
+        if error.status != Status::Blocked {
+            return error.at(
+                "SSH login",
+                &self.hops[depth - 1],
+                "Check the address and sign-in details, then reconnect.",
+            );
+        }
         Failure::new(
             error.status,
             format!("{}: {}", self.hops[depth - 1], error.message),

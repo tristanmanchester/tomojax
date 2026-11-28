@@ -85,6 +85,8 @@ fn named_project_reads_and_reconnects() {
             "prompt-changed",
             "ssh-login",
             "ssh-error",
+            "ssh-platform-error",
+            "ssh-upload-error",
             "ssh-discover",
             "ssh-environment",
             "ssh-install",
@@ -95,6 +97,7 @@ fn named_project_reads_and_reconnects() {
             "login-needed",
             "logging-in",
             "blocked",
+            "blocked-project",
             "results",
             "browser",
             "copy-to",
@@ -132,7 +135,11 @@ pub(super) fn isolated_scene(test: &str, scene: &str) {
     let python = std::env::var_os("TOMOJAX_TEST_PYTHON")
         .map(PathBuf::from)
         .unwrap_or_else(|| project_dir.join(".venv/bin/python"));
-    let status = Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    if scene.starts_with("ssh-") {
+        child.env("HOME", root.path());
+    }
+    let status = child
         .args(["--exact", test, "--include-ignored", "--nocapture"])
         .env(
             "PATH",
@@ -214,7 +221,7 @@ fn exercise(root: &Path, scene: &str) {
 echo $$ > "$TOMOJAX_CONNECTION_FIXTURE/relay.pid"
 case "$TOMOJAX_CONNECTION_SCENE" in
 login-needed|logging-in) if test "$3" = --login; then sleep 5; else exit 3; fi ;;
-blocked) echo 'Worker executable unavailable' >&2; exit 5 ;;
+blocked|blocked-project) echo 'Uploading the worker on Beamline failed. Disk quota exceeded. Check free space and write access in ~/.cache/tomojax on the data host, then retry.' >&2; exit 5 ;;
 esac
 exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "$@"
 "#,
@@ -235,13 +242,31 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
             state.engine.owner_mut().unwrap().close();
             return snap(state, scene);
         }
-        "blocked" | "login-needed" | "logging-in" => {
+        "blocked" | "blocked-project" | "login-needed" | "logging-in" => {
             wait(&mut state, "transport state", |s| {
                 matches!(
                     s.connection_state(),
                     Some(State::Blocked | State::LoginNeeded)
                 )
             });
+            if scene == "blocked-project" {
+                let mut rt = rune::Runtime::new(
+                    state,
+                    crate::ui::view,
+                    (1440., 900.),
+                    rune::Env::new(false, 1.),
+                );
+                rt.frame(0.);
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .filter_map(|e| e.text.as_deref())
+                        .any(|text| text.contains("Uploading the worker")
+                            && text.contains("Disk quota exceeded")
+                            && text.contains("free space"))
+                );
+                return snap(rt.state, scene);
+            }
             if scene == "logging-in" {
                 state.file_action(Action::Login, &mut tx).unwrap();
             }
@@ -1058,6 +1083,18 @@ fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) 
         }
         fs::copy(root.join("matching python"), root.join("python3")).unwrap();
     }
+    if scene == "ssh-platform-error" {
+        executable(&root.join("uname"), "#!/bin/sh\necho 'Darwin arm64'\n");
+    }
+    if scene == "ssh-upload-error" {
+        for entry in fs::read_dir(root.join(".cache/tomojax")).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        executable(
+            &root.join("gzip"),
+            "#!/bin/sh\necho 'Disk quota exceeded' >&2\nexit 1\n",
+        );
+    }
     state.file_action(Action::NewConnection, tx).unwrap();
     state.files.editor[1] = rune::TextEdit::new("scientist@beamline");
     state.files.gateway = rune::TextEdit::new("gateway");
@@ -1102,6 +1139,16 @@ fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) 
         return snap(state, scene);
     }
     finish(&mut state, tx);
+    if matches!(scene, "ssh-platform-error" | "ssh-upload-error") {
+        let problem = state.files.connection_error.as_deref().unwrap();
+        let expected = if scene == "ssh-platform-error" {
+            "running Linux"
+        } else {
+            "Disk quota exceeded"
+        };
+        assert!(problem.contains(expected), "{problem}");
+        return snap(state, scene);
+    }
     if scene == "ssh-workstation" {
         assert!(
             matches!(state.files.panel, Panel::Closed),
@@ -1211,6 +1258,17 @@ fn setup_data_host(root: &Path) {
     use sha2::{Digest, Sha256};
     let mut checksum = Sha256::new();
     std::io::copy(&mut fs::File::open(&worker).unwrap(), &mut checksum).unwrap();
+    // The local shell stands in for a Linux data host. A Mac client looks for
+    // the foreign worker in its private cache; the stand-in runs on the Mac.
+    #[cfg(target_os = "macos")]
+    {
+        executable(&root.join("uname"), "#!/bin/sh\necho 'Linux aarch64'\n");
+        let local_cache = root
+            .join("Library/Caches/tomojax/workers")
+            .join(studio_core::TOMOJAX_VERSION);
+        fs::create_dir_all(&local_cache).unwrap();
+        symlink(&worker, local_cache.join("tomojax-worker-linux-aarch64")).unwrap();
+    }
     let cache = root.join(".cache/tomojax");
     fs::create_dir_all(&cache).unwrap();
     symlink(

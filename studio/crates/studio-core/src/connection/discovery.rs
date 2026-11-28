@@ -270,3 +270,34 @@ pub fn inspect_host(python: Option<&str>) -> Result<Discovery, Failure> {
         partitions: slurm_partitions()?,
     })
 }
+
+/// Run the file worker's environment probe on the data host.
+pub(super) fn remote(
+    route: &command::Route<'_>,
+    profile: &Profile,
+    program: String,
+) -> Result<String, Failure> {
+    let mut args = vec![program, "discover".into()];
+    if let Some(python) = &profile.python {
+        args.push(python.clone());
+    }
+    let depth = profile.hops().len();
+    let output = command::run_probe(
+        &mut route.command(
+            depth,
+            format!("exec {}", command::shell_command(&args)),
+            true,
+        ),
+        std::time::Duration::from_secs(300),
+        Stage::Ssh(command::STARTUP),
+        false,
+        std::process::Stdio::null(),
+    )?;
+    if output.code == Some(255) {
+        return Err(route.classify(Failure::ssh(&output.err), depth));
+    }
+    if !output.success {
+        return Err(Failure::blocked(output.err));
+    }
+    Ok(output.out)
+}
