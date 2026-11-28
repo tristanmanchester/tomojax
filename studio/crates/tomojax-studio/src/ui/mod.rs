@@ -1,4 +1,5 @@
 //! Terrarium: a persistent project around a live scientific image workspace.
+mod closing;
 mod controls;
 pub mod corrections;
 mod export;
@@ -98,6 +99,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if state.ui.shortcuts_open {
         result = result.child(overlays::shortcuts(state));
+    }
+    if let Some(panel) = closing::panel(state) {
+        result = result.child(panel);
     }
     result
 }

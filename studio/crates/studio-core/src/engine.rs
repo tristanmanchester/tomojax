@@ -119,6 +119,25 @@ impl Requests {
     }
 }
 
+/// A worker shutdown in progress (`Engine::begin_close`).
+#[derive(Debug)]
+pub struct Closing {
+    request: Option<String>,
+    grace: Duration,
+    deadline: Instant,
+    forced: bool,
+    done: bool,
+    /// The worker said a solve is saving its checkpoint before it stops.
+    pub saving: bool,
+}
+
+impl Closing {
+    /// Stops waiting: the next step stops the worker, losing what it has not saved.
+    pub fn now(&mut self) {
+        self.deadline = Instant::now();
+    }
+}
+
 pub struct Engine {
     lifecycle: Lifecycle,
     ready: Option<Ready>,
@@ -456,53 +475,78 @@ impl Engine {
     /// a noncooperative kernel. The caller applies these events before flushing
     /// the project; unfinished requests must be recorded as interrupted.
     pub fn drain_shutdown(&mut self, grace: Duration) -> Vec<EngineEvent> {
-        let mut events = Vec::new();
-        let mut shutdown = None;
-        if matches!(self.lifecycle, Lifecycle::Ready | Lifecycle::Starting) {
-            match self.shutdown() {
-                Ok(id) => shutdown = Some(id),
-                Err(error) => events.push(EngineEvent::Diagnostic(error)),
-            }
-        }
-        if self.lifecycle == Lifecycle::Exited {
-            return events;
-        }
-        let mut deadline = Instant::now() + grace;
-        let mut forced = false;
+        let (mut closing, mut events) = self.begin_close(grace);
         loop {
-            let next = self.poll();
-            if !forced
-                && next.iter().any(|event| {
-                    matches!(event,
-                        EngineEvent::Reply {response: Response::Progress {request, ..}, ..}
-                        if Some(request) == shutdown.as_ref()
-                    )
-                })
-            {
-                shutdown = None;
-                deadline = Instant::now() + crate::protocol::CHECKPOINT_GRACE + grace;
-            }
-            let ended = next
-                .iter()
-                .any(|event| matches!(event, EngineEvent::Disconnected { .. }));
+            let (next, done) = self.close_step(&mut closing);
             events.extend(next);
-            if ended {
+            if done {
                 return events;
-            }
-            if Instant::now() >= deadline {
-                if forced {
-                    events.push(EngineEvent::Diagnostic(
-                        "The worker is still being reaped after forced shutdown".into(),
-                    ));
-                    return events;
-                }
-                self.lifecycle = Lifecycle::Failed("The worker did not reach a work boundary before the closing deadline; unfinished work was interrupted".into());
-                let _ = self.terminate.send(());
-                forced = true;
-                deadline = Instant::now() + Duration::from_secs(1);
             }
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Asks the worker to shut down; `close_step` follows it without blocking.
+    pub fn begin_close(&mut self, grace: Duration) -> (Closing, Vec<EngineEvent>) {
+        let mut events = Vec::new();
+        let mut request = None;
+        if matches!(self.lifecycle, Lifecycle::Ready | Lifecycle::Starting) {
+            match self.shutdown() {
+                Ok(id) => request = Some(id),
+                Err(error) => events.push(EngineEvent::Diagnostic(error)),
+            }
+        }
+        let closing = Closing {
+            request,
+            grace,
+            deadline: Instant::now() + grace,
+            forced: false,
+            saving: false,
+            done: self.lifecycle == Lifecycle::Exited,
+        };
+        (closing, events)
+    }
+
+    /// One look at a closing worker: its events, and whether it has gone. A worker saving a
+    /// solve's checkpoint gets `CHECKPOINT_GRACE` more; past the deadline it is stopped.
+    pub fn close_step(&mut self, closing: &mut Closing) -> (Vec<EngineEvent>, bool) {
+        if closing.done {
+            return (vec![], true);
+        }
+        let mut events = self.poll();
+        if !closing.forced
+            && events.iter().any(|event| {
+                matches!(event,
+                    EngineEvent::Reply {response: Response::Progress {request, ..}, ..}
+                    if Some(request) == closing.request.as_ref()
+                )
+            })
+        {
+            closing.request = None;
+            closing.saving = true;
+            closing.deadline = Instant::now() + crate::protocol::CHECKPOINT_GRACE + closing.grace;
+        }
+        if events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Disconnected { .. }))
+        {
+            closing.done = true;
+            return (events, true);
+        }
+        if Instant::now() >= closing.deadline {
+            if closing.forced {
+                events.push(EngineEvent::Diagnostic(
+                    "The worker is still being reaped after forced shutdown".into(),
+                ));
+                closing.done = true;
+                return (events, true);
+            }
+            self.lifecycle = Lifecycle::Failed("The worker did not reach a work boundary before the closing deadline; unfinished work was interrupted".into());
+            let _ = self.terminate.send(());
+            closing.forced = true;
+            closing.deadline = Instant::now() + Duration::from_secs(1);
+        }
+        (events, false)
     }
 
     /// Drain without blocking the UI. All terminals survive stale display revisions.

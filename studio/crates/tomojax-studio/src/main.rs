@@ -22,7 +22,7 @@ fn setup(state: &mut AppState, wake: rune::Waker) {
     state.setup(wake);
 }
 fn poll(state: &mut AppState, _: f64, tx: &mut Tx) -> bool {
-    let changed = state.poll();
+    let changed = state.poll() | state.step_closing(tx);
     if state.project.as_ref().is_some_and(|p| p.dirty()) || state.has_pending_work() {
         tx.wake_after(std::time::Duration::from_millis(16));
     } else if state.project.is_some() {
@@ -128,6 +128,13 @@ fn app_spec() -> AppSpec<AppState> {
             ("jobs", |s| s.ui.workspace = Workspace::Jobs),
             ("palette", |s| s.ui.palette_open = true),
             ("shortcuts", |s| s.ui.shortcuts_open = true),
+            ("closing", |s| {
+                s.model.closing = Some(ui::model::ClosingView {
+                    jobs: vec!["Reconstruct · SIRT".into()],
+                    saving: true,
+                    seconds: 12,
+                })
+            }),
             ("axial", |s| {
                 s.ui.workspace = Workspace::Explore;
                 s.ui.main_view = PlaneKind::Axial;
@@ -148,6 +155,20 @@ fn main() {
     rune::tooling::set_app_id("org.tomojax.studio");
     let app = rune::App::new(app_spec())
         .compositor(volume::ScientificCompositor::new(AppState::render_panes))
+        .on_close_request(|s, tx| {
+            if s.request_close(false, tx) {
+                rune::CloseResponse::Defer
+            } else {
+                rune::CloseResponse::Close
+            }
+        })
+        .on_quit_request(|s, tx| {
+            if s.request_close(true, tx) {
+                rune::QuitResponse::Defer
+            } else {
+                rune::QuitResponse::Quit
+            }
+        })
         .on_close(|s, _| s.shutdown())
         .on_quit(|s, _| s.shutdown());
     app.run();
