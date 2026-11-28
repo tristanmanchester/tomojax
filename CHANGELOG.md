@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Studio's 3D view is no longer capped at 192 voxels a side. It arrives at about 80 a side, then refines to as many as the pane has pixels, up to 64 million voxels. A 2000 × 2000 × 256 volume shows at 1:25 in 0.2 s and 1:3 in 10 s on this computer; through a 1.2 MB/s link it shows at 1:25 in 0.4 s and keeps refining while slices still arrive.
+- Each scan and result in Studio keeps its own zoom and pan, saved with the project; one opened for the first time is fitted.
+- Studio shows the pixel value under the pointer in every 2D pane, with any tool chosen. Over a coarse overview the readout says that it shows one stored pixel in several.
+- Studio has keys for zoom in and out (= and −), ten images back and on (Page Up and Page Down), the first and last image (Home and End), and turning the 3D view (Shift with the arrow keys), all listed in **Keyboard shortcuts**. Keys without Cmd or Ctrl leave a focused text field alone.
+- `WGPU_POWER_PREF=high` draws Studio on a laptop's discrete GPU; the Studio README gives its power cost.
+
 ## 1.0.0rc9 (2026-11-28)
 
 - Studio connects to another computer from one form: type its address and, where the site has one, its SSH gateway. Each computer's questions (first-time host key, password, verification code, key passphrase) appear in Studio's window. Studio then reports what it found there: Slurm partitions the account may use, whether a GPU is available, and whether a matching TomoJAX is installed, which it can install. The connection is saved under the host's name. A data host runs Linux on x86-64 or Arm64.
