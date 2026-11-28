@@ -27,7 +27,7 @@ pub(crate) use format::{compact_number, coordinate, unit_name};
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
 use tokens::*;
-pub(crate) use viewer::fit::keep_in_view;
+pub(crate) use viewer::{fit::keep_in_view, wheel::ZOOM_STEP};
 
 pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let narrow = cx
