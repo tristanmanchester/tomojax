@@ -470,6 +470,20 @@ pub struct PlaneView {
     pub histogram_edges: Vec<f64>,
     pub statistics: Option<Statistics>,
 }
+impl PlaneView {
+    /// Width over height of the image as drawn, with its physical pixel spacing.
+    pub fn aspect(&self) -> f32 {
+        if self.pixel_shape[0] == 0 || self.pixel_shape[1] == 0 {
+            return 1.;
+        }
+        let pixel = if self.spacing[0] <= 0. {
+            1.
+        } else {
+            self.spacing[1] / self.spacing[0]
+        };
+        self.pixel_shape[1] as f32 / self.pixel_shape[0] as f32 * pixel as f32
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct Statistics {
     pub min: f64,

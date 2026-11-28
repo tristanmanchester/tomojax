@@ -23,9 +23,9 @@ fn pane_size(mark: u32) -> Option<[f32; 2]> {
         .filter(|[w, h]| *w > 0. && *h > 0.)
 }
 
-/// Where the pointer is, as fractions of a pane of `size`.
-fn anchor(size: Option<[f32; 2]>, x: f32, y: f32) -> [f32; 2] {
-    size.map_or([0.5; 2], |[w, h]| [x / w, y / h])
+/// Where the pointer is, as fractions of the fitted image frame in a pane of `size`.
+fn anchor(size: Option<[f32; 2]>, fit: Fit, x: f32, y: f32) -> [f32; 2] {
+    size.map_or([0.5; 2], |[w, h]| fit.to_frame([x / w, y / h]))
 }
 
 /// Over a picture the wheel steps through it (with Cmd, or Ctrl off macOS, it zooms); over
@@ -74,19 +74,23 @@ pub(super) fn handle(
 pub(super) fn on_wheel(
     kind: PlaneKind,
     mark: u32,
+    fit: Fit,
 ) -> impl Fn(&mut AppState, WheelEvent, &mut Tx) -> bool + 'static {
     let size = pane_size(mark);
-    move |s, event, tx| handle(s, kind, anchor(size, event.x, event.y), &event, tx)
+    move |s, event, tx| handle(s, kind, anchor(size, fit, event.x, event.y), &event, tx)
 }
 
 /// A trackpad pinch for pane `mark`, about the point between the fingers.
-pub(super) fn on_magnify(mark: u32) -> impl Fn(&mut AppState, MagnifyEvent, &mut Tx) -> bool {
+pub(super) fn on_magnify(
+    mark: u32,
+    fit: Fit,
+) -> impl Fn(&mut AppState, MagnifyEvent, &mut Tx) -> bool {
     let size = pane_size(mark);
     move |s, event, tx| {
         s.dispatch(
             UiAction::Zoom {
                 factor: (1. + event.delta).max(0.01),
-                at: anchor(size, event.x, event.y),
+                at: anchor(size, fit, event.x, event.y),
             },
             tx,
         );

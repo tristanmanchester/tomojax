@@ -1,9 +1,11 @@
 //! Image-led exploration. The compositor owns all scientific pixels and GPU work.
 mod drag;
+pub(super) mod fit;
 mod footer;
 mod labels;
 mod marks;
 mod wheel;
+use fit::{Fit, drawn};
 use footer::image_footer;
 use labels::{axes_label, plane_title};
 use marks::{cursor_lines, curtain, measurements};
@@ -486,23 +488,18 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         .label(format!("{} scientific image", kind.title()))
         .effect(mark)
         .fill(canvas_bg());
-    if kind == PlaneKind::Volume {
-        surface = surface.w_full().h_full();
-    } else if let Some(p) = info {
-        let ratio = if p.pixel_shape[0] > 0 && p.pixel_shape[1] > 0 {
-            let pixel_aspect = if p.spacing[0] <= 0. {
-                1.
-            } else {
-                p.spacing[1] / p.spacing[0]
-            };
-            p.pixel_shape[1] as f32 / p.pixel_shape[0] as f32 * pixel_aspect as f32
-        } else {
-            1.
-        };
-        surface = surface.aspect_fit(ratio);
-    }
+    // The pane fills its area, so a zoomed image spreads over all of it.
+    surface = surface.w_full().h_full();
+    let fit = match info {
+        Some(p) if kind != PlaneKind::Volume => Fit::new(
+            rune::memo::layout_size(&format!("scientific-canvas-{mark}")),
+            p.aspect(),
+        ),
+        _ => Fit::WHOLE,
+    };
     if mark == 12 {
         surface = surface.child(curtain(
+            fit,
             state.ui.compare_split,
             state.ui.display.zoom,
             state.ui.display.pan,
@@ -510,6 +507,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
     }
     if comparison {
         surface = surface.child(cursor_lines(
+            fit,
             state.ui.compare_cursor,
             state.ui.display.zoom,
             state.ui.display.pan,
@@ -525,10 +523,10 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             .active()
             .is_some_and(|asset| asset.kind == AssetKind::Volume)
     {
-        surface = surface.child(crosshair(state, kind, interactive));
+        surface = surface.child(crosshair(state, fit, kind, interactive));
     }
     if !comparison && kind.axis().is_some() && state.model.preview.is_none() {
-        surface = surface.child(measurements(state, kind, interactive));
+        surface = surface.child(measurements(state, fit, kind, interactive));
     }
     if interactive {
         surface = surface
@@ -536,14 +534,14 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             .focus_ring(1.5, -2., axis(kind.axis().unwrap_or(0)))
             .pointer_buttons([PointerButton::Middle])
             .on_drag(move |s: &mut AppState, event, tx| {
-                drag::handle(s, kind, mark, comparison, event, tx)
+                drag::handle(s, (kind, mark, fit), comparison, event, tx)
             })
-            .on_wheel(wheel::on_wheel(kind, mark))
+            .on_wheel(wheel::on_wheel(kind, mark, fit))
             .on_double_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::FitView, tx));
         // Only macOS delivers trackpad pinches. Elsewhere Rune hands Ctrl + wheel to a pinch
         // handler with the wheel's sign reversed, so there Ctrl + wheel stays a wheel.
         if cfg!(target_os = "macos") {
-            surface = surface.on_magnify(wheel::on_magnify(mark));
+            surface = surface.on_magnify(wheel::on_magnify(mark, fit));
         }
     }
     area = area.child(surface);
@@ -581,7 +579,7 @@ fn freshness(state: &AppState, mut area: El, interactive: bool) -> El {
     area
 }
 
-fn crosshair(state: &AppState, kind: PlaneKind, interactive: bool) -> El {
+fn crosshair(state: &AppState, fit: Fit, kind: PlaneKind, interactive: bool) -> El {
     let dims = [PlaneKind::Axial, PlaneKind::Coronal, PlaneKind::Sagittal]
         .map(|plane| state.model.planes.get(&plane).map_or(0, |p| p.count));
     if dims.contains(&0) {
@@ -612,7 +610,7 @@ fn crosshair(state: &AppState, kind: PlaneKind, interactive: bool) -> El {
     } else {
         [0.; 2]
     };
-    cursor_lines([u, v], zoom, pan, kind)
+    cursor_lines(fit, [u, v], zoom, pan, kind)
 }
 /// The Split curtain, in the same zoomed and panned frame as the image.
 fn compare(state: &AppState) -> El {

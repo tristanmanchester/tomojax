@@ -3,18 +3,18 @@ use rune::{Drag, Phase, Tx};
 
 pub(super) fn handle(
     s: &mut AppState,
-    kind: PlaneKind,
-    mark: u32,
+    (kind, mark, fit): (PlaneKind, u32, Fit),
     comparison: bool,
     drag: &mut Drag,
     tx: &mut Tx,
 ) {
     // Middle-drag pans, as in ParaView and 3D Slicer; Shift-drag does too, for a trackpad.
     let pan = tx.button() == PointerButton::Middle || tx.mods().shift;
-    let position = [
-        (drag.x / drag.w.max(1.)).clamp(0., 1.),
-        (drag.y / drag.h.max(1.)).clamp(0., 1.),
-    ];
+    let size = [drag.w.max(1.), drag.h.max(1.)];
+    let position = fit.to_frame([
+        (drag.x / size[0]).clamp(0., 1.),
+        (drag.y / size[1]).clamp(0., 1.),
+    ]);
     if kind != PlaneKind::Volume && s.ui.inspect_tool == InspectTool::Navigate {
         s.ui.probe = (drag.phase != Phase::Up && !pan).then_some((mark, position));
     }
@@ -30,10 +30,10 @@ pub(super) fn handle(
             s.dispatch(
                 UiAction::MeasureDrag {
                     plane: kind,
-                    start: [
-                        (drag.start_x / drag.w.max(1.)).clamp(0., 1.),
-                        (drag.start_y / drag.h.max(1.)).clamp(0., 1.),
-                    ],
+                    start: fit.to_frame([
+                        (drag.start_x / size[0]).clamp(0., 1.),
+                        (drag.start_y / size[1]).clamp(0., 1.),
+                    ]),
                     end: position,
                     finished: drag.phase == Phase::Up,
                 },
@@ -44,18 +44,17 @@ pub(super) fn handle(
         if pan {
             s.dispatch(
                 UiAction::Pan {
-                    delta: [delta[0] / drag.w.max(1.), delta[1] / drag.h.max(1.)],
+                    delta: fit.frame_distance(delta, size),
                 },
                 tx,
             );
         } else if mark == 12 {
-            let u = drag.x / drag.w.max(1.);
+            let u = position[0];
             let split = (u - 0.5 - s.ui.display.pan[0]) / s.ui.display.zoom + 0.5;
             s.dispatch(UiAction::SetCompareSplit(split), tx);
         } else if comparison {
             s.ui.compare_cursor = std::array::from_fn(|i| {
-                let pos = position[i];
-                ((pos - 0.5 - s.ui.display.pan[i]) / s.ui.display.zoom + 0.5).clamp(0., 1.)
+                ((position[i] - 0.5 - s.ui.display.pan[i]) / s.ui.display.zoom + 0.5).clamp(0., 1.)
             });
         } else if kind == PlaneKind::Volume {
             s.dispatch(
