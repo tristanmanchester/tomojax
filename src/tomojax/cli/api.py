@@ -18,7 +18,7 @@ PRODUCT_COMMANDS: tuple[CliCommand, ...] = (
     CliCommand("correct", "Import raw scans or apply corrections, selection, crop and binning."),
     CliCommand("reconstruct", "Reconstruct a volume."),
     CliCommand("align", "Fit a scan's geometry and per-view motion."),
-    CliCommand("export", "Export a registered volume as TIFF, raw, MetaImage, or AmiraMesh."),
+    CliCommand("export", "Export a volume, projections or a feature mask for other applications."),
     CliCommand("simulate", "Write a synthetic scan of a phantom."),
     CliCommand("serve", "Serve a GUI session over JSON Lines."),
     CliCommand("mcp", "Serve tomography tools over MCP stdio."),
