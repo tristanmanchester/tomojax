@@ -1,6 +1,40 @@
 use super::*;
 use rune::{Drag, Phase, Tx};
 
+/// What an interactive pane answers: drags, the wheel, a pinch, a double press, and the pointer
+/// resting over a 2D image, which reads the pixel under it whatever tool is chosen.
+pub(super) fn interactive(
+    surface: El,
+    (kind, mark, fit): (PlaneKind, u32, Fit),
+    comparison: bool,
+) -> El {
+    let surface = surface
+        .focusable(true)
+        .focus_ring(1.5, -2., axis(kind.axis().unwrap_or(0)))
+        .pointer_buttons([PointerButton::Middle])
+        .on_drag(move |s: &mut AppState, event, tx| {
+            handle(s, (kind, mark, fit), comparison, event, tx)
+        })
+        .on_wheel(wheel::on_wheel(kind, mark, fit))
+        .on_magnify(wheel::on_magnify(mark, fit))
+        .on_double_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::FitView, tx));
+    if kind == PlaneKind::Volume {
+        return surface;
+    }
+    surface
+        .on_pointer_move_local(move |s: &mut AppState, p, _| {
+            if !p.pressing {
+                let at = [p.x / p.w.max(1.), p.y / p.h.max(1.)];
+                s.ui.probe = Some((mark, fit.to_frame(at)));
+            }
+        })
+        .on_hover_change(move |s: &mut AppState, over, _| {
+            if !over && s.ui.probe.is_some_and(|(shown, _)| shown == mark) {
+                s.ui.probe = None;
+            }
+        })
+}
+
 pub(super) fn handle(
     s: &mut AppState,
     (kind, mark, fit): (PlaneKind, u32, Fit),
@@ -15,8 +49,8 @@ pub(super) fn handle(
         (drag.x / size[0]).clamp(0., 1.),
         (drag.y / size[1]).clamp(0., 1.),
     ]);
-    if kind != PlaneKind::Volume && s.ui.inspect_tool == InspectTool::Navigate {
-        s.ui.probe = (drag.phase != Phase::Up && !pan).then_some((mark, position));
+    if kind != PlaneKind::Volume {
+        s.ui.probe = (!pan).then_some((mark, position));
     }
     if drag.phase == Phase::Down {
         s.ui.drag_last = [0.; 2];

@@ -183,12 +183,17 @@ impl AppState {
                 let [row, column] = samples.texel(uv);
                 let value = samples.sample(row, column)?;
                 let [r, c] = composite.displayed_index(uv);
-                return Some(probe_label(samples, [r, c], value));
+                return Some(probe_label(samples, [r, c], value, samples.stride));
             }
             slot => self.imaging.plane(slot)?,
         };
         let ([row, col], value) = data.probe(uv)?;
-        Some(probe_label(data, [row, col], value))
+        Some(probe_label(
+            data,
+            [row, col],
+            value,
+            data.layer_at(uv).stride,
+        ))
     }
 
     pub(super) fn start_engine(&mut self) {
@@ -447,13 +452,24 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
     view
 }
 
-fn probe_label(data: &crate::imaging::PlaneData, [row, col]: [usize; 2], value: f32) -> String {
-    format!(
+/// The stored sample at `[row, col]` of `data`; a coarse overview says it shows one stored
+/// pixel in `stride`, so the value is never taken for the pixel's neighbour's.
+fn probe_label(
+    data: &crate::imaging::PlaneData,
+    [row, col]: [usize; 2],
+    value: f32,
+    stride: usize,
+) -> String {
+    let mut text = format!(
         "{}[{row}]  {}[{col}]   {value:.5} {}",
         data.axes[0].name,
         data.axes[1].name,
         crate::ui::unit_name(&data.value_unit)
-    )
+    );
+    if stride > 1 {
+        text.push_str(&format!("   1 in {stride} pixels shown, zoom in for each"));
+    }
+    text
 }
 
 /// Without `TOMOJAX_STUDIO_PYTHON`: the interpreter beside Studio, where a wheel installs
