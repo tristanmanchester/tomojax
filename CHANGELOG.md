@@ -61,6 +61,8 @@
   and estimates the raw blocks and slabs held on the host and each active GPU.
   The CLI and MCP write disjoint NeXus slabs concurrently. In Python,
   `slabs.write_to(target)` fills a writable volume with the same bounded queue.
+  On Linux, contiguous writable float32 NumPy memory maps use positional writes
+  to their backing file.
   Flat/dark correction loads beam-hardening, distortion and phase-filter dependencies
   when those optional steps run.
 - FDK, parallel FBP and Fourier inversion filter rolled measurements on physical detector lines. A quarter turn exchanges rows and columns exactly.

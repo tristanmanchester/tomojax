@@ -223,7 +223,7 @@ Use `tj.reconstruct_slabs(frames, "fourier")` or `tj.reconstruct_slabs(frames, "
 
 The CLI and MCP write disjoint NeXus slabs concurrently on several GPUs. In Python, `slabs.write_to(target)` fills the output grid and waits for every write. Use separate storage for the output. TomoJAX checks memory-mapped arrays and HDF5 datasets against files held by live inputs, including virtual and external HDF5 storage. The queue holds at most one pending host volume slab per participating GPU. A checkpointed run writes each slab before advancing its checkpoint.
 
-To write a new NumPy file, open a memory map with the output grid shape.
+To write a new NumPy file, open a C-order float32 memory map with the output grid shape. On Linux, TomoJAX verifies that the file still backs the mapping, then writes each slab at its byte offset. This keeps the output volume out of the process’s resident memory. Strided views and copy-on-write mappings use NumPy slice assignment.
 
 ```python
 target = np.lib.format.open_memmap("volume.npy", mode="w+", dtype=np.float32,
