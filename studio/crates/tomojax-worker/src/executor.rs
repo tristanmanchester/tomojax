@@ -55,7 +55,11 @@ impl Executor {
             .chain(assignments.into_iter().flatten())
             .chain([&options.python, "-u", "-m", "tomojax.cli.main", "serve"].map(OsString::from))
             .collect::<Vec<_>>();
-        let mut command = Command::new(&args[0]);
+        let mut command = if options.session.is_empty() {
+            tomojax_jobs::guard::command(&args[0])?
+        } else {
+            Command::new(&args[0])
+        };
         command
             .args(&args[1..])
             .stdin(Stdio::piped())

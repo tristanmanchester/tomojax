@@ -236,6 +236,16 @@ fn main() -> std::process::ExitCode {
             Err(error) => Err(error),
         },
         Some("serve") => Options::parse(args).and_then(serve),
+        #[cfg(target_os = "macos")]
+        Some("guard") => {
+            return match tomojax_jobs::guard::run(args.map(Into::into)) {
+                Ok(code) => std::process::ExitCode::from(code as u8),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
         Some("--help" | "-h") => {
             println!(
                 "Usage: tomojax-worker serve [--python PATH] [--session COMMAND] [--results DIR] [--jobs LAUNCHER] [--sbatch OPTIONS] [--idle-exit SECONDS]\n       tomojax-worker connect NAME [--login | --check | --install]\n       tomojax-worker job DIR\n       tomojax-worker mcp [--connection NAME]"

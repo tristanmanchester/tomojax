@@ -95,7 +95,8 @@ pub fn own_executor(command: &mut Command) -> &mut Command {
 
 fn owned_group(command: &mut Command, death_signal: libc::c_int) -> &mut Command {
     // On macOS the child cannot ask for a parent-death signal. Worker children watch
-    // their parent in `handle_signals`; ssh and Python exit when their pipes close.
+    // their parent in `handle_signals`, Python runs under `tomojax-worker guard`, and
+    // ssh exits when its pipes close.
     #[cfg(not(target_os = "linux"))]
     let _ = death_signal;
     // SAFETY: only async-signal-safe, allocation-free syscalls run between fork and exec.
