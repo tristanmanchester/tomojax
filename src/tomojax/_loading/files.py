@@ -184,7 +184,7 @@ def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
 
 def mapped_identity(pixels: object) -> tuple[int, ...] | None:
     """Identify the mapped bytes, including a sliced view's actual offset and strides."""
-    from tomojax.core.host_volume import InputMapping, mapped_storage
+    from tomojax.core.host_volume import InputMapping, mapped_file_offset, mapped_storage
 
     mapping = mapped_storage(pixels)
     if (
@@ -196,35 +196,21 @@ def mapped_identity(pixels: object) -> tuple[int, ...] | None:
         return None
     try:
         stat = Path(mapping.filename).stat()
-        # Derived memmap views can have their own offset and data pointer. Use
-        # the original mapping as the anchor for the selected view's first byte.
-        root = mapping
-        while isinstance(root.base, np.memmap):
-            root = root.base
-        if isinstance(root, InputMapping):
-            if not os.path.samestat(stat, root.opened):
-                return None
-            offset = root.offset + pixels.ctypes.data - root.ctypes.data
-            return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, offset, *pixels.strides
-        with Path("/proc/self/maps").open() as regions:
-            for line in regions:
-                bounds, _, offset, device, inode, *_ = line.split(maxsplit=5)
-                low, high = (int(value, 16) for value in bounds.split("-"))
-                if low <= pixels.ctypes.data < high:
-                    major, minor = (int(value, 16) for value in device.split(":"))
-                    if os.makedev(major, minor) == stat.st_dev and int(inode) == stat.st_ino:
-                        return (
-                            stat.st_dev,
-                            stat.st_ino,
-                            stat.st_size,
-                            stat.st_mtime_ns,
-                            int(offset, 16) + pixels.ctypes.data - low,
-                            *pixels.strides,
-                        )
-                    break
     except OSError:
-        pass
-    return None
+        return None
+    # Derived views can have their own offset and data pointer.
+    root = mapping
+    while isinstance(root.base, np.memmap):
+        root = root.base
+    if isinstance(root, InputMapping):
+        if not os.path.samestat(stat, root.opened):
+            return None
+        offset = root.offset + pixels.ctypes.data - root.ctypes.data
+    else:
+        offset = mapped_file_offset(pixels.ctypes.data, stat)
+    if offset is None:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, offset, *pixels.strides
 
 
 def hdf5_identity(data: h5py.Dataset) -> tuple[int, ...] | None:

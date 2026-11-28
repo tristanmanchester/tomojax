@@ -347,6 +347,51 @@ def test_write_remaining_slabs_preserves_prefix_and_checks_destination_shape():
     np.testing.assert_array_equal(target[first.stop :], expected[first.stop :])
 
 
+@pytest.mark.parametrize(
+    "layout", ["contiguous", "strided", "copy_on_write", "replaced", "read_only"]
+)
+def test_write_slabs_respects_the_mapped_view(tmp_path, layout):
+    grid = tj.Grid(11, 11, 7, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, tj.Detector(11, 7, 1, 1), np.arange(18) * 10.0)
+    counts = np.random.default_rng(193).uniform(200, 950, (18, 7, 11)).astype(np.float32)
+    frames = tj.Frames(counts, geometry, white_level=1000)
+    config = FourierConfig(backend="numpy", slices_per_batch=2)
+    with tj.reconstruct_slabs(frames, "fourier", config=config) as slabs:
+        expected = np.concatenate([block.volume for _, block in slabs])
+
+    path = tmp_path / "out.npy"
+    sentinel = np.full((9, 11, 11), -17, dtype=np.float32)
+    np.save(path, sentinel)
+    backing = np.load(path, mmap_mode="c" if layout == "copy_on_write" else "r+")
+    rows = slice(7, 0, -1) if layout == "strided" else slice(1, 8)
+    target = np.asarray(backing)[rows]
+    original = path
+    if layout == "replaced":
+        original = path.rename(tmp_path / "original.npy")
+        np.save(path, sentinel + 5)
+    if layout == "read_only":
+        target.flags.writeable = False
+        with (
+            tj.reconstruct_slabs(frames, "fourier", config=config) as slabs,
+            pytest.raises(ValueError, match="read-only"),
+        ):
+            slabs.write_to(target)
+        np.testing.assert_array_equal(np.load(path), sentinel)
+        return
+    with tj.reconstruct_slabs(frames, "fourier", config=config) as slabs:
+        first, _ = next(slabs)
+        slabs.write_to(target)
+    result = sentinel.copy()
+    result[rows][first.stop :] = expected[first.stop :]
+    np.testing.assert_array_equal(backing, result)
+    backing.flush()
+    np.testing.assert_array_equal(
+        np.load(original), sentinel if layout == "copy_on_write" else result
+    )
+    if layout == "replaced":
+        np.testing.assert_array_equal(np.load(path), sentinel + 5)
+
+
 @pytest.mark.parametrize("layout", ["dataset", "mapped_view", "external_raw", "virtual"])
 def test_write_slabs_preserves_live_input_storage(tmp_path, layout):
     angles = np.arange(7) * 180 / 7

@@ -5,14 +5,14 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
 from tomojax import progress
-from tomojax.core.host_volume import write_at
+from tomojax.core.host_volume import mapped_file_offset, write_at
 
 if TYPE_CHECKING:
     from tomojax._scan.model import Reconstruction
@@ -25,8 +25,22 @@ class SlabTarget(Protocol):
     def __setitem__(self, index: slice, volume: np.ndarray, /) -> None: ...
 
 
+def _positioned_writer(
+    fd: int, offset: int, shape: tuple[int, ...]
+) -> Callable[[slice, np.ndarray], None]:
+    depth, ny, nx = shape
+    plane_bytes = 4 * ny * nx
+
+    def put(region: slice, volume: np.ndarray) -> None:
+        write_at(fd, np.ascontiguousarray(volume), offset + region.indices(depth)[0] * plane_bytes)
+
+    return put
+
+
 @contextmanager
-def _disjoint_writes(target: SlabTarget) -> Iterator[Callable[[slice, np.ndarray], None]]:
+def _disjoint_writes(
+    target: SlabTarget, mapped: np.memmap | None
+) -> Iterator[Callable[[slice, np.ndarray], None]]:
     import h5py
 
     if isinstance(target, h5py.Dataset):
@@ -44,19 +58,32 @@ def _disjoint_writes(target: SlabTarget) -> Iterator[Callable[[slice, np.ndarray
             # sec2 retains its file position. A nonzero HDF5 data sieve can
             # return stale pixels even after a dataset refresh.
             file.flush()
-            fd = file.id.get_vfd_handle()
-            depth, ny, nx = target.shape
-            plane_bytes = 4 * ny * nx
-
-            def put(region: slice, volume: np.ndarray) -> None:
-                write_at(
-                    fd,
-                    np.ascontiguousarray(volume),
-                    offset + region.indices(depth)[0] * plane_bytes,
-                )
-
-            yield put
+            yield _positioned_writer(file.id.get_vfd_handle(), offset, target.shape)
             return
+    elif mapped is not None and type(target) in (np.ndarray, np.memmap):
+        # NumPy subclasses can give slice assignment additional semantics.
+        array = np.asarray(target)
+        if (
+            hasattr(os, "pwrite")
+            and mapped.mode in ("w+", "r+")
+            and mapped.filename is not None
+            and array.flags.c_contiguous
+            and array.flags.writeable
+            and array.dtype == np.float32
+        ):
+            try:
+                fd = os.open(mapped.filename, os.O_RDWR)
+            except OSError:
+                pass  # An unlinked mapping is still writable through NumPy.
+            else:
+                try:
+                    offset = mapped_file_offset(array.ctypes.data, os.fstat(fd))
+                    if offset is not None:
+                        mapped.flush()
+                        yield _positioned_writer(fd, offset, array.shape)
+                        return
+                finally:
+                    os.close(fd)
     yield target.__setitem__
 
 
@@ -81,7 +108,9 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
             Output of the requested grid shape ``(z, y, x)`` supporting slice
             assignment. On multiple GPUs the target must accept concurrent writes
             to disjoint z intervals. A contiguous float32 NeXus dataset uses
-            positional file writes. A checkpointed target must persist each
+            positional file writes. On Linux, contiguous writable float32 NumPy
+            memory maps also use positional writes when the file matches the mapping.
+            A checkpointed target must persist each
             assignment; memory maps are flushed before the checkpoint advances.
 
         Raises
@@ -106,20 +135,26 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
                 check_output(path, field="target")
         devices = shared_devices() or ()
         durable = checkpoint.active()
-        if len(devices) < 2 or durable:
-            for region, slab in self:
-                target[region] = np.asarray(slab.volume)
-                if durable and mapped is not None:
-                    mapped.flush()
-                progress.check_canceled()
-            return
-
         pending: deque[Future[None]] = deque()
-        with _disjoint_writes(target) as put, ThreadPoolExecutor(len(devices)) as pool:
+        with ExitStack() as stack:
+            put = target.__setitem__
+            if not durable and (mapped is not None or len(devices) >= 2):
+                put = stack.enter_context(_disjoint_writes(target, mapped))
+            pool = (
+                stack.enter_context(ThreadPoolExecutor(len(devices)))
+                if len(devices) >= 2 and not durable
+                else None
+            )
             for region, slab in self:
-                if len(pending) == len(devices):
-                    pending.popleft().result()
-                pending.append(pool.submit(put, region, np.asarray(slab.volume)))
+                volume = np.asarray(slab.volume)
+                if pool is None:
+                    put(region, volume)
+                    if durable and mapped is not None:
+                        mapped.flush()
+                else:
+                    if len(pending) == len(devices):
+                        pending.popleft().result()
+                    pending.append(pool.submit(put, region, volume))
                 progress.check_canceled()
             for write in pending:
                 write.result()

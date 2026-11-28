@@ -332,6 +332,23 @@ def _owned_descriptor(array: np.ndarray) -> int | None:
     return None
 
 
+def mapped_file_offset(address: int, file: os.stat_result) -> int | None:
+    """Byte offset of a mapped address in a file whose device and inode match."""
+    try:
+        with Path("/proc/self/maps").open() as regions:
+            for line in regions:
+                bounds, _, offset, device, inode, *_ = line.split(maxsplit=5)
+                low, high = (int(value, 16) for value in bounds.split("-"))
+                if low <= address < high:
+                    major, minor = (int(value, 16) for value in device.split(":"))
+                    if os.makedev(major, minor) == file.st_dev and int(inode) == file.st_ino:
+                        return int(offset, 16) + address - low
+                    break
+    except OSError:
+        pass
+    return None
+
+
 def file_identity(array: np.memmap) -> tuple[int, int] | None:
     """Device/inode identity of a named or privately owned unlinked mapped file."""
     descriptor, name = _owned_descriptor(array), array.filename
