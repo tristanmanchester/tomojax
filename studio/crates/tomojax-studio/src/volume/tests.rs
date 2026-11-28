@@ -186,6 +186,7 @@ fn cropped_texture_overlays_its_registered_quadrant() {
 fn block() -> Arc<VolumeData> {
     Arc::new(VolumeData {
         id: 2,
+        source: 2,
         texels: vec![half::f16::ONE.to_bits(); 16 * 16 * 16].into(),
         shape: [16; 3],
         source_shape: [16; 3],

@@ -324,6 +324,7 @@ pub(super) fn volume(
         std::array::from_fn(|i| (spacing_zyx[i] * source_shape[i] as f64) as f32);
     Ok(VolumeData {
         id: identity(),
+        source: source_identity(descriptor),
         texels: texels.into(),
         shape,
         source_shape,
@@ -336,6 +337,14 @@ pub(super) fn volume(
         length_unit: scales[0].unit.clone(),
         stride,
     })
+}
+
+/// Equal for every preview of one stored array, whatever its stride.
+fn source_identity(descriptor: &ArrayDescriptor) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (json!(descriptor.storage).to_string(), &descriptor.shape).hash(&mut hasher);
+    hasher.finish()
 }
 
 fn volume_samples(
