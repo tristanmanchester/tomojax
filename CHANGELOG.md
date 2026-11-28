@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In Studio's 3D view, dragging turns the volume with the pointer, each wheel notch zooms by the toolbar's 1.25× step, and middle-drag or Shift-drag pans.
+- A connection to a host whose name resolves to several addresses waits for the one that answers, and Studio shows which address SSH is trying.
+- Studio and the worker build on macOS. When the data host runs another platform, Studio sends it the matching worker: one beside its own, a cached copy, or the worker from the same-version `tomojax-studio` wheel on PyPI, checked against the index's SHA-256. `TOMOJAX_WORKER_INDEX` names another package index.
 - `tj.inspect` reduces native detector blocks directly in NumPy, computing projection statistics faster and using less memory on integer detector stacks. Studio displays and probes the first TIFF or vendor projection before those statistics finish. On remote HDF5 data, held scrolling through compressed side planes reuses decoded chunks across moving and exact grids, moving panes wait for sustained fast delivery before enlarging, and long sinograms overlap more row reads.
 - Closing MCP or quitting Studio gives a checkpointed inline solve up to 120 seconds to save on the connected machine. Reopen the Studio project and select **Resume**, or repeat the MCP call with the same input, settings and checkpoint directory.
 
