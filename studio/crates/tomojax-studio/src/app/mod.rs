@@ -100,6 +100,8 @@ pub struct AppState {
     engine: session::Session,
     connection_epoch: u64,
     last_connection_status: String,
+    /// The executor's last line while starting: why it stopped if it never became ready.
+    executor_said: Option<String>,
     pub(crate) files: files::FilePanel,
     relay: Option<Vec<String>>,
     pane_edges: [usize; 8],
@@ -164,6 +166,7 @@ impl AppState {
             engine: session::Session::Closed,
             connection_epoch: 0,
             last_connection_status: String::new(),
+            executor_said: None,
             files: Default::default(),
             relay: None,
             pane_edges: [1024; 8],
@@ -302,7 +305,7 @@ impl AppState {
         {
             self.ui
                 .parameter_choices
-                .insert("kind".into(), asset.kind.clone());
+                .insert("kind".into(), open_kind(&asset.kind));
         }
     }
 
@@ -569,27 +572,7 @@ impl AppState {
                     self.model.error = Some(message);
                 }
             }
-            Response::Executor(crate::protocol::ExecutorState::Ready(ready)) => {
-                self.model.backend = ready.into()
-            }
-            Response::Executor(crate::protocol::ExecutorState::Starting(detail)) => {
-                self.model.backend.ready = false;
-                self.model.backend.status = detail.as_str().map_or_else(
-                    || "Starting TomoJAX".into(),
-                    |message| format!("Starting TomoJAX · {message}"),
-                );
-            }
-            Response::Executor(crate::protocol::ExecutorState::Gone(detail)) => {
-                self.model.backend.ready = false;
-                self.model.backend.status = format!(
-                    "TomoJAX stopped ({})",
-                    detail.as_str().unwrap_or("restarting")
-                );
-                // The worker still reads stored planes, so the panes keep their pictures and
-                // navigation goes on. Only what the executor made (previews, live frames) goes.
-                self.live.disconnected();
-                self.disconnect_interactive();
-            }
+            Response::Executor(state) => self.executor_state(state),
             Response::Ready(_) | Response::Block { .. } => {}
         }
     }
@@ -793,4 +776,16 @@ impl AppState {
         }
         self.imaging.shutdown();
     }
+}
+
+/// What Open & calibrate opens a file as by default. Raw frames open as a corrected scan, as
+/// `tj.load` opens them, so the result can be reconstructed and aligned; choosing Frames
+/// keeps the raw counts for Corrections.
+pub(super) fn open_kind(registered: &str) -> String {
+    if registered == "frames" {
+        "scan"
+    } else {
+        registered
+    }
+    .into()
 }

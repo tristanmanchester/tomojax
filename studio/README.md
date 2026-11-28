@@ -193,6 +193,8 @@ Studio and its worker share a Cargo workspace. `studio-core` handles projects, t
 
 The `--ignored` suite exercises the live Python worker (preview supersession, validation, plans, pause/cancel boundaries, and durable saves), checks `tomojax-io`'s NeXus metadata reader against what `tj.load` and `tj.inspect` read from files TomoJAX writes, and checks GPU rendering pixels and opacity against analytic expectations.
 
+To see what an input sequence looks like over time, `uv run --no-sync python tools/replay_studio_input.py SCRIPT.json --out DIR` replays a Rune input script (drags, mouse wheel and trackpad scrolls, keys) through a release Studio in real time on a simulated project. It writes a strip of the frames and each frame's CPU time.
+
 Studio also supports headless offscreen rendering through the same scientific compositor:
 
 ```sh

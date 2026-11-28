@@ -11,12 +11,12 @@ impl AppState {
                 | UiAction::SetColormap(_)
                 | UiAction::SetInvert(_)
                 | UiAction::SetSlice { .. }
-                | UiAction::StepSlice { .. }
+                | UiAction::StepImage { .. }
                 | UiAction::SetProjectionIndex(_)
                 | UiAction::SetSinogramRow(_)
                 | UiAction::SetCrosshair { .. }
                 | UiAction::Pan { .. }
-                | UiAction::Zoom(_)
+                | UiAction::Zoom { .. }
                 | UiAction::FitView
                 | UiAction::CameraDrag { .. }
                 | UiAction::SetClip { .. }
@@ -30,7 +30,7 @@ impl AppState {
         let image_request = matches!(
             action,
             UiAction::SetSlice { .. }
-                | UiAction::StepSlice { .. }
+                | UiAction::StepImage { .. }
                 | UiAction::SetProjectionIndex(_)
                 | UiAction::SetSinogramRow(_)
                 | UiAction::SetCrosshair { .. }
@@ -419,12 +419,7 @@ impl AppState {
                     self.last_interaction = Instant::now();
                 }
             }
-            UiAction::StepSlice { axis, delta } => {
-                if axis < 3 {
-                    let index = self.ui.display.indices[axis].saturating_add_signed(delta as isize);
-                    self.action(UiAction::SetSlice { axis, index }, tx)?;
-                }
-            }
+            UiAction::StepImage { view, delta } => self.step_image(view, delta, tx)?,
             UiAction::SetProjectionIndex(index) => {
                 let count = self
                     .active_projections()
@@ -447,15 +442,7 @@ impl AppState {
                     }
                 }
             }
-            UiAction::Zoom(factor) => {
-                if factor.is_finite() && factor > 0. {
-                    // Zoom from what is on screen, so the 3D readout never runs
-                    // past what the camera shows.
-                    self.ui.display.zoom = (self.shown_zoom() * factor).clamp(0.1, 20.);
-                    self.ui.display.zoom = self.shown_zoom();
-                    self.last_interaction = Instant::now();
-                }
-            }
+            UiAction::Zoom { factor, at } => self.zoom(factor, at),
             UiAction::FitView => {
                 self.remember_view();
                 self.ui.display.pan = [0.; 2];
@@ -612,13 +599,34 @@ impl AppState {
                 }
             }
             "volume" => UiAction::SetMainView(PlaneKind::Volume),
-            "previous" | "next" => UiAction::StepSlice {
-                axis: self.shown_axis().unwrap_or(0),
+            "previous" | "next" => UiAction::StepImage {
+                view: self.shown_view(),
                 delta: if id == "previous" { -1 } else { 1 },
             },
             "undo" => UiAction::Undo,
             "redo" => UiAction::Redo,
             _ => return Err("Unknown command".into()),
+        };
+        self.action(action, tx)
+    }
+
+    /// Moves `delta` images through what `view` shows; the 3D view has no image to step.
+    fn step_image(&mut self, view: PlaneKind, delta: i32, tx: &mut Tx) -> Result<(), String> {
+        let display = &self.ui.display;
+        let delta = delta as isize;
+        let action = match view {
+            PlaneKind::Projection => {
+                UiAction::SetProjectionIndex(display.projection_index.saturating_add_signed(delta))
+            }
+            PlaneKind::Sinogram => {
+                UiAction::SetSinogramRow(display.sinogram_row.saturating_add_signed(delta))
+            }
+            PlaneKind::Volume => return Ok(()),
+            PlaneKind::Axial | PlaneKind::Coronal | PlaneKind::Sagittal => {
+                let axis = view.axis().unwrap_or(0);
+                let index = display.indices[axis].saturating_add_signed(delta);
+                UiAction::SetSlice { axis, index }
+            }
         };
         self.action(action, tx)
     }

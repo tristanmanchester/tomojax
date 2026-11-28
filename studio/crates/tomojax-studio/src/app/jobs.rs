@@ -327,7 +327,7 @@ impl AppState {
             job.finished = Some(now_ms());
             job.result = result;
             job.progress = Some(1.);
-            self.model.status = format!("{} complete", job.display_operation());
+            self.model.status = outcome(job);
             if !matches!(job.operation.as_str(), "plan") {
                 job.stage = "Complete".into();
             }
@@ -347,11 +347,7 @@ impl AppState {
             job.error = Some(error.into());
             job.stage = if canceled { "Cancelled" } else { "Failed" }.into();
             job.finished = Some(now_ms());
-            self.model.status = format!(
-                "{} {}",
-                job.name,
-                if canceled { "canceled" } else { "failed" }
-            );
+            self.model.status = outcome(job);
         }
         self.mark_dirty();
     }
@@ -460,4 +456,22 @@ impl JobView {
             waiting,
         }
     }
+}
+
+/// The status line once a job has ended, whichever path brought the news.
+pub(super) fn outcome(job: &project::Job) -> String {
+    let what = job.display_operation();
+    match job.status {
+        JobStatus::Completed => format!("{what} complete"),
+        JobStatus::Failed => format!("{what} failed"),
+        JobStatus::Canceled => format!("{what} cancelled"),
+        status => format!("{what}: {}", status.title().to_lowercase()),
+    }
+}
+
+/// The outcome of job `id` once it has ended: a job that ends while Studio watches replaces
+/// the "queued" line with it.
+pub(super) fn ended(project: &crate::project::Project, id: &str) -> Option<String> {
+    let job = project.document.jobs.iter().find(|j| j.id == id)?;
+    (!job.status.active()).then(|| outcome(job))
 }

@@ -158,15 +158,6 @@ impl AppState {
             .min()
     }
 
-    /// The slice axis on screen: Compare's plane in Compare, else the main view's.
-    pub(super) fn shown_axis(&self) -> Option<usize> {
-        if self.ui.workspace == Workspace::Compare {
-            self.ui.compare_plane.axis()
-        } else {
-            self.ui.main_view.axis()
-        }
-    }
-
     /// Restores the rule between selection and the active asset after the
     /// selection changed: the active asset is one of the selected ones (the
     /// first in project order when it left), or nothing is active when nothing
@@ -239,9 +230,11 @@ impl AppState {
             .retain(|measurement| measurement.asset != id);
         if self.model.active_asset.as_deref() == Some(id) {
             if self.ui.operation == "open"
-                && self.ui.parameter_choices.get("kind").map(String::as_str) == Some(previous)
+                && self.ui.parameter_choices.get("kind") == Some(&open_kind(previous))
             {
-                self.ui.parameter_choices.insert("kind".into(), kind);
+                self.ui
+                    .parameter_choices
+                    .insert("kind".into(), open_kind(&kind));
             }
             if first {
                 self.ui.display.indices = self

@@ -838,10 +838,10 @@ fn activating_the_active_asset_keeps_its_calibration_draft() {
 fn slice_shortcuts_step_the_plane_on_screen() {
     let mut state = AppState::init();
     state.ui.main_view = PlaneKind::Axial;
-    assert_eq!(state.shown_axis(), Some(0));
+    assert_eq!(state.shown_view(), PlaneKind::Axial);
     state.ui.workspace = Workspace::Compare;
     state.ui.compare_plane = PlaneKind::Coronal;
-    assert_eq!(state.shown_axis(), Some(1));
+    assert_eq!(state.shown_view(), PlaneKind::Coronal);
 }
 
 #[test]
@@ -2002,4 +2002,46 @@ fn ready_workspace_capture() {
                 .all(|kind| s.model.planes.get(kind).is_some_and(|p| p.available))
     });
     capture_native_viewport(state, &path, &size, &scale);
+}
+
+#[test]
+fn without_tomojax_the_start_screen_says_why_and_offers_another_computer() {
+    let mut state = AppState::init();
+    for detail in [
+        json!("Traceback (most recent call last):"),
+        json!("ModuleNotFoundError: No module named 'tomojax'"),
+    ] {
+        state.worker_response(
+            Response::Executor(crate::protocol::ExecutorState::Starting(detail)),
+            false,
+        );
+    }
+    state.worker_response(
+        Response::Executor(crate::protocol::ExecutorState::Gone(json!(
+            "executor output ended"
+        ))),
+        false,
+    );
+    assert_eq!(
+        state.model.backend.status,
+        "TomoJAX stopped: ModuleNotFoundError: No module named 'tomojax'"
+    );
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::ui::view,
+        (1440., 900.),
+        rune::Env::new(false, 1.),
+    );
+    runtime.frame(0.);
+    let elements = runtime.elements();
+    let note = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("without-tomojax"))
+        .expect("the start screen explains the unavailable demo");
+    assert!(note.visible[3] > 0.);
+    assert!(
+        elements
+            .iter()
+            .any(|e| e.key.as_deref() == Some("connect-elsewhere") && e.focusable)
+    );
 }

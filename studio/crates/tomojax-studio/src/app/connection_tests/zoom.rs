@@ -79,7 +79,13 @@ fn zoom_recovers_the_skipped_detector_sample() {
     state.ui.probe = Some((9, uv));
     if scene.ends_with("4x") {
         let started = Instant::now();
-        state.dispatch(UiAction::Zoom(4.), &mut tx);
+        state.dispatch(
+            UiAction::Zoom {
+                factor: 4.,
+                at: [0.5; 2],
+            },
+            &mut tx,
+        );
         state.render_panes(&[(9, pane)]);
         wait(&mut state, "lossless zoom", |s| {
             s.imaging

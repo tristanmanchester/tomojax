@@ -633,7 +633,7 @@ pub fn slider(
     action: impl Fn(f32) -> UiAction + Clone + 'static,
 ) -> El {
     slider_on(
-        false,
+        (false, 0.01),
         key,
         (title, title),
         value,
@@ -645,17 +645,18 @@ pub fn slider(
 
 /// A slider drawn on the dark scientific canvas. `title` names it for assistive technology;
 /// `caption` is the visible line beside the formatted value, so the canvas heading is not repeated.
+/// `value` and an arrow key's `step` are fractions of its range; a step is one image of a stack.
 pub fn canvas_slider(
     key: &str,
     title: &str,
     caption: &str,
-    value: f32,
+    (value, step): (f32, f32),
     formatted: &str,
     enabled: bool,
     action: impl Fn(f32) -> UiAction + Clone + 'static,
 ) -> El {
     slider_on(
-        true,
+        (true, step),
         key,
         (title, caption),
         value,
@@ -666,7 +667,7 @@ pub fn canvas_slider(
 }
 
 fn slider_on(
-    dark: bool,
+    (dark, step): (bool, f32),
     key: &str,
     (title, caption): (&str, &str),
     value: f32,
@@ -683,7 +684,7 @@ fn slider_on(
         .label(title)
         .range_value(value as f64, 0., 1.)
         .a11y_value(formatted)
-        .range_step(0.01)
+        .range_step(step as f64)
         .disabled(!enabled)
         .focusable(enabled)
         .w_full()
@@ -698,9 +699,9 @@ fn slider_on(
                 );
             }
         })
-        .on_step(move |s: &mut AppState, step, tx| {
+        .on_step(move |s: &mut AppState, steps, tx| {
             if enabled {
-                s.dispatch(key_action((value + step as f32 * 0.01).clamp(0., 1.)), tx)
+                s.dispatch(key_action((value + steps as f32 * step).clamp(0., 1.)), tx)
             }
         })
         .on_step_limit(move |s: &mut AppState, end, tx| {

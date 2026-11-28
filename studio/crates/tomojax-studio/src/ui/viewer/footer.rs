@@ -1,0 +1,60 @@
+//! The line under an image: its slider, or the 3D view's controls.
+use super::*;
+
+pub(super) fn image_footer(state: &AppState, kind: PlaneKind) -> El {
+    let info = state.model.planes.get(&kind);
+    if kind == PlaneKind::Volume {
+        return row()
+            .h(34.)
+            .w_full()
+            .px(15.)
+            .items_center()
+            .gap(10.)
+            .child(label(
+                "Drag to turn · Scroll to zoom · Shift-drag to pan",
+                11.,
+                canvas_muted(),
+            ))
+            .child(spacer())
+            .child(label(
+                info.map_or("", |p| p.quality.as_str()),
+                11.,
+                canvas_muted(),
+            ));
+    }
+    let (count, index) = if state.ui.workspace == Workspace::Compare {
+        (state.model.comparison_count, state.model.comparison_index)
+    } else {
+        (info.map_or(0, |p| p.count), info.map_or(0, |p| p.index))
+    };
+    let value = if count > 1 {
+        index as f32 / (count - 1) as f32
+    } else {
+        0.
+    };
+    let caption = if state.ui.workspace == Workspace::Compare {
+        state.model.comparison_planes[0]
+            .as_ref()
+            .map_or("", |p| p.quality.as_str())
+    } else {
+        info.map_or("", |p| p.quality.as_str())
+    };
+    col().px(15.).py(7.).fill(canvas_bg()).child(canvas_slider(
+        "image-index",
+        kind.title(),
+        caption,
+        (value, 1. / count.saturating_sub(1).max(1) as f32),
+        &format!("{} / {}", if count > 0 { index + 1 } else { 0 }, count),
+        count > 1,
+        move |f| {
+            let index = (f * count.saturating_sub(1) as f32).round() as usize;
+            if let Some(axis) = kind.axis() {
+                UiAction::SetSlice { axis, index }
+            } else if kind == PlaneKind::Projection {
+                UiAction::SetProjectionIndex(index)
+            } else {
+                UiAction::SetSinogramRow(index)
+            }
+        },
+    ))
+}

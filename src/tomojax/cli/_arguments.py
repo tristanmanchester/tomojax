@@ -170,8 +170,15 @@ def source(
         return tj.load_frames(ref.path) if raw else tj.load(ref.path)
     item = context.leases[ref].value
     if not isinstance(item, kinds):
+        if isinstance(item, tj.Frames) and tj.Scan in kinds:
+            raise InvalidParameter(
+                field,
+                "This needs a corrected scan, and its input holds raw detector frames. Correct "
+                "the frames first, or open the file as a scan to apply its flat and dark fields.",
+            )
+        wanted = " or ".join(k.__name__ for k in kinds)
         raise InvalidParameter(
-            field, f"{ref.handle}.{ref.member} must be a {' or '.join(k.__name__ for k in kinds)}"
+            field, f"This needs a {wanted}, and its input is a {type(item).__name__}."
         )
     return item
 

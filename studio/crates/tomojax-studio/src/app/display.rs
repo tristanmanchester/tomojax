@@ -4,6 +4,15 @@ use crate::imaging::{ColorMap, DisplaySettings};
 use crate::volume::VolumeSettings;
 
 impl AppState {
+    /// The plane the main pane shows: Compare's plane in Compare.
+    pub(super) fn shown_view(&self) -> PlaneKind {
+        if self.ui.workspace == Workspace::Compare {
+            self.ui.compare_plane
+        } else {
+            self.ui.main_view
+        }
+    }
+
     pub(crate) fn display_settings(&self) -> DisplaySettings {
         DisplaySettings {
             window: self.window.applied(),
@@ -44,6 +53,27 @@ impl AppState {
         let display = &mut self.ui.display;
         [display.azimuth, display.elevation] =
             crate::volume::orbit([display.azimuth, display.elevation], travel, view);
+        self.last_interaction = Instant::now();
+    }
+
+    /// Zooms by `factor` about the point at `at`, in fractions of the pane: what is under that
+    /// point stays there, so zooming with the pointer over a feature closes in on it. The
+    /// content's centre is drawn at the pane's centre plus `pan`, in pane fractions.
+    pub(super) fn zoom(&mut self, factor: f32, at: [f32; 2]) {
+        if !(factor.is_finite() && factor > 0.) {
+            return;
+        }
+        let before = self.shown_zoom();
+        // Zoom from what is on screen, so the 3D readout never runs past what the camera shows.
+        self.ui.display.zoom = (before * factor).clamp(0.1, 20.);
+        self.ui.display.zoom = self.shown_zoom();
+        let ratio = self.ui.display.zoom / before;
+        for (pan, at) in self.ui.display.pan.iter_mut().zip(at) {
+            let offset = at - 0.5;
+            if offset.is_finite() {
+                *pan = offset - (offset - *pan) * ratio;
+            }
+        }
         self.last_interaction = Instant::now();
     }
 }

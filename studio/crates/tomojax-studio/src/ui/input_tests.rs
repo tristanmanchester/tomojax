@@ -1,6 +1,6 @@
 //! How the viewer answers the hand: real pointer and wheel input through the native runtime,
 //! judged by where the volume ends up on screen.
-use rune::{Mods, PhysicalInput, PointerButton, Runtime, WheelEvent};
+use rune::{Key, KeyEvent, Mods, PhysicalInput, PointerButton, Runtime, WheelEvent};
 
 use super::{
     model::*,
@@ -12,12 +12,40 @@ use crate::AppState;
 const EXTENT: [f32; 3] = [48., 40., 32.];
 
 fn volume_runtime() -> Runtime<AppState> {
+    view_runtime(PlaneKind::Volume)
+}
+
+/// A stored array of `shape` along `axes`, as the file reader registers one.
+fn array(axes: [&str; 3], shape: [usize; 3]) -> crate::protocol::ArrayDescriptor {
+    let axes = axes.map(|name| {
+        serde_json::json!({"name":name,"frame":"volume","unit":"mm",
+            "coordinates":{"type":"uniform","origin":0.,"spacing":1.}})
+    });
+    serde_json::from_value(serde_json::json!({
+        "storage":{"type":"npy","path":"missing.npy","artifact":null},"shape":shape,
+        "dtype":"<f4","axes":axes,"unit":"1/mm","domain":"attenuation"
+    }))
+    .unwrap()
+}
+
+fn view_runtime(view: PlaneKind) -> Runtime<AppState> {
     let (directory, mut state) = viewing_state();
     std::mem::forget(directory);
+    let asset = &mut state.project.as_mut().unwrap().document.assets[0];
+    asset
+        .arrays
+        .insert("volume".into(), array(["z", "y", "x"], [32, 40, 48]));
+    asset.arrays.insert(
+        "projections".into(),
+        array(["view", "v", "u"], [64, 40, 48]),
+    );
     state.ui.workspace = Workspace::Explore;
-    state.ui.main_view = PlaneKind::Volume;
+    state.ui.main_view = view;
     runtime(state, (1440., 900.))
 }
+
+/// One notch of a mouse wheel, in Rune's points.
+const NOTCH: f32 = if cfg!(target_os = "linux") { 120. } else { 40. };
 
 /// The 3D pane in window points.
 fn pane(runtime: &Runtime<AppState>) -> [f32; 4] {
@@ -69,13 +97,27 @@ fn drag(runtime: &mut Runtime<AppState>, by: [f32; 2], button: PointerButton) {
 }
 
 fn wheel(runtime: &mut Runtime<AppState>, dy: f32, precise: bool) {
-    let rect = pane(runtime);
-    runtime.wheel_event(
-        WheelEvent::new(0., dy)
-            .at(rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.)
-            .precise(precise),
-    );
+    wheel_at(runtime, [0.5; 2], WheelEvent::new(0., dy).precise(precise));
+}
+
+/// A wheel event at a point given as fractions of the main pane.
+fn wheel_at(runtime: &mut Runtime<AppState>, at: [f32; 2], event: WheelEvent) {
+    let rect = main_pane(runtime);
+    let planes = runtime.state.model.planes.clone();
+    runtime.wheel_event(event.at(rect[0] + rect[2] * at[0], rect[1] + rect[3] * at[1]));
     runtime.frame(1. / 60.);
+    // The fixture has no pixels to load: keep its pictures, as the app keeps the last image
+    // on screen while the next one loads.
+    runtime.state.model.planes = planes;
+    runtime.invalidate();
+    runtime.frame(1. / 60.);
+}
+
+/// The main pane's image in window points, whatever it shows.
+fn main_pane(runtime: &Runtime<AppState>) -> [f32; 4] {
+    let mark = runtime.state.ui.main_view.mark();
+    let mark = if mark == 8 { 8 } else { 9 };
+    find(runtime, &format!("scientific-canvas-{mark}")).rect
 }
 
 #[test]
@@ -176,4 +218,122 @@ fn middle_drag_and_shift_drag_move_the_volume_with_the_pointer() {
         runtime.state.ui.display.azimuth, azimuth,
         "panning never turns the volume"
     );
+}
+
+#[test]
+fn rolling_the_wheel_towards_you_moves_to_the_next_slice_one_a_notch() {
+    let mut runtime = view_runtime(PlaneKind::Axial);
+    let start = runtime.state.ui.display.indices[0];
+    for _ in 0..3 {
+        wheel(&mut runtime, -NOTCH, false);
+    }
+    assert_eq!(runtime.state.ui.display.indices[0], start + 3);
+    wheel(&mut runtime, NOTCH, false);
+    assert_eq!(runtime.state.ui.display.indices[0], start + 2);
+    assert_eq!(
+        runtime.state.ui.display.zoom, 1.,
+        "the wheel steps; it does not zoom"
+    );
+}
+
+#[test]
+fn a_trackpad_scroll_moves_as_many_slices_however_its_events_are_split() {
+    let mut fine = view_runtime(PlaneKind::Axial);
+    let mut coarse = view_runtime(PlaneKind::Axial);
+    let start = fine.state.ui.display.indices[0];
+    for _ in 0..20 {
+        wheel(&mut fine, -2., true);
+    }
+    wheel(&mut coarse, -40., true);
+    let moved = fine.state.ui.display.indices[0] - start;
+    assert!(
+        (3..=8).contains(&moved),
+        "40 points of trackpad travel moved {moved} slices"
+    );
+    assert_eq!(coarse.state.ui.display.indices[0] - start, moved);
+}
+
+#[test]
+fn the_next_image_key_steps_whatever_the_main_pane_shows() {
+    for (view, shown) in [
+        (
+            PlaneKind::Projection,
+            (|s: &AppState| s.ui.display.projection_index) as fn(&AppState) -> usize,
+        ),
+        (PlaneKind::Sinogram, |s: &AppState| {
+            s.ui.display.sinogram_row
+        }),
+        (PlaneKind::Coronal, |s: &AppState| s.ui.display.indices[1]),
+    ] {
+        let mut runtime = view_runtime(view);
+        runtime.update(|s, tx| s.dispatch(UiAction::SetMainView(view), tx));
+        let start = shown(&runtime.state);
+        runtime.update(|s, tx| s.dispatch(UiAction::RunCommand("next".into()), tx));
+        assert_eq!(shown(&runtime.state), start + 1, "{view:?}");
+        let axial = runtime.state.ui.display.indices[0];
+        runtime.update(|s, tx| s.dispatch(UiAction::RunCommand("previous".into()), tx));
+        assert_eq!(shown(&runtime.state), start, "{view:?}");
+        assert_eq!(
+            runtime.state.ui.display.indices[0], axial,
+            "an unseen plane stays put"
+        );
+    }
+}
+
+/// The image coordinate, as fractions of the image, under a point of the main pane.
+fn under(runtime: &Runtime<AppState>, at: [f32; 2]) -> [f32; 2] {
+    runtime.state.display_settings().source_uv(at)
+}
+
+#[test]
+fn zooming_keeps_what_is_under_the_pointer_under_it() {
+    let mut runtime = view_runtime(PlaneKind::Axial);
+    let at = [0.3, 0.7];
+    let before = under(&runtime, at);
+    let mods = Mods {
+        cmd: true,
+        ctrl: !cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    wheel_at(
+        &mut runtime,
+        at,
+        WheelEvent::new(0., NOTCH).precise(false).mods(mods),
+    );
+    assert!(
+        runtime.state.ui.display.zoom > 1.2,
+        "Ctrl + wheel away zooms in"
+    );
+    let after = under(&runtime, at);
+    assert!(
+        (after[0] - before[0]).abs() < 1e-4 && (after[1] - before[1]).abs() < 1e-4,
+        "{before:?} -> {after:?}"
+    );
+    // The toolbar zooms about the pane's centre.
+    let centre = under(&runtime, [0.5; 2]);
+    runtime.update(|s, tx| {
+        s.dispatch(
+            UiAction::Zoom {
+                factor: 1.25,
+                at: [0.5; 2],
+            },
+            tx,
+        )
+    });
+    let still = under(&runtime, [0.5; 2]);
+    assert!((still[0] - centre[0]).abs() < 1e-4 && (still[1] - centre[1]).abs() < 1e-4);
+}
+
+#[test]
+fn an_arrow_key_on_the_image_slider_moves_one_slice() {
+    let mut runtime = view_runtime(PlaneKind::Axial);
+    let start = runtime.state.ui.display.indices[0];
+    runtime.update(|_, tx| tx.focus("image-index", true));
+    runtime.frame(1. / 60.);
+    runtime.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods::default(),
+    });
+    runtime.frame(1. / 60.);
+    assert_eq!(runtime.state.ui.display.indices[0], start + 1);
 }

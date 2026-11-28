@@ -276,6 +276,7 @@ impl AppState {
                 (j.script.as_ref()?.intent == Some(a.intent))
                     .then(|| (a.id.clone(), a.kind.clone(), a.arrays.is_empty()))
             });
+        let was_active = job.is_some_and(|j| j.status.active());
         let adoption = match p.apply_job(&id, offset, &row, inspected) {
             Ok(added) => added,
             Err(e) => {
@@ -283,6 +284,7 @@ impl AppState {
                 return;
             }
         };
+        let ended = was_active.then(|| super::jobs::ended(p, &id)).flatten();
         self.jobs.observed.insert(id.clone());
         if let Some(interval) = next_read(&row, focused) {
             self.jobs
@@ -312,6 +314,9 @@ impl AppState {
             if let Err(error) = self.send(command, Pending::Control(id.clone())) {
                 self.model.error = Some(error);
             }
+        }
+        if let Some(ended) = ended {
+            self.model.status = ended;
         }
         if let Some((asset, previous, first)) = registration {
             self.refresh_registration(&asset, &previous, first);

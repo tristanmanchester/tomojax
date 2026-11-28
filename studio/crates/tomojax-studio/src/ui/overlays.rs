@@ -293,19 +293,27 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
                 )),
         );
     }
-    if let Some(error) = &job.error {
+    if job.status == JobStatus::Unknown {
+        // What Studio knows comes first; the scheduler's own words are a detail under it.
+        body = body.child(label(
+            "Studio cannot find this job on the machine or in its scheduler. Abandon stops waiting for it; if it turns up later, Studio cancels it.",
+            11.5,
+            job_color(job.status),
+        ).wrap());
+        if let Some(error) = &job.error {
+            body = body.child(help(format!("Last scheduler reply: {error}")));
+        }
+    } else if let Some(error) = &job.error {
         body = body.child(label(error, 11.5, job_color(job.status)).wrap());
     }
-    if let Some(note) = match job.status {
-        JobStatus::Unknown => Some(
-            "Studio cannot find this job on the machine or in its scheduler. Abandon stops waiting for it; if it turns up later, Studio cancels it.",
-        ),
-        JobStatus::Interrupted | JobStatus::Failed | JobStatus::Canceled if job.can_resume => Some(
+    if matches!(
+        job.status,
+        JobStatus::Interrupted | JobStatus::Failed | JobStatus::Canceled
+    ) && job.can_resume
+    {
+        body = body.child(help(
             "Resume continues from the saved checkpoint. Retry job starts again from the beginning.",
-        ),
-        _ => None,
-    } {
-        body = body.child(help(note));
+        ));
     }
     if compact || expanded {
         if !job.scheduler_options.is_empty() {

@@ -1,8 +1,10 @@
 //! Image-led exploration. The compositor owns all scientific pixels and GPU work.
 mod drag;
+mod footer;
 mod labels;
 mod marks;
 mod wheel;
+use footer::image_footer;
 use labels::{axes_label, plane_title};
 use marks::{cursor_lines, curtain, measurements};
 use rune::{El, PointerButton, Shape, canvas, col, el, row};
@@ -350,7 +352,15 @@ fn zoom_controls(state: &AppState) -> El {
             Icon::Minus,
             true,
             canvas_muted(),
-            |s, tx| s.dispatch(UiAction::Zoom(0.8), tx),
+            |s, tx| {
+                s.dispatch(
+                    UiAction::Zoom {
+                        factor: 0.8,
+                        at: [0.5; 2],
+                    },
+                    tx,
+                )
+            },
         ))
         .child(
             number(
@@ -366,7 +376,15 @@ fn zoom_controls(state: &AppState) -> El {
             Icon::Plus,
             true,
             canvas_muted(),
-            |s, tx| s.dispatch(UiAction::Zoom(1.25), tx),
+            |s, tx| {
+                s.dispatch(
+                    UiAction::Zoom {
+                        factor: 1.25,
+                        at: [0.5; 2],
+                    },
+                    tx,
+                )
+            },
         ))
         .child(tinted_icon_button(
             "fit-image",
@@ -520,12 +538,12 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             .on_drag(move |s: &mut AppState, event, tx| {
                 drag::handle(s, kind, mark, comparison, event, tx)
             })
-            .on_wheel(move |s: &mut AppState, event, tx| wheel::handle(s, kind, &event, tx))
+            .on_wheel(wheel::on_wheel(kind, mark))
             .on_double_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::FitView, tx));
         // Only macOS delivers trackpad pinches. Elsewhere Rune hands Ctrl + wheel to a pinch
         // handler with the wheel's sign reversed, so there Ctrl + wheel stays a wheel.
         if cfg!(target_os = "macos") {
-            surface = surface.on_magnify(wheel::magnify);
+            surface = surface.on_magnify(wheel::on_magnify(mark));
         }
     }
     area = area.child(surface);
@@ -597,64 +615,6 @@ fn crosshair(state: &AppState, kind: PlaneKind, interactive: bool) -> El {
     cursor_lines([u, v], zoom, pan, kind)
 }
 /// The Split curtain, in the same zoomed and panned frame as the image.
-fn image_footer(state: &AppState, kind: PlaneKind) -> El {
-    let info = state.model.planes.get(&kind);
-    if kind == PlaneKind::Volume {
-        return row()
-            .h(34.)
-            .w_full()
-            .px(15.)
-            .items_center()
-            .gap(10.)
-            .child(label(
-                "Drag to turn · Scroll to zoom · Shift-drag to pan",
-                11.,
-                canvas_muted(),
-            ))
-            .child(spacer())
-            .child(label(
-                info.map_or("", |p| p.quality.as_str()),
-                11.,
-                canvas_muted(),
-            ));
-    }
-    let (count, index) = if state.ui.workspace == Workspace::Compare {
-        (state.model.comparison_count, state.model.comparison_index)
-    } else {
-        (info.map_or(0, |p| p.count), info.map_or(0, |p| p.index))
-    };
-    let value = if count > 1 {
-        index as f32 / (count - 1) as f32
-    } else {
-        0.
-    };
-    let caption = if state.ui.workspace == Workspace::Compare {
-        state.model.comparison_planes[0]
-            .as_ref()
-            .map_or("", |p| p.quality.as_str())
-    } else {
-        info.map_or("", |p| p.quality.as_str())
-    };
-    col().px(15.).py(7.).fill(canvas_bg()).child(canvas_slider(
-        "image-index",
-        kind.title(),
-        caption,
-        value,
-        &format!("{} / {}", if count > 0 { index + 1 } else { 0 }, count),
-        count > 1,
-        move |f| {
-            let index = (f * count.saturating_sub(1) as f32).round() as usize;
-            if let Some(axis) = kind.axis() {
-                UiAction::SetSlice { axis, index }
-            } else if kind == PlaneKind::Projection {
-                UiAction::SetProjectionIndex(index)
-            } else {
-                UiAction::SetSinogramRow(index)
-            }
-        },
-    ))
-}
-
 fn compare(state: &AppState) -> El {
     let left = state
         .model

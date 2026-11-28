@@ -160,6 +160,8 @@ pub struct UiState {
     pub command_index: usize,
     pub collapsed_assets: BTreeSet<String>,
     pub drag_last: [f32; 2],
+    /// Wheel travel not yet turned into a whole image step, in images.
+    pub wheel_travel: f32,
     pub inspect_tool: InspectTool,
     pub display: DisplayState,
 }
@@ -212,6 +214,7 @@ impl Default for UiState {
             command_index: 0,
             collapsed_assets: BTreeSet::new(),
             drag_last: [0.; 2],
+            wheel_travel: 0.,
             inspect_tool: InspectTool::Navigate,
             display: DisplayState::default(),
         }
@@ -670,8 +673,9 @@ pub enum UiAction {
         axis: usize,
         index: usize,
     },
-    StepSlice {
-        axis: usize,
+    /// Moves `delta` images through what `view` shows: slices, projections or sinogram rows.
+    StepImage {
+        view: PlaneKind,
         delta: i32,
     },
     SetProjectionIndex(usize),
@@ -683,7 +687,12 @@ pub enum UiAction {
     Pan {
         delta: [f32; 2],
     },
-    Zoom(f32),
+    /// Zooms by `factor`, keeping the point at `at` (fractions of the pane, from its
+    /// top-left) where it is.
+    Zoom {
+        factor: f32,
+        at: [f32; 2],
+    },
     FitView,
     /// The pointer travelled `travel` points (right and down positive) across a 3D view of
     /// `view` points.

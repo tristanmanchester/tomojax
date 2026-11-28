@@ -420,3 +420,33 @@ fn resume_inline_solve(quit: bool, connection: Option<&str>) {
     assert!(finish(&mut state, &resumed_id).result.is_some());
     state.shutdown();
 }
+
+#[test]
+fn the_status_line_reports_a_queued_job_ending_on_the_worker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(tmp.path(), true).unwrap());
+    let id = state
+        .capture_jobs(vec![Job::new("simulate", json!({}), vec![])])
+        .unwrap()
+        .pop()
+        .unwrap();
+    state.model.status = "Job queued. Editing the settings now does not change it.".into();
+    let dir = state.project.as_ref().unwrap().job_directory(&id);
+    let mut row = json!({"state":"running","detail":"","cancel_requested":false,"launcher":"inline","directory":dir,"offset":0});
+    let read = |state: &mut AppState, row: &Value| {
+        state.job_reply(
+            Pending::Read(id.clone(), 0),
+            ResultValue::Job(Box::new(serde_json::from_value(row.clone()).unwrap())),
+        )
+    };
+    read(&mut state, &row);
+    assert!(
+        state.model.status.starts_with("Job queued"),
+        "still running"
+    );
+    row["state"] = json!("completed");
+    row["receipt"] = json!({"type":"dataset","product":"simulation","path":dir.join("result/result.nxs"),"arrays":{},"manifest":{"operation":"simulate","parameters":{},"inputs":[]}});
+    read(&mut state, &row);
+    assert_eq!(state.model.status, "Simulation complete");
+}

@@ -281,6 +281,30 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
         assert failed["error"]["path"] == "corrections[0]"
 
 
+def test_reconstructing_raw_frames_says_how_to_get_a_scan(worker, tmp_path):
+    raw = tmp_path / "raw.h5"
+    with h5py.File(raw, "w") as f:
+        f["exchange/data"] = np.full((8, 4, 6), 700, np.uint16)
+        f["exchange/theta"] = np.linspace(0, 180, 8, endpoint=False)
+    opened = output(
+        worker(
+            "open",
+            kind="frames",
+            path=str(raw),
+            flats=1000,
+            darks=10,
+            detector=dict(nu=6, nv=4, du=1, dv=1),
+            geometry=dict(kind="parallel"),
+        )
+    )["value"]
+    source = dict(type="member", handle=opened["handle"], member="self")
+    for command in ("validate", "run"):
+        reply = worker(command, operation=dict(type="reconstruct", method="fbp", source=source))
+        assert reply["error"]["path"] == "source", reply
+        assert "raw detector frames" in reply["error"]["message"]
+        assert "open the file as a scan" in reply["error"]["message"]
+
+
 def test_combined_scan_keeps_repeated_parents_and_alignment_exposes_scan(worker):
     recipe = dict(type="simulate", phantom="sphere", size=12, geometry="cone", n_views=24)
     cone = output(worker("run", operation=recipe))

@@ -176,3 +176,44 @@ impl AppState {
         }
     }
 }
+
+impl AppState {
+    /// The worker's news of its TomoJAX executor.
+    pub(super) fn executor_state(&mut self, state: crate::protocol::ExecutorState) {
+        use crate::protocol::ExecutorState;
+        match state {
+            ExecutorState::Ready(ready) => {
+                self.executor_said = None;
+                self.model.backend = ready.into()
+            }
+            ExecutorState::Starting(detail) => {
+                self.model.backend.ready = false;
+                self.executor_said = detail
+                    .as_str()
+                    .map(str::to_owned)
+                    .or(self.executor_said.take());
+                self.model.backend.status = detail.as_str().map_or_else(
+                    || "Starting TomoJAX".into(),
+                    |message| format!("Starting TomoJAX · {message}"),
+                );
+            }
+            ExecutorState::Gone(detail) => {
+                self.model.backend.ready = false;
+                // An executor that never started says why on its last line (Python's
+                // "No module named 'tomojax'"); the worker only knows its output ended.
+                let reason = self
+                    .executor_said
+                    .take()
+                    .or_else(|| detail.as_str().map(str::to_owned));
+                self.model.backend.status = format!(
+                    "TomoJAX stopped: {}",
+                    reason.as_deref().unwrap_or("restarting")
+                );
+                // The worker still reads stored planes, so the panes keep their pictures and
+                // navigation goes on. Only what the executor made (previews, live frames) goes.
+                self.live.disconnected();
+                self.disconnect_interactive();
+            }
+        }
+    }
+}

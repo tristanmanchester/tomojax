@@ -316,8 +316,8 @@ fn run(steps: Vec<Step>) {
             Step::Workspace(workspace) => dispatch(&mut state, UiAction::SetWorkspace(workspace)),
             Step::View(plane) => dispatch(&mut state, UiAction::SetMainView(plane)),
             Step::Scroll(delta) => {
-                let axis = state.ui.main_view.axis().unwrap_or(0);
-                dispatch(&mut state, UiAction::StepSlice { axis, delta });
+                let view = state.ui.main_view;
+                dispatch(&mut state, UiAction::StepImage { view, delta });
             }
             Step::EditWindow(side, text) => {
                 // What the field's editor does with a keystroke.
