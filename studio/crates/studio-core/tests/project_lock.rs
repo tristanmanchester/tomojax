@@ -20,7 +20,7 @@ fn project_reopens_while_a_child_still_has_the_writers_file_description() {
     parent.set_read_timeout(timeout).unwrap();
     child.set_read_timeout(timeout).unwrap();
     let fork = thread::spawn(move || {
-        let mut command = Command::new("/bin/true");
+        let mut command = Command::new("true");
         // SAFETY: between fork and exec the hook uses only read and write on a
         // live Unix socket. The parent releases the child after trying the reopen.
         unsafe {

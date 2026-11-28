@@ -52,7 +52,8 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        // SSH control sockets live under this root. macOS's TMPDIR is too long for them.
+        let root = tempfile::tempdir_in("/tmp").unwrap();
         let config = root.path().join("tomojax");
         fs::create_dir(&config).unwrap();
         fs::create_dir(root.path().join("run")).unwrap();
@@ -356,17 +357,28 @@ IFS= read -r response </dev/tty && test "$response" = consent
 "#,
     );
     let client = f.command("tty");
+    let check = r#"before=$(stty -g); "$DRIVER" --exact driver --nocapture && test "$before" = "$(stty -g)""#;
     let mut shell = Command::new("script");
-    shell.args(["-q","-e","-c",r#"before=$(stty -g); "$DRIVER" --exact driver --nocapture && test "$before" = "$(stty -g)""#,"/dev/null"])
-        .env("DRIVER",client.get_program()).env("TEST_ACTION","login").env_remove("SSH_ASKPASS_REQUIRE");
+    if cfg!(target_os = "linux") {
+        shell.args(["-q", "-e", "-c", check, "/dev/null"]);
+    } else {
+        shell.args(["-q", "/dev/null", "sh", "-c", check]);
+    }
+    shell
+        .env("DRIVER", client.get_program())
+        .env("TEST_ACTION", "login")
+        .env_remove("SSH_ASKPASS_REQUIRE");
     shell.envs(client.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))));
     let mut child = shell
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"consent\n").unwrap();
+    // BSD script drops the last line typed before its stdin closes.
+    let mut keyboard = child.stdin.take().unwrap();
+    keyboard.write_all(b"consent\n").unwrap();
     let out = child.wait_with_output().unwrap();
+    drop(keyboard);
     assert!(
         out.status.success(),
         "{}",
@@ -398,6 +410,8 @@ fn a_worker_that_cannot_execute_reports_the_remote_cause() {
     }
 }
 
+// The install script runs on the Linux data host and uses GNU `mv -T`.
+#[cfg(target_os = "linux")]
 #[test]
 fn install_publishes_only_a_verified_environment_on_the_first_hop() {
     let f = Fixture::new();

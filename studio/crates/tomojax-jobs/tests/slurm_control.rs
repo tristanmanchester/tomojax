@@ -1,3 +1,5 @@
+// Slurm runs on the Linux data host; the fake controller locks with util-linux flock.
+#![cfg(target_os = "linux")]
 use serde_json::json;
 use std::{
     env, fs, io,

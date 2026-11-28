@@ -48,7 +48,6 @@ impl Server {
             return None;
         };
         let f = Fixture::new();
-        // ControlPath has a short AF_UNIX path limit, independent of TMPDIR.
         let d = f.root.path();
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -207,8 +206,13 @@ fn a_local_master_with_a_dead_network_is_retryable() {
         .trim()
         .parse()
         .unwrap();
-    let cmd = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap();
-    assert!(cmd.trim().starts_with("sshd"), "{cmd}");
+    let comm = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let cmd = String::from_utf8(comm.stdout).unwrap();
+    let cmd = cmd.trim().rsplit('/').next().unwrap_or_default();
+    assert!(cmd.starts_with("sshd"), "{cmd}");
     // SAFETY: the fixture returned the PID of its own live session.
     assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
     let _resume = Resume(pid);
@@ -392,6 +396,10 @@ fn cancelling_a_login_closes_its_active_prompt() {
     }
     assert_eq!(login.wait().unwrap().code(), Some(130));
     let pid = fs::read_to_string(pidfile).unwrap();
-    let stat = format!("/proc/{}/stat", pid.trim());
-    assert!(fs::read_to_string(stat).map_or(true, |s| s.contains(") Z ")));
+    let stat = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid.trim()])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8(stat.stdout).unwrap();
+    assert!(stat.trim().is_empty() || stat.starts_with('Z'), "{stat}");
 }
