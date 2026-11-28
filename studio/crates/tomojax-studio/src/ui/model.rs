@@ -290,6 +290,16 @@ pub struct UiModel {
     pub can_redo: bool,
     pub render_loading: bool,
     pub measurements: Vec<MeasurementView>,
+    /// A close waiting for a running solve to save its checkpoint.
+    pub closing: Option<ClosingView>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct ClosingView {
+    /// The running solves, by name.
+    pub jobs: Vec<String>,
+    /// The worker has said a checkpoint is being saved.
+    pub saving: bool,
+    pub seconds: u64,
 }
 impl UiModel {
     pub fn active(&self) -> Option<&AssetView> {
@@ -746,4 +756,6 @@ pub enum UiAction {
     Undo,
     Redo,
     DismissError,
+    /// Close without waiting for a solve's checkpoint.
+    QuitNow,
 }

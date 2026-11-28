@@ -877,3 +877,37 @@ fn the_active_asset_stays_in_the_selection() {
     rt.update(move |s, tx| s.dispatch(UiAction::RemoveAsset(removed), tx));
     assert_eq!(rt.state.model.active_asset.as_deref(), Some(first.as_str()));
 }
+
+#[test]
+fn a_close_waiting_for_a_checkpoint_says_so_and_offers_quit_now() {
+    let (_directory, mut state) = viewing_state();
+    state.model.closing = Some(ClosingView {
+        jobs: vec!["Reconstruct · SIRT".into()],
+        saving: false,
+        seconds: 0,
+    });
+    let quiet = runtime(state, (1440., 900.));
+    assert!(
+        !quiet
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("closing-dialog")),
+        "a close that needs no wait does not flash the panel"
+    );
+    let mut state = quiet.state;
+    state.model.closing = Some(ClosingView {
+        jobs: vec!["Reconstruct · SIRT".into()],
+        saving: true,
+        seconds: 72,
+    });
+    let saving = runtime(state, (1440., 900.));
+    let dialog = find(&saving, "closing-dialog");
+    assert!(dialog.visible[2] > 300., "{dialog:?}");
+    assert!(find(&saving, "quit-now").focusable);
+    assert!(
+        saving
+            .elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Waiting 1:12"))
+    );
+}

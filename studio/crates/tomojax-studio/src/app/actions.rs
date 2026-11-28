@@ -545,6 +545,7 @@ impl AppState {
                 }
             }
             UiAction::DismissError => self.model.error = None,
+            UiAction::QuitNow => self.quit_now(),
         }
         Ok(())
     }

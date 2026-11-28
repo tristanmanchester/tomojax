@@ -1,5 +1,6 @@
 //! Application ownership: persistent project, one official worker, independent viewer.
 mod actions;
+mod closing;
 #[cfg(test)]
 #[cfg(unix)]
 mod connection_tests;
@@ -102,6 +103,7 @@ pub struct AppState {
     last_connection_status: String,
     /// The executor's last line while starting: why it stopped if it never became ready.
     executor_said: Option<String>,
+    window_closing: Option<closing::WindowClosing>,
     pub(crate) files: files::FilePanel,
     relay: Option<Vec<String>>,
     pane_edges: [usize; 8],
@@ -167,6 +169,7 @@ impl AppState {
             connection_epoch: 0,
             last_connection_status: String::new(),
             executor_said: None,
+            window_closing: None,
             files: Default::default(),
             relay: None,
             pane_edges: [1024; 8],
@@ -766,6 +769,12 @@ impl AppState {
         if let Some(project) = &mut self.project {
             project.document.recover();
         }
+        self.save_workspace();
+        self.imaging.shutdown();
+    }
+
+    /// Writes the project with the current workspace and waits for the write.
+    fn save_workspace(&mut self) {
         let workspace = self.capture_workspace();
         if let Some(project) = &mut self.project {
             project.document.workspace = workspace;
@@ -774,7 +783,6 @@ impl AppState {
                 self.model.error = Some(error);
             }
         }
-        self.imaging.shutdown();
     }
 }
 

@@ -28,10 +28,11 @@ fn finish(state: &mut AppState, id: &str) -> Job {
         }
         assert!(
             Instant::now() < deadline,
-            "{}: {:?}; {:?}",
+            "{}: {:?}; {:?}; {}",
             job.operation,
             job.stage,
-            state.model.error
+            state.model.error,
+            state.model.backend.status
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -319,6 +320,42 @@ fn wait_job(s: &mut AppState, id: &str, why: &str, predicate: impl Fn(&Job) -> b
     }
 }
 
+/// The user closes the window while the solve runs: the window stays open and responsive,
+/// says it is saving a checkpoint, and closes by itself once the worker has finished.
+fn close_while_saving(state: &mut AppState) {
+    let mut tx = rune::Tx::default();
+    assert!(
+        state.request_close(false, &mut tx),
+        "the close waits for the solve"
+    );
+    assert!(
+        state.request_close(false, &mut tx),
+        "a second close does not stack"
+    );
+    let (mut slowest, mut saving) = (Duration::ZERO, false);
+    let until = Instant::now() + Duration::from_secs(150);
+    while state.model.closing.is_some() {
+        let step = Instant::now();
+        state.step_closing(&mut tx);
+        slowest = slowest.max(step.elapsed());
+        saving |= state.model.closing.as_ref().is_some_and(|c| c.saving);
+        assert!(Instant::now() < until, "the save did not finish");
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(saving, "the window said a checkpoint was being saved");
+    assert!(
+        slowest < Duration::from_millis(100),
+        "a frame waited {slowest:?} for the worker"
+    );
+    let closing = Instant::now();
+    state.shutdown();
+    assert!(
+        closing.elapsed() < Duration::from_secs(1),
+        "closing waited {:?} after the save",
+        closing.elapsed()
+    );
+}
+
 fn resume_inline_solve(quit: bool, connection: Option<&str>) {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
@@ -367,7 +404,7 @@ fn resume_inline_solve(quit: bool, connection: Option<&str>) {
             .any(|t| t.unit == "iterations" && t.done > 0)
     });
     let stopped = if quit {
-        state.shutdown();
+        close_while_saving(&mut state);
         drop(state);
         state = AppState::init();
         state.open_project(&project, false).unwrap();
