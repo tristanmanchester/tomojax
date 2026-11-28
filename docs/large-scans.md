@@ -221,7 +221,9 @@ For these scans, `tomojax reconstruct scan.nxs --dry-run` reads the acquisition 
 
 Use `tj.reconstruct_slabs(frames, "fourier")` or `tj.reconstruct_slabs(frames, "fbp")` in Python and the `reconstruct_slabs` operation on the MCP server. The CLI uses this path when it writes an axial raw acquisition directly to NeXus/HDF5, including when `--method auto` selects an analytic method. A saved volume from this path records the raw source path. Requests for a region, a preview image, a manifest, or embedded projections take the scan-based path.
 
-The CLI and MCP write disjoint NeXus slabs concurrently on several GPUs. In Python, `slabs.write_to(target)` fills the output grid and waits for every write. The queue holds at most one pending host volume slab per participating GPU. A checkpointed run writes each slab before advancing its checkpoint. For example, with a new NumPy file:
+The CLI and MCP write disjoint NeXus slabs concurrently on several GPUs. In Python, `slabs.write_to(target)` fills the output grid and waits for every write. Use separate storage for the output. TomoJAX checks memory-mapped arrays and HDF5 datasets against files held by live inputs, including virtual and external HDF5 storage. The queue holds at most one pending host volume slab per participating GPU. A checkpointed run writes each slab before advancing its checkpoint.
+
+To write a new NumPy file, open a memory map with the output grid shape.
 
 ```python
 target = np.lib.format.open_memmap("volume.npy", mode="w+", dtype=np.float32,

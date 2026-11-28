@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -89,12 +88,9 @@ def validate_host_arrays(
         raise ValueError(f"{context}: out must be a float32 NumPy array with the volume shape")
     if not out.flags.writeable:
         raise ValueError(f"{context}: out must be writable")
-    from tomojax.core.host_volume import mapped_storage
-    from tomojax.core.input_files import check_output
+    from tomojax.core.host_volume import mapped_storage, output_mapping
 
-    output_map = mapped_storage(out)
-    if output_map is not None and output_map.filename is not None and output_map.mode != "c":
-        check_output(Path(output_map.filename), field="out")
+    output_map = output_mapping(out, field="out")
     if host_input and np.may_share_memory(projections, out):
         raise ValueError(f"{context}: input and output storage must not overlap")
     input_map = mapped_storage(projections)

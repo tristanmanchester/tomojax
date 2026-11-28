@@ -345,3 +345,38 @@ def test_write_remaining_slabs_preserves_prefix_and_checks_destination_shape():
         slabs.write_to(target)
     np.testing.assert_array_equal(target[first], -17)
     np.testing.assert_array_equal(target[first.stop :], expected[first.stop :])
+
+
+@pytest.mark.parametrize("layout", ["dataset", "mapped_view", "external_raw", "virtual"])
+def test_write_slabs_preserves_live_input_storage(tmp_path, layout):
+    angles = np.arange(7) * 180 / 7
+    geometry = tj.ParallelGeometry(tj.Grid(7, 7, 7, 1, 1, 1), tj.Detector(7, 7, 1, 1), angles)
+    original = np.linspace(50, 90, 343, dtype=np.float32).reshape(geometry.grid.shape)
+    path, alias = tmp_path / "counts.h5", tmp_path / "linked.h5"
+    with h5py.File(path, "w") as source, h5py.File(tmp_path / "target.h5", "w") as output:
+        data = source.create_dataset("data", data=original)
+        source.flush()
+        alias.hardlink_to(path)
+        frames = tj.load_frames(path, geometry=geometry, angles=angles, flats=100, darks=0)
+        offset = data.id.get_offset()
+        if layout == "dataset":
+            target = data
+        elif layout == "mapped_view":
+            mapped = np.memmap(alias, "f4", "r+", offset=offset, shape=original.shape)
+            target = np.asarray(mapped)
+        else:
+            raw = output.create_dataset(
+                "raw", original.shape, "f4", external=[(str(alias), offset, original.nbytes)]
+            )
+            target = raw
+            if layout == "virtual":
+                mapping = h5py.VirtualLayout(shape=original.shape, dtype="f4")
+                mapping[:] = h5py.VirtualSource(raw)
+                target = output.create_virtual_dataset("virtual", mapping)
+        with (
+            tj.reconstruct_slabs(frames, "fourier", config=FourierConfig(backend="numpy")) as slabs,
+            pytest.raises(tj.InvalidParameter, match=path.name),
+        ):
+            slabs.write_to(target)
+    with h5py.File(path) as source:
+        np.testing.assert_array_equal(source["data"][:], original)

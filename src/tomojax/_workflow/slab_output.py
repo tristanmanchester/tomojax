@@ -87,20 +87,30 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
         Raises
         ------
         ValueError
-            If the destination shape differs from the requested output grid.
+            If the destination shape differs from the requested output grid or
+            its backing file is a live input.
         """
+        import h5py
+
         from tomojax.core import checkpoint
         from tomojax.core.devices import shared_devices
+        from tomojax.core.files import dataset_storage
+        from tomojax.core.host_volume import output_mapping
+        from tomojax.core.input_files import check_output
 
         if tuple(target.shape) != self._shape:
             raise ValueError(f"slab output needs shape {self._shape}, got {target.shape}")
+        mapped = output_mapping(target, field="target")
+        if isinstance(target, h5py.Dataset):
+            for path in dataset_storage(target):
+                check_output(path, field="target")
         devices = shared_devices() or ()
         durable = checkpoint.active()
         if len(devices) < 2 or durable:
             for region, slab in self:
                 target[region] = np.asarray(slab.volume)
-                if durable and isinstance(target, np.memmap):
-                    target.flush()
+                if durable and mapped is not None:
+                    mapped.flush()
                 progress.check_canceled()
             return
 

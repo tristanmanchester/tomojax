@@ -158,6 +158,16 @@ class InputMapping(np.memmap):
         self.opened = os.fstat(stream.fileno())
 
 
+def output_mapping(array: object, *, field: str) -> np.memmap | None:
+    """Return a writable target's mapping after checking its file against live inputs."""
+    from tomojax.core.input_files import check_output
+
+    mapping = mapped_storage(array)
+    if mapping is not None and mapping.filename is not None and mapping.mode != "c":
+        check_output(Path(mapping.filename), field=field)
+    return mapping
+
+
 def scratch_directory(array: object) -> Path | None:
     """The directory of a file-backed array, where work volumes beside it belong; else None."""
     name = getattr(array, "filename", None)

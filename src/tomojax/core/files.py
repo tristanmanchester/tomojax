@@ -66,7 +66,7 @@ def source_file(here: Path, filename: str, variable: str, prefix: str = "") -> P
     return here.parent / name
 
 
-def virtual_source_paths(data: Any) -> dict[Path, list[Any]]:
+def virtual_source_paths(data: h5py.Dataset) -> dict[Path, list[Any]]:
     """Group VDS mappings by the physical file selected by HDF5."""
     sources: dict[Path, list[Any]] = {}
     here = Path(data.file.filename)
@@ -79,6 +79,43 @@ def virtual_source_paths(data: Any) -> dict[Path, list[Any]]:
         )
         sources.setdefault(path, []).append(source)
     return sources
+
+
+def _external_storage(data: h5py.Dataset) -> Iterator[Path]:
+    creation = data.id.get_create_plist()
+    if count := creation.get_external_count():
+        prefix = Path(os.fsdecode(data.id.get_access_plist().get_efile_prefix()))
+        for index in range(count):
+            filename, _, _ = creation.get_external(index)
+            yield prefix / os.fsdecode(filename)
+
+
+def dataset_storage(data: h5py.Dataset) -> Iterator[Path]:
+    """Files a write to this dataset can modify, including virtual and external storage."""
+    import h5py
+
+    seen: set[tuple[Path, str | None]] = set()
+
+    def visit(dataset: h5py.Dataset) -> Iterator[Path]:
+        here = Path(dataset.file.filename)
+        yield here
+        yield from _external_storage(dataset)
+        if dataset.is_virtual:
+            name = here.resolve(), dataset.name
+            if name in seen:
+                return
+            seen.add(name)
+            for path, mappings in virtual_source_paths(dataset).items():
+                yield path
+                # Unavailable VDS sources contain fill values. The caller may
+                # be writing only the part whose physical datasets exist.
+                with suppress(FileNotFoundError), h5py.File(path, "r") as backing:
+                    for source in mappings:
+                        pixels = backing.get(source.dset_name)
+                        if isinstance(pixels, h5py.Dataset):
+                            yield from visit(pixels)
+
+    yield from visit(data)
 
 
 def hdf5_sources(file: h5py.File) -> tuple[set[Path], set[Path]]:
@@ -100,13 +137,7 @@ def hdf5_sources(file: h5py.File) -> tuple[set[Path], set[Path]]:
             if isinstance(data, h5py.Dataset):
                 if data.is_virtual:
                     linked.update(virtual_source_paths(data))
-                layout = data.id
-                creation = layout.get_create_plist()
-                if count := creation.get_external_count():
-                    prefix = os.fsdecode(layout.get_access_plist().get_efile_prefix())
-                    for index in range(count):
-                        filename, _, _ = creation.get_external(index)
-                        raw.add(Path(prefix) / os.fsdecode(filename))
+                raw.update(_external_storage(data))
 
     file.visititems_links(visit)
     return linked, raw

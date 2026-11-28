@@ -28,6 +28,7 @@ class _CreationProperties(Protocol):
 
 class _AccessProperties(Protocol):
     def get_efile_prefix(self) -> bytes: ...
+    def get_virtual_prefix(self) -> bytes: ...
 
 class _ChunkInfo(Protocol):
     byte_offset: int | None
