@@ -140,8 +140,11 @@ def host_available_memory_bytes() -> int | None:
     return min(known, default=None)
 
 
-def mapping_owner(array: object) -> np.memmap | mmap.mmap | None:
-    """Find the file mapping that owns a NumPy or buffer-protocol view."""
+class _AnonymousPages(mmap.mmap):
+    """Resident host storage with no backing file, on any operating system."""
+
+
+def _buffer_owner(array: object) -> np.memmap | mmap.mmap | None:
     current: object = array
     while isinstance(current, np.ndarray | memoryview):
         # Casting an ordinary ndarray view back to memmap sets mode to None.
@@ -149,13 +152,27 @@ def mapping_owner(array: object) -> np.memmap | mmap.mmap | None:
         if isinstance(current, np.memmap) and current.mode is not None:
             return current
         current = current.obj if isinstance(current, memoryview) else current.base
-    return current if isinstance(current, mmap.mmap) else None
+    return (
+        current
+        if isinstance(current, mmap.mmap) and not isinstance(current, _AnonymousPages)
+        else None
+    )
 
 
 def mapped_storage(array: object) -> np.memmap | None:
     """Find a NumPy file mapping through array and buffer views without reading pixels."""
-    owner = mapping_owner(array)
+    owner = _buffer_owner(array)
     return owner if isinstance(owner, np.memmap) else None
+
+
+def mapping_owner(array: object) -> np.memmap | mmap.mmap | None:
+    """Find the file behind a NumPy or raw buffer view. Anonymous pages have no file."""
+    owner = _buffer_owner(array)
+    if isinstance(owner, mmap.mmap):
+        region = _buffer_region(owner)
+        if region is not None and not region.file_backed:
+            return None
+    return owner
 
 
 class InputMapping(np.memmap):
@@ -170,10 +187,12 @@ def output_mapping(array: object, *, field: str) -> np.memmap | mmap.mmap | None
     """Return a writable target's mapping after checking its file against live inputs."""
     from tomojax.core.input_files import check_output
 
-    mapping = mapping_owner(array)
+    mapping = _buffer_owner(array)
     if isinstance(mapping, mmap.mmap):
         region = _buffer_region(mapping)
-        if region is None or region.shared_file:
+        if region is not None and not region.file_backed:
+            return None
+        if region is None or region.shared:
             check_output(None, field=field, identity=region.identity if region else None)
     elif mapping is not None and mapping.mode != "c":
         identity = file_identity(mapping)
@@ -294,7 +313,7 @@ def host_volume(
         # Anonymous pages, zero and populated as they are written: no NumPy arena and no
         # eager huge-page advice (712cab8e: host FBP 16.1 s against 22.1 s on I12).
         size = max(1, math.prod(shape) * np.dtype(dtype).itemsize)
-        storage = mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+        storage = _AnonymousPages(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
         return np.ndarray(shape, dtype, buffer=storage, order="C")
     _require_room(shape, directory, dtype)
     with tempfile.NamedTemporaryFile(dir=directory) as handle:
@@ -388,7 +407,8 @@ def _mapped_file_stat(bounds: str, backing: mmap.mmap | None) -> os.stat_result 
 class _MappedRegion(NamedTuple):
     identity: tuple[int, int] | None
     offset: int
-    shared_file: bool
+    file_backed: bool
+    shared: bool
 
 
 def _mapped_region(address: int, *, backing: mmap.mmap | None = None) -> _MappedRegion | None:
@@ -409,7 +429,8 @@ def _mapped_region(address: int, *, backing: mmap.mmap | None = None) -> _Mapped
                     return _MappedRegion(
                         identity,
                         int(offset, 16) + address - low,
-                        permissions.endswith("s") and inode != "0",
+                        inode != "0",
+                        permissions.endswith("s"),
                     )
     except OSError:
         pass
