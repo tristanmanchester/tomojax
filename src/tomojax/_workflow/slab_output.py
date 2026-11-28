@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from tomojax import progress
-from tomojax.core import checkpoint
-from tomojax.core.devices import shared_devices
 from tomojax.core.host_volume import write_at
 
 if TYPE_CHECKING:
@@ -91,6 +89,9 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
         ValueError
             If the destination shape differs from the requested output grid.
         """
+        from tomojax.core import checkpoint
+        from tomojax.core.devices import shared_devices
+
         if tuple(target.shape) != self._shape:
             raise ValueError(f"slab output needs shape {self._shape}, got {target.shape}")
         devices = shared_devices() or ()
