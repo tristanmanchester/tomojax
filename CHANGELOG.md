@@ -22,6 +22,18 @@
   - On slow connections, moving previews size themselves from measured delivery time with optimized grayscale JPEG tables and exact integer detector planes compress in transit. The packaged worker uses runtime-dispatched `zlib-ng`, decompresses independent transverse HDF5 chunks concurrently, reuses neighboring samples from compressed chunks, and pages the remote file picker before reading file signatures.
 - Studio interface updates: connections list machines with their state and next step; the job launcher is chosen from three described options; Activity and Jobs describe scheduler states in plain sentences and draw interrupted and unknown jobs in the attention tone; panes keep their pictures when TomoJAX stops; slice positions appear once in plain units without "unspecified" units or plural "1 views"; and plans name devices and placements and state what a check covers.
 
+- Raw axial FBP and Fourier reconstruction distribute output slabs across the visible
+  CUDA devices in one process. Each GPU uses the flat weights fitted to the same acquisition.
+  Python and MCP `reconstruct_slabs` and plain `tomojax reconstruct raw.nxs -o volume.nxs`
+  runs choose the devices and slab depth. The CLI dry run reads acquisition metadata
+  and estimates the raw blocks and slabs held on the host and each active GPU.
+  The CLI and MCP write disjoint NeXus slabs concurrently. In Python,
+  `slabs.write_to(target)` fills a writable volume with the same bounded queue.
+  On Linux, contiguous writable float32 NumPy memory maps use positional writes
+  to their backing file.
+  Flat/dark correction loads beam-hardening, distortion and phase-filter dependencies
+  when those optional steps run.
+
 ## 1.0.0rc7 (2026-11-28)
 
 - Studio projects can use scans and results on an SSH workstation or Slurm cluster via `~/.config/tomojax/connections.toml` and `tomojax-worker connect NAME --login` / `--check`. A project on the laptop remembers its remote results folder, browses remote files, streams pixel planes, copies individual files up to 100 MiB with SHA-256 verification, and recovers or resumes queued, running, and checkpointed jobs when reopened.
@@ -54,17 +66,6 @@
   tj.save("new-simulation.nxs", tj.load_simulation("old-simulation.nxs"))
   ```
 
-- Raw axial FBP and Fourier reconstruction distribute output slabs across the visible
-  CUDA devices in one process. Each GPU uses the flat weights fitted to the same acquisition.
-  Python and MCP `reconstruct_slabs` and plain `tomojax reconstruct raw.nxs -o volume.nxs`
-  runs choose the devices and slab depth. The CLI dry run reads acquisition metadata
-  and estimates the raw blocks and slabs held on the host and each active GPU.
-  The CLI and MCP write disjoint NeXus slabs concurrently. In Python,
-  `slabs.write_to(target)` fills a writable volume with the same bounded queue.
-  On Linux, contiguous writable float32 NumPy memory maps use positional writes
-  to their backing file.
-  Flat/dark correction loads beam-hardening, distortion and phase-filter dependencies
-  when those optional steps run.
 - FDK, parallel FBP and Fourier inversion filter rolled measurements on physical detector lines. A quarter turn exchanges rows and columns exactly.
 - FDK computes angular weights and short-scan coverage from the corrected source trajectory. Fourier inversion accepts per-view axial rotations.
 - Feature bands, overlays, grid comparisons, and registered solver inputs report mismatched physical coordinates before combining samples. Matching grids can be reused across handles and saved files.
