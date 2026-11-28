@@ -44,6 +44,15 @@ def test_recon_cli_defaults_defer_policy_and_report_limitations(monkeypatch, tmp
     assert record["reconstruction"]["automatic"] == automatic
 
 
+def test_raw_cli_requires_a_native_volume_destination(tmp_path, capsys):
+    raw = tmp_path / "raw.nxs"
+    out = tmp_path / "recon.npz"
+    write_raw_nxtomo(raw)
+    assert main(["reconstruct", str(raw), "-o", str(out)]) == 1
+    assert "path ending in" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def test_raw_cli_streams_a_checkpointed_volume_with_automatic_settings(tmp_path, capsys):
     import tomojax as tj
 

@@ -268,6 +268,10 @@ class _Args(argparse.Namespace):
             parser.error("--grid dimensions must be positive integers")
         if not Path(self.data).exists():
             raise FileNotFoundError(f"input not found: {self.data}")
+        if self.out is not None and not self.dry_run:
+            from tomojax.io.dataset_paths import check_native_destination
+
+            check_native_destination(Path(self.out))
         outputs = [] if self.dry_run else [self.out, self.preview]
         check_paths(parser, inputs=[self.data, self.config], outputs=outputs, force=self.force)
         try:
@@ -349,12 +353,9 @@ def _raw_source(args: _Args) -> Frames | None:
     """A raw axial source for a direct volume write, or None when the command needs the scan."""
     from tomojax._loading.loader import projection_frames
     from tomojax.geometry import ParallelGeometry
-    from tomojax.io.api import dataset_output_format
 
-    if (
-        args.method not in {"auto", "fourier", "fbp"}
-        or any((args.include_scan, args.region, args.preview, args.manifest))
-        or (args.out is not None and dataset_output_format(Path(args.out)) != "hdf5")
+    if args.method not in {"auto", "fourier", "fbp"} or any(
+        (args.include_scan, args.region, args.preview)
     ):
         return None
     frames, raw = projection_frames(Path(args.data), apply_poses=args.apply_poses)
@@ -368,9 +369,9 @@ def _stream_volume(
 ) -> Result | None:
     """Publish the raw axial reconstruction slab by slab, including its scan-wide diagnostics."""
     import tomojax as tj
+    from tomojax.cli._provenance import recording
     from tomojax.cli._runtime import beyond_detector, report_automatic
     from tomojax.cli._slab_output import write_raw_volume
-    from tomojax.cli._provenance import recording
     from tomojax.recon import FBPConfig, FourierConfig
 
     assert args.out is not None
