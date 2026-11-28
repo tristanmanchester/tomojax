@@ -6,6 +6,7 @@ struct Prompt {
     question: String,
     answer: TextEdit,
     confirm: bool,
+    focused: bool,
 }
 impl Prompt {
     fn new() -> Self {
@@ -16,6 +17,7 @@ impl Prompt {
             question,
             answer: TextEdit::new("").secure(),
             confirm,
+            focused: false,
         }
     }
     fn submit(&mut self, _: &mut Tx) {
@@ -75,13 +77,28 @@ fn view(s: &Prompt, cx: &mut Cx<Prompt>) -> El {
     )
 }
 
+/// The response field takes the keyboard as soon as the prompt opens, so a password or
+/// one-time code can be typed without clicking first.
+fn poll(s: &mut Prompt, _: f64, tx: &mut Tx) -> bool {
+    if !s.focused && !s.confirm {
+        s.focused = true;
+        tx.focus("answer", false);
+        return true;
+    }
+    false
+}
+
 pub fn run() -> ! {
-    rune::App::new(AppSpec::new(
-        "TomoJAX SSH login",
-        (540., 260.),
-        Prompt::new,
-        view,
-    ))
+    rune::App::new(AppSpec {
+        poll: Some(poll),
+        ..AppSpec::new("TomoJAX SSH login", (540., 260.), Prompt::new, view)
+    })
+    // A small dialog keeps the standard title bar; content under it would sit beside the
+    // macOS window buttons.
+    .chrome(rune::Chrome {
+        full_size_content: false,
+        ..rune::Chrome::DEFAULT
+    })
     .run();
     std::process::exit(1)
 }
