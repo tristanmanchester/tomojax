@@ -54,6 +54,18 @@ impl Failure {
     fn interrupted() -> Self {
         Self::new(Status::Interrupted, "Connection cancelled")
     }
+    /// Keep the stage and the complete remote diagnostic together. The session
+    /// supervisor receives one stderr line per event, including at disconnect.
+    fn at(self, stage: &str, host: &str, next: &str) -> Self {
+        if self.status == Status::Interrupted {
+            return self;
+        }
+        let detail = self.message.lines().collect::<Vec<_>>().join(" ");
+        Self::new(
+            self.status,
+            format!("{stage} on {host} failed. {detail} {next}"),
+        )
+    }
     fn ssh(message: &str) -> Self {
         if message
             .to_ascii_lowercase()
@@ -95,6 +107,16 @@ impl From<io::Error> for Failure {
     }
 }
 
+fn read_profile(name: &str, draft: bool) -> Result<Profile, Failure> {
+    if !draft {
+        return Profile::load(name);
+    }
+    let profile: Profile =
+        serde_json::from_reader(io::stdin().lock()).map_err(|e| Failure::blocked(e.to_string()))?;
+    profile.validate()?;
+    Ok(profile)
+}
+
 /// Entry point of the dedicated `tomojax-worker connect` process. The worker
 /// installer supplies the executable path on the selected machine. Login
 /// requires no installation. Serve inherits stdin and relays binary stdout.
@@ -118,15 +140,18 @@ pub fn connect(
         }
     };
     process::handle_signals()?;
-    let profile: Profile = if draft {
-        let profile: Profile = serde_json::from_reader(io::stdin().lock())
-            .map_err(|e| Failure::blocked(e.to_string()))?;
-        profile.validate()?;
-        profile
-    } else {
-        Profile::load(name)?
-    };
-    let route = command::Route::resolve(&profile)?;
+    let profile = read_profile(name, draft)?;
+    let host = profile
+        .hops()
+        .last()
+        .map_or("this computer", String::as_str);
+    let route = command::Route::resolve(&profile).map_err(|e| {
+        e.at(
+            "Resolving the SSH address",
+            host,
+            "Check the host and gateway addresses in Connections.",
+        )
+    })?;
     if option == "--login" {
         if let Some(route) = route {
             route.login(askpass, !draft)?;
@@ -134,7 +159,14 @@ pub fn connect(
         return Ok(0);
     }
     if matches!(option, "--install" | "--install-gpu" | "--install-cpu") {
-        let python = deploy::install(route.as_ref(), option != "--install-cpu")?;
+        let login_host = profile.hops().first().map_or(host, String::as_str);
+        let python = deploy::install(route.as_ref(), option != "--install-cpu").map_err(|e| {
+            e.at(
+                "Installing TomoJAX",
+                login_host,
+                "You can also choose an existing environment.",
+            )
+        })?;
         if draft {
             println!("{}", serde_json::Value::String(python));
             return Ok(0);
@@ -148,29 +180,14 @@ pub fn connect(
     let program = executable(&profile)?;
     if option == "--discover" {
         let route = route.ok_or_else(|| Failure::blocked("Enter a remote computer address."))?;
-        let mut args = vec![program, "discover".into()];
-        if let Some(python) = &profile.python {
-            args.push(python.clone());
-        }
-        let depth = profile.hops().len();
-        let output = command::run_probe(
-            &mut route.command(
-                depth,
-                format!("exec {}", command::shell_command(&args)),
-                true,
-            ),
-            std::time::Duration::from_secs(300),
-            diagnostics::Stage::Ssh(command::STARTUP),
-            false,
-            std::process::Stdio::null(),
-        )?;
-        if output.code == Some(255) {
-            return Err(route.classify(Failure::ssh(&output.err), depth));
-        }
-        if !output.success {
-            return Err(Failure::blocked(output.err));
-        }
-        println!("{}", output.out);
+        let report = discovery::remote(&route, &profile, program).map_err(|e| {
+            e.at(
+                "Checking the remote environment",
+                host,
+                "Check the interpreter or site launcher under Advanced.",
+            )
+        })?;
+        println!("{report}");
         return Ok(0);
     }
     let mut command = if let Some(route) = &route {
@@ -190,7 +207,11 @@ pub fn connect(
         },
         command::STARTUP,
     ) {
-        Err(e) if let Some(route) = route => Err(route.classify(e, profile.hops().len())),
+        Err(e) if let Some(route) = route => Err(route.classify(e, profile.hops().len()).at(
+            "Starting the worker session",
+            host,
+            "Check the connection settings, then retry.",
+        )),
         other => other,
     }
 }

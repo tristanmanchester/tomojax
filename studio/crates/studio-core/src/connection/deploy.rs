@@ -20,6 +20,11 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
     let Some(route) = Route::resolve(profile)? else {
         return Ok(binary.canonicalize()?.to_string_lossy().into());
     };
+    let host = profile
+        .hops()
+        .last()
+        .map(String::as_str)
+        .unwrap_or("this computer");
     let run = |command: String, input: Stdio, timeout: Duration| {
         let depth = profile.hops().len();
         let output = run_probe(
@@ -45,22 +50,36 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         format!("cd \"$HOME\" && uname -sm && {}", present(&native)),
         Stdio::null(),
         STARTUP,
-    )?;
+    )
+    .map_err(|e| {
+        e.at(
+            "Checking the data-host platform",
+            host,
+            "Check that SSH can reach the home directory and run uname.",
+        )
+    })?;
     let mut lines = probe.lines();
-    let platform = lines.next().unwrap_or_default().trim().to_owned();
-    let (binary, hash) = if Platform::parse(&platform) == Some(Platform::native()) {
+    let platform = Platform::data_host(lines.next().unwrap_or_default(), host)?;
+    let (binary, hash) = if platform == Platform::native() {
         if lines.next() == Some("present") {
             return Ok(format!(".cache/tomojax/worker-{native}"));
         }
         (binary.to_path_buf(), native)
     } else {
-        let worker = foreign_worker(&platform, binary)?;
+        let worker = foreign_worker(&platform.arch, binary).map_err(|e| e.at("Getting the matching Linux worker", host, "Check the laptop's package index or supply the matching Linux worker beside Studio."))?;
         let hash = sha256(&worker)?;
         let existing = run(
             format!("cd \"$HOME\" && {}", present(&hash)),
             Stdio::null(),
             STARTUP,
-        )?;
+        )
+        .map_err(|e| {
+            e.at(
+                "Checking the worker cache",
+                host,
+                "Check access to the remote home directory.",
+            )
+        })?;
         if existing.trim() == "present" {
             return Ok(format!(".cache/tomojax/worker-{hash}"));
         }
@@ -85,7 +104,13 @@ chmod 700 "$part"
 ln -T -- "$part" '{path}' || {{ test -x '{path}' && printf '%s  %s\n' '{hash}' '{path}' | sha256sum --check --status; }}
 "#
     );
-    run(script, compressed.into(), Duration::from_secs(300))?;
+    run(script, compressed.into(), Duration::from_secs(300)).map_err(|e| {
+        e.at(
+            "Uploading the worker",
+            host,
+            "Check free space and write access in ~/.cache/tomojax on the data host, then retry.",
+        )
+    })?;
     Ok(path)
 }
 
@@ -113,6 +138,11 @@ impl Platform {
             arch: arch.to_owned(),
         })
     }
+    fn data_host(uname: &str, host: &str) -> Result<Self, Failure> {
+        Self::parse(uname).filter(|p| p.os == "linux" && matches!(p.arch.as_str(), "x86_64" | "aarch64")).ok_or_else(|| Failure::blocked(format!(
+            "Platform check failed for {host}. The data host reported {uname:?}. Choose a data host running Linux on x86-64 or Arm64."
+        )))
+    }
     fn native() -> Self {
         let os = match std::env::consts::OS {
             "macos" => "darwin",
@@ -130,19 +160,7 @@ impl Platform {
 /// cache, and otherwise extracts it from the `tomojax-studio` manylinux wheel of the
 /// same version on the package index, checking the index's SHA-256 digest.
 /// `TOMOJAX_WORKER_INDEX` names another simple-API index, such as a mirror.
-fn foreign_worker(uname: &str, binary: &Path) -> Result<PathBuf, Failure> {
-    let arch = match Platform::parse(uname) {
-        Some(Platform { os, arch })
-            if os == "linux" && matches!(arch.as_str(), "x86_64" | "aarch64") =>
-        {
-            arch
-        }
-        _ => {
-            return Err(Failure::blocked(format!(
-                "The data host reports `{uname}`. TomoJAX workers run on Linux x86-64 or Arm64."
-            )));
-        }
-    };
+fn foreign_worker(arch: &str, binary: &Path) -> Result<PathBuf, Failure> {
     let name = format!("tomojax-worker-linux-{arch}");
     let beside = binary.with_file_name(&name);
     if beside.is_file() {
@@ -309,7 +327,15 @@ printf '%s\n' "$base/$version{suffix}/bin/python"
     {
         Err(route.classify(Failure::ssh(&result.err), 1))
     } else {
-        Err(Failure::blocked(result.err))
+        let mut lines = result.err.lines().rev();
+        let summary = lines
+            .next()
+            .unwrap_or("The installer exited without a diagnostic.");
+        let remote = lines.next().filter(|line| !line.ends_with('…'));
+        Err(Failure::blocked(remote.map_or_else(
+            || summary.to_owned(),
+            |line| format!("{summary} {line}"),
+        )))
     }
 }
 

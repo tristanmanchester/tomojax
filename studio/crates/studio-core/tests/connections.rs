@@ -183,6 +183,8 @@ exec fixture-ssh "$@"
     // probe and the worker launch must survive the address fallback.
     use sha2::{Digest, Sha256};
     let worker = root.join("worker ' ;");
+    script(&root.join("uname"), "#!/bin/sh\necho 'Linux x86_64'\n");
+    std::os::unix::fs::symlink(&worker, root.join("tomojax-worker-linux-x86_64")).unwrap();
     let hash = Sha256::digest(fs::read(&worker).unwrap());
     let cache = root.join(".cache/tomojax");
     fs::create_dir_all(&cache).unwrap();
@@ -202,6 +204,60 @@ exec fixture-ssh "$@"
     );
     assert!(stderr.contains("Waiting for the worker"), "{stderr}");
     assert!(result.stdout.ends_with(b"\x00\xffabc\n"));
+}
+
+#[test]
+fn data_host_platform_and_upload_errors_reach_the_client_before_startup() {
+    let f = Fixture::new();
+    let root = f.root.path();
+    fs::write(
+        f.config.join("connections.toml"),
+        "[host]\nssh=['workstation']\n",
+    )
+    .unwrap();
+    let run = || {
+        f.command("host")
+            .env("HOME", root)
+            .env("TEST_DEPLOY", "1")
+            .current_dir(root)
+            .output()
+            .unwrap()
+    };
+    script(&root.join("uname"), "#!/bin/sh\necho 'Darwin arm64'\n");
+    let refused = run();
+    let detail = String::from_utf8(refused.stderr).unwrap();
+    assert_eq!(refused.status.code(), Some(5));
+    assert!(
+        detail.contains("Platform check failed for workstation")
+            && detail.contains("Choose a data host running Linux")
+            && detail.contains("Darwin arm64"),
+        "{detail}"
+    );
+    assert!(
+        !root.join(".cache").exists(),
+        "no upload on an unsupported OS"
+    );
+
+    let worker = root.join("worker ' ;");
+    std::os::unix::fs::symlink(&worker, root.join("tomojax-worker-linux-x86_64")).unwrap();
+    script(&root.join("uname"), "#!/bin/sh\necho 'Linux x86_64'\n");
+    script(
+        &root.join("gzip"),
+        "#!/bin/sh\necho 'Disk quota exceeded' >&2\nexit 1\n",
+    );
+    let upload = run();
+    let detail = String::from_utf8(upload.stderr).unwrap();
+    assert_eq!(upload.status.code(), Some(5));
+    assert!(
+        detail.contains("Uploading the worker on workstation failed")
+            && detail.contains("Disk quota exceeded")
+            && detail.contains("free space"),
+        "{detail}"
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".cache/tomojax")).unwrap().count(),
+        0
+    );
 }
 
 #[test]

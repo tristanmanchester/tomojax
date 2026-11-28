@@ -91,11 +91,16 @@ impl AppState {
             |owner| owner.status_text(Instant::now()),
         )
     }
-    /// Why the project's connection cannot be made, as the session reported it.
+    /// The remote diagnostic for an attempt that needs attention or is waiting to retry.
     pub(crate) fn connection_problem(&self) -> Option<&str> {
         self.engine
             .owner()
-            .filter(|owner| owner.state() == State::Blocked)
+            .filter(|owner| {
+                matches!(
+                    owner.state(),
+                    State::Blocked | State::LoginNeeded | State::Waiting(_)
+                )
+            })
             .map(Owner::diagnostic)
             .filter(|message| !message.is_empty())
     }

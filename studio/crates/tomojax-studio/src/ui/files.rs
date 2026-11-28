@@ -13,6 +13,33 @@ fn action(key: &str, title: &str, primary: bool, enabled: bool, act: Action) -> 
     action_button(key, title, primary, enabled, UiAction::Files(act))
 }
 
+pub(super) fn failure_banner(state: &AppState) -> Option<El> {
+    if !matches!(state.files.panel, Panel::Closed) {
+        return None;
+    }
+    let problem = state.connection_problem()?;
+    Some(
+        row()
+            .key("connection-failure")
+            .role("alert")
+            .w_full()
+            .px(20.)
+            .py(10.)
+            .gap(12.)
+            .items_center()
+            .fill(color([0xFA, 0xEA, 0xE4]))
+            .child(icon(Icon::Alert, 16., error()))
+            .child(label(problem, 12., error()).wrap().grow(1.).min_w(0.))
+            .child(action(
+                "failure-connections",
+                "Connections",
+                false,
+                true,
+                Action::Connections(false),
+            )),
+    )
+}
+
 pub fn view(state: &AppState) -> El {
     let panel = &state.files;
     let (title, body) = match &panel.panel {
@@ -174,10 +201,7 @@ fn catalog(state: &AppState) -> El {
                     .w_full()
                     .gap(4.)
                     .pb(12.)
-                    .child(label(problem, 12., error()).wrap().w_full())
-                    .child(help(
-                        "Check the SSH destinations and Python interpreter with Edit, then choose Retry now.",
-                    )),
+                    .child(label(problem, 12., error()).wrap().w_full()),
             );
         }
     }

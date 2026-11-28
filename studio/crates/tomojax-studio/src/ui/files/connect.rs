@@ -64,7 +64,7 @@ pub(super) fn editor(state: &AppState) -> El {
         }
     }
     if let Some(message) = &panel.connection_error {
-        fields = fields.child(label(message, 12., error()).wrap());
+        fields = fields.child(label(message, 12., error()).key("ssh-form-error").wrap());
     }
     let editing = panel.original.is_some();
     fields = fields.child(row().pt(4.).child(action(
@@ -187,7 +187,7 @@ fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
             ));
     }
     if let Some(message) = &panel.connection_error {
-        fields = fields.child(label(message, 12., error()).wrap());
+        fields = fields.child(label(message, 12., error()).key("ssh-form-error").wrap());
     }
     fields.child(action(
         "edit-setup",

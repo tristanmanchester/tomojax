@@ -87,6 +87,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
                 )),
         );
     }
+    if let Some(failure) = files::failure_banner(state) {
+        result = result.child(failure);
+    }
     result = result
         .child(body)
         .child(separator())
@@ -680,13 +683,20 @@ fn statusbar(state: &AppState) -> El {
             label(text, 11., tone).help(project.save_error.as_deref().unwrap_or(&project.path)),
         );
     }
-    let connection = state.connection_status();
+    let needs_login = state.connection_state() == Some(studio_core::connection::State::LoginNeeded);
+    let connection = if needs_login {
+        "Log in…".to_owned()
+    } else {
+        state.connection_status()
+    };
     bar = bar.child(
-        quiet_button("connections", &connection, false, |s, tx| {
-            s.dispatch(
-                UiAction::Files(crate::app::files::Action::Connections(false)),
-                tx,
-            )
+        quiet_button("connections", &connection, false, move |s, tx| {
+            let action = if needs_login {
+                crate::app::files::Action::Login
+            } else {
+                crate::app::files::Action::Connections(false)
+            };
+            s.dispatch(UiAction::Files(action), tx);
         })
         .h(24.),
     );
