@@ -40,7 +40,7 @@ use local::{CANCELED, LocalMessage, LocalTask, check_cancel};
 /// The local-task key of copies into a project, which **Cancel copy** stops.
 const IMPORT_COPY: &str = "import-copy";
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -132,6 +132,8 @@ pub struct AppState {
     recent_names: std::collections::HashMap<PathBuf, String>,
     pub(crate) window: window::DisplayWindow,
     center_sinogram: bool,
+    /// Zoom and pan each image was left at, by asset; an image not here opens fitted.
+    views: BTreeMap<String, (f32, [f32; 2])>,
     form_context: editing::FormContext,
     last_autosave: Instant,
     view_history: Vec<project::Workspace>,
@@ -204,6 +206,7 @@ impl AppState {
             recent_names: Default::default(),
             window: window::DisplayWindow::default(),
             center_sinogram: true,
+            views: BTreeMap::new(),
             form_context: editing::FormContext::default(),
             last_autosave: Instant::now(),
             view_history: Vec::new(),

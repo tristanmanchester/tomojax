@@ -93,7 +93,8 @@ impl AppState {
     }
 
     /// Makes `id` the asset being viewed and prepared: its view starts fresh (the
-    /// previous asset's pixels, window, slices and sinogram row don't carry over)
+    /// previous asset's pixels, window, slices and sinogram row don't carry over;
+    /// zoom and pan return to where this asset was left)
     /// and an Open & calibrate form takes its kind. Selection is the caller's.
     pub(super) fn activate(&mut self, id: String) {
         // Activating the active asset again keeps its view and drafts.
@@ -101,6 +102,7 @@ impl AppState {
             return;
         }
         self.ui.rename_asset = None;
+        self.switch_zoom_and_pan(&id);
         self.model.active_asset = Some(id);
         self.image_key.clear();
         self.window.restore(None);
@@ -113,16 +115,6 @@ impl AppState {
             self.set_operation("open", None);
         }
         self.refresh_images();
-    }
-
-    /// The zoom in effect on screen: the 3D camera keeps to its own range.
-    pub(crate) fn shown_zoom(&self) -> f32 {
-        let zoom = self.ui.display.zoom;
-        if self.ui.main_view == PlaneKind::Volume && self.ui.workspace != Workspace::Compare {
-            zoom.clamp(crate::volume::ZOOM[0], crate::volume::ZOOM[1])
-        } else {
-            zoom
-        }
     }
 
     /// The two compared volumes, each with its stored axis for slice `axis`.
@@ -810,6 +802,7 @@ impl AppState {
             lighting: self.ui.display.lighting,
             zoom: self.ui.display.zoom,
             pan: self.ui.display.pan,
+            views: self.kept_views(),
             operation: self.ui.operation.clone(),
             parameters: forms::parameters(&self.ui, &self.catalog).unwrap_or(Value::Null),
             draft_edits,
@@ -890,8 +883,8 @@ impl AppState {
     pub(super) fn restore_workspace(&mut self, context: &project::Workspace) {
         self.model.active_asset = context.active.clone();
         self.model.selected_assets = context.selected.clone();
-        self.model.compare_left = context.compare[0].clone();
-        self.model.compare_right = context.compare[1].clone();
+        [self.model.compare_left, self.model.compare_right] = context.compare.clone();
+        self.views = context.views.clone();
         self.ui.workspace = match context.workspace.as_str() {
             "Prepare" => Workspace::Prepare,
             "Reconstruct" => Workspace::Reconstruct,
