@@ -24,7 +24,7 @@ fn lock_file(path: &Path, shared: bool) -> io::Result<Option<File>> {
         .truncate(false)
         .open(path)?;
     let kind = if shared { libc::F_RDLCK } else { libc::F_WRLCK };
-    match ofd(&file, libc::F_OFD_SETLK, kind) {
+    match ofd(&file, libc::F_OFD_SETLK, kind as _) {
         Ok(_) => Ok(Some(file)),
         Err(e) if matches!(e.raw_os_error(), Some(libc::EAGAIN | libc::EACCES)) => Ok(None),
         Err(e) => Err(e),
@@ -37,12 +37,14 @@ pub fn held(path: &Path) -> io::Result<bool> {
     let Some(file) = crate::directory::optional(File::open(path))? else {
         return Ok(false);
     };
-    Ok(ofd(&file, libc::F_OFD_GETLK, libc::F_WRLCK)? != libc::F_UNLCK as i16)
+    let unlocked: libc::c_short = libc::F_UNLCK as _;
+    Ok(ofd(&file, libc::F_OFD_GETLK, libc::F_WRLCK as _)? != unlocked)
 }
 
-fn ofd(file: &File, command: libc::c_int, kind: libc::c_int) -> io::Result<libc::c_short> {
+// Lock kinds are `c_int` on Linux and `c_short` on macOS; `flock` holds a `c_short`.
+fn ofd(file: &File, command: libc::c_int, kind: libc::c_short) -> io::Result<libc::c_short> {
     let mut lock = libc::flock {
-        l_type: kind as _,
+        l_type: kind,
         l_whence: libc::SEEK_SET as _,
         l_start: 0,
         l_len: 0,

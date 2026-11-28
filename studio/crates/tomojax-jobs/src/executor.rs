@@ -40,8 +40,10 @@ impl ChildExecutor {
             .process_group(0);
         let parent = rustix::process::getpid();
         // SAFETY: prctl and getppid are syscalls and no process-shared resources are touched.
+        // macOS has no parent-death signal; there the executor exits when its stdin closes.
         unsafe {
             command.pre_exec(move || {
+                #[cfg(target_os = "linux")]
                 rustix::process::set_parent_process_death_signal(Some(
                     rustix::process::Signal::KILL,
                 ))?;

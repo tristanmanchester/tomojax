@@ -27,12 +27,50 @@ pub fn handle_signals() -> io::Result<()> {
                 return Err(io::Error::last_os_error());
             }
         }
+        #[cfg(target_os = "linux")]
         if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) < 0 {
             return Err(io::Error::last_os_error());
         }
+        #[cfg(target_os = "macos")]
+        watch_parent(parent)?;
         if libc::getppid() != parent {
             INTERRUPTED.store(true, Ordering::Relaxed);
         }
+    }
+    Ok(())
+}
+
+/// macOS has no parent-death signal. A kqueue process filter reports the parent's
+/// exit, which interrupts this process as SIGTERM from `PR_SET_PDEATHSIG` would.
+#[cfg(target_os = "macos")]
+fn watch_parent(parent: libc::pid_t) -> io::Result<()> {
+    // SAFETY: kqueue and kevent receive valid pointers to one local event each.
+    unsafe {
+        let queue = libc::kqueue();
+        if queue < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut event: libc::kevent = std::mem::zeroed();
+        event.ident = parent as libc::uintptr_t;
+        event.filter = libc::EVFILT_PROC;
+        event.flags = libc::EV_ADD | libc::EV_ONESHOT;
+        event.fflags = libc::NOTE_EXIT;
+        if libc::kevent(queue, &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) < 0 {
+            let error = io::Error::last_os_error();
+            libc::close(queue);
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                INTERRUPTED.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+            return Err(error);
+        }
+        std::thread::spawn(move || {
+            let mut fired: libc::kevent = std::mem::zeroed();
+            while libc::kevent(queue, std::ptr::null(), 0, &mut fired, 1, std::ptr::null()) < 0
+                && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+            {}
+            INTERRUPTED.store(true, Ordering::Relaxed);
+        });
     }
     Ok(())
 }
@@ -56,10 +94,15 @@ pub fn own_executor(command: &mut Command) -> &mut Command {
 }
 
 fn owned_group(command: &mut Command, death_signal: libc::c_int) -> &mut Command {
-    // SAFETY: only async-signal-safe, allocation-free Linux operations run between fork and exec.
+    // On macOS the child cannot ask for a parent-death signal. Worker children watch
+    // their parent in `handle_signals`; ssh and Python exit when their pipes close.
+    #[cfg(not(target_os = "linux"))]
+    let _ = death_signal;
+    // SAFETY: only async-signal-safe, allocation-free syscalls run between fork and exec.
     unsafe {
         let parent = libc::getpid();
         command.process_group(0).pre_exec(move || {
+            #[cfg(target_os = "linux")]
             if libc::prctl(libc::PR_SET_PDEATHSIG, death_signal) < 0 {
                 return Err(io::Error::last_os_error());
             }

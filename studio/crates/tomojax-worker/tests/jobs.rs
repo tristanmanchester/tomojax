@@ -331,6 +331,8 @@ fn reconnect_recovers_a_job_after_the_submitter_dies_before_the_sbatch_reply() {
     assert!(!dir.join("runner.json").exists());
 }
 
+// The parent-death signal and pidfds are Linux facilities.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "kills a live runner and checks its child with a pidfd"]
 fn a_killed_runner_takes_its_executor_with_it() {
