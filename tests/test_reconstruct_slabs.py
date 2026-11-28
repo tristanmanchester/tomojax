@@ -1,6 +1,9 @@
 """Owned raw-to-reconstruction slabs preserve their physical geometry and provenance."""
 
 from dataclasses import replace
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import h5py
 import numpy as np
@@ -392,13 +395,25 @@ def test_write_slabs_respects_the_mapped_view(tmp_path, layout):
         np.testing.assert_array_equal(np.load(path), sentinel + 5)
 
 
+@pytest.fixture(params=["pytest", "scratch"])
+def storage_directory(tmp_path, request):
+    if request.param == "pytest":
+        yield tmp_path
+        return
+    scratch = Path("/mnt/scratch")
+    if not scratch.is_mount() or not os.access(scratch, os.W_OK):
+        pytest.skip("no writable mounted scratch filesystem")
+    with TemporaryDirectory(dir=scratch) as directory:
+        yield Path(directory)
+
+
 @pytest.mark.parametrize("layout", ["dataset", "mapped_view", "external_raw", "virtual"])
-def test_write_slabs_preserves_live_input_storage(tmp_path, layout):
+def test_write_slabs_preserves_live_input_storage(storage_directory, layout):
     angles = np.arange(7) * 180 / 7
     geometry = tj.ParallelGeometry(tj.Grid(7, 7, 7, 1, 1, 1), tj.Detector(7, 7, 1, 1), angles)
     original = np.linspace(50, 90, 343, dtype=np.float32).reshape(geometry.grid.shape)
-    path, alias = tmp_path / "counts.h5", tmp_path / "linked.h5"
-    with h5py.File(path, "w") as source, h5py.File(tmp_path / "target.h5", "w") as output:
+    path, alias = storage_directory / "counts.h5", storage_directory / "linked.h5"
+    with h5py.File(path, "w") as source, h5py.File(storage_directory / "target.h5", "w") as output:
         data = source.create_dataset("data", data=original)
         source.flush()
         alias.hardlink_to(path)
@@ -427,12 +442,14 @@ def test_write_slabs_preserves_live_input_storage(tmp_path, layout):
         np.testing.assert_array_equal(source["data"][:], original)
 
 
-@pytest.mark.parametrize("layout", ["dataset", "mapped_view"])
-def test_slab_output_protects_input_after_its_hard_link_is_replaced(tmp_path, layout):
+@pytest.mark.parametrize("layout", ["dataset", "mapped_view", "unnamed_map", "unverifiable_map"])
+def test_slab_output_protects_input_after_its_hard_link_is_replaced(
+    storage_directory, layout, monkeypatch
+):
     angles = np.arange(7) * 180 / 7
     geometry = tj.ParallelGeometry(tj.Grid(7, 7, 7, 1, 1, 1), tj.Detector(7, 7, 1, 1), angles)
     counts = np.linspace(50, 90, 343, dtype=np.float32).reshape(geometry.grid.shape)
-    path, alias = tmp_path / "input.h5", tmp_path / "alias.h5"
+    path, alias = storage_directory / "input.h5", storage_directory / "alias.h5"
     with h5py.File(path, "w") as handle:
         handle["data"] = counts
     alias.hardlink_to(path)
@@ -440,15 +457,34 @@ def test_slab_output_protects_input_after_its_hard_link_is_replaced(tmp_path, la
         dataset = held["data"]
         frames = tj.load_frames(path, geometry=geometry, angles=angles, flats=100, darks=0)
         target = dataset
-        if layout == "mapped_view":
-            target = np.asarray(
-                np.memmap(alias, "f4", "r+", offset=dataset.id.get_offset(), shape=counts.shape)
-            )
+        expected_error = path.name
+        if layout != "dataset":
+            with os.fdopen(os.open(alias, os.O_RDWR), "r+b") as file:
+                mapped = np.memmap(
+                    file if layout == "unnamed_map" else alias,
+                    "f4",
+                    "r+",
+                    offset=dataset.id.get_offset(),
+                    shape=counts.shape,
+                )
+            target = np.asarray(mapped)
+            if layout == "unnamed_map":
+                assert mapped.filename is None
+            if layout == "unverifiable_map":
+                original_open = Path.open
+
+                def without_maps(self, *args, **kwargs):
+                    if self == Path("/proc/self/maps"):
+                        raise FileNotFoundError(self)
+                    return original_open(self, *args, **kwargs)
+
+                monkeypatch.setattr(Path, "open", without_maps)
+                expected_error = "cannot verify"
         alias.unlink()
         alias.write_bytes(b"replacement")
         with (
             tj.reconstruct_slabs(frames, "fourier", config=FourierConfig(backend="numpy")) as slabs,
-            pytest.raises(tj.InvalidParameter, match=path.name),
+            pytest.raises(tj.InvalidParameter, match=expected_error),
         ):
             slabs.write_to(target)
     with h5py.File(path) as original:

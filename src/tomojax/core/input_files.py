@@ -209,7 +209,7 @@ def input_path(path: Path, *, container: bool = False) -> Path:
 
 
 def check_output(
-    path: Path, *, field: str = "path", identity: tuple[int, int] | None = None
+    path: Path | None, *, field: str = "path", identity: tuple[int, int] | None = None
 ) -> None:
     """Refuse replacement of a live input, any alias of it, or a directory containing it."""
     with publishing((path, identity), field=field):
@@ -217,9 +217,19 @@ def check_output(
 
 
 def _collision(
-    path: Path, identity: tuple[int, int] | None, field: str, groups: tuple[InputFiles, ...]
+    path: Path | None, identity: tuple[int, int] | None, field: str, groups: tuple[InputFiles, ...]
 ) -> InvalidParameter | None:
     if not any(group.paths for group in groups):
+        return None
+    if path is None:
+        # A mapped buffer can still write its open inode after its name is gone.
+        if identity is None:
+            return InvalidParameter(
+                field, "cannot verify the mapped output file against live inputs"
+            )
+        for group in groups:
+            if source := group.identities.get(identity):
+                return _conflict(source, source, group.paths[source], field)
         return None
     resolved = path.resolve()
     lexical = path.absolute()
@@ -253,7 +263,7 @@ def check_checkpoint(path: str | Path | None) -> None:
 
 @contextmanager
 def publishing(
-    *paths: Path | tuple[Path, tuple[int, int] | None], field: str = "path"
+    *paths: Path | tuple[Path | None, tuple[int, int] | None], field: str = "path"
 ) -> Iterator[None]:
     """Hold the input registry stable from the last destination check through publication."""
     # Only a returned Python value needs a reachability decision. The collector may
