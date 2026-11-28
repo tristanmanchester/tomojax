@@ -511,3 +511,57 @@ fn the_status_line_reports_a_queued_job_ending_on_the_worker() {
     read(&mut state, &row);
     assert_eq!(state.model.status, "Simulation complete");
 }
+
+#[test]
+#[ignore = "closes Studio during a real inline solve that has no checkpoint"]
+fn closing_during_a_solve_without_a_checkpoint_stops_it_promptly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.open_project(&tmp.path().join("Study"), true).unwrap();
+    let scan = run(
+        &mut state,
+        "simulate",
+        json!({"size":20,"n_views":30,"seed":7}),
+        &[],
+    )
+    .result
+    .unwrap();
+    let input = state.project.as_ref().unwrap().capture(&scan).unwrap();
+    // A solve that holds until it is stopped, with no checkpoint to save.
+    let settings = json!({"method":"sirt","iterations":1_000_000});
+    let id = state
+        .capture_jobs(vec![Job::new("reconstruct", settings, vec![input])])
+        .unwrap()
+        .pop()
+        .unwrap();
+    wait_job(&mut state, &id, "solver began", |j| {
+        j.telemetry
+            .tasks
+            .iter()
+            .any(|t| t.unit == "iterations" && t.done > 0)
+    });
+    let mut tx = rune::Tx::default();
+    assert!(state.request_close(false, &mut tx));
+    let started = Instant::now();
+    let mut slowest = Duration::ZERO;
+    while state.model.closing.is_some() {
+        let step = Instant::now();
+        state.step_closing(&mut tx);
+        slowest = slowest.max(step.elapsed());
+        assert!(
+            !state.model.closing.as_ref().is_some_and(|c| c.saving),
+            "no checkpoint is being saved"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "stopping took too long"
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(
+        slowest < Duration::from_millis(100),
+        "a frame waited {slowest:?}"
+    );
+    eprintln!("stopped in {:?}", started.elapsed());
+    state.shutdown();
+}
