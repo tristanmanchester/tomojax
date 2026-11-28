@@ -2,38 +2,34 @@
 
 ## Unreleased
 
-- `tj.inspect` computes projection statistics faster and uses less memory on integer detector stacks. Studio shows the first TIFF or vendor projection before those statistics finish and lets you probe its values. On remote HDF5 data, held scrolling through compressed side planes and reading sinograms from frame-chunked scans are faster.
+- `tj.inspect` reduces native detector blocks directly in NumPy, computing projection statistics faster and using less memory on integer detector stacks. Studio displays and probes the first TIFF or vendor projection before those statistics finish. On remote HDF5 data, held scrolling through compressed side planes reuses decoded chunks across moving and exact grids, moving panes wait for sustained fast delivery before enlarging, and long sinograms overlap more row reads.
 
 ## 1.0.0rc8 (2026-11-28)
 
-- Studio shows the first projection of a raw scan before its numerical inspection finishes, and reads only the pixels a view needs from NPY and HDF5 volumes. A 2560³ volume opens on a machine with an 8 GB process limit. Over a slow connection, moving pictures are smaller and integer detector planes are compressed in transit.
-- In Studio, Activity and Jobs describe scheduler states in sentences, an interrupted job is drawn differently from a failed one, a connection's job launcher is a choice of three, and panes keep their pictures when TomoJAX stops.
-- An MCP call longer than two minutes keeps its worker.
-- TomoJAX datasets and feature masks use NeXus format 2. A mask includes its recipe,
-  coordinates and sparse bounding box. CLI and worker outputs embed their command,
-  resolved settings and provenance. Read a saved record with `tomojax inspect FILE --json`.
-  The separate manifest file, `--manifest` option and NPZ dataset container have been removed.
-  To migrate rc6 files, install TomoJAX 1.0.0rc7 with
-  `python -m pip install "tomojax[cpu]==1.0.0rc7"` and follow the
-  [saved-object instructions](docs/support-matrix.md#saved-objects).
-- `tomojax mcp` starts the Rust MCP server on a local or named connection. Install the matching `tomojax-studio` wheel on the client. The Python `mcp` extra has been removed. An agent can run Python on the connected machine, submit a remote job, reconnect to read the result and download a file.
-- `tomojax-worker connect NAME --install` installs the matching CUDA-enabled Python executor through the first SSH host and prints the interpreter path for the connection.
-- On a shared filesystem, a finished Slurm job stays **Running** until its result is visible on the submit host. While a connection’s executor starts, MCP reports `unavailable` for scientific tools and continues to serve files and jobs.
-- When you zoom into a slice, Studio fetches finer samples for the visible region. The pixel probe uses those samples once they arrive.
+- TomoJAX datasets and feature masks use NeXus format 2 only. A saved mask includes its recipe, coordinates, and sparse bounding box. CLI and worker outputs embed their command, resolved settings, and provenance; read a saved record with `tomojax inspect FILE --json`. The separate manifest file, `--manifest` option, rc6 reader, and `.npz` dataset container have been removed. Obsolete rc6 files report migration instructions before listing HDF5 datasets. To migrate rc6 files, install TomoJAX 1.0.0rc7 with `python -m pip install "tomojax[cpu]==1.0.0rc7"` and follow the [saved-object instructions](docs/support-matrix.md#saved-objects). Saved alignments register their reported detector-frame poses.
+- `tomojax mcp` (and `tomojax mcp --connection NAME`) starts the Rust MCP server through `tomojax-worker` on a local or named connection. Install the matching `tomojax-studio` wheel on the client; the Python MCP server and `mcp` extra have been removed. An agent can run Python on the connected machine, submit durable jobs, reconnect to read results, read native masks, and upload or download files.
+- `tomojax-worker connect NAME --install` installs the matching CUDA 12 Python executor through the first SSH host and prints the `python =` line for the connection.
+- Remote sessions and cluster fixes:
+  - The Rust worker discovers nested `NXtomo` entries (such as GDA's `/entry/tomo_entry`) the same way the Python loader does, and inspects HDF5 files through external links.
+  - Uploaded files use the target umask and directory ACLs instead of `0600`, so files written into shared visit folders remain readable by collaborators.
+  - Session launchers such as `srun` receive the executor's environment (`TMPDIR`) inside the launched task as well as outside it, keeping session directories visible to the submit-host worker.
+  - `tomojax-worker connect NAME --check` streams executor startup messages (such as queued allocations or import errors), reports an early exit as a refusal with its reason, and reports job and preview state on timeout.
+  - On a lagging shared filesystem, a finished Slurm job stays **Running** until its result is visible on the submit host.
+  - While a connection's executor starts or queues, MCP reports `unavailable` for scientific tools and continues to serve files, jobs, and transfers. MCP calls longer than two minutes send heartbeats to keep their worker alive.
+- Faster remote viewing and opening:
+  - Studio shows the first projection of a raw scan (including mixed sample, flat, and dark frames) before numerical inspection finishes, gives the chosen pane the first read before background 3D volume fetches, and reads bounded regions from NPY and HDF5 files before decimation so a 2560³ volume opens under an 8 GB memory limit.
+  - Zooming into a slice fetches finer registered crops for the visible region; the pixel probe uses those samples once they arrive.
+  - On slow connections, moving previews size themselves from measured delivery time with optimized grayscale JPEG tables and exact integer detector planes compress in transit. The packaged worker uses runtime-dispatched `zlib-ng`, decompresses independent transverse HDF5 chunks concurrently, reuses neighboring samples from compressed chunks, and pages the remote file picker before reading file signatures.
+- Studio interface updates: connections list machines with their state and next step; the job launcher is chosen from three described options; Activity and Jobs describe scheduler states in plain sentences and draw interrupted and unknown jobs in the attention tone; panes keep their pictures when TomoJAX stops; slice positions appear once in plain units without "unspecified" units or plural "1 views"; and plans name devices and placements and state what a check covers.
 
 ## 1.0.0rc7 (2026-11-28)
 
-- Studio projects can use scans and results on an SSH workstation or Slurm cluster. A project on the laptop remembers its remote results folder and recovers queued and running jobs when reopened. The browser can copy individual files up to 100 MiB.
-- Studio ships a Rust worker for local and remote sessions. It serves image planes, manages file transfers and submits durable jobs. Python runs the numerical operations.
-
+- Studio projects can use scans and results on an SSH workstation or Slurm cluster via `~/.config/tomojax/connections.toml` and `tomojax-worker connect NAME --login` / `--check`. A project on the laptop remembers its remote results folder, browses remote files, streams pixel planes, copies individual files up to 100 MiB with SHA-256 verification, and recovers or resumes queued, running, and checkpointed jobs when reopened.
+- Studio ships the Rust worker (`tomojax-worker`) alongside `tomojax-studio` in the release wheels and tarballs. It serves image planes and file metadata, manages file transfers, supervises the Python executor, and submits durable process or Slurm jobs.
 - On an offset axial parallel full turn, iterative reconstruction continues only the far detector edge. The coarse fit uses physical line integrals along each measured horizontal chord, including on a rolled panel. FBP, Fourier inversion and the truncation record use the same edge selection.
-
 - Studio Explore lists the available export formats and their options. Choose a destination to preview the file count, payload size and reader calibration before queueing the export.
-
 - Interrupted TIFF slice directories, raw files and MetaImage exports can resume from synced slabs when the input file and options match. The CLI, Python, worker and MCP use the same journal and destination lock.
-
 - Export scan projections or sinograms with their measured angles, poses and acquisition positions. Select detector windows and views before export through Python, the CLI, the worker or MCP.
-
 - FDK, parallel FBP, and Fourier inversion filter rolled measurements along physical horizontal detector lines. Quarter turns exchange rows and columns without interpolation.
 - FDK computes angular weights, repeated-view grouping, and short-scan coverage from the effective source orbit, including pose-carried angles. Fourier inversion accepts per-view axial rotations about `z`.
 - NXtomo files written by GDA with a SmarAct ψ or z-rotation command load their projection angles when the NXtomo entry omits them, warning and reading degrees if the command carries a millimeter unit label.
@@ -45,7 +41,6 @@
   Validation releases its input files on return or error.
 - Export a registered array to a NeXus NXdata signal at a chosen HDF5 path, or export a volume to an OME-Zarr 0.5 pyramid with `tomojax[zarr]`. Both preserve the physical coordinates of the written axes.
 - OME-Zarr exports write one chunk at a time at each pyramid level, bounding codec memory when many CPU workers are available or the stack axis changes.
-
 - `tj.save` writes NeXus format 2 with read-only, memory-mappable arrays,
   physical coordinate vectors and a processing record at `/entry/record`.
   TomoJAX 1.0.0rc6 cannot read format 2. Use this release to convert rc6 files
@@ -59,18 +54,12 @@
   tj.save("new-simulation.nxs", tj.load_simulation("old-simulation.nxs"))
   ```
 
-- FDK, parallel FBP and Fourier inversion filter rolled measurements on physical detector lines. A quarter turn exchanges rows and columns exactly.
-- FDK computes angular weights and short-scan coverage from the corrected source trajectory. Fourier inversion accepts per-view axial rotations.
 - Feature bands, overlays, grid comparisons, and registered solver inputs report mismatched physical coordinates before combining samples. Matching grids can be reused across handles and saved files.
 - Loading uses explicit HDF5 projection, frame-label and angle paths in saved scans.
   Explicit flat and dark calibration corrects unlabeled counts in integer and
   floating-point storage. Geometry overrides retain acquisition gaps and restarts
   used by alignment. Unsupported dataset paths and calibration arguments raise errors.
-- NXtomo files written by GDA with a SmarAct ψ rotation command now load their projection angles when the NXtomo entry omits them.
-
 - Inner feature bands include the rim at volume faces, edges and corners. A full 10 × 10 × 10 box has 488 voxels in its one-voxel inner rim.
-
-- Feature bands, overlays, grid comparisons and registered solver inputs report mismatched physical coordinates before combining samples. Matching grids can be reused across handles and saved files.
 - Reloading a saved scan with its stored detector preserves its fitted poses and rays,
   including after selecting views or binning. A detector override on a segmented cone
   scan changes the common sampling and moves each panel by the same physical offset.
