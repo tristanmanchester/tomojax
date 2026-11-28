@@ -200,12 +200,14 @@ fn dropping_multiple_files_keeps_each_path_and_original() {
     let project = runtime.state.project.as_ref().unwrap();
     assert_eq!(project.document.assets.len(), 2);
     for path in paths {
+        // The project's root is canonical: macOS's temporary folder sits behind /var -> /private/var.
+        let canonical = path.canonicalize().unwrap();
         assert!(
             project
                 .document
                 .assets
                 .iter()
-                .any(|asset| project.resolve(&asset.path).lexical() == path)
+                .any(|asset| project.resolve(&asset.path).lexical() == canonical)
         );
         assert_eq!(std::fs::read(path).unwrap(), b"test source retained");
     }

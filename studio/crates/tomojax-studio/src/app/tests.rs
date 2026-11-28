@@ -1490,20 +1490,25 @@ fn hdf5_copies_only_files_that_hold_all_their_data() {
     let raw = directory.path().join("raw");
     std::fs::create_dir_all(&raw).unwrap();
     let pixels = raw.join("pixels.h5");
-    hdf5::File::create(&pixels)
-        .unwrap()
+    // Other tests start processes while these fixtures are written. One that inherits a
+    // writer's HDF5 descriptor keeps its lock after the writer closes.
+    let create = |path: &std::path::Path| {
+        hdf5::File::with_options()
+            .with_fapl(|p| p.file_locking(false))
+            .create(path)
+            .unwrap()
+    };
+    create(&pixels)
         .new_dataset_builder()
         .with_data(&[1.0f32, 2., 3.])
         .create("data")
         .unwrap();
     // An NXtomo master that reaches its pixels through an external link.
-    hdf5::File::create(raw.join("linked.nxs"))
-        .unwrap()
+    create(&raw.join("linked.nxs"))
         .link_external("pixels.h5", "/data", "data")
         .unwrap();
     // A virtual dataset assembled from the detector file.
-    hdf5::File::create(raw.join("virtual.nxs"))
-        .unwrap()
+    create(&raw.join("virtual.nxs"))
         .new_dataset::<f32>()
         .shape(3)
         .with_dcpl(|plist| plist.virtual_map("pixels.h5", "/data", 3, .., 3, ..))
@@ -1511,8 +1516,7 @@ fn hdf5_copies_only_files_that_hold_all_their_data() {
         .unwrap();
     // Raw pixels kept in a sidecar file.
     std::fs::write(raw.join("pixels.raw"), [0u8; 12]).unwrap();
-    hdf5::File::create(raw.join("external.h5"))
-        .unwrap()
+    create(&raw.join("external.h5"))
         .new_dataset::<f32>()
         .shape(3)
         .external("pixels.raw", 0, 12)
