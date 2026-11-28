@@ -1,6 +1,5 @@
 //! Rune remains the window/input/layout owner; scientific pixels share its wgpu device.
 use rune::compose::{Compositor, DeviceKey, Frame};
-use rune::render::{Instance, KIND_EFFECT};
 use std::collections::{HashMap, HashSet};
 
 use crate::imaging::{DisplaySettings, PlaneData};
@@ -63,16 +62,20 @@ impl<S: 'static> ScientificCompositor<S> {
 }
 
 impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
+    fn release_gpu(&mut self) {
+        self.resources = None;
+    }
+
     fn animating(&self) -> bool {
         self.uploading
     }
 
     fn render(&mut self, frame: &mut Frame<'_, S>) {
         let started = std::time::Instant::now();
-        let sites = effect_sites(&frame.rt.instances);
+        let sites: HashMap<_, _> = frame.effect_slots().map(|s| (s.mark, s.rect)).collect();
         let sizes: Vec<_> = sites
             .iter()
-            .map(|(&mark, site)| (mark, site.rect[2].max(site.rect[3])))
+            .map(|(&mark, rect)| (mark, rect[2].max(rect[3])))
             .collect();
         let items = (self.source)(&mut frame.rt.state, &sizes);
         let device_key = frame.device_key();
@@ -106,7 +109,7 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
                     data,
                     settings,
                 } => {
-                    let Some(site) = sites.get(mark) else {
+                    let Some(&rect) = sites.get(mark) else {
                         continue;
                     };
                     volumes.insert(*mark);
@@ -123,7 +126,7 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
                         &resources.pipes,
                         data.clone(),
                         settings,
-                        site.rect,
+                        rect,
                     );
                 }
             }
@@ -184,18 +187,4 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
             self.cpu_ms / self.frame_count.max(1) as f64
         ))
     }
-}
-
-fn effect_sites(instances: &[Instance]) -> HashMap<u32, Instance> {
-    instances
-        .iter()
-        .filter(|i| i.params[1] == KIND_EFFECT)
-        .map(|instance| {
-            // Rune's documented KIND_EFFECT encoding stores the tag in two exact
-            // 16-bit floats. Runtime::marks instead tracks element inspection IDs.
-            let mark =
-                (instance.border[0] as u32 & 0xffff) | ((instance.border[1] as u32 & 0xffff) << 16);
-            (mark, *instance)
-        })
-        .collect()
 }
