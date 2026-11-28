@@ -198,7 +198,7 @@ impl AppState {
 
         let python = std::env::var_os("TOMOJAX_STUDIO_PYTHON")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "python" } else { "python3" }));
+            .unwrap_or_else(default_python);
         match Engine::spawn_through(
             python,
             self.relay.as_deref().unwrap_or_default(),
@@ -441,4 +441,20 @@ fn probe_label(data: &crate::imaging::PlaneData, [row, col]: [usize; 2], value: 
         data.axes[1].name,
         crate::ui::unit_name(&data.value_unit)
     )
+}
+
+/// Without `TOMOJAX_STUDIO_PYTHON`: the interpreter beside Studio, where a wheel installs
+/// both into one environment, so `.venv/bin/tomojax-studio` started directly uses its own
+/// environment. Otherwise the first `python3` on PATH.
+fn default_python() -> PathBuf {
+    let name = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python3"
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(name)))
+        .filter(|beside| beside.is_file())
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "python" } else { "python3" }))
 }

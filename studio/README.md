@@ -174,7 +174,7 @@ Press **Ctrl+K** or click **Search commands** to run any command or open any ope
 
 | Environment variable | Purpose |
 | --- | --- |
-| `TOMOJAX_STUDIO_PYTHON` | Python interpreter for `tomojax serve` when launching the binary directly (`tomojax studio` sets this automatically) |
+| `TOMOJAX_STUDIO_PYTHON` | Python interpreter for `tomojax serve` (`tomojax studio` sets it). Without it, Studio uses the `python3` beside `tomojax-studio`, as in the environment a wheel installs into, then `python3` on `PATH` |
 | `TOMOJAX_STUDIO_SLOWLINK` | Development override for the whole project. Fetch planes through the worker using a JSON array of relay arguments, or `[]` for a direct pipe. |
 | `TOMOJAX_STUDIO_SETTINGS` | Override the preferences file path (recent projects and custom shortcuts) for isolated runs |
 | `TOMOJAX_STUDIO_INPUT` | Project directory or acquisition path opened on startup |
