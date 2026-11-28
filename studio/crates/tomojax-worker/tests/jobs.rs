@@ -236,15 +236,19 @@ fn detached_scripts_survive_the_submitter_and_checkpoint_on_signals() {
         );
     }
     let mut worker = Worker::start(root.path(), "slurm", &python());
-    let mut op = json!({"type":"run","operation":{"type":"reconstruct","source":{"type":"path","path":scan},"method":"sirt","iterations":300}});
+    let op = json!({"type":"run","operation":{"type":"reconstruct","source":{"type":"path","path":scan},"method":"sirt","iterations":300}});
+    // Killed and cancelled solves hold until the test stops them, so a fast machine cannot
+    // finish one before the signal or the cancel arrives.
+    let mut holding = op.clone();
+    holding["operation"]["iterations"] = json!(1_000_000);
     let mut inline = Worker::start(root.path(), "inline", &python());
-    let running = inline.submit("inline-killed", vec![op.clone()]);
+    let running = inline.submit("inline-killed", vec![holding.clone()]);
     advanced(&running, 0);
     inline.kill();
     worker.finished(&running, "interrupted");
     fake_slurm_requeues(&mut worker, &op);
     for i in 0..3 {
-        let dir = worker.submit(&format!("cancel-{i}"), vec![op.clone()]);
+        let dir = worker.submit(&format!("cancel-{i}"), vec![holding.clone()]);
         advanced(&dir, 0);
         worker.request(json!({"type":"job_control","directory":dir,"action":"cancel"}));
         let canceled = worker.finished(&dir, "canceled");
@@ -263,9 +267,9 @@ fn detached_scripts_survive_the_submitter_and_checkpoint_on_signals() {
         );
         let path = &canceled["checkpoint"]["path"];
         if i > 0 {
-            assert_eq!(path, &op["operation"]["checkpoint"]);
+            assert_eq!(path, &holding["operation"]["checkpoint"]);
         }
-        op["operation"]["checkpoint"] = path.clone();
+        holding["operation"]["checkpoint"] = path.clone();
         assert_eq!(
             fs::read_to_string(dir.join("replies.jsonl"))
                 .unwrap()
