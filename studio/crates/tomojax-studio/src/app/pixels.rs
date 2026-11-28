@@ -217,6 +217,7 @@ impl AppState {
     pub fn render_panes(&mut self, sizes: &[(u32, f32)]) -> Vec<crate::volume::RenderItem> {
         let mut edges = [0; 8];
         let mut zoomed = [false; 8];
+        let mut volume = 0;
         for &(mark, length) in sizes {
             let edge = (length.ceil().clamp(256., 2048.) as usize).next_power_of_two();
             let mut pane = |slot: usize, interactive: bool| {
@@ -226,6 +227,8 @@ impl AppState {
                 }
             };
             match mark {
+                // As many voxels a side as the 3D pane has pixels.
+                8 => volume = volume.max(edge),
                 1..=7 => pane(mark as usize, mark >= 6),
                 9 => pane(self.ui.main_view.mark() as usize, true),
                 10 | 12 => {
@@ -241,6 +244,10 @@ impl AppState {
                 *old = new;
                 resized = true;
             }
+        }
+        if volume != 0 && volume != self.volume_edge {
+            self.volume_edge = volume;
+            resized = true;
         }
         if resized {
             self.refresh_images();
@@ -348,12 +355,18 @@ impl AppState {
     pub(super) fn request_native_volume(&mut self, volume: crate::protocol::ArrayDescriptor) {
         if self.native_data_available() {
             use studio_core::pixels::Encoding;
-            let encoding = if self.relay.is_none() && self.remote_project().is_none() {
-                Encoding::Float32
+            // Over a link the preview reads in small slabs, so a plane never waits long behind
+            // one; on this computer, in large ones.
+            let (encoding, slab) = if self.relay.is_none() && self.remote_project().is_none() {
+                (Encoding::Float32, 16 << 20)
             } else {
-                Encoding::Uint16
+                (Encoding::Uint16, 256 << 10)
             };
-            if let Err(error) = self.imaging.request_volume(8, volume, 192, encoding) {
+            let edge = self.volume_edge;
+            if let Err(error) = self
+                .imaging
+                .request_volume(8, volume, (edge, slab), encoding)
+            {
                 self.model.error = Some(error);
             }
         } else {

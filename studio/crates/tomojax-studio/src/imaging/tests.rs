@@ -176,9 +176,9 @@ fn signed_spacings_orient_volumes_without_changing_quantitative_slice_order() {
     let volume = reader::volume(
         &worker.files(),
         &desc,
-        64,
+        (64, 16 << 20),
         studio_core::pixels::Encoding::Float32,
-        &|| false,
+        &|| true,
     )
     .unwrap();
     assert_eq!(volume.extent, [2.5, 8., 9.]);

@@ -220,12 +220,34 @@ pub(crate) fn table(
     })
 }
 
+/// Voxels a 3D preview may hold: 128 MB as a half-float texture, which every supported GPU
+/// can keep beside the window, and which a strided read can gather in seconds.
+pub(super) const VOLUME_VOXELS: usize = 64 << 20;
+
+/// The sampling stride for a 3D preview at most `max_edge` voxels a side and within
+/// [`VOLUME_VOXELS`].
+pub(super) fn volume_stride(shape: [usize; 3], max_edge: usize) -> usize {
+    let by_edge = shape
+        .iter()
+        .max()
+        .map_or(1, |n| n.div_ceil(max_edge.max(1)));
+    let total: usize = shape.iter().product();
+    let by_budget = (total as f64 / VOLUME_VOXELS as f64).cbrt().ceil() as usize;
+    let mut stride = by_edge.max(by_budget).max(1);
+    while shape.iter().map(|n| n.div_ceil(stride)).product::<usize>() > VOLUME_VOXELS {
+        stride += 1;
+    }
+    stride
+}
+
+/// Reads a 3D preview. `slab` bounds the bytes of each read; `proceed` runs before each,
+/// waiting while other reads come first, and returns false once this one is superseded.
 pub(super) fn volume(
     files: &FileReads,
     descriptor: &ArrayDescriptor,
-    max_edge: usize,
+    (max_edge, slab): (usize, usize),
     encoding: Encoding,
-    canceled: &dyn Fn() -> bool,
+    proceed: &dyn Fn() -> bool,
 ) -> Result<VolumeData, String> {
     validate(descriptor)?;
     let &[depth, height, width] = descriptor.shape.as_slice() else {
@@ -239,13 +261,14 @@ pub(super) fn volume(
             .position(|a| a.name == name)
             .ok_or("Volume rendering needs explicit x, y and z spatial axes.")?;
     }
-    let stride = depth.max(height).max(width).div_ceil(max_edge).max(1);
+    let stride = volume_stride([depth, height, width], max_edge);
     let count: Vec<_> = descriptor
         .shape
         .iter()
         .map(|n| n.div_ceil(stride))
         .collect();
-    let values = volume_samples(files, descriptor, &count, stride, encoding, canceled)?;
+    let read = (&count[..], stride, slab);
+    let values = volume_samples(files, descriptor, read, encoding, proceed)?;
     let statistics = statistics(&values);
     if statistics.finite_count == 0 {
         return Err("The selected volume contains no finite scalar samples.".into());
@@ -318,34 +341,39 @@ pub(super) fn volume(
 fn volume_samples(
     files: &FileReads,
     descriptor: &ArrayDescriptor,
-    count: &[usize],
-    stride: usize,
+    (count, stride, slab): (&[usize], usize, usize),
     encoding: Encoding,
-    canceled: &dyn Fn() -> bool,
+    proceed: &dyn Fn() -> bool,
 ) -> Result<Vec<f32>, String> {
     let mut values = Vec::with_capacity(count.iter().product());
-    // A 256-cubed volume exceeds the per-selection limit. Split it across z.
+    // Each read stays within `slab` bytes: whole stored planes when they fit, else rows of one.
     let sample_bytes = if encoding == Encoding::Float32 { 4 } else { 2 };
-    let slab_depth = ((16 << 20) / (sample_bytes * count[1] * count[2])).max(1);
-    for first in (0..count[0]).step_by(slab_depth) {
-        if canceled() {
-            return Err("Volume loading was superseded.".into());
+    let row_bytes = sample_bytes * count[2];
+    let plane_bytes = row_bytes * count[1];
+    let (depth_step, row_step) = if plane_bytes <= slab {
+        ((slab / plane_bytes).max(1), count[1])
+    } else {
+        (1, (slab / row_bytes).max(1))
+    };
+    let span = |first: usize, end: usize| [first * stride, (end - 1) * stride + 1];
+    for z in (0..count[0]).step_by(depth_step) {
+        let z_end = (z + depth_step).min(count[0]);
+        for y in (0..count[1]).step_by(row_step) {
+            if !proceed() {
+                return Err("Volume loading was superseded.".into());
+            }
+            let y_end = (y + row_step).min(count[1]);
+            let roi = [span(z, z_end), span(y, y_end), [0, descriptor.shape[2]]];
+            let command = json!({"type":"fetch","storage":descriptor.storage,"shape":descriptor.shape,
+                "roi":roi,"stride":[stride,stride,stride],"encoding":encoding});
+            let frame = pixels(files, command)?;
+            let shape = [z_end - z, y_end - y, count[2]];
+            values.extend(if encoding == Encoding::Float32 {
+                frame.floats(&shape)?
+            } else {
+                frame.volume(&shape)?
+            });
         }
-        let end = (first + slab_depth).min(count[0]);
-        let roi = [
-            [first * stride, ((end - 1) * stride + 1)],
-            [0, descriptor.shape[1]],
-            [0, descriptor.shape[2]],
-        ];
-        let command = json!({"type":"fetch","storage":descriptor.storage,"shape":descriptor.shape,
-            "roi":roi,"stride":[stride,stride,stride],"encoding":encoding});
-        let frame = pixels(files, command)?;
-        let shape = [end - first, count[1], count[2]];
-        values.extend(if encoding == Encoding::Float32 {
-            frame.floats(&shape)?
-        } else {
-            frame.volume(&shape)?
-        });
     }
     Ok(values)
 }

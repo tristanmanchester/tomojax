@@ -107,6 +107,8 @@ struct Request {
     crop: Option<super::data::PlaneCrop>,
     submitted: Instant,
     lineage: u64,
+    /// Bytes per read of a 3D preview.
+    slab: usize,
 }
 
 #[derive(Default)]
@@ -117,6 +119,8 @@ struct Inbox {
     active: HashMap<u64, Arc<ArrayDescriptor>>,
     desired: HashMap<u32, u64>,
     waiting_for_plane: bool,
+    /// Planes are on their way from the worker; a 3D preview's next read waits for them.
+    planes_busy: bool,
     stopping: bool,
 }
 
@@ -219,10 +223,18 @@ impl Imaging {
         if first.is_none() && std::mem::take(&mut self.shared.inbox.locked().waiting_for_plane) {
             self.shared.changed.notify_all();
         }
-        self.remote
+        let dispatched = self
+            .remote
             .as_mut()
-            .is_some_and(|r| r.dispatch(engine, &mut self.slots, windows, first))
-            || changed
+            .is_some_and(|r| r.dispatch(engine, &mut self.slots, windows, first));
+        // A 3D preview reads between plane deliveries, so it never holds back a slice.
+        let busy = first.is_some() || self.remote.as_ref().is_some_and(Remote::busy);
+        let mut inbox = self.shared.inbox.locked();
+        if inbox.planes_busy != busy {
+            inbox.planes_busy = busy;
+            self.shared.changed.notify_all();
+        }
+        dispatched || changed
     }
 
     pub fn worker_reply(&mut self, response: Response, stale: bool) -> Option<Response> {
@@ -296,7 +308,7 @@ impl Imaging {
             slot,
             descriptor,
             Some((axis, index)),
-            max_edge.min(longest),
+            (max_edge.min(longest), 0),
             Encoding::Float32,
         )
     }
@@ -332,23 +344,25 @@ impl Imaging {
         true
     }
 
+    /// Asks for a 3D preview up to `max_edge` voxels a side, read `slab` bytes at a time. It
+    /// arrives coarse first and refines; each read waits while planes are in flight.
     pub fn request_volume(
         &mut self,
         slot: u32,
         descriptor: ArrayDescriptor,
-        max_edge: usize,
+        (max_edge, slab): (usize, usize),
         encoding: Encoding,
     ) -> Result<(), String> {
         reader::validate(&descriptor)?;
         if descriptor.shape.len() != 3 {
             return Err("Volume rendering requires a three-dimensional array.".into());
         }
-        if !(32..=256).contains(&max_edge) {
+        if !(32..=2048).contains(&max_edge) {
             return Err(
-                "Volume preview quality must be between 32 and 256 voxels per edge.".into(),
+                "Volume preview quality must be between 32 and 2048 voxels per edge.".into(),
             );
         }
-        self.request(slot, descriptor, None, max_edge, encoding)
+        self.request(slot, descriptor, None, (max_edge, slab), encoding)
     }
 
     fn request(
@@ -356,7 +370,7 @@ impl Imaging {
         slot: u32,
         descriptor: ArrayDescriptor,
         plane: Option<(usize, usize)>,
-        edge: usize,
+        (edge, slab): (usize, usize),
         encoding: Encoding,
     ) -> Result<(), String> {
         if self.events.is_none() {
@@ -401,6 +415,7 @@ impl Imaging {
             crop: None,
             submitted: Instant::now(),
             lineage,
+            slab,
         };
         let cached = self.shared.cache.locked().get(&key);
         let mut inbox = self.shared.inbox.locked();
@@ -648,12 +663,25 @@ fn load(shared: &Shared, request: &Request, key: &Key) -> Result<(Asset, bool), 
         .locked()
         .clone()
         .ok_or("The file worker is disconnected")?;
+    let proceed = || {
+        let inbox = shared.inbox.locked();
+        let waiting = |inbox: &mut Inbox| {
+            inbox.planes_busy
+                && !inbox.stopping
+                && inbox.desired.get(&request.slot) == Some(&request.generation)
+        };
+        let inbox = shared
+            .changed
+            .wait_while(inbox, waiting)
+            .unwrap_or_else(PoisonError::into_inner);
+        !inbox.stopping && inbox.desired.get(&request.slot) == Some(&request.generation)
+    };
     let asset = Asset::Volume(Arc::new(reader::volume(
         &files,
         &request.descriptor,
-        key.edge,
+        (key.edge, request.slab),
         key.encoding,
-        &|| !current(shared, request),
+        &proceed,
     )?));
     shared.cache.locked().insert(key.clone(), asset.clone());
     Ok((asset, false))
@@ -689,13 +717,7 @@ fn worker(shared: Arc<Shared>, events: mpsc::SyncSender<Completion>) {
             shared: &shared,
             generation: request.generation,
         };
-        let coarse = 80;
-        let edges =
-            if request.key.edge > coarse && request.descriptor.shape.iter().any(|&n| n > coarse) {
-                vec![coarse, request.key.edge]
-            } else {
-                vec![request.key.edge]
-            };
+        let edges = stages(&request.descriptor.shape, request.key.edge);
         for (i, edge) in edges.iter().enumerate() {
             if !current(&shared, &request) {
                 break;
@@ -729,6 +751,27 @@ fn worker(shared: Arc<Shared>, events: mpsc::SyncSender<Completion>) {
             }
         }
     }
+}
+
+/// The edges a 3D preview arrives at: a coarse one that shows something at once, one that
+/// is already usable, then the requested one; steps that would read the same samples are
+/// skipped.
+fn stages(shape: &[usize], edge: usize) -> Vec<usize> {
+    let Ok(shape) = <[usize; 3]>::try_from(shape) else {
+        return vec![edge];
+    };
+    let mut edges: Vec<usize> = vec![];
+    for step in [80, 192, edge] {
+        let step = step.min(edge);
+        let stride = reader::volume_stride(shape, step);
+        if edges
+            .last()
+            .is_none_or(|&last| reader::volume_stride(shape, last) > stride)
+        {
+            edges.push(step);
+        }
+    }
+    edges
 }
 
 struct ActiveRead<'a> {

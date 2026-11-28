@@ -115,7 +115,12 @@ fn the_main_pane_gets_its_first_picture_before_transverse_and_volume_reads() {
     images.request_plane(2, data.clone(), 1, 12, 64).unwrap();
     images.request_plane(1, data.clone(), 0, 2, 64).unwrap();
     images
-        .request_volume(8, data, 32, studio_core::pixels::Encoding::Uint16)
+        .request_volume(
+            8,
+            data,
+            (32, 256 << 10),
+            studio_core::pixels::Encoding::Uint16,
+        )
         .unwrap();
     let before = engine.pending_count();
     images.dispatch(&mut engine, &[], Some(1));
@@ -140,7 +145,12 @@ fn fetched_planes_match_native_npy_and_hdf5_bit_for_bit() {
     let mut images = Imaging::default();
     images.bind(&engine);
     images
-        .request_volume(8, hdf.clone(), 32, studio_core::pixels::Encoding::Uint16)
+        .request_volume(
+            8,
+            hdf.clone(),
+            (32, 256 << 10),
+            studio_core::pixels::Encoding::Uint16,
+        )
         .unwrap();
     images.request_plane(1, npy.clone(), 0, 0, 32).unwrap();
     // Scroll before polling either completion. Both slots must retain their registration.
@@ -285,4 +295,114 @@ fn killing_slowlink_mid_scroll_retires_old_frames() {
     }
     assert_eq!(images.plane(1).unwrap().sample(0, 0), Some(700.));
     replacement.drain_shutdown(Duration::from_secs(3));
+}
+
+/// A 3D preview arrives coarse at once and refines to the pane's size while the main pane
+/// keeps getting its planes. Set `TOMOJAX_TEST_LINK=slow` for the 1.2 MB/s relay and
+/// `TOMOJAX_TEST_VOLUME` to a registered array descriptor (JSON) to measure a real volume.
+/// The volume `TOMOJAX_TEST_VOLUME` describes, or a synthetic 48 × 640 × 640 one.
+fn measured_volume(directory: &Path) -> ArrayDescriptor {
+    if let Some(path) = std::env::var_os("TOMOJAX_TEST_VOLUME") {
+        return serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    }
+    let path = directory.join("volume.npy");
+    let shape = [48, 640, 640];
+    npy(&path, shape, false);
+    let storage = Storage::Npy {
+        path: path.to_string_lossy().into(),
+        artifact: None,
+    };
+    descriptor(storage, shape)
+}
+
+/// tools/slowlink.py at 1.2 MB/s with 27 ms each way, as a relay for the worker.
+fn slow_link() -> Vec<String> {
+    let link = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/slowlink.py");
+    [
+        &*link.to_string_lossy(),
+        "--rate",
+        "1200000",
+        "--delay-ms",
+        "27",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+#[test]
+#[ignore = "requires TOMOJAX_TEST_PYTHON with the real worker"]
+fn a_3d_preview_refines_without_holding_back_the_main_pane() {
+    let directory = tempfile::tempdir().unwrap();
+    let desc = measured_volume(directory.path());
+    let slow = std::env::var("TOMOJAX_TEST_LINK").is_ok_and(|v| v == "slow");
+    let relay = if slow { slow_link() } else { vec![] };
+    let mut engine = worker(&relay);
+    let mut images = Imaging::default();
+    images.bind(&engine);
+    let until = Instant::now() + Duration::from_secs(60);
+    while engine.lifecycle() != &studio_core::engine::Lifecycle::Ready {
+        engine.poll();
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let depth = desc.shape[0];
+    let encoding = studio_core::pixels::Encoding::Uint16;
+    let started = Instant::now();
+    images
+        .request_plane(1, desc.clone(), 0, depth / 2, 512)
+        .unwrap();
+    images
+        .request_volume(8, desc.clone(), (2048, 256 << 10), encoding)
+        .unwrap();
+    // Each pass the preview reaches, and each plane the main pane waits for meanwhile.
+    let (mut passes, mut waits) = (vec![], vec![]);
+    let (mut index, mut asked) = (depth / 2, Instant::now());
+    let limit = Duration::from_secs(if slow { 600 } else { 120 });
+    loop {
+        assert!(advance(&mut images, &mut engine));
+        if let Some(volume) = images.volume(8)
+            && passes
+                .last()
+                .is_none_or(|&(stride, _)| stride != volume.stride)
+        {
+            passes.push((volume.stride, started.elapsed()));
+            eprintln!(
+                "3D preview at 1:{} after {:?}",
+                volume.stride,
+                started.elapsed()
+            );
+        }
+        // Each plane once, so every wait is a read from the worker, not the cache.
+        if waits.len() < depth
+            && images.status(1) == &ImagingStatus::Ready
+            && images.plane(1).is_some_and(|p| p.index == index)
+        {
+            waits.push(asked.elapsed());
+            index = (index + 7) % depth;
+            asked = Instant::now();
+            images
+                .request_plane(1, desc.clone(), 0, index, 512)
+                .unwrap();
+        }
+        if images.status(8) == &ImagingStatus::Ready || started.elapsed() > limit {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // From asking for a plane to its exact values on screen, while the preview refined.
+    waits.sort();
+    eprintln!(
+        "planes while refining: {} read, median {:?}, max {:?}; passes {passes:?}",
+        waits.len(),
+        waits.get(waits.len() / 2),
+        waits.last(),
+    );
+    assert_eq!(
+        images.status(8),
+        &ImagingStatus::Ready,
+        "the preview finished"
+    );
+    assert!(passes.len() >= 2, "it arrived coarse first: {passes:?}");
+    assert!(waits.len() > 3, "the main pane kept getting planes");
+    engine.drain_shutdown(Duration::from_secs(3));
 }
