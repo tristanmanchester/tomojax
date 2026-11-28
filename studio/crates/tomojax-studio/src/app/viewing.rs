@@ -850,6 +850,7 @@ impl AppState {
         if context.zoom > 0. {
             self.ui.display.zoom = context.zoom;
             self.ui.display.pan = context.pan;
+            self.keep_image_in_view();
             self.ui.display.azimuth = context.camera[0];
             self.ui.display.elevation = context.camera[1];
             self.ui.display.clip = context.clip;

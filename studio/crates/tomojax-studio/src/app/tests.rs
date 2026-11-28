@@ -2055,3 +2055,19 @@ fn without_tomojax_the_start_screen_says_why_and_offers_another_computer() {
             .any(|e| e.key.as_deref() == Some("connect-elsewhere") && e.focusable)
     );
 }
+
+#[test]
+fn a_view_saved_panned_off_the_image_reopens_showing_it() {
+    let mut state = AppState::init();
+    let mut saved = state.capture_workspace();
+    saved.zoom = 2.;
+    saved.pan = [40., -40.];
+    state.restore_view(&saved);
+    let [x, y] = state.ui.display.pan;
+    // At 200% the image spans 0.5 + pan ± 1 of the square it fits at 100%; a quarter of
+    // that square stays covered.
+    assert!(
+        (x - 1.25).abs() < 1e-6 && (y + 1.25).abs() < 1e-6,
+        "{x} {y}"
+    );
+}

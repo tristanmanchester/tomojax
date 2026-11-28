@@ -441,6 +441,7 @@ impl AppState {
                         self.ui.display.pan[axis] += value;
                     }
                 }
+                self.keep_image_in_view();
             }
             UiAction::Zoom { factor, at } => self.zoom(factor, at),
             UiAction::FitView => {

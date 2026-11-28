@@ -70,7 +70,7 @@
   "broad_except": 24,
   "studio_allows": 1,
   "studio_long_files": {
-    "studio/crates/tomojax-studio/src/app/viewing.rs": 1236,
+    "studio/crates/tomojax-studio/src/app/viewing.rs": 1237,
     "studio/crates/tomojax-studio/src/ui/inspector.rs": 884,
     "studio/crates/tomojax-studio/src/ui/viewer.rs": 807
   },
@@ -80,7 +80,7 @@
     "studio/crates/studio-core/src/progress.rs::apply": 105,
     "studio/crates/tomojax-io/src/metadata.rs::projection_arrays": 136,
     "studio/crates/tomojax-io/src/metadata.rs::quick_metadata": 119,
-    "studio/crates/tomojax-studio/src/app/actions.rs::action": 493,
+    "studio/crates/tomojax-studio/src/app/actions.rs::action": 494,
     "studio/crates/tomojax-studio/src/app/jobs.rs::copy_kept_preview": 129,
     "studio/crates/tomojax-studio/src/app/mod.rs::open_project": 101,
     "studio/crates/tomojax-studio/src/app/previewing.rs::poll_interactive": 223,

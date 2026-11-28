@@ -74,6 +74,12 @@ impl AppState {
                 *pan = offset - (offset - *pan) * ratio;
             }
         }
+        self.keep_image_in_view();
         self.last_interaction = Instant::now();
+    }
+
+    /// However the view got here, the image stays in it (`ui::keep_in_view`).
+    pub(super) fn keep_image_in_view(&mut self) {
+        self.ui.display.pan = crate::ui::keep_in_view(self.ui.display.pan, self.ui.display.zoom);
     }
 }
