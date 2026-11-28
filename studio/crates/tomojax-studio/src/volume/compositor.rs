@@ -89,8 +89,7 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
             volumes: HashMap::new(),
         });
         resources.pipes.add_format(frame.device, frame.format);
-        let mut planes = HashSet::new();
-        let mut volumes = HashSet::new();
+        let (mut planes, mut volumes) = (HashSet::new(), HashSet::new());
         self.uploading = false;
         for item in &items {
             match item {
@@ -122,6 +121,7 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
                             device: frame.device,
                             queue: frame.queue,
                             encoder: frame.encoder,
+                            dt: frame.dt,
                         },
                         &resources.pipes,
                         data.clone(),
@@ -181,10 +181,35 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
     }
 
     fn summary(&mut self, _: &wgpu::Device) -> Option<String> {
-        Some(format!(
-            "Scientific compositor: {} frames; {:.3} ms mean CPU submission (GPU completion measured separately).",
+        let mut text = format!(
+            "Scientific compositor: {} frames; {:.3} ms mean CPU submission.",
             self.frame_count,
             self.cpu_ms / self.frame_count.max(1) as f64
-        ))
+        );
+        for volume in self.resources.iter().flat_map(|r| r.volumes.values()) {
+            for moving in [false, true] {
+                let mut passes: Vec<_> = volume.timings.iter().filter(|t| t.0 == moving).collect();
+                if passes.is_empty() {
+                    continue;
+                }
+                passes.sort_by(|a, b| a.2.total_cmp(&b.2));
+                let (sizes, last) = (
+                    passes.iter().map(|t| t.1.0).collect::<Vec<_>>(),
+                    passes[passes.len() / 2],
+                );
+                text += &format!(
+                    "\n3D ray pass {}: {} timed, median {:.2} ms, p95 {:.2} ms, {}–{} px wide (median pass {}x{})",
+                    if moving { "while moving" } else { "at rest" },
+                    passes.len(),
+                    last.2,
+                    passes[(passes.len() - 1) * 95 / 100].2,
+                    sizes.iter().min().unwrap_or(&0),
+                    sizes.iter().max().unwrap_or(&0),
+                    last.1.0,
+                    last.1.1,
+                );
+            }
+        }
+        Some(text)
     }
 }
