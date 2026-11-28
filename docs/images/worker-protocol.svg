@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="330" viewBox="0 0 900 330" role="img" aria-labelledby="title description">
+  <title id="title">Worker protocol framing and process boundaries</title>
+  <desc id="description">A client exchanges UTF-8 JSON Lines and credit-controlled binary blocks with tomojax-worker over local pipes or SSH. The worker serves bounded pixel and file requests directly, submits durable jobs, and forwards numerical operations to the managed Python executor (tomojax serve).</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#326578"/></marker>
+  </defs>
+  <rect width="900" height="330" rx="10" fill="#f6f9fb"/>
+
+  <!-- Left box: Client -->
+  <g fill="white" stroke="#bcced4">
+    <rect x="22" y="24" width="210" height="282" rx="9"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="40" y="58" font-size="20" font-weight="600">Client</text>
+    <text x="40" y="82" font-size="14">Studio, MCP, or script</text>
+    <g fill="#e6f2f2">
+      <rect x="38" y="102" width="178" height="74" rx="6"/>
+      <rect x="38" y="192" width="178" height="94" rx="6"/>
+    </g>
+    <text x="50" y="128" font-size="15" font-weight="600">Sends requests</text>
+    <text x="50" y="149" font-size="13.5">id, channel, command</text>
+    <text x="50" y="167" font-size="13.5">{"credit": N}, {"window": N}</text>
+    <text x="50" y="218" font-size="15" font-weight="600">Receives replies</text>
+    <text x="50" y="239" font-size="13.5">ready, executor events</text>
+    <text x="50" y="257" font-size="13.5">progress, result, error</text>
+    <text x="50" y="275" font-size="13.5">64 KiB binary blocks</text>
+  </g>
+
+  <!-- Center box: Rust worker -->
+  <g fill="white" stroke="#bcced4">
+    <rect x="344" y="24" width="246" height="282" rx="9"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="362" y="58" font-size="20" font-weight="600">tomojax-worker</text>
+    <text x="362" y="82" font-size="14">serve or connect NAME</text>
+    <g fill="#e6f2f2">
+      <rect x="360" y="102" width="214" height="92" rx="6"/>
+      <rect x="360" y="206" width="214" height="80" rx="6"/>
+    </g>
+    <text x="372" y="127" font-size="15" font-weight="600">I/O threads (no GPU wait)</text>
+    <text x="372" y="148" font-size="13.5">fetch: JPEG, zstd, Pco planes</text>
+    <text x="372" y="166" font-size="13.5">list, stored, peek, copy</text>
+    <text x="372" y="184" font-size="13.5">upload / download (&lt;= 100 MiB)</text>
+    <text x="372" y="231" font-size="15" font-weight="600">Durable jobs</text>
+    <text x="372" y="252" font-size="13.5">submit, jobs, job, job_control</text>
+    <text x="372" y="270" font-size="13.5">inline, process, or Slurm</text>
+  </g>
+
+  <!-- Right box: Python executor -->
+  <g fill="white" stroke="#bcced4">
+    <rect x="668" y="24" width="210" height="282" rx="9"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="686" y="58" font-size="20" font-weight="600">tomojax serve</text>
+    <text x="686" y="82" font-size="14">Python executor</text>
+    <g fill="#e6f2f2">
+      <rect x="684" y="102" width="178" height="184" rx="6"/>
+    </g>
+    <text x="696" y="128" font-size="15" font-weight="600">Single GPU queue</text>
+    <text x="696" y="152" font-size="13.5">open, inspect, validate</text>
+    <text x="696" y="172" font-size="13.5">plan, describe, status</text>
+    <text x="696" y="192" font-size="13.5">run.* workflows</text>
+    <text x="696" y="212" font-size="13.5">previews, python tool</text>
+    <text x="696" y="232" font-size="13.5">handles and artifacts</text>
+    <text x="696" y="252" font-size="13.5">committed file saves</text>
+    <text x="696" y="272" font-size="13.5">and exports</text>
+  </g>
+
+  <!-- Arrows -->
+  <g fill="none" stroke="#326578" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)">
+    <path d="M236 165H340"/>
+    <path d="M594 165H664"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50" text-anchor="middle">
+    <text x="288" y="148" font-size="13.5" font-weight="600">Pipes or SSH</text>
+    <text x="288" y="185" font-size="12.5">JSON Lines</text>
+    <text x="288" y="201" font-size="12.5">+ byte blocks</text>
+    <text x="629" y="148" font-size="13.5" font-weight="600">JSONL</text>
+    <text x="629" y="185" font-size="12.5">local or</text>
+    <text x="629" y="201" font-size="12.5">srun</text>
+  </g>
+</svg>

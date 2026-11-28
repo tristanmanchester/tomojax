@@ -14,11 +14,11 @@ The script installs the locked development dependencies with `cuda12` when `nvid
 
 In T3 Code, add a project script with `./tools/worktree_setup.sh` as its command and enable `runOnWorktreeCreate` to run it when T3 creates a worktree.
 
-The script uses `$HOME/.cache/tomojax-tmp` as `TMPDIR` for the sync unless you supply a non-empty `TMPDIR`. Cargo builds into this checkout’s `studio/target/` by default. The justfile sets the same `TMPDIR` default for its recipes.
+The script uses `$HOME/.cache/tomojax-tmp` as `TMPDIR` for the sync unless you supply a non-empty `TMPDIR`. Cargo builds into this checkout's `studio/target/` by default. The justfile sets the same `TMPDIR` default for its recipes.
 
 To install optional groups, run `uv sync --locked --extra cpu --dev --group examples` for figures or use `--group benchmark` for comparison libraries. Use `--extra cuda12` for a CUDA environment. See [bench/README.md](bench/README.md).
 
-The [just](https://github.com/casey/just) recipes below run with `uv run --no-sync` so they keep your chosen CPU or CUDA extra. Note that `uv sync` removes manually installed packages such as a locally built TIGRE; keep comparison builds in a separate environment or reinstall them afterwards. You can also run the underlying commands directly from [justfile](justfile).
+The [just](https://github.com/casey/just) recipes below run with `uv run --no-sync` so they keep your chosen CPU or CUDA extra. `uv sync` removes manually installed packages such as a locally built TIGRE; keep comparison builds in a separate environment or reinstall them afterwards. You can also run the underlying commands directly from [justfile](justfile).
 
 ## Run checks
 
@@ -51,7 +51,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 1. Update the version in `pyproject.toml` and add a `## <version> (<date>)` heading to `CHANGELOG.md`.
 2. Run `just ci` and `just test-cuda` on that commit, then push to `main`.
 3. Optionally run `gh workflow run Release` to publish `main` to TestPyPI after the same checks.
-4. Tag and push: `git tag v<version> && git push origin v<version>`. The release workflow runs the CPU gate and installed-package matrix, builds the `tomojax` wheel and sdist and the x86-64 and Arm64 Studio wheels and tarballs (manylinux 2.28 with HDF5 statically linked), publishes to PyPI through the `pypi` environment (which only `v*` tags may deploy to), and creates the GitHub release with both sets of artifacts from the changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
+4. Tag and push: `git tag v<version> && git push origin v<version>`. The release workflow runs the CPU gate and installed-package matrix, builds the `tomojax` wheel and sdist and the x86-64 and Arm64 Studio wheels and tarballs (bundling `tomojax-studio` and `tomojax-worker`, manylinux 2.28 with HDF5 statically linked), publishes to PyPI through the `pypi` environment (which only `v*` tags may deploy to), and creates the GitHub release with both sets of artifacts from the changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
 
 PyPI accepts each version once; fix a failed release with a new version number.
 
@@ -97,8 +97,8 @@ The README watch figures come from [examples/reconstruct_watch.py](examples/reco
 
 | Location | Contents |
 | --- | --- |
-| `src/tomojax/` | Installable library, CLI, worker (`serve`), and MCP server (`mcp`) |
-| `studio/` | Native Rust/Rune desktop workspace (`tomojax studio`); see [studio/README.md](studio/README.md#verification) for `cargo` checks |
+| `src/tomojax/` | Installable library, CLI, Python numerical executor (`serve`), and launchers for Studio (`studio`) and MCP (`mcp`) |
+| `studio/` | Rust workspace: desktop app (`tomojax-studio`), shared core (`studio-core`), worker and MCP server (`tomojax-worker`), storage/pixel I/O (`tomojax-io`), and durable jobs (`tomojax-jobs`); see [studio/README.md](studio/README.md#verification) for `cargo` checks |
 | `plugins/` | Claude Code plugin wrapping `tomojax mcp` and workflow skills |
 | `site/` | Documentation website (`tomojax.dev`) generated from repository Markdown and docstrings |
 | `tests/` | Public behavior, numerical, and GPU regression tests |

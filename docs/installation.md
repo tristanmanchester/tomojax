@@ -38,7 +38,7 @@ Combine extras in one install command, such as `tomojax[cuda12,spectra]`:
 | `fourier-cuda12` | CuPy alone for GPU-accelerated Fourier-slice inversion (`method="fourier"`) alongside `cpu` |
 | `spectra` | `xraylib` for physical X-ray tube spectra (`corrections.tube_spectrum`) and beam-hardening curves |
 
-To run the native desktop workspace ([TomoJAX Studio](../studio/README.md)) on Linux `x86_64` or `aarch64`, install the `tomojax-studio` wheel alongside `tomojax` (`uv pip install --prerelease=allow "tomojax[cuda12]" tomojax-studio` while `1.0.0` is in release candidate), or build from a source checkout with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`).
+To run the native desktop workspace ([TomoJAX Studio](../studio/README.md)), remote SSH sessions ([remote sessions](remote.md)), or the MCP server (`tomojax mcp`; [MCP guide](mcp.md)) on Linux `x86_64` or `aarch64`, install the matching `tomojax-studio` wheel alongside `tomojax` (`uv pip install --prerelease=allow "tomojax[cuda12]" tomojax-studio` while `1.0.0` is in release candidate). The `tomojax-studio` wheel bundles both `tomojax-studio` and `tomojax-worker` with HDF5 statically linked. From a source checkout, build with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`).
 
 ## Build and install an unreleased wheel
 

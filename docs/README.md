@@ -27,7 +27,7 @@ Median seconds of three fresh worker launches reconstructing a full Diamond K11 
 
 | Task | Guide |
 | --- | --- |
-| Install CPU, CUDA 12, MCP, or Studio dependencies | [Installation](installation.md) |
+| Install CPU, CUDA 12, Studio, or worker dependencies | [Installation](installation.md) |
 | Manage persistent projects, queue work, and explore 3D results in the native GUI | [TomoJAX Studio](../studio/README.md) |
 | Load, correct, and reconstruct NXtomo, Data Exchange, Nikon, or TIFF scans | [Quickstart](quickstart.md) |
 | Run first-slice recipes for ESRF, TOMCAT, SYRMEP, cSAXS, Diamond I13, and offset-detector half-acquisition | [Beamline exports](beamline-exports.md) |
@@ -52,7 +52,7 @@ Run `just docs` from a development checkout to build the Sphinx API reference at
 Import through public package roots or their `.api` facades; modules starting with `_` and `tomojax.core` are internal.
 
 - [Command line](../src/tomojax/cli/README.md): commands, conventions, live progress, and `--config` files.
-- [Worker protocol](protocol.md): JSON Lines session protocol (`tomojax serve`) and [progress metrics](progress-metrics.md).
+- [Worker protocol](protocol.md): JSON Lines session protocol (`tomojax-worker serve`, `tomojax-worker connect`, and `tomojax serve`) and [progress metrics](progress-metrics.md).
 - [Geometry](../src/tomojax/geometry/README.md): grids, detectors, coordinate frames, and poses.
 - [Forward projection](../src/tomojax/forward/README.md): Joseph projection and derivatives.
 - [Reconstruction](../src/tomojax/recon/README.md): solvers and configuration classes.

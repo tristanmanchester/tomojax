@@ -2,15 +2,18 @@
 
 Use the same names across interfaces, including `method`, `iterations`, `tv_weight`, `nonnegative`, `fit` and `poses`. CLI flags hyphenate Python keywords, as in `--tv-weight`. [Contributing guide](../CONTRIBUTING.md#design-rules)
 
+![TomoJAX architecture layers showing the Python API, CLI, Studio, and MCP entry points above tomojax-worker, tomojax serve, and the layered Python library.](images/architecture-map.svg)
+
 ## Entry points
 
 | Surface | Where to work |
 | --- | --- |
 | Python library | `import tomojax as tj` exposes `tj.load`, `tj.reconstruct`, `tj.align` and related operations. Import through package roots or expert `.api` facades. [`src/tomojax/`](../src/tomojax/) · [IO](../src/tomojax/io/) · [Projection](../src/tomojax/forward/) · [Reconstruction](../src/tomojax/recon/) · [Alignment](../src/tomojax/alignment/) |
 | CLI | Command dispatch, argument parsing, TOML configuration and file-oriented workflows sit above the Python API. [`src/tomojax/cli/`](../src/tomojax/cli/) · [`main.py`](../src/tomojax/cli/main.py) |
-| JSONL worker | `tomojax serve` owns session handles, validation, execution, progress and scientific exports. Studio and MCP use this worker. [`serve.py`](../src/tomojax/cli/serve.py) · [`transport.py`](../src/tomojax/cli/transport.py) · [Worker protocol](protocol.md) |
-| MCP and bundled Skill | `tomojax mcp` exposes worker operations to agents and serves guidance from the bundled Skill. Install the Skill with `tomojax skill -o SKILLS_DIR`. [`tomojax-worker/src/mcp/`](../studio/crates/tomojax-worker/src/mcp/) · [`src/tomojax/skill/tomojax/`](../src/tomojax/skill/tomojax/) |
-| Studio | `tomojax studio` launches the Rust app. Studio owns projects, durable asset identities, the local job queue and display preferences. [`studio-core`](../studio/crates/studio-core/) (projects, protocol, jobs) · [`tomojax-studio`](../studio/crates/tomojax-studio/) (I/O, rendering, views) · [Studio architecture](../studio/ARCHITECTURE.md) |
+| JSONL worker (`tomojax-worker`) | Rust worker serving bounded NPY/HDF5 pixel planes, file browsing and transfers, durable `process`/`slurm` jobs, and the managed Python executor over local pipes or SSH. [`tomojax-worker`](../studio/crates/tomojax-worker/) · [`tomojax-io`](../studio/crates/tomojax-io/) · [`tomojax-jobs`](../studio/crates/tomojax-jobs/) · [Worker protocol](protocol.md) |
+| Python executor (`tomojax serve`) | Python JSON Lines executor owning session handles, validation, numerical operations, progress, and scientific exports behind `tomojax-worker`. [`serve.py`](../src/tomojax/cli/serve.py) · [`transport.py`](../src/tomojax/cli/transport.py) · [Worker protocol](protocol.md) |
+| MCP and bundled Skill | `tomojax mcp` launches `tomojax-worker mcp` to expose worker operations, remote connections, and durable jobs to AI agents, and serves guidance from the bundled Skill. Install the Skill with `tomojax skill -o SKILLS_DIR`. [`mcp.py`](../src/tomojax/cli/mcp.py) · [`tomojax-worker/src/mcp/`](../studio/crates/tomojax-worker/src/mcp/) · [`src/tomojax/skill/tomojax/`](../src/tomojax/skill/tomojax/) |
+| Studio | `tomojax studio` launches the Rust app. Studio owns projects, durable asset identities, connections, job submission and recovery, and display preferences. [`studio-core`](../studio/crates/studio-core/) (projects, connections, protocol, previews) · [`tomojax-studio`](../studio/crates/tomojax-studio/) (rendering, views, durable job UI) · [Studio architecture](../studio/ARCHITECTURE.md) |
 
 ## Library packages
 
@@ -33,7 +36,7 @@ Three private modules stay at the root: `_parameters.py` holds the parameter voc
 | **Reconstruct** | Configure and queue reconstructions with worker validation and memory plans. [Inspector](../studio/crates/tomojax-studio/src/ui/inspector.rs) · [Validation and plans](../studio/crates/tomojax-studio/src/app/validation.rs) |
 | **Explore** | View linked slices and volumes, measure in physical coordinates and export results. [Viewer](../studio/crates/tomojax-studio/src/ui/viewer.rs) · [Viewing state](../studio/crates/tomojax-studio/src/app/viewing.rs) |
 | **Compare** | Inspect paired results side by side, with a split curtain or as a difference. [Viewer](../studio/crates/tomojax-studio/src/ui/viewer.rs) |
-| **Jobs** | Track the queue, live slice previews, pose tables, and convergence. [Job scheduling](../studio/crates/tomojax-studio/src/app/jobs.rs) · [Progress views](../studio/crates/tomojax-studio/src/ui/progress.rs) |
+| **Jobs** | Track the queue, durable remote jobs, live slice previews, pose tables, and convergence. [Job scheduling](../studio/crates/tomojax-studio/src/app/jobs.rs) · [Durable jobs](../studio/crates/tomojax-studio/src/app/durable.rs) · [Progress views](../studio/crates/tomojax-studio/src/ui/progress.rs) |
 
 ## Sources of truth
 

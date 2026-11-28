@@ -14,7 +14,7 @@ Install TomoJAX and the matching `tomojax-studio` wheel in the environment your 
 uv pip install --prerelease=allow "tomojax[cuda12,spectra]" tomojax-studio
 ```
 
-For a remote connection, install TomoJAX with the compute machine’s CPU or CUDA dependencies there. On the laptop, `tomojax mcp --connection NAME` starts the native server for that connection. With the base package alone, `tomojax serve` runs the Python executor. If the launcher cannot find `tomojax-worker` in its environment or on `PATH`, `tomojax mcp` prints the install command for the matching Studio wheel. See [remote session setup](remote.md).
+For a remote connection, install TomoJAX with the compute machine's CPU or CUDA dependencies there. On the laptop, `tomojax mcp --connection NAME` starts the native server for that connection. With the base package alone, `tomojax serve` runs the Python executor. If the launcher cannot find `tomojax-worker` in its environment or on `PATH`, `tomojax mcp` prints the install command for the matching Studio wheel. See [remote session setup](remote.md).
 
 ### Claude Code
 
@@ -83,7 +83,7 @@ Keep the returned `job` ID. With the process or Slurm launcher, you can close th
 
 `submit` also accepts `correct`, `reconstruct`, `reconstruct_slabs` and `align`. Give a detached operation the paths of its saved inputs. The connection's `results` directory holds the jobs, with `~/tomojax` as the default. To work with a different results directory, pass the same `results` argument to `submit`, `jobs` and `cancel_job`.
 
-To bring a slice image to the laptop, call `download` with `{"path":"slices/centre.png","to":"centre.png"}`. To send a file to the worker, call `upload` with `{"from":"mask.npy","path":"inputs/mask.npy"}`. The laptop paths (`to` and `from`) resolve against `CLAUDE_PROJECT_DIR` or the server's working directory. Both tools copy one file up to 100 MiB, verify its SHA-256 digest and require a new destination in an existing directory.
+To bring a slice image to the laptop, call `download` with `{"path":"slices/center.png","to":"center.png"}`. To send a file to the worker, call `upload` with `{"from":"mask.npy","path":"inputs/mask.npy"}`. The laptop paths (`to` and `from`) resolve against `CLAUDE_PROJECT_DIR` or the server's working directory. Both tools copy one file up to 100 MiB, verify its SHA-256 digest and require a new destination in an existing directory. Uploaded files inherit the target umask and directory ACLs.
 
 ### Install the Agent Skill
 
@@ -127,7 +127,7 @@ Tools that accept `dry_run` report what a call would do without running it: the 
 
 Each result is kept in the server as a handle with an ID such as `@scan-3fa94c1e`. Pass that ID to any tool that takes data. Add a member to choose part of a result, for example `@align-91c0d2aa.scan` for the aligned scan or `@sim-07be55f1.phantom` for a simulation's phantom. A bare handle gives the whole object to `save` and `export`, and its main array (volume, projections, phantom or working image) to an array field.
 
-Workflow `source` fields accept acquisition paths through the normal loader. For array fields, use a handle member, a session array such as `@array-…`, a `.npy` file or an explicit HDF5 dataset such as `scan.h5::/entry/data/data`. Literal arrays use storage order. Relative data paths resolve against the connected worker’s directory, shown by `status`. Write `./@name` for a file whose name starts with `@`.
+Workflow `source` fields accept acquisition paths through the normal loader. For array fields, use a handle member, a session array such as `@array-…`, a `.npy` file or an explicit HDF5 dataset such as `scan.h5::/entry/data/data`. Literal arrays use storage order. Relative data paths resolve against the connected worker's directory, shown by `status`. Write `./@name` for a file whose name starts with `@`.
 
 To view or backproject measured line integrals, use `open` and select the scan's `.projections`. For raw counts, open with `kind=frames` and select `.counts`. Use `inspect` with `preview=true` for a first look, or `preview` with `correction_preview` to compare raw and corrected rows.
 
@@ -141,7 +141,7 @@ Every result has a short text summary, the same fields as structured content, an
 
 Long jobs send progress with the current stage, its metrics and an estimate of the time left. Clients that support the MCP tasks extension receive long calls as tasks they can poll and cancel; other clients wait for the result and can cancel a running job by reading its ID from `status` and calling `control` with `action="cancel"`. A canceled job stops at the next work boundary (an iteration, slab, or alignment step), saving first when it has a `checkpoint`.
 
-The server runs one worker process with one queue, so GPU jobs run one after another. Running out of GPU memory returns an ordinary error with suggestions, and the existing handles stay. If a reconstruction fails with `The CUDA context is lost. Restart the process.`, call `control` with `action="restart"` to start a fresh worker (existing handles are discarded). If the worker process itself dies, the server reports which handles were lost and starts a new worker.
+The server runs one worker connection with one execution queue, so GPU jobs run one after another. While connected, the MCP server sends periodic heartbeats every 15 seconds so calls longer than two minutes keep their worker alive past its idle timeout. Running out of GPU memory returns an ordinary error with suggestions, and the existing handles stay. If a reconstruction fails with `The CUDA context is lost. Restart the process.`, call `control` with `action="restart"` to start a fresh worker (existing handles are discarded). If the worker process itself dies, the server reports which handles were lost and starts a new worker.
 
 ### What the loader and solver report
 
@@ -157,9 +157,9 @@ Every handle reply that carries a scan (`open`, `correct`, `reconstruct`, `align
 
 ### Long jobs that must survive a kill
 
-`reconstruct`, `reconstruct_slabs` and `align` take `checkpoint`, a directory (relative to the worker’s directory) where the run saves its state at its work boundaries ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)). When a run stops before it finishes, because the agent canceled it with `control`, the scheduler sent `SIGTERM`, or the session ended, it saves first and the tool returns a `canceled` error whose `checkpoint` field names the directory and whose `next` says how to resume. Call the same tool again with the same arguments on the same input to continue; the directory is deleted when the run completes. A `reconstruct_slabs` run keeps finished slabs in `checkpoint/volume.npy` until it completes. A kill that allows no save (`SIGKILL`, a lost node) resumes from the last periodic save.
+`reconstruct`, `reconstruct_slabs` and `align` take `checkpoint`, a directory (relative to the worker's directory) where the run saves its state at its work boundaries ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)). When an inline call is canceled with `control` (or MCP task cancellation), it saves at the next work boundary and returns a `canceled` error whose `checkpoint` field names the directory and whose `next` says how to resume. Call the same tool again with the same arguments on the same input to continue; the directory is deleted when the run completes. A `reconstruct_slabs` run keeps finished slabs in `checkpoint/volume.npy` until it completes. A kill that allows no save (`SIGKILL`, a lost node) resumes from the last periodic save.
 
-When the server itself is stopped, by `SIGTERM` or by its client closing it, it gives a worker running a checkpointed job up to two minutes to save and exit before it kills the worker. A scheduler may signal only the process it started: on Slurm, `--signal` reached an agent client inside `srun` but not the MCP server the client had started, so the run saved only once the client, on being signaled, stopped its server. Run the client so that it ends its MCP server when it is terminated, as clients do when they exit.
+For work that must survive closing the MCP client, losing the connection, or scheduler preemption, use `submit` on a connection with a `process` or `slurm` launcher instead of a session call. Durable `process` and `slurm` jobs run outside the MCP session and automatically assign a checkpoint directory inside the job folder for `reconstruct`, `reconstruct_slabs`, and `align`. Stopping `tomojax mcp` with `SIGTERM` or closing its stdio pipes terminates its worker connection after a short shutdown timeout, so cancel any long inline checkpointed call with `control` first if you need a final boundary save before disconnecting.
 
 Handles do not outlive the server, so a later session cannot reuse `@scan-…` IDs. Before a long run, `save` the input scan and run from its path; the call can then be repeated exactly. To pick up another session's work, `inspect` the working directory, which lists `checkpoints`, then `inspect` a checkpoint: it reports the run's operation, method and settings, the request that started it (its worker operation with tagged source objects such as `{"type": "path", "path": "..."}` and the provenance of its inputs; pass `source` as the path string when calling the MCP tool), when it was last saved, and whether a running process still holds it (`in_use`).
 
@@ -197,6 +197,6 @@ The server publishes the Agent Skill's references as resources, and its workflow
 
 ## Transport and session lifetime
 
-The server communicates over stdio on the agent’s machine. The connection selects the worker that owns the scan and compute devices. Live handles and active tasks persist for the lifetime of the server process; use `save` or `export` for results you want to keep across sessions.
+The server communicates over stdio on the agent's machine. The connection selects the worker that owns the scan and compute devices. Live handles and active tasks persist for the lifetime of the server process; use `save` or `export` for results you want to keep across sessions.
 
-To export an aligned scan as sinograms, give `export` the scan’s `<handle>.projections` member, a destination path and `axis="v"`. Use `dry_run=true` to inspect the written axes, shape and file list.
+To export an aligned scan as sinograms, give `export` the scan's `<handle>.projections` member, a destination path and `axis="v"`. Use `dry_run=true` to inspect the written axes, shape and file list.

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="title description">
+  <title id="title">TomoJAX architecture layers</title>
+  <desc id="description">User interfaces sit above the Rust worker and Python library layers. Studio and MCP connect through tomojax-worker to the Python executor (tomojax serve). The CLI and Python API call _workflow, _loading, _scan, and the domain packages directly.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#326578"/></marker>
+  </defs>
+  <rect width="900" height="420" rx="10" fill="#f6f9fb"/>
+
+  <!-- Top row: Entry surfaces -->
+  <g fill="white" stroke="#bcced4">
+    <rect x="24" y="22" width="196" height="74" rx="8"/>
+    <rect x="242" y="22" width="196" height="74" rx="8"/>
+    <rect x="460" y="22" width="196" height="74" rx="8"/>
+    <rect x="678" y="22" width="198" height="74" rx="8"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <g font-size="18" font-weight="600">
+      <text x="42" y="54">Python API</text>
+      <text x="260" y="54">CLI</text>
+      <text x="478" y="54">TomoJAX Studio</text>
+      <text x="696" y="54">MCP server</text>
+    </g>
+    <g font-size="14">
+      <text x="42" y="78">import tomojax as tj</text>
+      <text x="260" y="78">tomojax &lt;command&gt;</text>
+      <text x="478" y="78">tomojax-studio, studio-core</text>
+      <text x="696" y="78">tomojax mcp [--connection]</text>
+    </g>
+  </g>
+
+  <!-- Middle row: Worker & Executor -->
+  <g fill="#e6f2f2" stroke="#bcced4">
+    <rect x="460" y="138" width="416" height="84" rx="8"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="478" y="168" font-size="18" font-weight="600">Rust worker (tomojax-worker)</text>
+    <text x="478" y="192" font-size="14">Pixel streaming, file browsing and transfers (tomojax-io)</text>
+    <text x="478" y="211" font-size="14">Durable local, SSH, and Slurm jobs (tomojax-jobs)</text>
+  </g>
+
+  <g fill="white" stroke="#bcced4">
+    <rect x="460" y="254" width="416" height="58" rx="8"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="478" y="280" font-size="17" font-weight="600">Python executor (tomojax serve)</text>
+    <text x="478" y="301" font-size="14">Session handles, validation, plans, progress, exports</text>
+  </g>
+
+  <!-- Bottom left: Library layers -->
+  <g fill="white" stroke="#bcced4">
+    <rect x="24" y="138" width="414" height="258" rx="8"/>
+  </g>
+  <g fill="#e6f2f2">
+    <rect x="38" y="178" width="386" height="44" rx="6"/>
+    <rect x="38" y="232" width="386" height="44" rx="6"/>
+    <rect x="38" y="286" width="386" height="44" rx="6"/>
+    <rect x="38" y="340" width="386" height="44" rx="6"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="40" y="165" font-size="16.5" font-weight="600">Python library layers (strict top-down imports)</text>
+    <g font-size="14.5" font-weight="600">
+      <text x="50" y="205">_workflow/</text>
+      <text x="50" y="259">_loading/</text>
+      <text x="50" y="313">_scan/</text>
+      <text x="50" y="367">Domain</text>
+    </g>
+    <g font-size="13">
+      <text x="142" y="205">reconstruct, align, project, save, planning</text>
+      <text x="142" y="259">load, Frames, inspect, export</text>
+      <text x="142" y="313">Scan, Reconstruction, Alignment, simulate</text>
+      <text x="142" y="367">recon, alignment, corrections, io, forward, core</text>
+    </g>
+  </g>
+
+  <!-- Bottom right: Shared contracts -->
+  <g fill="white" stroke="#bcced4">
+    <rect x="460" y="336" width="416" height="60" rx="8"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#173e50">
+    <text x="478" y="362" font-size="16" font-weight="600">Generated contracts</text>
+    <text x="478" y="384" font-size="13.5">parameters.json, wire_options.py, docs/protocol/*.schema.json</text>
+  </g>
+
+  <!-- Arrows -->
+  <g fill="none" stroke="#326578" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M122 96V134"/>
+    <path d="M340 96V134"/>
+    <path d="M558 96V134"/>
+    <path d="M776 96V134"/>
+    <path d="M668 222V250"/>
+    <path d="M460 283H442"/>
+  </g>
+</svg>
