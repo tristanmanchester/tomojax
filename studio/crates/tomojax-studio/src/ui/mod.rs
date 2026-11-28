@@ -63,7 +63,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .h_full()
         .fill(background())
         .on_drop_files(|s: &mut AppState, files, _| s.import_paths(files.to_vec()))
-        .child(topbar(state, narrow))
+        .child(topbar(state, narrow, cx.chrome_insets().leading))
         .child(separator());
     if let Some(error) = &state.model.error {
         result = result.child(
@@ -102,17 +102,23 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     result
 }
 
-fn topbar(state: &AppState, narrow: bool) -> El {
+/// `leading` is what the macOS window buttons take at the bar's start.
+fn topbar(state: &AppState, narrow: bool, leading: f32) -> El {
     let mut bar = row()
         .key("topbar")
         .h(64.)
         .w_full()
         .px(22.)
+        .pl(if leading > 0. { leading + 16. } else { 22. })
         .gap(12.)
         .items_center()
         .fill(paper())
         .child(brand_mark(28.))
         .child(strong("TomoJAX", 19., ink()).min_w(94.));
+    // Where the content runs under the macOS title bar, the whole bar moves the window.
+    if leading > 0. {
+        bar = bar.window_drag();
+    }
     if state.model.project.is_some() {
         bar = bar.child(icon_button(
             "toggle-tree",
