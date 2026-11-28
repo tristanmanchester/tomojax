@@ -1163,9 +1163,9 @@ esac"#,
     if scene == "ssh-worker-version" {
         let problem = state.files.connection_error.as_deref().unwrap();
         for expected in [
-            "worker 1.0.0rc8",
+            "version 1.0.0rc8",
             "scientist@beamline",
-            "does not support discover",
+            "too old",
             studio_core::TOMOJAX_VERSION,
             "reconnect",
         ] {

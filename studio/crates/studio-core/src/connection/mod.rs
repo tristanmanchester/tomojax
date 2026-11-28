@@ -66,10 +66,12 @@ impl Failure {
         if self.status == Status::Interrupted || self.status.needs_login() {
             return self;
         }
-        let detail = self.message.lines().collect::<Vec<_>>().join(" ");
+        let detail = sentence(&self.message.lines().collect::<Vec<_>>().join(" "));
         Self::new(
             self.status,
-            format!("{stage} on {host} failed. {detail} {next}"),
+            format!("{stage} on {host} failed. {detail} {next}")
+                .trim_end()
+                .to_owned(),
         )
     }
     fn ssh(message: &str) -> Self {
@@ -101,6 +103,20 @@ impl Failure {
         )
     }
 }
+/// A diagnostic line as a sentence, so the advice after it reads as a sentence too.
+fn sentence(line: &str) -> String {
+    let line = line.trim();
+    if line.is_empty() || line.ends_with(['.', '!', '?', '…']) {
+        line.to_owned()
+    } else {
+        format!("{line}.")
+    }
+}
+
+/// Marks the final failure a setup run prints after its progress lines, so Studio shows
+/// the failure without the progress.
+pub const FAILURE_MARK: &str = "TomoJAX connection failed: ";
+
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.message.fmt(f)
@@ -167,11 +183,8 @@ pub fn connect(
     if matches!(option, "--install" | "--install-gpu" | "--install-cpu") {
         let login_host = profile.hops().first().map_or(host, String::as_str);
         let python = deploy::install(route.as_ref(), option != "--install-cpu").map_err(|e| {
-            e.at(
-                "Installing TomoJAX",
-                login_host,
-                "You can also choose an existing environment.",
-            )
+            // The installer's own diagnostic already names the alternatives.
+            e.at("Installing TomoJAX", login_host, "")
         })?;
         if draft {
             println!("{}", serde_json::Value::String(python));

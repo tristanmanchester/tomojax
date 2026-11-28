@@ -352,7 +352,7 @@ fn remote(
             .and_then(|v| v.pointer("/result/serverInfo/version")?.as_str());
         let version = release.map_or_else(|| "of unknown version".to_owned(), |v| v.to_owned());
         return Err(Failure::blocked(format!(
-            "The TomoJAX worker {version} on {host} does not support discover. This Studio needs the Linux worker from its own build ({TOMOJAX_VERSION}). Install the matching Studio release on your computer, or place tomojax-worker-linux-ARCH for the data host beside Studio’s tomojax-worker and reconnect."
+            "The TomoJAX worker on {host} is version {version}, too old for this Studio to check the computer. This Studio needs the Linux worker from its own build ({TOMOJAX_VERSION}). Install the matching Studio release on your computer, or place tomojax-worker-linux-ARCH for the data host beside Studio’s tomojax-worker and reconnect."
         )));
     }
     Err(Failure::blocked(output.err).at(

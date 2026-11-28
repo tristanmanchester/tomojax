@@ -282,7 +282,7 @@ uv venv --python '>=3.12,<3.15' "$envdir" >&2 || {{
 }}
 echo "Installing TomoJAX $version from the package index…" >&2
 uv pip install --python "$envdir/bin/python" "tomojax{extra}==$version" >&2 || {{
-    echo "Installation failed. Check the login host’s access to its package index, or choose an existing environment." >&2
+    echo "Check the login host’s access to its package index, or choose an existing environment." >&2
     exit 1
 }}
 echo "Checking the installed version…" >&2
@@ -331,10 +331,11 @@ printf '%s\n' "$base/$version{suffix}/bin/python"
         let summary = lines
             .next()
             .unwrap_or("The installer exited without a diagnostic.");
+        // The remote's own diagnostic comes before the installer's advice.
         let remote = lines.next().filter(|line| !line.ends_with('…'));
         Err(Failure::blocked(remote.map_or_else(
             || summary.to_owned(),
-            |line| format!("{summary} {line}"),
+            |line| format!("{} {summary}", super::sentence(line)),
         )))
     }
 }

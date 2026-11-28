@@ -224,16 +224,21 @@ fn main() -> std::process::ExitCode {
     let mut args = std::env::args().skip(1);
     let result = match args.next().as_deref() {
         Some("connect") => {
+            let args = args.collect::<Vec<_>>();
             let result = studio_core::connection::connect(
-                &args.collect::<Vec<_>>(),
+                &args,
                 |profile| studio_core::connection::worker_path(profile, &std::env::current_exe()?),
                 None,
             );
             return match result {
                 Ok(code) => std::process::ExitCode::from(code as u8),
                 Err(e) => {
-                    if std::env::var_os("TOMOJAX_PROMPT_SOCKET").is_some() {
-                        eprintln!("TomoJAX login failed: {e}");
+                    // Studio's setup runs (a login or a draft profile) read the failure after
+                    // their progress lines; a session's supervisor reads the plain line.
+                    if std::env::var_os("TOMOJAX_PROMPT_SOCKET").is_some()
+                        || args.iter().any(|a| a == "--profile-stdin")
+                    {
+                        eprintln!("{}{e}", studio_core::connection::FAILURE_MARK);
                     } else {
                         eprintln!("{e}");
                     }

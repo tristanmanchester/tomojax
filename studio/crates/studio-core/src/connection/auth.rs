@@ -164,14 +164,11 @@ impl SetupTask {
                 _ => Status::Transient,
             };
             let diagnostic = self.progress()?;
-            let detail = if matches!(self.step, SetupStep::Install { .. }) {
-                diagnostic.lines().last().unwrap_or("").to_owned()
-            } else {
-                diagnostic
-                    .rsplit_once("TomoJAX login failed: ")
-                    .map_or(diagnostic.as_str(), |(_, detail)| detail)
-                    .to_owned()
-            };
+            let detail = diagnostic
+                .rsplit_once(super::FAILURE_MARK)
+                .map_or(diagnostic.as_str(), |(_, detail)| detail)
+                .trim()
+                .to_owned();
             return Err(Failure::new(
                 kind,
                 if detail.is_empty() {
