@@ -18,7 +18,7 @@ uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" to
 .venv/bin/tomojax studio
 ```
 
-The `tomojax-studio` wheels (`manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`) bundle HDF5 statically, so they require no Rust toolchain or system `libhdf5` package. Prebuilt wheels and standalone tarballs are also attached to each GitHub Release.
+The `tomojax-studio` wheels (`manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`) bundle `tomojax-studio` and `tomojax-worker` with HDF5 and `zlib-ng` statically linked, so they require no Rust toolchain or system `libhdf5` package. Prebuilt wheels and standalone tarballs are also attached to each GitHub Release.
 
 ### Build from source
 
@@ -56,7 +56,7 @@ Choose **Create a project**, name its folder, and add acquisitions in **Prepare*
 
 - **Referenced vs managed copies:** by default, Studio references files in place. Enable **Copy sources into the project** before importing to stage managed copies under `inputs/` while leaving originals untouched. For header-driven formats such as Nikon `.xtekct` or SkyScan `.log`, copying brings along the whole acquisition folder. Reference HDF5 files that use external links, virtual datasets, or external raw storage in place.
 - **Supported formats:** NXtomo/HDF5, Data Exchange, ESRF Bliss/EDF/PyHST, Nikon `.xtekct`, Zeiss `.txrm`, SkyScan logs, PSI cSAXS `.mat`, TIFF stacks, and numeric `.npy` arrays. For older TomoJAX datasets, install the migration release with `python -m pip install "tomojax[cpu]==1.0.0rc7"` and re-save them before importing.
-- **Native preview and full inspection:** standard NXtomo/HDF5 metadata and initial views load through the Rust worker while the numerical executor starts. Click **Inspect dataset** to run TomoJAX's full inspection report, including projection statistics across the stack.
+- **Fast initial preview and full inspection:** standard NXtomo/HDF5 metadata and initial views load through `tomojax-worker` while the numerical executor starts. When inspecting TIFF or vendor scans, Studio displays and lets you probe the first projection before full numerical statistics finish. Click **Inspect dataset** to run TomoJAX's full inspection report, including projection statistics across the stack.
 - **Saved datasets:** Studio reads the registration and default plot of format-2 TomoJAX files directly. Opening an rc6 file gives the Python commands to re-save it before importing.
 - **Calibration:** use **Open & calibrate** when an acquisition needs explicit loader settings (raw-frame kind, flats, darks, angles, pixel pitch, or declared geometry). The form is generated from the worker's parameter schema and reports any missing fields before queuing.
 
@@ -84,7 +84,7 @@ Changing a control supersedes any in-flight preview request while keeping the la
 ### Validation, plans, recipes, and batch queuing
 
 - **Guided controls and advanced settings:** common correction options (zingers, rings, Paganin phase retrieval) have dedicated fields; ordered multi-step corrections, solver `*Config` options, and nested settings are available in the advanced fields and JSON editor using the worker schema's field names.
-- **Live validation and plans:** edits validate automatically against the worker and highlight exact parameter paths on error (**Review** focuses the failing field). Reconstruction and alignment forms also request the worker's execution plan—showing the resolved method, reasons and grid, plus device placement and memory estimates for inline jobs—before you submit.
+- **Live validation and plans:** edits validate automatically against the worker and highlight exact parameter paths on error (**Review** focuses the failing field). Reconstruction and alignment forms also request the worker's execution plan (showing the resolved method, reasons, and grid, plus device placement and memory estimates for inline jobs) before you submit.
 - **Recipes and batches:** save any configured operation as a named recipe in the sidebar to reuse across scans; applying a recipe populates the form for review before queuing. Select multiple scans in the project tree to queue the same operation across all of them, or choose **Combine scans** to merge selected cone-beam orbits in project order.
 - **Immutable job capture:** submitting a job snapshots its parameters and input paths. Continuing to edit forms, apply recipes, or relink assets leaves queued and running work unchanged.
 
@@ -108,7 +108,7 @@ On this computer, Studio runs one job at a time in its worker. You can reorder w
 | **Region**, then drag a box on a slice | Compute mean, standard deviation, and range of finite samples |
 
 - **Display controls:** adjust the grayscale window (**Apply window** commits typed bounds; **Auto** resets from the image), choose a color map (**Gray**, **Bone**, **Viridis**, **Magma**), or invert display contrast. Display settings change rendering on the GPU without altering stored float values.
-In **Navigate** mode, press a plane to read the nearest displayed sample and its source row and column. Zoom in to inspect finer detail. Studio fetches the visible region at the pane’s resolution, down to individual source pixels. The probe appears when lossless samples arrive.
+- **Pixel probe and zoom detail:** in **Navigate** mode, press a plane to read the nearest displayed sample and its source row and column. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels. The probe appears when lossless samples arrive.
 
 - **3D volume rendering:** tune **Opacity threshold**, **Density**, **Lighting**, and **X / Y / Z extent** clipping planes. Studio renders interactive 3D previews at up to 192³ voxels.
 - **Measurements:** saved distance and ROI measurements stay tied to their asset, slice index, and physical coordinate frame, and reappear whenever you return to that slice.
@@ -137,7 +137,7 @@ Expand **Details** on any job to inspect its convergence plots (such as alignmen
 
 ## Project layout, recovery, and export
 
-The manifest lives in the local project folder. Data paths below are relative to the project’s results folder on its connection.
+The manifest lives in the local project folder. Data paths below are relative to the project's results folder on its connection.
 
 ```text
 project.tomojax.json   # assets, recipes, job records, provenance, and workspace state
@@ -147,10 +147,10 @@ kept/                  # saved interactive previews
 cache/                 # local viewer cache
 ```
 
-- **Autosave and locking:** workspace state—active asset, slice indices, display window, 3D camera, clipping, comparison pair, measurements, and parameter drafts—saves atomically in the background. An OS file lock ensures only one Studio window writes to a project at a time. The manifest holds up to 32 MiB; if a write fails, the previous manifest stays intact and the status bar reports the error.
+- **Autosave and locking:** workspace state (active asset, slice indices, display window, 3D camera, clipping, comparison pair, measurements, and parameter drafts) saves atomically in the background. An OS file lock ensures only one Studio window writes to a project at a time. The manifest holds up to 32 MiB; if a write fails, the previous manifest stays intact and the status bar reports the error.
 - **Managing assets:** rename results inline in the project tree, or remove unused entries from the project (files on disk remain untouched). Assets referenced by a queued or running job stay protected until that job completes or is canceled.
-- **Session recovery:** process and Slurm jobs keep running after disconnection. Reopening the project retrieves their progress and results. Inline work, including jobs on this computer, ends with the worker session. A cancelled or interrupted solve with a usable checkpoint offers **Resume**. If the scheduler cannot locate a job, **Abandon** leaves a cancellation request against that job’s recorded identity.
-- **Export:** export derived results from **Explore** as TomoJAX NeXus (`.nxs`, preserving geometry and included scan), 32-bit float or scaled 16-bit TIFF slice stacks, or NPY bundles with `arrays.json` registration metadata for array-only previews.
+- **Session recovery:** process and Slurm jobs keep running after disconnection. Reopening the project retrieves their progress and results. Inline work, including jobs on this computer, ends with the worker session. A canceled or interrupted solve with a usable checkpoint offers **Resume**. If the scheduler cannot locate a job, **Abandon** leaves a cancellation request against that job's recorded identity.
+- **Export:** save derived results from **Explore** as TomoJAX NeXus (`.nxs`), any supported interchange format (ImageJ TIFF, OME-TIFF, TIFF slices, raw, MetaImage, AmiraMesh, NeXus NXdata, or OME-Zarr 0.5), or registered NPY bundles for array-only previews. See [Export from Explore](#export-from-explore).
 
 ## Shortcuts, preferences, and environment variables
 
@@ -165,7 +165,7 @@ Press **Ctrl+K** or click **Search commands** to run any command or open any ope
 
 ## Export from Explore
 
-Select a result and choose its output format in Explore. **TomoJAX result (.nxs)** saves a result for reopening. For interchange, choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. The crop and range fields accept JSON arrays. The worker shows the number of files, uncompressed bytes and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
+Select a result and choose its output format in Explore. **TomoJAX result (.nxs)** saves a result for reopening. For interchange ([Export a reconstruction](../docs/export.md)), choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. The crop and range fields accept JSON arrays. The worker shows the number of files, uncompressed bytes and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
 
 ## Verification
 
@@ -190,7 +190,7 @@ just studio-verify
 
 Studio and its worker share a Cargo workspace. `studio-core` handles projects, the worker client and previews. `tomojax-studio` renders the desktop. `tomojax-worker` serves files and manages the Python executor, using `tomojax-io` for storage and `tomojax-jobs` for job execution. `studio-core` builds without Rune, wgpu or HDF5, so `cargo test --manifest-path studio/Cargo.toml -p studio-core` checks the protocol, manifest and state-machine logic in seconds.
 
-The `--ignored` suite exercises the live Python worker (preview supersession, validation, plans, pause/cancel boundaries, and durable saves), checks the native NXtomo reader against what `tj.load` and `tj.inspect` read from files TomoJAX writes, and checks GPU rendering pixels and opacity against analytic expectations.
+The `--ignored` suite exercises the live Python worker (preview supersession, validation, plans, pause/cancel boundaries, and durable saves), checks `tomojax-io`'s NeXus metadata reader against what `tj.load` and `tj.inspect` read from files TomoJAX writes, and checks GPU rendering pixels and opacity against analytic expectations.
 
 Studio also supports headless offscreen rendering through the same scientific compositor:
 

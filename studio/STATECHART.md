@@ -43,7 +43,7 @@ stateDiagram-v2
 ```
 
 Bounds: four edits and four submitted requests. The worker can admit or
-reject each request. A native reader can hold the published output at any time.
+reject each request. An active image read can hold the published output at any time.
 
 | Property | Guarantee |
 | --- | --- |
@@ -83,7 +83,7 @@ one asset even if Studio stopped during adoption.
 
 An inline job holds the session executor until it finishes, including while paused.
 Cancel and Abandon name the job directory. An unknown scheduler state stays visible until
-the worker locates the job or the user abandons it. Resuming an interrupted or cancelled
+the worker locates the job or the user abandons it. Resuming an interrupted or canceled
 solve reads the current checkpoint, then starts a new job whose solver line uses that path. Studio keeps checking interrupted detached jobs because a receipt can become visible after the scheduler reports the exit. Its original record stays in Activity.
 
 The bounded model interleaves capture, manifest writes, submission, launch, worker
@@ -93,7 +93,7 @@ submission and split a result from its saved offset to check both failure paths.
 ## Solver preview generations
 
 A job poll names one immutable preview directory. Studio reads its planes, coordinates and
-pose table into native buffers and swaps the displayed frame only after the whole read
+pose table into client buffers and swaps the displayed frame only after the whole read
 succeeds. A newer generation supersedes an outstanding read. If the worker has already
 removed an older directory, the previous complete frame stays on screen until another is
 ready. The runner owns release of the executor's preview files.

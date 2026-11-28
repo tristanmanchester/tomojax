@@ -585,7 +585,7 @@ class LinearAxis:
         )
 
     def interpolate(self, rows: Float32Array) -> Float32Array:
-        """Linear interpolation along the last axis, clamped at both end centres."""
+        """Linear interpolation along the last axis, clamped at both end centers."""
         left = np.take(rows, self.lower, axis=-1)
         right = np.take(rows, self.upper, axis=-1)
         return numpy_float32_array(left + (right - left) * self.fraction)
@@ -669,7 +669,7 @@ def _model(
         return
     outside = sample.exterior(volume, grid)
     # A coarsened z lattice interpolates the edge row through a half-cell
-    # beyond its end centres. At native z sampling the known grid extent
+    # beyond its end centers. At native z sampling the known grid extent
     # already defines the footprint, including diverging cone rays.
     if wide.nz < grid.nz:
         outside = np.concatenate([outside[:1], outside, outside[-1:]])

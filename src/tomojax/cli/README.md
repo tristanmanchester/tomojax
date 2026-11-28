@@ -9,8 +9,8 @@
 - `inspect INPUT [--json] [--preview-dir DIR [--slice AXIS=INDEX] [--centers SPEC]]`
   reports on a dataset without `-o`.
 - `simulate -o OUTPUT [options]` generates a synthetic scan without an input.
-- `serve`, `mcp`, and `studio [PROJECT_OR_INPUT] [--build] [--demo]` launch the
-  JSON Lines worker, the MCP stdio server, and the native desktop workspace.
+- `serve`, `mcp [--connection NAME]`, and `studio [PROJECT_OR_INPUT] [--build] [--demo]` launch the
+  Python numerical executor, the MCP stdio server, and the native desktop workspace.
 - `skill [-o SKILLS_DIR]` prints where the Agent Skill is, or copies it into
   `SKILLS_DIR/tomojax`.
 - An existing output is refused unless `--force` is given, and an output may never
@@ -140,20 +140,26 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   `--dry-run` prints the plan: sampled views and pairs for
   direct axial center measurement, angular pairs for `opposite-views`, or each level's grid and
   budget for a joint fit, along with estimated memory.
-- `export`: `tj.export`, writing one registered member as ImageJ TIFF (`.tif`, `.tiff`),
-  OME-TIFF (`.ome.tif`, `.ome.tiff`), a TIFF slice directory, raw binary (`.raw`),
-  MetaImage (`.mhd`), or AmiraMesh (`.am`) according to OUTPUT, with optional `--crop`,
+- `export`: `tj.export`, writing one registered member (volume, scan projections or
+  sinograms, or feature mask) as ImageJ TIFF (`.tif`, `.tiff`), OME-TIFF (`.ome.tif`,
+  `.ome.tiff`), a TIFF slice directory, raw binary (`.raw`), MetaImage (`.mhd`),
+  AmiraMesh (`.am`), NeXus NXdata (`.h5`, `.hdf5`, `.nxs`), or OME-Zarr 0.5 (`.zarr`,
+  `.ome.zarr`, with `tomojax[zarr]`) according to OUTPUT, with optional `--crop`,
   `--binning`, `--axis`, `--dtype`, `--range`, `--compress`, and `--member`. Use
   `--dry-run` to inspect the files, axes, value mapping, and space estimates before
   writing. See [export](../../../docs/export.md).
 - `simulate`: `tj.simulate`, writing a synthetic scan of a phantom with the phantom as its volume.
   Use `--translation-sigma DIST` to simulate independent object shifts with standard
   deviation `DIST` voxel pitches along each detector axis.
-- `serve`: run the local JSON Lines worker over stdin/stdout for GUI and automation clients.
-  See the [local worker protocol](../../../docs/protocol.md).
-- `mcp`: run the Model Context Protocol server over stdio so AI agents such as Claude Code or
-  Codex can inspect, process, view, and script scans directly. Requires the native worker from `tomojax-studio`; see
-  [use TomoJAX from an AI agent](../../../docs/mcp.md).
+- `serve`: run the Python JSON Lines numerical executor over stdin/stdout (managed by
+  `tomojax-worker serve` or `tomojax-worker connect NAME` for Studio, MCP, and clients
+  that use native pixel streaming, file transfers, or durable jobs).
+  See the [worker protocol](../../../docs/protocol.md).
+- `mcp`: run the Rust Model Context Protocol server over stdio (`--connection NAME` selects a
+  profile from `~/.config/tomojax/connections.toml`, default `local`) so AI agents such as
+  Claude Code or Codex can inspect, process, view, submit durable jobs, transfer files, and
+  script scans on local or remote machines. Requires `tomojax-worker` from `tomojax-studio`;
+  see [use TomoJAX from an AI agent](../../../docs/mcp.md).
 - `skill`: print where the TomoJAX Agent Skill is in this installation and the directories
   common agents read skills from, or copy it there with `-o SKILLS_DIR` (`--force` replaces
   an existing copy). See [use TomoJAX from an AI agent](../../../docs/mcp.md).

@@ -1,11 +1,13 @@
 # Studio architecture
 
+![Cargo workspace crates: tomojax-studio and tomojax-worker share studio-core without graphics or HDF5 dependencies, while tomojax-worker builds on tomojax-io and tomojax-jobs and supervises tomojax serve.](../docs/images/studio-crates.svg)
+
 ## Ownership
 
 The Python executor owns tomography operations, numerical arrays, progress,
 validation, cancellation at work boundaries and committed scientific exports. The Rust
-application owns projects, durable asset identities, parameter drafts, the local
-job queue and display preferences. The renderer owns GPU resources derived from
+application owns projects, durable asset identities, parameter drafts, job submission
+and recovery, and display preferences. The renderer owns GPU resources derived from
 registered scalar data. A display operation never mutates a numerical input.
 
 The workspace separates the desktop application from the worker on the data host.
@@ -22,8 +24,10 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 
 | `studio-core` module | Responsibility |
 | --- | --- |
+| `connection/` | SSH profiles (`connections.toml`), login prompts, worker deployment by digest, and session supervision |
 | `protocol.rs` | Typed official protocol responses and parameter schema |
 | `pixels/` | Binary block framing and credit, plane selection and decoding, per-pane fetch state and bounded decode queue |
+| `transfer.rs` | SHA-256 verified file upload and download up to 100 MiB |
 | `engine.rs` | Bounded worker transport, request correlation, process lifecycle |
 | `project.rs` | Versioned manifest, captured inputs, job records, single writer and atomic autosave |
 | `operations.rs` | Operation names, groups and method titles shared by projects and forms |
@@ -34,6 +38,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `tomojax-studio` module | Responsibility |
 | --- | --- |
 | `app/` | Workflow scheduling, dialogs, project actions, presentation model and view coordination |
+| `askpass.rs` | OpenSSH login prompt helper for interactive SSH authentication |
 | `forms.rs`, `app/validation.rs` | Schema-derived drafts, exact field paths, debounced worker validation and plans |
 | `app/durable.rs` | Sends captured scripts after a manifest save, polls the job directory and handles controls and receipts |
 | `app/previewing.rs` | Edit intents to preview requests, and explicit Keep |
@@ -65,12 +70,12 @@ the project; routine model refreshes do not copy every metric sample.
 
 ## Requests and jobs
 
-For a local project the bridge starts its sibling `tomojax-worker serve` over pipes. A named SSH connection deploys the same worker by content hash on the last host. The connection owner handles authentication state, transport failures and retries. The laptop’s MCP server (`tomojax-worker mcp`) uses the same connection code. The worker starts
+For a local project the bridge starts its sibling `tomojax-worker serve` over pipes. A named SSH connection deploys the same worker by content hash on the last host. The connection owner handles authentication state, transport failures and retries. The laptop's MCP server (`tomojax-worker mcp`) uses the same connection code. The worker starts
 the interpreter selected by `tomojax studio` and forwards numerical requests to it. Requests have unique string IDs. Transport threads read and
 write bounded messages without blocking Rune's event loop. Stderr is diagnostic
 output, never a protocol source.
 
-Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. The worker opens the captured inputs, executes the script, publishes the final product and releases its handles. Studio polls each job from its saved byte offset. Receipt adoption updates the asset, job and cursor in one manifest write. Inspection and frame calibration also check the source asset’s intent number.
+Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. The worker opens the captured inputs, executes the script, publishes the final product and releases its handles. Studio polls each job from its saved byte offset. Receipt adoption updates the asset, job and cursor in one manifest write. Inspection and frame calibration also check the source asset's intent number.
 
 The bridge tracks observed channel admissions, not speculative revisions. A
 rejected replacement cannot invalidate a prior admitted request. Stale terminals
@@ -97,7 +102,7 @@ Studio reports that blocker and routes user controls to the existing job.
 Temporary arrays are not project assets. **Keep result** transfers their ownership
 to a local copy job with the captured input, parameters, request and revision.
 It copies the registered arrays and provenance before publishing the asset.
-Superseded results are retired after native reads of their scalar and coordinate
+Superseded results are retired after worker-backed reads of their scalar and coordinate
 artifacts finish. Unchanged failed settings remain failed until an edit or an
 explicit retry; polling does not silently repeat the operation.
 
@@ -155,7 +160,7 @@ bounded chunks, observe cancellation, and publish only after validation. Region
 preview handles remain alive until all of their arrays and coordinate vectors
 have been copied. Shared artifact tokens are released once.
 
-Reopening restores each scripted job’s last observation and reads its directory on the project connection. If the worker never received the submission, Activity records that outcome. A detached job can continue through a disconnect. The worker reports a successful run as running until its published receipt becomes visible on the worker’s host. A checkpoint resume uses a new job identity and the line and path from the current worker reply.
+Reopening restores each scripted job's last observation and reads its directory on the project connection. If the worker never received the submission, Activity records that outcome. A detached job can continue through a disconnect. The worker reports a successful run as running until its published receipt becomes visible on the worker's host. A checkpoint resume uses a new job identity and the line and path from the current worker reply.
 
 ## Registered scientific viewing
 
