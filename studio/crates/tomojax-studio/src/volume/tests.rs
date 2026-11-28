@@ -44,8 +44,19 @@ impl Rig {
             compositor: ScientificCompositor::new(items),
         }
     }
+    /// The picture as shown once it has been still and Studio has stopped refining it.
     fn draw(&mut self, item: RenderItem) -> Vec<u8> {
         self.runtime.state = item;
+        let mut pixels = self.frame(0.);
+        for _ in 0..20 {
+            pixels = self.frame(1.);
+            if !self.compositor.animating() {
+                break;
+            }
+        }
+        pixels
+    }
+    fn frame(&mut self, dt: f64) -> Vec<u8> {
         self.runtime.frame(0.);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         self.compositor.render(&mut Frame {
@@ -55,7 +66,7 @@ impl Rig {
             target: &self.target.view,
             format: OFFSCREEN_FORMAT,
             size: (96, 96),
-            dt: 0.,
+            dt,
             update_ms: 0.,
             rt: &mut self.runtime,
             ui: &mut self.ui,
@@ -243,7 +254,7 @@ fn ray_integration_preserves_anisotropic_extent_and_step_independent_opacity() {
     let interactive = rig.draw(item(&settings));
     assert!(
         sample(&interactive, 48, 48)[3].abs_diff(sample(&fine, 48, 48)[3]) <= 3,
-        "Changing ray step size must not change material opacity"
+        "A moving view keeps the material's opacity"
     );
     settings.interacting = false;
     settings.yaw = 35.;
@@ -324,4 +335,39 @@ fn transfer_function_lighting_and_clipping_change_the_gpu_volume() {
     settings.opacity = 0.;
     let transparent = rig.draw(item(&settings));
     assert!(transparent.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+}
+
+#[test]
+#[ignore = "requires a real wgpu adapter; exercised by the GPU verification command"]
+fn a_changing_picture_keeps_drawing_until_its_still_frame_is_sharp() {
+    let mut settings = VolumeSettings {
+        lighting: false,
+        window: Some([0., 1.]),
+        ..Default::default()
+    };
+    let item = |settings: &VolumeSettings| RenderItem::Volume {
+        mark: 1,
+        data: block(),
+        settings: settings.clone(),
+    };
+    let mut rig = Rig::new(item(&settings));
+    let still = rig.draw(item(&settings));
+    assert!(
+        !rig.compositor.animating(),
+        "a still picture needs no more frames"
+    );
+    // A slider dragged in the inspector: the settings change every frame.
+    for step in 0..3 {
+        settings.opacity = 1.1 + step as f32 * 0.1;
+        rig.runtime.state = item(&settings);
+        rig.frame(1. / 60.);
+        assert!(rig.compositor.animating(), "a sharp frame is still owed");
+    }
+    settings.opacity = 1.;
+    let settled = rig.draw(item(&settings));
+    assert!(!rig.compositor.animating());
+    assert_eq!(
+        settled, still,
+        "once still, the picture is the sharp one again"
+    );
 }

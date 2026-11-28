@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
@@ -76,10 +77,13 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument("script", type=Path)
     _ = parser.add_argument("--out", type=Path, required=True)
     _ = parser.add_argument("--binary", type=Path)
-    _ = parser.add_argument("--project", type=Path, help="Reuse a project folder")
+    _ = parser.add_argument(
+        "--project", type=Path, help="Copy this project folder instead of simulating one"
+    )
     _ = parser.add_argument("--size", type=int, default=128, help="Simulated volume edge")
     _ = parser.add_argument("--view", choices=VIEWS, default="Volume")
     _ = parser.add_argument("--viewport", default="1440x900")
+    _ = parser.add_argument("--scale", default="1", help="Device pixels per point")
     _ = parser.add_argument("--every", type=int, default=4, help="Keep every Nth frame")
     _ = parser.add_argument("--cols", type=int, default=6)
     _ = parser.add_argument("--crop", help="x,y,w,h in points; default the whole window")
@@ -93,19 +97,24 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("no Studio executable; build it or pass --binary")
     start, end = input_span(script)
     out.mkdir(parents=True, exist_ok=True)
-    folder = cast("Path | None", args.project) or project(
-        out / "project",
-        cast("int", args.size),
-        cast("str", args.view),
-        [float(v) for v in cast("str", args.clip).split(",")],
-    )
+    # Studio saves the camera into the project, so each run starts from a fresh copy.
+    template = cast("Path | None", args.project)
+    if template is not None:
+        folder = Path(shutil.copytree(template, out / "project" / template.name))
+    else:
+        folder = project(
+            out / "project",
+            cast("int", args.size),
+            cast("str", args.view),
+            [float(v) for v in cast("str", args.clip).split(",")],
+        )
     trace = out / "trace.jsonl"
     command = [
         str(binary),
         "--script", str(script),
         "--realtime",
         "--size", cast("str", args.viewport),
-        "--scale", "1",
+        "--scale", cast("str", args.scale),
         "--theme", "light",
         "--trace", str(trace),
         "--strip", str(out / "strip.png"),
@@ -128,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         "p95_ms": round(ms[int(0.95 * (len(ms) - 1))], 2) if ms else None,
         "max_ms": round(ms[-1], 2) if ms else None,
         "whole_run": next((line for line in report if "wall" in line), ""),
+        "gpu": [line for line in report if line.startswith("3D ray pass")],
     }
     _ = (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary))

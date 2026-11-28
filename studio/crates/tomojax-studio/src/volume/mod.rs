@@ -2,6 +2,7 @@
 mod compositor;
 mod gpu;
 mod ray;
+mod timer;
 
 use crate::imaging::{ColorMap, DisplaySettings, PlaneData, VolumeData};
 use std::sync::Arc;
@@ -73,7 +74,8 @@ pub struct VolumeSettings {
     /// Axis-aligned clipping fractions in physical x,y,z order.
     pub clip_min: [f32; 3],
     pub clip_max: [f32; 3],
-    /// Reduces ray steps and framebuffer resolution while the pointer is manipulating a view.
+    /// While the pointer moves the view, the framebuffer may drop below the pane's pixels to
+    /// what the measured GPU time allows; ray steps stay the same, so only sharpness changes.
     pub interacting: bool,
 }
 

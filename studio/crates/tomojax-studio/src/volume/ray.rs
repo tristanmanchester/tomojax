@@ -2,6 +2,7 @@
 use super::{
     VolumeSettings,
     gpu::{ImageTexture, Pipelines, color_at},
+    timer::GpuTimer,
 };
 use crate::imaging::VolumeData;
 use bytemuck::{Pod, Zeroable};
@@ -33,6 +34,8 @@ pub(super) struct GpuFrame<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
+    /// Seconds since the previous frame, on the clock the frames run on.
+    pub dt: f64,
 }
 
 pub(super) struct VolumeGpu {
@@ -44,6 +47,47 @@ pub(super) struct VolumeGpu {
     pub frame: Option<ImageTexture>,
     last_settings: Option<VolumeSettings>,
     pub draws: u64,
+    timer: Option<GpuTimer>,
+    /// Measured GPU milliseconds per framebuffer pixel of the ray pass.
+    ms_per_pixel: Option<f32>,
+    /// The size and motion of the pass being timed.
+    timed: Option<((u32, u32), bool)>,
+    /// Measured passes: moving, framebuffer pixels, GPU milliseconds.
+    pub timings: Vec<(bool, (u32, u32), f32)>,
+    /// Seconds since the picture's settings last changed.
+    still_for: f64,
+    /// The last frame drawn was a moving one, so a sharp one is owed.
+    drawn_moving: bool,
+    /// The still picture at the pane's full pixels, drawn band by band behind the one shown.
+    refine: Option<Refine>,
+}
+
+struct Refine {
+    image: ImageTexture,
+    rows_done: u32,
+}
+
+/// Seconds a picture's settings stay unchanged before it is drawn at the pane's full pixels.
+const SETTLE: f64 = 0.15;
+
+/// GPU milliseconds a moving picture's ray pass may take, so frames keep a 60 Hz display's
+/// pace with room for the interface.
+const MOVING_BUDGET_MS: f32 = 6.;
+/// GPU milliseconds a still picture's ray pass may take: the frame after the hand stops may
+/// run long, but never long enough to stall the window.
+const STILL_BUDGET_MS: f32 = 25.;
+/// The coarsest framebuffer scale a picture drops to.
+const MIN_SCALE: f32 = 0.15;
+
+/// The framebuffer scale whose ray pass fits `budget` milliseconds on a pane of `pixels`,
+/// given the measured cost per pixel: ray cost grows with the pixel count, so the linear
+/// scale is the square root of the fitting fraction.
+pub(super) fn fitting_scale(ms_per_pixel: f32, pixels: f32, budget: f32) -> f32 {
+    let full = ms_per_pixel * pixels;
+    if !(full.is_finite() && full > 0.) {
+        return 1.;
+    }
+    (budget / full).sqrt().clamp(MIN_SCALE, 1.)
 }
 
 impl VolumeGpu {
@@ -78,6 +122,13 @@ impl VolumeGpu {
             frame: None,
             last_settings: None,
             draws: 0,
+            timer: None,
+            ms_per_pixel: None,
+            timed: None,
+            timings: Vec::new(),
+            still_for: 0.,
+            drawn_moving: false,
+            refine: None,
         }
     }
 
@@ -132,7 +183,8 @@ impl VolumeGpu {
         }
     }
 
-    /// Returns true while uploading. Native frames stage at most 4 MiB; saved snapshots finish immediately.
+    /// Draws the volume for this frame. Returns true while it needs more frames: uploading,
+    /// owing a sharp still frame, refining one, or waiting for a timing to come back.
     pub fn prepare(
         &mut self,
         frame: GpuFrame<'_>,
@@ -145,123 +197,237 @@ impl VolumeGpu {
             device,
             queue,
             encoder,
+            dt,
         } = frame;
-        let mut dirty = false;
-        if self.active.as_ref().is_none_or(|v| v.data.id != data.id)
-            && self.pending.as_ref().is_none_or(|v| v.data.id != data.id)
-        {
-            self.pending = Some(self.resident(device, pipes, data));
+        let mut dirty = self.upload(device, queue, pipes, data);
+        if self.active.is_none() {
+            return self.pending.is_some();
         }
-        if let Some(pending) = self.pending.as_mut() {
-            let [nz, ny, nx] = pending.data.shape;
-            let limit = if rune::tooling::is_headless() {
-                nz
-            } else {
-                (4 * 1024 * 1024 / (nx * ny * 2)).max(1)
-            };
-            let planes = (nz - pending.uploaded_z).min(limit);
-            let first = pending.uploaded_z * nx * ny;
-            let last = first + planes * nx * ny;
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &pending.texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: pending.uploaded_z as u32,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&pending.data.texels[first..last]),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(nx as u32 * 2),
-                    rows_per_image: Some(ny as u32),
-                },
-                wgpu::Extent3d {
-                    width: nx as u32,
-                    height: ny as u32,
-                    depth_or_array_layers: planes as u32,
-                },
-            );
-            pending.uploaded_z += planes;
-            if pending.uploaded_z == nz {
-                self.active = self.pending.take();
-                dirty = true;
-            }
+        if self.timer.is_none() {
+            self.timer = GpuTimer::new(device, queue);
+        }
+        self.measure(device);
+        // The picture moves while the pointer drives it or while any of its settings keep
+        // changing (a slider dragged in the inspector too); once still, it is drawn sharp.
+        let changed = self
+            .last_settings
+            .as_ref()
+            .is_none_or(|last| unmoved(last) != unmoved(settings));
+        self.still_for = if changed { 0. } else { self.still_for + dt };
+        let moving = settings.interacting || self.still_for < SETTLE;
+        let limit = device.limits().max_texture_dimension_2d as f32;
+        let (size, full) = self.sizes(canvas, moving, limit);
+        // Motion alone does not change the picture; the switch from moving to still does.
+        dirty |= changed || (self.drawn_moving && !moving);
+        if self.frame.as_ref().is_none_or(|f| f.size != size) {
+            let id = self.active.as_ref().map_or(0, |a| a.data.id);
+            self.frame = Some(ImageTexture::new(device, pipes, id, size, FRAME_FORMAT));
+            dirty = true;
         }
         let Some(active) = &self.active else {
-            return self.pending.is_some();
+            return false;
         };
-        let max_edge = if settings.interacting { 192. } else { 512. };
-        let factor = (max_edge / canvas[2].max(canvas[3]).max(1.)).min(1.);
-        let size = (
-            (canvas[2] * factor).round().max(1.) as u32,
-            (canvas[3] * factor).round().max(1.) as u32,
-        );
-        if self.frame.as_ref().is_none_or(|f| f.size != size) {
-            self.frame = None;
-            dirty = true;
-        }
-        let frame = self.frame.get_or_insert_with(|| {
-            ImageTexture::new(
-                device,
-                pipes,
-                active.data.id,
-                size,
-                wgpu::TextureFormat::Rgba16Float,
-            )
-        });
-        if self.last_settings.as_ref() != Some(settings) {
-            dirty = true;
-        }
         if dirty {
-            let table = transfer_table(settings);
             queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.lut,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&table),
+                self.lut.as_image_copy(),
+                bytemuck::cast_slice(&transfer_table(settings)),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(256 * 8),
                     rows_per_image: Some(1),
                 },
-                wgpu::Extent3d {
-                    width: 256,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
+                self.lut.size(),
             );
             let uniform = camera(&active.data, settings, size);
             queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Tomography volume integration"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &frame.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&pipes.ray);
-            pass.set_bind_group(0, &active.bind, &[]);
-            pass.draw(0..3, 0..1);
+            if let Some(frame) = &self.frame {
+                let timed = timed_pass(
+                    &mut self.timer,
+                    encoder,
+                    pipes,
+                    &active.bind,
+                    &frame.view,
+                    None,
+                );
+                if timed {
+                    self.timed = Some((size, moving));
+                }
+            }
             self.last_settings = Some(settings.clone());
             self.draws += 1;
+            self.drawn_moving = moving;
         }
-        self.pending.is_some()
+        // A still picture smaller than the pane is refined to the pane's full pixels behind the
+        // one shown, a band of rows a frame within the still budget, then swapped in whole.
+        if dirty || moving || self.frame.as_ref().is_some_and(|f| f.size == full) {
+            self.refine = None;
+        } else {
+            self.refine_band(device, queue, encoder, pipes, settings, full);
+        }
+        self.pending.is_some() || self.drawn_moving || self.refine.is_some() || self.timed.is_some()
+    }
+
+    /// Uploads a new volume, a few megabytes a frame; true once it is ready to draw.
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipes: &Pipelines,
+        data: Arc<VolumeData>,
+    ) -> bool {
+        if self.active.as_ref().is_none_or(|v| v.data.id != data.id)
+            && self.pending.as_ref().is_none_or(|v| v.data.id != data.id)
+        {
+            self.pending = Some(self.resident(device, pipes, data));
+        }
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        let [nz, ny, nx] = pending.data.shape;
+        let limit = if rune::tooling::is_headless() {
+            nz
+        } else {
+            (4 * 1024 * 1024 / (nx * ny * 2)).max(1)
+        };
+        let planes = (nz - pending.uploaded_z).min(limit);
+        let first = pending.uploaded_z * nx * ny;
+        let last = first + planes * nx * ny;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &pending.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: pending.uploaded_z as u32,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&pending.data.texels[first..last]),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(nx as u32 * 2),
+                rows_per_image: Some(ny as u32),
+            },
+            wgpu::Extent3d {
+                width: nx as u32,
+                height: ny as u32,
+                depth_or_array_layers: planes as u32,
+            },
+        );
+        pending.uploaded_z += planes;
+        if pending.uploaded_z < nz {
+            return false;
+        }
+        self.active = self.pending.take();
+        true
+    }
+
+    /// Takes in a timing that has come back: the cost per pixel the next sizes follow.
+    fn measure(&mut self, device: &wgpu::Device) {
+        let Some(ms) = self.timer.as_mut().and_then(|t| t.poll(device)) else {
+            return;
+        };
+        let Some((size, moving)) = self.timed.take() else {
+            return;
+        };
+        self.timings.push((moving, size, ms));
+        // A pass slower than the last estimate counts at once; a faster one half way, so one
+        // quick frame does not overshoot the next.
+        let measured = ms / (size.0 * size.1).max(1) as f32;
+        self.ms_per_pixel = Some(match self.ms_per_pixel {
+            Some(known) if measured < known => (known + measured) / 2.,
+            _ => measured,
+        });
+    }
+
+    /// The framebuffer for this frame, and the pane's full pixels: as many as the budget
+    /// allows, on a 16-pixel grid so a settling scale reuses its framebuffer. Until the cost is
+    /// known, a half-size first frame measures it.
+    fn sizes(&self, canvas: [f32; 4], moving: bool, limit: f32) -> ((u32, u32), (u32, u32)) {
+        let budget = if moving {
+            MOVING_BUDGET_MS
+        } else {
+            STILL_BUDGET_MS
+        };
+        let scale = self
+            .ms_per_pixel
+            .map_or(0.5, |k| fitting_scale(k, canvas[2] * canvas[3], budget));
+        let largest = limit / canvas[2].max(canvas[3]).max(1.);
+        let snap = |n: f32, factor: f32| ((n * factor / 16.).round().max(1.) * 16.) as u32;
+        let full = (
+            snap(canvas[2], largest.min(1.)),
+            snap(canvas[3], largest.min(1.)),
+        );
+        let size = (
+            snap(canvas[2], scale.min(largest)),
+            snap(canvas[3], scale.min(largest)),
+        );
+        // A still picture keeps its size through small changes in the estimate, so it is not
+        // redrawn back and forth between two near sizes, and keeps the full size once refined.
+        match &self.frame {
+            Some(frame)
+                if !moving
+                    && !self.drawn_moving
+                    && (frame.size == full
+                        || (frame.size.0.abs_diff(size.0) * 8 < frame.size.0
+                            && frame.size.1.abs_diff(size.1) * 8 < frame.size.1)) =>
+            {
+                (frame.size, full)
+            }
+            _ => (size, full),
+        }
+    }
+
+    /// One band of the still picture at the pane's full pixels, swapped in once complete.
+    fn refine_band(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipes: &Pipelines,
+        settings: &VolumeSettings,
+        full: (u32, u32),
+    ) {
+        let Some(active) = &self.active else {
+            return;
+        };
+        let refine = self.refine.get_or_insert_with(|| Refine {
+            image: ImageTexture::new(device, pipes, active.data.id, full, FRAME_FORMAT),
+            rows_done: 0,
+        });
+        let rows = self
+            .ms_per_pixel
+            .map_or(64., |k| STILL_BUDGET_MS / (k * full.0 as f32));
+        let band = (rows as u32).max(16).min(full.1 - refine.rows_done);
+        let uniform = camera(&active.data, settings, full);
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
+        let rows = Some([refine.rows_done, band]);
+        if timed_pass(
+            &mut self.timer,
+            encoder,
+            pipes,
+            &active.bind,
+            &refine.image.view,
+            rows,
+        ) {
+            self.timed = Some(((full.0, band), false));
+        }
+        refine.rows_done += band;
+        if refine.rows_done >= full.1 {
+            self.frame = self.refine.take().map(|done| done.image);
+        }
+    }
+}
+
+/// The volume's framebuffer format.
+const FRAME_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Settings as they shape the picture: whether the pointer is moving it does not.
+fn unmoved(settings: &VolumeSettings) -> VolumeSettings {
+    VolumeSettings {
+        interacting: false,
+        ..settings.clone()
     }
 }
 
@@ -332,6 +498,62 @@ impl Pose {
     }
 }
 
+/// A ray pass, timed when the timer is free; true when it was.
+fn timed_pass(
+    timer: &mut Option<GpuTimer>,
+    encoder: &mut wgpu::CommandEncoder,
+    pipes: &Pipelines,
+    bind: &wgpu::BindGroup,
+    view: &wgpu::TextureView,
+    rows: Option<[u32; 2]>,
+) -> bool {
+    let writes = timer.as_ref().and_then(GpuTimer::pass_writes);
+    let timed = writes.is_some();
+    integrate(encoder, pipes, bind, view, writes, rows);
+    if timed && let Some(timer) = timer.as_mut() {
+        timer.resolve(encoder);
+    }
+    timed
+}
+
+/// One ray pass into `view`: the whole image, or the rows `[first, count]` of it (the rest of
+/// the image is kept).
+fn integrate(
+    encoder: &mut wgpu::CommandEncoder,
+    pipes: &Pipelines,
+    bind: &wgpu::BindGroup,
+    view: &wgpu::TextureView,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    rows: Option<[u32; 2]>,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Tomography volume integration"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: match rows {
+                    Some([first, _]) if first > 0 => wgpu::LoadOp::Load,
+                    _ => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                },
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(&pipes.ray);
+    pass.set_bind_group(0, bind, &[]);
+    if let Some([first, count]) = rows {
+        let width = view.texture().width();
+        pass.set_scissor_rect(0, first, width, count);
+    }
+    pass.draw(0..3, 0..1);
+}
+
 fn camera(data: &VolumeData, settings: &VolumeSettings, size: (u32, u32)) -> RayUniform {
     let Pose {
         eye,
@@ -369,7 +591,7 @@ fn camera(data: &VolumeData, settings: &VolumeSettings, size: (u32, u32)) -> Ray
             settings.clip_max[0].clamp(0., 1.),
             settings.clip_max[1].clamp(0., 1.),
             settings.clip_max[2].clamp(0., 1.),
-            if settings.interacting { 96. } else { 384. },
+            384.,
         ],
         lighting: [
             settings.ambient,
@@ -381,7 +603,7 @@ fn camera(data: &VolumeData, settings: &VolumeSettings, size: (u32, u32)) -> Ray
             data.shape[2] as f32,
             data.shape[1] as f32,
             data.shape[0] as f32,
-            if settings.interacting { 1.8 } else { 0.7 },
+            0.7,
         ],
     }
 }
@@ -445,5 +667,23 @@ mod invert_tests {
         for i in [0, 128, 255] {
             assert_eq!(texel(&inverted, i)[3], texel(&plain, i)[3]);
         }
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::{MIN_SCALE, MOVING_BUDGET_MS, STILL_BUDGET_MS, fitting_scale};
+
+    #[test]
+    fn a_picture_keeps_as_many_pixels_as_its_frame_budget_allows() {
+        let pixels = 1000. * 500.;
+        // A full-size pass would take four times the moving budget: half the pixels on each
+        // side fits it, while the still picture gets the pane's own pixels.
+        let per_pixel = 4. * MOVING_BUDGET_MS / pixels;
+        assert!((fitting_scale(per_pixel, pixels, MOVING_BUDGET_MS) - 0.5).abs() < 1e-6);
+        assert_eq!(fitting_scale(per_pixel, pixels, STILL_BUDGET_MS), 1.);
+        // However slow the GPU, a picture stays usable; an unknown cost takes full size.
+        assert_eq!(fitting_scale(1., pixels, MOVING_BUDGET_MS), MIN_SCALE);
+        assert_eq!(fitting_scale(f32::NAN, pixels, MOVING_BUDGET_MS), 1.);
     }
 }
