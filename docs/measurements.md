@@ -81,9 +81,16 @@ K11-52544 has 8,000 views. Reconstructing the full volume reads 88.47 GB of samp
 
 In a separate three-repeat comparison on exclusive 40-core nodes, sharing one raw reader and flat-weight fit reduced the eight-Blackwell full-volume Fourier median from 38.99 to 28.64 s. The flat fit on the last worker fell from 12.24 to 1.50 s, compilation from 14.84 to 4.98 s, and the first write began at 10.91 s instead of 29.67 s. Fourier on one Blackwell took 24.71 s. Reading and writing the full volume concurrently with one writer took 14.65 s without reconstruction.
 
-On four V100S cards with 40 CPU cores, full-volume Fourier fell from 41.44 s (38.41–49.30) with one process per GPU to 34.00 s (33.41–34.80) with a shared reader and bounded concurrent writes. The 256-row band fell from 20.95 s (20.21–22.25) to 14.11 s (14.06–14.25). Each build ran three times on the same node. The largest paired middle-plane relative L2 differences were 7.81 × 10⁻⁶ for the full volume and 8.57 × 10⁻⁶ for the band. Full-volume peak host memory fell from 88.77 to 27.10 GiB. Peak memory per GPU rose from 6.67 to 8.49 GiB.
+The table gives full-volume and band Fourier medians in seconds over three cold worker launches on exclusive 40-core nodes. The V100S runs used bounded concurrent slab writes. The earlier two-Blackwell comparison used a single writer.
 
-In the median full-volume runs, compilation fell from 13.56 to 6.34 s and the first write moved from 25.42 to 15.70 s. The shared worker spent 12.79 s writing and 3.23 s waiting for writes. Reading the warm sample counts while writing and flushing the volume took 17.94 s with one writer and 11.34 s with four. Four-card Fourier took 3.00 times the four-writer I/O time. On the band, that control took 1.58 s.
+| GPUs | Full, one process per GPU | Full, shared reader | 256 rows, one process per GPU | 256 rows, shared reader |
+| --- | ---: | ---: | ---: | ---: |
+| 1 V100S | 69.79 | 45.16 | 24.90 | 14.26 |
+| 2 V100S | 50.05 | 36.95 | 21.34 | 13.68 |
+| 4 V100S | 39.35 | 34.37 | 20.56 | 14.17 |
+| 2 Blackwell | 27.68 | 25.35 | 13.19 | 10.01 |
+
+On four V100S cards, compilation fell from 14.95 to 6.38 s and the first write moved from 24.44 to 16.40 s. During the 34.37 s run, reading sample counts occupied 11.80 s and writing occupied 13.02 s. The two operations overlapped. The coordinator waited 3.48 s for output slots or final writes. Running the same reader and four writers without reconstruction took 11.34 s, or one third of the reconstruction time. Peak host memory fell from 88.82 to 26.98 GiB. Peak memory per GPU rose from 6.67 to 8.49 GiB. Across the six four-card pairs, the largest middle-plane relative L2 difference was 8.58 × 10⁻⁶.
 
 On one, two and four V100S cards, 256-row FBP went from 50.49, 30.98 and 21.21 s to 48.06, 29.17 and 20.92 s. The nine shared-reader middle planes matched the one-card baseline byte for byte.
 
