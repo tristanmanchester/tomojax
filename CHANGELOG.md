@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0rc10 (2026-11-29)
+
+- After logging in to another computer, Studio groups what it found there as TomoJAX, Jobs and Results. Slurm partitions and the choice of CPU or GPU are single-choice rows, a long partition list scrolls inside itself with the chosen partition in view, and long paths wrap.
+- A connection step that fails shows which step it was, the computer's own message and what to do next.
+- A rejected verification code shows the server's message when the server is Ubuntu's OpenSSH.
+
 ## 1.0.0rc9 (2026-11-28)
 
 - Studio connects to another computer from one form: type its address and, where the site has one, its SSH gateway. Each computer's questions (first-time host key, password, verification code, key passphrase) appear in Studio's window. Studio then reports what it found there: Slurm partitions the account may use, whether a GPU is available, and whether a matching TomoJAX is installed, which it can install. The connection is saved under the host's name. A data host runs Linux on x86-64 or Arm64.
