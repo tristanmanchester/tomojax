@@ -520,3 +520,130 @@ fn a_slice_shown_one_pixel_in_several_says_so_under_the_pointer() {
     assert!(text.contains(&format!("1 in {stride}")), "{text}");
 }
 
+/// The viewer with the window's own key handling, as the app runs it.
+fn keyed_runtime(view: PlaneKind) -> Runtime<AppState> {
+    let mut runtime = view_runtime(view);
+    runtime.on_key = Some(crate::key);
+    runtime
+}
+
+fn press(runtime: &mut Runtime<AppState>, key: Key, shift: bool) {
+    runtime.key(KeyEvent {
+        key,
+        mods: Mods {
+            shift,
+            ..Default::default()
+        },
+    });
+    runtime.frame(1. / 60.);
+}
+
+#[test]
+fn keys_zoom_step_by_ten_reach_either_end_and_turn_the_3d_view() {
+    let mut runtime = keyed_runtime(PlaneKind::Axial);
+    press(&mut runtime, Key::Text("=".into()), false);
+    assert!(runtime.state.ui.display.zoom > 1.1, "= zooms in");
+    press(&mut runtime, Key::Text("-".into()), false);
+    assert!(
+        (runtime.state.ui.display.zoom - 1.).abs() < 1e-4,
+        "- zooms out"
+    );
+    press(&mut runtime, Key::Text("=".into()), false);
+    press(&mut runtime, Key::Text("f".into()), false);
+    assert_eq!(runtime.state.ui.display.zoom, 1., "f fits");
+    let start = runtime.state.ui.display.indices[0];
+    press(&mut runtime, Key::PageDown, false);
+    assert_eq!(runtime.state.ui.display.indices[0], start + 10);
+    press(&mut runtime, Key::PageUp, false);
+    assert_eq!(runtime.state.ui.display.indices[0], start);
+    press(&mut runtime, Key::End, false);
+    assert_eq!(
+        runtime.state.ui.display.indices[0], 31,
+        "the last of 32 slices"
+    );
+    press(&mut runtime, Key::Home, false);
+    assert_eq!(runtime.state.ui.display.indices[0], 0);
+    let mut runtime = keyed_runtime(PlaneKind::Volume);
+    let camera = |r: &Runtime<AppState>| [r.state.ui.display.azimuth, r.state.ui.display.elevation];
+    let start = camera(&runtime);
+    press(&mut runtime, Key::Right, true);
+    let turned = camera(&runtime);
+    assert!(
+        turned[0] != start[0] && turned[1] == start[1],
+        "{start:?} → {turned:?}"
+    );
+    press(&mut runtime, Key::Left, true);
+    assert_eq!(camera(&runtime), start);
+    press(&mut runtime, Key::Up, true);
+    let tilted = camera(&runtime);
+    assert!(
+        tilted[0] == start[0] && tilted[1] != start[1],
+        "{start:?} → {tilted:?}"
+    );
+    press(&mut runtime, Key::Down, true);
+    assert_eq!(camera(&runtime), start);
+    // Each is listed in Shortcuts.
+    let listed: Vec<_> = runtime
+        .state
+        .model
+        .shortcuts
+        .iter()
+        .map(|s| s.title.as_str())
+        .collect();
+    for title in [
+        "Zoom in",
+        "Zoom out",
+        "Fit image",
+        "Previous image",
+        "Next image",
+        "Ten images back",
+        "Ten images on",
+        "First image",
+        "Last image",
+        "Turn 3D view left",
+        "Turn 3D view right",
+        "Tilt 3D view up",
+        "Tilt 3D view down",
+    ] {
+        assert!(listed.contains(&title), "{title} missing from {listed:?}");
+    }
+}
+
+#[test]
+fn typing_in_a_field_never_moves_the_view() {
+    let mut runtime = keyed_runtime(PlaneKind::Axial);
+    runtime.update(|_, tx| tx.focus("window-low", true));
+    runtime.frame(1. / 60.);
+    let view = |r: &Runtime<AppState>| {
+        let d = &r.state.ui.display;
+        (
+            d.zoom,
+            d.pan,
+            d.indices,
+            d.azimuth,
+            d.elevation,
+            r.state.ui.main_view,
+        )
+    };
+    let before = view(&runtime);
+    for (key, shift) in [
+        (Key::Text("=".into()), false),
+        (Key::Text("-".into()), false),
+        (Key::Text("f".into()), false),
+        (Key::Text("v".into()), false),
+        (Key::Left, false),
+        (Key::Right, false),
+        (Key::PageUp, false),
+        (Key::PageDown, false),
+        (Key::Home, false),
+        (Key::End, false),
+        (Key::Left, true),
+        (Key::Right, true),
+        (Key::Up, true),
+        (Key::Down, true),
+    ] {
+        let name = format!("{key:?} with shift {shift}");
+        press(&mut runtime, key, shift);
+        assert_eq!(view(&runtime), before, "{name} moved the view");
+    }
+}

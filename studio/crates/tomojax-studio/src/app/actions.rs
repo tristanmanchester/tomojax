@@ -601,9 +601,36 @@ impl AppState {
                 }
             }
             "volume" => UiAction::SetMainView(PlaneKind::Volume),
-            "previous" | "next" => UiAction::StepImage {
-                view: self.shown_view(),
-                delta: if id == "previous" { -1 } else { 1 },
+            "zoom-in" | "zoom-out" => UiAction::Zoom {
+                factor: if id == "zoom-in" {
+                    crate::ui::ZOOM_STEP
+                } else {
+                    crate::ui::ZOOM_STEP.recip()
+                },
+                at: [0.5; 2],
+            },
+            "previous" | "next" | "back-page" | "forward-page" | "first" | "last" => {
+                UiAction::StepImage {
+                    view: self.shown_view(),
+                    delta: match id {
+                        "previous" => -1,
+                        "next" => 1,
+                        "back-page" => -10,
+                        "forward-page" => 10,
+                        "first" => i32::MIN,
+                        _ => i32::MAX,
+                    },
+                }
+            }
+            // A twelfth of the way across the view turns it 15 degrees, as a drag would.
+            "turn-left" | "turn-right" | "tilt-up" | "tilt-down" => UiAction::CameraDrag {
+                travel: match id {
+                    "turn-left" => [-1. / 12., 0.],
+                    "turn-right" => [1. / 12., 0.],
+                    "tilt-up" => [0., -1. / 12.],
+                    _ => [0., 1. / 12.],
+                },
+                view: [1.; 2],
             },
             "undo" => UiAction::Undo,
             "redo" => UiAction::Redo,

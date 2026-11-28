@@ -106,6 +106,17 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
+    // A key without Cmd, Ctrl or Alt belongs to the control that has focus: it drives the view
+    // only while nothing has focus or the image or its slider has it. A field keeps every key,
+    // Page Up and Down included, so typing or scrolling a form never moves the view.
+    let plain = !(event.mods.cmd || event.mods.ctrl || event.mods.alt || event.mods.logo);
+    if plain
+        && tx
+            .focused()
+            .is_some_and(|key| !key.starts_with("scientific-canvas-") && key != "image-index")
+    {
+        return false;
+    }
     for (id, _, _, default) in preferences::COMMANDS {
         if rune::Chord::parse(state.preferences.binding(id, default))
             .is_ok_and(|c| c.matches_tx(event, tx))

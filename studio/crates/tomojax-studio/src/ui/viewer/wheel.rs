@@ -3,7 +3,7 @@ use super::*;
 use rune::{GesturePhase, MagnifyEvent, Tx, WheelEvent};
 
 /// One toolbar step, matching Rune’s Ctrl+wheel line gesture.
-pub(super) const ZOOM_STEP: f32 = 1.2;
+pub(crate) const ZOOM_STEP: f32 = 1.2;
 
 /// Points of wheel travel in one notch of a mouse wheel, as Rune reports it.
 const NOTCH: f32 = if cfg!(target_os = "linux") { 120. } else { 40. };
