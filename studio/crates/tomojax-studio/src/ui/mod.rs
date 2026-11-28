@@ -6,6 +6,8 @@ mod files;
 mod format;
 #[cfg(test)]
 mod format_tests;
+#[cfg(test)]
+mod input_tests;
 mod inspector;
 pub mod model;
 mod overlays;

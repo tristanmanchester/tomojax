@@ -685,8 +685,11 @@ pub enum UiAction {
     },
     Zoom(f32),
     FitView,
+    /// The pointer travelled `travel` points (right and down positive) across a 3D view of
+    /// `view` points.
     CameraDrag {
-        delta: [f32; 2],
+        travel: [f32; 2],
+        view: [f32; 2],
     },
     SetClip {
         axis: usize,

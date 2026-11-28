@@ -8,14 +8,14 @@ use crate::{
     project::{Asset, Project},
 };
 
-fn runtime(state: AppState, size: (f32, f32)) -> Runtime<AppState> {
+pub(super) fn runtime(state: AppState, size: (f32, f32)) -> Runtime<AppState> {
     let mut runtime = Runtime::new(state, view, size, Env::new(false, 1.));
     runtime.frame(0.);
     runtime.frame(1. / 60.);
     runtime
 }
 
-fn find(runtime: &Runtime<AppState>, key: &str) -> ElementInfo {
+pub(super) fn find(runtime: &Runtime<AppState>, key: &str) -> ElementInfo {
     runtime
         .elements()
         .into_iter()
@@ -32,7 +32,7 @@ fn click(runtime: &mut Runtime<AppState>, key: &str) {
     runtime.frame(1. / 60.);
 }
 
-fn project_state() -> (TempDir, AppState) {
+pub(super) fn project_state() -> (TempDir, AppState) {
     let directory = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
     state.project = Some(Project::open(directory.path(), true).unwrap());
@@ -46,7 +46,7 @@ fn project_state() -> (TempDir, AppState) {
 }
 
 /// Test presentation metadata only: no fixture image enters production code.
-fn viewing_state() -> (TempDir, AppState) {
+pub(super) fn viewing_state() -> (TempDir, AppState) {
     let (directory, mut state) = project_state();
     let path = directory.path().join("specimen.nxs");
     std::fs::write(&path, []).unwrap();

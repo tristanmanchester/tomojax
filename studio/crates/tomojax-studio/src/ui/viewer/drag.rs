@@ -9,24 +9,21 @@ pub(super) fn handle(
     drag: &mut Drag,
     tx: &mut Tx,
 ) {
+    // Middle-drag pans, as in ParaView and 3D Slicer; Shift-drag does too, for a trackpad.
+    let pan = tx.button() == PointerButton::Middle || tx.mods().shift;
     let position = [
         (drag.x / drag.w.max(1.)).clamp(0., 1.),
         (drag.y / drag.h.max(1.)).clamp(0., 1.),
     ];
     if kind != PlaneKind::Volume && s.ui.inspect_tool == InspectTool::Navigate {
-        s.ui.probe = (drag.phase != Phase::Up && tx.button() != PointerButton::Middle)
-            .then_some((mark, position));
+        s.ui.probe = (drag.phase != Phase::Up && !pan).then_some((mark, position));
     }
     if drag.phase == Phase::Down {
         s.ui.drag_last = [0.; 2];
     }
     let delta = [drag.dx - s.ui.drag_last[0], drag.dy - s.ui.drag_last[1]];
     s.ui.drag_last = [drag.dx, drag.dy];
-    if !comparison
-        && kind.axis().is_some()
-        && s.ui.inspect_tool != InspectTool::Navigate
-        && tx.button() != PointerButton::Middle
-    {
+    if !comparison && kind.axis().is_some() && s.ui.inspect_tool != InspectTool::Navigate && !pan {
         if drag.phase == Phase::Up && drag.cancelled() {
             s.dispatch(UiAction::CancelMeasurement, tx);
         } else {
@@ -44,7 +41,7 @@ pub(super) fn handle(
             );
         }
     } else if matches!(drag.phase, Phase::Down | Phase::Move) {
-        if tx.button() == PointerButton::Middle {
+        if pan {
             s.dispatch(
                 UiAction::Pan {
                     delta: [delta[0] / drag.w.max(1.), delta[1] / drag.h.max(1.)],
@@ -63,7 +60,8 @@ pub(super) fn handle(
         } else if kind == PlaneKind::Volume {
             s.dispatch(
                 UiAction::CameraDrag {
-                    delta: [delta[0] * 0.35, delta[1] * 0.35],
+                    travel: delta,
+                    view: [drag.w, drag.h],
                 },
                 tx,
             );

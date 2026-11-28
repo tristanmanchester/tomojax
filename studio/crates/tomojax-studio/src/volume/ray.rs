@@ -265,28 +265,83 @@ impl VolumeGpu {
     }
 }
 
+/// Where the camera stands and looks, in the ray marcher's units: the volume's longest
+/// physical edge spans two units, centred on the origin.
+pub(super) struct Pose {
+    pub eye: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    /// Tangent of half the vertical field of view.
+    pub tangent: f32,
+    pub aspect: f32,
+    pub extent: [f32; 3],
+}
+
+impl Pose {
+    pub(super) fn new(extent: [f32; 3], settings: &VolumeSettings, size: [f32; 2]) -> Self {
+        // Yaw turns the camera about the vertical z axis and pitch raises it; the controller
+        // (`orbit`) chooses their signs so the volume follows the pointer.
+        let yaw = settings.yaw.to_radians();
+        let pitch = settings.pitch.clamp(-89., 89.).to_radians();
+        let direction = Vec3::new(
+            pitch.cos() * yaw.sin(),
+            -pitch.cos() * yaw.cos(),
+            pitch.sin(),
+        );
+        let forward = -direction;
+        let right = forward.cross(Vec3::Z).normalize();
+        let up = right.cross(forward).normalize();
+        let largest = extent.into_iter().fold(0f32, f32::max);
+        let extent = extent.map(|n| n / largest * 2.);
+        let aspect = size[0] / size[1];
+        let tangent = 17.5f32.to_radians().tan();
+        // Fit the physical bounding sphere at 100% zoom, including narrow panels.
+        // Distance stays independent of orbit angle and clipping, so neither interaction
+        // causes apparent automatic zooming or moves the specimen's frame of reference.
+        let radius = Vec3::from_array(extent).length() * 0.5;
+        let limiting_angle = (tangent * aspect.min(1.)).atan();
+        let distance = radius / limiting_angle.sin() * 1.08
+            / settings.zoom.clamp(super::ZOOM[0], super::ZOOM[1]);
+        // Panning slides the camera across the view plane through the volume's centre, by
+        // the pane fraction the pointer moved, so the centre stays under the pointer.
+        let half_height = distance * tangent;
+        let eye = direction * distance - right * (settings.pan[0] * 2. * aspect * half_height)
+            + up * (settings.pan[1] * 2. * half_height);
+        Self {
+            eye,
+            forward,
+            right,
+            up,
+            tangent,
+            aspect,
+            extent,
+        }
+    }
+
+    /// Where a point in the ray marcher's units appears, as fractions of the view from its
+    /// top-left; `None` behind the camera.
+    pub(super) fn project(&self, point: Vec3) -> Option<[f32; 2]> {
+        let v = point - self.eye;
+        let depth = v.dot(self.forward);
+        (depth > 0.).then(|| {
+            let x = v.dot(self.right) / (depth * self.tangent * self.aspect);
+            let y = v.dot(self.up) / (depth * self.tangent);
+            [(x + 1.) * 0.5, (1. - y) * 0.5]
+        })
+    }
+}
+
 fn camera(data: &VolumeData, settings: &VolumeSettings, size: (u32, u32)) -> RayUniform {
-    let yaw = settings.yaw.to_radians();
-    let pitch = settings.pitch.clamp(-89., 89.).to_radians();
-    let direction = Vec3::new(
-        pitch.cos() * yaw.sin(),
-        -pitch.cos() * yaw.cos(),
-        pitch.sin(),
-    );
-    let forward = -direction;
-    let right = forward.cross(Vec3::Z).normalize();
-    let up = right.cross(forward).normalize();
-    let largest = data.extent.into_iter().fold(0f32, f32::max);
-    let extent = data.extent.map(|n| n / largest * 2.);
-    let aspect = size.0 as f32 / size.1 as f32;
-    let tangent = 17.5f32.to_radians().tan();
-    // Fit the physical bounding sphere at 100% zoom, including narrow panels.
-    // Distance stays independent of orbit angle and clipping, so neither interaction
-    // causes apparent automatic zooming or moves the specimen's frame of reference.
-    let radius = Vec3::from_array(extent).length() * 0.5;
-    let limiting_angle = (tangent * aspect.min(1.)).atan();
-    let distance = radius / limiting_angle.sin();
-    let eye = direction * (distance * 1.08 / settings.zoom.clamp(super::ZOOM[0], super::ZOOM[1]));
+    let Pose {
+        eye,
+        forward,
+        right,
+        up,
+        tangent,
+        aspect,
+        extent,
+    } = Pose::new(data.extent, settings, [size.0 as f32, size.1 as f32]);
     let range = data.scalar_range;
     let span = (range[1] - range[0]).max(f32::EPSILON);
     let window = settings
