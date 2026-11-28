@@ -176,27 +176,18 @@ fn serve(opts: Options) -> Result<()> {
                 if let Some(id) = done {
                     session.stream_done(&id);
                 }
-            } else if session.closing.is_some() && session.executor.is_none() {
+            } else if session.shutdown_deadline.is_some() && session.executor.is_none() {
                 if !session.finish_shutdown() {
                     continue;
                 }
                 break;
             }
         }
-        if let Some(at) = session.closing
-            && at.elapsed() > Duration::from_secs(5)
-        {
-            if session.executor.take().is_some() {
-                session.expired();
-            }
-            if at.elapsed() > Duration::from_secs(7) {
-                bail!("worker output stalled during shutdown");
-            }
-        }
+        session.check_shutdown_deadline()?;
         match incoming.recv_timeout(Duration::from_millis(100)) {
             Ok(Event::Input(input)) => {
                 last = Instant::now();
-                if session.closing.is_none() {
+                if session.shutdown_deadline.is_none() {
                     session.input(input);
                 }
             }

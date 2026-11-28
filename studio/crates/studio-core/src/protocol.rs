@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Time for an inline solve to reach its next boundary and publish its checkpoint.
+pub const CHECKPOINT_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Storage {
