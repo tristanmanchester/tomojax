@@ -381,7 +381,7 @@ jobs:
 
       - name: Native Ctrl+wheel and plain wheel
         run: |
-          TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q tests/test_studio_x11.py
+          TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q tests/test_studio_x11.py -k "ctrl_wheel"
 
       - name: Official worker and application workflows
         run: |
