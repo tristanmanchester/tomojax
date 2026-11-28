@@ -1,14 +1,11 @@
 # Changelog
 
-## Unreleased
-
-- Reopening a remote project after its SSH login expires shows **Log in…** in the status bar. Signing in reconnects the project. If the data host stops answering during setup, Studio retries discovery.
-- The connection form opens with the address field focused. Cancelling an SSH prompt takes you back to the addresses you entered. On the first connection to a host, **Cancel** has a visible focus ring and Return cancels.
-- When a data host’s worker is too old for discovery, Studio reports the worker version, the version it needs and how to update it.
-
 ## 1.0.0rc9 (2026-11-28)
 
 - Studio connects to another computer from one form: type its address and, where the site has one, its SSH gateway. Each computer's questions (first-time host key, password, verification code, key passphrase) appear in Studio's window. Studio then reports what it found there: Slurm partitions the account may use, whether a GPU is available, and whether a matching TomoJAX is installed, which it can install. The connection is saved under the host's name. A data host runs Linux on x86-64 or Arm64.
+- Reopening a remote project after its SSH login expires shows **Log in…** in the status bar. Signing in reconnects the project. If the data host stops answering during setup, Studio retries discovery.
+- The connection form opens with the address field focused. Cancelling an SSH prompt takes you back to the addresses you entered. On the first connection to a host, **Cancel** has a visible focus ring and Return cancels.
+- When a data host’s worker is too old for discovery, Studio reports the worker version, the version it needs and how to update it.
 - `tomojax-studio` has a wheel for macOS 13 or later on Apple silicon. Studio on a Mac works on projects whose data is on a Linux machine, and with `tomojax[cpu]` on local projects.
 - In the 2D panes, the wheel moves one image per notch and a trackpad one image per 8 points of travel, Ctrl or Cmd with the wheel and a pinch zoom about the pointer, the left and right arrow keys step whatever the pane shows, a zoomed image fills its pane, and panning cannot move the image out of view.
 - Closing Studio while a job runs in the session keeps the window open and responsive, says whether a checkpoint is being saved or the job is being stopped, and offers **Quit now**.
