@@ -266,7 +266,7 @@ def test_cone_raw_slab_early_close_keeps_completed_result(backend):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("method", ["fourier", "fbp"])
-def test_visible_devices_share_slabs_without_partitioning_calibration(method):
+def test_visible_devices_share_slabs_without_partitioning_calibration(method, tmp_path):
     import jax
 
     devices = jax.local_devices()
@@ -298,3 +298,50 @@ def test_visible_devices_share_slabs_without_partitioning_calibration(method):
             owners.update(block.scan.projections.devices())
             np.testing.assert_allclose(block.volume, volume, atol=3e-7, rtol=2e-6)
     assert len(owners) >= 2
+
+    from tomojax.io.api import NXTomoMetadata, slab_volume
+
+    expected = np.concatenate([v for _, v in reference])
+    path = tmp_path / "volume.nxs"
+    with slab_volume(path, NXTomoMetadata(), expected.shape) as output:
+        output[0] = -3
+        assert output[0, 0, 0] == -3
+        with tj.reconstruct_slabs(frames, method) as slabs:
+            slabs.write_to(output)
+        np.testing.assert_allclose(output[:], expected, atol=3e-7, rtol=2e-6)
+    with h5py.File(path) as file:
+        np.testing.assert_allclose(file["entry/volume/data"][:], expected, atol=3e-7, rtol=2e-6)
+
+    # An ordinary HDF5 file may cache earlier reads in its data sieve.
+    with h5py.File(tmp_path / "existing.h5", "w") as file:
+        output = file.create_dataset("v", data=np.full_like(expected, -7))
+        assert output[0, 0, 0] == -7
+        with tj.reconstruct_slabs(frames, method) as slabs:
+            slabs.write_to(output)
+        np.testing.assert_allclose(output[:], expected, atol=3e-7, rtol=2e-6)
+
+    target = np.zeros_like(expected)
+    target.flags.writeable = False
+    with (
+        tj.reconstruct_slabs(frames, method) as slabs,
+        pytest.raises(ValueError, match="read-only"),
+    ):
+        slabs.write_to(target)
+
+
+def test_write_remaining_slabs_preserves_prefix_and_checks_destination_shape():
+    grid = tj.Grid(11, 11, 7, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, tj.Detector(11, 7, 1, 1), np.arange(18) * 10.0)
+    counts = np.random.default_rng(783).uniform(200, 950, (18, 7, 11)).astype(np.float32)
+    frames = tj.Frames(counts, geometry, white_level=1000)
+    config = FourierConfig(backend="numpy", slices_per_batch=2)
+    with tj.reconstruct_slabs(frames, "fourier", config=config) as slabs:
+        expected = np.concatenate([s.volume for _, s in slabs])
+    target = np.full(grid.shape, -17, np.float32)
+    with tj.reconstruct_slabs(frames, "fourier", config=config) as slabs:
+        with pytest.raises(ValueError, match="shape"):
+            slabs.write_to(target[:, :, :-1])
+        first, _ = next(slabs)
+        slabs.write_to(target)
+    np.testing.assert_array_equal(target[first], -17)
+    np.testing.assert_array_equal(target[first.stop :], expected[first.stop :])

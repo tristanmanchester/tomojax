@@ -7,15 +7,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from tomojax import progress
 from tomojax._scan.records import saved_info
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from contextlib import AbstractContextManager
     from pathlib import Path
 
     import tomojax as tj
+    from tomojax._workflow.slab_output import ReconstructionSlabs
 
 
 def write_raw_volume(
@@ -23,7 +22,7 @@ def write_raw_volume(
     frames: tj.Frames,
     grid: tj.Grid,
     method: str,
-    slabs: AbstractContextManager[Iterator[tuple[slice, tj.Reconstruction]]],
+    slabs: AbstractContextManager[ReconstructionSlabs],
     *,
     info: dict[str, object],
     processing_record: AbstractContextManager[object],
@@ -52,12 +51,7 @@ def write_raw_volume(
                     kept, mode="r+" if kept.exists() else "w+", dtype=np.float32, shape=volume.shape
                 )
             )
-            for interval, slab in finished:
-                target[interval] = slab.volume
-                if isinstance(target, np.memmap):
-                    target.flush()
-                del slab
-                progress.check_canceled()  # a pause holds here; a cancel waits for the save
+            finished.write_to(target)
         if isinstance(target, np.memmap):
             for start in range(0, len(target), 16):
                 volume[start : start + 16] = target[start : start + 16]

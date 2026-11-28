@@ -1,0 +1,3 @@
+from . import _FileID, h5p
+
+def create(name: bytes, *, fapl: h5p.PropFAID) -> _FileID: ...

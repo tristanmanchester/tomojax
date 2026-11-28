@@ -7,7 +7,7 @@ from typing import Any, BinaryIO, Literal, Protocol, overload
 import numpy as np
 from numpy.typing import DTypeLike
 
-from . import h5d as h5d, h5o as h5o, h5p as h5p
+from . import h5d as h5d, h5f as h5f, h5o as h5o, h5p as h5p
 
 class AttributeManager(MutableMapping[str, object]):
     @overload
@@ -111,10 +111,12 @@ class Group:
     def values(self) -> ValuesView[Dataset | Group | None]: ...
 
 class _FileID(Protocol):
+    def get_access_plist(self) -> h5p.PropFAID: ...
     def reopen(self) -> _FileID: ...
     def get_vfd_handle(self) -> int: ...
 
 class File(Group):
+    def flush(self) -> None: ...
     id: _FileID
     mode: str
     filename: str

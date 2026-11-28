@@ -52,6 +52,7 @@ from tomojax._scan.model import (
 )
 from tomojax._scan.simulation import Simulation
 from tomojax._typed_arrays import Device
+from tomojax._workflow.slab_output import ReconstructionSlabs
 from tomojax.alignment import AlignConfig
 from tomojax.core.input_files import check_output, reading
 from tomojax.core.registration import SlabPlanes, recorded_length_unit, registration
@@ -774,14 +775,16 @@ def reconstruct_slabs(
     flat_weights: FlatWeighting = FLAT_WEIGHTS,
     checkpoint: str | PathLike[str] | None = None,
     info: dict[str, object] | None = None,
-) -> AbstractContextManager[Iterator[tuple[slice, Reconstruction]]]:
+) -> AbstractContextManager[ReconstructionSlabs]:
     """Correct raw frames and reconstruct bounded z slabs.
 
     Use ``with reconstruct_slabs(frames, "fbp", ...) as slabs:`` and iterate
     over ``(z_slice, reconstruction)``. The slice indexes the requested output
     grid; each reconstruction retains its physical global grid, genuine corrected
     source rows (including interpolation neighbors), and correction records.
-    Volumes are owned float32 host arrays. Write or consume each slab as it
+    ``slabs.write_to(target)`` consumes the remaining slabs into a writable
+    array of the output grid shape. Multiple GPUs write disjoint z intervals
+    concurrently. Volumes are owned float32 host arrays. Write or consume each slab as it
     arrives: accumulating every yielded :class:`Reconstruction` retains both its
     volume and its corrected source rows in memory.
 
@@ -953,7 +956,7 @@ def _reconstruct_slabs_context(
     flat_weights: FlatWeighting,
     checkpoint: str | PathLike[str] | None,
     info: dict[str, object] | None,
-) -> Iterator[Iterator[tuple[slice, Reconstruction]]]:
+) -> Iterator[ReconstructionSlabs]:
     from tomojax.core.checkpoint import checkpointing, keep_checkpoint
     from tomojax.core.devices import sharing
     from tomojax.corrections.api import corrected_row_source
@@ -1028,7 +1031,7 @@ def _reconstruct_slabs_context(
                 closing(completed),
                 closing(_slab_results(completed, frames, target, method, cfg)) as output,
             ):
-                yield output
+                yield ReconstructionSlabs(output, target.shape)
                 if inspect.getgeneratorstate(output) != inspect.GEN_CLOSED:
                     keep_checkpoint()  # the caller stopped early: later slabs remain
 

@@ -115,7 +115,8 @@ def raw_slab_storage(
     plane_stack = 4 * depth * grid.nx * grid.ny
     # Two corrected inputs and output slabs can be in flight on each worker.
     working += (raw_itemsize + 8) * views * rows * detector.nu + 2 * plane_stack
-    host = host_inputs + (1 + 2 * max(1, len(cards))) * plane_stack
+    writers = len(cards) if len(cards) > 1 else 0
+    host = host_inputs + (1 + 2 * max(1, len(cards)) + writers) * plane_stack
     return Placement(
         cards, "slabbed", host + (working if cpu else 0), 0 if cpu else working, snapshot
     )
