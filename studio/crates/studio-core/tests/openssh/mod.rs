@@ -89,20 +89,7 @@ impl Server {
             ),
         );
         fs::write(d.join("sshd.conf"),format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {host}/host\nPidFile {host}/sshd.pid\nAuthorizedKeysFile {host}/client.pub\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nForceCommand {host}/remote\n")).unwrap();
-        let mut daemon = Command::new(sshd);
         if password {
-            // Only the daemon sees this fixture account database. The user running
-            // the test needs no privileges, and their real password is never used.
-            let name =
-                String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
-            let passwd = fs::read_to_string("/etc/passwd").unwrap().lines().map(|line| {
-                let mut fields: Vec<_> = line.split(':').collect();
-                if fields.first() == Some(&name.trim()) {
-                    fields[1] = "$6$studio-fixture$5GQOeYuevumX5yolua4T4ZxZDu2ehkwWINlVPxP8d.KEnR2T8UoHTRJCNV0dgwTiTNghv8kWVR8ZJoinrL1Eu/";
-                }
-                fields.join(":")
-            }).collect::<Vec<_>>().join("\n");
-            fs::write(d.join("passwd"), format!("{passwd}\n")).unwrap();
             let conf = d.join("sshd.conf");
             fs::write(
                 &conf,
@@ -112,30 +99,8 @@ impl Server {
                 ),
             )
             .unwrap();
-            daemon = Command::new("bwrap");
-            daemon
-                .args([
-                    "--die-with-parent",
-                    "--ro-bind",
-                    "/",
-                    "/",
-                    "--dev",
-                    "/dev",
-                    "--proc",
-                    "/proc",
-                    "--bind",
-                ])
-                .arg(d)
-                .arg(d)
-                .arg("--ro-bind")
-                .arg(d.join("passwd"))
-                .arg("/etc/passwd");
-            if Path::new("/etc/shadow").exists() {
-                daemon.args(["--ro-bind", "/dev/null", "/etc/shadow"]);
-            }
-            daemon.arg(sshd);
         }
-        let mut child = daemon
+        let mut child = Command::new(sshd)
             .args(["-D", "-e", "-f"])
             .arg(d.join("sshd.conf"))
             .stderr(Stdio::piped())
@@ -253,8 +218,16 @@ fn encrypted_key_login_reuse_refusals_and_silent_inner_hop() {
 fn password_login_on_both_hosts_is_reused() {
     // The fixture password is accepted only on a private loopback network.
     // Both the client and sshd run inside it with a fresh /tmp.
-    if std::env::var_os("TOMOJAX_TEST_PRIVATE_LOOPBACK").is_none() {
+    let namespace = fs::read_link("/proc/self/ns/net").unwrap();
+    if let Some(parent) = std::env::var_os("TOMOJAX_TEST_PRIVATE_LOOPBACK") {
+        assert_ne!(
+            namespace,
+            Path::new(&parent),
+            "fixture needs a private network"
+        );
+    } else {
         let sandbox = [
+            "--die-with-parent",
             "--unshare-net",
             "--ro-bind",
             "/",
@@ -266,45 +239,59 @@ fn password_login_on_both_hosts_is_reused() {
             "--tmpfs",
             "/tmp",
         ];
-        // The server starts in a sandbox of its own inside this one, so probe the nesting.
         if !Command::new("bwrap")
             .args(sandbox)
-            .args([
-                "bwrap",
-                "--ro-bind",
-                "/",
-                "/",
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "true",
-            ])
+            .arg("true")
             .output()
             .is_ok_and(|o| o.status.success())
         {
-            eprintln!(
-                "Skipping isolated password fixture: nested private loopback sandbox unavailable"
+            assert!(
+                std::env::var_os("TOMOJAX_TEST_REQUIRE_PASSWORD_SSH").is_none(),
+                "private loopback unavailable"
             );
+            eprintln!("Skipping isolated password fixture: private loopback unavailable");
             return;
         }
-        success(
-            Command::new("bwrap")
-                .args(sandbox)
-                .arg(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "openssh::password_login_on_both_hosts_is_reused",
-                    "--nocapture",
-                ])
-                .env("TMPDIR", "/tmp")
-                .env("TOMOJAX_TEST_PRIVATE_LOOPBACK", "1")
-                .output()
-                .unwrap(),
-        );
+        // Both SSH endpoints see this account database inside one mount and network namespace.
+        let account =
+            String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
+        let passwd = fs::read_to_string("/etc/passwd").unwrap().lines().map(|line| {
+            let mut fields: Vec<_> = line.split(':').collect();
+            if fields.first() == Some(&account.trim()) {
+                fields[1] = "$6$studio-fixture$5GQOeYuevumX5yolua4T4ZxZDu2ehkwWINlVPxP8d.KEnR2T8UoHTRJCNV0dgwTiTNghv8kWVR8ZJoinrL1Eu/";
+            }
+            fields.join(":")
+        }).collect::<Vec<_>>().join("\n");
+        let file = tempfile::NamedTempFile::new().unwrap();
+        fs::write(file.path(), format!("{passwd}\n")).unwrap();
+        let mut child = Command::new("bwrap");
+        child
+            .args(sandbox)
+            .arg("--ro-bind")
+            .arg(file.path())
+            .arg("/etc/passwd");
+        if Path::new("/etc/shadow").exists() {
+            child.args(["--ro-bind", "/dev/null", "/etc/shadow"]);
+        }
+        let result = child
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "openssh::password_login_on_both_hosts_is_reused",
+                "--nocapture",
+            ])
+            .env("TMPDIR", "/tmp")
+            .env("TOMOJAX_TEST_PRIVATE_LOOPBACK", namespace)
+            .output()
+            .unwrap();
+        success(result);
         return;
     }
     let Some(server) = Server::with_password(true) else {
+        assert!(
+            std::env::var_os("TOMOJAX_TEST_REQUIRE_PASSWORD_SSH").is_none(),
+            "missing sshd"
+        );
         return;
     };
     let root = server.f.root.path();

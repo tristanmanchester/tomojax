@@ -180,11 +180,20 @@ class _Window:
             controls = _visible_controls(self.trace)
             if (key in controls) == visible:
                 return controls.get(key, (0, 0))
-            assert self.app.poll() is None and time.monotonic() < deadline, (
-                key,
-                visible,
-                controls.keys(),
-            )
+            if self.app.poll() is not None or time.monotonic() >= deadline:
+                trace = self.trace.read_bytes() if self.trace.exists() else None
+                threads = subprocess.run(
+                    ["ps", "-L", "-p", str(self.app.pid), "-o", "comm,state,wchan"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                raise AssertionError(
+                    f"{key=} {visible=} controls={list(controls)} pid={self.app.pid} "
+                    f"returncode={self.app.returncode} trace={self.trace} "
+                    f"size={len(trace) if trace is not None else 'missing'} "
+                    f"first_bytes={trace[:300] if trace else trace!r}\n{threads.stdout}"
+                )
             time.sleep(0.03)
 
     def click(self, key: str) -> None:
