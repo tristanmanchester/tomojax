@@ -5,7 +5,9 @@ mod command;
 mod config;
 mod deploy;
 mod diagnostics;
+mod discovery;
 pub use deploy::worker_path;
+pub use discovery::{Discovery, inspect_host};
 pub mod process;
 mod prompt;
 pub use prompt::{Challenge, SshPrompt, relay_prompt};
@@ -15,7 +17,7 @@ mod stream;
 mod supervisor;
 mod terminal;
 
-pub use auth::Login;
+pub use auth::{SetupReply, SetupStep, SetupTask};
 pub use config::Profile;
 use std::{fmt, io, path::Path, process::Command};
 pub use supervisor::{Owner, State};
@@ -61,6 +63,11 @@ impl Failure {
                 "The host key has changed. SSH stopped because another computer may be answering at this address. Verify the new fingerprint with your site administrator before updating the trusted key.",
             );
         }
+        if message.contains("administratively prohibited") {
+            return Self::blocked(
+                "The SSH gateway refused forwarding to the data host. Ask your site for a gateway that permits this connection or use a direct address.",
+            );
+        }
         let status = if auth::refused(message) {
             Status::LoginNeeded
         } else {
@@ -96,7 +103,7 @@ pub fn connect(
     executable: impl FnOnce(&Profile) -> Result<String, Failure>,
     askpass: Option<&Path>,
 ) -> Result<i32, Failure> {
-    let draft = matches!(args, [option, flag] if flag == "--profile-stdin" && option == "--login");
+    let draft = matches!(args, [option, flag] if flag == "--profile-stdin" && matches!(option.as_str(), "--login" | "--discover" | "--install-cpu" | "--install-gpu"));
     let (name, option) = match args {
         [name] => (name, ""),
         [option, flag] if draft => (flag, option.as_str()),
@@ -126,8 +133,12 @@ pub fn connect(
         }
         return Ok(0);
     }
-    if option == "--install" {
-        let python = deploy::install(route.as_ref())?;
+    if matches!(option, "--install" | "--install-gpu" | "--install-cpu") {
+        let python = deploy::install(route.as_ref(), option != "--install-cpu")?;
+        if draft {
+            println!("{}", serde_json::Value::String(python));
+            return Ok(0);
+        }
         println!("python = {}", toml::Value::String(python));
         return Ok(0);
     }
@@ -135,6 +146,33 @@ pub fn connect(
         eprintln!("Checking the worker on {host}…");
     }
     let program = executable(&profile)?;
+    if option == "--discover" {
+        let route = route.ok_or_else(|| Failure::blocked("Enter a remote computer address."))?;
+        let mut args = vec![program, "discover".into()];
+        if let Some(python) = &profile.python {
+            args.push(python.clone());
+        }
+        let depth = profile.hops().len();
+        let output = command::run_probe(
+            &mut route.command(
+                depth,
+                format!("exec {}", command::shell_command(&args)),
+                true,
+            ),
+            std::time::Duration::from_secs(300),
+            diagnostics::Stage::Ssh(command::STARTUP),
+            false,
+            std::process::Stdio::null(),
+        )?;
+        if output.code == Some(255) {
+            return Err(route.classify(Failure::ssh(&output.err), depth));
+        }
+        if !output.success {
+            return Err(Failure::blocked(output.err));
+        }
+        println!("{}", output.out);
+        return Ok(0);
+    }
     let mut command = if let Some(route) = &route {
         route.worker(&profile, &program)
     } else {

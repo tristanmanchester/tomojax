@@ -68,7 +68,9 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
     state.file_action(Action::NewConnection, tx).unwrap();
     state.files.editor[1] = rune::TextEdit::new(DATA);
     state.files.gateway = rune::TextEdit::new(GATEWAY);
-    state.file_action(Action::Connect, tx).unwrap();
+    state
+        .file_action(Action::Setup(files::SetupAction::Connect), tx)
+        .unwrap();
     let start = Instant::now();
     let mut rt = rune::Runtime::new(
         state,

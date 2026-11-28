@@ -26,40 +26,67 @@ pub(super) fn refused(message: &str) -> bool {
 }
 
 use super::{
-    Failure, Profile,
+    Discovery, Failure, Profile, Status,
     process::{own_group, terminate},
 };
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom},
-    process::{Child, ExitStatus, Stdio},
+    io::{self, Seek},
+    process::{Child, Stdio},
 };
 
-pub struct Login {
-    child: Option<Child>,
-    diagnostics: File,
-    prompts: super::prompt::Prompts,
-    answered_at: u64,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    Login,
+    Discover,
+    Install { gpu: bool },
 }
-impl Login {
-    pub fn start(worker: &Path, name: &str, helper: &Path) -> Result<Self, Failure> {
+pub enum SetupReply {
+    LoggedIn,
+    Discovered(Discovery),
+    Installed(String),
+}
+
+pub struct SetupTask {
+    pub step: SetupStep,
+    child: Option<Child>,
+    prompts: Option<super::prompt::Prompts>,
+    answered_at: u64,
+    diagnostics: File,
+    output: File,
+}
+impl SetupTask {
+    pub fn login(worker: &Path, name: &str, helper: &Path) -> Result<Self, Failure> {
         let mut command = Command::new(worker);
         command.args(["connect", name, "--login"]);
-        Self::spawn(command, None, helper)
+        Self::spawn(command, None, helper, SetupStep::Login)
     }
 
-    pub fn draft(worker: &Path, profile: &Profile, helper: &Path) -> Result<Self, Failure> {
+    pub fn draft(
+        worker: &Path,
+        profile: &Profile,
+        helper: &Path,
+        step: SetupStep,
+    ) -> Result<Self, Failure> {
+        let option = match step {
+            SetupStep::Login => "--login",
+            SetupStep::Discover => "--discover",
+            SetupStep::Install { gpu: true } => "--install-gpu",
+            SetupStep::Install { gpu: false } => "--install-cpu",
+        };
         let mut command = Command::new(worker);
-        command.args(["connect", "--login", "--profile-stdin"]);
-        Self::spawn(command, Some(profile), helper)
+        command.args(["connect", option, "--profile-stdin"]);
+        Self::spawn(command, Some(profile), helper, step)
     }
 
     fn spawn(
         mut command: Command,
         profile: Option<&Profile>,
         helper: &Path,
+        step: SetupStep,
     ) -> Result<Self, Failure> {
         let diagnostics = tempfile::tempfile()?;
+        let output = tempfile::tempfile()?;
         let input = if let Some(profile) = profile {
             let mut input = tempfile::tempfile()?;
             serde_json::to_writer(&input, profile).map_err(|e| Failure::blocked(e.to_string()))?;
@@ -70,33 +97,56 @@ impl Login {
         };
         command
             .stdin(input)
-            .stdout(Stdio::null())
+            .stdout(output.try_clone()?)
             .stderr(diagnostics.try_clone()?);
-        askpass(&mut command, Some(helper));
-        let prompts = super::prompt::Prompts::open(&mut command)?;
+        let prompts = if step == SetupStep::Login {
+            askpass(&mut command, Some(helper));
+            Some(super::prompt::Prompts::open(&mut command)?)
+        } else {
+            None
+        };
         let child = own_group(&mut command).spawn()?;
         Ok(Self {
             child: Some(child),
-            diagnostics,
             prompts,
             answered_at: 0,
+            diagnostics,
+            output,
+            step,
         })
     }
 
-    pub fn next_prompt(&mut self) -> Result<Option<super::SshPrompt>, Failure> {
-        use std::os::unix::fs::FileExt;
-        let end = self.diagnostics.metadata()?.len();
-        let start = self.answered_at.max(end.saturating_sub(4096));
-        let mut bytes = vec![0; end.saturating_sub(start) as usize];
-        let n = self.diagnostics.read_at(&mut bytes, start)?;
-        self.prompts.poll(&String::from_utf8_lossy(&bytes[..n]))
-    }
-    pub fn answer(&mut self, answer: &str) -> Result<(), Failure> {
-        self.answered_at = self.diagnostics.metadata()?.len();
-        self.prompts.answer(answer)
+    pub fn progress(&self) -> io::Result<String> {
+        self.diagnostics_since(0, 65536)
     }
 
-    pub fn poll(&mut self) -> Result<Option<(ExitStatus, String)>, Failure> {
+    fn diagnostics_since(&self, start: u64, limit: u64) -> io::Result<String> {
+        // pread leaves the child's shared write offset untouched.
+        use std::os::unix::fs::FileExt;
+        let end = self.diagnostics.metadata()?.len();
+        let begin = start.max(end.saturating_sub(limit));
+        let mut bytes = vec![0; end.saturating_sub(begin) as usize];
+        let size = self.diagnostics.read_at(&mut bytes, begin)?;
+        Ok(String::from_utf8_lossy(&bytes[..size]).trim().into())
+    }
+
+    pub fn next_prompt(&mut self) -> Result<Option<super::SshPrompt>, Failure> {
+        let reason = self.diagnostics_since(self.answered_at, 4096)?;
+        match &mut self.prompts {
+            Some(prompts) => prompts.poll(&reason),
+            None => Ok(None),
+        }
+    }
+
+    pub fn answer(&mut self, answer: &str) -> Result<(), Failure> {
+        self.answered_at = self.diagnostics.metadata()?.len();
+        self.prompts
+            .as_mut()
+            .ok_or_else(Failure::interrupted)?
+            .answer(answer)
+    }
+
+    pub fn poll(&mut self) -> Result<Option<SetupReply>, Failure> {
         let Some(status) = self
             .child
             .as_mut()
@@ -105,21 +155,50 @@ impl Login {
         else {
             return Ok(None);
         };
-        let offset = self.diagnostics.metadata()?.len().saturating_sub(65536);
-        self.diagnostics.seek(SeekFrom::Start(offset))?;
-        let mut bytes = Vec::new();
-        self.diagnostics
-            .by_ref()
-            .take(65536)
-            .read_to_end(&mut bytes)?;
-        let log = String::from_utf8_lossy(&bytes);
-        let detail = log
-            .rsplit_once("TomoJAX login failed: ")
-            .map_or(log.as_ref(), |(_, error)| error);
-        Ok(Some((status, detail.trim().into())))
+        if !status.success() {
+            let kind = match status.code() {
+                Some(3) => Status::LoginNeeded,
+                Some(5) => Status::Blocked,
+                Some(6) => Status::InnerRefusal,
+                Some(130) => Status::Interrupted,
+                _ => Status::Transient,
+            };
+            let diagnostic = self.progress()?;
+            let detail = if matches!(self.step, SetupStep::Install { .. }) {
+                diagnostic.lines().last().unwrap_or("").to_owned()
+            } else {
+                diagnostic
+                    .rsplit_once("TomoJAX login failed: ")
+                    .map_or(diagnostic.as_str(), |(_, detail)| detail)
+                    .to_owned()
+            };
+            return Err(Failure::new(
+                kind,
+                if detail.is_empty() {
+                    format!("The connection process ended with {status}. Try connecting again.")
+                } else {
+                    detail
+                },
+            ));
+        }
+        self.output.rewind()?;
+        let invalid = |e: serde_json::Error| {
+            Failure::blocked(format!(
+                "The connection process returned an unreadable reply: {e}"
+            ))
+        };
+        Ok(Some(match self.step {
+            SetupStep::Login => SetupReply::LoggedIn,
+            SetupStep::Discover => {
+                SetupReply::Discovered(serde_json::from_reader(&self.output).map_err(invalid)?)
+            }
+            SetupStep::Install { .. } => {
+                SetupReply::Installed(serde_json::from_reader(&self.output).map_err(invalid)?)
+            }
+        }))
     }
 }
-impl Drop for Login {
+impl Drop for SetupTask {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take()
             && matches!(child.try_wait(), Ok(None))

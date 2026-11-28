@@ -24,6 +24,7 @@ glam = "0.30"
 tempfile.workspace = true
 
 [dev-dependencies]
+sha2 = "0.10"
 proptest.workspace = true
 tomojax-io.workspace = true
 hdf5 = { package = "hdf5-metno", version = "0.15", features = ["lzf"] }

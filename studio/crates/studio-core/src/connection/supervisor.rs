@@ -1,5 +1,5 @@
 // Ported from T3 Code (MIT, © 2026 T3 Tools Inc.), packages/client-runtime/src/connection/{supervisor,presentation}.ts at d2c44031. See THIRD_PARTY_NOTICES.md.
-use super::auth::Login;
+use super::auth::SetupTask;
 use crate::engine::{Engine, EngineEvent, Wake, WorkerCommand};
 use serde_json::{Value, json};
 use std::{
@@ -83,7 +83,7 @@ pub struct Owner {
     wake: Wake,
     retry: Retry,
     engine: Option<Engine>,
-    login: Option<Login>,
+    login: Option<SetupTask>,
     next_ping: Instant,
     ping: Option<(String, Instant)>,
     diagnostic: String,
@@ -152,14 +152,15 @@ impl Owner {
         if self.login.is_some() || self.engine.is_some() {
             return Err("The connection already has an active attempt".into());
         }
-        self.login =
-            Some(Login::start(&self.worker, &self.profile, askpass).map_err(|e| e.to_string())?);
+        self.login = Some(
+            SetupTask::login(&self.worker, &self.profile, askpass).map_err(|e| e.to_string())?,
+        );
         self.retry.state = State::LoggingIn;
         (self.wake)();
         Ok(())
     }
 
-    pub fn active_login(&mut self) -> Option<&mut Login> {
+    pub fn active_login(&mut self) -> Option<&mut SetupTask> {
         self.login.as_mut()
     }
     pub fn cancel_login(&mut self) {
@@ -175,13 +176,9 @@ impl Owner {
         };
         match login.poll() {
             Ok(None) => return,
-            Ok(Some((status, message))) => {
-                self.diagnostic = message;
-                if status.success() {
-                    self.retry.state = State::Waiting(now);
-                } else {
-                    self.retry.exited(status.code(), now, fastrand::f64());
-                }
+            Ok(Some(_)) => {
+                self.diagnostic.clear();
+                self.retry.state = State::Waiting(now);
             }
             Err(e) => {
                 self.diagnostic = e.message;

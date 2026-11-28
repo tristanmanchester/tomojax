@@ -43,6 +43,21 @@ if [[ "$cmd" == scheduler ]]; then
     done
 fi
 if [[ -e "$root/offline" ]]; then echo 'controller offline' >&2; exit 1; fi
+if [[ "$cmd" == sinfo ]]; then
+    [[ "$*" == "--local --noheader --format=%P|%a|%G" ]] || exit 2
+    cat "$root/partitions"
+    exit
+fi
+if [[ "$cmd" == sbatch && "$1" == --test-only ]]; then
+    [[ "${*: -1}" == "--wrap=true" ]] || exit 2
+    access=cpu
+    for arg in "$@"; do
+        case "$arg" in --partition=*) partition=${arg#*=};; --gres=gpu:1) access=gpu;; esac
+    done
+    if [[ -f "$root/allow-$partition-$access" ]]; then exit 0; fi
+    echo "Invalid account or account/partition combination" >&2
+    exit 1
+fi
 name= user= cluster= output= numeric=
 for arg in "$@"; do
     case "$arg" in
