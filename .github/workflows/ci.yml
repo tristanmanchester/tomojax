@@ -348,9 +348,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libhdf5-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool
-          # The SSH login tests give their servers a private loopback network with bwrap,
-          # which needs unprivileged user namespaces; Ubuntu's AppArmor default forbids them.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
 
       - name: Select software Vulkan adapter

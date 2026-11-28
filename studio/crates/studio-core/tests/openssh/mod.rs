@@ -266,13 +266,26 @@ fn password_login_on_both_hosts_is_reused() {
             "--tmpfs",
             "/tmp",
         ];
+        // The server starts in a sandbox of its own inside this one, so probe the nesting.
         if !Command::new("bwrap")
             .args(sandbox)
-            .arg("true")
-            .status()
-            .is_ok_and(|s| s.success())
+            .args([
+                "bwrap",
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "true",
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success())
         {
-            eprintln!("Skipping isolated password fixture: private loopback unavailable");
+            eprintln!(
+                "Skipping isolated password fixture: nested private loopback sandbox unavailable"
+            );
             return;
         }
         success(
