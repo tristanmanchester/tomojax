@@ -251,10 +251,16 @@ fn comparison_uses_each_result_grid_when_the_active_asset_has_no_plane() {
     let runtime = runtime(state, (1180., 780.));
     for (mark, aspect) in [(6, 1.), (7, 1.5)] {
         let canvas = find(&runtime, &format!("scientific-canvas-{mark}"));
-        assert!(
-            (canvas.rect[2] / canvas.rect[3] - aspect).abs() < 0.01,
-            "{canvas:?}"
+        let side = runtime.state.model.comparison_planes[usize::from(mark == 7)]
+            .as_ref()
+            .unwrap();
+        assert!((side.aspect() - aspect).abs() < 0.01, "{canvas:?}");
+        let drawn = crate::imaging::image_rect(
+            canvas.rect,
+            side.aspect(),
+            &crate::imaging::DisplaySettings::default(),
         );
+        assert!((drawn[2] / drawn[3] - aspect).abs() < 0.01, "{drawn:?}");
         assert!(canvas.visible[2] > 200. && canvas.visible[3] > 150.);
     }
     assert!(

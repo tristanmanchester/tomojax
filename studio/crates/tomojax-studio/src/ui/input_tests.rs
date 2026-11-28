@@ -5,6 +5,7 @@ use rune::{Key, KeyEvent, MagnifyEvent, Mods, PhysicalInput, PointerButton, Runt
 use super::{
     model::*,
     tests::{click, find, runtime, viewing_state},
+    viewer::fit::Fit,
 };
 use crate::AppState;
 
@@ -280,9 +281,21 @@ fn the_next_image_key_steps_whatever_the_main_pane_shows() {
     }
 }
 
-/// The image coordinate, as fractions of the image, under a point of the main pane.
+/// Where the image sits in the main pane.
+fn main_fit(runtime: &Runtime<AppState>) -> Fit {
+    if runtime.state.ui.main_view == PlaneKind::Volume {
+        return Fit::WHOLE;
+    }
+    let rect = main_pane(runtime);
+    let aspect = runtime.state.model.planes[&runtime.state.ui.main_view].aspect();
+    Fit::new(Some([rect[2], rect[3]]), aspect)
+}
+
+/// The image coordinate, as fractions of the image, under a point of the main pane given in
+/// fractions of the pane.
 fn under(runtime: &Runtime<AppState>, at: [f32; 2]) -> [f32; 2] {
-    runtime.state.display_settings().source_uv(at)
+    let frame = main_fit(runtime).to_frame(at);
+    runtime.state.display_settings().source_uv(frame)
 }
 
 #[test]
@@ -328,4 +341,37 @@ fn an_arrow_key_on_the_image_slider_moves_one_slice() {
     });
     runtime.frame(1. / 60.);
     assert_eq!(runtime.state.ui.display.indices[0], start + 1);
+}
+
+#[test]
+fn a_zoomed_image_reaches_the_edges_of_its_pane() {
+    let mut runtime = view_runtime(PlaneKind::Axial);
+    let pane = main_pane(&runtime);
+    let aspect = runtime.state.model.planes[&PlaneKind::Axial].aspect();
+    let drawn = |runtime: &Runtime<AppState>| {
+        crate::imaging::image_rect(pane, aspect, &runtime.state.display_settings())
+    };
+    // At 100% the image fits; the wide pane leaves bands either side of it.
+    let fitted = drawn(&runtime);
+    assert!(fitted[0] > pane[0] + 50., "{fitted:?} in {pane:?}");
+    for _ in 0..4 {
+        wheel_at(
+            &mut runtime,
+            [0.5; 2],
+            WheelEvent::new(0., NOTCH).precise(false).mods(Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                ..Default::default()
+            }),
+        );
+    }
+    let zoomed = drawn(&runtime);
+    assert!(
+        zoomed[0] <= pane[0] && zoomed[0] + zoomed[2] >= pane[0] + pane[2],
+        "the zoomed image covers the pane: {zoomed:?} in {pane:?}"
+    );
+    // A point near the pane's left edge, outside the square the image fitted, now shows
+    // the image, and the pointer there reads it.
+    let edge = under(&runtime, [0.03, 0.5]);
+    assert!((0. ..=1.).contains(&edge[0]), "{edge:?}");
 }
