@@ -2,6 +2,7 @@
 mod drag;
 mod labels;
 mod marks;
+mod wheel;
 use labels::{axes_label, plane_title};
 use marks::{cursor_lines, curtain, measurements};
 use rune::{El, PointerButton, Shape, canvas, col, el, row};
@@ -519,36 +520,13 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             .on_drag(move |s: &mut AppState, event, tx| {
                 drag::handle(s, kind, mark, comparison, event, tx)
             })
-            .on_wheel(move |s: &mut AppState, event, tx| {
-                if event.mods.cmd || kind == PlaneKind::Volume {
-                    s.dispatch(UiAction::Zoom((-event.dy * 0.005).exp().clamp(0.5, 2.)), tx);
-                } else if event.dy.abs() > 0.1 {
-                    let step = if event.dy > 0. { 1 } else { -1 };
-                    if let Some(axis) = kind.axis() {
-                        s.dispatch(UiAction::StepSlice { axis, delta: step }, tx);
-                    } else if kind == PlaneKind::Projection {
-                        let next =
-                            s.ui.display
-                                .projection_index
-                                .saturating_add_signed(step as isize);
-                        s.dispatch(UiAction::SetProjectionIndex(next), tx);
-                    } else {
-                        let next =
-                            s.ui.display
-                                .sinogram_row
-                                .saturating_add_signed(step as isize);
-                        s.dispatch(UiAction::SetSinogramRow(next), tx);
-                    }
-                }
-                tx.instant();
-                true
-            })
-            .on_magnify(|s: &mut AppState, event, tx| {
-                s.dispatch(UiAction::Zoom((1. + event.delta).max(0.01)), tx);
-                tx.instant();
-                true
-            })
+            .on_wheel(move |s: &mut AppState, event, tx| wheel::handle(s, kind, &event, tx))
             .on_double_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::FitView, tx));
+        // Only macOS delivers trackpad pinches. Elsewhere Rune hands Ctrl + wheel to a pinch
+        // handler with the wheel's sign reversed, so there Ctrl + wheel stays a wheel.
+        if cfg!(target_os = "macos") {
+            surface = surface.on_magnify(wheel::magnify);
+        }
     }
     area = area.child(surface);
     if interactive && let Some(readout) = state.probe_text(mark, kind) {
@@ -628,7 +606,11 @@ fn image_footer(state: &AppState, kind: PlaneKind) -> El {
             .px(15.)
             .items_center()
             .gap(10.)
-            .child(label("Drag to orbit · Scroll to zoom", 11., canvas_muted()))
+            .child(label(
+                "Drag to turn · Scroll to zoom · Shift-drag to pan",
+                11.,
+                canvas_muted(),
+            ))
             .child(spacer())
             .child(label(
                 info.map_or("", |p| p.quality.as_str()),

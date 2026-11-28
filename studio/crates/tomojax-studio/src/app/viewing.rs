@@ -1,8 +1,8 @@
 use super::pixels::plane_view;
 use super::*;
-use crate::imaging::{ColorMap, DisplaySettings, ImagingStatus};
+use crate::imaging::{DisplaySettings, ImagingStatus};
 use crate::protocol::{ArrayDescriptor, Coordinates};
-use crate::volume::{RenderItem, VolumeSettings};
+use crate::volume::RenderItem;
 
 impl AppState {
     pub(super) fn default_view(&self) -> PlaneKind {
@@ -527,21 +527,6 @@ impl AppState {
             }
         })
     }
-    pub(super) fn display_settings(&self) -> DisplaySettings {
-        DisplaySettings {
-            window: self.window.applied(),
-            colormap: match self.ui.display.colormap.as_str() {
-                "viridis" => ColorMap::Viridis,
-                "magma" => ColorMap::Magma,
-                "bone" => ColorMap::Bone,
-                _ => ColorMap::Gray,
-            },
-            invert: self.ui.display.invert,
-            zoom: self.ui.display.zoom,
-            pan: self.ui.display.pan,
-        }
-    }
-
     pub fn render_items(&self) -> Vec<RenderItem> {
         let display = self.display_settings();
         let mut items = Vec::new();
@@ -620,21 +605,7 @@ impl AppState {
             });
         }
         if let Some(data) = self.imaging.volume(8) {
-            let settings = VolumeSettings {
-                yaw: self.ui.display.azimuth,
-                pitch: self.ui.display.elevation,
-                zoom: self.ui.display.zoom,
-                window: display.window,
-                colormap: display.colormap,
-                invert: display.invert,
-                opacity: self.ui.display.density,
-                threshold: self.ui.display.threshold,
-                lighting: self.ui.display.lighting > 0.,
-                diffuse: self.ui.display.lighting,
-                clip_max: self.ui.display.clip,
-                interacting: self.last_interaction.elapsed() < Duration::from_millis(160),
-                ..Default::default()
-            };
+            let settings = self.volume_settings(&display);
             items.push(RenderItem::Volume {
                 mark: 8,
                 data: data.clone(),

@@ -5,6 +5,7 @@ mod actions;
 mod connection_tests;
 #[cfg(all(test, unix))]
 mod crash_tests;
+mod display;
 mod durable;
 mod editing;
 mod export;

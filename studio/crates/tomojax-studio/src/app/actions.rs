@@ -461,10 +461,8 @@ impl AppState {
                 self.ui.display.pan = [0.; 2];
                 self.ui.display.zoom = 1.;
             }
-            UiAction::CameraDrag { delta } => {
-                self.ui.display.azimuth = (self.ui.display.azimuth + delta[0]) % 360.;
-                self.ui.display.elevation = (self.ui.display.elevation + delta[1]).clamp(-89., 89.);
-                self.last_interaction = Instant::now();
+            UiAction::CameraDrag { travel, view } => {
+                self.orbit(travel, view);
                 tx.wake_after(Duration::from_millis(180));
             }
             UiAction::SetClip { axis, value } => {

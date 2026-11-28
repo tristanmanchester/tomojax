@@ -99,10 +99,9 @@ def locate_binary(*, binary: Path | None = None, build: bool = False) -> Path | 
     return Path(installed).resolve() if installed else None
 
 
-def write_fixture(root: Path) -> dict[str, Path]:
+def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path]:
     """Write one parallel-beam acquisition and saved project state for each workspace."""
     root.mkdir()
-    size, views = 32, 64
     with jax.default_device("cpu"):
         scan = tj.simulate("shepp", size=size, n_views=views, seed=0).scan
         tj.save(root / "scan.nxs", scan)
