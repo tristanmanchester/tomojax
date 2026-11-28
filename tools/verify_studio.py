@@ -61,6 +61,7 @@ CONNECTION_VIEWS = (
     "ssh-install",
     "ssh-install-error",
     "ssh-partitions",
+    "ssh-partitions-many",
     "connecting",
     "closed",
     "reopen-needs-login",

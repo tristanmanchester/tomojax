@@ -1,7 +1,11 @@
 //! The SSH form and the choices reported by the data host.
 use super::*;
 use crate::app::files::{ConnectionAttempt, FilePanel, HostReview, SetupAction};
+use rune::{GrowthSpec, ScrollSpec};
 use studio_core::connection::SetupStep;
+
+/// Partitions shown before the list scrolls inside itself.
+const VISIBLE_PARTITIONS: usize = 6;
 
 pub(super) fn editor(state: &AppState) -> El {
     let panel = &state.files;
@@ -178,7 +182,7 @@ fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
     col()
         .w_full()
         .max_w(650.)
-        .gap(26.)
+        .gap(20.)
         .child(heading)
         .child(section("TomoJAX", environment(panel, review)))
         .child(section("Jobs", resources(review)))
@@ -187,12 +191,11 @@ fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
             col()
                 .w_full()
                 .gap(5.)
-                .child(label("Suggested folder", 11., muted()))
                 .child(path_text(
                     review.profile.results.as_deref().unwrap_or(&report.home),
                 ))
                 .child(help(
-                    "You confirm this project’s results folder in the next step.",
+                    "Suggested. You confirm this project’s results folder in the next step.",
                 )),
         ))
         .child(footer.child(action(
@@ -301,27 +304,37 @@ fn resources(review: &HostReview) -> El {
     if !review.report.needs_partition(&review.profile) {
         return help("Jobs use the launcher set in Advanced settings.");
     }
-    let mut choices = col()
-        .key("partitions")
-        .role("radiogroup")
-        .label("Slurm partition")
+    let choices = partitions(review);
+    let Some(p) = parts
+        .iter()
+        .find(|p| Some(p.name.as_str()) == review.partition.as_deref())
+    else {
+        return choices;
+    };
+    col()
         .w_full()
-        .gap(6.)
-        .child(label("Slurm partitions your account may use", 11., muted()));
-    for p in parts {
-        let selected = review.partition.as_deref() == Some(&p.name);
-        let meaning = match (p.cpu, p.gpu) {
-            (true, true) => "CPU or GPU jobs",
-            (false, true) => "GPU jobs",
-            (true, false) => "CPU jobs",
-            (false, false) => "",
-        };
+        .gap(14.)
+        .child(choices)
+        .child(device_choice(review, p.cpu, p.gpu))
+}
+
+/// The Slurm partitions the account may use. A site can offer a dozen or more: past six
+/// rows the list scrolls inside itself and brings the chosen one into view, so the
+/// actions below it stay on screen.
+fn partitions(review: &HostReview) -> El {
+    let parts = review.report.partitions.as_deref().unwrap_or_default();
+    let rows = parts.iter().map(|p| {
         let name = p.name.clone();
-        choices = choices.child(radio_row(
+        radio_line(
             &format!("partition-{}", p.name),
             &p.name,
-            meaning,
-            selected,
+            match (p.cpu, p.gpu) {
+                (true, true) => "CPU or GPU jobs",
+                (false, true) => "GPU jobs",
+                (true, false) => "CPU jobs",
+                (false, false) => "",
+            },
+            review.partition.as_deref() == Some(&p.name),
             true,
             move |s, tx| {
                 s.dispatch(
@@ -329,16 +342,50 @@ fn resources(review: &HostReview) -> El {
                     tx,
                 )
             },
-        ));
-    }
-    let Some(p) = parts
-        .iter()
-        .find(|p| Some(p.name.as_str()) == review.partition.as_deref())
-    else {
-        return choices;
+        )
+    });
+    let list = col().w_full().gap(4.).children(rows);
+    let list = if parts.len() > VISIBLE_PARTITIONS {
+        col()
+            .key("partition-scroll")
+            .w_full()
+            .max_h(VISIBLE_PARTITIONS as f32 * 40. - 20.)
+            .scroll(ScrollSpec::default())
+            // Most of the neighbouring row stays visible under the fade, so the list
+            // plainly continues past the chosen partition.
+            .scroll_edge_fade(20.)
+            .scroll_margin(30.)
+            .child(
+                list.key("partition-rows")
+                    .growth(GrowthSpec::default())
+                    .virtualize(40.)
+                    .reveal_selected(true),
+            )
+    } else {
+        list
     };
+    col()
+        .key("partitions")
+        .role("radiogroup")
+        .label("Slurm partition")
+        .w_full()
+        .gap(6.)
+        .child(label(
+            format!(
+                "{} Slurm partition{} your account may use",
+                parts.len(),
+                if parts.len() == 1 { "" } else { "s" }
+            ),
+            11.,
+            muted(),
+        ))
+        .child(list)
+}
+
+/// CPU or GPU on the chosen partition, saying which one it does not offer.
+fn device_choice(review: &HostReview, cpu: bool, gpu: bool) -> El {
     let device = |key: &str, title: &str, gpu: bool, offered: bool| {
-        radio_row(
+        radio_line(
             key,
             title,
             if offered {
@@ -352,22 +399,20 @@ fn resources(review: &HostReview) -> El {
         )
         .grow(1.)
     };
-    col().w_full().gap(18.).child(choices).child(
-        col()
-            .key("job-device")
-            .role("radiogroup")
-            .label("Run jobs on")
-            .w_full()
-            .gap(6.)
-            .child(label("Run jobs on", 11., muted()))
-            .child(
-                row()
-                    .w_full()
-                    .gap(8.)
-                    .child(device("cpu", "CPU", false, p.cpu))
-                    .child(device("gpu", "GPU", true, p.gpu)),
-            ),
-    )
+    col()
+        .key("job-device")
+        .role("radiogroup")
+        .label("Run jobs on")
+        .w_full()
+        .gap(6.)
+        .child(label("Run jobs on", 11., muted()))
+        .child(
+            row()
+                .w_full()
+                .gap(8.)
+                .child(device("cpu", "CPU", false, cpu))
+                .child(device("gpu", "GPU", true, gpu)),
+        )
 }
 
 fn advanced_fields(panel: &FilePanel) -> El {

@@ -93,6 +93,7 @@ fn named_project_reads_and_reconnects() {
             "ssh-install",
             "ssh-install-error",
             "ssh-partitions",
+            "ssh-partitions-many",
             "connecting",
             "closed",
             "reopen-needs-login",
@@ -1122,6 +1123,38 @@ esac"#,
             "#!/bin/sh\necho 'Disk quota exceeded' >&2\nexit 1\n",
         );
     }
+    // A synchrotron cluster where an account sees fifteen partitions; the chosen one,
+    // `tomography`, sits below the first six.
+    let many = scene == "ssh-partitions-many";
+    if many {
+        let mut lines = String::new();
+        for (name, gres) in [
+            ("analysis*", "(null)"),
+            ("beamline", "gpu:a100:2"),
+            ("cpu-long", "(null)"),
+            ("cpu-short", "(null)"),
+            ("debug", "(null)"),
+            ("gpu-a100", "gpu:a100:4"),
+            ("gpu-h100", "gpu:h100:4"),
+            ("gpu-v100", "gpu:v100:4"),
+            ("highmem", "(null)"),
+            ("interactive", "gpu:1"),
+            ("large", "(null)"),
+            ("medium", "(null)"),
+            ("small", "(null)"),
+            ("tomography", "gpu:a100:2"),
+            ("visualisation", "gpu:1"),
+        ] {
+            lines.push_str(&format!("{name}|up|{gres}\n"));
+            let name = name.trim_end_matches('*');
+            let gpu = gres != "(null)";
+            fs::write(root.join(format!("allow-{name}-cpu")), "").unwrap();
+            if gpu {
+                fs::write(root.join(format!("allow-{name}-gpu")), "").unwrap();
+            }
+        }
+        fs::write(root.join("partitions"), lines).unwrap();
+    }
     state.file_action(Action::NewConnection, tx).unwrap();
     state.files.editor[1] = rune::TextEdit::new("scientist@beamline");
     state.files.gateway = rune::TextEdit::new("gateway");
@@ -1216,18 +1249,23 @@ esac"#,
         Some("0.0.1")
     );
     let parts = review.report.partitions.as_ref().unwrap();
-    assert_eq!(
-        parts
-            .iter()
-            .map(|p| (&*p.name, p.cpu, p.gpu))
-            .collect::<Vec<_>>(),
-        [("analysis", true, false), ("beamline", false, true)]
-    );
+    if many {
+        assert_eq!(parts.len(), 15);
+    } else {
+        assert_eq!(
+            parts
+                .iter()
+                .map(|p| (&*p.name, p.cpu, p.gpu))
+                .collect::<Vec<_>>(),
+            [("analysis", true, false), ("beamline", false, true)]
+        );
+    }
     if scene == "ssh-environment" {
         return snap(state, scene);
     }
+    let chosen = if many { "tomography" } else { "beamline" };
     state
-        .file_action(Action::Setup(SetupAction::Partition("beamline".into())), tx)
+        .file_action(Action::Setup(SetupAction::Partition(chosen.into())), tx)
         .unwrap();
     fs::write(root.join("index-offline"), "").unwrap();
     state
@@ -1273,6 +1311,30 @@ esac"#,
         "{:?}",
         state.files.connection_error
     );
+    if many {
+        // At 1440 × 900 the chosen partition and everything after the list stay in view.
+        let mut rt = rune::Runtime::new(
+            state,
+            crate::ui::view,
+            (1440., 900.),
+            rune::Env::new(false, 1.),
+        );
+        for frame in 0..30 {
+            rt.frame(f64::from(frame) / 60.);
+        }
+        let elements = rt.elements();
+        for key in ["partition-tomography", "gpu", "accept-setup", "edit-setup"] {
+            let e = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                e.visible[3] >= e.rect[3] - 1.,
+                "{key} is out of view: {e:?}"
+            );
+        }
+        return snap(rt.state, scene);
+    }
     if scene == "ssh-partitions" {
         return snap(state, scene);
     }

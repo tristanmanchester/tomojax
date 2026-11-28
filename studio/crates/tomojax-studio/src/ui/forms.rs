@@ -2,7 +2,7 @@
 use rune::{El, Tx, col, el, row};
 
 use super::{
-    controls::{Icon, icon},
+    controls::{Icon, icon, spacer},
     tokens::*,
 };
 use crate::AppState;
@@ -53,7 +53,8 @@ pub fn split_headline(message: &str) -> (&str, &str) {
     (message, "")
 }
 
-/// One choice among a few, each saying what it means. The whole row is the target.
+/// One choice among a few, each saying what it means below its name. The whole row is
+/// the target.
 pub fn radio_row(
     key: &str,
     title: &str,
@@ -70,17 +71,43 @@ pub fn radio_row(
     if !meaning.is_empty() {
         text = text.child(label(meaning, 11., muted()).wrap().w_full());
     }
+    radio(key, title, selected, enabled, f).py(9.).child(text)
+}
+
+/// One choice in a longer list, on one line: its name, then what it offers.
+pub fn radio_line(
+    key: &str,
+    title: &str,
+    detail: &str,
+    selected: bool,
+    enabled: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    radio(key, title, selected, enabled, f)
+        .h(36.)
+        .child(strong(title, 12., ink()).min_w(0.).shrink().truncate())
+        .child(spacer())
+        .child(label(detail, 11., muted()).truncate())
+}
+
+fn radio(
+    key: &str,
+    title: &str,
+    selected: bool,
+    enabled: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
     row()
         .key(key)
         .role("radio")
         .label(title)
         .checked(selected)
+        .focus_selected(selected)
         .focusable(enabled)
         .disabled(!enabled)
         .w_full()
         .min_w(0.)
         .px(12.)
-        .py(9.)
         .gap(10.)
         .items_center()
         .radius(6.)
@@ -103,7 +130,6 @@ pub fn radio_row(
                 )
                 .fill(paper()),
         )
-        .child(text)
 }
 
 /// A borderless toggle that shows or hides a group of settings below it.
