@@ -4,6 +4,18 @@
 
 - `tj.inspect` reduces native detector blocks directly in NumPy, computing projection statistics faster and using less memory on integer detector stacks. Studio displays and probes the first TIFF or vendor projection before those statistics finish. On remote HDF5 data, held scrolling through compressed side planes reuses decoded chunks across moving and exact grids, moving panes wait for sustained fast delivery before enlarging, and long sinograms overlap more row reads.
 
+- Raw axial FBP and Fourier reconstruction distribute output slabs across the visible
+  CUDA devices in one process. Each GPU uses the flat weights fitted to the same acquisition.
+  Python and MCP `reconstruct_slabs` and plain `tomojax reconstruct raw.nxs -o volume.nxs`
+  runs choose the devices and slab depth. The CLI dry run reads acquisition metadata
+  and estimates the raw blocks and slabs held on the host and each active GPU.
+  The CLI and MCP write disjoint NeXus slabs concurrently. In Python,
+  `slabs.write_to(target)` fills a writable volume with the same bounded queue.
+  On Linux, contiguous writable float32 NumPy memory maps use positional writes
+  to their backing file.
+  Flat/dark correction loads beam-hardening, distortion and phase-filter dependencies
+  when those optional steps run.
+
 ## 1.0.0rc8 (2026-11-28)
 
 - TomoJAX datasets and feature masks use NeXus format 2 only. A saved mask includes its recipe, coordinates, and sparse bounding box. CLI and worker outputs embed their command, resolved settings, and provenance; read a saved record with `tomojax inspect FILE --json`. The separate manifest file, `--manifest` option, rc6 reader, and `.npz` dataset container have been removed. Obsolete rc6 files report migration instructions before listing HDF5 datasets. To migrate rc6 files, install TomoJAX 1.0.0rc7 with `python -m pip install "tomojax[cpu]==1.0.0rc7"` and follow the [saved-object instructions](docs/support-matrix.md#saved-objects). Saved alignments register their reported detector-frame poses.
@@ -21,18 +33,6 @@
   - Zooming into a slice fetches finer registered crops for the visible region; the pixel probe uses those samples once they arrive.
   - On slow connections, moving previews size themselves from measured delivery time with optimized grayscale JPEG tables and exact integer detector planes compress in transit. The packaged worker uses runtime-dispatched `zlib-ng`, decompresses independent transverse HDF5 chunks concurrently, reuses neighboring samples from compressed chunks, and pages the remote file picker before reading file signatures.
 - Studio interface updates: connections list machines with their state and next step; the job launcher is chosen from three described options; Activity and Jobs describe scheduler states in plain sentences and draw interrupted and unknown jobs in the attention tone; panes keep their pictures when TomoJAX stops; slice positions appear once in plain units without "unspecified" units or plural "1 views"; and plans name devices and placements and state what a check covers.
-
-- Raw axial FBP and Fourier reconstruction distribute output slabs across the visible
-  CUDA devices in one process. Each GPU uses the flat weights fitted to the same acquisition.
-  Python and MCP `reconstruct_slabs` and plain `tomojax reconstruct raw.nxs -o volume.nxs`
-  runs choose the devices and slab depth. The CLI dry run reads acquisition metadata
-  and estimates the raw blocks and slabs held on the host and each active GPU.
-  The CLI and MCP write disjoint NeXus slabs concurrently. In Python,
-  `slabs.write_to(target)` fills a writable volume with the same bounded queue.
-  On Linux, contiguous writable float32 NumPy memory maps use positional writes
-  to their backing file.
-  Flat/dark correction loads beam-hardening, distortion and phase-filter dependencies
-  when those optional steps run.
 
 ## 1.0.0rc7 (2026-11-28)
 
