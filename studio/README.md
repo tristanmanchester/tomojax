@@ -183,6 +183,7 @@ Press **Ctrl+K** or click **Search commands** to run any command or open any ope
 | `TOMOJAX_STUDIO_SLOWLINK` | Development override for the whole project. Fetch planes through the worker using a JSON array of relay arguments, or `[]` for a direct pipe. |
 | `TOMOJAX_STUDIO_SETTINGS` | Override the preferences file path (recent projects and custom shortcuts) for isolated runs |
 | `TOMOJAX_STUDIO_INPUT` | Project directory or acquisition path opened on startup |
+| `TOMOJAX_STUDIO_LATENCY` | File to which Studio appends one JSON line per scroll, drag, zoom or view key: milliseconds from the event's arrival in the window to the compositor's report that the first frame showing its result reached the screen (`present_ms`), and to that frame's encoding (`encode_ms`). A slice step counts once the new slice's pixels are drawn. `present_ms` is `null` where the platform gives no presentation time (X11, a Wayland compositor without `wp_presentation`). `tools/measure_studio_latency.py` drives it in a nested Hyprland |
 | `WGPU_POWER_PREF` | `high` draws Studio on the discrete GPU of a laptop whose screen runs on the integrated one, which makes the 3D view sharper while it turns and keeps the discrete GPU powered, several watts, for as long as Studio is open. By default Studio draws on the GPU that drives the display |
 | `TOMOJAX_WORKER_INDEX` | Package index (PyPI simple API) from which a connection downloads the Linux worker for a data host on another platform; default `https://pypi.org/simple` |
 

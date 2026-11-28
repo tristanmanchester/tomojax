@@ -8,6 +8,7 @@
 )]
 mod app;
 mod forms;
+mod latency;
 mod preferences;
 mod ui;
 
@@ -122,6 +123,9 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
             .is_ok_and(|c| c.matches_tx(event, tx))
         {
             state.dispatch(UiAction::RunCommand((*id).into()), tx);
+            latency::input("key", tx.input_time(), || {
+                latency::image(state, state.shown_view())
+            });
             return true;
         }
     }
@@ -181,7 +185,7 @@ fn main() {
         })
         .on_close(|s, _| s.shutdown())
         .on_quit(|s, _| s.shutdown());
-    app.run();
+    latency::install(app).run();
 }
 
 #[test]

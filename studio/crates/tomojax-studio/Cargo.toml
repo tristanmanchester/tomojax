@@ -30,3 +30,10 @@ tomojax-io.workspace = true
 hdf5 = { package = "hdf5-metno", version = "0.15", features = ["lzf"] }
 ndarray = "0.17"
 npyz = "0.9"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[[example]]
+name = "wayland_input"

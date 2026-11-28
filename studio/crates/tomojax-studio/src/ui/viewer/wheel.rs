@@ -50,6 +50,7 @@ pub(super) fn handle(
             },
             tx,
         );
+        crate::latency::input("zoom", tx.input_time(), || crate::latency::Shows::Change);
     } else {
         let images = -event.dy / if event.precise { PRECISE_IMAGE } else { NOTCH };
         let travel = &mut s.ui.wheel_travel;
@@ -67,6 +68,7 @@ pub(super) fn handle(
                 },
                 tx,
             );
+            crate::latency::input("scroll", tx.input_time(), || crate::latency::image(s, kind));
         }
     }
     tx.instant();
@@ -97,6 +99,7 @@ pub(super) fn on_magnify(
             },
             tx,
         );
+        crate::latency::input("zoom", tx.input_time(), || crate::latency::Shows::Change);
         tx.instant();
         true
     }

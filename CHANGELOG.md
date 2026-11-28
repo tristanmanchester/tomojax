@@ -7,6 +7,7 @@
 - Studio shows the pixel value under the pointer in every 2D pane, with any tool chosen. Over a coarse overview the readout says that it shows one stored pixel in several.
 - Studio has keys for zoom in and out (= and −), ten images back and on (Page Up and Page Down), the first and last image (Home and End), and turning the 3D view (Shift with the arrow keys), all listed in **Keyboard shortcuts**. Keys without Cmd or Ctrl leave a focused text field alone.
 - `WGPU_POWER_PREF=high` draws Studio on a laptop's discrete GPU; the Studio README gives its power cost.
+- `TOMOJAX_STUDIO_LATENCY=FILE` makes Studio log, for each scroll, drag, zoom or view key, the time from the input to the compositor's report that the frame showing its result reached the screen.
 
 ## 1.0.0rc10 (2026-11-29)
 

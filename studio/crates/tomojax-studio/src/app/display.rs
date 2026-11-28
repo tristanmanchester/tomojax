@@ -36,7 +36,7 @@ impl AppState {
     }
 
     /// The plane the main pane shows: Compare's plane in Compare.
-    pub(super) fn shown_view(&self) -> PlaneKind {
+    pub(crate) fn shown_view(&self) -> PlaneKind {
         if self.ui.workspace == Workspace::Compare {
             self.ui.compare_plane
         } else {

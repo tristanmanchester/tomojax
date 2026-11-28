@@ -4291,6 +4291,8 @@ dependencies = [
  "studio-core",
  "tempfile",
  "tomojax-io",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "wgpu",
 ]
 
