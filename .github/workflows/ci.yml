@@ -347,7 +347,7 @@ jobs:
       - name: Install native build and graphics dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libhdf5-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool
+          sudo apt-get install -y build-essential pkg-config libhdf5-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool openssh-server bubblewrap libssh-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
 
       - name: Select software Vulkan adapter
@@ -377,11 +377,27 @@ jobs:
           cargo clippy --locked --manifest-path studio/Cargo.toml --workspace --all-targets -- -D warnings
 
       - name: Native state, UI and I/O tests
+        env:
+          TOMOJAX_TEST_REQUIRE_PASSWORD_SSH: "1"
         run: cargo test --locked --manifest-path studio/Cargo.toml --workspace
 
-      - name: Native Ctrl+wheel and plain wheel
+      - name: Native X11 input and SSH login
+        id: x11
         run: |
-          TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q tests/test_studio_x11.py -k "ctrl_wheel"
+          TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q tests/test_studio_x11.py
+
+      - name: Diagnose a stalled first Studio frame
+        if: failure() && steps.x11.outcome == 'failure'
+        run: |
+          mkdir -p "$RUNNER_TEMP/frame"
+          cat > "$RUNNER_TEMP/frame/studio" <<'SH'
+          #!/bin/sh
+          echo "$$" > "$RUNNER_TEMP/frame/studio.pid"
+          exec strace -D -ff -tt -T -e trace=openat,connect,poll,ppoll,epoll_wait,futex -o "$RUNNER_TEMP/frame/syscalls" "$GITHUB_WORKSPACE/studio/target/debug/tomojax-studio" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/frame/studio"
+          TOMOJAX_TEST_X11_STUDIO="$RUNNER_TEMP/frame/studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q 'tests/test_studio_x11.py::test_native_ssh_prompts_take_typing_and_return_without_a_click[new]' || true
+          tail -120 "$RUNNER_TEMP/frame/syscalls.$(cat "$RUNNER_TEMP/frame/studio.pid")"
 
       - name: Official worker and application workflows
         run: |
