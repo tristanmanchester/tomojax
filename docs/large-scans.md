@@ -221,6 +221,16 @@ For these scans, `tomojax reconstruct scan.nxs --dry-run` reads the acquisition 
 
 Use `tj.reconstruct_slabs(frames, "fourier")` or `tj.reconstruct_slabs(frames, "fbp")` in Python and the `reconstruct_slabs` operation on the MCP server. The CLI uses this path when it writes an axial raw acquisition directly to NeXus/HDF5, including when `--method auto` selects an analytic method. A saved volume from this path records the raw source path. Requests for a region, a preview image, a manifest, or embedded projections take the scan-based path.
 
+The CLI and MCP write disjoint NeXus slabs concurrently on several GPUs. In Python, `slabs.write_to(target)` fills the output grid and waits for every write. The queue holds at most one pending host volume slab per participating GPU. A checkpointed run writes each slab before advancing its checkpoint. For example, with a new NumPy file:
+
+```python
+target = np.lib.format.open_memmap("volume.npy", mode="w+", dtype=np.float32,
+                                   shape=frames.geometry.grid.shape)
+with tj.reconstruct_slabs(frames, "fourier") as slabs:
+    slabs.write_to(target)
+target.flush()
+```
+
 - **Cone-beam FDK:** `tj.reconstruct_slabs(frames, "fbp")` keeps full-scan angular weights while correcting one row band at a time.
 - **Unposed axial parallel with an unrolled detector:** supports `"fbp"`, `"fourier"`, `"sirt"`, and `"mlem"` (with optional `config=` and `warm_start=True`), including offset-detector full-turn scans ([half-acquisition](beamline-exports.md#half-acquisition-with-an-offset-parallel-detector)). Pass `config=FourierConfig(filter="ramp")` (or `"hann"` or `"shepp-logan"`) to match FBP's detector response in streamed Fourier reconstruction at the same GPU memory and speed. A full Diamond I12 scan (56.6 GB SIRT volume) ran in 24 minutes using [1.4 GB of VRAM](measurements.md#large-volumes-memory-and-checkpointing).
 - **Truncated scans in slabs:** `fbp` (parallel and cone FDK) and `fourier` apply `exterior="cylinder"` by default; SIRT and MLEM fit the continued rows once per slab to estimate the contribution from outside the grid (subtracting it for SIRT and adding its nonnegative estimate to predicted counts for MLEM). Pass `exterior="zero"` in `FBPConfig`, `FourierConfig`, `SIRTConfig`, or `MLEMConfig` to assume zero beyond the detector. Every yielded slab records the diagnostics for its detector rows in `block.info["truncation"]`; iterative slabs also record `outside_grid`, `data_model`, and `background_treatment`, and the whole-scan `info["truncation"]` weights `outside_grid` by slab attenuation. On full-volume DIAD `k11-52567` (8,000 views of 2,160 × 2,560 into `2,160 × 2,560²`, medians of three runs from raw frames in RAM), analytic continuation adds no measurable time on a Tesla V100S 32 GB GPU (Fourier 31.60 s vs 33.10 s; FBP 324.40 s vs 338.40 s) and up to 5% on an RTX PRO 6000 Blackwell 96 GB GPU (Fourier 12.60 s vs 12.00 s; FBP 55.80 s vs 56.00 s); see [truncated-scan measurements](measurements.md#automatic-corrections).

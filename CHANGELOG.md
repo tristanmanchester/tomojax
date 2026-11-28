@@ -59,6 +59,10 @@
   Python and MCP `reconstruct_slabs` and plain `tomojax reconstruct raw.nxs -o volume.nxs`
   runs choose the devices and slab depth. The CLI dry run reads acquisition metadata
   and estimates the raw blocks and slabs held on the host and each active GPU.
+  The CLI and MCP write disjoint NeXus slabs concurrently. In Python,
+  `slabs.write_to(target)` fills a writable volume with the same bounded queue.
+  Flat/dark correction loads beam-hardening, distortion and phase-filter dependencies
+  when those optional steps run.
 - FDK, parallel FBP and Fourier inversion filter rolled measurements on physical detector lines. A quarter turn exchanges rows and columns exactly.
 - FDK computes angular weights and short-scan coverage from the corrected source trajectory. Fourier inversion accepts per-view axial rotations.
 - Feature bands, overlays, grid comparisons, and registered solver inputs report mismatched physical coordinates before combining samples. Matching grids can be reused across handles and saved files.
