@@ -381,27 +381,6 @@ jobs:
           TOMOJAX_TEST_REQUIRE_PASSWORD_SSH: "1"
         run: cargo test --locked --manifest-path studio/Cargo.toml --workspace
 
-      - name: Compare frame trace on hosted Mesa
-        run: |
-          TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" python - <<'PY'
-          import os, subprocess, tempfile, time
-          from pathlib import Path
-          with tempfile.TemporaryDirectory() as temp:
-              root = Path(temp)
-              for mode in ["auto", "off"]:
-                  trace = root / f"{mode}.jsonl"
-                  env = dict(os.environ, HOME=temp, XDG_RUNTIME_DIR=temp, TOMOJAX_STUDIO_SETTINGS=str(root/"settings"), RUNE_CPU_FIRST=mode, RUNE_GPU_LOG="1")
-                  with subprocess.Popen([os.environ["TOMOJAX_TEST_X11_STUDIO"],"--native","--trace",trace],env=env) as app:
-                      try:
-                          window = subprocess.check_output(["xdotool","search","--sync","--onlyvisible","--pid",str(app.pid)],timeout=10,text=True).splitlines()[0]
-                          title = subprocess.check_output(["xdotool","getwindowname",window],text=True).strip()
-                          deadline=time.monotonic()+5
-                          while time.monotonic()<deadline and not (trace.exists() and b"connect-elsewhere" in trace.read_bytes()):
-                              time.sleep(.05)
-                          print(mode, title, trace.stat().st_size if trace.exists() else "no trace", "connect control:", trace.exists() and b"connect-elsewhere" in trace.read_bytes(), flush=True)
-                      finally:
-                          app.terminate()
-          PY
       - name: Native X11 input and SSH login
         run: |
           TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q tests/test_studio_x11.py
