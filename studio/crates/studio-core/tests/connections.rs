@@ -629,3 +629,51 @@ esac
             .contains("inner")
     );
 }
+
+#[test]
+fn keyboard_interactive_challenges_reach_the_askpass_helper_on_each_hop() {
+    let f = Fixture::new();
+    let root = f.root.path();
+    fs::write(
+        f.config.join("connections.toml"),
+        "[p]\nssh=['gateway','data']\n",
+    )
+    .unwrap();
+    script(
+        &root.join("ssh"),
+        r#"#!/bin/sh
+case "$1" in -G) echo "hostname $3"; exit;; esac
+case "$*" in *' -O check '*) exit;; *) if [ "$4" != BatchMode=yes ]; then :; else echo 'Permission denied (keyboard-interactive).' >&2; exit 255; fi;; esac
+while [ "$1" != -- ]; do shift; done
+host=$2
+test "$SSH_ASKPASS_REQUIRE" = force || exit 1
+test "$("$SSH_ASKPASS" "$host password:")" = fixture-password || exit 1
+test "$("$SSH_ASKPASS" "$host verification code:")" = fixture-code || exit 1
+"#,
+    );
+    script(
+        &root.join("ask"),
+        r#"#!/bin/sh
+echo "$1" >> "$QUESTIONS"
+case "$1" in *password:) echo fixture-password;; *code:) echo fixture-code;; *) exit 1;; esac
+"#,
+    );
+    let out = f
+        .command("p")
+        .env("TEST_ACTION", "login")
+        .env("TEST_ASKPASS", root.join("ask"))
+        .env("QUESTIONS", root.join("questions"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("questions")).unwrap(),
+        "gateway password:\ngateway verification code:\ndata password:\ndata verification code:\n"
+    );
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(!log.contains("fixture-password") && !log.contains("fixture-code"));
+}

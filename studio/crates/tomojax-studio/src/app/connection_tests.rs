@@ -122,7 +122,7 @@ pub(super) fn isolated_scene(test: &str, scene: &str) {
         .map(PathBuf::from)
         .unwrap_or_else(|| project_dir.join(".venv/bin/python"));
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--ignored", "--nocapture"])
+        .args(["--exact", test, "--include-ignored", "--nocapture"])
         .env(
             "PATH",
             format!(

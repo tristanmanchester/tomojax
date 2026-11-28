@@ -293,6 +293,12 @@ impl<'a> Route<'a> {
                     STARTUP,
                     Stage::Ssh(STARTUP),
                 )?;
+                if nested
+                    .err
+                    .contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+                {
+                    return Err(Failure::blocked(nested.err));
+                }
                 if nested.success {
                     eprintln!("{} answered", self.hops[1]);
                     continue;
