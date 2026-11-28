@@ -29,6 +29,9 @@ impl Executor {
     ) -> Result<Self> {
         let base = options.results.join(".tomojax/sessions");
         fs::create_dir_all(&base)?;
+        // The executor reports its canonical session root, so a results folder reached
+        // through a symbolic link (macOS's /tmp and /var) must be compared canonically.
+        let base = base.canonicalize()?;
         let directory = tempfile::Builder::new()
             .prefix("session-")
             .tempdir_in(base)?;
