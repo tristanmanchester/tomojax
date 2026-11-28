@@ -57,17 +57,17 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5303,
-    "reportMissingImports": 66,
+    "reportAny": 5282,
+    "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
-    "reportUnknownArgumentType": 895,
-    "reportUnknownMemberType": 1710,
-    "reportUnknownVariableType": 994,
+    "reportUnknownArgumentType": 893,
+    "reportUnknownMemberType": 1703,
+    "reportUnknownVariableType": 990,
     "reportUnusedCallResult": 119
   },
-  "explicit_any": 408,
+  "explicit_any": 407,
   "type_casts": 75,
-  "broad_except": 25,
+  "broad_except": 24,
   "studio_allows": 1,
   "studio_long_files": {
     "studio/crates/tomojax-studio/src/app/viewing.rs": 1272,
@@ -140,7 +140,7 @@
     "src/tomojax/recon/fourier.py::C901::_run_host_pipeline"
   ],
   "single_use_helpers": {
-    "tiny": 64,
+    "tiny": 63,
     "forwarders": 9,
     "chained": 6
   },
