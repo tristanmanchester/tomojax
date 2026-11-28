@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc9 (2026-11-28)
 
+- Studio connects to another computer from one form: type its address and, where the site has one, its SSH gateway. Each computer's questions (first-time host key, password, verification code, key passphrase) appear in Studio's window. Studio then reports what it found there: Slurm partitions the account may use, whether a GPU is available, and whether a matching TomoJAX is installed, which it can install. The connection is saved under the host's name. A data host runs Linux on x86-64 or Arm64.
+- `tomojax-studio` has a wheel for macOS 13 or later on Apple silicon. Studio on a Mac works on projects whose data is on a Linux machine, and with `tomojax[cpu]` on local projects.
+- In the 2D panes, the wheel moves one image per notch and a trackpad one image per 8 points of travel, Ctrl or Cmd with the wheel and a pinch zoom about the pointer, the left and right arrow keys step whatever the pane shows, a zoomed image fills its pane, and panning cannot move the image out of view.
+- Closing Studio while a job runs in the session keeps the window open and responsive, says whether a checkpoint is being saved or the job is being stopped, and offers **Quit now**.
+- Studio uses Rune 911058d7.
 - Studio and the MCP server start TomoJAX's Python with `-P`, so a file in the working directory named like a Python module (`queue.py`, `json.py`) no longer stops it.
-- In Studio's 3D view, dragging turns the volume with the pointer, each wheel notch zooms by the toolbar's 1.25× step, and middle-drag or Shift-drag pans.
+- In Studio's 3D view, dragging turns the volume with the pointer, each wheel notch zooms by 1.2×, the same step as the toolbar, and middle-drag or Shift-drag pans. The view draws at the pane's full resolution when still and as sharp as the GPU allows while turning.
 - A connection to a host whose name resolves to several addresses waits for the one that answers, and Studio shows which address SSH is trying.
 - Studio and the worker build on macOS. When the data host runs another platform, Studio sends it the matching worker: one beside its own, a cached copy, or the worker from the same-version `tomojax-studio` wheel on PyPI, checked against the index's SHA-256. `TOMOJAX_WORKER_INDEX` names another package index.
 - `tj.inspect` reduces native detector blocks directly in NumPy, computing projection statistics faster and using less memory on integer detector stacks. Studio displays and probes the first TIFF or vendor projection before those statistics finish. On remote HDF5 data, held scrolling through compressed side planes reuses decoded chunks across moving and exact grids, moving panes wait for sustained fast delivery before enlarging, and long sinograms overlap more row reads.
