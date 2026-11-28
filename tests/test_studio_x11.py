@@ -180,20 +180,14 @@ class _Window:
             controls = _visible_controls(self.trace)
             if (key in controls) == visible:
                 return controls.get(key, (0, 0))
-            if self.app.poll() is not None or time.monotonic() >= deadline:
-                trace = self.trace.read_bytes() if self.trace.exists() else None
-                threads = subprocess.run(
-                    ["ps", "-L", "-p", str(self.app.pid), "-o", "comm,state,wchan"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                raise AssertionError(
-                    f"{key=} {visible=} controls={list(controls)} pid={self.app.pid} "
-                    f"returncode={self.app.returncode} trace={self.trace} "
-                    f"size={len(trace) if trace is not None else 'missing'} "
-                    f"first_bytes={trace[:300] if trace else trace!r}\n{threads.stdout}"
-                )
+            assert self.app.poll() is None and time.monotonic() < deadline, (
+                key,
+                visible,
+                controls.keys(),
+                f"{self.trace.stat().st_size} trace bytes"
+                if self.trace.exists()
+                else "no frame trace",
+            )
             time.sleep(0.03)
 
     def click(self, key: str) -> None:
@@ -203,7 +197,11 @@ class _Window:
 
 @contextmanager
 def _window(binary: str, env: dict[str, str], trace: Path) -> Iterator[_Window]:
-    with subprocess.Popen([binary, "--native", "--trace", str(trace)], env=env) as app:
+    # Rune records the native frame trace on its wgpu path. Login forms can stay on
+    # the untraced CPU painter indefinitely when lavapipe is the only Vulkan adapter.
+    with subprocess.Popen(
+        [binary, "--native", "--trace", str(trace)], env={**env, "RUNE_CPU_FIRST": "off"}
+    ) as app:
         try:
             yield _Window(app, trace)
         finally:

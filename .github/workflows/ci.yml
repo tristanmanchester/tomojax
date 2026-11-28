@@ -381,23 +381,30 @@ jobs:
           TOMOJAX_TEST_REQUIRE_PASSWORD_SSH: "1"
         run: cargo test --locked --manifest-path studio/Cargo.toml --workspace
 
+      - name: Compare frame trace on hosted Mesa
+        run: |
+          TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" python - <<'PY'
+          import os, subprocess, tempfile, time
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as temp:
+              root = Path(temp)
+              for mode in ["auto", "off"]:
+                  trace = root / f"{mode}.jsonl"
+                  env = dict(os.environ, HOME=temp, XDG_RUNTIME_DIR=temp, TOMOJAX_STUDIO_SETTINGS=str(root/"settings"), RUNE_CPU_FIRST=mode, RUNE_GPU_LOG="1")
+                  with subprocess.Popen([os.environ["TOMOJAX_TEST_X11_STUDIO"],"--native","--trace",trace],env=env) as app:
+                      try:
+                          window = subprocess.check_output(["xdotool","search","--sync","--onlyvisible","--pid",str(app.pid)],timeout=10,text=True).splitlines()[0]
+                          title = subprocess.check_output(["xdotool","getwindowname",window],text=True).strip()
+                          deadline=time.monotonic()+5
+                          while time.monotonic()<deadline and not (trace.exists() and b"connect-elsewhere" in trace.read_bytes()):
+                              time.sleep(.05)
+                          print(mode, title, trace.stat().st_size if trace.exists() else "no trace", "connect control:", trace.exists() and b"connect-elsewhere" in trace.read_bytes(), flush=True)
+                      finally:
+                          app.terminate()
+          PY
       - name: Native X11 input and SSH login
-        id: x11
         run: |
           TOMOJAX_TEST_X11_STUDIO="$PWD/studio/target/debug/tomojax-studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q tests/test_studio_x11.py
-
-      - name: Diagnose a stalled first Studio frame
-        if: failure() && steps.x11.outcome == 'failure'
-        run: |
-          mkdir -p "$RUNNER_TEMP/frame"
-          cat > "$RUNNER_TEMP/frame/studio" <<'SH'
-          #!/bin/sh
-          echo "$$" > "$RUNNER_TEMP/frame/studio.pid"
-          exec strace -D -ff -tt -T -e trace=openat,connect,poll,ppoll,epoll_wait,futex -o "$RUNNER_TEMP/frame/syscalls" "$GITHUB_WORKSPACE/studio/target/debug/tomojax-studio" "$@"
-          SH
-          chmod +x "$RUNNER_TEMP/frame/studio"
-          TOMOJAX_TEST_X11_STUDIO="$RUNNER_TEMP/frame/studio" xvfb-run -a -s "-screen 0 1600x1000x24" uv run --no-sync pytest -q 'tests/test_studio_x11.py::test_native_ssh_prompts_take_typing_and_return_without_a_click[new]' || true
-          tail -120 "$RUNNER_TEMP/frame/syscalls.$(cat "$RUNNER_TEMP/frame/studio.pid")"
 
       - name: Official worker and application workflows
         run: |
