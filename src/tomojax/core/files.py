@@ -90,23 +90,26 @@ def _external_storage(data: h5py.Dataset) -> Iterator[Path]:
             yield prefix / os.fsdecode(filename)
 
 
-def dataset_storage(data: h5py.Dataset) -> Iterator[Path]:
+def dataset_storage(data: h5py.Dataset) -> Iterator[tuple[Path, tuple[int, int] | None]]:
     """Files a write to this dataset can modify, including virtual and external storage."""
     import h5py
 
     seen: set[tuple[Path, str | None]] = set()
 
-    def visit(dataset: h5py.Dataset) -> Iterator[Path]:
-        here = Path(dataset.file.filename)
-        yield here
-        yield from _external_storage(dataset)
+    def visit(dataset: h5py.Dataset) -> Iterator[tuple[Path, tuple[int, int] | None]]:
+        file = dataset.file
+        here = Path(file.filename)
+        stat = os.fstat(file.id.get_vfd_handle()) if file.driver == "sec2" else None
+        yield here, (stat.st_dev, stat.st_ino) if stat is not None else None
+        for raw in _external_storage(dataset):
+            yield raw, None
         if dataset.is_virtual:
             name = here.resolve(), dataset.name
             if name in seen:
                 return
             seen.add(name)
             for path, mappings in virtual_source_paths(dataset).items():
-                yield path
+                yield path, None
                 # Unavailable VDS sources contain fill values. The caller may
                 # be writing only the part whose physical datasets exist.
                 with suppress(FileNotFoundError), h5py.File(path, "r") as backing:

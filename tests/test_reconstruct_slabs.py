@@ -425,3 +425,32 @@ def test_write_slabs_preserves_live_input_storage(tmp_path, layout):
             slabs.write_to(target)
     with h5py.File(path) as source:
         np.testing.assert_array_equal(source["data"][:], original)
+
+
+@pytest.mark.parametrize("layout", ["dataset", "mapped_view"])
+def test_slab_output_protects_input_after_its_hard_link_is_replaced(tmp_path, layout):
+    angles = np.arange(7) * 180 / 7
+    geometry = tj.ParallelGeometry(tj.Grid(7, 7, 7, 1, 1, 1), tj.Detector(7, 7, 1, 1), angles)
+    counts = np.linspace(50, 90, 343, dtype=np.float32).reshape(geometry.grid.shape)
+    path, alias = tmp_path / "input.h5", tmp_path / "alias.h5"
+    with h5py.File(path, "w") as handle:
+        handle["data"] = counts
+    alias.hardlink_to(path)
+    with h5py.File(alias, "r+") as held:
+        dataset = held["data"]
+        frames = tj.load_frames(path, geometry=geometry, angles=angles, flats=100, darks=0)
+        target = dataset
+        if layout == "mapped_view":
+            target = np.asarray(
+                np.memmap(alias, "f4", "r+", offset=dataset.id.get_offset(), shape=counts.shape)
+            )
+        alias.unlink()
+        alias.write_bytes(b"replacement")
+        with (
+            tj.reconstruct_slabs(frames, "fourier", config=FourierConfig(backend="numpy")) as slabs,
+            pytest.raises(tj.InvalidParameter, match=path.name),
+        ):
+            slabs.write_to(target)
+    with h5py.File(path) as original:
+        np.testing.assert_array_equal(original["data"][:], counts)
+    assert alias.read_bytes() == b"replacement"

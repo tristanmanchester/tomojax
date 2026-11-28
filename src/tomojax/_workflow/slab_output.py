@@ -131,8 +131,8 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
             raise ValueError(f"slab output needs shape {self._shape}, got {target.shape}")
         mapped = output_mapping(target, field="target")
         if isinstance(target, h5py.Dataset):
-            for path in dataset_storage(target):
-                check_output(path, field="target")
+            for path, identity in dataset_storage(target):
+                check_output(path, field="target", identity=identity)
         devices = shared_devices() or ()
         durable = checkpoint.active()
         pending: deque[Future[None]] = deque()

@@ -164,7 +164,7 @@ def output_mapping(array: object, *, field: str) -> np.memmap | None:
 
     mapping = mapped_storage(array)
     if mapping is not None and mapping.filename is not None and mapping.mode != "c":
-        check_output(Path(mapping.filename), field=field)
+        check_output(Path(mapping.filename), field=field, identity=file_identity(mapping))
     return mapping
 
 
@@ -332,8 +332,8 @@ def _owned_descriptor(array: np.ndarray) -> int | None:
     return None
 
 
-def mapped_file_offset(address: int, file: os.stat_result) -> int | None:
-    """Byte offset of a mapped address in a file whose device and inode match."""
+def _mapped_region(address: int) -> tuple[int, int, int] | None:
+    """Device, inode and file offset reported by the kernel for a mapped byte."""
     try:
         with Path("/proc/self/maps").open() as regions:
             for line in regions:
@@ -341,12 +341,16 @@ def mapped_file_offset(address: int, file: os.stat_result) -> int | None:
                 low, high = (int(value, 16) for value in bounds.split("-"))
                 if low <= address < high:
                     major, minor = (int(value, 16) for value in device.split(":"))
-                    if os.makedev(major, minor) == file.st_dev and int(inode) == file.st_ino:
-                        return int(offset, 16) + address - low
-                    break
+                    return os.makedev(major, minor), int(inode), int(offset, 16) + address - low
     except OSError:
         pass
     return None
+
+
+def mapped_file_offset(address: int, file: os.stat_result) -> int | None:
+    """Byte offset of a mapped address in a file whose device and inode match."""
+    region = _mapped_region(address)
+    return region[2] if region and region[:2] == (file.st_dev, file.st_ino) else None
 
 
 def file_identity(array: np.memmap) -> tuple[int, int] | None:
@@ -354,8 +358,13 @@ def file_identity(array: np.memmap) -> tuple[int, int] | None:
     descriptor, name = _owned_descriptor(array), array.filename
     if descriptor is not None:
         status = os.fstat(descriptor)
+    elif region := _mapped_region(array.ctypes.data):
+        return region[0], region[1]
     elif name is not None:
-        status = Path(name).stat()
+        try:
+            status = Path(name).stat()
+        except FileNotFoundError:
+            return None
     else:
         return None
     return status.st_dev, status.st_ino

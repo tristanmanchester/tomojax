@@ -208,13 +208,17 @@ def input_path(path: Path, *, container: bool = False) -> Path:
     return path
 
 
-def check_output(path: Path, *, field: str = "path") -> None:
+def check_output(
+    path: Path, *, field: str = "path", identity: tuple[int, int] | None = None
+) -> None:
     """Refuse replacement of a live input, any alias of it, or a directory containing it."""
-    with publishing(path, field=field):
+    with publishing((path, identity), field=field):
         pass
 
 
-def _collision(path: Path, field: str, groups: tuple[InputFiles, ...]) -> InvalidParameter | None:
+def _collision(
+    path: Path, identity: tuple[int, int] | None, field: str, groups: tuple[InputFiles, ...]
+) -> InvalidParameter | None:
     if not any(group.paths for group in groups):
         return None
     resolved = path.resolve()
@@ -228,12 +232,15 @@ def _collision(path: Path, field: str, groups: tuple[InputFiles, ...]) -> Invali
     entries = path.walk() if path.is_dir() else ()
     members = (root / name for root, dirs, files in entries for name in dirs + files)
     for entry in chain((path,), members):
-        try:
-            stat = entry.stat()
-        except FileNotFoundError:
-            continue
+        key = identity if entry == path else None
+        if key is None:
+            try:
+                stat = entry.stat()
+            except FileNotFoundError:
+                continue
+            key = stat.st_dev, stat.st_ino
         for group in groups:
-            if source := group.identities.get((stat.st_dev, stat.st_ino)):
+            if source := group.identities.get(key):
                 return _conflict(path, source, group.paths[source], field)
     return None
 
@@ -245,17 +252,22 @@ def check_checkpoint(path: str | Path | None) -> None:
 
 
 @contextmanager
-def publishing(*paths: Path, field: str = "path") -> Iterator[None]:
+def publishing(
+    *paths: Path | tuple[Path, tuple[int, int] | None], field: str = "path"
+) -> Iterator[None]:
     """Hold the input registry stable from the last destination check through publication."""
     # Only a returned Python value needs a reachability decision. The collector may
     # run arbitrary finalizers, so do that before taking the publication lock.
+    targets = [item if isinstance(item, tuple) else (item, None) for item in paths]
     with _lock:
-        python_conflict = any(_collision(path, field, tuple(_python_results)) for path in paths)
+        python_conflict = any(
+            _collision(*target, field, tuple(_python_results)) for target in targets
+        )
     if python_conflict:
         _ = gc.collect()
     with _lock:
-        for path in paths:
-            if error := _collision(path, field, (*_pins, *_python_results)):
+        for target in targets:
+            if error := _collision(*target, field, (*_pins, *_python_results)):
                 raise error
         yield
 
