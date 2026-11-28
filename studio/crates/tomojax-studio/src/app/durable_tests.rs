@@ -404,7 +404,9 @@ fn resume_inline_solve(quit: bool, connection: Option<&str>) {
     .unwrap();
     let input = state.project.as_ref().unwrap().capture(&scan).unwrap();
     let checkpoint = tmp.path().join("solve-checkpoint");
-    let settings = json!({"method":"sirt","iterations":360,"checkpoint":checkpoint});
+    // A solve that holds until the test stops it, so no step the test takes races its end;
+    // every wait below is on the event the next step needs.
+    let settings = json!({"method":"sirt","iterations":1_000_000,"checkpoint":checkpoint});
     let id = state
         .capture_jobs(vec![Job::new("reconstruct", settings, vec![input])])
         .unwrap()
@@ -467,7 +469,16 @@ fn resume_inline_solve(quit: bool, connection: Option<&str>) {
         json!(checkpoint)
     );
     let resumed_id = resumed.id.clone();
-    assert!(finish(&mut state, &resumed_id).result.is_some());
+    wait_job(&mut state, &resumed_id, "resumed solve running", |j| {
+        j.telemetry
+            .tasks
+            .iter()
+            .any(|t| t.unit == "iterations" && t.done > 0)
+    });
+    state.control_job(&resumed_id, "cancel").unwrap();
+    wait_job(&mut state, &resumed_id, "resumed solve stopped", |j| {
+        j.status == JobStatus::Canceled
+    });
     state.shutdown();
 }
 
