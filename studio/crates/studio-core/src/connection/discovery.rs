@@ -12,7 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -271,33 +271,93 @@ pub fn inspect_host(python: Option<&str>) -> Result<Discovery, Failure> {
     })
 }
 
-/// Run the file worker's environment probe on the data host.
-pub(super) fn remote(
+/// Deployment by digest and environment inspection are safe to repeat after a lost reply.
+pub(super) fn discover(
+    route: &command::Route<'_>,
+    profile: &Profile,
+    executable: impl Fn(&Profile) -> Result<String, Failure>,
+) -> Result<String, Failure> {
+    let mut failures = 0u32;
+    loop {
+        let result = executable(profile).and_then(|program| remote(route, profile, program));
+        match result {
+            Err(e) if e.status == super::Status::Transient => {
+                let delay = super::supervisor::retry_delay(failures, fastrand::f64());
+                failures = failures.saturating_add(1);
+                eprintln!("{e} Retrying in {:.0} s…", delay.as_secs_f64().ceil());
+                let deadline = Instant::now() + delay;
+                while Instant::now() < deadline {
+                    super::process::active()?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
+fn remote(
     route: &command::Route<'_>,
     profile: &Profile,
     program: String,
 ) -> Result<String, Failure> {
-    let mut args = vec![program, "discover".into()];
-    if let Some(python) = &profile.python {
-        args.push(python.clone());
-    }
     let depth = profile.hops().len();
-    let output = command::run_probe(
-        &mut route.command(
-            depth,
-            format!("exec {}", command::shell_command(&args)),
-            true,
-        ),
-        std::time::Duration::from_secs(300),
-        Stage::Ssh(command::STARTUP),
-        false,
-        std::process::Stdio::null(),
-    )?;
-    if output.code == Some(255) {
-        return Err(route.classify(Failure::ssh(&output.err), depth));
+    let host = &profile.hops()[depth - 1];
+    let run = |script, timeout| {
+        let output = command::run_probe(
+            &mut route.command(depth, script, true),
+            timeout,
+            Stage::Ssh(command::STARTUP),
+            false,
+            Stdio::null(),
+        )
+        .map_err(|e| route.classify(e, depth))?;
+        if output.code == Some(255) {
+            return Err(route.classify(Failure::ssh(&output.err), depth));
+        }
+        Ok(output)
+    };
+    let worker = quote(&program);
+    let mut script = format!("exec {worker} discover");
+    if let Some(python) = &profile.python {
+        script.push(' ');
+        script.push_str(&quote(python));
     }
-    if !output.success {
-        return Err(Failure::blocked(output.err));
+    let output = run(script, Duration::from_secs(300))?;
+    if output.success {
+        return Ok(output.out);
     }
-    Ok(output.out)
+    if output.err.lines().last() == Some("expected worker mode: serve") {
+        // Pre-discovery workers publish their own release in the MCP handshake.
+        // Initializing MCP starts no executor and needs no Python environment.
+        let initialize = serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"initialize",
+            "params":{"protocolVersion":"2025-06-18", "capabilities":{},
+            "clientInfo":{"name":"TomoJAX Studio","version":TOMOJAX_VERSION}}});
+        let initialized = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let probe = run(
+            format!(
+                "printf '%s\\n' {} {} | {worker} mcp",
+                quote(&initialize.to_string()),
+                quote(initialized)
+            ),
+            command::STARTUP,
+        )?;
+        let reply = probe
+            .out
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|v| v["id"] == 1);
+        let release = reply
+            .as_ref()
+            .and_then(|v| v.pointer("/result/serverInfo/version")?.as_str());
+        let version = release.map_or_else(|| "of unknown version".to_owned(), |v| v.to_owned());
+        return Err(Failure::blocked(format!(
+            "The TomoJAX worker {version} on {host} does not support discover. This Studio needs the Linux worker from its own build ({TOMOJAX_VERSION}). Install the matching Studio release on your computer, or place tomojax-worker-linux-ARCH for the data host beside Studio’s tomojax-worker and reconnect."
+        )));
+    }
+    Err(Failure::blocked(output.err).at(
+        "Checking the remote environment",
+        host,
+        "Check the interpreter or site launcher under Advanced.",
+    ))
 }

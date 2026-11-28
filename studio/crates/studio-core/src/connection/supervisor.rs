@@ -61,16 +61,17 @@ impl Retry {
             Some(5) => State::Blocked,
             Some(130) => State::Closed,
             _ => {
-                let ceiling = (2000u64 << self.failures.min(8)).min(300000);
+                let delay = retry_delay(self.failures, jitter);
                 self.failures = self.failures.saturating_add(1);
-                State::Waiting(
-                    now + Duration::from_millis(
-                        ((ceiling / 2) as f64 * (1.0 + jitter)).round() as u64
-                    ),
-                )
+                State::Waiting(now + delay)
             }
         };
     }
+}
+
+pub(super) fn retry_delay(failures: u32, jitter: f64) -> Duration {
+    let ceiling = (2000u64 << failures.min(8)).min(300000);
+    Duration::from_millis(((ceiling / 2) as f64 * (1.0 + jitter)).round() as u64)
 }
 
 /// Owns one session. Poll at next_wake and when the engine's waker fires.

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
+import shlex
+import shutil
+import socket
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 import msgspec
@@ -129,7 +135,6 @@ touch "$HOME/signed-in"
 
 
 def _login_environment(tmp_path: Path, entry: str) -> dict[str, str]:
-    _login_peer(tmp_path)
     env = dict(
         os.environ,
         HOME=str(tmp_path),
@@ -156,73 +161,188 @@ def _login_environment(tmp_path: Path, entry: str) -> dict[str, str]:
     return env
 
 
-@pytest.mark.surface
-@pytest.mark.parametrize("entry", ["new", "status", "catalog"])
-def test_native_ssh_prompts_take_typing_and_return_without_a_click(
-    tmp_path: Path, entry: str
-) -> None:
-    from tempfile import TemporaryDirectory
+class _Window:
+    def __init__(self, app: subprocess.Popen[bytes], trace: Path) -> None:
+        self.app = app
+        self.trace = trace
+        self.window = self.xdo(
+            "search", "--sync", "--onlyvisible", "--pid", str(app.pid)
+        ).splitlines()[0]
+        _ = self.xdo("windowfocus", "--sync", self.window)
 
+    @staticmethod
+    def xdo(*args: str) -> str:
+        return subprocess.check_output(["xdotool", *args], text=True, timeout=30).strip()
+
+    def control(self, key: str, *, visible: bool = True) -> tuple[int, int]:
+        deadline = time.monotonic() + 30
+        while True:
+            controls = _visible_controls(self.trace)
+            if (key in controls) == visible:
+                return controls.get(key, (0, 0))
+            assert self.app.poll() is None and time.monotonic() < deadline, (
+                key,
+                visible,
+                controls.keys(),
+            )
+            time.sleep(0.03)
+
+    def click(self, key: str) -> None:
+        x, y = self.control(key)
+        _ = self.xdo("mousemove", "--window", self.window, str(x), str(y), "click", "1")
+
+
+@contextmanager
+def _window(binary: str, env: dict[str, str], trace: Path) -> Iterator[_Window]:
+    with subprocess.Popen([binary, "--native", "--trace", str(trace)], env=env) as app:
+        try:
+            yield _Window(app, trace)
+        finally:
+            app.terminate()
+
+
+@pytest.fixture
+def native_studio() -> str:
     binary = os.environ.get("TOMOJAX_TEST_X11_STUDIO")
     if binary is None:
         pytest.skip("Run under Xvfb with TOMOJAX_TEST_X11_STUDIO set to the Studio executable")
+    return binary
+
+
+@pytest.mark.surface
+@pytest.mark.parametrize("entry", ["new", "status", "catalog"])
+def test_native_ssh_prompts_take_typing_and_return_without_a_click(
+    tmp_path: Path, entry: str, native_studio: str
+) -> None:
+    _login_peer(tmp_path)
     env = _login_environment(tmp_path, entry)
-    trace = tmp_path / "window.jsonl"
-    # Unix sockets have a short pathname limit on both supported client platforms.
     with (
         TemporaryDirectory(dir="/tmp") as runtime,
-        subprocess.Popen(
-            [binary, "--native", "--trace", str(trace)], env={**env, "XDG_RUNTIME_DIR": runtime}
-        ) as app,
+        _window(
+            native_studio, {**env, "XDG_RUNTIME_DIR": runtime}, tmp_path / "window.jsonl"
+        ) as window,
     ):
+        if entry == "new":
+            _ = window.control("connect-elsewhere")
+            _ = window.control("without-tomojax", visible=False)
+            window.click("connect-elsewhere")
+            _ = window.control("host")
+            _ = window.xdo("type", "scientist@beamline.example")
+            window.click("save-profile")
+        else:
+            _ = window.control("login-needed")
+            assert "connection-failure" not in _visible_controls(window.trace)
+            window.click("connections")
+            if entry == "catalog":
+                _ = window.control("ssh-answer")
+                window.click("close-files")
+                _ = window.control("ssh-answer", visible=False)
+                window.click("login")
+        _ = window.control("ssh-answer")
+        _ = window.xdo("type", "native-password")
+        _ = window.xdo("key", "Return")
+        _ = window.control("ssh-answer", visible=False)
+        (tmp_path / "next-challenge").touch()
+        _ = window.control("ssh-answer")
+        _ = window.xdo("type", "291034")
+        _ = window.xdo("key", "Return")
+        _ = window.control("ssh-form-error" if entry == "new" else "connection-failure")
+        assert (tmp_path / "first-accepted").exists() and (tmp_path / "signed-in").exists()
 
-        def xdo(*args: str) -> str:
-            return subprocess.check_output(["xdotool", *args], text=True, timeout=30).strip()
 
-        def control(key: str, *, visible: bool = True) -> tuple[int, int]:
-            deadline = time.monotonic() + 25
-            while True:
-                controls = _visible_controls(trace)
-                if (key in controls) == visible:
-                    return controls.get(key, (0, 0))
-                assert app.poll() is None and time.monotonic() < deadline, (
-                    key,
-                    visible,
-                    controls.keys(),
-                )
-                time.sleep(0.03)
-
-        def click(key: str) -> None:
-            x, y = control(key)
-            _ = xdo("mousemove", "--window", window, str(x), str(y), "click", "1")
-
+@contextmanager
+def _sshd(root: Path) -> Iterator[Path]:
+    # Only the matching throwaway client key can authorize a session on this loopback port.
+    daemon = shutil.which("sshd") or "/usr/sbin/sshd"
+    if not Path(daemon).is_file():
+        pytest.skip("The native project-reopen test requires OpenSSH sshd")
+    with socket.socket() as port_socket:
+        port_socket.bind(("127.0.0.1", 0))
+        port = port_socket.getsockname()[1]
+    for key, phrase in [("host_key", ""), ("client_key", "fixture-passphrase")]:
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", phrase, "-f", root / key], check=True
+        )
+    remote = root / "remote"
+    remote.write_text(
+        f'#!/bin/sh\nexport HOME={shlex.quote(str(root))}\ncd "$HOME" && exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n'
+    )
+    remote.chmod(0o700)
+    config = root / "sshd.conf"
+    config.write_text(f"""ListenAddress 127.0.0.1
+Port {port}
+HostKey {root}/host_key
+PidFile {root}/sshd.pid
+AuthorizedKeysFile {root}/client_key.pub
+StrictModes no
+UsePAM no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ForceCommand {remote}
+""")
+    client = root / "client.conf"
+    client.write_text(f"""Host beamline.example
+ HostName 127.0.0.1
+ Port {port}
+ ControlPath {root}/master
+ IdentityFile {root}/client_key
+ IdentitiesOnly yes
+ IdentityAgent none
+ UserKnownHostsFile {root}/known
+ GlobalKnownHostsFile /dev/null
+""")
+    ssh = root / "ssh"
+    ssh.write_text(f'#!/bin/sh\nexec /usr/bin/ssh -F {client} "$@"\n')
+    ssh.chmod(0o700)
+    with subprocess.Popen([daemon, "-D", "-e", "-f", config], stderr=subprocess.PIPE) as server:
         try:
-            window = xdo("search", "--sync", "--onlyvisible", "--pid", str(app.pid)).splitlines()[0]
-            _ = xdo("windowfocus", "--sync", window)
-            if entry == "new":
-                _ = control("connect-elsewhere")
-                _ = control("without-tomojax", visible=False)
-                click("connect-elsewhere")
-                click("host")
-                _ = xdo("type", "scientist@beamline.example")
-                click("save-profile")
-            else:
-                _ = control("connection-failure")
-                if entry == "catalog":
-                    click("failure-connections")
-                    click("login")
-                else:
-                    click("connections")
-            # From here the only input is keyboard input to the already-focused window.
-            _ = control("ssh-answer")
-            _ = xdo("type", "native-password")
-            _ = xdo("key", "Return")
-            _ = control("ssh-answer", visible=False)
-            _ = (tmp_path / "next-challenge").touch()
-            _ = control("ssh-answer")
-            _ = xdo("type", "291034")
-            _ = xdo("key", "Return")
-            _ = control("ssh-form-error" if entry == "new" else "connection-failure")
-            assert (tmp_path / "first-accepted").exists() and (tmp_path / "signed-in").exists()
+            assert server.stderr is not None
+            line = server.stderr.readline()
+            assert b"Server listening on" in line, line
+            yield ssh
         finally:
-            app.terminate()
+            subprocess.run(
+                [ssh, "-O", "exit", "beamline.example"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            server.terminate()
+
+
+@pytest.mark.surface
+def test_native_reopen_after_openssh_master_expires(tmp_path: Path, native_studio: str) -> None:
+    env = _login_environment(tmp_path, "reopen")
+    with TemporaryDirectory(dir="/tmp") as runtime, _sshd(Path(runtime)) as ssh:
+        env.update(XDG_RUNTIME_DIR=runtime, PATH=f"{runtime}:{env['PATH']}")
+        profile = tmp_path / "config/tomojax/connections.toml"
+        profile.write_text(f"[Beamline]\nssh=['beamline.example']\npython='{sys.executable}'\n")
+        # Connect, trust and sign in through Studio. Return must cancel an unverified key.
+        with _window(native_studio, env, tmp_path / "first.jsonl") as first:
+            _ = first.control("login-needed")
+            first.click("connections")
+            _ = first.control("ssh-fingerprint")
+            _ = first.xdo("key", "Return")
+            _ = first.control("ssh-fingerprint", visible=False)
+            _ = first.control("login")
+            assert not (Path(runtime) / "known").exists()
+            first.click("login")
+            _ = first.control("ssh-fingerprint")
+            first.click("ssh-submit")
+            _ = first.control("ssh-answer")
+            _ = first.xdo("type", "fixture-passphrase")
+            _ = first.xdo("key", "Return")
+            first.click("choose-worker-path")
+            _ = first.control("choose-worker-path", visible=False)
+            manifest = Path(env["TOMOJAX_STUDIO_INPUT"]) / verify_studio.PROJECT_MANIFEST
+            assert msgspec.json.decode(manifest.read_bytes())["results"]
+        subprocess.run([ssh, "-O", "exit", "beamline.example"], check=True, timeout=10)
+        with _window(native_studio, env, tmp_path / "reopen.jsonl") as reopened:
+            _ = reopened.control("login-needed")
+            assert "connection-failure" not in _visible_controls(reopened.trace)
+            reopened.click("connections")
+            _ = reopened.control("ssh-answer")
+            _ = reopened.xdo("type", "fixture-passphrase")
+            _ = reopened.xdo("key", "Return")
+            _ = reopened.control("browse")
+            assert "connection-failure" not in _visible_controls(reopened.trace)

@@ -302,27 +302,34 @@ impl<'a> Route<'a> {
             return Failure::interrupted();
         }
         let answered = recheck.as_ref().is_ok_and(|o| o.success);
-        let status = if error.status == Status::Transient {
-            Status::Transient
-        } else if answered && depth > 1 {
-            Status::InnerRefusal
-        } else if answered || recheck.as_ref().is_ok_and(|o| auth::refused(&o.err)) {
-            Status::LoginNeeded
+        let refused = recheck.as_ref().is_ok_and(|o| auth::refused(&o.err));
+        if error.status.needs_login() {
+            if answered && depth > 1 {
+                let host = &self.hops[depth - 1];
+                return Failure::new(
+                    Status::InnerRefusal,
+                    format!("Log in to {host} to continue."),
+                );
+            }
+            let host = &self.hops[0];
+            let message = if depth == 1 || refused {
+                format!("Log in to {host} to continue.")
+            } else {
+                "Log in to the connection to continue.".into()
+            };
+            return Failure::new(Status::LoginNeeded, message);
+        }
+        let observation = if answered {
+            "answered"
+        } else if refused {
+            "requested a login"
         } else {
-            Status::Transient
+            "did not answer"
         };
-        Failure::new(
-            status,
-            format!(
-                "{}. The first hop {} when checked again",
-                error.message,
-                if answered {
-                    "answered"
-                } else {
-                    "did not answer"
-                }
-            ),
-        )
+        Failure::silent(format!(
+            "{}. The first hop {observation} when checked again.",
+            error.message.trim_end_matches('.')
+        ))
     }
 
     fn login_failure(&self, message: &str, depth: usize) -> Failure {

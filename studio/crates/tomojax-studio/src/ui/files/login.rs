@@ -48,6 +48,6 @@ pub(super) fn screen(state: &AppState, name: &str) -> El {
     body.child(
         row()
             .gap(10.)
-            .child(action("ssh-submit", button, true, true, Action::AnswerSsh)),
+            .child(action("ssh-submit", button, true, true, Action::AnswerSsh).press_on_return()),
     )
 }

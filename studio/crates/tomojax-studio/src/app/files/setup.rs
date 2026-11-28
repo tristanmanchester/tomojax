@@ -12,6 +12,7 @@ impl AppState {
         let hops = profile.as_ref().map_or(&[][..], |p| p.hops());
         self.files.gateway = TextEdit::new(if hops.len() == 2 { &hops[0] } else { "" });
         self.files.advanced = false;
+        self.files.login_needed = None;
         self.files.review = None;
         self.files.connection_error = None;
         self.files.editor = [
@@ -81,10 +82,12 @@ impl AppState {
         self.files.connection_error = None;
         self.files.setup = Some(ConnectionAttempt {
             task,
-            name,
-            profile,
             progress: String::new(),
-            using_saved: saved,
+            target: SetupTarget {
+                name,
+                profile,
+                using_saved: saved,
+            },
         });
         Ok(())
     }
@@ -124,12 +127,11 @@ impl AppState {
         reply: SetupReply,
         tx: &mut Tx,
     ) -> Result<(), String> {
-        let ConnectionAttempt {
+        let SetupTarget {
             name,
             mut profile,
             using_saved,
-            ..
-        } = attempt;
+        } = attempt.target;
         match reply {
             SetupReply::LoggedIn if using_saved => self.after_login(name, tx),
             SetupReply::LoggedIn => self.start_setup(name, profile, SetupStep::Discover, false),
@@ -185,12 +187,20 @@ impl AppState {
                 return false;
             }
             Ok(Some(reply)) => Ok(reply),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(error),
         };
         let Some(attempt) = self.files.setup.take() else {
             return false;
         };
-        if let Err(error) = result.and_then(|reply| self.setup_reply(attempt, reply, tx)) {
+        let next = match result {
+            Ok(reply) => self.setup_reply(attempt, reply, tx),
+            Err(error) if error.status.needs_login() => {
+                self.files.login_needed = Some(attempt.target);
+                Ok(())
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = next {
             if self.files.original.is_some() && self.files.review.is_none() && self.files.creating {
                 self.files.panel = Panel::Connections;
             }
@@ -204,6 +214,16 @@ impl AppState {
 
     pub(super) fn setup_action(&mut self, action: SetupAction, tx: &mut Tx) -> Result<(), String> {
         match action {
+            SetupAction::Login => {
+                if let Some(login) = self.files.login_needed.take() {
+                    self.start_setup(
+                        login.name,
+                        login.profile,
+                        SetupStep::Login,
+                        login.using_saved,
+                    )?;
+                }
+            }
             SetupAction::Connect => {
                 let (name, profile) = self.connection_draft()?;
                 self.start_setup(name, profile, SetupStep::Login, false)?;

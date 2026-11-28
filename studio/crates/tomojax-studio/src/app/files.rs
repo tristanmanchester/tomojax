@@ -1,5 +1,5 @@
 //! File selections belong to the current project and connection generation.
-mod login;
+pub(super) mod login;
 mod setup;
 use super::*;
 use crate::protocol::Listing;
@@ -46,6 +46,7 @@ pub(crate) struct FilePanel {
     pub advanced: bool,
     pub setup: Option<ConnectionAttempt>,
     pub review: Option<HostReview>,
+    pub login_needed: Option<SetupTarget>,
     pub connection_error: Option<String>,
     pub prompt: Option<studio_core::connection::SshPrompt>,
     pub answer: TextEdit,
@@ -58,12 +59,16 @@ pub(crate) struct FilePanel {
     revision: u64,
 }
 
+pub(crate) struct SetupTarget {
+    pub name: String,
+    profile: Profile,
+    using_saved: bool,
+}
+
 pub(crate) struct ConnectionAttempt {
     pub task: SetupTask,
     pub progress: String,
-    using_saved: bool,
-    pub name: String,
-    profile: Profile,
+    pub target: SetupTarget,
 }
 
 pub(crate) struct HostReview {
@@ -102,6 +107,7 @@ impl Default for FilePanel {
             advanced: false,
             setup: None,
             review: None,
+            login_needed: None,
             connection_error: None,
             prompt: None,
             answer: TextEdit::new("").secure(),
@@ -120,6 +126,7 @@ impl FilePanel {
         self.prompt = None;
         self.answer = TextEdit::new("").secure();
         self.setup = None;
+        self.login_needed = None;
         self.review = None;
         self.panel = Panel::Closed;
         self.transfer = None;
@@ -140,6 +147,7 @@ pub(super) enum FileReply {
 #[derive(Clone, Debug)]
 pub enum SetupAction {
     Connect,
+    Login,
     CheckPython,
     Install,
     Partition(String),
@@ -326,6 +334,7 @@ impl AppState {
         match action {
             Action::Connections(creating) => {
                 self.files.setup = None;
+                self.files.login_needed = None;
                 self.files.review = None;
                 self.files.connection_error = None;
                 self.files.names = Profile::catalog()
@@ -353,15 +362,14 @@ impl AppState {
                 self.choose_connection(connection, tx)?;
             }
             Action::NewConnection => {
-                self.files.creating = self.project.is_none();
-                self.files.names = Profile::catalog()
-                    .map_err(|e| e.to_string())?
-                    .into_keys()
-                    .collect();
-                self.edit_connection(None)?;
+                self.file_action(Action::Connections(self.project.is_none()), tx)?;
+                self.file_action(Action::Edit(None), tx)?;
             }
             Action::Setup(action) => self.setup_action(action, tx)?,
-            Action::Edit(name) => self.edit_connection(name)?,
+            Action::Edit(name) => {
+                self.edit_connection(name)?;
+                tx.focus_when_shown("host", true);
+            }
             Action::Save => {
                 let (name, profile) = self.connection_draft()?;
                 Profile::save(&name, self.files.original.as_ref(), &profile)
@@ -373,16 +381,16 @@ impl AppState {
                     owner.retry_now();
                 }
             }
-            Action::AnswerSsh => self.answer_ssh()?,
+            Action::AnswerSsh => self.answer_ssh(tx)?,
             Action::Login => {
-                self.files.panel = Panel::Connections;
+                self.file_action(Action::Connections(false), tx)?;
                 let bin = studio_core::engine::WorkerCommand::binary()?;
                 self.engine
                     .owner_mut()
                     .ok_or("Select a connection")?
                     .login(&bin)?;
             }
-            Action::Close => self.close_file_panel(),
+            Action::Close => self.close_file_panel(tx),
             Action::Browse(purpose) => {
                 if self.data_offline() && !matches!(purpose, Purpose::Results | Purpose::FirstScan)
                 {

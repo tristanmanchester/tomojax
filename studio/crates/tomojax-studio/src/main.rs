@@ -44,7 +44,7 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.key == Key::Escape {
         if !matches!(state.files.panel, app::files::Panel::Closed) {
-            state.close_file_panel();
+            state.close_file_panel(tx);
             return true;
         }
         // The topmost layer closes first: dialogs, then open menus, then Activity.

@@ -2,6 +2,14 @@
 use super::*;
 use studio_core::connection::Challenge;
 
+pub(crate) fn focus_question(prompt: &studio_core::connection::SshPrompt, tx: &mut Tx) {
+    match prompt.challenge {
+        Challenge::Answer(_) => tx.focus_when_shown("ssh-answer", true),
+        Challenge::Trust(_) | Challenge::Confirm(_) => tx.focus_when_shown("close-files", true),
+        Challenge::Notice(_) => {}
+    }
+}
+
 impl AppState {
     fn active_login(&mut self) -> Option<&mut SetupTask> {
         if let Some(attempt) = &mut self.files.setup {
@@ -22,22 +30,20 @@ impl AppState {
         match login.next_prompt() {
             Ok(Some(prompt)) => {
                 self.files.answer = TextEdit::new("").secure();
-                if matches!(prompt.challenge, Challenge::Answer(_)) {
-                    tx.focus_when_shown("ssh-answer", true);
-                }
+                focus_question(&prompt, tx);
                 self.files.prompt = Some(prompt);
                 true
             }
             Ok(None) => false,
             Err(error) => {
-                self.close_file_panel();
+                self.close_file_panel(tx);
                 self.model.error = Some(error.to_string());
                 true
             }
         }
     }
 
-    pub(super) fn answer_ssh(&mut self) -> Result<(), String> {
+    pub(super) fn answer_ssh(&mut self, tx: &mut Tx) -> Result<(), String> {
         let Some(prompt) = self.files.prompt.take() else {
             return Ok(());
         };
@@ -51,16 +57,27 @@ impl AppState {
         if let Some(login) = self.active_login()
             && let Err(error) = login.answer(answer)
         {
-            self.close_file_panel();
+            self.close_file_panel(tx);
             return Err(error.to_string());
         }
         Ok(())
     }
 
-    pub(crate) fn close_file_panel(&mut self) {
+    pub(crate) fn close_file_panel(&mut self, tx: &mut Tx) {
+        let cancel_form = matches!(self.files.panel, Panel::Editor)
+            && (self.files.setup.is_some() || self.files.login_needed.is_some());
+        let cancel_saved =
+            self.connection_state() == Some(studio_core::connection::State::LoggingIn);
         if let Some(owner) = self.engine.owner_mut() {
             owner.cancel_login();
         }
         self.files.close_browser();
+        if cancel_form {
+            self.files.panel = Panel::Editor;
+            tx.focus_when_shown("host", true);
+        } else if cancel_saved {
+            self.files.panel = Panel::Connections;
+            tx.focus_when_shown("login", true);
+        }
     }
 }

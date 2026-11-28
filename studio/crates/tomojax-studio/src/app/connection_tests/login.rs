@@ -110,6 +110,15 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
             (hop, 2, host)
         );
         assert_eq!(prompt.challenge, expected);
+        if step == "trust" {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("close-files")
+                        && e.focus_visible
+                        && e.focused)
+            );
+        }
         if step == "retry" {
             assert_eq!(
                 prompt.retry.as_deref(),
@@ -121,17 +130,7 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
             return snap(rt.state, scene);
         }
         if scene == "prompt-cancel-test" && step == "code" {
-            rt.update(|s, tx| s.file_action(Action::Close, tx).unwrap());
-            assert!(rt.state.files.prompt.is_none() && rt.state.files.setup.is_none());
-            let master = root.join(format!("master-{GATEWAY}"));
-            while master.exists() {
-                assert!(
-                    Instant::now() < until,
-                    "gateway master survived cancellation"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert!(!Profile::catalog().unwrap().contains_key("beamline.example"));
+            cancel_on_second_hop(&mut rt, root, until);
             return;
         }
         if matches!(expected, Challenge::Answer(_)) {
@@ -152,6 +151,23 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
         }
         assert!(rt.state.files.prompt.is_none() && rt.state.files.answer.text.is_empty());
     }
+}
+
+fn cancel_on_second_hop(rt: &mut rune::Runtime<AppState>, root: &Path, until: Instant) {
+    rt.update(|s, tx| s.file_action(Action::Close, tx).unwrap());
+    assert!(rt.state.files.prompt.is_none() && rt.state.files.setup.is_none());
+    assert!(matches!(rt.state.files.panel, Panel::Editor));
+    assert_eq!(rt.state.files.editor[1].text, DATA);
+    assert_eq!(rt.state.files.gateway.text, GATEWAY);
+    let master = root.join(format!("master-{GATEWAY}"));
+    while master.exists() {
+        assert!(
+            Instant::now() < until,
+            "gateway master survived cancellation"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!Profile::catalog().unwrap().contains_key("beamline.example"));
 }
 
 #[test]

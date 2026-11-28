@@ -33,6 +33,12 @@ pub enum Status {
     Interrupted = 130,
 }
 
+impl Status {
+    pub fn needs_login(self) -> bool {
+        matches!(self, Self::LoginNeeded | Self::InnerRefusal)
+    }
+}
+
 #[derive(Debug)]
 pub struct Failure {
     pub status: Status,
@@ -57,7 +63,7 @@ impl Failure {
     /// Keep the stage and the complete remote diagnostic together. The session
     /// supervisor receives one stderr line per event, including at disconnect.
     fn at(self, stage: &str, host: &str, next: &str) -> Self {
-        if self.status == Status::Interrupted {
+        if self.status == Status::Interrupted || self.status.needs_login() {
             return self;
         }
         let detail = self.message.lines().collect::<Vec<_>>().join(" ");
@@ -122,7 +128,7 @@ fn read_profile(name: &str, draft: bool) -> Result<Profile, Failure> {
 /// requires no installation. Serve inherits stdin and relays binary stdout.
 pub fn connect(
     args: &[String],
-    executable: impl FnOnce(&Profile) -> Result<String, Failure>,
+    executable: impl Fn(&Profile) -> Result<String, Failure>,
     askpass: Option<&Path>,
 ) -> Result<i32, Failure> {
     let draft = matches!(args, [option, flag] if flag == "--profile-stdin" && matches!(option.as_str(), "--login" | "--discover" | "--install-cpu" | "--install-gpu"));
@@ -177,19 +183,13 @@ pub fn connect(
     if let Some(host) = profile.hops().last() {
         eprintln!("Checking the worker on {host}…");
     }
-    let program = executable(&profile)?;
     if option == "--discover" {
         let route = route.ok_or_else(|| Failure::blocked("Enter a remote computer address."))?;
-        let report = discovery::remote(&route, &profile, program).map_err(|e| {
-            e.at(
-                "Checking the remote environment",
-                host,
-                "Check the interpreter or site launcher under Advanced.",
-            )
-        })?;
+        let report = discovery::discover(&route, &profile, executable)?;
         println!("{report}");
         return Ok(0);
     }
+    let program = executable(&profile)?;
     let mut command = if let Some(route) = &route {
         route.worker(&profile, &program)
     } else {

@@ -30,7 +30,7 @@ fn driver() {
         if std::env::var_os("TEST_DEPLOY").is_some() {
             worker_path(profile, Path::new(&worker))
         } else {
-            Ok(worker)
+            Ok(worker.clone())
         }
     };
     let code = connect(&args, executable, helper.as_deref()).unwrap_or_else(|e| {

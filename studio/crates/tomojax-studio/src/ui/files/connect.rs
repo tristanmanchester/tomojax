@@ -8,9 +8,25 @@ pub(super) fn editor(state: &AppState) -> El {
     if let Some(attempt) = &panel.setup {
         return working(state, attempt);
     }
+    if let Some(login) = &panel.login_needed {
+        return col()
+            .gap(12.)
+            .child(help(format!("{} needs you to log in.", login.name)))
+            .child(row().child(action(
+                "setup-login",
+                "Log in…",
+                true,
+                true,
+                Action::Setup(SetupAction::Login),
+            )));
+    }
     if let Some(review) = &panel.review {
         return host_settings(panel, review);
     }
+    address_form(panel)
+}
+
+fn address_form(panel: &FilePanel) -> El {
     let mut fields = col()
         .w_full()
         .max_w(650.)
@@ -104,9 +120,9 @@ pub(super) fn editor(state: &AppState) -> El {
 
 fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
     let (title, detail) = match attempt.task.step {
-        SetupStep::Login => return login::screen(state, &attempt.name),
+        SetupStep::Login => return login::screen(state, &attempt.target.name),
         SetupStep::Discover => (
-            format!("Checking {}…", attempt.name),
+            format!("Checking {}…", attempt.target.name),
             "Checking the Python environment, GPU and job scheduler.",
         ),
         SetupStep::Install { .. } => (

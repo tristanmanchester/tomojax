@@ -84,7 +84,8 @@ fn named_project_reads_and_reconnects() {
             "prompt-retry",
             "prompt-changed",
             "ssh-login",
-            "ssh-error",
+            "ssh-needs-login",
+            "ssh-worker-version",
             "ssh-platform-error",
             "ssh-upload-error",
             "ssh-discover",
@@ -94,6 +95,7 @@ fn named_project_reads_and_reconnects() {
             "ssh-partitions",
             "connecting",
             "closed",
+            "reopen-needs-login",
             "login-needed",
             "logging-in",
             "blocked",
@@ -220,7 +222,7 @@ fn exercise(root: &Path, scene: &str) {
         r#"#!/bin/sh
 echo $$ > "$TOMOJAX_CONNECTION_FIXTURE/relay.pid"
 case "$TOMOJAX_CONNECTION_SCENE" in
-login-needed|logging-in) if test "$3" = --login; then sleep 5; else exit 3; fi ;;
+login-needed|logging-in|reopen-needs-login) if test "$3" = --login; then sleep 5; else exit 3; fi ;;
 blocked|blocked-project) echo 'Uploading the worker on Beamline failed. Disk quota exceeded. Check free space and write access in ~/.cache/tomojax on the data host, then retry.' >&2; exit 5 ;;
 esac
 exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "$@"
@@ -242,13 +244,17 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
             state.engine.owner_mut().unwrap().close();
             return snap(state, scene);
         }
-        "blocked" | "blocked-project" | "login-needed" | "logging-in" => {
+        "blocked" | "blocked-project" | "login-needed" | "reopen-needs-login" | "logging-in" => {
             wait(&mut state, "transport state", |s| {
                 matches!(
                     s.connection_state(),
                     Some(State::Blocked | State::LoginNeeded)
                 )
             });
+            if scene == "reopen-needs-login" {
+                assert!(state.model.error.is_none() && state.connection_problem().is_none());
+                return snap(state, scene);
+            }
             if scene == "blocked-project" {
                 let mut rt = rune::Runtime::new(
                     state,
@@ -1078,10 +1084,31 @@ fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) 
     use super::files::SetupAction;
     setup_data_host(root);
     if scene == "ssh-workstation" {
+        // Lose the platform probe once, then let login expire during discovery.
+        fs::write(root.join("lose-next-probe"), "").unwrap();
+        fs::write(root.join("expire-at-discovery"), "").unwrap();
         for command in ["sinfo", "sbatch", "python3"] {
             fs::remove_file(root.join(command)).unwrap();
         }
         fs::copy(root.join("matching python"), root.join("python3")).unwrap();
+    }
+    if scene == "ssh-worker-version" {
+        let worker = fs::read_dir(root.join(".cache/tomojax"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::remove_file(&worker).unwrap();
+        executable(
+            &worker,
+            r#"#!/bin/sh
+case "$1" in
+discover) echo "expected worker mode: serve" >&2; exit 1;;
+mcp) read -r request; printf '%s' "$request" | /usr/bin/grep -q '"method":"initialize"' || exit 1
+     echo '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"tomojax","version":"1.0.0rc8"}}}';;
+esac"#,
+        );
     }
     if scene == "ssh-platform-error" {
         executable(&root.join("uname"), "#!/bin/sh\necho 'Darwin arm64'\n");
@@ -1114,21 +1141,15 @@ fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) 
         return snap(state, scene);
     }
     finish(&mut state, tx);
-    assert!(
-        state
-            .files
-            .connection_error
-            .as_deref()
-            .unwrap()
-            .contains("Permission denied")
-    );
+    assert!(state.files.connection_error.is_none());
+    assert_eq!(state.files.login_needed.as_ref().unwrap().name, "beamline");
     assert!(!Profile::catalog().unwrap().contains_key("beamline"));
-    if scene == "ssh-error" {
+    if scene == "ssh-needs-login" {
         return snap(state, scene);
     }
     fs::remove_file(root.join("reject")).unwrap();
     state
-        .file_action(Action::Setup(super::files::SetupAction::Connect), tx)
+        .file_action(Action::Setup(SetupAction::Login), tx)
         .unwrap();
     while state.files.setup.as_ref().unwrap().task.step == studio_core::connection::SetupStep::Login
     {
@@ -1139,6 +1160,20 @@ fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) 
         return snap(state, scene);
     }
     finish(&mut state, tx);
+    if scene == "ssh-worker-version" {
+        let problem = state.files.connection_error.as_deref().unwrap();
+        for expected in [
+            "worker 1.0.0rc8",
+            "scientist@beamline",
+            "does not support discover",
+            studio_core::TOMOJAX_VERSION,
+            "reconnect",
+        ] {
+            assert!(problem.contains(expected), "{problem}");
+        }
+        assert!(!problem.contains("expected worker mode"));
+        return snap(state, scene);
+    }
     if matches!(scene, "ssh-platform-error" | "ssh-upload-error") {
         let problem = state.files.connection_error.as_deref().unwrap();
         let expected = if scene == "ssh-platform-error" {
@@ -1150,6 +1185,14 @@ fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) 
         return snap(state, scene);
     }
     if scene == "ssh-workstation" {
+        assert!(!root.join("lose-next-probe").exists());
+        assert_eq!(state.files.login_needed.as_ref().unwrap().name, "beamline");
+        assert!(state.files.connection_error.is_none());
+        fs::remove_file(root.join("expire-at-discovery")).unwrap();
+        state
+            .file_action(Action::Setup(SetupAction::Login), tx)
+            .unwrap();
+        finish(&mut state, tx);
         assert!(
             matches!(state.files.panel, Panel::Closed),
             "{:?}",
@@ -1288,6 +1331,12 @@ fn setup_data_host(root: &Path) {
 case "$1" in -G) echo "hostname $3"; exit;; esac
 case "$*" in *' -O check '*) exit;; esac
 if test -f "$TOMOJAX_CONNECTION_FIXTURE/reject"; then echo "Permission denied (keyboard-interactive)." >&2; exit 255; fi
+case "$*" in
+*'uname -sm'*) if rm "$TOMOJAX_CONNECTION_FIXTURE/lose-next-probe" 2>/dev/null; then exit 255; fi ;;
+*' discover'*) if test -f "$TOMOJAX_CONNECTION_FIXTURE/expire-at-discovery"; then
+    echo 'Permission denied (publickey).' >&2; exit 255
+fi ;;
+esac
 while test "$1" != --; do shift; done
 shift 2
 export HOME="$TOMOJAX_CONNECTION_FIXTURE" FAKE_SLURM="$TOMOJAX_CONNECTION_FIXTURE"

@@ -686,6 +686,7 @@ fn statusbar(state: &AppState) -> El {
     }
     let needs_login = state.connection_state() == Some(studio_core::connection::State::LoginNeeded);
     let connection = if needs_login {
+        bar = bar.child(label(state.connection_status(), 11., muted()).key("login-needed"));
         "Log in…".to_owned()
     } else {
         state.connection_status()

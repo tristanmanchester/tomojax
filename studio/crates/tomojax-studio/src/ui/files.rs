@@ -82,17 +82,23 @@ pub fn view(state: &AppState) -> El {
                 .items_center()
                 .gap(12.)
                 .child(strong(title, 23., ink()).grow(1.))
-                .child(action(
-                    "close-files",
-                    if panel.setup.is_some() || state.connection_state() == Some(State::LoggingIn) {
-                        "Cancel"
-                    } else {
-                        "Close"
-                    },
-                    false,
-                    true,
-                    Action::Close,
-                )),
+                .child(
+                    action(
+                        "close-files",
+                        if panel.setup.is_some()
+                            || panel.login_needed.is_some()
+                            || state.connection_state() == Some(State::LoggingIn)
+                        {
+                            "Cancel"
+                        } else {
+                            "Close"
+                        },
+                        false,
+                        true,
+                        Action::Close,
+                    )
+                    .press_on_return(),
+                ),
         )
         .child(body.min_h(0.).grow(1.).scroll(ScrollSpec {
             stick_bottom: false,
@@ -172,7 +178,7 @@ fn catalog(state: &AppState) -> El {
             let connection = state.connection_state();
             let tone = match connection {
                 Some(State::Connected(_)) => forest(),
-                Some(State::Blocked | State::LoginNeeded) => error(),
+                Some(State::Blocked) => error(),
                 _ => muted(),
             };
             status = Some((state.connection_status(), tone));
