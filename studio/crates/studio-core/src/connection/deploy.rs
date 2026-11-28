@@ -5,13 +5,16 @@ use super::{
 };
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Seek, copy};
-use std::path::Path;
-use std::process::Stdio;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// Return the executable on the last hop, publishing it there on a cache miss.
+/// A data host on another platform, such as Linux for a macOS laptop, gets the
+/// worker built for it from [`foreign_worker`].
 pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> {
     let Some(route) = Route::resolve(profile)? else {
         return Ok(binary.canonicalize()?.to_string_lossy().into());
@@ -33,20 +36,36 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         }
         Ok(output.out)
     };
-    let mut file = File::open(binary)?;
-    let mut hash = Sha256::new();
-    copy(&mut file, &mut hash)?;
-    let hash = format!("{:x}", hash.finalize());
-    let path = format!(".cache/tomojax/worker-{hash}");
-    let existing = run(
-        format!("cd \"$HOME\" && if test -x '{path}'; then echo present; fi"),
+    let present =
+        |hash: &str| format!("if test -x '.cache/tomojax/worker-{hash}'; then echo present; fi");
+    let native = sha256(binary)?;
+    let probe = run(
+        format!("cd \"$HOME\" && uname -sm && {}", present(&native)),
         Stdio::null(),
         Duration::from_secs(20),
     )?;
-    if existing.trim() == "present" {
-        return Ok(path);
-    }
-    file.rewind()?;
+    let mut lines = probe.lines();
+    let platform = lines.next().unwrap_or_default().trim().to_owned();
+    let (binary, hash) = if Platform::parse(&platform) == Some(Platform::native()) {
+        if lines.next() == Some("present") {
+            return Ok(format!(".cache/tomojax/worker-{native}"));
+        }
+        (binary.to_path_buf(), native)
+    } else {
+        let worker = foreign_worker(&platform, binary)?;
+        let hash = sha256(&worker)?;
+        let existing = run(
+            format!("cd \"$HOME\" && {}", present(&hash)),
+            Stdio::null(),
+            Duration::from_secs(20),
+        )?;
+        if existing.trim() == "present" {
+            return Ok(format!(".cache/tomojax/worker-{hash}"));
+        }
+        (worker, hash)
+    };
+    let path = format!(".cache/tomojax/worker-{hash}");
+    let mut file = File::open(&binary)?;
     let mut gzip = GzEncoder::new(tempfile::tempfile()?, Compression::fast());
     copy(&mut file, &mut gzip)?;
     let mut compressed = gzip.finish()?;
@@ -66,6 +85,163 @@ ln -T -- "$part" '{path}' || {{ test -x '{path}' && printf '%s  %s\n' '{hash}' '
     );
     run(script, compressed.into(), Duration::from_secs(300))?;
     Ok(path)
+}
+
+fn sha256(path: &Path) -> Result<String, Failure> {
+    let mut hash = Sha256::new();
+    copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// An operating system and CPU as `uname -sm` reports them, with Arm64 spelled one way.
+#[derive(Debug, PartialEq, Eq)]
+struct Platform {
+    os: String,
+    arch: String,
+}
+impl Platform {
+    fn parse(uname: &str) -> Option<Self> {
+        let (os, arch) = uname.split_once(' ')?;
+        let arch = match arch.trim() {
+            "arm64" => "aarch64",
+            other => other,
+        };
+        Some(Self {
+            os: os.to_ascii_lowercase(),
+            arch: arch.to_owned(),
+        })
+    }
+    fn native() -> Self {
+        let os = match std::env::consts::OS {
+            "macos" => "darwin",
+            other => other,
+        };
+        Self {
+            os: os.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+        }
+    }
+}
+
+/// The Linux worker for a data host whose platform differs from this computer's.
+/// Studio looks for `tomojax-worker-linux-ARCH` beside its own worker, then in its
+/// cache, and otherwise extracts it from the `tomojax-studio` manylinux wheel of the
+/// same version on the package index, checking the index's SHA-256 digest.
+/// `TOMOJAX_WORKER_INDEX` names another simple-API index, such as a mirror.
+fn foreign_worker(uname: &str, binary: &Path) -> Result<PathBuf, Failure> {
+    let arch = match Platform::parse(uname) {
+        Some(Platform { os, arch })
+            if os == "linux" && matches!(arch.as_str(), "x86_64" | "aarch64") =>
+        {
+            arch
+        }
+        _ => {
+            return Err(Failure::blocked(format!(
+                "The data host reports `{uname}`. TomoJAX workers run on Linux x86-64 or Arm64."
+            )));
+        }
+    };
+    let name = format!("tomojax-worker-linux-{arch}");
+    let beside = binary.with_file_name(&name);
+    if beside.is_file() {
+        return Ok(beside);
+    }
+    let version = crate::TOMOJAX_VERSION;
+    let cache = cache_dir()?.join("workers").join(version);
+    let cached = cache.join(&name);
+    if cached.is_file() {
+        return Ok(cached);
+    }
+    fs::create_dir_all(&cache)?;
+    let wheel = format!("tomojax_studio-{version}-py3-none-manylinux_2_28_{arch}.whl");
+    let index = std::env::var("TOMOJAX_WORKER_INDEX")
+        .unwrap_or_else(|_| "https://pypi.org/simple".to_owned());
+    let listing = tempfile::NamedTempFile::new_in(&cache)?;
+    fetch(
+        Command::new("curl")
+            .args([
+                "-fsSL",
+                "-H",
+                "Accept: application/vnd.pypi.simple.v1+json",
+                "-o",
+            ])
+            .arg(listing.path())
+            .arg(format!("{}/tomojax-studio/", index.trim_end_matches('/'))),
+        Duration::from_secs(60),
+    )?;
+    let listing = fs::read_to_string(listing.path())?;
+    let listing: serde_json::Value = serde_json::from_str(&listing).map_err(|e| {
+        Failure::blocked(format!("Could not read the package index at {index}: {e}"))
+    })?;
+    let file = listing["files"]
+        .as_array()
+        .and_then(|files| files.iter().find(|f| f["filename"] == wheel.as_str()))
+        .ok_or_else(|| {
+            Failure::blocked(format!(
+                "{index} has no {wheel}. Put a Linux {arch} tomojax-worker built from this version at {}.",
+                beside.display()
+            ))
+        })?;
+    let (Some(url), Some(digest)) = (file["url"].as_str(), file["hashes"]["sha256"].as_str())
+    else {
+        return Err(Failure::blocked(format!(
+            "{index} lists {wheel} without a SHA-256 digest"
+        )));
+    };
+    let download = tempfile::NamedTempFile::new_in(&cache)?;
+    fetch(
+        Command::new("curl")
+            .args(["-fsSL", "-o"])
+            .arg(download.path())
+            .arg(url),
+        Duration::from_secs(600),
+    )?;
+    if sha256(download.path())? != digest {
+        return Err(Failure::blocked(format!(
+            "{wheel} does not match its index digest"
+        )));
+    }
+    let unpacked = tempfile::tempdir_in(&cache)?;
+    let member = format!("tomojax_studio-{version}.data/scripts/tomojax-worker");
+    fetch(
+        Command::new("unzip")
+            .args(["-q", "-j"])
+            .arg(download.path())
+            .arg(&member)
+            .arg("-d")
+            .arg(unpacked.path()),
+        Duration::from_secs(60),
+    )?;
+    let worker = unpacked.path().join("tomojax-worker");
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755))?;
+    fs::rename(&worker, &cached)?;
+    Ok(cached)
+}
+
+fn fetch(command: &mut Command, timeout: Duration) -> Result<(), Failure> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = run_probe(command, timeout, false, Stdio::null())?;
+    if output.success {
+        Ok(())
+    } else {
+        Err(Failure::blocked(format!(
+            "{program} failed: {}",
+            output.err
+        )))
+    }
+}
+
+fn cache_dir() -> Result<PathBuf, Failure> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Caches"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home().map(|h| h.join(".cache")))
+    };
+    base.map(|b| b.join("tomojax"))
+        .ok_or_else(|| Failure::blocked("No cache directory for the data host's worker"))
 }
 
 /// Install on the login host, where uv can reach the package index. The
@@ -116,3 +292,7 @@ printf '%s\n' "$base/$version/bin/python"
         Err(Failure::blocked(result.err))
     }
 }
+
+#[cfg(test)]
+#[path = "deploy_tests.rs"]
+mod tests;

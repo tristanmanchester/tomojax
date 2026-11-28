@@ -162,6 +162,7 @@ Press **Ctrl+K** or click **Search commands** to run any command or open any ope
 | `TOMOJAX_STUDIO_SLOWLINK` | Development override for the whole project. Fetch planes through the worker using a JSON array of relay arguments, or `[]` for a direct pipe. |
 | `TOMOJAX_STUDIO_SETTINGS` | Override the preferences file path (recent projects and custom shortcuts) for isolated runs |
 | `TOMOJAX_STUDIO_INPUT` | Project directory or acquisition path opened on startup |
+| `TOMOJAX_WORKER_INDEX` | Package index (PyPI simple API) from which a connection downloads the Linux worker for a data host on another platform; default `https://pypi.org/simple` |
 
 ## Export from Explore
 

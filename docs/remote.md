@@ -6,7 +6,7 @@ Run Studio on your laptop and keep the scan and reconstruction on the machine th
 
 ## Install Studio and connect
 
-The laptop needs Linux on x86-64 or Arm64, a Vulkan driver and SSH. The data host needs the same CPU architecture as the laptop and glibc 2.28 or later. Install TomoJAX and Studio in a Python 3.12, 3.13 or 3.14 environment on the laptop. Studio supplies the worker executable.
+The laptop needs Linux on x86-64 or Arm64 with a Vulkan driver, or macOS on Apple silicon, and SSH. The data host needs Linux on x86-64 or Arm64 with glibc 2.28 or later. Install TomoJAX and Studio in a Python 3.12, 3.13 or 3.14 environment on the laptop. Studio supplies the worker executable. When the data host’s platform differs from the laptop’s, the first connection downloads the Linux worker from the `tomojax-studio` wheel of the same version on PyPI, checks the wheel’s SHA-256 digest from the index and keeps the worker in the laptop’s cache. Set `TOMOJAX_WORKER_INDEX` to use another package index, such as a mirror, or place the Linux worker from that wheel beside `tomojax-worker` as `tomojax-worker-linux-x86_64` or `tomojax-worker-linux-aarch64`. On macOS, build Studio from a source checkout with `cargo build --release --manifest-path studio/Cargo.toml -p tomojax-studio -p tomojax-worker --features static-hdf5`.
 
 ```sh
 python3 -m venv .venv
