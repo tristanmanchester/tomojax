@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 import weakref
 
 import numpy as np
@@ -140,14 +140,22 @@ def host_available_memory_bytes() -> int | None:
     return min(known, default=None)
 
 
-def mapped_storage(array: object) -> np.memmap | None:
-    """Find mapped ownership through NumPy and buffer-protocol views, without reading pixels."""
+def mapping_owner(array: object) -> np.memmap | mmap.mmap | None:
+    """Find the file mapping that owns a NumPy or buffer-protocol view."""
     current: object = array
     while isinstance(current, np.ndarray | memoryview):
-        if isinstance(current, np.memmap):
+        # Casting an ordinary ndarray view back to memmap sets mode to None.
+        # The original mapping still owns the buffer farther down the base chain.
+        if isinstance(current, np.memmap) and current.mode is not None:
             return current
         current = current.obj if isinstance(current, memoryview) else current.base
-    return None
+    return current if isinstance(current, mmap.mmap) else None
+
+
+def mapped_storage(array: object) -> np.memmap | None:
+    """Find a NumPy file mapping through array and buffer views without reading pixels."""
+    owner = mapping_owner(array)
+    return owner if isinstance(owner, np.memmap) else None
 
 
 class InputMapping(np.memmap):
@@ -158,12 +166,16 @@ class InputMapping(np.memmap):
         self.opened = os.fstat(stream.fileno())
 
 
-def output_mapping(array: object, *, field: str) -> np.memmap | None:
+def output_mapping(array: object, *, field: str) -> np.memmap | mmap.mmap | None:
     """Return a writable target's mapping after checking its file against live inputs."""
     from tomojax.core.input_files import check_output
 
-    mapping = mapped_storage(array)
-    if mapping is not None and mapping.mode not in (None, "c"):
+    mapping = mapping_owner(array)
+    if isinstance(mapping, mmap.mmap):
+        region = _buffer_region(mapping)
+        if region is None or region.shared_file:
+            check_output(None, field=field, identity=region.identity if region else None)
+    elif mapping is not None and mapping.mode != "c":
         identity = file_identity(mapping)
         name = (
             Path(mapping.filename)
@@ -338,7 +350,7 @@ def _owned_descriptor(array: np.ndarray) -> int | None:
     return None
 
 
-def _mapped_file_stat(bounds: str) -> os.stat_result | None:
+def _mapped_file_stat(bounds: str, backing: mmap.mmap | None) -> os.stat_result | None:
     """Stat the mapping's open file, including when its directory entry was replaced."""
     mapped = Path("/proc/self/map_files") / bounds
     try:
@@ -347,6 +359,10 @@ def _mapped_file_stat(bounds: str) -> os.stat_result | None:
         # Unprivileged Linux permits readlink on our mapping but can deny stat.
         # NumPy's mmap retains an open descriptor for the same directory entry.
         name = mapped.readlink()
+        if backing is not None:
+            # Python's mmap also supports trackfd=False. size() requires its
+            # retained descriptor, so an unrelated open file cannot stand in.
+            _ = backing.size()
     found = None
     for fd in Path("/proc/self/fd").iterdir():
         try:
@@ -369,20 +385,32 @@ def _mapped_file_stat(bounds: str) -> os.stat_result | None:
     return found if mapped.readlink() == name else None
 
 
-def _mapped_region(address: int) -> tuple[int, int, int] | None:
-    """Filesystem identity and file offset of the byte at a virtual address."""
+class _MappedRegion(NamedTuple):
+    identity: tuple[int, int] | None
+    offset: int
+    shared_file: bool
+
+
+def _mapped_region(address: int, *, backing: mmap.mmap | None = None) -> _MappedRegion | None:
+    """Backing file, byte offset and write-through status of a virtual address."""
     try:
         with Path("/proc/self/maps").open() as regions:
             for line in regions:
-                bounds, _, offset, *_ = line.split(maxsplit=3)
+                bounds, permissions, offset, _, inode, *_ = line.split(maxsplit=5)
                 low, high = (int(value, 16) for value in bounds.split("-"))
                 if low <= address < high:
                     # The device in maps is the superblock device. On Btrfs it
                     # differs from the subvolume device returned by stat/fstat.
-                    stat = _mapped_file_stat(bounds)
-                    if stat is not None:
-                        return stat.st_dev, stat.st_ino, int(offset, 16) + address - low
-                    break
+                    identity = None
+                    with suppress(OSError):
+                        stat = _mapped_file_stat(bounds, backing)
+                        if stat is not None:
+                            identity = stat.st_dev, stat.st_ino
+                    return _MappedRegion(
+                        identity,
+                        int(offset, 16) + address - low,
+                        permissions.endswith("s") and inode != "0",
+                    )
     except OSError:
         pass
     return None
@@ -391,11 +419,18 @@ def _mapped_region(address: int) -> tuple[int, int, int] | None:
 def mapped_file_offset(address: int, file: os.stat_result) -> int | None:
     """Byte offset of a mapped address in the same open file."""
     region = _mapped_region(address)
-    return region[2] if region and region[:2] == (file.st_dev, file.st_ino) else None
+    return region.offset if region and region.identity == (file.st_dev, file.st_ino) else None
 
 
-def file_identity(array: np.memmap) -> tuple[int, int] | None:
+def _buffer_region(backing: mmap.mmap) -> _MappedRegion | None:
+    return _mapped_region(np.frombuffer(backing, np.uint8).ctypes.data, backing=backing)
+
+
+def file_identity(array: np.memmap | mmap.mmap) -> tuple[int, int] | None:
     """Identify the open file behind a mapping, independently of its current name."""
+    if isinstance(array, mmap.mmap):
+        region = _buffer_region(array)
+        return region.identity if region else None
     root = array
     while isinstance(root.base, np.memmap):
         root = root.base
@@ -405,7 +440,7 @@ def file_identity(array: np.memmap) -> tuple[int, int] | None:
         stat = os.fstat(descriptor)
     else:
         region = _mapped_region(array.ctypes.data)
-        return region[:2] if region else None
+        return region.identity if region else None
     return stat.st_dev, stat.st_ino
 
 

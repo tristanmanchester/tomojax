@@ -88,12 +88,12 @@ def validate_host_arrays(
         raise ValueError(f"{context}: out must be a float32 NumPy array with the volume shape")
     if not out.flags.writeable:
         raise ValueError(f"{context}: out must be writable")
-    from tomojax.core.host_volume import mapped_storage, output_mapping
+    from tomojax.core.host_volume import mapping_owner, output_mapping
 
     output_map = output_mapping(out, field="out")
     if host_input and np.may_share_memory(projections, out):
         raise ValueError(f"{context}: input and output storage must not overlap")
-    input_map = mapped_storage(projections)
+    input_map = mapping_owner(projections)
     if input_map is not None and output_map is not None:
         from tomojax.core.host_volume import file_identity
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import importlib
+import mmap
 
 import jax
 import numpy as np
@@ -160,12 +161,12 @@ def test_host_slabs_write_memmap_and_preserve_custom_scale(tmp_path):
     np.testing.assert_array_equal(source, data)
 
 
-@pytest.mark.parametrize("mapping", ["array", "memmap", "buffer"])
+@pytest.mark.parametrize("mapping", ["array", "memmap", "buffer", "python_mmap"])
 def test_host_slabs_reject_overlapping_output_before_writing(tmp_path, mapping):
     grid, detector = Grid(5, 4, 3, 1, 1, 1), Detector(3, 4, 1, 1)
     geometry = ParallelGeometry(grid, detector, [0, 31, 73, 114, 155])
+    path = tmp_path / "same.bin"
     if mapping != "array":
-        path = tmp_path / "same.bin"
         data = np.memmap(path, mode="w+", dtype=np.float32, shape=(5, 4, 3))
         out = np.memmap(path, mode="r+", dtype=np.float32, shape=(3, 4, 5))
     else:
@@ -173,6 +174,12 @@ def test_host_slabs_reject_overlapping_output_before_writing(tmp_path, mapping):
         out = data.reshape(3, 4, 5)
     if mapping == "buffer":
         data, out = (np.asarray(memoryview(array)) for array in (data, out))
+    elif mapping == "python_mmap":
+        with path.open("r+b") as file:
+            data, out = (
+                np.ndarray(shape, np.float32, buffer=mmap.mmap(file.fileno(), 0))
+                for shape in (data.shape, out.shape)
+            )
     data[:] = 1
     with pytest.raises(ValueError, match="overlap|separate files"):
         fbp_host(geometry, grid, detector, data, out=out)

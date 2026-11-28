@@ -1,6 +1,7 @@
 """Owned raw-to-reconstruction slabs preserve their physical geometry and provenance."""
 
 from dataclasses import replace
+import mmap
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -450,7 +451,9 @@ def test_write_slabs_preserves_live_input_storage(storage_directory, layout):
         np.testing.assert_array_equal(source["data"][:], original)
 
 
-@storage_layouts("dataset", "mapped_view", "unnamed_map", "unverifiable_map")
+@storage_layouts(
+    "dataset", "mapped_view", "recast_view", "python_mmap", "unnamed_map", "unverifiable_map"
+)
 def test_slab_output_protects_input_after_its_hard_link_is_replaced(
     storage_directory, layout, monkeypatch
 ):
@@ -466,7 +469,13 @@ def test_slab_output_protects_input_after_its_hard_link_is_replaced(
         frames = tj.load_frames(path, geometry=geometry, angles=angles, flats=100, darks=0)
         target = dataset
         expected_error = path.name
-        if layout != "dataset":
+        if layout == "python_mmap":
+            with alias.open("r+b") as file:
+                backing = mmap.mmap(file.fileno(), 0)
+            target = np.ndarray(
+                counts.shape, counts.dtype, buffer=backing, offset=dataset.id.get_offset()
+            )
+        elif layout != "dataset":
             with os.fdopen(os.open(alias, os.O_RDWR), "r+b") as file:
                 mapped = np.memmap(
                     file if layout == "unnamed_map" else alias,
@@ -476,6 +485,8 @@ def test_slab_output_protects_input_after_its_hard_link_is_replaced(
                     shape=counts.shape,
                 )
             target = np.asarray(mapped)
+            if layout == "recast_view":
+                target = target.view(np.memmap)
             if layout == "unnamed_map":
                 assert mapped.filename is None
             if layout == "unverifiable_map":
@@ -498,3 +509,33 @@ def test_slab_output_protects_input_after_its_hard_link_is_replaced(
     with h5py.File(path) as original:
         np.testing.assert_array_equal(original["data"][:], counts)
     assert alias.read_bytes() == b"replacement"
+
+
+@storage_layouts("private_input", "shared_output")
+def test_slabs_can_write_python_mmap_without_changing_live_input(storage_directory, layout):
+    angles = np.arange(7) * 180 / 7
+    geometry = tj.ParallelGeometry(tj.Grid(7, 7, 7, 1, 1, 1), tj.Detector(7, 7, 1, 1), angles)
+    counts = np.linspace(50, 90, 343, dtype=np.float32).reshape(geometry.grid.shape)
+    source = storage_directory / "input.h5"
+    with h5py.File(source, "w") as handle:
+        data = handle.create_dataset("data", data=counts)
+        offset = data.id.get_offset()
+    frames = tj.load_frames(source, geometry=geometry, angles=angles, flats=100, darks=0)
+    config = FourierConfig(backend="numpy")
+    with tj.reconstruct_slabs(frames, "fourier", config=config) as slabs:
+        expected = np.concatenate([slab.volume for _, slab in slabs])
+    path, access = source, mmap.ACCESS_COPY
+    if layout == "shared_output":
+        path, access, offset = storage_directory / "output.bin", mmap.ACCESS_WRITE, 0
+        path.write_bytes(bytes(counts.nbytes))
+    with path.open("r+b") as file, mmap.mmap(file.fileno(), 0, access=access) as backing:
+        target = np.ndarray(counts.shape, counts.dtype, buffer=backing, offset=offset)
+        with tj.reconstruct_slabs(frames, "fourier", config=config) as slabs:
+            slabs.write_to(target)
+        np.testing.assert_array_equal(target, expected)
+    with h5py.File(source) as handle:
+        np.testing.assert_array_equal(handle["data"][:], counts)
+    if layout == "shared_output":
+        np.testing.assert_array_equal(
+            np.fromfile(path, counts.dtype).reshape(counts.shape), expected
+        )

@@ -15,6 +15,8 @@ from tomojax import progress
 from tomojax.core.host_volume import mapped_file_offset, write_at
 
 if TYPE_CHECKING:
+    import mmap
+
     from tomojax._scan.model import Reconstruction
 
 
@@ -39,7 +41,7 @@ def _positioned_writer(
 
 @contextmanager
 def _disjoint_writes(
-    target: SlabTarget, mapped: np.memmap | None
+    target: SlabTarget, mapped: np.memmap | mmap.mmap | None
 ) -> Iterator[Callable[[slice, np.ndarray], None]]:
     import h5py
 
@@ -60,7 +62,7 @@ def _disjoint_writes(
             file.flush()
             yield _positioned_writer(file.id.get_vfd_handle(), offset, target.shape)
             return
-    elif mapped is not None and type(target) in (np.ndarray, np.memmap):
+    elif isinstance(mapped, np.memmap) and type(target) in (np.ndarray, np.memmap):
         # NumPy subclasses can give slice assignment additional semantics.
         array = np.asarray(target)
         if (
