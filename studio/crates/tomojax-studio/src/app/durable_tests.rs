@@ -2,10 +2,22 @@ use super::*;
 use crate::project::{Job, JobStatus};
 use std::process::Command;
 
+/// Fails at once, saying what is missing, when TomoJAX could not start for the test.
+fn tomojax_running(state: &AppState) {
+    let backend = &state.model.backend.status;
+    assert!(
+        !backend.starts_with("TomoJAX stopped")
+            && (state.model.backend.ready || state.model.error.is_none()),
+        "TomoJAX did not start ({backend}; {:?}). Set TOMOJAX_STUDIO_PYTHON and TOMOJAX_TEST_PYTHON to a Python with tomojax installed, and build tomojax-worker with the same CARGO_TARGET_DIR.",
+        state.model.error
+    );
+}
+
 fn finish(state: &mut AppState, id: &str) -> Job {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         state.poll();
+        tomojax_running(state);
         let job = state
             .project
             .as_ref()
@@ -297,6 +309,7 @@ fn wait_job(s: &mut AppState, id: &str, why: &str, predicate: impl Fn(&Job) -> b
     let until = Instant::now() + Duration::from_secs(120);
     loop {
         s.poll();
+        tomojax_running(s);
         let job = s
             .project
             .as_ref()
