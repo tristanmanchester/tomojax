@@ -1,5 +1,5 @@
 //! The plain-language formatters for positions and file sizes.
-use super::{coordinate, files::file_size};
+use super::{coordinate, files::file_size, forms::split_headline, platform_name};
 
 #[test]
 fn slice_positions_drop_padding_and_name_units() {
@@ -25,4 +25,33 @@ fn file_sizes_read_in_decimal_units() {
     assert_eq!(file_size(1_250_000), "1.2 MB");
     assert_eq!(file_size(100 * 1024 * 1024), "105 MB");
     assert_eq!(file_size(7_600_000_000_000), "7.6 TB");
+}
+
+#[test]
+fn platforms_read_as_their_makers_name_them() {
+    assert_eq!(platform_name("linux x86_64"), "Linux · x86-64");
+    assert_eq!(platform_name("linux aarch64"), "Linux · Arm64");
+    assert_eq!(platform_name("freebsd riscv64"), "freebsd · riscv64");
+}
+
+#[test]
+fn a_problem_leads_with_its_first_sentence() {
+    assert_eq!(
+        split_headline(
+            "Uploading the worker on a@b.example failed. Disk quota exceeded. Check ~/.cache/tomojax."
+        ),
+        (
+            "Uploading the worker on a@b.example failed.",
+            "Disk quota exceeded. Check ~/.cache/tomojax."
+        )
+    );
+    // Versions, host names and paths do not end a sentence.
+    assert_eq!(
+        split_headline("TomoJAX 1.0.0rc8 on host.example is too old."),
+        ("TomoJAX 1.0.0rc8 on host.example is too old.", "")
+    );
+    assert_eq!(
+        split_headline("Permission denied, please try again."),
+        ("Permission denied, please try again.", "")
+    );
 }

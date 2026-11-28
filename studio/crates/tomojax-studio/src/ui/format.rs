@@ -42,3 +42,19 @@ pub fn compact_number(value: f64) -> String {
             .to_owned()
     }
 }
+
+/// An operating system and processor as people name them: `linux x86_64` reads
+/// `Linux · x86-64`.
+pub fn platform_name(platform: &str) -> String {
+    platform
+        .split_whitespace()
+        .map(|part| match part {
+            "linux" => "Linux",
+            "darwin" | "macos" => "macOS",
+            "x86_64" => "x86-64",
+            "aarch64" | "arm64" => "Arm64",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}

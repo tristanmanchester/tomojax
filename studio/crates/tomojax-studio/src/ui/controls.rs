@@ -1,7 +1,7 @@
 //! Shared native controls. Each interactive surface carries its name and focus state.
 use rune::{Color, El, Phase, Shape, TextEdit, Tx, canvas, col, el, row, text_input};
 
-pub use super::format::*;
+pub use super::{format::*, forms::*};
 use super::{model::UiAction, tokens::*};
 use crate::AppState;
 

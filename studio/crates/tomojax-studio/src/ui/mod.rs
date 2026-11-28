@@ -7,6 +7,7 @@ mod files;
 mod format;
 #[cfg(test)]
 mod format_tests;
+mod forms;
 #[cfg(test)]
 mod input_tests;
 mod inspector;

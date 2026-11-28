@@ -27,7 +27,7 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
             .py(10.)
             .gap(12.)
             .items_center()
-            .fill(color([0xFA, 0xEA, 0xE4]))
+            .fill(error_tint())
             .child(icon(Icon::Alert, 16., error()))
             .child(label(problem, 12., error()).wrap().grow(1.).min_w(0.))
             .child(action(
@@ -44,7 +44,7 @@ pub fn view(state: &AppState) -> El {
     let panel = &state.files;
     let (title, body) = match &panel.panel {
         Panel::Connections if state.connection_state() == Some(State::LoggingIn) => (
-            "Connect to a computer",
+            "Connect to a computer".to_owned(),
             login::screen(state, state.remote_project().unwrap_or("computer")),
         ),
         Panel::Connections => (
@@ -52,10 +52,19 @@ pub fn view(state: &AppState) -> El {
                 "Where are the project’s scans?"
             } else {
                 "Connections"
-            },
+            }
+            .to_owned(),
             catalog(state),
         ),
-        Panel::Editor => ("Connect to a computer", connect::editor(state)),
+        Panel::Editor => (
+            match &panel.original {
+                Some(_) if !panel.editor[0].text.is_empty() => {
+                    format!("Edit {}", panel.editor[0].text)
+                }
+                _ => "Connect to a computer".to_owned(),
+            },
+            connect::editor(state),
+        ),
         Panel::Browser(purpose) => {
             let title = match purpose {
                 Purpose::Results => "Where should this project save results?",
@@ -66,7 +75,7 @@ pub fn view(state: &AppState) -> El {
                 Purpose::Browse => "Files",
                 Purpose::Export { .. } => "Choose an output folder",
             };
-            (title, browser(state, purpose))
+            (title.to_owned(), browser(state, purpose))
         }
         Panel::Closed => return col(),
     };
@@ -148,7 +157,12 @@ fn catalog(state: &AppState) -> El {
         .pb(12.),
     );
     if let Some(error_message) = &panel.connection_error {
-        list = list.child(label(error_message, 12., error()).wrap());
+        list = list.child(
+            col()
+                .w_full()
+                .pb(12.)
+                .child(problem("ssh-form-error", error_message)),
+        );
     }
     if panel.creating {
         list = list.child(separator()).child(machine(

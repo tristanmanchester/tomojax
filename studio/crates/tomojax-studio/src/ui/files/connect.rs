@@ -10,9 +10,14 @@ pub(super) fn editor(state: &AppState) -> El {
     }
     if let Some(login) = &panel.login_needed {
         return col()
+            .max_w(600.)
+            .w_full()
             .gap(12.)
-            .child(help(format!("{} needs you to log in.", login.name)))
-            .child(row().child(action(
+            .child(strong(format!("{} needs you to log in", login.name), 17., ink()))
+            .child(help(
+                "Studio could not log in without you. Choose Log in… to answer the computer’s questions here.",
+            ))
+            .child(row().pt(4.).child(action(
                 "setup-login",
                 "Log in…",
                 true,
@@ -39,48 +44,52 @@ fn address_form(panel: &FilePanel) -> El {
             "Host name, IP address or user@host",
             |s| &mut s.files.editor[1],
         ))
-        .child(field_hint(
-            "gateway",
-            &panel.gateway,
-            "SSH gateway (optional)",
-            "",
-            "Gateway host name or user@gateway",
-            |s| &mut s.files.gateway,
-        ))
-        .child(quiet_button(
+        .child(
+            col()
+                .w_full()
+                .gap(5.)
+                .child(field_hint(
+                    "gateway",
+                    &panel.gateway,
+                    "SSH gateway (optional)",
+                    "",
+                    "Gateway host name or user@gateway",
+                    |s| &mut s.files.gateway,
+                ))
+                .child(help(
+                    "Only if your site has you log in to a gateway before the computer itself.",
+                )),
+        )
+        .child(disclosure(
             "advanced-connection",
-            if panel.advanced {
-                "▾  Advanced"
-            } else {
-                "▸  Advanced"
-            },
-            false,
+            "Advanced",
+            panel.advanced,
             |s, _| s.files.advanced = !s.files.advanced,
         ));
     if panel.advanced {
         fields = fields.child(advanced_fields(panel));
         if panel.original.is_some() && !panel.editor[1].text.trim().is_empty() {
-            fields = fields.child(action(
+            fields = fields.child(row().child(action(
                 "check-setup",
                 "Check remote setup",
                 false,
                 true,
                 Action::Setup(SetupAction::Connect),
-            ));
+            )));
         } else if !panel.editor[0].text.trim().is_empty()
             || panel.editor[2..].iter().any(|f| !f.text.trim().is_empty())
         {
-            fields = fields.child(action(
+            fields = fields.child(row().child(action(
                 "save-advanced",
                 "Save advanced settings",
                 false,
                 true,
                 Action::Save,
-            ));
+            )));
         }
     }
     if let Some(message) = &panel.connection_error {
-        fields = fields.child(label(message, 12., error()).key("ssh-form-error").wrap());
+        fields = fields.child(problem("ssh-form-error", message));
     }
     let editing = panel.original.is_some();
     fields = fields.child(row().pt(4.).child(action(
@@ -101,19 +110,24 @@ fn address_form(panel: &FilePanel) -> El {
     )));
     if !editing && panel.creating && !panel.names.is_empty() {
         let mut saved = col()
-            .gap(8.)
-            .pt(12.)
-            .child(strong("Saved connections", 13., ink()));
+            .w_full()
+            .pt(14.)
+            .child(strong("Saved connections", 13., ink()).pb(6.));
         for (i, name) in panel.names.iter().enumerate() {
-            saved = saved.child(action(
-                &format!("saved-host-{i}"),
+            saved = saved.child(separator()).child(machine(
+                &format!("saved-{i}"),
                 name,
-                false,
-                true,
-                Action::Choose(Some(name.clone())),
+                None,
+                action(
+                    &format!("saved-host-{i}"),
+                    "Use connection",
+                    false,
+                    true,
+                    Action::Choose(Some(name.clone())),
+                ),
             ));
         }
-        fields = fields.child(saved);
+        fields = fields.child(saved.child(separator()));
     }
     fields
 }
@@ -123,16 +137,18 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
         SetupStep::Login => return login::screen(state, &attempt.target.name),
         SetupStep::Discover => (
             format!("Checking {}…", attempt.target.name),
-            "Checking the Python environment, GPU and job scheduler.",
+            "Looking for TomoJAX, a GPU and a job scheduler.",
         ),
         SetupStep::Install { .. } => (
             format!("Installing TomoJAX {}…", studio_core::TOMOJAX_VERSION),
-            "Creating the environment on the login host.",
+            "Creating the environment on the login host. This can take a few minutes.",
         ),
     };
     col()
-        .gap(12.)
-        .child(strong(title, 16., ink()))
+        .max_w(600.)
+        .w_full()
+        .gap(8.)
+        .child(strong(title, 17., ink()))
         .child(help(if attempt.progress.is_empty() {
             detail
         } else {
@@ -140,125 +156,138 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
         }))
 }
 
+/// What Studio found on the computer, most important first: whether TomoJAX is ready,
+/// where jobs run, then the folder it suggests for results.
 fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
     let report = &review.report;
-    let mut fields = col()
+    let ready = report.matching_python().is_some();
+    let heading = col()
+        .gap(4.)
+        .child(strong(&panel.editor[1].text, 17., ink()))
+        .child(help(platform_name(&report.platform)));
+    let mut footer = row().gap(8.).pt(4.);
+    if ready {
+        footer = footer.child(action(
+            "accept-setup",
+            "Use connection",
+            true,
+            true,
+            Action::Setup(SetupAction::AcceptSetup),
+        ));
+    }
+    col()
         .w_full()
         .max_w(650.)
-        .gap(14.)
-        .child(strong(&panel.editor[1].text, 17., ink()))
-        .child(property("Platform", &report.platform))
-        .child(property(
-            "Suggested results folder",
-            review.profile.results.as_deref().unwrap_or(&report.home),
-        ));
-    fields = fields.child(resources(review));
+        .gap(26.)
+        .child(heading)
+        .child(section("TomoJAX", environment(panel, review)))
+        .child(section("Jobs", resources(review)))
+        .child(section(
+            "Results",
+            col()
+                .w_full()
+                .gap(5.)
+                .child(label("Suggested folder", 11., muted()))
+                .child(path_text(
+                    review.profile.results.as_deref().unwrap_or(&report.home),
+                ))
+                .child(help(
+                    "You confirm this project’s results folder in the next step.",
+                )),
+        ))
+        .child(footer.child(action(
+            "edit-setup",
+            "Advanced settings",
+            false,
+            true,
+            Action::Setup(SetupAction::AdjustSetup),
+        )))
+}
+
+/// Whether the computer has the TomoJAX this Studio needs, and the ways to get it.
+fn environment(panel: &FilePanel, review: &HostReview) -> El {
     let version = studio_core::TOMOJAX_VERSION;
+    let report = &review.report;
+    let status = |tone, sentence: String| {
+        row()
+            .gap(7.)
+            .items_center()
+            .child(status_dot(tone))
+            .child(label(sentence, 12., ink()).wrap().grow(1.).min_w(0.))
+    };
+    let mut body = col().w_full().gap(8.);
     if let Some(path) = report.matching_python() {
-        fields = fields
-            .child(property(&format!("TomoJAX {version}"), path))
-            .child(action(
-                "accept-setup",
-                "Use connection",
-                true,
-                true,
-                Action::Setup(SetupAction::AcceptSetup),
-            ));
-    } else {
-        let status = match &report.environment {
-            Some(env) if env.version.is_some() => format!(
-                "{} has TomoJAX {}. This Studio needs {version}.",
-                env.python,
+        return body
+            .child(status(forest(), format!("TomoJAX {version} is installed.")))
+            .child(path_text(path));
+    }
+    let (sentence, path) = match &report.environment {
+        Some(env) if env.version.is_some() => (
+            format!(
+                "This environment has TomoJAX {}. This Studio needs {version}.",
                 env.version.as_deref().unwrap_or("")
             ),
-            None if review.profile.python().is_some() => format!(
-                "Could not run {} on the data host. Choose a Python environment visible on that host and its compute nodes.",
-                review.profile.python().unwrap_or("the interpreter")
-            ),
-            _ => format!("Could not find TomoJAX {version} on this computer."),
-        };
-        fields = fields
-            .child(help(status))
-            .child(action(
-                "install",
-                "Install matching TomoJAX",
-                true,
-                true,
-                Action::Setup(SetupAction::Install),
-            ))
-            .child(field_hint(
-                "existing-env",
-                &panel.editor[2],
-                "Existing Python interpreter",
-                "",
-                "/path/to/environment/bin/python",
-                |s| &mut s.files.editor[2],
-            ))
+            Some(env.python.as_str()),
+        ),
+        None if review.profile.python().is_some() => (
+            "Studio could not run this Python interpreter on the data host.".to_owned(),
+            review.profile.python(),
+        ),
+        _ => (
+            format!("TomoJAX {version} is not installed on this computer."),
+            None,
+        ),
+    };
+    body = body.child(status(warning(), sentence));
+    if let Some(path) = path {
+        body = body.child(path_text(path));
+    }
+    body = body.child(row().pt(6.).child(action(
+        "install",
+        "Install matching TomoJAX",
+        true,
+        true,
+        Action::Setup(SetupAction::Install),
+    )));
+    body = body.child(
+        row()
+            .w_full()
+            .pt(10.)
+            .gap(8.)
+            .items_end()
+            .child(
+                field_hint(
+                    "existing-env",
+                    &panel.editor[2],
+                    "Or use a Python environment already on the computer",
+                    "",
+                    "/path/to/environment/bin/python",
+                    |s| &mut s.files.editor[2],
+                )
+                .grow(1.),
+            )
             .child(action(
                 "check-python",
                 "Check environment",
                 false,
                 !panel.editor[2].text.trim().is_empty(),
                 Action::Setup(SetupAction::CheckPython),
-            ));
-    }
+            )),
+    );
+    body = body.child(help(
+        "It must be visible on the data host and its compute nodes.",
+    ));
     if let Some(message) = &panel.connection_error {
-        fields = fields.child(label(message, 12., error()).key("ssh-form-error").wrap());
+        body = body.child(problem("ssh-form-error", message));
     }
-    fields.child(action(
-        "edit-setup",
-        "Advanced settings",
-        false,
-        true,
-        Action::Setup(SetupAction::AdjustSetup),
-    ))
+    body
 }
 
 fn resources(review: &HostReview) -> El {
-    if let Some(parts) = &review.report.partitions {
-        if !review.report.needs_partition(&review.profile) {
-            return property("Job launcher", "Use advanced settings");
-        }
-        let mut choices = col()
-            .gap(6.)
-            .child(help("Slurm partitions available to your account"));
-        for p in parts {
-            let selected = review.partition.as_deref() == Some(&p.name);
-            choices = choices.child(choice(
-                &format!("partition-{}", p.name),
-                &p.name,
-                selected,
-                true,
-                UiAction::Files(Action::Setup(SetupAction::Partition(p.name.clone()))),
-            ));
-        }
-        if let Some(p) = parts
-            .iter()
-            .find(|p| Some(p.name.as_str()) == review.partition.as_deref())
-        {
-            choices = choices.child(help("Run jobs with")).child(
-                row()
-                    .gap(8.)
-                    .child(choice(
-                        "cpu",
-                        "CPU",
-                        !review.gpu,
-                        p.cpu,
-                        UiAction::Files(Action::Setup(SetupAction::Gpu(false))),
-                    ))
-                    .child(choice(
-                        "gpu",
-                        "GPU",
-                        review.gpu,
-                        p.gpu,
-                        UiAction::Files(Action::Setup(SetupAction::Gpu(true))),
-                    )),
-            );
-        }
-        choices
-    } else {
-        col()
-            .gap(14.)
+    let Some(parts) = &review.report.partitions else {
+        return col()
+            .w_full()
+            .gap(10.)
             .child(property(
                 "NVIDIA GPU",
                 if review.report.gpu {
@@ -267,8 +296,78 @@ fn resources(review: &HostReview) -> El {
                     "None reported"
                 },
             ))
-            .child(property("Jobs", "Separate processes on this computer"))
+            .child(property("Jobs", "Separate processes on this computer"));
+    };
+    if !review.report.needs_partition(&review.profile) {
+        return help("Jobs use the launcher set in Advanced settings.");
     }
+    let mut choices = col()
+        .key("partitions")
+        .role("radiogroup")
+        .label("Slurm partition")
+        .w_full()
+        .gap(6.)
+        .child(label("Slurm partitions your account may use", 11., muted()));
+    for p in parts {
+        let selected = review.partition.as_deref() == Some(&p.name);
+        let meaning = match (p.cpu, p.gpu) {
+            (true, true) => "CPU or GPU jobs",
+            (false, true) => "GPU jobs",
+            (true, false) => "CPU jobs",
+            (false, false) => "",
+        };
+        let name = p.name.clone();
+        choices = choices.child(radio_row(
+            &format!("partition-{}", p.name),
+            &p.name,
+            meaning,
+            selected,
+            true,
+            move |s, tx| {
+                s.dispatch(
+                    UiAction::Files(Action::Setup(SetupAction::Partition(name.clone()))),
+                    tx,
+                )
+            },
+        ));
+    }
+    let Some(p) = parts
+        .iter()
+        .find(|p| Some(p.name.as_str()) == review.partition.as_deref())
+    else {
+        return choices;
+    };
+    let device = |key: &str, title: &str, gpu: bool, offered: bool| {
+        radio_row(
+            key,
+            title,
+            if offered {
+                ""
+            } else {
+                "Not offered on this partition"
+            },
+            review.gpu == gpu,
+            offered,
+            move |s, tx| s.dispatch(UiAction::Files(Action::Setup(SetupAction::Gpu(gpu))), tx),
+        )
+        .grow(1.)
+    };
+    col().w_full().gap(18.).child(choices).child(
+        col()
+            .key("job-device")
+            .role("radiogroup")
+            .label("Run jobs on")
+            .w_full()
+            .gap(6.)
+            .child(label("Run jobs on", 11., muted()))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .child(device("cpu", "CPU", false, p.cpu))
+                    .child(device("gpu", "GPU", true, p.gpu)),
+            ),
+    )
 }
 
 fn advanced_fields(panel: &FilePanel) -> El {
@@ -363,45 +462,14 @@ fn launcher_choice(chosen: &str) -> El {
             "Queued with Slurm and run on the cluster, with or without Studio.",
         ),
     ] {
-        let selected = chosen == value;
-        options = options.child(
-            row()
-                .key(format!("job-launcher-{value}"))
-                .role("radio")
-                .label(title)
-                .checked(selected)
-                .focusable(true)
-                .w_full()
-                .px(12.)
-                .py(9.)
-                .gap(10.)
-                .items_center()
-                .radius(6.)
-                .border(1., if selected { forest() } else { line() })
-                .fill(if selected { sage() } else { paper() })
-                .hover(forest().alpha(0.06))
-                .focus_ring(1.5, 1., forest())
-                .on_press(move |s: &mut AppState| {
-                    s.files.editor[4] = rune::TextEdit::new(value);
-                })
-                .child(
-                    el().size(14., 14.)
-                        .radius(7.)
-                        .border(
-                            if selected { 4.5 } else { 1.5 },
-                            if selected { forest() } else { muted() },
-                        )
-                        .fill(paper()),
-                )
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(3.)
-                        .child(strong(title, 12., ink()))
-                        .child(label(meaning, 11., muted()).wrap().w_full()),
-                ),
-        );
+        options = options.child(radio_row(
+            &format!("job-launcher-{value}"),
+            title,
+            meaning,
+            chosen == value,
+            true,
+            move |s, _| s.files.editor[4] = rune::TextEdit::new(value),
+        ));
     }
     options
 }

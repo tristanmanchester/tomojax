@@ -5,7 +5,7 @@ use studio_core::connection::Challenge;
 pub(crate) fn focus_question(prompt: &studio_core::connection::SshPrompt, tx: &mut Tx) {
     match prompt.challenge {
         Challenge::Answer(_) => tx.focus_when_shown("ssh-answer", true),
-        Challenge::Trust(_) | Challenge::Confirm(_) => tx.focus_when_shown("close-files", true),
+        Challenge::Trust(_) | Challenge::Confirm(_) => tx.focus_when_shown("ssh-cancel", true),
         Challenge::Notice(_) => {}
     }
 }

@@ -44,6 +44,10 @@ pub fn warning() -> Color {
 pub fn error() -> Color {
     color([0xA3, 0x49, 0x3B])
 }
+/// The surface behind a problem: error's hue, light enough for ink text.
+pub fn error_tint() -> Color {
+    color([0xFA, 0xEA, 0xE4])
+}
 pub fn axis(index: usize) -> Color {
     [
         color([0x94, 0xBE, 0x9A]),
