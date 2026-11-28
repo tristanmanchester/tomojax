@@ -1,4 +1,4 @@
-"""Package the compiled ``tomojax-studio`` binary into a Linux wheel and tarball."""
+"""Package the compiled ``tomojax-studio`` binary into a Linux or macOS wheel and tarball."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 import tarfile
 import tomllib
 from typing import cast
@@ -33,8 +34,14 @@ ALLOWED_SYSTEM_LIBS = frozenset(
     }
 )
 GLIBC_SYMBOL = re.compile(r"GLIBC_(\d+)\.(\d+)")
+# Studio's Metal renderer needs Metal Shading Language 3.0, which arrived in macOS 13.
+DEFAULT_MACOS_TAG = "macosx_13_0_arm64"
 MANYLINUX_TAG = re.compile(r"manylinux_(\d+)_(\d+)_")
+MACOS_TAG = re.compile(r"macosx_(\d+)_(\d+)_(arm64|x86_64)$")
 PLATFORM_PREFIX = re.compile(r"^(?:manylinux_\d+_\d+|linux)_")
+# Every macOS install has these. Anything else, such as Homebrew's /opt/homebrew, is not.
+MACOS_SYSTEM_PREFIXES = ("/System/Library/Frameworks/", "/usr/lib/")
+MINOS = re.compile(r"^\s*minos (\d+)\.(\d+)", re.MULTILINE)
 
 
 def project_version() -> str:
@@ -80,7 +87,51 @@ def verify_static_linux_binary(binary: Path, platform_tag: str) -> None:
             )
 
 
-def _metadata(version: str) -> str:
+def verify_self_contained_macos_binary(binary: Path, platform_tag: str) -> None:
+    """Ensure the binary loads only system libraries and runs on the tag's macOS version."""
+    match = MACOS_TAG.match(platform_tag)
+    if match is None:
+        raise ValueError(f"{platform_tag} is not a macosx_<major>_<minor>_<arch> tag")
+    libraries = subprocess.run(
+        ["otool", "-L", str(binary)], check=True, capture_output=True, text=True
+    ).stdout.splitlines()[1:]
+    unexpected = [
+        line.split(" (")[0].strip()
+        for line in libraries
+        if not line.strip().startswith(MACOS_SYSTEM_PREFIXES)
+    ]
+    if unexpected:
+        raise ValueError(
+            f"{binary} loads libraries a Mac does not have ({', '.join(sorted(unexpected))}); "
+            "build Studio with --features static-hdf5"
+        )
+    commands = subprocess.run(
+        ["otool", "-l", str(binary)], check=True, capture_output=True, text=True
+    ).stdout
+    floor = (int(match[1]), int(match[2]))
+    minimum = max(((int(m[1]), int(m[2])) for m in MINOS.finditer(commands)), default=None)
+    if minimum is None or minimum > floor:
+        needed = "an unknown version" if minimum is None else f"{minimum[0]}.{minimum[1]}"
+        raise ValueError(
+            f"{binary} needs macOS {needed}, newer than {platform_tag}; "
+            f"set MACOSX_DEPLOYMENT_TARGET={floor[0]}.{floor[1]} for the whole build"
+        )
+    architectures = subprocess.run(
+        ["lipo", "-archs", str(binary)], check=True, capture_output=True, text=True
+    ).stdout.split()
+    if architectures != [match[3]]:
+        raise ValueError(f"{binary} is built for {architectures}, not {match[3]}")
+
+
+def verify_self_contained(binary: Path, platform_tag: str) -> None:
+    """Check a Linux binary with ldd and readelf, or a macOS binary with otool."""
+    if platform_tag.startswith("macosx_"):
+        verify_self_contained_macos_binary(binary, platform_tag)
+    else:
+        verify_static_linux_binary(binary, platform_tag)
+
+
+def _metadata(version: str, platform_tag: str) -> str:
     readme = STUDIO_README.read_text(encoding="utf-8")
     lines = [
         "Metadata-Version: 2.4",
@@ -97,7 +148,9 @@ def _metadata(version: str) -> str:
         "Project-URL: Issues, https://github.com/tristanmanchester/tomojax/issues",
         "Classifier: Development Status :: 4 - Beta",
         "Classifier: Intended Audience :: Science/Research",
-        "Classifier: Operating System :: POSIX :: Linux",
+        "Classifier: Operating System :: MacOS"
+        if platform_tag.startswith("macosx_")
+        else "Classifier: Operating System :: POSIX :: Linux",
         "Classifier: Topic :: Scientific/Engineering :: Physics",
         "Requires-Python: >=3.12",
         f"Requires-Dist: tomojax=={version}",
@@ -131,7 +184,7 @@ def build_wheel(binary: Path, version: str, platform_tag: str, out_dir: Path) ->
 
     worker = binary.with_name("tomojax-worker")
     license_bytes = LICENSE_FILE.read_bytes()
-    metadata_bytes = _metadata(version).encode("utf-8")
+    metadata_bytes = _metadata(version, platform_tag).encode("utf-8")
     wheel_bytes = _wheel_file(platform_tag).encode("utf-8")
 
     entries: list[tuple[str, bytes, int]] = [
@@ -163,9 +216,12 @@ def build_wheel(binary: Path, version: str, platform_tag: str, out_dir: Path) ->
 def build_tarball(
     binary: Path, version: str, platform_tag: str, out_dir: Path
 ) -> tuple[Path, Path]:
-    """Write a standalone Linux tarball for the tag's architecture and its SHA-256 file."""
-    arch = PLATFORM_PREFIX.sub("", platform_tag)
-    tar_path = out_dir / f"tomojax-studio-{version}-linux-{arch}.tar.gz"
+    """Write a standalone tarball for the tag's system and architecture, and its SHA-256 file."""
+    if macos := MACOS_TAG.match(platform_tag):
+        system = f"macos-{macos[3]}"
+    else:
+        system = f"linux-{PLATFORM_PREFIX.sub('', platform_tag)}"
+    tar_path = out_dir / f"tomojax-studio-{version}-{system}.tar.gz"
     out_dir.mkdir(parents=True, exist_ok=True)
     with tarfile.open(tar_path, "w:gz") as archive:
         for path, name, mode in (
@@ -202,8 +258,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     _ = parser.add_argument(
         "--platform-tag",
-        default=f"manylinux_2_28_{platform.machine()}",
-        help="PEP 425 wheel platform tag (default: manylinux_2_28_<this machine>)",
+        default=DEFAULT_MACOS_TAG
+        if sys.platform == "darwin"
+        else f"manylinux_2_28_{platform.machine()}",
+        help="PEP 425 wheel platform tag (default: manylinux_2_28_<this machine>, "
+        f"or {DEFAULT_MACOS_TAG} on macOS)",
     )
     _ = parser.add_argument(
         "--out-dir",
@@ -214,7 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument(
         "--check-static",
         action="store_true",
-        help="Verify the binary links only standard glibc/libgcc libraries within platform-tag",
+        help="Verify the binaries load only system libraries and run on platform-tag's "
+        "glibc or macOS version",
     )
     args = parser.parse_args(argv)
     binary = cast("Path", args.binary)
@@ -224,8 +284,8 @@ def main(argv: list[str] | None = None) -> int:
     platform_tag = cast("str", args.platform_tag)
     out_dir = cast("Path", args.out_dir)
     if cast("bool", args.check_static):
-        verify_static_linux_binary(binary, platform_tag)
-        verify_static_linux_binary(binary.with_name("tomojax-worker"), platform_tag)
+        verify_self_contained(binary, platform_tag)
+        verify_self_contained(binary.with_name("tomojax-worker"), platform_tag)
     wheel = build_wheel(binary, version, platform_tag, out_dir)
     tarball, sha = build_tarball(binary, version, platform_tag, out_dir)
     print(f"Wrote {wheel}")
