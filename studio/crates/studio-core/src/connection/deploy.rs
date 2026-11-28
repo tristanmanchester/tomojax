@@ -248,7 +248,7 @@ fn cache_dir() -> Result<PathBuf, Failure> {
 
 /// Install on the login host, where uv can reach the package index. The
 /// interpreter path printed here must also be visible to the compute nodes.
-pub(super) fn install(route: Option<&Route<'_>>) -> Result<String, Failure> {
+pub(super) fn install(route: Option<&Route<'_>>, gpu: bool) -> Result<String, Failure> {
     let script = format!(
         r#"set -eu
 version='{version}'
@@ -256,8 +256,18 @@ base="$HOME/.local/share/tomojax/envs"
 mkdir -p -- "$base"
 envdir=$(mktemp -d "$base/$version-XXXXXXXXXX")
 trap 'rm -rf -- "$envdir"' EXIT
-uv venv --python '>=3.12,<3.15' "$envdir" >&2
-uv pip install --python "$envdir/bin/python" "tomojax[cuda12]==$version" >&2
+command -v uv >/dev/null || {{ echo "The login host needs uv to install TomoJAX. Choose an existing Python environment or ask the site to provide uv." >&2; exit 1; }}
+echo "Creating the Python environment…" >&2
+uv venv --python '>=3.12,<3.15' "$envdir" >&2 || {{
+    echo "Could not create a Python environment. Check that the login host has a suitable Python or can download one, or choose an existing environment." >&2
+    exit 1
+}}
+echo "Installing TomoJAX $version from the package index…" >&2
+uv pip install --python "$envdir/bin/python" "tomojax{extra}==$version" >&2 || {{
+    echo "Installation failed. Check the login host’s access to its package index, or choose an existing environment." >&2
+    exit 1
+}}
+echo "Checking the installed version…" >&2
 actual=$("$envdir/bin/python" -m tomojax.cli.main --version)
 if [ "$actual" != "tomojax $version" ]; then
     echo "Expected tomojax $version, got $actual" >&2
@@ -266,10 +276,12 @@ fi
 ln -s -- "$envdir" "$envdir/.publish"
 # A signal after rename must never remove the published environment.
 trap - EXIT
-mv -Tf -- "$envdir/.publish" "$base/$version"
-printf '%s\n' "$base/$version/bin/python"
+mv -Tf -- "$envdir/.publish" "$base/$version{suffix}"
+printf '%s\n' "$base/$version{suffix}/bin/python"
 "#,
-        version = crate::TOMOJAX_VERSION
+        version = crate::TOMOJAX_VERSION,
+        suffix = if gpu { "" } else { "-cpu" },
+        extra = if gpu { "[cuda12]" } else { "" }
     );
     let mut command = if let Some(route) = route {
         route.command(1, script, true)
@@ -278,7 +290,7 @@ printf '%s\n' "$base/$version/bin/python"
         command.args(["-c", &script]);
         command
     };
-    let result = run_probe(
+    let result = super::command::probe_with_progress(
         &mut command,
         Duration::from_secs(1800),
         if route.is_some() {
@@ -288,6 +300,7 @@ printf '%s\n' "$base/$version/bin/python"
         },
         false,
         Stdio::null(),
+        true,
     )?;
     if result.success {
         Ok(result.out)

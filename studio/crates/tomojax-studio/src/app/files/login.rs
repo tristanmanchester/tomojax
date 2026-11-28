@@ -3,9 +3,9 @@ use super::*;
 use studio_core::connection::Challenge;
 
 impl AppState {
-    fn active_login(&mut self) -> Option<&mut Login> {
+    fn active_login(&mut self) -> Option<&mut SetupTask> {
         if let Some(attempt) = &mut self.files.setup {
-            return Some(&mut attempt.login);
+            return (attempt.task.step == SetupStep::Login).then_some(&mut attempt.task);
         }
         self.engine.owner_mut()?.active_login()
     }

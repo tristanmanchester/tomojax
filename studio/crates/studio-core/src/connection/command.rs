@@ -16,7 +16,7 @@ const LOGIN: Duration = Duration::from_secs(120);
 pub(super) fn quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', "'\\''"))
 }
-fn shell_command(args: &[String]) -> String {
+pub(super) fn shell_command(args: &[String]) -> String {
     args.iter()
         .map(|arg| quote(arg))
         .collect::<Vec<_>>()
@@ -40,6 +40,17 @@ pub(super) fn run_probe(
     interactive: bool,
     input: Stdio,
 ) -> Result<Output, Failure> {
+    probe_with_progress(command, timeout, stage, interactive, input, false)
+}
+
+pub(super) fn probe_with_progress(
+    command: &mut Command,
+    timeout: Duration,
+    stage: Stage,
+    interactive: bool,
+    input: Stdio,
+    forward: bool,
+) -> Result<Output, Failure> {
     let mut out = tempfile::tempfile()?;
 
     command
@@ -58,9 +69,6 @@ pub(super) fn run_probe(
         .stderr
         .take()
         .ok_or_else(|| Failure::blocked("Missing command stderr"))?;
-    let forward = command
-        .get_envs()
-        .any(|(key, _)| key == "TOMOJAX_LOGIN_HOP");
     let mut diagnostics = Diagnostics::new(pipe, stage, timeout, forward);
     let status = diagnostics.wait(&mut child, "The command did not finish")?;
     drop(terminal);
@@ -369,12 +377,13 @@ impl<'a> Route<'a> {
                 .env("TOMOJAX_LOGIN_HOPS", self.hops.len().to_string())
                 .env("TOMOJAX_ASKPASS_RELAY", "1");
             auth::askpass(&mut command, helper);
-            let output = run_probe(
+            let output = probe_with_progress(
                 &mut command,
                 LOGIN,
                 Stage::Ssh(LOGIN),
                 helper.is_none() && std::env::var("SSH_ASKPASS_REQUIRE").as_deref() != Ok("force"),
                 Stdio::null(),
+                std::env::var_os("TOMOJAX_PROMPT_SOCKET").is_some(),
             )?;
             if !output.success {
                 return Err(self.login_failure(&output.err, depth));

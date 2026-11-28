@@ -7,7 +7,7 @@ use super::Failure;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Jobs {
+pub(super) enum Jobs {
     Inline,
     Process,
     Slurm,
@@ -17,10 +17,10 @@ enum Jobs {
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
     ssh: Vec<String>,
-    session: Option<String>,
-    python: Option<String>,
-    jobs: Option<Jobs>,
-    sbatch: Option<String>,
+    pub(super) session: Option<String>,
+    pub(super) python: Option<String>,
+    pub(super) jobs: Option<Jobs>,
+    pub(super) sbatch: Option<String>,
     pub results: Option<String>,
 }
 
@@ -144,6 +144,12 @@ impl Profile {
         Ok(())
     }
 
+    pub fn python(&self) -> Option<&str> {
+        self.python.as_deref()
+    }
+    pub fn set_python(&mut self, python: String) {
+        self.python = (!python.is_empty()).then_some(python);
+    }
     pub fn hops(&self) -> &[String] {
         &self.ssh
     }

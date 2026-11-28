@@ -575,9 +575,9 @@ fn cancelling_a_login_closes_its_active_prompt() {
 /// The parent creates the private daemon and this client gets the fixture's
 /// PATH and config in a fresh process, like a running Studio window.
 pub(super) fn drive_studio_login(mode: &str, worker: &Path) {
-    use studio_core::connection::{Challenge, Login, Profile};
+    use studio_core::connection::{Challenge, Profile, SetupStep, SetupTask};
     let profile = Profile::load("two").unwrap();
-    let mut login = Login::draft(worker, &profile, worker).unwrap();
+    let mut login = SetupTask::draft(worker, &profile, worker, SetupStep::Login).unwrap();
     let mut questions = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(35);
     loop {
@@ -607,16 +607,22 @@ pub(super) fn drive_studio_login(mode: &str, worker: &Path) {
             questions.push((prompt.hop, kind));
             login.answer(answer).unwrap();
         }
-        if let Some((status, message)) = login.poll().unwrap() {
-            if mode == "changed" {
-                assert!(
-                    !status.success() && message.starts_with("outer: The host key has changed"),
-                    "{status} {message}"
-                );
-            } else {
-                assert!(status.success(), "{message}");
+        match login.poll() {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                assert_ne!(mode, "changed");
+                break;
             }
-            break;
+            Err(error) => {
+                assert_eq!(mode, "changed", "{error}");
+                assert!(
+                    error
+                        .to_string()
+                        .starts_with("outer: The host key has changed"),
+                    "{error}"
+                );
+                break;
+            }
         }
         thread::sleep(Duration::from_millis(5));
     }

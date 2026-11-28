@@ -635,6 +635,99 @@ esac
 }
 
 #[test]
+fn discover_fixture() {
+    if std::env::var_os("TEST_DISCOVERY").is_none() {
+        return;
+    }
+    let python = std::env::var("TEST_INTERPRETER").ok();
+    match studio_core::connection::inspect_host(python.as_deref()) {
+        Ok(report) => println!("REPORT {}", serde_json::to_string(&report).unwrap()),
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(5);
+        }
+    }
+}
+
+#[test]
+fn discovery_checks_the_remote_environment_and_scheduler_entitlements() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let dir = f.root.path();
+    let version = studio_core::TOMOJAX_VERSION;
+    let py = dir.join("python3");
+    script(
+        &py,
+        &format!(
+            r#"#!/bin/sh
+printf '{{"python":"%s","version":"{version}"}}\n' "$0"
+"#
+        ),
+    );
+    script(&dir.join("nvidia-smi"), "#!/bin/sh\necho 'GPU 0: Test GPU'");
+    let inspect = || {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "discover_fixture", "--nocapture"])
+            .env("TEST_DISCOVERY", "1")
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+            .env("TEST_INTERPRETER", &py)
+            .env("HOME", dir)
+            .env("FAKE_SLURM", dir)
+            .output()
+            .unwrap();
+        if !result.status.success() {
+            return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+        }
+        let out = String::from_utf8(result.stdout).unwrap();
+        let line = out.lines().find_map(|l| l.strip_prefix("REPORT ")).unwrap();
+        Ok(serde_json::from_str::<studio_core::connection::Discovery>(line).unwrap())
+    };
+    let workstation = inspect().unwrap();
+    assert_eq!(workstation.matching_python(), py.to_str());
+    assert!(workstation.gpu && workstation.partitions.is_none());
+    let host = serde_json::from_value(serde_json::json!({"ssh":["lab"]})).unwrap();
+    let profile = workstation.configure(host, None, false).unwrap();
+    assert_eq!(profile.results.as_deref(), dir.to_str());
+    for bin in ["sinfo", "sbatch"] {
+        symlink(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tomojax-jobs/tests/slurm/fake-slurm"),
+            dir.join(bin),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("partitions"),
+        "closed|down|gpu:4\nshared*|up|(null)\nshared*|up|gpu:a100:8(S:0-1)\nsecret|up|(null)\n",
+    )
+    .unwrap();
+    fs::write(dir.join("allow-shared-cpu"), "").unwrap();
+    assert!(
+        inspect()
+            .unwrap()
+            .partitions
+            .unwrap()
+            .iter()
+            .all(|p| p.name == "shared" && p.cpu && !p.gpu)
+    );
+    fs::write(dir.join("allow-shared-gpu"), "").unwrap();
+    let cluster = inspect().unwrap();
+    assert!(
+        cluster
+            .configure(profile.clone(), Some("secret"), true)
+            .is_err()
+    );
+    let configured = cluster.configure(profile, Some("shared"), true).unwrap();
+    let fields = serde_json::to_value(configured).unwrap();
+    assert_eq!(fields["jobs"], "slurm");
+    assert_eq!(
+        fields["session"],
+        "srun --partition='shared' --gres=gpu:1 --unbuffered"
+    );
+    fs::write(dir.join("offline"), "").unwrap();
+    assert!(inspect().unwrap_err().contains("controller offline"));
+}
+
+#[test]
 fn keyboard_interactive_challenges_reach_the_askpass_helper_on_each_hop() {
     let f = Fixture::new();
     let root = f.root.path();
@@ -647,7 +740,11 @@ fn keyboard_interactive_challenges_reach_the_askpass_helper_on_each_hop() {
         &root.join("ssh"),
         r#"#!/bin/sh
 case "$1" in -G) echo "hostname $3"; exit;; esac
-case "$*" in *' -O check '*) exit;; *) if [ "$4" != BatchMode=yes ]; then :; else echo 'Permission denied (keyboard-interactive).' >&2; exit 255; fi;; esac
+case "$*" in *' -O check '*) exit;; esac
+if [ "$4" = BatchMode=yes ]; then
+    echo 'Permission denied (keyboard-interactive).' >&2
+    exit 255
+fi
 while [ "$1" != -- ]; do shift; done
 host=$2
 test "$SSH_ASKPASS_REQUIRE" = force || exit 1

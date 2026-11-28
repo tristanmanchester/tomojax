@@ -85,6 +85,11 @@ fn named_project_reads_and_reconnects() {
             "prompt-changed",
             "ssh-login",
             "ssh-error",
+            "ssh-discover",
+            "ssh-environment",
+            "ssh-install",
+            "ssh-install-error",
+            "ssh-partitions",
             "connecting",
             "closed",
             "login-needed",
@@ -1035,35 +1040,39 @@ fn connect_form_saves_only_after_login() {
             AppState::init(),
             &mut Tx::default(),
             Path::new(&root),
-            "ssh-save",
+            &std::env::var("TOMOJAX_CONNECTION_SCENE").unwrap(),
         );
     } else {
-        isolated_scene(TEST, "ssh-save");
+        for scene in ["ssh-save", "ssh-alternate", "ssh-workstation"] {
+            isolated_scene(TEST, scene);
+        }
     }
 }
 
 fn exercise_connect(mut state: AppState, tx: &mut Tx, root: &Path, scene: &str) {
-    executable(
-        &root.join("ssh"),
-        r#"#!/bin/sh
-case "$1" in -G) echo "hostname $3"; exit;; esac
-case "$*" in *' -O check '*) exit;; esac
-if test -f "$TOMOJAX_CONNECTION_FIXTURE/reject"; then echo "Permission denied (keyboard-interactive)." >&2; exit 255; fi
-exit 0
-"#,
-    );
+    use super::files::SetupAction;
+    setup_data_host(root);
+    if scene == "ssh-workstation" {
+        for command in ["sinfo", "sbatch", "python3"] {
+            fs::remove_file(root.join(command)).unwrap();
+        }
+        fs::copy(root.join("matching python"), root.join("python3")).unwrap();
+    }
     state.file_action(Action::NewConnection, tx).unwrap();
     state.files.editor[1] = rune::TextEdit::new("scientist@beamline");
     state.files.gateway = rune::TextEdit::new("gateway");
     let finish = |s: &mut AppState, tx: &mut Tx| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !s.poll_connection_form(tx) {
-            assert!(Instant::now() < deadline, "login timed out");
+        while s.files.setup.is_some() {
+            s.poll_connection_form(tx);
+            assert!(Instant::now() < deadline, "setup timed out");
             std::thread::sleep(Duration::from_millis(10));
         }
     };
     fs::write(root.join("reject"), "").unwrap();
-    state.file_action(Action::Connect, tx).unwrap();
+    state
+        .file_action(Action::Setup(super::files::SetupAction::Connect), tx)
+        .unwrap();
     if scene == "ssh-login" {
         return snap(state, scene);
     }
@@ -1081,15 +1090,183 @@ exit 0
         return snap(state, scene);
     }
     fs::remove_file(root.join("reject")).unwrap();
-    state.file_action(Action::Connect, tx).unwrap();
+    state
+        .file_action(Action::Setup(super::files::SetupAction::Connect), tx)
+        .unwrap();
+    while state.files.setup.as_ref().unwrap().task.step == studio_core::connection::SetupStep::Login
+    {
+        state.poll_connection_form(tx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if scene == "ssh-discover" {
+        return snap(state, scene);
+    }
     finish(&mut state, tx);
+    if scene == "ssh-workstation" {
+        assert!(
+            matches!(state.files.panel, Panel::Closed),
+            "{:?}",
+            state.files.connection_error
+        );
+        let saved = Profile::load("beamline").unwrap();
+        assert_eq!(saved.results.as_deref(), root.to_str());
+        assert!(saved.python().unwrap().ends_with("/python3"));
+        assert!(serde_json::to_value(saved).unwrap()["jobs"].is_null());
+        return;
+    }
+    let review = state.files.review.as_ref().unwrap();
+    assert_eq!(
+        review
+            .report
+            .environment
+            .as_ref()
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("0.0.1")
+    );
+    let parts = review.report.partitions.as_ref().unwrap();
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| (&*p.name, p.cpu, p.gpu))
+            .collect::<Vec<_>>(),
+        [("analysis", true, false), ("beamline", false, true)]
+    );
+    if scene == "ssh-environment" {
+        return snap(state, scene);
+    }
+    state
+        .file_action(Action::Setup(SetupAction::Partition("beamline".into())), tx)
+        .unwrap();
+    fs::write(root.join("index-offline"), "").unwrap();
+    state
+        .file_action(Action::Setup(SetupAction::Install), tx)
+        .unwrap();
+    if scene == "ssh-install" {
+        return snap(state, scene);
+    }
+    finish(&mut state, tx);
+    assert!(
+        state
+            .files
+            .connection_error
+            .as_deref()
+            .unwrap()
+            .contains("package index")
+    );
+    assert!(!Profile::catalog().unwrap().contains_key("beamline"));
+    if scene == "ssh-install-error" {
+        return snap(state, scene);
+    }
+    if scene == "ssh-alternate" {
+        state.files.editor[2] = rune::TextEdit::new(root.join("matching python").to_string_lossy());
+        state
+            .file_action(Action::Setup(SetupAction::CheckPython), tx)
+            .unwrap();
+    } else {
+        fs::remove_file(root.join("index-offline")).unwrap();
+        state
+            .file_action(Action::Setup(SetupAction::Install), tx)
+            .unwrap();
+    }
+    finish(&mut state, tx);
+    assert!(
+        state
+            .files
+            .review
+            .as_ref()
+            .unwrap()
+            .report
+            .matching_python()
+            .is_some(),
+        "{:?}",
+        state.files.connection_error
+    );
+    if scene == "ssh-partitions" {
+        return snap(state, scene);
+    }
+    state
+        .file_action(Action::Setup(SetupAction::AcceptSetup), tx)
+        .unwrap();
     assert!(
         matches!(state.files.panel, Panel::Closed),
         "{:?}",
         state.files.connection_error
     );
+    let saved = serde_json::to_value(Profile::load("beamline").unwrap()).unwrap();
+    assert_eq!(saved["jobs"], "slurm");
+    assert!(saved["sbatch"].as_str().unwrap().contains("--gres=gpu:1"));
+    assert!(saved["session"].as_str().unwrap().contains("beamline"));
     assert_eq!(
         Profile::load("beamline").unwrap().hops(),
         ["gateway", "scientist@beamline"]
+    );
+}
+
+fn setup_data_host(root: &Path) {
+    use std::os::unix::fs::symlink;
+    let worker = WorkerCommand::binary().unwrap();
+    // Present the matching worker without uploading it again for every capture.
+    use sha2::{Digest, Sha256};
+    let mut checksum = Sha256::new();
+    std::io::copy(&mut fs::File::open(&worker).unwrap(), &mut checksum).unwrap();
+    let cache = root.join(".cache/tomojax");
+    fs::create_dir_all(&cache).unwrap();
+    symlink(
+        &worker,
+        cache.join(format!("worker-{:x}", checksum.finalize())),
+    )
+    .unwrap();
+    #[cfg(target_os = "macos")]
+    // The real installer runs on Linux. BSD mv uses -h for GNU mv -T on symlinks.
+    executable(
+        &root.join("mv"),
+        "#!/bin/sh\nif test \"$1\" = -Tf; then shift; exec /bin/mv -fh \"$@\"; fi\nexec /bin/mv \"$@\"\n",
+    );
+    executable(
+        &root.join("ssh"),
+        r#"#!/bin/sh
+case "$1" in -G) echo "hostname $3"; exit;; esac
+case "$*" in *' -O check '*) exit;; esac
+if test -f "$TOMOJAX_CONNECTION_FIXTURE/reject"; then echo "Permission denied (keyboard-interactive)." >&2; exit 255; fi
+while test "$1" != --; do shift; done
+shift 2
+export HOME="$TOMOJAX_CONNECTION_FIXTURE" FAKE_SLURM="$TOMOJAX_CONNECTION_FIXTURE"
+export PATH="$HOME:/usr/bin:/bin"
+cd "$HOME" || exit 1
+exec sh -c "$1"
+"#,
+    );
+    for bin in ["sinfo", "sbatch"] {
+        symlink(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tomojax-jobs/tests/slurm/fake-slurm"),
+            root.join(bin),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("partitions"), "analysis*|up|(null)\nbeamline|up|gpu:a100:2(S:0-1)\nstaff|up|gpu:4\nmaintenance|down|(null)\n").unwrap();
+    for allowed in ["allow-analysis-cpu", "allow-beamline-gpu"] {
+        fs::write(root.join(allowed), "").unwrap();
+    }
+    let interpreter = r#"#!/bin/sh
+if test "$1" = "-c"; then printf '{"python":"%s","version":"%s"}\n' "$0" "$VERSION"; else printf 'tomojax %s\n' "$VERSION"; fi
+"#;
+    let version = studio_core::TOMOJAX_VERSION;
+    let wrong = interpreter.replace("$VERSION", "0.0.1");
+    executable(&root.join("python3"), &wrong);
+    executable(&root.join("python"), &wrong);
+    executable(
+        &root.join("matching python"),
+        &interpreter.replace("$VERSION", version),
+    );
+    executable(
+        &root.join("uv"),
+        r#"#!/bin/sh
+case "$1" in
+venv) mkdir -p "$4/bin";;
+pip) test ! -f "$HOME/index-offline" || { echo "Package index unreachable" >&2; exit 1; }
+cp "$HOME/matching python" "$4";;
+esac"#,
     );
 }

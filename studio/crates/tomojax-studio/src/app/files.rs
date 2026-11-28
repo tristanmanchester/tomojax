@@ -1,10 +1,11 @@
 //! File selections belong to the current project and connection generation.
 mod login;
+mod setup;
 use super::*;
 use crate::protocol::Listing;
 use rune::{FileDialogOptions, TextEdit, Tx};
 use studio_core::{
-    connection::{Login, Profile},
+    connection::{Discovery, Profile, SetupReply, SetupStep, SetupTask},
     engine::FileReads,
     worker_path::WorkerPath,
 };
@@ -44,6 +45,7 @@ pub(crate) struct FilePanel {
     pub gateway: TextEdit,
     pub advanced: bool,
     pub setup: Option<ConnectionAttempt>,
+    pub review: Option<HostReview>,
     pub connection_error: Option<String>,
     pub prompt: Option<studio_core::connection::SshPrompt>,
     pub answer: TextEdit,
@@ -57,9 +59,34 @@ pub(crate) struct FilePanel {
 }
 
 pub(crate) struct ConnectionAttempt {
-    login: Login,
+    pub task: SetupTask,
+    pub progress: String,
+    using_saved: bool,
     pub name: String,
     profile: Profile,
+}
+
+pub(crate) struct HostReview {
+    pub report: Discovery,
+    pub partition: Option<String>,
+    pub gpu: bool,
+    name: String,
+    pub profile: Profile,
+}
+
+impl HostReview {
+    fn select_partition(&mut self, name: &str) {
+        if let Some(p) = self
+            .report
+            .partitions
+            .iter()
+            .flatten()
+            .find(|p| p.name == name)
+        {
+            self.partition = Some(p.name.clone());
+            self.gpu = p.gpu && (self.gpu || !p.cpu);
+        }
+    }
 }
 
 impl Default for FilePanel {
@@ -74,6 +101,7 @@ impl Default for FilePanel {
             gateway: Default::default(),
             advanced: false,
             setup: None,
+            review: None,
             connection_error: None,
             prompt: None,
             answer: TextEdit::new("").secure(),
@@ -92,6 +120,7 @@ impl FilePanel {
         self.prompt = None;
         self.answer = TextEdit::new("").secure();
         self.setup = None;
+        self.review = None;
         self.panel = Panel::Closed;
         self.transfer = None;
         self.listing = None;
@@ -109,10 +138,21 @@ pub(super) enum FileReply {
 }
 
 #[derive(Clone, Debug)]
+pub enum SetupAction {
+    Connect,
+    CheckPython,
+    Install,
+    Partition(String),
+    Gpu(bool),
+    AcceptSetup,
+    AdjustSetup,
+}
+
+#[derive(Clone, Debug)]
 pub enum Action {
     Connections(bool),
     NewConnection,
-    Connect,
+    Setup(SetupAction),
     Choose(Option<String>),
     Edit(Option<String>),
     Save,
@@ -282,127 +322,11 @@ impl AppState {
         }
     }
 
-    fn edit_connection(&mut self, name: Option<String>) -> Result<(), String> {
-        let profile = name
-            .as_deref()
-            .map(Profile::load)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        let value = serde_json::to_value(&profile).map_err(|e| e.to_string())?;
-        let hops = profile.as_ref().map_or(&[][..], |p| p.hops());
-        self.files.gateway = TextEdit::new(if hops.len() == 2 { &hops[0] } else { "" });
-        self.files.advanced = false;
-        self.files.connection_error = None;
-        self.files.editor = [
-            name.as_deref().unwrap_or(""),
-            hops.last().map_or("", String::as_str),
-            value["python"].as_str().unwrap_or(""),
-            value["session"].as_str().unwrap_or(""),
-            value["jobs"].as_str().unwrap_or(""),
-            value["sbatch"].as_str().unwrap_or(""),
-            value["results"].as_str().unwrap_or(""),
-        ]
-        .map(TextEdit::new);
-        self.files.original = profile;
-        self.files.panel = Panel::Editor;
-        Ok(())
-    }
-    fn connection_draft(&self) -> Result<(String, Profile), String> {
-        let [name, host, python, session, jobs, sbatch, results] =
-            self.files.editor.each_ref().map(|edit| edit.text.trim());
-        let gateway = self.files.gateway.text.trim();
-        if host.is_empty() && (!gateway.is_empty() || !self.files.advanced) {
-            return Err("Enter the host name or IP address of the computer.".into());
-        }
-        // Scheduler options only mean something to Slurm; the editor hides them otherwise.
-        let sbatch = if jobs == "slurm" { sbatch } else { "" };
-        let ssh = [gateway, host]
-            .into_iter()
-            .filter(|h| !h.is_empty())
-            .collect::<Vec<_>>();
-        let mut draft = json!({"ssh":ssh});
-        for (key, value) in [
-            ("python", python),
-            ("session", session),
-            ("jobs", jobs),
-            ("sbatch", sbatch),
-            ("results", results),
-        ] {
-            if !value.is_empty() {
-                draft[key] = json!(value);
-            }
-        }
-        let profile: Profile = serde_json::from_value(draft).map_err(|e| e.to_string())?;
-        let name = if name.is_empty() {
-            profile
-                .suggested_name(&Profile::catalog().map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
-        } else {
-            name.to_owned()
-        };
-        Ok((name, profile))
-    }
-
-    fn begin_login(&mut self) -> Result<(), String> {
-        let (name, profile) = self.connection_draft()?;
-        let worker = studio_core::engine::WorkerCommand::binary()?;
-        let helper = &worker;
-        let login = if self.files.original.is_some() {
-            Login::start(&worker, &name, helper)
-        } else {
-            Login::draft(&worker, &profile, helper)
-        }
-        .map_err(|e| e.to_string())?;
-        self.files.connection_error = None;
-        self.files.setup = Some(ConnectionAttempt {
-            login,
-            name,
-            profile,
-        });
-        Ok(())
-    }
-
-    pub(crate) fn poll_connection_form(&mut self, tx: &mut Tx) -> bool {
-        let Some(attempt) = &mut self.files.setup else {
-            return false;
-        };
-        let result = match attempt.login.poll() {
-            Ok(None) => {
-                tx.wake_after(Duration::from_millis(80));
-                return false;
-            }
-            Ok(Some((status, message))) if !status.success() => Err(message),
-            Ok(_) => Ok(()),
-            Err(error) => Err(error.to_string()),
-        };
-        let Some(attempt) = self.files.setup.take() else {
-            return false;
-        };
-        let result = result.and_then(|()| {
-            if self.files.original.is_none() {
-                Profile::save(&attempt.name, None, &attempt.profile).map_err(|e| e.to_string())?;
-                self.files.original = Some(attempt.profile);
-                self.files.editor[0] = TextEdit::new(&attempt.name);
-            }
-            if self.files.creating {
-                self.choose_connection(Some(attempt.name), tx)
-            } else {
-                self.file_action(Action::Connections(false), tx)
-            }
-        });
-        if let Err(error) = result {
-            if self.files.original.is_some() {
-                self.files.panel = Panel::Connections;
-            }
-            self.files.connection_error = Some(error);
-        }
-        true
-    }
-
     pub(super) fn file_action(&mut self, action: Action, tx: &mut Tx) -> Result<(), String> {
         match action {
             Action::Connections(creating) => {
                 self.files.setup = None;
+                self.files.review = None;
                 self.files.connection_error = None;
                 self.files.names = Profile::catalog()
                     .map_err(|e| e.to_string())?
@@ -422,16 +346,21 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|p| !p.hops().is_empty())
                     {
-                        return self.begin_login();
+                        let (name, profile) = self.connection_draft()?;
+                        return self.start_setup(name, profile, SetupStep::Login, true);
                     }
                 }
                 self.choose_connection(connection, tx)?;
             }
             Action::NewConnection => {
                 self.files.creating = self.project.is_none();
+                self.files.names = Profile::catalog()
+                    .map_err(|e| e.to_string())?
+                    .into_keys()
+                    .collect();
                 self.edit_connection(None)?;
             }
-            Action::Connect => self.begin_login()?,
+            Action::Setup(action) => self.setup_action(action, tx)?,
             Action::Edit(name) => self.edit_connection(name)?,
             Action::Save => {
                 let (name, profile) = self.connection_draft()?;
