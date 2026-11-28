@@ -96,7 +96,7 @@
     "studio/crates/tomojax-studio/src/ui/inspector.rs::processing": 114,
     "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 187,
     "studio/crates/tomojax-studio/src/ui/mod.rs::project_tree": 168,
-    "studio/crates/tomojax-studio/src/ui/mod.rs::topbar": 121,
+    "studio/crates/tomojax-studio/src/ui/mod.rs::topbar": 112,
     "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 112,
     "studio/crates/tomojax-studio/src/ui/overlays.rs::shortcuts": 182,
     "studio/crates/tomojax-studio/src/ui/preview.rs::footer": 104,

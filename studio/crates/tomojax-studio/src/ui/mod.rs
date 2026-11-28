@@ -102,9 +102,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     result
 }
 
-/// `leading` is what the macOS window buttons take at the bar's start.
-fn topbar(state: &AppState, narrow: bool, leading: f32) -> El {
-    let mut bar = row()
+/// The bar with its brand. `leading` is what the macOS window buttons take at its start.
+fn topbar_frame(leading: f32) -> El {
+    let bar = row()
         .key("topbar")
         .h(64.)
         .w_full()
@@ -116,9 +116,11 @@ fn topbar(state: &AppState, narrow: bool, leading: f32) -> El {
         .child(brand_mark(28.))
         .child(strong("TomoJAX", 19., ink()).min_w(94.));
     // Where the content runs under the macOS title bar, the whole bar moves the window.
-    if leading > 0. {
-        bar = bar.window_drag();
-    }
+    if leading > 0. { bar.window_drag() } else { bar }
+}
+
+fn topbar(state: &AppState, narrow: bool, leading: f32) -> El {
+    let mut bar = topbar_frame(leading);
     if state.model.project.is_some() {
         bar = bar.child(icon_button(
             "toggle-tree",
