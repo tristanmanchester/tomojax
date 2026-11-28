@@ -81,23 +81,26 @@ def _pointwise(function: Callable[[np.ndarray], np.ndarray], p: np.ndarray) -> n
     return out.reshape(p.shape)
 
 
-def curve(rates: tuple[float, ...], weights: tuple[float, ...], p: np.ndarray) -> np.ndarray:
-    """The measured line integral ``g(p)`` of material line integral ``p``."""
+def _log_transmission(log_components: np.ndarray, *, keepdims: bool = False) -> np.ndarray:
+    """Log of the total transmission across spectral components."""
     from scipy.special import logsumexp
 
+    return np.asarray(logsumexp(log_components, axis=-1, keepdims=keepdims))
+
+
+def curve(rates: tuple[float, ...], weights: tuple[float, ...], p: np.ndarray) -> np.ndarray:
+    """The measured line integral ``g(p)`` of material line integral ``p``."""
     log_w, k = np.log(np.asarray(weights)), np.asarray(rates)
-    return _pointwise(lambda x: -np.asarray(logsumexp(log_w - np.multiply.outer(x, k), axis=-1)), p)
+    return _pointwise(lambda x: -_log_transmission(log_w - np.multiply.outer(x, k)), p)
 
 
 def slope(rates: tuple[float, ...], weights: tuple[float, ...], p: np.ndarray) -> np.ndarray:
     """``g'(p)``, the mean rate of the spectrum hardened by ``p``."""
-    from scipy.special import logsumexp
-
     log_w, k = np.log(np.asarray(weights)), np.asarray(rates)
 
     def mean_rate(x: np.ndarray) -> np.ndarray:
         logits = log_w - np.multiply.outer(x, k)
-        return np.exp(logits - logsumexp(logits, axis=-1, keepdims=True)) @ k
+        return np.exp(logits - _log_transmission(logits, keepdims=True)) @ k
 
     return _pointwise(mean_rate, p)
 
