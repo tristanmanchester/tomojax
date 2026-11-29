@@ -28,13 +28,15 @@ def _radius() -> np.ndarray:
     return np.hypot(x[None, :], x[:, None])
 
 
-def _parallel(radius: float = RADIUS, *, rows: int = 2) -> tj.Scan:
-    pitch = 2.0 / NU
-    grid = tj.Grid(NU, NU, rows, pitch, pitch, pitch)
-    detector = tj.Detector(NU, rows, pitch, pitch)
-    angles = np.linspace(0.0, 180.0, VIEWS, endpoint=False)
-    profile = 2 * MU * np.sqrt(np.maximum(radius**2 - _columns() ** 2, 0))
-    data = np.broadcast_to(profile, (VIEWS, rows, NU)).astype(np.float32)
+def _parallel(
+    radius: float = RADIUS, *, rows: int = 2, width: int = NU, views: int = VIEWS
+) -> tj.Scan:
+    pitch = 2.0 / width
+    grid = tj.Grid(width, width, rows, pitch, pitch, pitch)
+    detector = tj.Detector(width, rows, pitch, pitch)
+    angles = np.linspace(0.0, 180.0, views, endpoint=False)
+    profile = 2 * MU * np.sqrt(np.maximum(radius**2 - _columns(width) ** 2, 0))
+    data = np.broadcast_to(profile, (views, rows, width)).astype(np.float32)
     return tj.Scan(data, tj.ParallelGeometry(grid, detector, angles))
 
 
@@ -130,8 +132,11 @@ def test_truncated_cone_uses_the_same_model_in_host_output_and_resident_fits(met
 
 @pytest.mark.parametrize("method", ["sirt", "mlem"])
 def test_raw_slab_uses_the_same_exterior_as_the_whole_scan(method) -> None:
-    scan = _parallel(rows=9)
-    frames = tj.Frames(1000 * np.exp(-scan.projections), scan.geometry, white_level=1000)
+    # Keep a full slab and an uneven tail. Vary the measured attenuation by row
+    # so that reading the wrong slab cannot match the resident reconstruction.
+    scan = _parallel(rows=9, width=25, views=33)
+    measured = scan.projections * np.linspace(0.8, 1.2, 9, dtype=np.float32)[None, :, None]
+    frames = tj.Frames(1000 * np.exp(-measured), scan.geometry, white_level=1000)
     from tomojax.recon import MLEMConfig, SIRTConfig
 
     config = SIRTConfig(iterations=3) if method == "sirt" else MLEMConfig(iterations=3)
@@ -244,7 +249,7 @@ def test_the_command_line_and_the_mcp_summary_say_what_lies_beyond_the_detector(
     from tests.mcp_client import connection
     from tomojax.cli.main import main
 
-    tj.save(tmp_path / "scan.nxs", _parallel(radius))
+    tj.save(tmp_path / "scan.nxs", _parallel(radius, width=25, views=33))
     arguments = ["reconstruct", str(tmp_path / "scan.nxs"), "-o", str(tmp_path / "out.nxs")]
     assert main([*arguments, "--method", method]) == 0
     line = capsys.readouterr().out.strip().splitlines()[-1]
