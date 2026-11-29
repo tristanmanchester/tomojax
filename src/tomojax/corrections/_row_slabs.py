@@ -59,8 +59,13 @@ def block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
 
 
 def run_devices() -> tuple[Device, ...]:
-    """The devices a run shares (:func:`tomojax.core.devices.sharing`), else its local devices."""
-    return shared_devices() or local_devices()
+    """The devices a run shares (:func:`tomojax.core.devices.sharing`), else its local devices.
+
+    CPU devices share the host's cores, and XLA runs each CPU program on all of
+    them: one is used.
+    """
+    devices = shared_devices() or local_devices()
+    return devices[:1] if devices[0].platform == "cpu" else devices
 
 
 def slab_rows(views: int, rows: int, cols: int, factor: int) -> int:
@@ -166,7 +171,11 @@ def spread(
     reported as ``preparing``.
     """
     devices = run_devices()
-    workers = 2 * len(devices)
+    # Two batches on each accelerator, so one transfers while the other computes.
+    # On the CPU, one at a time: an FFT in XLA's CPU runtime waits for parallel
+    # work from the thread pool that runs the programs, so as many concurrent FFT
+    # programs as the pool has threads (Paganin batches) wait on each other forever.
+    workers = 1 if devices[0].platform == "cpu" else 2 * len(devices)
     tally = np.zeros(found, np.int64)
     place = threading.local()
     order = count()

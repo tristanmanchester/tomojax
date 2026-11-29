@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Corrections on the CPU run one batch at a time. An FFT in XLA's CPU runtime waits for parallel work from the same thread pool, so `Paganin` batches running on every thread of that pool at once never finished; with four CPU devices `Frames.corrected(Paganin(...))` could hang.
+
 ## 1.0.0rc11 (2026-11-29)
 
 - Ring correction of a raw scan reads the file in large blocks. With `Rings()`, the 8,000-view DIAD scan `k11-52567` (88 GB of counts, 177 GB of corrected line integrals) took about 20 hours as a Studio job on four V100S; it now takes 159 s in Python with the same settings, and the corrected values are unchanged. Steps that need every view of a detector row fit what they need on blocks of rows, read a megabyte or more of each view at a time, and then correct the scan view by view.

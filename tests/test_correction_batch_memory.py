@@ -64,3 +64,46 @@ def test_phase_retrieval_limits_automatic_batches_and_preserves_explicit_ones(
     assert next(record for record in actual.corrections if record.name == "log").found == {
         "nonpositive_transmission": 0,
     }
+
+
+def test_cpu_corrections_run_one_batch_program_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # XLA's CPU FFTs wait for work from the pool that runs them: Paganin batches running
+    # concurrently on every thread of that pool never finished.
+    import importlib
+    import threading
+    import time
+
+    import jax
+
+    from tomojax.corrections import correct_frames
+
+    engine = importlib.import_module(correct_frames.__module__)
+    original = engine.first_pass
+    running, peak, lock = [0], [0], threading.Lock()
+
+    def first_pass(*args, **kwargs):
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        try:
+            result = jax.block_until_ready(original(*args, **kwargs))
+            time.sleep(0.05)  # another worker, if there were one, would start meanwhile
+            return result
+        finally:
+            with lock:
+                running[0] -= 1
+
+    monkeypatch.setattr(engine, "first_pass", first_pass)
+    with jax.default_device(jax.devices("cpu")[0]):
+        done = correct_frames(
+            np.full((6, 4, 5), 50.0),
+            flats=None,
+            flat_positions=None,
+            darks=None,
+            white_level=100.0,
+            steps=(),
+            epsilon=1e-6,
+            views_per_batch=1,
+        )
+    np.testing.assert_allclose(done.projections, np.log(2), rtol=1e-6)
+    assert peak[0] == 1
