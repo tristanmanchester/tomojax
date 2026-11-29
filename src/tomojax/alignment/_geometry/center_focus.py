@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import math
 from typing import TYPE_CHECKING
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from tomojax import progress
@@ -15,7 +17,6 @@ from tomojax.geometry import ParallelGeometry
 from .center_parity import parity_scores
 
 if TYPE_CHECKING:
-    import jax
     from numpy.typing import NDArray
 
     from tomojax.geometry import ScanGeometry
@@ -23,6 +24,28 @@ if TYPE_CHECKING:
 
 type FloatImage = np.ndarray[tuple[int, int], np.dtype[np.float64]]
 type FocusScores = tuple[NDArray[np.float64], NDArray[np.float64]]
+
+# Trial centers imaged together: 16 complex images of a 512-square grid hold 64 MiB.
+_TRIALS_PER_BATCH = 16
+
+
+def _edge_cost(
+    spectrum: jax.Array, radius: jax.Array, disk: jax.Array, shift: jax.Array
+) -> jax.Array:
+    """L1/L2 ratio of the slice image's gradient magnitude in ``disk`` after a trial shift.
+
+    The shift moves every Fourier slice by ``shift`` detector cells; a sharp, correctly
+    centered image concentrates its gradients and has the lowest ratio.
+    """
+    phase = jnp.exp(-2j * jnp.pi * shift * radius)
+    image = jnp.fft.fftshift(jnp.fft.ifft2(spectrum * phase)).real
+    dy, dx = jnp.gradient(image)
+    magnitude = jnp.where(disk, jnp.hypot(dx, dy), 0.0)
+    norm = jnp.sqrt(jnp.sum(magnitude * magnitude))
+    return jnp.where(norm > 0, jnp.sum(magnitude) / jnp.where(norm > 0, norm, 1.0), 1.0)
+
+
+_edge_costs = jax.jit(jax.vmap(_edge_cost, in_axes=(None, None, None, 0)))
 
 
 @dataclass(frozen=True)
@@ -66,17 +89,19 @@ class AngularFocus:
         # Compare all candidates on that support without periodic image wrap.
         x = np.arange(2 * n) - n
         disk = x[:, None] ** 2 + x**2 < (n - 1) ** 2
-        costs: list[float] = []
         trials = np.arange(-(n // 2), (n + 1) // 2)
-        for shift in trials:
-            progress.check_canceled()
-            image = np.fft.fftshift(
-                np.fft.ifft2(spectrum * np.exp(-2j * np.pi * shift * radius))
-            ).real
-            dy, dx = (np.asarray(component) for component in np.gradient(image))
-            mag = np.hypot(dx[disk], dy[disk])
-            norm = np.linalg.norm(mag)
-            costs.append(float(np.sum(mag, dtype=np.float64) / norm) if norm else 1.0)
+        # A whole number of equal batches, so every call reuses one compiled program.
+        batches = math.ceil(len(trials) / _TRIALS_PER_BATCH)
+        padded = np.resize(trials.astype(np.float64), batches * _TRIALS_PER_BATCH)
+        costs = np.empty(len(padded), np.float64)
+        with jax.enable_x64(True):
+            for start in range(0, len(padded), _TRIALS_PER_BATCH):
+                progress.check_canceled()
+                block = padded[start : start + _TRIALS_PER_BATCH]
+                costs[start : start + _TRIALS_PER_BATCH] = _edge_costs(
+                    spectrum, radius, disk, block
+                )
+        costs = costs[: len(trials)]
         # Cropping extra pixels moves our working detector midpoint.
         centers = trials * b + (nu - n * b) / 2 - left
         # One angular degree of freedom per resolved radial cell. A Fourier slice

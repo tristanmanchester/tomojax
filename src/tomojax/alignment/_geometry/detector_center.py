@@ -94,7 +94,7 @@ def _sample_pairs(
     width: int,
     max_gap: float,
 ) -> list[tuple[list[tuple[int, float]], list[tuple[int, float]], float]]:
-    pairs = []
+    pairs: list[tuple[list[tuple[int, float]], list[tuple[int, float]], float]] = []
     for i, j, error in _opposite_pairs(angles, width, max_gap):
         # Share the interpolation distance between both ends instead of treating
         # a nearly opposite pair as exact (which confounds angle and center).
