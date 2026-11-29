@@ -1,11 +1,12 @@
-"""Every view of a band of detector rows, corrected in device slabs on all of the run's devices.
+"""Correction batches spread over the run's devices, and whole-row fits on slabs of rows.
 
-A step that needs every view of a row at once (``Rings``) works on row slabs, but
-a stack is stored view by view: a slab of rows is one short run in each view.
-Blocks of rows are read with a megabyte or more per view, one read at a time
-while the previous block is corrected; each block is cut into slabs a device holds
-comfortably, and the slabs run on every device of the run, two at a time on each
-so that one transfers while the other computes.
+:func:`spread` runs batches on every GPU of the run, two at a time on each so
+that one transfers while the other computes. A step that needs every view of a
+row at once (``Rings``) is fitted on slabs of rows, but a stack is stored view
+by view: a slab of rows is one short run in each view. :func:`fit_row_slabs`
+reads blocks of rows a megabyte or more of each view at a time, one block
+ahead, and cuts them into slabs a device holds comfortably;
+:func:`correct_host_views` then corrects a host stack whole views at a time.
 """
 
 from __future__ import annotations
