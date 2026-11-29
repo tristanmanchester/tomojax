@@ -368,7 +368,7 @@ pub fn tool(name: &str) -> Value {
     }
     if name == "preview" {
         schema["description"] = json!(
-            "Preview a slice, sweep the rotation center, compare corrections or estimate a region."
+            "Preview a slice, sweep the rotation center, compare corrections, align a binned copy, check a volume against its data, score it on omitted views or estimate a region."
         );
     }
     schema["properties"]["dry_run"] = json!({"type":"boolean","default":false});
