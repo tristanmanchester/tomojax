@@ -125,6 +125,20 @@ pub(super) fn exercise(root: &Path, scene: &str) {
                 state.connection_status(),
                 "Choose another results folder on Beamline"
             );
+            // The connection's row offers the one thing it needs.
+            let mut rt = rune::Runtime::new(
+                state,
+                crate::ui::view,
+                (1440., 900.),
+                rune::Env::new(false, 1.),
+            );
+            rt.frame(0.);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("results"))
+            );
+            let mut state = rt.state;
             if capturing() {
                 return snap(state, scene);
             }
@@ -149,8 +163,7 @@ fn capturing() -> bool {
 
 /// The results question closed unanswered, then Add scans: it leads to the folder, then on.
 fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
-    let state = &mut state;
-    wait(state, "the results question", |s| {
+    wait(&mut state, "the results question", |s| {
         matches!(&s.files.panel, Panel::Browser(Purpose::Results)) && s.files.listing.is_some()
     });
     state.close_file_panel(tx);
@@ -163,11 +176,11 @@ fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
         // A usable project with nothing in it yet: its form shows no errors, only that
         // inputs are needed.
         state.choose_results().unwrap();
-        wait(state, "the results folder listing", |s| {
+        wait(&mut state, "the results folder listing", |s| {
             s.files.listing.is_some() && !s.files.loading
         });
         state.file_action(Action::Accept, tx).unwrap();
-        wait(state, "the folder to pass", |s| !s.data_offline());
+        wait(&mut state, "the folder to pass", |s| !s.data_offline());
         state.set_workspace(Workspace::Prepare);
         for _ in 0..20 {
             state.poll();
@@ -175,7 +188,13 @@ fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
         }
         assert!(state.model.validation.issues.is_empty());
         assert_ne!(state.model.validation.phase, validation::Phase::Invalid);
+        if capturing() {
+            snap(state, scene);
+        }
         return;
+    }
+    if capturing() {
+        return snap(state, scene);
     }
     state
         .file_action(Action::Browse(Purpose::Import), tx)
@@ -185,11 +204,11 @@ fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
         &state.files.panel,
         Panel::Browser(Purpose::Results)
     ));
-    wait(state, "the results folder listing", |s| {
+    wait(&mut state, "the results folder listing", |s| {
         s.files.listing.is_some() && !s.files.loading
     });
     state.file_action(Action::Accept, tx).unwrap();
-    wait(state, "the scan browser", |s| {
+    wait(&mut state, "the scan browser", |s| {
         matches!(&s.files.panel, Panel::Browser(Purpose::Import))
     });
     assert_eq!(state.model.error, None);
