@@ -25,16 +25,14 @@ from ._engine import (
     correct_view_batches,
     first_pass,
     frame_batch_size,
-    linear_limit_edge,
     log_batches,
     ordered_steps,
     reject_nonfinite,
 )
-from ._fields import Fields
-from ._hardening import BeamHardening
+from ._fields import Fields, linear_limit_edge
 from ._records import Correction
 from ._row_slabs import block_rows
-from ._steps import RadialDistortion, Step, Zingers, apply_radial_window, radial_coordinates
+from ._steps import RadialDistortion, Step, apply_radial_window, radial_coordinates
 from ._validation import positive_finite
 
 if TYPE_CHECKING:
@@ -80,15 +78,14 @@ def preview_window(
     first, stop = lower * factor, upper * factor
     needed_first, needed_stop = first, stop
     for _, step in reversed(ordered_steps(steps)):
-        if step.whole_rows or isinstance(step, BeamHardening):
-            continue
-        if isinstance(step, Zingers):
-            first, stop = max(0, first - step.size // 2), min(rows, stop + step.size // 2)
-        elif isinstance(step, RadialDistortion):
+        reach = step.row_reach()
+        if isinstance(step, RadialDistortion):
             y, _ = radial_coordinates(step, first, stop, cols)
             y = jnp.clip(y, 0, rows - 1)
             first = int(jnp.floor(jnp.min(y)))
             stop = min(rows, int(jnp.floor(jnp.max(y))) + 2)
+        elif reach is not None:
+            first, stop = max(0, first - reach), min(rows, stop + reach)
         else:
             # Selection statistics, propagation and undeclared transforms need their full input.
             first, stop = 0, rows

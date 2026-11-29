@@ -580,6 +580,7 @@ class tomojax.corrections.BeamHardening(
         energy_kev: 'float | None' = None,
     ) -> 'BeamHardening'
     .inverse(self, q: 'np.ndarray | float') -> 'np.ndarray'
+    .row_reach(self) -> 'int'
 class tomojax.corrections.Corrected(
         projections: ForwardRef('np.ndarray'),
         records: ForwardRef('tuple[Correction, ...]'),
@@ -622,6 +623,7 @@ class tomojax.corrections.Step() -> None
     .fit(self, rows: 'jax.Array') -> 'Fit'
     .record(self) -> 'Correction'
     .retained(self, kept: 'np.ndarray') -> 'Step'
+    .row_reach(self) -> 'int | None'
     .select(
         self,
         statistics: 'np.ndarray',
@@ -631,6 +633,7 @@ class tomojax.corrections.Step() -> None
     .workspace_pixels(self, rows: 'int', cols: 'int') -> 'int'
 class tomojax.corrections.Zingers(threshold: 'float' = 0.1, size: 'int' = 3) -> None
     .apply(self, batch: 'jax.Array') -> 'jax.Array'
+    .row_reach(self) -> 'int'
 def tomojax.corrections.correct_frames(
         counts: 'Any',
         *,

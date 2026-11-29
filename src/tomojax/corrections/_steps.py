@@ -130,6 +130,18 @@ class Step:
         del kept  # nothing here depends on the views
         return self
 
+    def row_reach(self) -> int | None:
+        """Count the detector rows on each side of a row that this step reads to correct it.
+
+        Returns
+        -------
+        int or None
+            Rows on each side: 0 for a step that reads only its own row, None for
+            one that may read any row of a view. The base class gives 0 for a
+            whole-row step and None otherwise.
+        """
+        return 0 if self.whole_rows else None
+
     def workspace_pixels(self, rows: int, cols: int) -> int:
         """Estimate device pixels per view needed in addition to the input.
 
@@ -442,6 +454,16 @@ class Zingers(Step):
             )
         object.__setattr__(self, "threshold", float(self.threshold))
         object.__setattr__(self, "size", int(self.size))
+
+    def row_reach(self) -> int:
+        """Count the rows on each side of a row that the median window reads.
+
+        Returns
+        -------
+        int
+            Half the window's size.
+        """
+        return self.size // 2
 
     def apply(self, batch: jax.Array) -> jax.Array:
         """Replace bright specks in a batch of detector images.

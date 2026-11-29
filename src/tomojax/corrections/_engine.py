@@ -32,7 +32,6 @@ from tomojax.core.host_volume import (
     HostStack,
     discard_failed_outputs,
     fetch,
-    host_array,
     mapped,
     store,
 )
@@ -45,7 +44,7 @@ from ._batches import (
     view_batches,
     view_workspace_bytes,
 )
-from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields
+from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields, report_linear_limit
 from ._flat_weights import view_weights
 from ._records import Correction, Json
 from ._row_slabs import (
@@ -220,9 +219,8 @@ def correct_frames(
                 counts,
                 fields,
                 interpolation,
-                fused[1],
+                fused,
                 outputs=outputs,
-                transmission_steps=fused[0],
                 epsilon=float(epsilon),
                 factor=binning,
                 limit=limit,
@@ -475,19 +473,7 @@ def position_weights(
     return lo.astype(np.int32), hi.astype(np.int32), t.astype(np.float32), scales
 
 
-@partial(
-    jax.jit,
-    static_argnames=(
-        "epsilon",
-        "counts_steps",
-        "transmission_steps",
-        "line_steps",
-        "factor",
-        "fill_gaps",
-        "take_log",
-    ),
-)
-def first_pass(
+def _first_pass(
     raw: jax.Array,
     lo: jax.Array,
     hi: jax.Array,
@@ -545,6 +531,20 @@ def first_pass(
         ),
         above,
     )
+
+
+first_pass = jax.jit(
+    _first_pass,
+    static_argnames=(
+        "epsilon",
+        "counts_steps",
+        "transmission_steps",
+        "line_steps",
+        "factor",
+        "fill_gaps",
+        "take_log",
+    ),
+)
 
 
 def run_steps(batch: jax.Array, steps: Sequence[Step], fits: Sequence[Fit | None]) -> jax.Array:
@@ -691,44 +691,6 @@ def counts_size(counts: CalibrationFrames) -> int:
     return int(np.prod(counts.shape))
 
 
-def linear_limit_edge(limit: float, fields: Fields, view_scales: np.ndarray) -> float:
-    """The median line integral of a count at ``limit``: -log((limit - dark) x scale / flat)."""
-    values = host_array((len(fields.flats), int(fields.usable.sum())), dtype=np.float64)
-    numerator = (limit - fields.dark[fields.usable]) * float(np.median(view_scales))
-    for row, flat in zip(values, fields.flats, strict=True):
-        ratio = numerator / flat[fields.usable].astype(np.float64)
-        row[:] = -np.log(np.maximum(ratio, np.finfo(np.float64).tiny))
-    return float(np.median(values.reshape(-1), overwrite_input=True))
-
-
-def report_linear_limit(
-    record: Correction,
-    linear_limit: tuple[float, str],
-    fields: Fields,
-    view_scales: np.ndarray,
-    fraction: float,
-) -> None:
-    """Record the camera's stated linear range and what lies above it; warn when anything does.
-
-    The line integral where the range ends is the median over measured pixels of
-    -log((limit - dark) x exposure scale / flat): smaller line integrals come from counts
-    above the range, so they are unreliable, and saturated air reads as absorbing.
-    """
-    limit, source = linear_limit
-    edge = linear_limit_edge(limit, fields, view_scales)
-    record.settings["linear_limit"] = float(limit)
-    record.settings["linear_limit_source"] = source
-    record.found["counts_above_linear_limit"] = fraction
-    record.found["linear_limit_line_integral"] = edge
-    if fraction > 0:
-        LOG.warning(
-            "%.1f%% of the recorded counts lie above the detector's stated linear range "
-            "(%g counts, %s): line integrals below about %.3f are unreliable, and saturated "
-            "air reads as absorbing.",
-            100 * fraction, limit, source, edge,
-        )  # fmt: skip
-
-
 def log_batches(
     out: HostStack, steps: tuple[Step, ...], epsilon: float, views_per_batch: int | None
 ) -> tuple[HostStack, np.ndarray]:
@@ -755,46 +717,65 @@ def reject_nonfinite(count: int, start: int, stop: int) -> None:
         )
 
 
+class _Fused(NamedTuple):
+    """Steps fitted on row slabs of raw counts and then applied view by view."""
+
+    counts: tuple[Step, ...]
+    transmission: tuple[Step, ...]
+    line: tuple[Step, ...]
+    reach: int  # rows on each side that the steps before the first whole-row step read
+
+
 def _fused_steps(
     counts: CalibrationFrames, ordered: Sequence[tuple[str, Step]], views_per_batch: int | None
-) -> tuple[tuple[Step, ...], tuple[Step, ...]] | None:
-    """The transmission and line-integral steps, when they can be fitted on rows of ``counts``.
+) -> _Fused | None:
+    """The steps, when the whole-row ones can be fitted on row slabs of ``counts``; else None.
 
-    Every step must need whole rows without selecting views, and the source must
-    read a window of rows without decoding whole frames; otherwise None.
+    A step must not select views, and the source must read a window of rows
+    without decoding whole frames. Steps before the first whole-row step read
+    a known number of neighboring rows, and steps between whole-row steps read
+    only their own row.
     """
-    if views_per_batch is not None or not ordered:
-        return None
-    if any(d == "counts" or not s.whole_rows or s.selects_views for d, s in ordered):
+    steps = [s for _, s in ordered]
+    whole = [i for i, s in enumerate(steps) if s.whole_rows]
+    if views_per_batch is not None or not whole or any(s.selects_views for s in steps):
         return None
     if not isinstance(counts, np.ndarray) and not getattr(counts, "_efficient_row_windows", False):
         return None
-    line = tuple(s for d, s in ordered if d == "line integrals")
-    return tuple(s for d, s in ordered if d == "transmission"), line
+    reaches = [s.row_reach() for s in steps[: whole[-1]]]
+    if any(reach is None for reach in reaches) or any(reaches[whole[0] :]):
+        return None
+    return _Fused(
+        *(tuple(s for d, s in ordered if d == domain) for domain in DOMAINS),
+        reach=sum(reach or 0 for reach in reaches),
+    )
 
 
 def _correct_fitted_rows(
     counts: np.ndarray | FrameStack,
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
-    steps: tuple[Step, ...],
+    fused: _Fused,
     *,
     outputs: HostOutputs,
-    transmission_steps: tuple[Step, ...],
     epsilon: float,
     factor: int,
     limit: np.float32,
 ) -> tuple[HostStack, np.ndarray]:
     """Fit the whole-row steps on row slabs of the counts, then correct them view by view.
 
-    Every step after calibration needs whole rows. The fit reads blocks of rows
-    and writes nothing; the correction reads and writes whole views, which is how
-    the stack is stored. Returns the corrected, optionally binned stack and its tally.
+    The fit reads blocks of rows, with the rows the earlier steps reach around
+    them, and writes nothing; the correction reads and writes whole views, which
+    is how the stack is stored. Returns the corrected, optionally binned stack
+    and its tally.
     """
     views, rows, cols = counts.shape
     itemsize = np.dtype(counts.dtype).itemsize
     between = fields.weights
     load = progress.for_unit("views")
+    later = (*fused.transmission, *fused.line)
+    last = max(i for i, s in enumerate(later) if s.whole_rows) + 1
+    fitted = (later[: min(last, len(fused.transmission))], later[len(fused.transmission) : last])
 
     @cache
     def constants(device: Device) -> tuple[jax.Array, ...]:
@@ -810,14 +791,15 @@ def _correct_fitted_rows(
 
     def fit(first: int, stop: int, raw: np.ndarray) -> tuple[Fit, ...]:
         device = current_device()
-        window = slice(first, stop)
+        band = slice(max(0, first - fused.reach), min(rows, stop + fused.reach))
         return _fit_rows(
             upload_host(raw, device), *constants(device),
-            jnp.asarray(fields.flats[:, window]), jnp.asarray(fields.dark[window]),
-            jnp.asarray(fields.usable[window]),
-            weights=None if between is None else between.at(window),
-            fill_gaps=not bool(fields.usable[window].all()), epsilon=epsilon,
-            transmission_steps=transmission_steps, line_steps=steps,
+            jnp.asarray(fields.flats[:, band]), jnp.asarray(fields.dark[band]),
+            jnp.asarray(fields.usable[band]),
+            weights=None if between is None else between.at(band),
+            fill_gaps=not bool(fields.usable[band].all()), epsilon=epsilon,
+            counts_steps=fused.counts, transmission_steps=fitted[0], line_steps=fitted[1],
+            crop=(first - band.start, stop - first),
         )  # fmt: skip
 
     # The counts are read twice, by rows and then by views; the load counts the reading.
@@ -829,25 +811,39 @@ def _correct_fitted_rows(
         if load is not None:
             load.advance(views // 2 + stop - stop // 2, {})
 
-    fits = fit_row_slabs(
-        (views, rows, cols, itemsize), read, fit,
-        parts=[f"fit_{step_name(s)}" for s in (*transmission_steps, *steps)],
-        progressed=fitted_rows,
+    found = iter(
+        fit_row_slabs(
+            (views, rows, cols, itemsize), read, fit, reach=fused.reach,
+            parts=[f"fit_{step_name(s)}" for s in later if s.whole_rows],
+            progressed=fitted_rows,
+        )
     )  # fmt: skip
-    batch = frame_batch_size(views, rows, cols, (*transmission_steps, *steps))
+    fits = tuple(next(found) if s.whole_rows else None for s in later)
+    everything = (*fused.counts, *later)
+    batch = frame_batch_size(views, rows, cols, everything)
     out = outputs.stack(
         (views, rows // factor, cols // factor),
-        workspace=view_workspace_bytes(counts, batch, (*transmission_steps, *steps)),
+        workspace=view_workspace_bytes(counts, batch, everything),
     )
     tally = correct_view_batches(
         counts, out, fields, interpolation, batch, fits=fits, progressed=corrected_views,
-        transmission_steps=transmission_steps, line_steps=steps, epsilon=epsilon, factor=factor,
-        take_log=True, limit=limit,
+        counts_steps=fused.counts, transmission_steps=fused.transmission, line_steps=fused.line,
+        epsilon=epsilon, factor=factor, take_log=True, limit=limit,
     )  # fmt: skip
     return out, tally
 
 
-@partial(jax.jit, static_argnames=("epsilon", "transmission_steps", "line_steps", "fill_gaps"))
+@partial(
+    jax.jit,
+    static_argnames=(
+        "epsilon",
+        "counts_steps",
+        "transmission_steps",
+        "line_steps",
+        "fill_gaps",
+        "crop",
+    ),
+)
 def _fit_rows(
     raw: jax.Array,
     lo: jax.Array,
@@ -860,23 +856,34 @@ def _fit_rows(
     *,
     epsilon: float,
     weights: jax.Array | np.ndarray | None,
+    counts_steps: tuple[Step, ...],
     transmission_steps: tuple[Step, ...],
     line_steps: tuple[Step, ...],
     fill_gaps: bool,
+    crop: tuple[int, int],
 ) -> tuple[Fit, ...]:
-    """Each whole-row step's fit on every view of a slab of rows, each on what it would see."""
-    x = first_pass(
+    """Each whole-row step's fit on the rows ``crop`` (first, count) of a band, in step order.
+
+    Steps before the first whole-row step run on the whole band, which holds
+    the rows they reach; the band is cut to the slab before that step is fitted.
+    """
+    x = _first_pass(
         raw, lo, hi, t, exposure_scale, flats, dark, usable, epsilon=epsilon, weights=weights,
-        fill_gaps=fill_gaps, take_log=False,
+        counts_steps=counts_steps, fill_gaps=fill_gaps, take_log=False,
     )[0]  # fmt: skip
+    first, count = crop
     fits: list[Fit] = []
-    for step in transmission_steps:
-        fits.append(step.fit(x))
-        x = step.apply_fit(x, fits[-1])
-    x = -jnp.log(jnp.maximum(x, epsilon))
-    for step in line_steps:
-        fits.append(step.fit(x))
-        x = step.apply_fit(x, fits[-1])
+    for domain, steps in (("transmission", transmission_steps), ("line integrals", line_steps)):
+        if domain == "line integrals":
+            x = -jnp.log(jnp.maximum(x, epsilon))
+        for step in steps:
+            if not step.whole_rows:
+                x = step.apply(x)
+                continue
+            if not fits:
+                x = x[:, first : first + count]
+            fits.append(step.fit(x))
+            x = step.apply_fit(x, fits[-1])
     return tuple(fits)
 
 

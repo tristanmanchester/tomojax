@@ -280,6 +280,7 @@ def fit_row_slabs[F: Fit](
     fit: Callable[[int, int, np.ndarray], F],
     *,
     parts: Sequence[str | Step],
+    reach: int = 0,
     progressed: Callable[[int], None] | None = None,
 ) -> F:
     """Fit every slab of rows of a stack on the run's devices; the fits joined along rows.
@@ -288,9 +289,10 @@ def fit_row_slabs[F: Fit](
     itemsize. ``read(first, stop)`` returns rows ``first:stop`` of every view as
     a host array; it is called on one thread, one block at a time. ``fit(first,
     stop, raw)`` fits that slab on the calling thread's default device and
-    returns arrays with the slab's rows first. ``progressed(stop)`` is called on
-    the caller once rows up to ``stop`` have been read. ``parts`` name the fits
-    for progress. The joined fits are host arrays.
+    returns arrays with the slab's rows first; ``raw`` also holds the ``reach``
+    rows on each side of the slab that the detector has. ``progressed(stop)`` is
+    called on the caller once rows up to ``stop`` have been read. ``parts`` name
+    the fits for progress. The joined fits are host arrays.
     """
     views, rows, cols, itemsize = source
     slab = slab_rows(views, rows, cols, 1)
@@ -301,14 +303,22 @@ def fit_row_slabs[F: Fit](
         fitted[first] = jax.device_get(fit(first, stop, raw))
         return []
 
+    def around(first: int, stop: int) -> np.ndarray:
+        return read(max(0, first - reach), min(rows, stop + reach))
+
     def slabs() -> Generator[tuple[int, int, np.ndarray]]:
-        with closing(read_ahead(read, rows, block)) as blocks:
+        with closing(read_ahead(around, rows, block)) as blocks:
             for first, stop, raw in blocks:
                 if progressed is not None:
                     progressed(stop)
+                start = max(0, first - reach)  # the block's first row read
                 for at in range(first, stop, slab):
                     end = min(at + slab, stop)
-                    yield at, end, raw[:, at - first : end - first]
+                    yield (
+                        at,
+                        end,
+                        raw[:, max(0, at - reach) - start : min(rows, end + reach) - start],
+                    )
 
     with (
         correction_group(parts, range(0, rows, slab), "row batches", run_devices()),
