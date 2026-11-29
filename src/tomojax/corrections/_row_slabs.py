@@ -22,8 +22,9 @@ import jax
 import numpy as np
 
 from tomojax import progress
-from tomojax.core.devices import local_devices, pool_stats, shared_devices
-from tomojax.core.host_volume import fetch, host_available_memory_bytes
+from tomojax.core.devices import current_device, local_devices, pool_stats, shared_devices
+from tomojax.core.host_transfer import upload_host
+from tomojax.core.host_volume import fetch, host_array, host_available_memory_bytes, store
 
 if TYPE_CHECKING:
     from tomojax.core.host_volume import HostStack
@@ -84,11 +85,19 @@ def slab_rows(views: int, rows: int, cols: int, factor: int) -> int:
 
 def host_rows(stack: HostStack, first: int, stop: int) -> np.ndarray:
     """Rows ``first:stop`` of every view of ``stack``, copied in bands on several threads."""
-    views = stack.shape[0]
-    block = np.empty((views, stop - first, *stack.shape[2:]), stack.dtype)
-    parts = bands(views, min(HOST_THREADS, max(1, block.nbytes >> 22)))
-    with ThreadPoolExecutor(len(parts), thread_name_prefix="tomojax-rows-read") as pool:
-        for done in [pool.submit(fetch, stack[part, first:stop], block[part]) for part in parts]:
+    return host_block(stack, slice(None), slice(first, stop))
+
+
+def host_block(stack: HostStack, views: slice, rows: slice) -> np.ndarray:
+    """``stack[views, rows]`` as a new array, read in bands of views on several threads.
+
+    A stack in a file is read by position, a band a thread.
+    """
+    window = stack[views, rows]
+    block = np.empty(window.shape, window.dtype)
+    parts = bands(len(block), min(HOST_THREADS, max(1, block.nbytes >> 22)))
+    with ThreadPoolExecutor(len(parts), thread_name_prefix="tomojax-read") as pool:
+        for done in [pool.submit(fetch, window[part], block[part]) for part in parts]:
             _ = done.result()
     return block
 
@@ -114,6 +123,20 @@ def read_ahead(
             _ = ahead.cancel()
 
 
+def host_batches(stack: HostStack, batch: int) -> Generator[tuple[int, int, np.ndarray]]:
+    """``(first, stop, views)`` for batches of a host stack, read 256 MiB or more ahead."""
+    per_view = max(1, stack[0].nbytes)
+    block = max(1, (256 << 20) // (per_view * batch)) * batch
+
+    def read(first: int, stop: int) -> np.ndarray:
+        return host_block(stack, slice(first, stop), slice(None))
+
+    with closing(read_ahead(read, stack.shape[0], block)) as blocks:
+        for first, stop, values in blocks:
+            for at in range(first, stop, batch):
+                yield at, min(at + batch, stop), values[at - first : at - first + batch]
+
+
 def correct_host_views(
     stack: HostStack,
     target: HostStack,
@@ -129,19 +152,6 @@ def correct_host_views(
     calling thread's default device and returns the result followed by ``found``
     device scalars, whose sums are returned.
     """
-    views = stack.shape[0]
-    # Read in blocks of whole batches of at least 256 MiB, one block ahead.
-    per_view = max(1, stack[0].nbytes)
-    block = max(1, (256 << 20) // (per_view * batch)) * batch
-
-    def read(first: int, stop: int) -> np.ndarray:
-        return fetch(stack[first:stop], np.empty((stop - first, *stack.shape[1:]), stack.dtype))
-
-    def batches() -> Generator[tuple[int, int, np.ndarray]]:
-        with closing(read_ahead(read, views, block)) as blocks:
-            for first, stop, values in blocks:
-                for at in range(first, stop, batch):
-                    yield at, min(at + batch, stop), values[at - first : at - first + batch]
 
     def work(first: int, stop: int, values: np.ndarray) -> list[int]:
         done = run(values)
@@ -149,12 +159,56 @@ def correct_host_views(
         copies.into(target[first:stop], done[0])
         return sums
 
+    views = stack.shape[0]
     with (
         correction_group(parts, range(0, views, batch), "view batches", run_devices()),
         HostCopies() as copies,
-        closing(batches()) as each,
+        closing(host_batches(stack, batch)) as each,
     ):
         return spread(each, work, found=found, unit="view batches", preparing="correct view batch")
+
+
+def view_statistics(stack: HostStack, batch: int, step: Step) -> np.ndarray:
+    """``step``'s statistic of every view of a host stack, from batches on the run's devices."""
+    found: dict[int, np.ndarray] = {}
+
+    def work(first: int, _stop: int, values: np.ndarray) -> list[int]:
+        found[first] = np.asarray(step.statistic(upload_host(values, current_device())))
+        return []
+
+    with (
+        correction_group((step,), range(0, stack.shape[0], batch), "view batches", run_devices()),
+        closing(host_batches(stack, batch)) as each,
+    ):
+        _ = spread(each, work, found=0, unit="view batches", preparing="view statistics")
+    return np.concatenate([found[first] for first in sorted(found)])
+
+
+def kept_views(out: HostStack, keep: np.ndarray) -> HostStack:
+    """The views of ``out`` that ``keep`` marks, in a new stack, copied on several threads."""
+    selected = host_array((int(keep.sum()), *out.shape[1:]), mapped=False)
+    # Runs of consecutive kept views, cut to about 64 MiB: each piece one read and one write.
+    step = max(1, (64 << 20) // max(1, out[0].nbytes))
+    kept = np.flatnonzero(keep)
+    pieces: list[tuple[int, int, int]] = []
+    at = 0
+    for run in np.split(kept, np.flatnonzero(np.diff(kept) > 1) + 1):
+        for k in range(0, len(run), step):
+            count = min(step, len(run) - k)
+            pieces.append((at, int(run[k]), count))
+            at += count
+
+    def copy(at: int, first: int, count: int) -> None:
+        store(selected[at : at + count], host_block(out, slice(first, first + count), slice(None)))
+
+    with (
+        progress.task("correction", "kept views", len(pieces), "view batches"),
+        ThreadPoolExecutor(HOST_THREADS, thread_name_prefix="tomojax-copy") as pool,
+    ):
+        for done in [pool.submit(copy, *piece) for piece in pieces]:
+            done.result()
+            progress.step("view batches")
+    return selected
 
 
 def spread(

@@ -48,7 +48,15 @@ from ._batches import (
 from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields
 from ._flat_weights import view_weights
 from ._records import Correction, Json
-from ._row_slabs import correct_host_views, fit_row_slabs, host_rows, run_devices, spread
+from ._row_slabs import (
+    correct_host_views,
+    fit_row_slabs,
+    host_rows,
+    kept_views,
+    run_devices,
+    spread,
+    view_statistics,
+)
 from ._steps import DOMAINS, Fit, Step, step_name
 from ._validation import check_scan_steps, positive_finite, validated_views_per_batch
 
@@ -685,8 +693,6 @@ def counts_size(counts: CalibrationFrames) -> int:
 
 def linear_limit_edge(limit: float, fields: Fields, view_scales: np.ndarray) -> float:
     """The median line integral of a count at ``limit``: -log((limit - dark) x scale / flat)."""
-    from tomojax.core.host_volume import host_array
-
     values = host_array((len(fields.flats), int(fields.usable.sum())), dtype=np.float64)
     numerator = (limit - fields.dark[fields.usable]) * float(np.median(view_scales))
     for row, flat in zip(values, fields.flats, strict=True):
@@ -924,24 +930,17 @@ def apply_steps(
             i += 1
         elif step.selects_views:
             batch = views_per_batch or frame_batch_size(views, rows, cols, (step,))
-            starts = range(0, views, batch)
-            with correction_group((step,), starts, "view batches"):
-                stats = []
-                for v0 in starts:
-                    progress.check_canceled()
-                    part = out[v0 : v0 + batch]
-                    values = fetch(part, np.empty(part.shape, part.dtype))
-                    stats.append(np.asarray(_statistic(step, jnp.asarray(values))))
-                    progress.step("view batches")
-                keep, found = step.select(np.concatenate(stats), kept)
-                if not keep.any():
-                    raise ValueError(f"{type(step).__name__} would reject every view")
-                if not keep.all():
-                    out, kept = _kept_views(out, keep), kept[keep]
-                    # Later steps planned from the geometry see only the retained views.
-                    retained = np.flatnonzero(keep)
-                    steps = (*steps[: i + 1], *(s.retained(retained) for s in steps[i + 1 :]))
-                records.append(Correction(step.record().name, step.record().settings, found))
+
+            stats = view_statistics(out, batch, step)
+            keep, found = step.select(stats, kept)
+            if not keep.any():
+                raise ValueError(f"{type(step).__name__} would reject every view")
+            if not keep.all():
+                out, kept = kept_views(out, keep), kept[keep]
+                # Later steps planned from the geometry see only the retained views.
+                retained = np.flatnonzero(keep)
+                steps = (*steps[: i + 1], *(s.retained(retained) for s in steps[i + 1 :]))
+            records.append(Correction(step.record().name, step.record().settings, found))
             i += 1
         else:
             j = i
@@ -957,21 +956,6 @@ def apply_steps(
             records.extend(s.record() for s in run)
             i = j
     return out, kept, tuple(records)
-
-
-def _kept_views(out: HostStack, keep: np.ndarray) -> HostStack:
-    """The views of ``out`` that ``keep`` marks, in a new stack, copied a run at a time."""
-    selected = host_array((int(keep.sum()), *out.shape[1:]), mapped=False)
-    edges = np.flatnonzero(np.diff(np.r_[False, keep, False].astype(np.int8)))
-    at = 0
-    for first, stop in zip(edges[::2], edges[1::2], strict=True):
-        progress.check_canceled()
-        for start in range(first, stop, 16):
-            end = min(start + 16, stop)
-            part = out[start:end]
-            store(selected[at : at + end - start], fetch(part, np.empty(part.shape, part.dtype)))
-            at += end - start
-    return selected
 
 
 def _whole_rows(out: HostStack, step: Step, views_per_batch: int | None) -> None:
@@ -993,11 +977,6 @@ def _whole_rows(out: HostStack, step: Step, views_per_batch: int | None) -> None
 
     batch = views_per_batch or frame_batch_size(views, rows, cols, (step,))
     _ = correct_host_views(out, out, batch, apply, parts=(step,))
-
-
-@partial(jax.jit, static_argnames=("step",))
-def _statistic(step: Step, batch: jax.Array) -> jax.Array:
-    return step.statistic(batch)
 
 
 @partial(jax.jit, static_argnames=("steps",))
