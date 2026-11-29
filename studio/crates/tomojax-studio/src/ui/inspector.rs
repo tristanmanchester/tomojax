@@ -6,7 +6,10 @@ use crate::protocol::Product;
 use rune::{El, ScrollSpec, Shape, Side, TextEdit, canvas, col, el, row};
 
 pub fn view(state: &AppState) -> El {
-    let title = state.ui.workspace.title();
+    let title = match state.current_step() {
+        Some(step) => step.title(),
+        None => state.ui.workspace.title(),
+    };
     let mut body = col().w_full().gap(18.);
     if let Some(asset) = state.model.active().filter(|a| a.missing) {
         body = body
@@ -60,7 +63,9 @@ pub fn view(state: &AppState) -> El {
 
 fn processing(state: &AppState) -> El {
     let mut body = col().gap(18.).w_full();
-    body = body.child(operation_selector(state));
+    if state.current_step().is_none() {
+        body = body.child(operation_selector(state));
+    }
     if state.ui.operation == "open" {
         body = body
             .child(
@@ -189,10 +194,7 @@ fn operation_selector(state: &AppState) -> El {
         );
     if state.ui.operation_menu {
         let mut options = col().gap(3.).padding(5.);
-        for group in crate::operations::GROUPS
-            .iter()
-            .filter(|group| group.reconstruction == (state.ui.workspace == Workspace::Reconstruct))
-        {
+        for group in crate::operations::GROUPS {
             options = options.child(strong(group.title, 11., muted()).px(8.).pt(8.));
             for op in group.operations {
                 let id = op.id;

@@ -128,13 +128,26 @@ fn workspaces(state: &AppState, narrow: bool) -> El {
         .h_full()
         .items_center()
         .pl(6.);
-    for workspace in Workspace::ALL {
-        let selected = workspace == state.ui.workspace;
+    // Prepare and Reconstruct are one place now: a scan's recipe, step by step.
+    let tabs = [
+        ("Process", Workspace::Prepare),
+        ("Explore", Workspace::Explore),
+        ("Compare", Workspace::Compare),
+        ("Jobs", Workspace::Jobs),
+    ];
+    for (title, workspace) in tabs {
+        let selected = match workspace {
+            Workspace::Prepare => matches!(
+                state.ui.workspace,
+                Workspace::Prepare | Workspace::Reconstruct
+            ),
+            other => other == state.ui.workspace,
+        };
         let available = state.model.project.is_some();
         let mut tab = el()
-            .key(format!("workspace-{}", workspace.title().to_lowercase()))
+            .key(format!("workspace-{}", title.to_lowercase()))
             .role("tab")
-            .label(workspace.title())
+            .label(title)
             .focus_selected(selected)
             .focusable(available)
             .disabled(!available)
@@ -145,12 +158,20 @@ fn workspaces(state: &AppState, narrow: bool) -> El {
             .focus_ring(2., -3., forest())
             .opacity(if available { 1. } else { 0.45 })
             .on_press_tx(move |s: &mut AppState, tx| {
-                if available {
+                if !available {
+                    return;
+                }
+                if workspace == Workspace::Prepare && s.recipe_scan().is_some() {
+                    let step = s
+                        .current_step()
+                        .unwrap_or(studio_core::recipe::Step::Correct);
+                    s.dispatch(UiAction::ShowStep(step), tx)
+                } else {
                     s.dispatch(UiAction::SetWorkspace(workspace), tx)
                 }
             })
             .child(strong(
-                workspace.title(),
+                title,
                 12.5,
                 if selected { forest() } else { muted() },
             ));

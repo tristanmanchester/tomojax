@@ -30,6 +30,9 @@ pub fn workspace(state: &AppState) -> El {
         .padding(20.)
         .gap(14.);
     center = center.child(heading(state));
+    if super::steps::shows_recipe(state) {
+        center = center.child(super::steps::strip(state));
+    }
     if state.model.preview.is_some() {
         center = center.child(super::preview::status_bar(state));
     }
@@ -202,6 +205,9 @@ fn heading(state: &AppState) -> El {
                     .help(&asset.description),
             ),
     );
+    if super::steps::shows_recipe(state) {
+        title = title.child(super::steps::recipe_chip(state));
+    }
     if asset.missing {
         title = title.child(
             action_button(

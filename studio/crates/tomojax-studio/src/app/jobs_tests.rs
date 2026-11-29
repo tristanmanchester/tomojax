@@ -674,3 +674,83 @@ fn real_alignment_displays_registered_slices_pose_rows_and_metric_history() {
         runtime.state.shutdown();
     }
 }
+
+#[test]
+#[ignore = "a real recipe run: one job that aligns and reconstructs a simulated scan"]
+fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
+    let python = std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON");
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(directory.path(), true).unwrap());
+    state.demo = crate::app::Demo::Off;
+    state.startup_input = None;
+    state.engine = crate::app::session::Session::local(
+        Engine::spawn_through(PathBuf::from(python), &[], std::sync::Arc::new(|| {})).unwrap(),
+    );
+    let drive = |state: &mut AppState, done: &dyn Fn(&AppState) -> bool| {
+        let until = Instant::now() + Duration::from_secs(180);
+        while !done(state) {
+            state.poll();
+            assert!(
+                Instant::now() < until,
+                "real app timed out: {:?}; {:?}",
+                state.model.error,
+                state.model.jobs
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let settled = |state: &AppState| {
+        state
+            .project
+            .as_ref()
+            .unwrap()
+            .document
+            .jobs
+            .iter()
+            .all(|job| !job.status.active())
+            && state.metadata_pending == 0
+    };
+    drive(&mut state, &|state| state.model.backend.ready);
+    state.set_operation(
+        "simulate",
+        Some(&json!({"phantom":"shepp","size":16,"n_views":32,"seed":3})),
+    );
+    state.queue_operation("simulate").unwrap();
+    drive(&mut state, &settled);
+    let scan = state.project.as_ref().unwrap().document.jobs[0]
+        .result
+        .clone()
+        .expect("the simulation made a scan");
+    state.model.selected_assets.clear();
+    state.model.selected_assets.insert(scan.clone());
+    state.model.active_asset = Some(scan.clone());
+    state.set_workspace(Workspace::Prepare);
+    state.show_step(studio_core::recipe::Step::Reconstruct);
+    assert!(
+        state.recipe_scan().is_some(),
+        "a simulated scan runs a recipe"
+    );
+    state.run_recipe().unwrap();
+    drive(&mut state, &settled);
+    let project = state.project.as_ref().unwrap();
+    let run = project.document.jobs.last().unwrap();
+    assert_eq!(run.operation, studio_core::recipe::RUN);
+    assert_eq!(run.status, JobStatus::Completed, "{:?}", run.error);
+    let lines = &run.script.as_ref().unwrap().lines;
+    assert!(
+        lines.iter().any(|l| l["id"] == format!("{}.align", run.id)),
+        "the run aligned before reconstructing"
+    );
+    let volume = project
+        .document
+        .asset(run.result.as_deref().expect("the run made a volume"))
+        .unwrap();
+    assert!(volume.volume().is_some(), "the run's product is a volume");
+    // A finished run shows its volume; the scan's strip then says the step ran.
+    state.model.active_asset = Some(scan.clone());
+    assert_eq!(
+        state.step_state(studio_core::recipe::Step::Reconstruct),
+        crate::app::recipe::StepState::Done
+    );
+}

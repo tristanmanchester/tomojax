@@ -34,6 +34,8 @@ pub enum Icon {
     Edit,
     Remove,
     Alert,
+    Time,
+    Recipe,
     Keyboard,
 }
 

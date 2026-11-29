@@ -14,6 +14,7 @@ pub mod previews;
 pub mod progress;
 pub mod project;
 pub mod protocol;
+pub mod recipe;
 pub mod sync;
 pub mod transfer;
 pub mod worker_path;

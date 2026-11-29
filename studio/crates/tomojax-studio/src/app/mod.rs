@@ -17,6 +17,7 @@ mod jobs;
 mod local;
 mod pixels;
 mod previewing;
+pub(crate) mod recipe;
 pub(crate) mod resources;
 pub(crate) mod session;
 #[cfg(test)]

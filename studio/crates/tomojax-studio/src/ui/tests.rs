@@ -127,7 +127,8 @@ fn long_processing_forms_scroll_without_shrinking_the_queue_action() {
     state.model.backend.ready = true;
     let runtime = runtime(state, (1180., 780.));
     let scroll = find(&runtime, "inspector-scroll").rect;
-    let queue = find(&runtime, "queue-operation");
+    // A scan's reconstruction is a step of its recipe, which runs from the run panel.
+    let queue = find(&runtime, "run-recipe");
     assert!(scroll[3] > 350.);
     assert!(queue.focusable && queue.visible[3] >= 39.);
     assert!(
@@ -484,10 +485,7 @@ fn processing_menu_routes_each_operation_to_one_workspace() {
     let (_dir, state) = project_state();
     let mut rt = runtime(state, (1540., 980.));
     let mut seen = std::collections::BTreeSet::new();
-    for (tab, mandatory, excluded) in [
-        ("prepare", "correct", "reconstruct"),
-        ("reconstruct", "slice", "open"),
-    ] {
+    for (tab, mandatory, excluded) in [("process", ["correct", "slice"], "explore")] {
         click(&mut rt, &format!("workspace-{tab}"));
         click(&mut rt, "operation-selector");
         let keys = rt
@@ -496,7 +494,9 @@ fn processing_menu_routes_each_operation_to_one_workspace() {
             .filter(|e| !e.exiting)
             .filter_map(|e| e.key)
             .collect::<Vec<_>>();
-        assert!(keys.contains(&format!("operation-{mandatory}")));
+        for mandatory in mandatory {
+            assert!(keys.contains(&format!("operation-{mandatory}")));
+        }
         assert!(
             !keys.contains(&format!("operation-{excluded}")),
             "{tab}: {keys:?}"
@@ -1001,4 +1001,64 @@ fn project_menu_and_location_panel_open_below_their_triggers() {
             .all(|e| e.key.as_deref() != Some("menu-browse-files")),
         "a project on this computer has no remote files to browse"
     );
+}
+
+#[test]
+fn a_step_edit_stays_on_the_scan_and_the_run_carries_every_step() {
+    use studio_core::recipe::{RUN, Step};
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, "step-reconstruct");
+    assert_eq!(rt.state.ui.operation, "reconstruct");
+    assert_eq!(rt.state.current_step(), Some(Step::Reconstruct));
+    rt.state
+        .ui
+        .parameter_choices
+        .insert("method".into(), "sirt".into());
+    // Leaving the step keeps its settings on the scan as an edit of its recipe.
+    click(&mut rt, "step-align");
+    assert_eq!(rt.state.ui.operation, "align");
+    assert_eq!(rt.state.edited_steps(), [Step::Reconstruct]);
+    let scan = rt.state.recipe_scan().unwrap();
+    assert_eq!(
+        rt.state.step_settings(scan, Step::Reconstruct)["method"],
+        "sirt"
+    );
+    assert_eq!(rt.state.step_settings(scan, Step::Align)["fit"], "center");
+    rt.frame(1.);
+    let reconstruct = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("step-reconstruct"))
+        .filter_map(|e| e.text)
+        .collect::<Vec<_>>();
+    assert!(
+        reconstruct.iter().any(|t| t.starts_with("Edited")),
+        "{reconstruct:?}"
+    );
+    click(&mut rt, "run-recipe");
+    let job = rt
+        .state
+        .project
+        .as_ref()
+        .unwrap()
+        .document
+        .jobs
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(job.operation, RUN);
+    let steps: Vec<_> = job.parameters["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["operation"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(steps.last().map(String::as_str), Some("reconstruct"));
+    assert!(steps.contains(&"align".to_owned()));
+    let last = &job.parameters["steps"].as_array().unwrap().last().unwrap()["parameters"];
+    assert_eq!(last["method"], "sirt");
+    assert!(job.script.is_some(), "the run is captured as one script");
 }

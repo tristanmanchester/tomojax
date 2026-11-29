@@ -356,6 +356,25 @@ def capture_live(
         timeout=240,
     )
     views["export"] = {"file": path.name, **asdict(validate_png(path, expected))}
+    # A recipe run with the real executor: one job aligns and reconstructs a scan.
+    _ = subprocess.run(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "tomojax-studio",
+            "--bin",
+            EXECUTABLE,
+            "a_recipe_run_aligns_and_reconstructs_in_one_job",
+            "--",
+            "--ignored",
+        ],
+        cwd=STUDIO,
+        env=env,
+        check=True,
+        timeout=300,
+    )
     for scene in READY_VIEWS:
         path = stage / f"{scene}-ready.png"
         env["TOMOJAX_READY_CAPTURE"] = json.dumps(

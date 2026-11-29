@@ -17,6 +17,7 @@ mod overlays;
 mod preview;
 mod progress;
 mod resources;
+pub mod steps;
 #[cfg(test)]
 mod tests;
 pub mod tokens;
@@ -107,6 +108,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(topbar::PROJECT_MENU) => result = result.child(topbar::project_menu(state)),
         Some(topbar::LOCATION_MENU) if state.model.project.is_some() => {
             result = result.child(topbar::location_menu(state))
+        }
+        Some(steps::RECIPE_MENU) if steps::shows_recipe(state) => {
+            result = result.child(steps::recipe_menu(state))
         }
         _ => {}
     }

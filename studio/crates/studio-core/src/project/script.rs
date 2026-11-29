@@ -237,12 +237,16 @@ impl Script {
                         chosen.apply(&mut operation, id);
                         roles = Some(chosen);
                     }
+                    crate::recipe::RUN => {
+                        operation = pipeline(job, source(0)?, previews, &mut lines)?;
+                    }
                     _ => operation["source"] = source(0)?,
                 }
+                let ran = operation["type"].as_str().unwrap_or(op);
                 if op == "plan" {
                     json!({"type":"plan","operation":operation})
                 } else {
-                    json!({"type":"run","operation":operation,"previews":previews && matches!(op,"align"|"reconstruct")})
+                    json!({"type":"run","operation":operation,"previews":previews && matches!(ran,"align"|"reconstruct")})
                 }
             }
         };
@@ -256,6 +260,40 @@ impl Script {
         })
     }
 }
+/// A recipe run's lines up to its last step, which it returns: each step reads the product of
+/// the one before, starting from the opened scan.
+fn pipeline(
+    job: &Job,
+    mut source: Value,
+    previews: bool,
+    lines: &mut Vec<Value>,
+) -> Result<Value, String> {
+    let steps = job.parameters["steps"]
+        .as_array()
+        .filter(|steps| !steps.is_empty())
+        .ok_or("A run needs at least one step")?;
+    let mut last = Value::Null;
+    for (i, step) in steps.iter().enumerate() {
+        let op = step["operation"]
+            .as_str()
+            .ok_or("Each step of a run names its operation")?;
+        let mut operation = step["parameters"].clone();
+        if !operation.is_object() {
+            operation = json!({});
+        }
+        operation["type"] = json!(op);
+        operation["source"] = source;
+        if i + 1 == steps.len() {
+            last = operation;
+            break;
+        }
+        let id = format!("{}.{op}", job.id);
+        lines.push(json!({"id":id,"command":{"type":"run","operation":operation,"previews":previews && op == "align"}}));
+        source = json!({"type":"member","handle":id,"member":crate::recipe::handed_on(op)});
+    }
+    Ok(last)
+}
+
 fn registered_grid(volume: &ArrayDescriptor) -> Option<Value> {
     let names: Vec<_> = volume.axes.iter().map(|axis| axis.name.as_str()).collect();
     if names != ["z", "y", "x"] || volume.shape.len() != 3 {

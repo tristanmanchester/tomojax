@@ -6,6 +6,9 @@ pub(super) fn footer(state: &AppState) -> El {
     }
     let mut content = col().px(22.).py(18.).gap(8.).fill(paper());
     match state.ui.workspace {
+        Workspace::Prepare | Workspace::Reconstruct if state.current_step().is_some() => {
+            content = content.child(crate::ui::steps::run_panel(state));
+        }
         Workspace::Prepare | Workspace::Reconstruct => {
             let operation = &state.ui.operation;
             let (base, ready, action) = state.queue_action(operation);

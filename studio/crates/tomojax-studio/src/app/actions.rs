@@ -106,6 +106,8 @@ impl AppState {
                 {
                     return Err("This scan or result is no longer in the project".into());
                 }
+                // The form holds the previous scan's step settings until it changes scan.
+                self.keep_step_settings();
                 if !extend {
                     self.model.selected_assets.clear();
                 }
@@ -116,6 +118,13 @@ impl AppState {
                 } else {
                     self.model.selected_assets.insert(id.clone());
                     self.activate(id);
+                }
+                if let Some(step) = studio_core::recipe::Step::of_operation(&self.ui.operation)
+                    && let Some(values) = self
+                        .recipe_scan()
+                        .map(|scan| self.step_settings(scan, step))
+                {
+                    self.set_operation(step.operation(), Some(&values));
                 }
             }
             UiAction::SelectAllAssets => {
@@ -269,6 +278,16 @@ impl AppState {
                 });
                 self.mark_dirty();
             }
+            UiAction::ShowStep(step) => self.show_step(step),
+            UiAction::RunRecipe => self.run_recipe()?,
+            UiAction::RevertRecipe => self.revert_recipe()?,
+            UiAction::SaveRecipeAs => {
+                let name = self.ui.recipe_name.text.clone();
+                self.save_recipe_as(&name)?;
+                self.ui.recipe_name = rune::TextEdit::default();
+            }
+            UiAction::UpdateRecipe => self.update_recipe()?,
+            UiAction::UseRecipe(id) => self.use_recipe(id)?,
             UiAction::ApplyRecipe(id) => {
                 let recipe = self
                     .project

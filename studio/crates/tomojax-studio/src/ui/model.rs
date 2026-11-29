@@ -680,6 +680,15 @@ pub enum UiAction {
     SetPreviewCenter(f64),
     SaveRecipe,
     ApplyRecipe(String),
+    /// Show a step of the active scan's recipe in the inspector.
+    ShowStep(studio_core::recipe::Step),
+    /// Run the recipe on the selected scans.
+    RunRecipe,
+    RevertRecipe,
+    /// Save the active scan's settings as a new recipe named by `recipe_name`.
+    SaveRecipeAs,
+    UpdateRecipe,
+    UseRecipe(Option<String>),
     PauseJob(String),
     ResumeJob(String),
     AbandonJob(String),

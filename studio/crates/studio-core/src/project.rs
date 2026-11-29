@@ -88,6 +88,13 @@ pub struct Asset {
     /// when it was imported, so a moved one is reconnected by choosing a folder.
     #[serde(default)]
     pub folder: bool,
+    /// The settings this scan's runs use, and the saved recipe they follow.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub recipe: crate::recipe::ScanRecipe,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl Asset {
@@ -119,6 +126,7 @@ impl Asset {
             open_parameters: Value::Null,
             intent: 0,
             folder,
+            recipe: Default::default(),
         }
     }
     /// Records the kind and arrays a reader found in this asset's file (the
