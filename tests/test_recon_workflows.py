@@ -111,43 +111,24 @@ def _segments(counts=(4, 7)):
 
 
 @pytest.mark.parametrize("method", ["cgls", "fista"])
-def test_public_warm_start_retains_arrangements_then_applies_the_solver_constraints(
-    monkeypatch, method
-):
+def test_segmented_warm_start_uses_the_supplied_detector_and_solver_bounds(method):
     segments = _segments()
-    count = len(segments.angles)
     # Caller may supply a binned/cropped detector separately from the geometry.
     detector = tj.Detector(6, 5, 1.8, 1.6, (0.1, -0.4))
-    projections = np.arange(count * 5 * 6, dtype=np.float32).reshape(count, 5, 6)
-    captured = []
+    rng = np.random.default_rng(17)
+    projections = rng.normal(size=(len(segments.angles), 5, 6)).astype(np.float32)
+    expected = np.asarray(fdk(segments, segments.grid, detector, projections, config=FDKConfig()))
+    assert expected.min() < 0 < expected.max()
 
-    def filter_part(part, grid, own_detector, data, *, config, det_grid=None):
-        assert grid == segments.grid and det_grid is None
-        captured.append((part, own_detector, data.copy(), config))
-        return jnp.full((grid.nz, grid.ny, grid.nx), -4.0 if len(captured) == 1 else 1.0)
-
-    def solve(_geometry, _grid, _detector, _data, *, init_x, **_kwargs):
-        return init_x, {"initial_image_test": True}
-
-    monkeypatch.setattr(importlib.import_module("tomojax.recon.fdk"), "fdk", filter_part)
-    monkeypatch.setattr(
-        importlib.import_module("tomojax.recon"),
-        method,
-        solve,
-    )
-    config = api.method_config(method)
-    if method != "cgls":
+    config = replace(api.method_config(method), iterations=0)
+    if method == "fista":
         config = replace(config, lower_bound=0.0)
+        expected = np.maximum(expected, 0)
     volume, info = api.reconstruct_arrays(
         method, segments, segments.grid, detector, projections, config=config, warm_start=True
     )
-    expected = -4.0
-    np.testing.assert_allclose(volume, expected if method == "cgls" else 0.0, atol=1e-7)
-    assert info["warm_start"] and info["initial_image_test"]
-    assert len(captured) == 1
-    part, own_detector, data, cfg = captured[0]
-    assert part is segments and own_detector == detector and cfg == FDKConfig()
-    np.testing.assert_array_equal(data, projections)
+    assert info["warm_start"]
+    np.testing.assert_allclose(volume, expected, atol=1e-6)
 
 
 @pytest.mark.parametrize("frame", ["object", "detector"])

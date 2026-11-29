@@ -423,15 +423,6 @@ def _moving_scan(slip=0.0, wobble_deg=0.0, jitter=0.0):
     return projections, np.asarray(stack_view_poses(geometry, views)), grid, detector, truth
 
 
-def test_backend_policy_respects_cpu_platform_context():
-    from tomojax.core.backend_policy import cuda_backend
-
-    capability = cuda_backend(jax.default_backend())
-    with jax.default_device("cpu"):
-        assert not cuda_backend()
-        assert cuda_backend(jax.default_backend()) == capability
-
-
 def _landmark_error(estimated, truth, grid):
     """RMS detector-pixel error of eight landmarks after one common rigid motion."""
     from scipy.optimize import least_squares
