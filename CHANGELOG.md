@@ -8,6 +8,7 @@
 - Studio has keys for zoom in and out (= and −), ten images back and on (Page Up and Page Down), the first and last image (Home and End), and turning the 3D view (Shift with the arrow keys), all listed in **Keyboard shortcuts**. Keys without Cmd or Ctrl leave a focused text field alone.
 - `WGPU_POWER_PREF=high` draws Studio on a laptop's discrete GPU; the Studio README gives its power cost.
 - Turning, panning or zooming Studio's 3D view keeps each frame within the display's refresh: the moving picture gets the GPU time the rest of the window leaves. On a laptop's integrated GPU at 3200 × 2000 a turn now reaches the screen as fast as a slice step (45 ms instead of 57 ms on this laptop's Intel UHD), drawn at about half the pixels a side while it moves; the still picture is unchanged. A discrete GPU keeps the full moving picture.
+- On a slow connection, stepping back to a slice whose exact pixels have not yet arrived shows its quick preview at once instead of fetching it again: through a 1.2 MB/s link, back-and-forth slice steps on a 2000-pixel image took about 75 ms each and now take under a millisecond.
 - `TOMOJAX_STUDIO_LATENCY=FILE` makes Studio log, for each scroll, drag, zoom or view key, the time from the input to the compositor's report that the frame showing its result reached the screen.
 
 ## 1.0.0rc10 (2026-11-29)

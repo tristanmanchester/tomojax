@@ -60,15 +60,46 @@ impl Asset {
     }
 }
 
+/// Lossy previews kept for planes whose exact pixels have not arrived, at most.
+const PREVIEWS: usize = 64;
+
 struct Cache {
     epoch: u64,
     entries: HashMap<Key, Asset>,
     order: VecDeque<Key>,
     bytes: usize,
     budget: usize,
+    /// The last lossy previews of planes not yet held exactly, oldest first: stepping back to a
+    /// slice whose exact plane is still on a slow link shows its preview at once.
+    previews: VecDeque<(Key, Asset)>,
 }
 
 impl Cache {
+    fn preview(&self, key: &Key) -> Option<Asset> {
+        self.previews
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, a)| a.clone())
+    }
+
+    fn keep_preview(&mut self, key: Key, asset: Asset) {
+        if key.epoch != self.epoch || self.entries.contains_key(&key) {
+            return;
+        }
+        self.previews.retain(|(k, _)| k != &key);
+        if self.previews.len() >= PREVIEWS {
+            self.previews.pop_front();
+        }
+        self.previews.push_back((key, asset));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.previews.clear();
+        self.bytes = 0;
+    }
+
     fn get(&mut self, key: &Key) -> Option<Asset> {
         let asset = self.entries.get(key)?.clone();
         self.order.retain(|k| k != key);
@@ -93,6 +124,7 @@ impl Cache {
             }
         }
         self.bytes += asset.bytes();
+        self.previews.retain(|(k, _)| k != &key);
         self.order.push_back(key.clone());
         self.entries.insert(key, asset);
     }
@@ -184,6 +216,7 @@ impl Imaging {
                 order: VecDeque::new(),
                 bytes: 0,
                 budget: bytes.clamp(8 * 1024 * 1024, 1024 * 1024 * 1024),
+                previews: VecDeque::new(),
             }),
             waker: Mutex::new(Arc::new(|| {})),
         });
@@ -256,10 +289,7 @@ impl Imaging {
     pub fn disconnected(&mut self) {
         if self.remote.is_some() {
             self.detach();
-            let mut cache = self.shared.cache.locked();
-            cache.entries.clear();
-            cache.order.clear();
-            cache.bytes = 0;
+            self.shared.cache.locked().clear();
             for slot in self
                 .slots
                 .values_mut()
@@ -417,7 +447,12 @@ impl Imaging {
             lineage,
             slab,
         };
-        let cached = self.shared.cache.locked().get(&key);
+        let (cached, preview) = {
+            let mut cache = self.shared.cache.locked();
+            let cached = cache.get(&key);
+            let preview = cached.is_none().then(|| cache.preview(&key)).flatten();
+            (cached, preview)
+        };
         let mut inbox = self.shared.inbox.locked();
         if inbox.desired.len() >= MAX_SLOTS && !inbox.desired.contains_key(&slot) {
             return Err("The workbench already has 32 active image views.".into());
@@ -434,16 +469,19 @@ impl Imaging {
             slot,
             Slot {
                 request: request.clone(),
-                asset: cached.clone().or_else(|| previous.and_then(|s| s.asset)),
-                displayed: if cached.is_some() {
-                    (request.generation, true)
-                } else {
-                    displayed
+                asset: cached
+                    .clone()
+                    .or_else(|| preview.clone())
+                    .or_else(|| previous.and_then(|s| s.asset)),
+                displayed: match (&cached, &preview) {
+                    (Some(_), _) => (request.generation, true),
+                    (None, Some(_)) => (request.generation, false),
+                    (None, None) => displayed,
                 },
-                status: if cached.is_some() {
-                    ImagingStatus::Ready
-                } else {
-                    ImagingStatus::Loading
+                status: match (&cached, &preview) {
+                    (Some(_), _) => ImagingStatus::Ready,
+                    (None, Some(_)) => ImagingStatus::Refining,
+                    (None, None) => ImagingStatus::Loading,
                 },
             },
         );
@@ -505,14 +543,13 @@ impl Imaging {
                 } else {
                     ImagingStatus::Refining
                 };
-                if event.finished
-                    && event.request.key.plane.is_some()
-                    && event.request.crop.is_none()
-                {
-                    self.shared
-                        .cache
-                        .locked()
-                        .insert(event.request.key.clone(), asset.clone());
+                if event.request.key.plane.is_some() && event.request.crop.is_none() {
+                    let mut cache = self.shared.cache.locked();
+                    if event.finished {
+                        cache.insert(event.request.key.clone(), asset.clone());
+                    } else {
+                        cache.keep_preview(event.request.key.clone(), asset.clone());
+                    }
                 }
                 self.record(&event.request, &asset, event.cache_hit, event.finished);
             }
@@ -622,9 +659,7 @@ impl Imaging {
         }
         let mut cache = self.shared.cache.locked();
         cache.epoch = self.epoch;
-        cache.entries.clear();
-        cache.order.clear();
-        cache.bytes = 0;
+        cache.clear();
     }
 
     pub fn shutdown(&mut self) {

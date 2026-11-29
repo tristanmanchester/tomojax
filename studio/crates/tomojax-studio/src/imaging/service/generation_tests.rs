@@ -189,3 +189,42 @@ fn a_large_volume_arrives_coarse_then_as_fine_as_the_pane_and_memory_allow() {
     assert_eq!(stages(&[64, 64, 64], 1024), vec![80]);
     assert_eq!(reader::volume_stride([64; 3], 80), 1);
 }
+
+#[test]
+fn stepping_back_to_a_slice_shows_its_preview_at_once_while_the_exact_plane_comes() {
+    // Through a slow link the exact plane of a large pane takes seconds, so while the hand
+    // steps through slices only their quick lossy previews arrive.
+    let worker = crate::imaging::tests::file_worker();
+    let mut images = Imaging::default();
+    let preview = |images: &mut Imaging, index: usize| {
+        let request = images.slots[&1].request.clone();
+        let selection = PlaneSelection::new(&request.descriptor.shape, 0, index, 32).unwrap();
+        let values = vec![index as f32; 16];
+        let plane = reader::registered_plane(
+            &worker.files(),
+            &request.descriptor,
+            (0, index),
+            &selection,
+            values,
+            false,
+            &mut Default::default(),
+        )
+        .unwrap();
+        let asset = Ok(Asset::Plane(Arc::new(plane)));
+        images.install(Completion {
+            request,
+            asset,
+            finished: false,
+            cache_hit: false,
+        })
+    };
+    for index in [1, 2] {
+        images.request_plane(1, source(0), 0, index, 32).unwrap();
+        assert!(preview(&mut images, index));
+    }
+    // Back to slice 1: its preview shows at once, and the exact plane is still asked for.
+    images.request_plane(1, source(0), 0, 1, 32).unwrap();
+    assert_eq!(images.plane(1).map(|p| p.index), Some(1));
+    assert!(!images.plane(1).unwrap().lossless);
+    assert_eq!(images.status(1), &ImagingStatus::Refining);
+}
