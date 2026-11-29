@@ -89,6 +89,16 @@ class BeamHardening(Step):
         object.__setattr__(self, "rates", rates)
         object.__setattr__(self, "weights", weights)
 
+    def row_reach(self) -> int:
+        """Count the rows on each side that the step reads: none, it maps each value alone.
+
+        Returns
+        -------
+        int
+            0.
+        """
+        return 0
+
     def apply(self, batch: jax.Array) -> jax.Array:
         """Replace measured line integrals by the material's.
 
