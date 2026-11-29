@@ -9,6 +9,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from tomojax.cli import _previews as pv
+from tomojax.cli._inputs import as_flags
 from tomojax.cli._options import add_force, check_destinations, check_paths, options
 from tomojax.cli._progress import ProgressParser, add_progress, run_command
 from tomojax.core.input_files import reading
@@ -96,8 +97,14 @@ def _joined(argv: Sequence[str]) -> list[str]:
 
 
 def _display(
-    report: Inspection, previews: pv.Previews | None, preview_error: str | None, *, as_json: bool
+    report: Inspection,
+    previews: pv.Previews | None,
+    preview_error: str | None,
+    *,
+    as_json: bool,
+    flags: bool = False,
 ) -> None:
+    """Print the report; ``flags`` says an issue names options of ``tomojax correct``."""
     issues = report["issues"]
     if as_json:
         payload: dict[str, object] = {**report}
@@ -122,6 +129,8 @@ def _display(
     print("Valid: yes" if not issues else f"Issues ({len(issues)}):")
     for issue in issues:
         print(f"  - {issue}")
+    if flags:
+        print("tomojax correct takes these options.")
 
 
 def _print_previews(previews: pv.Previews) -> None:
@@ -230,6 +239,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         path = Path(args.data)
         check_paths(parser, inputs=[path])
         report = tj.inspect(path)
+        # The library names what a file lacks as tj.load's parameters; here they are flags.
+        flagged = [as_flags(issue) for issue in report["issues"]]
+        report["issues"] = [issue for issue, _ in flagged]
         issues = report["issues"]
         previews: pv.Previews | None = None
         preview_error: str | None = None
@@ -249,7 +261,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.progress == "json":
             return _json_result(path, report, previews, preview_error, preview_dir)
-        _display(report, previews, preview_error, as_json=args.json)
+        _display(
+            report,
+            previews,
+            preview_error,
+            as_json=args.json,
+            flags=any(changed for _, changed in flagged),
+        )
         return int(bool(issues or preview_error))
 
     return run_command("inspect", args.progress, run)

@@ -20,6 +20,7 @@ import msgspec
 from tomojax import progress
 from tomojax.cli import _console
 from tomojax.cli._display import Display
+from tomojax.cli._inputs import as_flags
 from tomojax.core.input_files import reading
 from tomojax.wire.progress import Error, Result
 
@@ -219,7 +220,11 @@ def _failed(error: Exception, mode: str, prog: str) -> int:
     unquoted = isinstance(error, KeyError) and len(error.args) == 1
     message, path = str(error.args[0] if unquoted else error), record.get("path")
     named = isinstance(path, str) and path and path not in message
-    _console.report_error(prog, message, hint=f"setting: {path}" if named else None)
+    hint = f"setting: {path}" if named else None
+    message, flagged = as_flags(message)
+    if flagged and prog != "tomojax correct":
+        hint = "tomojax correct takes these options"
+    _console.report_error(prog, message, hint=hint)
     return 1
 
 

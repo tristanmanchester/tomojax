@@ -135,6 +135,13 @@ def test_inspect_raw_acquisition_reports_required_cli_inputs(tmp_path, capsys):
     issues = json.loads(capsys.readouterr().out)["issues"]
     assert len(issues) == 2  # no pixel size is not an issue: it loads in pixel units
     assert "--flats" in issues[0] and "--darks" in issues[1]
+    # The library and MCP name the same inputs as tj.load's parameters.
+    import tomojax as tj
+
+    library = tj.inspect(path)["issues"]
+    assert "flats=" in library[0] and "darks=" in library[1]
+    assert main(["inspect", str(path)]) == 1
+    assert "tomojax correct takes these options" in capsys.readouterr().out
     with h5py.File(path, "a") as file:
         file["exchange/data_white"] = np.ones((1, 2, 4))
         file["exchange/data_dark"] = np.zeros((1, 2, 4))

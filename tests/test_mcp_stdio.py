@@ -81,6 +81,18 @@ def test_directory_inspection_and_unrecognized_hdf5(tmp_path):
         assert list(scanned["datasets"]) == [str(root / "scan.nxs")]
 
 
+def test_inspect_names_missing_inputs_as_parameters(tmp_path):
+    import numpy as np
+
+    with h5py.File(tmp_path / "raw.h5", "w") as file:
+        file["exchange/data"] = np.ones((2, 2, 4), np.uint16)
+        file["exchange/theta"] = [0, 90]
+    with connection(tmp_path) as c:
+        issues = c.call("inspect", path="raw.h5")["structuredContent"]["issues"]
+    assert "flats=" in issues[0] and "darks=" in issues[1]
+    assert not any("--" in issue for issue in issues)
+
+
 def test_joint_alignment_reports_disturbances_and_explicit_exclusions(tmp_path):
     import numpy as np
 

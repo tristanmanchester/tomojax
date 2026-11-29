@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from tomojax._loading.geometry import frame_geometry
+from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -51,9 +52,8 @@ def tiff_frames(
     if geometry is not None and angles is None:
         angles = np.asarray(cast("Any", geometry).angles)
     if angles is None:
-        raise ValueError(
-            f"{file} is a TIFF stack, which holds no angles: pass angles=... (degrees), "
-            "or use tomojax correct --angles"
+        raise InvalidParameter(
+            "angles", f"{file} is a TIFF stack, which holds no angles: pass angles=... (degrees)"
         )
     counts = read_tiff_frames(file, lazy=True)
     views, rows, cols = counts.shape

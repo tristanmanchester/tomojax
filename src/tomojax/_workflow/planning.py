@@ -21,9 +21,7 @@ if TYPE_CHECKING:
 
 UNDECLARED_GEOMETRY = (
     "requires declared acquisition geometry: this file records no rotation axis or pixel "
-    "scale. Declare it when loading: pass geometry=... to tomojax.load in Python, "
-    '--geometry parallel to tomojax correct, or geometry {"kind": "parallel"} to the '
-    "worker's or MCP server's open"
+    'scale. Declare it when loading the file: pass geometry=..., such as {"kind": "parallel"}'
 )
 
 

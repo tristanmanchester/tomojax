@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from functools import cache
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, TypedDict, get_args
 
 from tomojax._loading.geometry import DeclaredGeometry
@@ -225,6 +227,45 @@ def input_paths(args: InputArgs) -> list[str]:
     return [p for p in named if isinstance(p, str) and _level_or_path(p) == p]
 
 
+_NAMED = re.compile(r"\b([a-z][a-z_]*)=(\.\.\.)?")
+_VALUE = re.compile(r"[\w\"'\[{(-]")
+
+
+@cache
+def _flags() -> dict[str, str]:
+    """``tomojax correct``'s options by the library parameter each one sets."""
+    from tomojax.cli._options import options
+    from tomojax.cli.correct import build_parser
+
+    return {
+        action.dest: next(s for s in action.option_strings if s.startswith("--"))
+        for action in options(build_parser())
+        if any(s.startswith("--") for s in action.option_strings)
+    }
+
+
+def as_flags(message: str) -> tuple[str, bool]:
+    """``message`` with each parameter it names (``flats=...``) as its flag (``--flats``).
+
+    Library messages name parameters as Python and MCP callers pass them; on the
+    command line ``tomojax correct`` takes them as flags. Also returns whether
+    any parameter was rewritten.
+    """
+    flags = _flags()
+
+    def flag(match: re.Match[str]) -> str:
+        name = match[1]
+        if name not in flags:
+            return match[0]
+        # A value written after ``name=`` stays after the flag: ``flat_weights="position"``
+        # reads ``--flat-weights "position"``; ``flats=.`` ends a sentence.
+        value = match[2] is None and _VALUE.match(message, match.end()) is not None
+        return flags[name] + (" " if value else "")
+
+    rewritten = _NAMED.sub(flag, message)
+    return rewritten, rewritten != message
+
+
 def _level_or_path(value: str | None) -> float | str | None:
     if value is None:
         return None
@@ -234,4 +275,4 @@ def _level_or_path(value: str | None) -> float | str | None:
         return value
 
 
-__all__ = ["PUBLIC", "add_inputs", "input_paths", "load_keywords", "validate_inputs"]
+__all__ = ["PUBLIC", "add_inputs", "as_flags", "input_paths", "load_keywords", "validate_inputs"]

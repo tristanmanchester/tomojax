@@ -171,8 +171,8 @@ def view_weights(
             "They hold the later set at %.2f at the start and %.2f at the end, moving the "
             "flat by more than %g%% there. If a shadow covers both flat sets and no view "
             "sees open beam there, the incident intensity is uncertain. Use clean flats "
-            "from a matching scan with flats= (tomojax correct --flats). To blend the "
-            'recorded sets by position, use flat_weights="position" (--flat-weights position).',
+            "from a matching scan with flats=. To blend the recorded sets by position, use "
+            'flat_weights="position".',
             100 * moved, *there, 100 * _MOVED,
         )  # fmt: skip
     elif moved:
