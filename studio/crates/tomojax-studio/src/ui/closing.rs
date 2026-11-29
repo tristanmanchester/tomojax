@@ -23,17 +23,17 @@ pub(super) fn panel(state: &AppState) -> Option<El> {
     );
     let (title, body, quit) = if closing.saving {
         (
-            "Saving a checkpoint before closing",
+            "Saving progress before closing",
             format!(
-                "{what} is saving its progress so it can be resumed later. Studio closes by itself once it is saved, usually when the solver finishes its current iteration, and within about 2 minutes."
+                "{what} is saving its progress so you can resume it later. Studio closes by itself once the save is done, within about 2 minutes."
             ),
-            "Quit now keeps the project and the last saved checkpoint; the iterations since then are lost.",
+            "Quit now keeps the project and the progress saved last time; the work since then is lost.",
         )
     } else {
         (
             "Stopping a running job before closing",
             format!(
-                "{what} has no checkpoint, so it is being stopped and will have to be run again. Studio closes by itself once it has stopped, within a few seconds."
+                "{what} can't save its progress, so Studio is stopping it and you will need to run it again. Studio closes by itself once it has stopped, within a few seconds."
             ),
             "Quit now stops it at once.",
         )

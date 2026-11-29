@@ -247,7 +247,7 @@ impl AppState {
             for axis in 0..3 {
                 let name = ["z", "y", "x"][axis];
                 let Some(stored) = volume.axes.iter().position(|a| a.name == name) else {
-                    self.model.error = Some(format!("Volume has no registered {name} axis"));
+                    self.model.error = Some(format!("This volume has no {name} axis"));
                     continue;
                 };
                 let count = volume.shape.get(stored).copied().unwrap_or(1);
@@ -391,7 +391,7 @@ impl AppState {
                     quality: if volume.stride == 1 {
                         "full resolution".into()
                     } else {
-                        format!("preview at 1:{} sampling", volume.stride)
+                        format!("preview showing 1 in {} pixels", volume.stride)
                     },
                     range: [statistics.min as f64, statistics.max as f64],
                     histogram: statistics.histogram.clone(),
@@ -432,7 +432,7 @@ impl AppState {
                     || a.unit != b.unit
                     || a.domain != b.domain =>
             {
-                Some("Grids differ: slices are matched by index, not position".into())
+                Some("The volumes have different grids, so slices are paired by number, not by position".into())
             }
             [Some(_), Some(_)] => None,
             _ => Some("Choose two reconstructed volumes".into()),
@@ -625,7 +625,7 @@ impl AppState {
         finished: bool,
     ) -> Result<(), String> {
         if plane.axis().is_none() {
-            return Err("Choose an orthogonal slice to measure".into());
+            return Err("Measure on an axial, coronal or sagittal slice".into());
         }
         let points = [self.data_uv(start), self.data_uv(end)];
         let data = self
@@ -635,7 +635,7 @@ impl AppState {
                 let layer = p.layer_at(points[0]);
                 (layer.lossless && std::ptr::eq(layer, p.layer_at(points[1]))).then_some(layer)
             })
-            .ok_or("Wait for the lossless slice to measure")?;
+            .ok_or("Wait for the full-quality slice, then measure")?;
         let unclamped = points.map(|uv| data.texture_position(uv).map(|x| x - 0.5));
         let last = [data.shape[0], data.shape[1]].map(|n| n.saturating_sub(1) as f64);
         let pixels = unclamped.map(|p| [p[0].clamp(0., last[0]), p[1].clamp(0., last[1])]);
@@ -645,7 +645,7 @@ impl AppState {
                 (
                     "Distance",
                     format!("{distance:.4} {}", crate::ui::unit_name(&data.axes[0].unit)),
-                    "Pixel-center coordinates".into(),
+                    "Measured between pixel centers".into(),
                 )
             }
             InspectTool::Region => {
@@ -660,7 +660,7 @@ impl AppState {
                         tool: InspectTool::Region,
                         points,
                         value: "Release to measure".into(),
-                        detail: "Statistics use finite scalar samples in this plane".into(),
+                        detail: "Statistics use the valid values in this slice".into(),
                     });
                     return Ok(());
                 }
@@ -671,7 +671,7 @@ impl AppState {
                     unclamped[0][i].max(unclamped[1][i]).floor().min(last[i])
                 });
                 if low[0] > high[0] || low[1] > high[1] {
-                    return Err("Drag a box that covers at least one sample".into());
+                    return Err("Drag a box that covers at least one pixel".into());
                 }
                 let a = low.map(|v| v as usize);
                 let b = high.map(|v| v as usize);
@@ -690,19 +690,19 @@ impl AppState {
                     }
                 }
                 if n == 0 {
-                    return Err("The ROI contains no finite samples".into());
+                    return Err("The box contains no valid values".into());
                 }
                 (
                     "Region",
                     format!("μ {mean:.5} {}", crate::ui::unit_name(&data.value_unit)),
                     format!(
-                        "{} samples · σ {:.5} · range {:.5}–{:.5}{}",
-                        n,
+                        "{n} pixel{} · σ {:.5} · range {:.5}–{:.5}{}",
+                        if n == 1 { "" } else { "s" },
                         (m2 / n as f64).sqrt(),
                         min,
                         max,
                         if data.stride > 1 {
-                            format!(" · sampled at 1:{}", data.stride)
+                            format!(" · 1 in {} pixels", data.stride)
                         } else {
                             String::new()
                         }
@@ -1083,7 +1083,7 @@ impl AppState {
                             // Empty when there is nothing to report; the tree then names the kind.
                             status: a.issue.clone().unwrap_or_else(|| {
                                 if a.arrays.is_empty() {
-                                    "Reading metadata".into()
+                                    "Reading the file…".into()
                                 } else {
                                     String::new()
                                 }
@@ -1092,9 +1092,9 @@ impl AppState {
                                 "{} · {}",
                                 a.kind,
                                 if a.managed {
-                                    "Stored in project"
+                                    "Copied into the project"
                                 } else {
-                                    "Referenced in place"
+                                    "Read from its original location"
                                 }
                             ),
                             method: a.method.clone(),

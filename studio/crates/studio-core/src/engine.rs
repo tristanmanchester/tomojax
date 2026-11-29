@@ -203,7 +203,7 @@ impl Engine {
         let workspace = tempfile::Builder::new()
             .prefix("tomojax-studio-serve-")
             .tempdir()
-            .map_err(|error| format!("Could not create the worker's private workspace: {error}"))?;
+            .map_err(|error| format!("Could not create TomoJAX's working folder: {error}"))?;
         let child = own_group(&mut command)
             .env("TMPDIR", workspace.path())
             .stdin(Stdio::piped())
@@ -234,8 +234,9 @@ impl Engine {
         let writer = thread::spawn(move || {
             while let Ok(Outgoing::Line(line)) = receive.recv() {
                 if let Err(error) = input.write_all(&line).and_then(|()| input.flush()) {
-                    let _ =
-                        writer_send.send(Incoming::Fault(format!("Worker input closed: {error}")));
+                    let _ = writer_send.send(Incoming::Fault(format!(
+                        "Lost the connection to TomoJAX: {error}"
+                    )));
                     writer_wake();
                     let _ = writer_stop.send(());
                     break;
@@ -369,7 +370,7 @@ impl Engine {
         if self.lifecycle != Lifecycle::Ready
             && !(shutdown && self.lifecycle == Lifecycle::Starting)
         {
-            return Err("The TomoJAX worker is not accepting commands".into());
+            return Err("TomoJAX isn't accepting work right now".into());
         }
         if let Some(ready) = &self.ready
             && !ready
@@ -378,7 +379,7 @@ impl Engine {
                 .chain(self.executor.iter().flat_map(|e| &e.capabilities))
                 .any(|c| c == tag)
         {
-            return Err(format!("This TomoJAX build does not support {tag}"));
+            return Err(format!("This version of TomoJAX can't run {tag}"));
         }
         if channel.is_some_and(|name| name.is_empty() || name.len() > 256) {
             return Err("A channel name must contain 1–256 UTF-8 bytes".into());
@@ -405,14 +406,11 @@ impl Engine {
                 |name| self.channel_capacity(name),
             ) == 0
         {
-            return Err("The execution queue is full; wait for a job to finish".into());
+            return Err("TomoJAX has too much work waiting. Wait for a job to finish".into());
         }
         let read = matches!(tag, "fetch" | "job" | "jobs");
         if !read && !shutdown && self.requests.next >= 99000 {
-            return Err(
-                "Restart the worker before submitting more work; its session ID limit is near"
-                    .into(),
-            );
+            return Err("Restart Studio before queueing more work".into());
         }
         let id = if read {
             self.requests.reads += 1;
@@ -424,16 +422,22 @@ impl Engine {
         let mut line = serde_json::to_vec(&json!({"id":id,"command":command,"channel":channel}))
             .map_err(|e| format!("Could not encode request: {e}"))?;
         if line.len() > REQUEST_BYTES {
-            return Err("The operation exceeds the worker's 1 MiB request limit".into());
+            return Err(
+                "These settings are too large to send to TomoJAX: they are over 1 MiB".into(),
+            );
         }
         line.push(b'\n');
         self.outgoing
             .as_ref()
-            .ok_or("The worker connection is closed")?
+            .ok_or("The connection to TomoJAX is closed")?
             .try_send(Outgoing::Line(line))
             .map_err(|e| match e {
-                mpsc::TrySendError::Full(_) => "The worker input queue is full".to_owned(),
-                mpsc::TrySendError::Disconnected(_) => "The worker input pipe is closed".to_owned(),
+                mpsc::TrySendError::Full(_) => {
+                    "TomoJAX is still receiving earlier requests. Try again".to_owned()
+                }
+                mpsc::TrySendError::Disconnected(_) => {
+                    "The connection to TomoJAX is closed".to_owned()
+                }
             })?;
         self.requests.pending.insert(
             id.clone(),
@@ -535,13 +539,11 @@ impl Engine {
         }
         if Instant::now() >= closing.deadline {
             if closing.forced {
-                events.push(EngineEvent::Diagnostic(
-                    "The worker is still being reaped after forced shutdown".into(),
-                ));
+                events.push(EngineEvent::Diagnostic("TomoJAX is still stopping".into()));
                 closing.done = true;
                 return (events, true);
             }
-            self.lifecycle = Lifecycle::Failed("The worker did not reach a work boundary before the closing deadline; unfinished work was interrupted".into());
+            self.lifecycle = Lifecycle::Failed("TomoJAX couldn't reach a point to stop cleanly in time, so its unfinished work was interrupted".into());
             let _ = self.terminate.send(());
             closing.forced = true;
             closing.deadline = Instant::now() + Duration::from_secs(1);
@@ -631,7 +633,7 @@ impl Engine {
                         Lifecycle::Failed(message) => message.clone(),
                         _ if normal => "TomoJAX shut down cleanly".into(),
                         _ => format!(
-                            "TomoJAX disconnected ({description}); check durable outputs before retrying"
+                            "TomoJAX disconnected ({description}); check which results were saved before you retry"
                         ),
                     };
                     self.lifecycle = if normal {

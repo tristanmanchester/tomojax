@@ -152,9 +152,9 @@ Open **Compare** and pick a **Left** and **Right** result in the inspector (or s
 
 **Jobs** displays running, queued, and completed work with nested task progress, active-time ETAs, and live slice previews (orthogonal slices for iterative reconstruction and alignment, plus per-view pose tables for alignment). **Activity** in the top bar opens a compact drawer of active jobs from any workspace.
 
-Expand **Details** on any job to inspect its convergence plots (such as alignment objective and accepted pose step across pyramid levels), captured parameters, recorded warnings, and **Show worker trace** for internal worker stages. You can pause an inline solve at its next iteration, slab or alignment step. For a batch job, Activity shows the scheduler state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
+Expand **Details** on any job to inspect its convergence plots (such as fit error and pose change across pyramid levels), the settings used, recorded warnings, and **Show log** for each stage the job went through. You can pause an inline solve at its next iteration, slab or alignment step. For a batch job, Activity shows the scheduler state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
 
-![Jobs workspace with Details expanded on the watch-movement alignment job, showing multi-level Alignment objective and Accepted pose step convergence plots alongside the processing record.](../docs/images/studio-jobs.png)
+![Jobs workspace with Details expanded on the watch-movement alignment job, showing multi-level Fit error and Pose change convergence plots alongside the job history.](../docs/images/studio-jobs.png)
 
 ## Project layout, recovery, and export
 

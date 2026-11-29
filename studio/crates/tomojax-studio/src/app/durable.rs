@@ -238,7 +238,10 @@ impl AppState {
             (Pending::Inspect(id, offset, row), ResultValue::Stored { kind, arrays, .. }) => {
                 self.adopt_page(id, offset, row, kind.map(|k| (k, arrays)))
             }
-            (pending, _) => self.job_request_failed(pending, "Unexpected worker job reply".into()),
+            (pending, _) => self.job_request_failed(
+                pending,
+                "TomoJAX sent an unexpected reply about this job".into(),
+            ),
         }
     }
 
@@ -395,13 +398,13 @@ impl AppState {
         }
         if self.local_job(id) {
             if action != "cancel" {
-                return Err("This file operation can only be cancelled".into());
+                return Err("A file copy can only be canceled, not paused or resumed".into());
             }
             self.cancel_local(id);
             return Ok(());
         }
         if j.script.is_none() {
-            return Err("This job has no worker directory".into());
+            return Err("Studio can't find this job's folder".into());
         }
         let directory = p.job_directory(id);
         if action == "cancel" {
@@ -439,11 +442,11 @@ impl AppState {
             .checkpoint
             .as_ref()
             .filter(|c| c.usable)
-            .ok_or("No usable checkpoint")?;
+            .ok_or("This job has no checkpoint to resume from")?;
         if p.document.jobs.iter().any(|j| {
             j.status.active() && j.parameters["checkpoint"].as_str() == Some(&checkpoint.path)
         }) {
-            return Err("A job is already using this checkpoint".into());
+            return Err("Another job is already resuming from this checkpoint".into());
         }
         let j = p
             .document

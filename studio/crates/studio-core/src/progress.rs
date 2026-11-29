@@ -111,11 +111,23 @@ impl TaskProgress {
             .filter(|total| *total > 0)
             .map(|total| (self.done as f64 / total as f64).clamp(0., 1.) as f32)
     }
+    /// The task's label, or its name; a reconstruction method reads as it is written
+    /// ("SIRT", not "sirt").
     pub fn title(&self) -> &str {
-        if self.label.is_empty() {
+        let text = if self.label.is_empty() {
             &self.name
         } else {
             &self.label
+        };
+        match text.as_str() {
+            "fbp" => "FBP",
+            "sirt" => "SIRT",
+            "mlem" => "MLEM",
+            "cgls" => "CGLS",
+            "fista" => "FISTA",
+            "spdhg" => "SPDHG",
+            "fourier" => "Fourier",
+            text => text,
         }
     }
 }

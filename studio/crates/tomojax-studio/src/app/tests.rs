@@ -409,7 +409,7 @@ fn region_statistics_use_only_samples_whose_centers_are_inside_the_box() {
         .measure(PlaneKind::Axial, [uv(0.2); 2], [uv(1.8); 2], true)
         .unwrap();
     let region = state.model.measurements.last().unwrap();
-    assert!(region.detail.starts_with("1 samples"), "{}", region.detail);
+    assert!(region.detail.starts_with("1 pixel ·"), "{}", region.detail);
     assert!(
         state
             .measure(PlaneKind::Axial, [uv(0.2); 2], [uv(0.8); 2], true)

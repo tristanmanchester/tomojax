@@ -82,7 +82,7 @@ Queue directly from this panel. The button names the partition and GPU count or 
 
 Open the local project folder again. The connection checks the results folder and retrieves the job's progress. If Slurm finishes before the results become visible on the submit host, the job stays **Running** until the worker can read its result. Open the completed job and choose **Explore result**. Scroll through axial, coronal and sagittal planes. While scrolling, Studio requests small images. When you stop, it fetches lossless samples for probing and measurements. Zoom in on a feature and pause to fetch finer samples from the visible region. Volume rendering and display window adjustments run on the laptop.
 
-During a network interruption, a cached image is marked **Not live**. Studio reconnects and fetches the selected view again. Use **Log in…** in the status bar if SSH needs a new login. If a job was interrupted or canceled and has a usable checkpoint, choose **Resume** in Activity. Jobs on the built-in **local** connection run in the session and stop when it closes.
+During a network interruption, a cached image is marked **Not connected**. Studio reconnects and fetches the selected view again. Use **Log in…** in the status bar if SSH needs a new login. If a job was interrupted or canceled and has a usable checkpoint, choose **Resume** in Activity. Jobs on the built-in **local** connection run in the session and stop when it closes.
 
 ## Copy a file
 

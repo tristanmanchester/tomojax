@@ -151,8 +151,8 @@ fn heading(state: &AppState) -> El {
     {
         // Projection stacks are (view, v, u), as `tomojax inspect` reports them.
         let frames = match (state.shows_stored_frames(), views == 1) {
-            (true, true) => "stored frame",
-            (true, false) => "stored frames",
+            (true, true) => "frame",
+            (true, false) => "frames",
             (false, true) => "view",
             (false, false) => "views",
         };
@@ -206,7 +206,7 @@ fn heading(state: &AppState) -> El {
         title = title.child(
             action_button(
                 "relink-active",
-                "Reconnect data",
+                "Reconnect file…",
                 false,
                 true,
                 UiAction::RelinkAsset(asset.id.clone()),
@@ -454,7 +454,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         } else if state.model.render_loading || (comparison && info.is_some()) {
             "Loading image…"
         } else if state.model.active().is_some_and(|a| a.missing) {
-            "Source not found"
+            "Scan file not found"
         } else if kind == PlaneKind::Volume {
             "No volume"
         } else {
@@ -485,7 +485,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
     let mut surface = el()
         .key(format!("scientific-canvas-{mark}"))
         .role("image")
-        .label(format!("{} scientific image", kind.title()))
+        .label(format!("{} image", kind.title()))
         .effect(mark)
         .fill(canvas_bg());
     // The pane fills its area, so a zoomed image spreads over all of it.
@@ -547,7 +547,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
 fn freshness(state: &AppState, mut area: El, interactive: bool) -> El {
     if state.data_offline() {
         return area.child(
-            label("Not live", 12., canvas_ink())
+            label("Not connected", 12., canvas_ink())
                 .padding(7.)
                 .fill(canvas_bg())
                 .pin(Some(12.), Some(10.), None, None),
@@ -629,9 +629,7 @@ fn compare(state: &AppState) -> El {
                     .center()
                     .child(icon(Icon::Compare, 36., forest()))
                     .child(strong("Choose two results", 20., ink()))
-                    .child(help(
-                        "Select two volumes in the navigator or the inspector.",
-                    ))
+                    .child(help("Select two volumes in the list on the left."))
                     .child(action_button(
                         "compare-selection",
                         "Compare selection",

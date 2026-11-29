@@ -310,7 +310,7 @@ impl Imaging {
     ) -> Result<(), String> {
         reader::validate(&descriptor)?;
         if descriptor.shape.len() != 3 {
-            return Err("Volume rendering requires a three-dimensional array.".into());
+            return Err("The 3D view needs a volume.".into());
         }
         if !(32..=2048).contains(&max_edge) {
             return Err(
@@ -380,7 +380,7 @@ impl Imaging {
         };
         let mut inbox = self.shared.inbox.locked();
         if inbox.desired.len() >= MAX_SLOTS && !inbox.desired.contains_key(&slot) {
-            return Err("The workbench already has 32 active image views.".into());
+            return Err("Studio already shows 32 images. Close one to open another.".into());
         }
         inbox.desired.insert(slot, request.generation);
         if cached.is_some() || remote_plane {
@@ -622,7 +622,7 @@ fn load(shared: &Shared, request: &Request, key: &Key) -> Result<(Asset, bool), 
         .files
         .locked()
         .clone()
-        .ok_or("The file worker is disconnected")?;
+        .ok_or("Lost the connection to the files. Reconnect, then try again.")?;
     let proceed = || {
         let inbox = shared.inbox.locked();
         let waiting = |inbox: &mut Inbox| {

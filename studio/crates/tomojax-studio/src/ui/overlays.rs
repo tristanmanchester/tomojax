@@ -49,7 +49,7 @@ pub fn jobs_workspace(state: &AppState) -> El {
         content = content.child(super::progress::live(state, false));
     }
     let mut list = col().gap(0.).w_full();
-    for (title, category) in [("In progress", 0), ("Queued", 1), ("Processing record", 2)] {
+    for (title, category) in [("In progress", 0), ("Queued", 1), ("History", 2)] {
         let jobs: Vec<_> = state
             .model
             .jobs
@@ -244,7 +244,7 @@ fn job_row(state: &AppState, job: &JobView, compact: bool) -> El {
                     el().role("button")
                         .key(format!("job-details-{}", job.id))
                         .label(format!(
-                            "{}: {}. {} progress history, metrics and captured settings",
+                            "{}: {}. {} progress, measurements and settings used",
                             job.name,
                             job.state_label,
                             if expanded { "Hide" } else { "Show" }
@@ -327,7 +327,7 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
             col()
                 .gap(8.)
                 .child(separator())
-                .child(strong("Captured settings", 11., muted()));
+                .child(strong("Settings used", 11., muted()));
         if !job.inputs.is_empty() {
             details = details.child(property("Inputs", &job.inputs));
         }
@@ -355,11 +355,7 @@ fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) ->
                 .or(record.started)
                 .unwrap_or(record.submitted);
             let seconds = crate::project::now_ms().saturating_sub(seen) / 1000;
-            body = body.child(label(
-                format!("Last recorded state · {seconds} s ago"),
-                11.,
-                muted(),
-            ));
+            body = body.child(label(format!("Last update {seconds} s ago"), 11., muted()));
         } else if job.status == JobStatus::Completed && show_files {
             let files = record.outputs.iter();
             let destination = record
@@ -628,7 +624,7 @@ pub fn shortcuts(state: &AppState) -> El {
                 )
                 .child(icon_button(
                     &format!("reset-shortcut-{}", shortcut.id),
-                    "Restore default binding",
+                    "Restore the default shortcut",
                     Icon::Refresh,
                     shortcut.binding != shortcut.default_binding,
                     {
@@ -648,7 +644,7 @@ pub fn shortcuts(state: &AppState) -> El {
                         input(
                             "shortcut-binding",
                             &state.ui.shortcut_binding,
-                            "Shortcut binding",
+                            "Shortcut",
                             "",
                             |s| &mut s.ui.shortcut_binding,
                         )
@@ -753,7 +749,7 @@ pub fn shortcuts(state: &AppState) -> El {
     if state.ui.editing_shortcut.is_some() {
         panel = panel.child(separator()).child(
             label(
-                "Format: mod+shift+r. mod is Ctrl, or Cmd on macOS.",
+                "Type a shortcut such as mod+shift+r, where mod is Ctrl, or Cmd on macOS, or choose Record and press the keys.",
                 11.,
                 muted(),
             )
