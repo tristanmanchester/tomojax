@@ -13,6 +13,12 @@ pub struct Field {
 /// "Reconstruct", "Export", …), field, label, help.
 const SPECIFIC: &[(&str, &str, &str, &str)] = &[
     (
+        "CorrectionPreview",
+        "paired",
+        "Match corrected pixels",
+        "Show the input on the same detector grid and retained views as the corrected image.",
+    ),
+    (
         "Simulate",
         "geometry",
         "Beam",

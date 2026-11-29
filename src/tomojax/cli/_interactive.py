@@ -16,6 +16,7 @@ from tomojax._workflow.planning import plane_dimension, resolve_reconstruction
 from tomojax.cli import execution as ex, operations as op, products as p
 from tomojax.cli._handles import stage_array
 from tomojax.cli.wire_options import Grid
+from tomojax.core.array_ops import mean_detector_pixels
 from tomojax.core.registration import registered_plane, scan_axes, volume_axes
 from tomojax.wire.arrays import Array, Axis, Coordinates
 
@@ -72,19 +73,25 @@ def correction_product(
     write = partial(stage_array, context)
     angles = np.asarray(frames.geometry.angles)
     unit = unit_of(frames)
-    native = Axis("view", "acquisition", "degree", Coordinates(write(angles)))
     kept = Axis("view", "acquisition", "degree", Coordinates(write(angles[band.views])))
     lower, upper = command.rows
     factor = command.binning
     detector = frames.geometry.detector
     before = detector_window(slice(lower * factor, upper * factor), slice(None), detector)(detector)
     after = detector_window(slice(lower, upper), slice(None), band.detector)(band.detector)
+    if command.paired:
+        input_rows = mean_detector_pixels(band.before[band.views], factor)
+        before_axes = scan_axes(after, kept, unit)
+    else:
+        input_rows = band.before
+        native = Axis("view", "acquisition", "degree", Coordinates(write(angles)))
+        before_axes = scan_axes(before, native, unit)
     return p.CorrectionResult(
         Array(
-            write(band.before),
-            band.before.shape,
-            band.before.dtype.str,
-            scan_axes(before, native, unit),
+            write(input_rows),
+            input_rows.shape,
+            input_rows.dtype.str,
+            before_axes,
             "count" if band.domain == "counts" else "1",
             band.domain,
         ),

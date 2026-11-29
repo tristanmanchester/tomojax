@@ -111,7 +111,11 @@ impl AppState {
                 forms::parameters(&self.ui, &self.catalog).map(|mut settings| {
                     // A band of rows around the middle: enough to see a frame's corrected
                     // detector and each row's sinogram, cheap at any scan size.
+                    let bin = settings["binning"].as_u64().unwrap_or(1).max(1) as usize;
+                    let rows = rows / bin;
+                    let middle = rows / 2;
                     let half = (rows / 8).clamp(1, 16);
+                    settings["paired"] = json!(true);
                     settings["rows"] =
                         json!([middle.saturating_sub(half), (middle + half).min(rows)]);
                     settings

@@ -15,6 +15,7 @@ mod input_tests;
 mod inspector;
 pub mod model;
 mod overlays;
+mod plane_inspector;
 mod preview;
 mod progress;
 mod resources;

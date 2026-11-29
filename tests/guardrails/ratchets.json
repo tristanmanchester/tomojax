@@ -70,7 +70,7 @@
   "broad_except": 24,
   "studio_allows": 1,
   "studio_long_files": {
-    "studio/crates/tomojax-studio/src/app/viewing.rs": 1212
+    "studio/crates/tomojax-studio/src/app/viewing.rs": 1187
   },
   "studio_long_functions": {
     "studio/crates/studio-core/src/previews.rs::poll": 130,
@@ -84,12 +84,11 @@
     "studio/crates/tomojax-studio/src/app/previewing.rs::poll_interactive": 218,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 129,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_operation": 121,
-    "studio/crates/tomojax-studio/src/app/viewing.rs::measure": 112,
     "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_model": 193,
-    "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_plane_model": 146,
+    "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_plane_model": 128,
     "studio/crates/tomojax-studio/src/forms.rs::initialize": 163,
     "studio/crates/tomojax-studio/src/ui/inspector.rs::display": 107,
-    "studio/crates/tomojax-studio/src/ui/inspector.rs::explore": 172,
+    "studio/crates/tomojax-studio/src/ui/inspector.rs::explore": 167,
     "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 179,
     "studio/crates/tomojax-studio/src/ui/mod.rs::project_tree": 142,
     "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 112,
@@ -98,7 +97,7 @@
     "studio/crates/tomojax-studio/src/ui/progress.rs::live": 255,
     "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 189,
     "studio/crates/tomojax-studio/src/ui/viewer.rs::compare": 149,
-    "studio/crates/tomojax-studio/src/ui/viewer.rs::image": 143,
+    "studio/crates/tomojax-studio/src/ui/viewer.rs::image": 121,
     "studio/crates/tomojax-worker/src/executor.rs::start": 107
   },
   "cuda_kernels": 48,

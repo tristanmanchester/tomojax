@@ -58,7 +58,7 @@ impl DisplaySettings {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AxisScale {
     pub name: String,
     pub frame: String,
@@ -137,12 +137,14 @@ impl PlaneData {
             && self.stride == other.stride
             && self.source_shape == other.source_shape
             && self.fixed == other.fixed
-            && self.value_unit == other.value_unit
-            && self.domain == other.domain
+            && self.axes == other.axes
     }
 
     /// Left minus right, on a shared grid.
     pub fn difference(&self, right: &Self) -> Option<Self> {
+        if self.value_unit != right.value_unit || self.domain != right.domain {
+            return None;
+        }
         self.combine_layers(right, |l, r| l.composite(r, |_, a, b| a - b))
     }
 

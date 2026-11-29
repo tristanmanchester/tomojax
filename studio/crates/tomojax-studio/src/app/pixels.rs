@@ -167,7 +167,11 @@ impl AppState {
         if active != mark {
             return None;
         }
-        let uv = self.display_settings().source_uv(position);
+        let uv = if mark <= 5 {
+            position
+        } else {
+            self.display_settings().source_uv(position)
+        };
         if !uv.iter().all(|x| (0. ..=1.).contains(x)) {
             return None;
         }
@@ -182,7 +186,9 @@ impl AppState {
                 }
                 let col = layer.texel(uv)[1];
                 let edge = layer.split_column(self.ui.compare_split);
-                let side = self.imaging.plane(if col < edge { 6 } else { 7 })?;
+                let side = self
+                    .imaging
+                    .plane(if col < edge { 6 } else { self.split_right() })?;
                 let samples = if std::ptr::eq(layer, composite.as_ref()) {
                     side.as_ref()
                 } else {
@@ -246,7 +252,7 @@ impl AppState {
                 9 => pane(self.ui.main_view.mark() as usize, true),
                 10 | 12 => {
                     pane(6, true);
-                    pane(7, true);
+                    pane(self.split_right() as usize, true);
                 }
                 _ => {}
             }

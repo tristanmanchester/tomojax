@@ -465,7 +465,14 @@ fn split_and_difference_combine_pixels_only_on_a_shared_grid() {
     right.detail = Some(cropped(&right, 1));
     assert!(left.difference(&right).unwrap().detail.is_none());
     let other_unit = plane([10., 20., 30., 40.], "1/scan_length");
-    assert!(left.split(&other_unit, 0.5, same).is_none());
+    // The correction curtain compares different value units on the same spatial grid.
+    assert_eq!(
+        left.split(&other_unit, 0.5, same).unwrap().values.as_ref(),
+        &[1., 2., 30., 40.]
+    );
+    let mut shifted = other_unit.clone();
+    shifted.axes[1].origin += 1.;
+    assert!(left.split(&shifted, 0.5, same).is_none());
     assert!(left.difference(&other_unit).is_none());
 }
 

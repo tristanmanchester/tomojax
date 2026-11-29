@@ -197,3 +197,48 @@ fn pane(state: &AppState, kind: PlaneKind, picture: El, main: bool) -> El {
         .child(picture)
         .child(image_footer(state, kind, main))
 }
+
+/// A 1, 2 or 5 times power-of-ten length in the horizontal axis's registered units.
+pub(super) fn scale_bar(
+    state: &AppState,
+    kind: PlaneKind,
+    mark: u32,
+    fit: super::Fit,
+    main: bool,
+) -> Option<El> {
+    let [width, _] = rune::memo::layout_size(&format!("scientific-canvas-{mark}"))?;
+    let data = state.imaging.plane(kind.mark())?;
+    let axis = &data.axes[1];
+    let span = data.source_shape[1] as f64 * axis.spacing.abs() / data.stride as f64;
+    let zoom = if main { state.ui.display.zoom } else { 1. };
+    let points = width * (fit.to_pane([1., 0.])[0] - fit.to_pane([0.; 2])[0]) * zoom;
+    let target = span * f64::from((width * 0.25).min(80.) / points);
+    if !(target > 0. && target.is_finite()) {
+        return None;
+    }
+    let decade = 10_f64.powf(target.log10().floor());
+    let length = [5., 2., 1.]
+        .into_iter()
+        .map(|v| v * decade)
+        .find(|v| *v <= target)?;
+    let caption = format!(
+        "{} {}",
+        super::super::compact_number(length),
+        super::super::unit_name(&axis.unit)
+    );
+    Some(
+        col()
+            .key(format!("scale-bar-{mark}"))
+            .gap(3.)
+            .padding(5.)
+            .fill(canvas_bg().alpha(0.8))
+            .child(number(caption, 11., canvas_ink()))
+            .child(
+                el().w((length / span * f64::from(points)) as f32)
+                    .h(2.)
+                    .fill(canvas_ink()),
+            )
+            .pin(None, None, Some(8.), Some(8.))
+            .inert(),
+    )
+}

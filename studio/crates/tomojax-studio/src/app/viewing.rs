@@ -36,7 +36,11 @@ impl AppState {
         };
         // Before and after planes: the one chosen.
         arrays
-            .get(&self.ui.preview_array)
+            .get(if self.preview_curtain() {
+                "after"
+            } else {
+                &self.ui.preview_array
+            })
             .filter(shows)
             .or_else(|| arrays.values().find(shows))
     }
@@ -80,7 +84,11 @@ impl AppState {
                 .preview_context
                 .shown
                 .arrays()?
-                .get(&self.ui.preview_array);
+                .get(if self.preview_curtain() {
+                    "after"
+                } else {
+                    &self.ui.preview_array
+                });
         }
         let project = self.project.as_ref()?;
         let asset = project.document.asset(self.model.active_asset.as_ref()?)?;
@@ -305,6 +313,11 @@ impl AppState {
             }
         }
         self.refresh_projection_views();
+        if self.preview_curtain() {
+            self.request_before();
+            self.refresh_plane_model();
+            return;
+        }
         // Both sides show the same index, so it is clamped to the shorter volume.
         let plane_axis = self.ui.compare_plane.axis().unwrap_or(0);
         let compared = self.compared_volumes(plane_axis);
@@ -459,26 +472,8 @@ impl AppState {
         } else {
             self.difference = None;
         }
-        if self.ui.workspace == Workspace::Compare
-            && self.ui.compare_mode == CompareMode::Split
-            && let (Some(left), Some(right)) = (self.imaging.plane(6), self.imaging.plane(7))
-            && let (Some(left_window), Some(right_window)) =
-                (self.compare_window(6), self.compare_window(7))
-        {
-            let windows = [left_window, right_window];
-            let key = (
-                [left.content_id(), right.content_id()],
-                self.ui.compare_split.to_bits(),
-                windows.as_flattened().iter().map(|v| v.to_bits()).collect(),
-            );
-            if self.split.as_ref().is_none_or(|(old, _)| *old != key) {
-                self.split = left
-                    .split(right, self.ui.compare_split, windows)
-                    .map(|plane| (key, std::sync::Arc::new(plane)));
-            }
-        } else {
-            self.split = None;
-        }
+        self.refresh_split();
+        self.refresh_box();
         self.window.follow(self.current_window());
     }
 
@@ -496,7 +491,7 @@ impl AppState {
             slot
         };
         let data = self.imaging.plane(slot)?;
-        Some(if slot == 7 {
+        Some(if slot == 7 || self.preview_curtain() {
             data.statistics.window
         } else {
             self.window.applied().unwrap_or(data.statistics.window)
@@ -606,7 +601,7 @@ impl AppState {
     }
 
     pub(super) fn crosshair(&mut self, plane: PlaneKind, position: [f32; 2]) {
-        let uv = self.data_uv(position);
+        let uv = position;
         let Some(data) = self.imaging.plane(plane.mark()) else {
             return;
         };
@@ -669,41 +664,21 @@ impl AppState {
                     });
                     return Ok(());
                 }
-                // The samples whose centers lie inside the drawn box.
-                let low: [f64; 2] =
-                    std::array::from_fn(|i| unclamped[0][i].min(unclamped[1][i]).ceil().max(0.));
-                let high: [f64; 2] = std::array::from_fn(|i| {
-                    unclamped[0][i].max(unclamped[1][i]).floor().min(last[i])
-                });
-                if low[0] > high[0] || low[1] > high[1] {
-                    return Err("Drag a box that covers at least one pixel".into());
-                }
-                let a = low.map(|v| v as usize);
-                let b = high.map(|v| v as usize);
-                let (mut n, mut mean, mut m2, mut min, mut max) =
-                    (0usize, 0f64, 0f64, f32::INFINITY, f32::NEG_INFINITY);
-                for row in a[0]..=b[0].min(data.shape[0] - 1) {
-                    for col in a[1]..=b[1].min(data.shape[1] - 1) {
-                        if let Some(value) = data.sample(row, col) {
-                            n += 1;
-                            let delta = value as f64 - mean;
-                            mean += delta / n as f64;
-                            m2 += delta * (value as f64 - mean);
-                            min = min.min(value);
-                            max = max.max(value);
-                        }
-                    }
-                }
-                if n == 0 {
-                    return Err("The box contains no valid values".into());
-                }
+                let stats = super::plane_box::statistics(data, points)?;
+                let Statistics {
+                    sampled_pixels: n,
+                    mean,
+                    std,
+                    min,
+                    max,
+                } = stats;
                 (
                     "Region",
                     format!("μ {mean:.5} {}", crate::ui::unit_name(&data.value_unit)),
                     format!(
                         "{n} pixel{} · σ {:.5} · range {:.5}–{:.5}{}",
                         if n == 1 { "" } else { "s" },
-                        (m2 / n as f64).sqrt(),
+                        std,
                         min,
                         max,
                         if data.stride > 1 {

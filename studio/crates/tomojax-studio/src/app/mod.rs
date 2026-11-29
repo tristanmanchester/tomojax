@@ -17,10 +17,12 @@ mod imports;
 mod jobs;
 mod local;
 mod pixels;
+mod plane_box;
 mod previewing;
 pub(crate) mod recipe;
 pub(crate) mod resources;
 pub(crate) mod session;
+mod split;
 #[cfg(test)]
 mod state_machine_tests;
 #[cfg(test)]
@@ -108,6 +110,7 @@ pub struct AppState {
     last_context: Value,
     difference: Option<(PlanePair, std::sync::Arc<crate::imaging::PlaneData>)>,
     /// The Split composite and the (left, right, curtain) it was built from.
+    pub(crate) plane_box: plane_box::PlaneBox,
     split: Option<(SplitKey, std::sync::Arc<crate::imaging::PlaneData>)>,
     /// Project names read once from each recent project's manifest.
     recent_names: std::collections::HashMap<PathBuf, String>,
@@ -186,6 +189,7 @@ impl AppState {
             startup_input: std::env::var_os("TOMOJAX_STUDIO_INPUT").map(PathBuf::from),
             last_context: Value::Null,
             difference: None,
+            plane_box: Default::default(),
             split: None,
             recent_names: Default::default(),
             window: window::DisplayWindow::default(),
