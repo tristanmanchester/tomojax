@@ -25,6 +25,7 @@ import numpy as np
 from tomojax import progress
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
+from tomojax.core.compilation_cache import enable_persistent_compilation_cache
 from tomojax.core.devices import current_device
 from tomojax.core.host_transfer import upload_host
 from tomojax.core.host_volume import discard_failed_outputs, fetch, release_planes, store
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
     from tomojax.core.host_volume import HostOutputs
 
 LOG = logging.getLogger(__name__)
+# Correction programs are compiled per detector shape and step; later runs reuse them.
+enable_persistent_compilation_cache()
 
 # Host memory a batch of views (or slab of rows) may take, as float32.
 _BATCH_BYTES = 256 * 2**20

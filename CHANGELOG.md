@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Ring correction of a raw scan reads the file in large blocks. With `Rings()`, the 8,000-view DIAD scan `k11-52567` (88 GB of counts, 177 GB of corrected line integrals) took about 20 hours as a Studio job on four V100S; it now takes RINGS_TIME s, with the same corrected values. Steps that need every view of a detector row fit what they need on blocks of rows, read a megabyte or more of each view at a time, and then correct the scan view by view.
+- Corrections run on every GPU of the run, two batches at a time on each.
+- A corrected scan larger than memory is kept in a temporary file written and read directly rather than through a memory map. On Diamond's parallel file system, writes through the map ran at about 0.4 GB/s and direct writes of whole views at about 5 GB/s.
+- Corrections write the stack in batches of 256 MiB, about 11 views of a 2160 × 2560 detector, instead of one view at a time.
+- `Step` has `fit` and `apply_fit` for steps that need whole rows: `fit` sees every view of a slab of rows, and `apply_fit` corrects any views of those rows. `Rings` implements both, and `apply` on such a step applies its own fit. A custom whole-row step now implements `fit` and `apply_fit` instead of `apply`.
+
 ## 1.0.0rc11 (2026-11-29)
 
 - Studio's text is in plain words. Every operation setting has its own label, help line and named choices, an empty required setting says what to choose, and status, job, connection and error messages say what happened and what to do. Export's choices are menus.
