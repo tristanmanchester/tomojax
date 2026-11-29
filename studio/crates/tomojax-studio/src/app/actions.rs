@@ -5,7 +5,8 @@ impl AppState {
     pub fn dispatch(&mut self, action: UiAction, tx: &mut Tx) {
         let display_only = matches!(
             action,
-            UiAction::ApplyWindow
+            UiAction::SetCompareSplit(_)
+                | UiAction::ApplyWindow
                 | UiAction::AutoWindow
                 | UiAction::SetColormap(_)
                 | UiAction::SetInvert(_)
@@ -37,12 +38,23 @@ impl AppState {
         );
         // The split composite bakes in both display windows.
         let window_change = matches!(action, UiAction::ApplyWindow | UiAction::AutoWindow);
+        let curtain_moved = matches!(action, UiAction::SetCompareSplit(_));
+        let box_changed = matches!(
+            action,
+            UiAction::MeasureDrag { .. } | UiAction::CancelMeasurement
+        );
         let banners = self.banners();
         if let Err(error) = self.action(action, tx) {
             self.model.error = Some(error);
         }
         self.move_for_banners(banners, tx);
-        if window_change && self.ui.compare_mode == CompareMode::Split {
+        if box_changed {
+            self.refresh_box();
+        }
+        if curtain_moved {
+            self.refresh_split();
+        }
+        if window_change && (self.ui.compare_mode == CompareMode::Split || self.preview_curtain()) {
             self.refresh_plane_model();
         }
         if !display_only {

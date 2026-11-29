@@ -493,20 +493,15 @@ fn explore(state: &AppState) -> El {
         }
         sections.push(section("Measure", measure));
     }
-    sections.push(display(state));
-    if let Some(plane) = state.model.planes.get(&kind)
-        && let Some(stats) = &plane.statistics
+    let mut readouts = vec![display(state)];
+    readouts.extend(super::plane_inspector::readouts(state, kind));
+    if super::viewer::shows_volume(state)
+        && state.ui.volume_mode == VolumeMode::Planes
+        && kind.axis().is_some()
     {
-        sections.push(section(
-            "Values in the box",
-            col()
-                .gap(10.)
-                .child(property("Minimum", compact_number(stats.min)))
-                .child(property("Maximum", compact_number(stats.max)))
-                .child(property("Mean", compact_number(stats.mean)))
-                .child(property("Standard deviation", compact_number(stats.std)))
-                .child(help(format!("{} pixels", stats.sampled_pixels))),
-        ));
+        sections.splice(..0, readouts);
+    } else {
+        sections.extend(readouts);
     }
     if !state.active_export_format().is_empty() {
         if state.interchange_format().is_some() {

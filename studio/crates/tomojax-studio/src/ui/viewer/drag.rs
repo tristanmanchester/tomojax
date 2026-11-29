@@ -111,7 +111,12 @@ pub(super) fn handle(
         };
         crate::latency::input(kind, tx.input_time(), || crate::latency::Shows::Change);
     }
-    if !comparison && kind.axis().is_some() && s.ui.inspect_tool != InspectTool::Navigate && !pan {
+    if mark != 12
+        && !comparison
+        && kind.axis().is_some()
+        && s.ui.inspect_tool != InspectTool::Navigate
+        && !pan
+    {
         if drag.phase == Phase::Up && drag.cancelled() {
             s.dispatch(UiAction::CancelMeasurement, tx);
         } else {
@@ -160,7 +165,7 @@ pub(super) fn handle(
             s.dispatch(
                 UiAction::SetCrosshair {
                     plane: kind,
-                    position,
+                    position: s.display_settings().source_uv(position),
                 },
                 tx,
             );

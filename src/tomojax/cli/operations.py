@@ -402,6 +402,8 @@ class CorrectionPreview(Correct, tag="correction_preview", kw_only=True):
     """Inspect original view IDs and corrected rows in a binned half-open interval."""
 
     rows: tuple[int, int]
+    # Compare the retained input views on the same detector grid as the corrected rows.
+    paired: bool = False
 
 
 class AlignPreview(AlignSettings, tag="align_preview", kw_only=True):

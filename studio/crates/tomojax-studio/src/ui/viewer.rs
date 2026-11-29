@@ -67,7 +67,13 @@ pub fn workspace(state: &AppState) -> El {
     main = main.child(image_toolbar(state, kind)).child(image(
         state,
         kind,
-        if kind == PlaneKind::Volume { 8 } else { 9 },
+        if state.preview_curtain() {
+            12
+        } else if kind == PlaneKind::Volume {
+            8
+        } else {
+            9
+        },
         true,
     ));
     main = main.child(image_footer(state, kind, true));
@@ -325,24 +331,8 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
         if views.len() > 1 {
             toolbar = toolbar.child(canvas_segments(views));
         }
-        // Correct compares the frames before and after its corrections.
-        if !state.model.preview_choices.is_empty() {
-            toolbar = toolbar.child(canvas_segments(
-                state
-                    .model
-                    .preview_choices
-                    .iter()
-                    .map(|(value, title)| {
-                        let title = title.split_whitespace().next().unwrap_or(title).to_owned();
-                        Segment::new(
-                            format!("preview-array-{value}"),
-                            title,
-                            state.ui.preview_array == *value,
-                            UiAction::SetPreviewArray(value.clone()),
-                        )
-                    })
-                    .collect(),
-            ));
+        if state.preview_curtain() {
+            toolbar = toolbar.child(label("Drag the line to compare", 11., canvas_muted()));
         }
     }
     // A volume's modes sit beside its name.
@@ -438,7 +428,7 @@ fn zoom_controls(state: &AppState) -> El {
 }
 
 pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) -> El {
-    let comparison = matches!(mark, 6 | 7 | 10 | 12);
+    let comparison = state.ui.workspace == Workspace::Compare && matches!(mark, 6 | 7 | 10 | 12);
     let info = if comparison {
         state.model.comparison_planes[usize::from(mark == 7)].as_ref()
     } else {
@@ -536,6 +526,38 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         ),
         _ => Fit::WHOLE,
     };
+    surface = overlays(state, surface, kind, mark, fit, interactive, comparison);
+    surface = drag::attach(state, surface, (kind, mark, fit), comparison, interactive);
+    area = area.child(surface);
+    if shows_volume(state)
+        && kind.axis().is_some()
+        && let Some(bar) = volume::scale_bar(state, kind, mark, fit, interactive)
+    {
+        area = area.child(bar);
+    }
+    if (interactive || shows_volume(state))
+        && let Some(readout) = state.probe_text(mark, kind)
+    {
+        area = area.child(
+            number(readout, 11., canvas_ink())
+                .padding(6.)
+                .fill(canvas_bg())
+                .pin(Some(10.), None, None, Some(10.))
+                .inert(),
+        );
+    }
+    freshness(state, area, interactive)
+}
+
+fn overlays(
+    state: &AppState,
+    mut surface: El,
+    kind: PlaneKind,
+    mark: u32,
+    fit: Fit,
+    interactive: bool,
+    comparison: bool,
+) -> El {
     if mark == 12 {
         surface = surface.child(curtain(
             fit,
@@ -544,13 +566,24 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             state.ui.display.pan,
         ));
     }
+    if mark == 12 && !comparison {
+        for (title, left, right) in [("Before", Some(8.), None), ("After", None, Some(8.))] {
+            surface = surface.child(
+                strong(title, 11., canvas_ink())
+                    .padding(5.)
+                    .fill(canvas_bg())
+                    .pin(left, Some(8.), right, None)
+                    .inert(),
+            );
+        }
+    }
     if comparison {
         surface = surface.child(cursor_lines(
             fit,
             state.ui.compare_cursor,
             state.ui.display.zoom,
             state.ui.display.pan,
-            kind,
+            [kind.axis().unwrap_or(0); 2],
         ));
     }
     if !comparison
@@ -567,18 +600,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
     if !comparison && kind.axis().is_some() && state.model.preview.is_none() {
         surface = surface.child(measurements(state, fit, kind, interactive));
     }
-    surface = drag::attach(state, surface, (kind, mark, fit), comparison, interactive);
-    area = area.child(surface);
-    if interactive && let Some(readout) = state.probe_text(mark, kind) {
-        area = area.child(
-            label(readout, 11., canvas_ink())
-                .padding(6.)
-                .fill(canvas_bg())
-                .pin(Some(10.), None, None, Some(10.))
-                .inert(),
-        );
-    }
-    freshness(state, area, interactive)
+    surface
 }
 
 fn freshness(state: &AppState, mut area: El, interactive: bool) -> El {
@@ -615,13 +637,8 @@ fn crosshair(state: &AppState, fit: Fit, kind: PlaneKind, interactive: bool) -> 
     let Some(info) = state.model.planes.get(&kind) else {
         return el().inert();
     };
-    let fraction = |name: &str| match name {
-        "x" => Some(fractions[2]),
-        "y" => Some(fractions[1]),
-        "z" => Some(fractions[0]),
-        _ => None,
-    };
-    let (Some(u), Some(v)) = (fraction(&info.axes[1]), fraction(&info.axes[0])) else {
+    let index = |name: &str| ["z", "y", "x"].iter().position(|&axis| axis == name);
+    let (Some(x), Some(y)) = (index(&info.axes[1]), index(&info.axes[0])) else {
         return el().inert();
     };
     let zoom = if interactive {
@@ -634,7 +651,7 @@ fn crosshair(state: &AppState, fit: Fit, kind: PlaneKind, interactive: bool) -> 
     } else {
         [0.; 2]
     };
-    cursor_lines(fit, [u, v], zoom, pan, kind)
+    cursor_lines(fit, [fractions[x], fractions[y]], zoom, pan, [x, y])
 }
 /// The Split curtain, in the same zoomed and panned frame as the image.
 fn compare(state: &AppState) -> El {

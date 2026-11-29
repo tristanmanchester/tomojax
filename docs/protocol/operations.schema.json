@@ -4819,6 +4819,10 @@
             }
           ],
           "items": false
+        },
+        "paired": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [

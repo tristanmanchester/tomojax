@@ -580,6 +580,12 @@ def test_correction_preview_publishes_native_and_binned_pixel_centers(worker, tm
             assert axis["coordinates"]["spacing"] == step
             assert axis["coordinates"]["origin"] == pytest.approx(start)
     assert views["axes"] == after["axes"][:1]
+    paired = output(worker("correction_preview", paired=True, **args))["value"]
+    assert paired["before"]["axes"] == paired["after"]["axes"]
+    np.testing.assert_array_equal(
+        np.load(paired["before"]["storage"]["path"]),
+        data[keep, 2:6, :10].reshape(12, 2, 2, 5, 2).mean(axis=(2, 4)),
+    )
 
 
 def test_region_overlays_can_drive_another_reconstruction_and_close(worker, tmp_path):
