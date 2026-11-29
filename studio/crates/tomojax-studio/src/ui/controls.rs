@@ -595,6 +595,23 @@ pub fn property(title: &str, value: impl Into<String>) -> El {
         )
 }
 
+/// A property whose value is worth reading whole, such as a list of requested resources:
+/// the value wraps under itself instead of being cut off.
+pub fn property_wrap(title: &str, value: impl Into<String>) -> El {
+    row()
+        .w_full()
+        .gap(10.)
+        .items_start()
+        .child(label(title, 11., muted()))
+        .child(
+            number(value, 11., ink())
+                .selectable(true)
+                .wrap()
+                .grow(1.)
+                .min_w(0.),
+        )
+}
+
 pub fn choice(key: &str, title: &str, selected: bool, enabled: bool, action: UiAction) -> El {
     el().key(key)
         .role("radio")

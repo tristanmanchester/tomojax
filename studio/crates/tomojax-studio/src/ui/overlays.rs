@@ -316,7 +316,7 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
         ));
     }
     if !job.resources.is_empty() {
-        body = body.child(property("Requested resources", &job.resources));
+        body = body.child(property_wrap("Requested resources", &job.resources));
     }
     if (compact || expanded) && !job.devices.is_empty() {
         body = body.child(property("Devices", &job.devices));

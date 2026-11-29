@@ -1,5 +1,5 @@
 //! Form pieces for questions with a few answers, long values and problems.
-use rune::{El, Tx, col, el, row};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row};
 
 use super::{
     controls::{Icon, icon, spacer},
@@ -88,6 +88,46 @@ pub fn radio_line(
         .child(strong(title, 12., ink()).min_w(0.).shrink().truncate())
         .child(spacer())
         .child(label(detail, 11., muted()).truncate())
+}
+
+/// Rows a [`choice_list`] shows before it scrolls inside itself.
+const VISIBLE_CHOICES: usize = 6;
+
+/// A labelled group of [`radio_line`] choices. A site can offer a dozen or more: past six
+/// rows the list scrolls inside itself, with faded edges, and brings the chosen row into
+/// view, so what follows it stays on screen.
+pub fn choice_list(key: &str, name: &str, caption: &str, rows: Vec<El>) -> El {
+    let count = rows.len();
+    let list = col().w_full().gap(4.).children(rows);
+    let list = if count > VISIBLE_CHOICES {
+        col()
+            .key(format!("{key}-scroll"))
+            .w_full()
+            .max_h(VISIBLE_CHOICES as f32 * 40. - 20.)
+            .scroll(ScrollSpec::default())
+            // Most of the neighbouring row stays visible under the fade, so the list
+            // plainly continues past the chosen row.
+            .scroll_edge_fade(20.)
+            .scroll_margin(30.)
+            .child(
+                list.key(format!("{key}-rows"))
+                    .growth(GrowthSpec::default())
+                    .virtualize(40.)
+                    .reveal_selected(true),
+            )
+    } else {
+        list
+    };
+    let mut group = col()
+        .key(key)
+        .role("radiogroup")
+        .label(name)
+        .w_full()
+        .gap(6.);
+    if !caption.is_empty() {
+        group = group.child(label(caption, 11., muted()).wrap().w_full());
+    }
+    group.child(list)
 }
 
 fn radio(
