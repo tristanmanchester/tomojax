@@ -604,7 +604,7 @@ fn contextual_tools_and_named_toolbar_controls_fit_the_workspace() {
         state.ui.main_view = kind;
         let rt = runtime(state, (1180., 780.));
         let element = find(&rt, control);
-        assert!(element.visible[3] >= 24.);
+        assert!(element.visible[3] >= 24., "{control} {:?}", element.visible);
         for (key, name) in [
             ("toggle-inspector", "Inspector"),
             ("toggle-jobs", "Activity"),
@@ -944,6 +944,7 @@ fn export_options_with_known_values_are_picked_by_name() {
         let menu = format!("export-{key}");
         assert_eq!(find(&rt, &menu).label.as_deref(), Some("Automatic"));
         click(&mut rt, &menu);
+        rt.frame(1.);
         click(&mut rt, &format!("{menu}-{value}"));
         rt.frame(1.);
         assert_eq!(find(&rt, &menu).label.as_deref(), Some(name));

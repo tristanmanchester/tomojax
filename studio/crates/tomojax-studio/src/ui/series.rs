@@ -600,7 +600,7 @@ mod tests {
         scan.recipe
             .edits
             .insert("reconstruct".into(), serde_json::json!({"method":"fbp"}));
-        assert_eq!(ui.state.changed_scans(), [id.clone()]);
+        assert_eq!(ui.state.changed_scans(), std::slice::from_ref(&id));
         let project = ui.state.project.as_mut().unwrap();
         project.document.series[0].members[2].accepted = None;
         ui.state.review_next();

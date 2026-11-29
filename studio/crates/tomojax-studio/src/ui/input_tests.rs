@@ -618,6 +618,9 @@ fn keys_zoom_step_by_ten_reach_either_end_and_turn_the_3d_view() {
 #[test]
 fn typing_in_a_field_never_moves_the_view() {
     let mut runtime = keyed_runtime(PlaneKind::Axial);
+    // A volume's planes fold the display window until it is opened.
+    runtime.update(|s, _| s.ui.display_open = true);
+    runtime.frame(1. / 60.);
     runtime.update(|_, tx| tx.focus("window-low", true));
     runtime.frame(1. / 60.);
     let view = |r: &Runtime<AppState>| {

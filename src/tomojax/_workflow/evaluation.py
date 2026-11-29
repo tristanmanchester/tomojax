@@ -31,8 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from typing import Literal
 
-    from tomojax.core.geometry.base import ScanGeometry
     from tomojax.corrections import Step
+    from tomojax.geometry import ScanGeometry
     from tomojax.recon.api import MethodConfig
 
     class _AngularSplit(TypedDict):

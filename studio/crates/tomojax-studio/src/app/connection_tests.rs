@@ -1430,10 +1430,11 @@ esac"#,
             .unwrap();
         finish(&mut state, tx);
         assert!(
-            matches!(state.files.panel, Panel::Closed),
+            matches!(state.files.panel, Panel::Connections),
             "{:?}",
             state.files.connection_error
         );
+        assert_eq!(state.files.new_connection.as_deref(), Some("beamline"));
         let saved = Profile::load("beamline").unwrap();
         assert_eq!(saved.results.as_deref(), root.to_str());
         assert!(saved.python().unwrap().ends_with("/python3"));
@@ -1494,11 +1495,14 @@ esac"#,
             .unwrap();
     }
     finish(&mut state, tx);
+    // Set up while making a project, the connection returns to the New project dialog,
+    // chosen there.
     assert!(
-        matches!(state.files.panel, Panel::Closed),
+        matches!(state.files.panel, Panel::Connections),
         "{:?}",
         state.files.connection_error
     );
+    assert_eq!(state.files.new_connection.as_deref(), Some("beamline"));
     let saved = serde_json::to_value(Profile::load("beamline").unwrap()).unwrap();
     assert_eq!(saved["jobs"], "slurm");
     assert!(saved["sbatch"].is_null());

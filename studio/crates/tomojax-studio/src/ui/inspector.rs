@@ -504,16 +504,17 @@ fn explore(state: &AppState) -> El {
         }
         sections.push(section("Measure", measure));
     }
-    let mut readouts = vec![display(state)];
-    readouts.extend(super::plane_inspector::readouts(state, kind));
+    // The planes of a volume fold the display to one line above the tools, as recipe steps
+    // do, so the tools stay in reach; their readouts follow them.
     if super::viewer::shows_volume(state)
         && state.ui.volume_mode == VolumeMode::Planes
         && kind.axis().is_some()
     {
-        sections.splice(..0, readouts);
+        sections.insert(0, display_section(state));
     } else {
-        sections.extend(readouts);
+        sections.push(display(state));
     }
+    sections.extend(super::plane_inspector::readouts(state, kind));
     if !state.active_export_format().is_empty() {
         if state.interchange_format().is_some() {
             sections.insert(0, super::export::form(state));
