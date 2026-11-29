@@ -165,13 +165,26 @@ Direct `tj.align(scan, fit="center")` on unposed axial parallel half-turns (CPU)
 
 ### Correcting a raw scan on its own
 
-`Frames.corrected(Rings())` with view-based flat weights on DIAD `k11-52567`: 8,000 views of 2,160 × 2,560 uint16 counts (88 GB) in, 177 GB of float32 line integrals out. The job had four V100S, 40 cores and 120 GB of memory, so the result was held in a temporary file on Diamond's GPFS staging area, as in a Studio job.
+DIAD `k11-52567` has 8,000 views of 2,160 × 2,560 uint16 counts (88 GB); its corrected line integrals take 177 GB. Each job had four V100S, 40 cores and 120 GB of memory, so the corrected scan was held in a temporary file on Diamond's GPFS staging area, as in a Studio job. Flat weights came from the views.
+
+`Frames.corrected(Rings())`, the call a Studio or MCP `correct` job makes, took 102.7 s:
 
 | Stage | Time (s) |
 | --- | ---: |
-| Flat and dark fields, flat weights from the views | 5 |
-| Ring fit on blocks of rows (reads the counts once) | 34 |
-| Calibration, log and ring inversion by views (reads the counts again, writes the result) | 118 |
-| Whole correction | 159 |
+| Flat and dark fields, flat weights from the views | 6 |
+| Ring fit on blocks of rows (reads the counts once) | 23 |
+| Calibration, log and ring inversion by views (reads the counts again, writes the result) | 73 |
 
-The same job took about 20 hours as a Studio job before these changes. On the same node type, reading the counts alone took 24.7 s, writing a 165 GiB file alone 39.2 s, and both together 44.9 s. The corrected values match the earlier code bit for bit on rows 1000–1015, with `Rings()` and with `Rings(views=None)`.
+Across ten full runs the ring fit took 23–70 s, depending on how much of the file the node's GPFS cache already held. The same job took about 20 hours as a Studio job before 1.0.0rc11. On the same node type, reading the counts alone took 24.7 s, writing a 165 GiB file alone 39.2 s, and both together 44.9 s.
+
+| Correction of `k11-52567` | Time (s) |
+| --- | ---: |
+| `Frames.corrected(Rings())` | 102.7 |
+| The Studio job's `open` and `run correct` lines through `tomojax serve` | 111 |
+| `tomojax correct --rings -o scan.nxs`: correction, then saving 177 GB | 124 + 38 |
+| Flat, dark and log only | 80 |
+| `Rings()` with `binning=2` | 114 |
+| `Zingers(), Rings()` | 139 |
+| `Rings(), RejectViews()` | 295 |
+
+`RejectViews` needs every corrected view before it can choose, so with it the corrected stack is written first; the ring fit, the ring inversion, the selection statistic and the copy of the kept views each read it back. The corrected values match the earlier code bit for bit on rows 1000–1015 with `Rings()`, `Rings(views=None)`, `Zingers(), Rings()` and no steps, and in the file `tomojax correct` writes.
