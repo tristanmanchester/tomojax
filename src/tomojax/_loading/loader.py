@@ -511,7 +511,7 @@ class Frames:
         each in the order given (see :mod:`tomojax.corrections`). ``epsilon``
         must be finite and positive; it bounds the flat field and transmission
         below. Views are corrected in batches of ``views_per_batch``, a positive
-        integer, two at a time on each local GPU; each device keeps the bracketing
+        integer, four at a time on each local GPU; each device keeps the bracketing
         flat sets across consecutive batches that share them. Automatic view batches target
         32 MiB for simple pipelines, or 256 MiB including additional workspace
         such as the padded FFT arrays needed for Paganin phase retrieval.

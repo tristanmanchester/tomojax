@@ -1,7 +1,7 @@
 """Correction batches spread over the run's devices, and whole-row fits on slabs of rows.
 
-:func:`spread` runs batches on every GPU of the run, two at a time on each so
-that one transfers while the other computes. A step that needs every view of a
+:func:`spread` runs batches on every GPU of the run, four at a time on each so
+that transfers and file writes overlap the computation. A step that needs every view of a
 row at once (``Rings``) is fitted on slabs of rows, but a stack is stored view
 by view: a slab of rows is one short run in each view. :func:`fit_row_slabs`
 reads blocks of rows a megabyte or more of each view at a time, one block
@@ -165,7 +165,7 @@ def spread(
     unit: str,
     preparing: str,
 ) -> np.ndarray:
-    """Run ``work`` on each batch on the run's devices, two at a time on each; sum what it found.
+    """Run ``work`` on each batch on the run's devices, four at a time on a GPU; sum its counts.
 
     ``batches`` is consumed on the caller and ``work(first, stop, batch)`` runs on
     a worker thread whose default device is one of :func:`run_devices`, returning
@@ -174,9 +174,10 @@ def spread(
     reported as ``preparing``.
     """
     devices = run_devices()
-    # Two batches on each accelerator, so one transfers while the other computes.
+    # Four batches on each accelerator: a batch's upload, download and file write
+    # take longer than its computation, so several overlap on each device.
     # Concurrent XLA CPU programs share one thread pool and can starve each other.
-    workers = 1 if devices[0].platform == "cpu" else 2 * len(devices)
+    workers = 1 if devices[0].platform == "cpu" else 4 * len(devices)
     tally = np.zeros(found, np.int64)
     place = threading.local()
     order = count()

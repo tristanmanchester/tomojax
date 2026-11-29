@@ -16,12 +16,14 @@ frames (chunked or contiguous, including external links) are read at their store
 byte offsets with up to 32 parallel positional reads in blocks of at least 256 MiB,
 with chunk offsets cached while the file size and modification time stay unchanged.
 Flat and dark means accumulate in float64 across row bands on up to 8 CPU threads.
-Batches of views and slabs of rows run two at a time on every device of the run
+Batches of views and slabs of rows run four at a time on every GPU of the run
 (each local GPU, or the devices `tomojax.core.devices.sharing` names), and each
 device keeps the bracketing flat sets while consecutive batches share them.
 A corrected stack larger than the host's memory is kept in a temporary file,
-written and read with positional file I/O: writing through the file's mapping
-is ten times slower on a parallel file system.
+written and read with positional file I/O while the corrections run and mapped
+only when the scan is returned: on a parallel file system, writing through a
+mapping is ten times slower, and writing a file the process also maps is half
+as fast. On the CPU, batches run one at a time.
 A pixel whose flat does
 not exceed the dark by `epsilon` and three standard errors of their means (or
 whose calibration is not finite) is unmeasured. Interior gaps are interpolated
