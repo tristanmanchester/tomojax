@@ -9,7 +9,7 @@ use crate::{
         Claim, Launcher, checkpoint_status, host, job_id, mark, prepare, publish_script, read_claim,
     },
     slurm::{self, Report},
-    state::{Account, Launch, Outcome, State, needs_withdrawal, observed},
+    state::{Account, Launch, Outcome, State, needs_withdrawal, observed, still_finishing},
 };
 use serde_json::{Value, json};
 use std::{
@@ -23,6 +23,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 pub type Stored = dyn Fn(&Path) -> io::Result<Value> + Send + Sync;
@@ -387,9 +388,14 @@ pub fn status(dir: &Path) -> io::Result<Value> {
             },
         };
         let (after, message) = observation(dir)?;
-        let Some(state) = observed(before, report.account, after) else {
+        let Some(mut state) = observed(before, report.account, after) else {
             continue;
         };
+        let finishing = still_finishing(state, after, report.account, Duration::ZERO)
+            && still_finishing(state, after, report.account, gone_for(dir));
+        if finishing {
+            state = State::Running;
+        }
         if after.launch == Launch::Claimed
             && let Some(id) = report.id
         {
@@ -431,7 +437,9 @@ pub fn status(dir: &Path) -> io::Result<Value> {
         {
             serde_json::from_slice(&err)?
         } else if state == State::Running
-            && (report.account == Account::Finished || after.end == Some(Outcome::Completed))
+            && (finishing
+                || report.account == Account::Finished
+                || after.end == Some(Outcome::Completed))
         {
             "finished; its result is not visible on this machine yet".into()
         } else {
@@ -442,6 +450,19 @@ pub fn status(dir: &Path) -> io::Result<Value> {
             "resources":claim.as_ref().and_then(|c|c.resources.as_ref()),"launcher":claim.as_ref().map(|c|c.launcher),"job_name":claim.as_ref().map(|c|&c.name),"detail":detail}),
         );
     }
+}
+
+/// How long ago this worker first saw the job at `dir` gone from the scheduler with no
+/// end record. Only this process's observations count: no clock but its own.
+fn gone_for(dir: &Path) -> Duration {
+    static FIRST_SEEN: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Instant>>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut seen = FIRST_SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.entry(dir.to_owned())
+        .or_insert_with(Instant::now)
+        .elapsed()
 }
 
 fn read_json(path: &Path) -> io::Result<Value> {

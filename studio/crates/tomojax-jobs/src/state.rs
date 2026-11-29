@@ -1,5 +1,6 @@
 //! Deriving a job's state has no side effects. A read linearizes at the launcher lookup.
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum Launch {
@@ -100,6 +101,22 @@ fn ended_state(files: Files) -> State {
     }
 }
 
+/// How long a job's records may take to show on the submit host's network filesystem
+/// after the scheduler reports it gone. NFS caches a file's absence as well as its
+/// contents, so a job that ran for seconds can leave no visible record for a minute.
+pub const RECORD_LAG: Duration = Duration::from_secs(90);
+
+/// A job the scheduler reports ended, with no end record visible yet, is still
+/// finishing for [`RECORD_LAG`] after it was first seen gone. A runner killed before it
+/// could write one stays silent, and is interrupted after that.
+pub fn still_finishing(state: State, files: Files, account: Account, gone_for: Duration) -> bool {
+    state == State::Interrupted
+        && account == (Account::Absent { accounted: true })
+        && files.end.is_none()
+        && !files.cancel
+        && gone_for < RECORD_LAG
+}
+
 /// Only equal observations bracket a state that existed at the launcher lookup.
 /// Every field changes monotonically within one attempt.
 pub fn observed(before: Files, account: Account, after: Files) -> Option<State> {
@@ -114,4 +131,54 @@ pub fn matches_allocation(name: &str, launch: Launch, job_name: &str, id: u64) -
 /// A standing cancel includes a job rediscovered after its submitter died.
 pub fn needs_withdrawal(files: Files, account: Account) -> bool {
     files.cancel && account.live()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slurm_job_whose_records_are_not_visible_yet_is_still_finishing() {
+        let gone = Account::Absent { accounted: true };
+        let soon = Duration::from_secs(2);
+        // Not even the runner's start shows yet: a job that ran for seconds.
+        let unseen = Files {
+            launch: Launch::Accepted(7),
+            ..Files::default()
+        };
+        assert_eq!(state(unseen, gone), State::Interrupted);
+        assert!(still_finishing(State::Interrupted, unseen, gone, soon));
+        // Its end record, once visible, decides.
+        let failed = Files {
+            runner: true,
+            attempt: 1,
+            end: Some(Outcome::Failed),
+            ..unseen
+        };
+        assert_eq!(state(failed, gone), State::Failed);
+        assert!(!still_finishing(state(failed, gone), failed, gone, soon));
+        // A runner that never wrote one is interrupted once the lag has passed.
+        let killed = Files {
+            runner: true,
+            attempt: 1,
+            ..unseen
+        };
+        assert!(!still_finishing(
+            State::Interrupted,
+            killed,
+            gone,
+            RECORD_LAG
+        ));
+        // A cancel the person asked for is not waited on.
+        let canceled = Files {
+            cancel: true,
+            ..killed
+        };
+        assert!(!still_finishing(
+            state(canceled, gone),
+            canceled,
+            gone,
+            Duration::ZERO
+        ));
+    }
 }
