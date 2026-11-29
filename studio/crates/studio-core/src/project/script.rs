@@ -26,7 +26,8 @@ pub struct Script {
 
 impl Script {
     /// The step a run of several steps is on, in words: the one with an active task, or
-    /// else the one after the last that finished. One operation has no steps to name.
+    /// else the one after the last that finished, or saving once all have. One operation
+    /// has no steps to name.
     pub fn running_step(&self, telemetry: &crate::progress::JobProgress) -> Option<&'static str> {
         if self.lines.len() < 2 {
             return None;
@@ -46,7 +47,11 @@ impl Script {
                 next = i + 1;
             }
         }
-        self.lines.get(next).and_then(step_words)
+        // Every step's work is done while the run publishes its result.
+        match self.lines.get(next) {
+            Some(line) => step_words(line),
+            None => Some("Saving the result"),
+        }
     }
 }
 
@@ -399,6 +404,8 @@ mod tests {
         telemetry.tasks.push(task("j.align", TaskState::Done));
         // Between the alignment's end and the reconstruction's first task.
         assert_eq!(script.running_step(&telemetry), Some("Reconstructing"));
+        telemetry.tasks.push(task("j.result", TaskState::Done));
+        assert_eq!(script.running_step(&telemetry), Some("Saving the result"));
         // A single operation keeps its own task titles.
         let single = Script {
             lines: script.lines[3..].to_vec(),
