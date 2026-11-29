@@ -1,5 +1,6 @@
 """Exercise the worktree bootstrap without a GPU or dependency installation."""
 
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -19,6 +20,7 @@ def setup_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     commands = {
+        "findmnt": 'printf "%s\\n" "${TEST_SCRATCH_MOUNT:-}"',
         "uname": 'printf "%s\\n" "$TEST_PLATFORM"',
         "nvidia-smi": 'touch "$HOME/gpu-probed"\nexit "$TEST_NVIDIA_STATUS"',
         "uv": 'touch "$HOME/uv-called"\nprintf "%s\\n" "$TMPDIR" "$PWD" "$*"',
@@ -30,7 +32,8 @@ def setup_home(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PATH", str(bin_dir), prepend=":")
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("TMPDIR", raising=False)
+    for name in ("TMPDIR", "SCRATCH", "TEST_SCRATCH_MOUNT"):
+        monkeypatch.delenv(name, raising=False)
     return home
 
 
@@ -78,6 +81,19 @@ def test_setup_creates_caches_and_runs_sync(setup_home, monkeypatch, override_tm
         "sync --locked --extra cpu --dev",
     ]
     assert effective_tmpdir.is_dir()
+
+
+@pytest.mark.parametrize("variable", ["SCRATCH", "TEST_SCRATCH_MOUNT"])
+def test_large_test_files_use_writable_scratch(setup_home, monkeypatch, variable):
+    scratch = setup_home / "scratch space"
+    scratch.mkdir()
+    monkeypatch.setenv(variable, str(scratch))
+    monkeypatch.setenv("TEST_PLATFORM", "Linux")
+    result = subprocess.run([SCRIPT, "--cpu"], capture_output=True, text=True, check=True)
+    directory = Path(result.stdout.splitlines()[0])
+    assert directory.parent == scratch
+    assert directory.stat().st_uid == os.getuid()
+    assert directory.stat().st_mode & 0o777 == 0o700
 
 
 @pytest.mark.parametrize(

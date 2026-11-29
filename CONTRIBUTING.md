@@ -14,7 +14,7 @@ The script installs the locked development dependencies with `cuda12` when `nvid
 
 In T3 Code, add a project script with `./tools/worktree_setup.sh` as its command and enable `runOnWorktreeCreate` to run it when T3 creates a worktree.
 
-The script uses `$HOME/.cache/tomojax-tmp` as `TMPDIR` for the sync unless you supply a non-empty `TMPDIR`. Cargo builds into this checkout's `studio/target/` by default. The justfile sets the same `TMPDIR` default for its recipes.
+The setup script and just recipes honor `TMPDIR`. By default, they use a per-user directory on `$SCRATCH` or a mounted Linux filesystem labeled `scratch` for large build and test files. Without writable scratch they use `$HOME/.cache/tomojax-tmp`. Cargo builds into this checkout's `studio/target/` by default.
 
 To install optional groups, run `uv sync --locked --extra cpu --dev --group examples` for figures or use `--group benchmark` for comparison libraries. Use `--extra cuda12` for a CUDA environment. See [bench/README.md](bench/README.md).
 

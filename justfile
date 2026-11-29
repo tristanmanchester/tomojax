@@ -1,11 +1,7 @@
 set dotenv-load := false
 
-# Keep temporary builds and test files off /tmp unless the caller chose a location.
-export TMPDIR := if env("TMPDIR", "") == "" {
-    `mkdir -p -- "$HOME/.cache/tomojax-tmp" && printf '%s' "$HOME/.cache/tomojax-tmp"`
-} else {
-    env("TMPDIR")
-}
+# Keep large test files on scratch when available. Respect an explicit TMPDIR.
+export TMPDIR := if env("TMPDIR", "") == "" { `./tools/worktree_tmpdir.sh` } else { env("TMPDIR") }
 
 benchmark_scripts := "bench"
 studio_toolchain := "1.99.1"
