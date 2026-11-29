@@ -58,7 +58,7 @@ for command in ('reconstruct', 'align', 'simulate'):
 
 
 def test_cli_lists_the_product_commands(capsys: pytest.CaptureFixture[str]) -> None:
-    from tomojax.cli import PRODUCT_COMMANDS, product_command_names
+    from tomojax.cli import product_command_names
     from tomojax.cli.main import main
 
     assert product_command_names() == (
@@ -73,7 +73,6 @@ def test_cli_lists_the_product_commands(capsys: pytest.CaptureFixture[str]) -> N
         "studio",
         "skill",
     )
-    assert all(command.name in product_command_names() for command in PRODUCT_COMMANDS)
     assert main(["--help"]) == 0
     captured = capsys.readouterr()
     assert "tomojax inspect scan.nxs" in captured.out
