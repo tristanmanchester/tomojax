@@ -116,3 +116,21 @@ def test_work_files_are_written_and_read_directly_and_seen_through_their_mapping
     work[window] = 7.0
     got = host_volume.fetch(work[window], np.empty(expected[window].shape, np.float32))
     np.testing.assert_array_equal(got, 7.0)
+
+
+def test_a_work_array_is_filled_by_position_and_mapped_once_complete(tmp_path):
+    rng = np.random.default_rng(6)
+    expected = np.zeros((6, 5, 8), np.float32)
+    work = host_volume.WorkArray.create(expected.shape, tmp_path, np.float32)
+    assert not list(tmp_path.iterdir())  # unlinked from the start
+    for window in (np.s_[1:3], np.s_[:, 2:4], np.s_[4:, 1:5, 2:7]):
+        values = rng.random(expected[window].shape, np.float32)
+        host_volume.store(work[window], values)
+        expected[window] = values
+        got = host_volume.fetch(work[window], np.empty(values.shape, np.float32))
+        np.testing.assert_array_equal(got, values)
+    with pytest.raises(ValueError, match="whole work array"):
+        work[1:].mapped()
+    array = host_volume.mapped(work)
+    np.testing.assert_array_equal(array, expected)
+    assert host_volume.scratch_directory(array) == tmp_path

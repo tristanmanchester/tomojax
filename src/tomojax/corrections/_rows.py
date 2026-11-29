@@ -16,6 +16,7 @@ import numpy as np
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting
 from tomojax.core.devices import current_device
 from tomojax.core.host_transfer import upload_host
+from tomojax.core.host_volume import mapped
 
 from ._engine import (
     Corrected,
@@ -461,7 +462,8 @@ def _correct_host_rows(
         },
     )
     log = Correction("log", {"epsilon": epsilon}, {"nonpositive_transmission": int(tally[0])})
-    return Corrected(output, (flat, *(s.record() for s in transmission), log, *rest), kept)
+    corrected = mapped(output)
+    return Corrected(corrected, (flat, *(s.record() for s in transmission), log, *rest), kept)
 
 
 def _above(count: int | jax.Array, size: int, edge: float | None) -> dict[str, float]:

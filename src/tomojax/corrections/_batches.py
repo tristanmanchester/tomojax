@@ -11,7 +11,7 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core.devices import announce
-from tomojax.core.host_volume import store
+from tomojax.core.host_volume import HostStack, store
 
 from ._steps import step_name
 
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 class _Shaped(Protocol):
     @property
     def shape(self) -> tuple[int, ...]: ...
+    def __getitem__(self, key: slice, /) -> ArrayLike: ...
 
 
 def _shaped(value: object) -> TypeGuard[_Shaped]:
@@ -62,7 +63,7 @@ class HostCopies(AbstractContextManager["HostCopies"]):
     def __init__(self) -> None:
         self.pool = ThreadPoolExecutor(HOST_THREADS, thread_name_prefix="tomojax-copy")
 
-    def into(self, target: np.ndarray, batch: jax.Array) -> None:
+    def into(self, target: HostStack, batch: jax.Array) -> None:
         """Copy ``batch`` into ``target``, a host array of its shape."""
         host: np.ndarray = np.asarray(batch)
         parts = min(HOST_THREADS, host.nbytes // _COPY_BYTES)
@@ -158,12 +159,25 @@ def view_batches(
 
 def copy_projections(
     projections: ArrayLike | FrameStack | jax.Array, steps: Sequence[Step]
-) -> np.ndarray:
-    """Own the line-integral input before applying corrections in place."""
-    from tomojax.core.host_volume import fill, host_array
+) -> HostStack:
+    """Own the line-integral input before applying ``steps`` in place.
 
-    if not _shaped(projections) or any(step.whole_rows or step.selects_views for step in steps):
+    A stack larger than the host's memory is copied into a temporary file that
+    is filled and read by position; :func:`tomojax.core.host_volume.mapped`
+    returns it as an array.
+    """
+    from tomojax.core.host_volume import host_array, release_planes
+
+    del steps  # every step corrects the copy in place
+    if not _shaped(projections):
         return np.array(projections, np.float32, copy=True)
-    out = host_array(projections.shape)
-    depth = max(1, (32 << 20) // (4 * out.shape[1] * out.shape[2]))
-    return fill(out, projections, depth=depth)
+    out = host_array(tuple(projections.shape), mapped=False)
+    depth = max(1, (32 << 20) // (4 * math.prod(out.shape[1:])))
+    for first in range(0, out.shape[0], depth):
+        progress.check_canceled()
+        store(
+            out[first : first + depth], np.asarray(projections[first : first + depth], np.float32)
+        )
+        if isinstance(projections, np.ndarray):  # a mapped input need not stay resident
+            release_planes(projections, first, first + depth)
+    return out

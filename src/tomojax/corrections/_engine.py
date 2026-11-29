@@ -28,7 +28,14 @@ from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.compilation_cache import enable_persistent_compilation_cache
 from tomojax.core.devices import current_device
 from tomojax.core.host_transfer import upload_host
-from tomojax.core.host_volume import discard_failed_outputs, fetch, release_planes, store
+from tomojax.core.host_volume import (
+    HostStack,
+    discard_failed_outputs,
+    fetch,
+    host_array,
+    mapped,
+    store,
+)
 from tomojax.core.registration import correction_images
 
 from ._batches import (
@@ -219,7 +226,7 @@ def correct_frames(
             steps_in_batch = (*counts_steps, *transmission_steps, *head)
             batch = views_per_batch or frame_batch_size(views, rows, cols, steps_in_batch)
             workspace = None if staged else view_workspace_bytes(counts, batch, steps_in_batch)
-            out = outputs.allocate((views, rows // factor, cols // factor), workspace=workspace)
+            out = outputs.stack((views, rows // factor, cols // factor), workspace=workspace)
             tally = correct_view_batches(
                 counts, out, fields, interpolation, batch, counts_steps=counts_steps,
                 transmission_steps=tuple(transmission_head),
@@ -232,7 +239,7 @@ def correct_frames(
                 tally = np.append(log_tally, tally[2])
             out, kept, tail_records = apply_steps(out, tail, views_per_batch)
             if staged and binning > 1:
-                out = _binned(out, binning, views_per_batch, outputs.allocate)
+                out = _binned(out, binning, views_per_batch, outputs.stack)
         if linear_limit is not None:
             report_linear_limit(
                 field_record[0],
@@ -248,8 +255,7 @@ def correct_frames(
             + [s.record() for s in transmission_steps] + [log]
             + [s.record() for s in head] + list(tail_records)
         )  # fmt: skip
-        if output_rows is not None:
-            out = np.array(out[:, selected], copy=True)
+        out = mapped(out) if output_rows is None else np.array(mapped(out)[:, selected])
         if progress.previewing():
             with progress.task("correction", "central sinograms", None, ""):
                 progress.preview(
@@ -378,8 +384,10 @@ def correct_projections(
     views_per_batch = validated_views_per_batch(views_per_batch)
     ordered = ordered_steps(steps)
     check_scan_steps(steps)
-    out = copy_projections(projections, steps)
-    out, kept, records = apply_steps(out, [s for _, s in ordered], views_per_batch)
+    out, kept, records = apply_steps(
+        copy_projections(projections, steps), [s for _, s in ordered], views_per_batch
+    )
+    out = mapped(out)
     if steps and progress.previewing():
         with progress.task("correction", "central sinograms", None, ""):
             progress.preview(
@@ -593,7 +601,7 @@ class _ViewPassSettings(TypedDict):
 
 def correct_view_batches(
     counts: CalibrationFrames,
-    out: np.ndarray,
+    out: HostStack,
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
     batch: int,
@@ -639,7 +647,6 @@ def correct_view_batches(
         )  # fmt: skip
         found = [int(b) for b in done[1:]]
         copies.into(out[start:stop], done[0])
-        release_planes(out, start, stop)
         reject_nonfinite(found[1], start, stop)
         return found
 
@@ -717,8 +724,8 @@ def report_linear_limit(
 
 
 def log_batches(
-    out: np.ndarray, steps: tuple[Step, ...], epsilon: float, views_per_batch: int | None
-) -> tuple[np.ndarray, np.ndarray]:
+    out: HostStack, steps: tuple[Step, ...], epsilon: float, views_per_batch: int | None
+) -> tuple[HostStack, np.ndarray]:
     """Replace a host transmission stack by line integrals, counting log findings."""
     views, rows, cols = out.shape
     batch = views_per_batch or frame_batch_size(views, rows, cols, steps)
@@ -771,7 +778,7 @@ def _correct_fitted_rows(
     epsilon: float,
     factor: int,
     limit: np.float32,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[HostStack, np.ndarray]:
     """Fit the whole-row steps on row slabs of the counts, then correct them view by view.
 
     Every step after calibration needs whole rows. The fit reads blocks of rows
@@ -822,7 +829,7 @@ def _correct_fitted_rows(
         progressed=fitted_rows,
     )  # fmt: skip
     batch = frame_batch_size(views, rows, cols, (*transmission_steps, *steps))
-    out = outputs.allocate(
+    out = outputs.stack(
         (views, rows // factor, cols // factor),
         workspace=view_workspace_bytes(counts, batch, (*transmission_steps, *steps)),
     )
@@ -868,11 +875,11 @@ def _fit_rows(
 
 
 def _binned(
-    out: np.ndarray,
+    out: HostStack,
     factor: int,
     views_per_batch: int | None,
-    allocate: Callable[[tuple[int, ...]], np.ndarray],
-) -> np.ndarray:
+    allocate: Callable[[tuple[int, ...]], HostStack],
+) -> HostStack:
     """The detector block means of ``out``, a batch of views at a time."""
     views, rows, cols = out.shape
     batch = views_per_batch or max(1, min(views, _BATCH_BYTES // (4 * rows * cols)))
@@ -882,7 +889,8 @@ def _binned(
         progress.placed(("cpu:0",))
         for start in starts:
             progress.check_canceled()
-            values = fetch(out[start : start + batch], np.empty_like(out[start : start + batch]))
+            part = out[start : start + batch]
+            values = fetch(part, np.empty(part.shape, part.dtype))
             store(binned[start : start + batch], mean_detector_pixels(values, factor))
             progress.step("view batches")
     return binned
@@ -897,8 +905,8 @@ def _split_at_break(steps: list[Step]) -> tuple[list[Step], list[Step]]:
 
 
 def apply_steps(
-    out: np.ndarray, steps: Sequence[Step], views_per_batch: int | None
-) -> tuple[np.ndarray, np.ndarray, tuple[Correction, ...]]:
+    out: HostStack, steps: Sequence[Step], views_per_batch: int | None
+) -> tuple[HostStack, np.ndarray, tuple[Correction, ...]]:
     """``steps`` over ``out``: whole-row steps on slabs of rows, the others on views.
 
     A step that selects views drops the others from ``out``. Returns the
@@ -921,14 +929,15 @@ def apply_steps(
                 stats = []
                 for v0 in starts:
                     progress.check_canceled()
-                    values = fetch(out[v0 : v0 + batch], np.empty_like(out[v0 : v0 + batch]))
+                    part = out[v0 : v0 + batch]
+                    values = fetch(part, np.empty(part.shape, part.dtype))
                     stats.append(np.asarray(_statistic(step, jnp.asarray(values))))
                     progress.step("view batches")
                 keep, found = step.select(np.concatenate(stats), kept)
                 if not keep.any():
                     raise ValueError(f"{type(step).__name__} would reject every view")
                 if not keep.all():
-                    out, kept = out[keep], kept[keep]
+                    out, kept = _kept_views(out, keep), kept[keep]
                     # Later steps planned from the geometry see only the retained views.
                     retained = np.flatnonzero(keep)
                     steps = (*steps[: i + 1], *(s.retained(retained) for s in steps[i + 1 :]))
@@ -950,7 +959,22 @@ def apply_steps(
     return out, kept, tuple(records)
 
 
-def _whole_rows(out: np.ndarray, step: Step, views_per_batch: int | None) -> None:
+def _kept_views(out: HostStack, keep: np.ndarray) -> HostStack:
+    """The views of ``out`` that ``keep`` marks, in a new stack, copied a run at a time."""
+    selected = host_array((int(keep.sum()), *out.shape[1:]), mapped=False)
+    edges = np.flatnonzero(np.diff(np.r_[False, keep, False].astype(np.int8)))
+    at = 0
+    for first, stop in zip(edges[::2], edges[1::2], strict=True):
+        progress.check_canceled()
+        for start in range(first, stop, 16):
+            end = min(start + 16, stop)
+            part = out[start:end]
+            store(selected[at : at + end - start], fetch(part, np.empty(part.shape, part.dtype)))
+            at += end - start
+    return selected
+
+
+def _whole_rows(out: HostStack, step: Step, views_per_batch: int | None) -> None:
     """Fit ``step`` on row slabs of ``out``, then correct ``out`` in place view by view."""
     views, rows, cols = out.shape
 
