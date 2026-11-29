@@ -22,10 +22,11 @@ pub(super) fn interactive(
         return surface;
     }
     surface
-        .on_pointer_move_local(move |s: &mut AppState, p, _| {
+        .on_pointer_move_local(move |s: &mut AppState, p, tx| {
             if !p.pressing {
                 let at = [p.x / p.w.max(1.), p.y / p.h.max(1.)];
                 s.ui.probe = Some((mark, fit.to_frame(at)));
+                crate::latency::input("hover", tx.input_time(), || crate::latency::Shows::Change);
             }
         })
         .on_hover_change(move |s: &mut AppState, over, _| {

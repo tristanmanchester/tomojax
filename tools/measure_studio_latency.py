@@ -43,7 +43,7 @@ hl.config({
 # The main pane of each view: the 2D image or the 3D volume.
 # Each scene: the view its project opens on, and the controls its script points at.
 SCENES: dict[str, tuple[str, tuple[str, ...]]] = {
-    # Slice steps, then a crosshair drag.
+    # Slice steps, a crosshair drag, then the pointer moving over the slice.
     "Axial": ("Axial", ("scientific-canvas-9",)),
     # A turn of the 3D view, a pan, then zoom notches.
     "Volume": ("Volume", ("scientific-canvas-8",)),
@@ -141,7 +141,8 @@ class Live:
     """The current Hyprland session, on an empty workspace that is left when done.
 
     The virtual pointer moves the session's own cursor, so nobody should be using the machine.
-    The workspace, the focused window and the cursor are put back on close.
+    A blanked panel is turned on for the run; the workspace, the focused window, the cursor
+    and the panel's power are put back on close.
     """
 
     def __init__(self) -> None:
@@ -153,11 +154,16 @@ class Live:
         window = cast("dict[str, object]", hyprctl(self.instance, "activewindow"))
         cursor = cast("dict[str, int]", hyprctl(self.instance, "cursorpos"))
         self.restore = (workspace["id"], window.get("address"), (cursor["x"], cursor["y"]))
-        monitors = cast("list[dict[str, float]]", hyprctl(self.instance, "monitors"))
+        monitors = cast("list[dict[str, float]]", hyprctl(self.instance, "monitors", "all"))
+        # An idle session blanks the panel, and a window on a blank panel draws no frames.
+        self.blank = not all(m.get("dpmsStatus", True) for m in monitors)
         right = max(m["x"] + m["width"] / m["scale"] for m in monitors)
         bottom = max(m["y"] + m["height"] / m["scale"] for m in monitors)
         self.size = (round(right), round(bottom))
         self.hz = monitors[0]["refreshRate"]
+        if self.blank:
+            self.dispatch('hl.dsp.dpms({ action = "on" })')
+            time.sleep(1)
         self.dispatch('hl.dsp.focus({ workspace = "empty" })')
 
     def dispatch(self, action: str) -> None:
@@ -178,6 +184,8 @@ class Live:
         if window:
             self.dispatch(f'hl.dsp.focus({{ window = "address:{window}" }})')
         self.dispatch(f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})")
+        if self.blank:
+            self.dispatch('hl.dsp.dpms({ action = "off" })')
 
 
 def pane_centre(trace: Path, key: str) -> tuple[int, int] | None:
@@ -214,7 +222,11 @@ def script(scene: str, at: dict[str, tuple[int, int]]) -> list[dict[str, object]
         return {"t": t, "type": "drag", "x": x, "y": y, "dx": 300, "dy": 80, "dur": 1.5, **extra}
 
     if scene == "Axial":
-        events += [*notches(1.0, 0.25, 24), drag(8.0)]
+        # The pointer rests and moves across the slice, as a mouse reports, reading values.
+        hover: list[dict[str, object]] = [
+            {"t": 10.0 + 0.008 * i, "type": "move", "x": x + i, "y": y + i // 3} for i in range(190)
+        ]
+        events += [*notches(1.0, 0.25, 24), drag(8.0), *hover]
     elif scene == "Volume":
         events += [drag(1.0), drag(3.0, button="middle"), *notches(5.0, 0.25, 24)]
     else:
