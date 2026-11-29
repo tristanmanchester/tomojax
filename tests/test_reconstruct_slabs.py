@@ -398,7 +398,9 @@ def test_write_slabs_respects_the_mapped_view(tmp_path, layout):
 
 def storage_layouts(*layouts):
     cases = [pytest.param("pytest", layout, id=layout) for layout in layouts]
-    cases.extend(pytest.param("scratch", layout, id=f"scratch-{layout}") for layout in layouts)
+    cases.extend(
+        pytest.param("other", layout, id=f"second-filesystem-{layout}") for layout in layouts
+    )
     return pytest.mark.parametrize(
         ("storage_directory", "layout"), cases, indirect=["storage_directory"]
     )
@@ -409,11 +411,14 @@ def storage_directory(tmp_path, request):
     if request.param == "pytest":
         yield tmp_path
         return
-    scratch = Path("/mnt/scratch")
-    if not scratch.is_mount() or not os.access(scratch, os.W_OK):
-        pytest.skip("no writable mounted scratch filesystem")
-    with TemporaryDirectory(dir=scratch) as directory:
-        yield Path(directory)
+    # The inode checks must work on a second filesystem even when pytest itself uses scratch.
+    device = tmp_path.stat().st_dev
+    for root in (Path(os.environ.get("SCRATCH") or "/mnt/scratch"), Path.home()):
+        if root.is_dir() and root.stat().st_dev != device and os.access(root, os.W_OK):
+            with TemporaryDirectory(dir=root) as directory:
+                yield Path(directory)
+            return
+    pytest.skip("no second writable filesystem for alias checks")
 
 
 @storage_layouts("dataset", "mapped_view", "external_raw", "virtual")
