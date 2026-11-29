@@ -1,5 +1,7 @@
 //! Registered worker-backed plane and volume views.
+mod cache;
 mod remote;
+use cache::Cache;
 use remote::Remote;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
@@ -57,76 +59,6 @@ impl Asset {
             Self::Plane(p) => p.values.len() * 4,
             Self::Volume(v) => v.texels.len() * 2,
         }
-    }
-}
-
-/// Lossy previews kept for planes whose exact pixels have not arrived, at most.
-const PREVIEWS: usize = 64;
-
-struct Cache {
-    epoch: u64,
-    entries: HashMap<Key, Asset>,
-    order: VecDeque<Key>,
-    bytes: usize,
-    budget: usize,
-    /// The last lossy previews of planes not yet held exactly, oldest first: stepping back to a
-    /// slice whose exact plane is still on a slow link shows its preview at once.
-    previews: VecDeque<(Key, Asset)>,
-}
-
-impl Cache {
-    fn preview(&self, key: &Key) -> Option<Asset> {
-        self.previews
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, a)| a.clone())
-    }
-
-    fn keep_preview(&mut self, key: Key, asset: Asset) {
-        if key.epoch != self.epoch || self.entries.contains_key(&key) {
-            return;
-        }
-        self.previews.retain(|(k, _)| k != &key);
-        if self.previews.len() >= PREVIEWS {
-            self.previews.pop_front();
-        }
-        self.previews.push_back((key, asset));
-    }
-
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
-        self.previews.clear();
-        self.bytes = 0;
-    }
-
-    fn get(&mut self, key: &Key) -> Option<Asset> {
-        let asset = self.entries.get(key)?.clone();
-        self.order.retain(|k| k != key);
-        self.order.push_back(key.clone());
-        Some(asset)
-    }
-
-    fn insert(&mut self, key: Key, asset: Asset) {
-        if key.epoch != self.epoch || asset.bytes() > self.budget {
-            return;
-        }
-        if let Some(old) = self.entries.remove(&key) {
-            self.bytes -= old.bytes();
-        }
-        self.order.retain(|k| k != &key);
-        while self.bytes + asset.bytes() > self.budget || self.entries.len() >= 256 {
-            let Some(old) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(asset) = self.entries.remove(&old) {
-                self.bytes -= asset.bytes();
-            }
-        }
-        self.bytes += asset.bytes();
-        self.previews.retain(|(k, _)| k != &key);
-        self.order.push_back(key.clone());
-        self.entries.insert(key, asset);
     }
 }
 
@@ -210,14 +142,7 @@ impl Imaging {
             files: Mutex::new(None),
             inbox: Mutex::new(Inbox::default()),
             changed: Condvar::new(),
-            cache: Mutex::new(Cache {
-                epoch: 0,
-                entries: HashMap::new(),
-                order: VecDeque::new(),
-                bytes: 0,
-                budget: bytes.clamp(8 * 1024 * 1024, 1024 * 1024 * 1024),
-                previews: VecDeque::new(),
-            }),
+            cache: Mutex::new(Cache::new(bytes.clamp(8 * 1024 * 1024, 1024 * 1024 * 1024))),
             waker: Mutex::new(Arc::new(|| {})),
         });
         let (send, events) = mpsc::sync_channel(16);
