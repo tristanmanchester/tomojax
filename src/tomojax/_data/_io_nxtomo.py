@@ -121,7 +121,7 @@ def save_nxtomo(
             meta.angle_offset,
         ),
         replaced_when_complete(path, sizes_of(proj, meta.volume), overwrite=overwrite) as temporary,
-        h5py.File(temporary, "w") as f,
+        h5py.File(h5py.h5f.create(os.fsencode(temporary), fapl=_unsieved())) as f,
     ):
         volume = None
         if meta.volume is not None:
@@ -215,6 +215,13 @@ def save_mask(
         finish_record(file, entry, path, record, default="masks")
 
 
+def _unsieved() -> h5py.h5p.PropFAID:
+    """File access without HDF5's private raw-data cache, so positional writes are the pixels."""
+    access = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
+    access.set_sieve_buf_size(0)
+    return access
+
+
 @contextmanager
 def slab_volume(
     path: Path, meta: NXTomoMetadata, shape: tuple[int, int, int]
@@ -235,13 +242,10 @@ def slab_volume(
     h5py.Dataset
         Registered float32 attenuation dataset, writable until context exit.
     """
-    # Direct positional slab writes and HDF5 readers share the file. Disable
-    # HDF5's private contiguous-data cache so both see the same pixels.
-    access = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
-    access.set_sieve_buf_size(0)
+    # Direct positional slab writes and HDF5 readers share the file.
     with (
         replaced_when_complete(path, f"volume {math.prod(shape) * 4 / 2**30:.1f} GiB") as temporary,
-        h5py.File(h5py.h5f.create(os.fsencode(temporary), fapl=access)) as f,
+        h5py.File(h5py.h5f.create(os.fsencode(temporary), fapl=_unsieved())) as f,
     ):
         entry = ensure_group(f, "entry", "NXentry")
         group = ensure_group(entry, "volume", "NXdata")
