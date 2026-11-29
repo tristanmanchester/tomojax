@@ -237,9 +237,10 @@ def test_native_ssh_prompts_take_typing_and_return_without_a_click(
             _ = window.xdo("type", "scientist@beamline.example")
             window.click("save-profile")
         else:
-            _ = window.control("login-needed")
+            window.click("location-chip")
+            _ = window.control("location-login")
             assert "connection-failure" not in _visible_controls(window.trace)
-            window.click("connections")
+            window.click("location-login")
             if entry == "catalog":
                 _ = window.control("ssh-answer")
                 window.click("close-files")
@@ -326,8 +327,8 @@ def test_native_reopen_after_openssh_master_expires(tmp_path: Path, native_studi
         profile.write_text(f"[Beamline]\nssh=['beamline.example']\npython='{sys.executable}'\n")
         # Connect, trust and sign in through Studio. Return must cancel an unverified key.
         with _window(native_studio, env, tmp_path / "first.jsonl") as first:
-            _ = first.control("login-needed")
-            first.click("connections")
+            first.click("location-chip")
+            first.click("location-login")
             _ = first.control("ssh-fingerprint")
             _ = first.xdo("key", "Return")
             _ = first.control("ssh-fingerprint", visible=False)
@@ -345,9 +346,10 @@ def test_native_reopen_after_openssh_master_expires(tmp_path: Path, native_studi
             assert msgspec.json.decode(manifest.read_bytes())["results"]
         subprocess.run([ssh, "-O", "exit", "beamline.example"], check=True, timeout=10)
         with _window(native_studio, env, tmp_path / "reopen.jsonl") as reopened:
-            _ = reopened.control("login-needed")
+            reopened.click("location-chip")
+            _ = reopened.control("location-login")
             assert "connection-failure" not in _visible_controls(reopened.trace)
-            reopened.click("connections")
+            reopened.click("location-login")
             _ = reopened.control("ssh-answer")
             _ = reopened.xdo("type", "fixture-passphrase")
             _ = reopened.xdo("key", "Return")
