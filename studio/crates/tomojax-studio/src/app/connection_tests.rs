@@ -650,10 +650,14 @@ fn batch_jobs_reconnect_with_the_session_executor_queued() {
     }
     if std::env::var_os("TOMOJAX_CONNECTION_CAPTURES").is_some() {
         for scene in [
+            "resources-queue",
+            "session-entry",
             "session-resources",
+            "session-restart",
             "resources-cpu",
             "resources-gpu",
             "resources-refusal",
+            "resources-many",
             "queued",
             "running",
             "finished",
@@ -713,6 +717,7 @@ fn batch_reconnect(root: &Path) {
     let batch = root.join("slurm");
     fs::create_dir(&batch).unwrap();
     fs::write(batch.join("hold"), "").unwrap();
+    let scene = std::env::var("TOMOJAX_BATCH_SCENE").unwrap_or_default();
     fs::write(
         batch.join("partitions"),
         "compute*|up|(null)\ngpu|up|gpu:a100:4\n",
@@ -720,6 +725,41 @@ fn batch_reconnect(root: &Path) {
     .unwrap();
     for name in ["allow-compute-cpu", "allow-gpu-cpu", "allow-gpu-gpu"] {
         fs::write(batch.join(name), "").unwrap();
+    }
+    if scene == "resources-many" {
+        // A site with more partitions than the list shows at once, one of them with a
+        // shorter time limit than the job asks for.
+        let mut lines = String::from("compute*|up|(null)\ngpu|up|gpu:a100:4\n");
+        for name in [
+            "debug",
+            "short",
+            "long",
+            "highmem",
+            "interactive",
+            "viz",
+            "a100",
+            "h100",
+            "tomography",
+            "bigmem",
+            "preempt",
+            "express",
+            "test",
+        ] {
+            let gres = if matches!(name, "viz" | "a100" | "h100" | "tomography") {
+                "gpu:a100:2"
+            } else {
+                "(null)"
+            };
+            let limit = if name == "tomography" {
+                "02:00:00"
+            } else {
+                "1-00:00:00"
+            };
+            lines.push_str(&format!("{name}|up|{gres}|32|65536|{limit}|01:00:00\n"));
+            fs::write(batch.join(format!("allow-{name}-cpu")), "").unwrap();
+            fs::write(batch.join(format!("allow-{name}-gpu")), "").unwrap();
+        }
+        fs::write(batch.join("partitions"), lines).unwrap();
     }
     fs::write(batch.join("partition-details"),"PartitionName=compute DefMemPerCPU=2048 MaxMemPerNode=65536\nPartitionName=gpu DefMemPerNode=8192 MaxMemPerNode=65536\n").unwrap();
     let session = root.join("session");
@@ -795,6 +835,15 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         });
     }
     wait(&mut state, "site inventory", |s| s.resources.site.is_some());
+    if scene == "resources-queue" {
+        return snap(state, &scene);
+    }
+    if scene == "session-entry" {
+        state
+            .file_action(Action::Connections(false), &mut Tx::default())
+            .unwrap();
+        return snap(state, &scene);
+    }
     state.edit_job_resources("reconstruct");
     if gpu {
         state.choose_partition("gpu".into());
@@ -808,7 +857,23 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                 && j.script.as_ref().and_then(|s| s.launcher.as_deref()) == Some("slurm")
         })
     };
-    let scene = std::env::var("TOMOJAX_BATCH_SCENE").unwrap_or_default();
+    if scene == "session-restart" {
+        // The new session waits in the Slurm queue; the status line says so.
+        fs::write(batch.join("hold-session"), "").unwrap();
+        state.edit_session_resources();
+        state.choose_partition("gpu".into());
+        state.resources.editor.fields[0] = rune::TextEdit::new("1");
+        state.confirm_resources(&mut Tx::default());
+        wait(&mut state, "new session queued", |s| {
+            !s.resources.changing_session && s.resources.editor.target.is_none()
+        });
+        return snap(state, &scene);
+    }
+    if scene == "resources-many" {
+        state.choose_partition("tomography".into());
+        state.resources.editor.fields[3] = rune::TextEdit::new("240");
+        return snap(state, &scene);
+    }
     if scene == "session-resources" {
         state.edit_session_resources();
         state.choose_partition("gpu".into());
