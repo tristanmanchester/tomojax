@@ -22,7 +22,10 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core.devices import local_devices, pool_stats, shared_devices
-from tomojax.core.host_volume import fetch, host_available_memory_bytes, release_planes
+from tomojax.core.host_volume import fetch, host_available_memory_bytes
+
+if TYPE_CHECKING:
+    from tomojax.core.host_volume import HostStack
 
 from ._batches import HOST_THREADS, HostCopies, bands, correction_group
 
@@ -78,7 +81,7 @@ def slab_rows(views: int, rows: int, cols: int, factor: int) -> int:
     return max(factor, slab)
 
 
-def host_rows(stack: np.ndarray, first: int, stop: int) -> np.ndarray:
+def host_rows(stack: HostStack, first: int, stop: int) -> np.ndarray:
     """Rows ``first:stop`` of every view of ``stack``, copied in bands on several threads."""
     views = stack.shape[0]
     block = np.empty((views, stop - first, *stack.shape[2:]), stack.dtype)
@@ -111,8 +114,8 @@ def read_ahead(
 
 
 def correct_host_views(
-    stack: np.ndarray,
-    target: np.ndarray,
+    stack: HostStack,
+    target: HostStack,
     batch: int,
     run: Callable[[np.ndarray], tuple[jax.Array, ...]],
     *,
@@ -143,7 +146,6 @@ def correct_host_views(
         done = run(values)
         sums = [int(value) for value in done[1:]]
         copies.into(target[first:stop], done[0])
-        release_planes(target, first, stop)
         return sums
 
     with (
