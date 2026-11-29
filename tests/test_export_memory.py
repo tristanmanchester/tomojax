@@ -81,22 +81,20 @@ def write_noise(path: Path, depth: int) -> None:
 
 
 @pytest.mark.slow
-def test_two_gibibytes_stay_bounded_across_formats_and_stack_axes(tmp_path):
+@pytest.mark.parametrize("axis", ["z", "x"])
+def test_two_gibibytes_stay_bounded_across_formats_and_stack_axes(tmp_path, axis):
     import shutil
 
     write_noise(tmp_path / "source", 512)
-    for axis in ("z", "x"):
-        for name in ("volume.tif", "slices", "volume.raw", "lzw.tif", "volume.h5", "volume.zarr"):
-            for mode in ("write", "read"):
-                subprocess.run(
-                    [sys.executable, __file__, mode, str(tmp_path), name, axis], check=True
-                )
-            path = tmp_path / name
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
-            (tmp_path / "volume.raw.json").unlink(missing_ok=True)
+    for name in ("volume.tif", "slices", "volume.raw", "lzw.tif", "volume.h5", "volume.zarr"):
+        for mode in ("write", "read"):
+            subprocess.run([sys.executable, __file__, mode, str(tmp_path), name, axis], check=True)
+        path = tmp_path / name
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        (tmp_path / "volume.raw.json").unlink(missing_ok=True)
     (tmp_path / "source").unlink()
 
 

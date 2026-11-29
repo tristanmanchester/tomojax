@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from tempfile import TemporaryFile
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -25,29 +25,28 @@ def big_stacks(
     # Reuse a random plane. TIFF compression starts again at each strip.
     rng = np.random.default_rng(41)
     values = rng.random((1024, 1024), np.float32)
-    source = tj.Reconstruction(
-        np.broadcast_to(values, grid.shape), geometry, "fbp", {}, length_unit="mm"
-    )
-    for compressed in (False, True):
-        for suffix in (".tif", ".ome.tif") if read else (".tif",):
-            path = root / ("big" + suffix)
-            # Vary the sentinel across pages, so detecting an offset wrap needs only one voxel.
-            with (root / "sentinels.bin").open("wb") as file:
-                for z in range(depth):
-                    values[2, 3] = z
-                    values.tofile(file)
-            pixels = np.memmap(root / "sentinels.bin", "<f4", "r", shape=grid.shape)
-            try:
-                tj.export(path, replace(source, volume=pixels), compress=compressed)
-                with tifffile.TiffFile(path) as t:
-                    assert t.is_bigtiff
-                    crossing = next(i for i, p in enumerate(t.pages) if p.dataoffsets[0] >= 2**32)
-                    indices = [0, crossing, depth - 1]
-                    for i in indices:
-                        assert t.pages[i].asarray()[2, 3] == i
-                    if read:
-                        read(path, indices, np.asarray(indices, np.float32))
-            finally:
-                del pixels
-                (root / "sentinels.bin").unlink()
-                path.unlink(missing_ok=True)
+    # All encodings are checked against the same input. A different sentinel on
+    # every page makes a wrapped offset observable even when the plane is reused.
+    with TemporaryFile(dir=root) as file:
+        for z in range(depth):
+            values[2, 3] = z
+            values.tofile(file)
+        pixels = np.memmap(file, "<f4", "r", shape=grid.shape)
+        source = tj.Reconstruction(pixels, geometry, "fbp", {}, length_unit="mm")
+        for compressed in (False, True):
+            for suffix in (".tif", ".ome.tif") if read else (".tif",):
+                path = root / ("big" + suffix)
+                try:
+                    tj.export(path, source, compress=compressed)
+                    with tifffile.TiffFile(path) as t:
+                        assert t.is_bigtiff
+                        crossing = next(
+                            i for i, p in enumerate(t.pages) if p.dataoffsets[0] >= 2**32
+                        )
+                        indices = [0, crossing, depth - 1]
+                        for i in indices:
+                            assert t.pages[i].asarray()[2, 3] == i
+                        if read:
+                            read(path, indices, np.asarray(indices, np.float32))
+                finally:
+                    path.unlink(missing_ok=True)
