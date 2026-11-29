@@ -71,6 +71,10 @@ impl AppState {
         if let Some(owner) = self.engine.owner_mut() {
             owner.cancel_login();
         }
+        // Closing the results question unanswered drops what was to follow it.
+        if matches!(self.files.panel, Panel::Browser(Purpose::Results)) {
+            self.files.after_results = None;
+        }
         self.files.close_browser();
         if cancel_form {
             self.files.panel = Panel::Editor;

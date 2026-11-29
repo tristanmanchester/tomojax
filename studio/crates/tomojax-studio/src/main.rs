@@ -22,10 +22,12 @@ fn setup(state: &mut AppState, wake: rune::Waker) {
     state.setup(wake);
 }
 fn poll(state: &mut AppState, _: f64, tx: &mut Tx) -> bool {
+    let banners = state.banners();
     let changed = state.poll()
         | state.step_closing(tx)
         | state.poll_connection_form(tx)
         | state.poll_ssh_prompt(tx);
+    state.move_for_banners(banners, tx);
     if state.project.as_ref().is_some_and(|p| p.dirty()) || state.has_pending_work() {
         tx.wake_after(std::time::Duration::from_millis(16));
     } else if state.project.is_some() {

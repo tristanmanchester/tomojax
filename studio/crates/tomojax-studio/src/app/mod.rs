@@ -1,6 +1,7 @@
 //! Application ownership: persistent project, one official worker, independent viewer.
 mod actions;
 mod closing;
+mod conditions;
 #[cfg(test)]
 #[cfg(unix)]
 mod connection_tests;
@@ -17,7 +18,7 @@ mod local;
 mod pixels;
 mod previewing;
 pub(crate) mod resources;
-mod session;
+pub(crate) mod session;
 #[cfg(test)]
 mod state_machine_tests;
 #[cfg(test)]
@@ -76,6 +77,10 @@ pub struct AppState {
     last_connection_status: String,
     /// The executor's last line while starting: why it stopped if it never became ready.
     executor_said: Option<String>,
+    /// The banner's message when it is about a condition, which ends it (`conditions`).
+    condition_message: Option<(conditions::Condition, String)>,
+    /// Why the connection project's results folder failed its check, until one passes.
+    results_problem: Option<String>,
     window_closing: Option<closing::WindowClosing>,
     pub(crate) files: files::FilePanel,
     relay: Option<Vec<String>>,
@@ -147,6 +152,8 @@ impl AppState {
             connection_epoch: 0,
             last_connection_status: String::new(),
             executor_said: None,
+            condition_message: None,
+            results_problem: None,
             window_closing: None,
             files: Default::default(),
             relay: None,
@@ -218,10 +225,10 @@ impl AppState {
         if let Some(path) = &self.startup_input
             && self.model.error.is_none()
         {
-            self.model.error = Some(format!(
-                "Create or open a project, then import {}",
-                path.display()
-            ));
+            self.report(
+                conditions::Condition::NoProject,
+                format!("Create or open a project, then import {}", path.display()),
+            );
         }
     }
 
@@ -304,6 +311,7 @@ impl AppState {
             self.interacting = interacting;
             changed = true;
         }
+        changed |= self.expire_condition_message();
         let events = self.engine.poll();
         if self.engine.owner().is_some() {
             let status = self.connection_status();
@@ -516,7 +524,7 @@ impl AppState {
                 self.imports.clear();
                 self.pending.clear();
                 if self.remote_project().is_none() {
-                    self.model.error = Some(reason);
+                    self.report(conditions::Condition::WorkerStopped, reason);
                 }
             }
         }

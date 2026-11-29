@@ -1,5 +1,6 @@
 //! Studio owns one connection. An engine becomes available to project reads only
 //! after the worker confirms the marker in the manifest's results folder.
+use super::conditions::Condition;
 use super::*;
 use studio_core::connection::{Owner, Profile, State};
 use studio_core::engine::WorkerCommand;
@@ -13,6 +14,17 @@ pub(super) enum Session {
         owner: Box<Owner>,
         verified: bool,
     },
+}
+
+/// What a connected project still needs before Studio can use its data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ResultsFolder {
+    /// No results folder is chosen yet.
+    Choose,
+    /// The worker is checking the chosen folder.
+    Checking,
+    /// The check failed; another folder must be chosen.
+    Unusable,
 }
 
 impl Session {
@@ -85,7 +97,37 @@ impl Session {
 }
 
 impl AppState {
+    /// What the project's results folder still needs while the connection is up and the project
+    /// cannot yet use its data; `None` when it can, or while the connection itself is not up.
+    pub(crate) fn results_folder_needed(&self) -> Option<ResultsFolder> {
+        let Session::Named { owner, verified } = &self.engine else {
+            return None;
+        };
+        if *verified || !matches!(owner.state(), State::Connected(_)) {
+            return None;
+        }
+        let project = self.project.as_ref()?;
+        Some(if project.document.results.is_none() {
+            ResultsFolder::Choose
+        } else if self.results_problem.is_some() {
+            ResultsFolder::Unusable
+        } else {
+            ResultsFolder::Checking
+        })
+    }
+
     pub(crate) fn connection_status(&self) -> String {
+        let name = self.remote_project().unwrap_or("the connection");
+        match self.results_folder_needed() {
+            Some(ResultsFolder::Choose) => return format!("Choose a results folder on {name}"),
+            Some(ResultsFolder::Checking) => {
+                return format!("Checking the results folder on {name}…");
+            }
+            Some(ResultsFolder::Unusable) => {
+                return format!("Choose another results folder on {name}");
+            }
+            None => {}
+        }
         self.engine.owner().map_or_else(
             || "This computer".into(),
             |owner| owner.status_text(Instant::now()),
@@ -136,6 +178,7 @@ impl AppState {
         let Some(project) = &self.project else { return };
         if let Some(path) = project.document.results.clone() {
             let id = project.document.id.clone();
+            self.results_problem = None;
             self.spawn_local(None, move |_| LocalEvent::Identity(files.request(json!({"type":"project_results","action":"verify","path":path,"project":id})).map(|_| ())));
         } else if let Err(error) = self.choose_results() {
             self.model.error = Some(error);
@@ -154,10 +197,12 @@ impl AppState {
                 .unwrap_or_default();
             self.files.creating = false;
             self.files.panel = files::Panel::Connections;
-            self.model.error = Some(error);
+            self.results_problem = Some(error.clone());
+            self.report(Condition::ResultsFolder, error);
             return;
         }
         *verified = true;
+        self.results_problem = None;
         let Some(engine) = owner.engine() else { return };
         self.imaging.invalidate();
         self.imaging.bind(engine);
@@ -173,6 +218,12 @@ impl AppState {
             .collect();
         for id in unread {
             self.start_metadata(&id, false);
+        }
+        // What the user asked for while the folder was being chosen or checked goes on now.
+        if let Some(purpose) = self.files.after_results.take()
+            && let Err(error) = self.browse(purpose)
+        {
+            self.model.error = Some(error);
         }
     }
 }

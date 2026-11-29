@@ -21,8 +21,12 @@ impl AppState {
 
     pub(super) fn import_selected(&mut self, paths: Vec<(PathBuf, bool)>) {
         let selection = self.selected_inputs();
+        if self.project.is_none() {
+            let message = "Create or open a project before importing scans".into();
+            self.report(super::conditions::Condition::NoProject, message);
+            return;
+        }
         let Some(project) = &mut self.project else {
-            self.model.error = Some("Create or open a project before importing scans".into());
             return;
         };
         let mut metadata = Vec::new();

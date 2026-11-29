@@ -115,6 +115,10 @@ impl Controller {
 
     fn status(&mut self, phase: Phase, message: impl Into<String>) -> bool {
         let message = message.into();
+        // A field's error lasts as long as the settings are invalid.
+        if phase != Phase::Invalid {
+            self.view.issues.clear();
+        }
         let changed = self.view.phase != phase || self.view.message != message;
         self.view.phase = phase;
         self.view.message = message;
@@ -260,6 +264,15 @@ impl AppState {
         let mut changed = self.validation.observe(signature, now);
         self.validation.view.plan_signature = forms::plan_signature(&self.ui, &self.catalog);
         if (!processing && !self.validating_export()) || self.shutting_down {
+            changed |= self.validation.status(Phase::Idle, "");
+            self.model.validation = self.validation.view.clone();
+            return changed;
+        }
+        // With nothing to work on, settings have nothing to be wrong about: the footer says
+        // inputs are needed, and the form shows no errors.
+        if self.model.selection_count() == 0
+            && (self.ui.operation != "simulate" || self.validating_export())
+        {
             changed |= self.validation.status(Phase::Idle, "");
             self.model.validation = self.validation.view.clone();
             return changed;
