@@ -97,62 +97,8 @@ pub(super) fn exercise(root: &Path, scene: &str) {
     state.poll();
     match scene {
         "results-unanswered" | "prepare-empty" => unanswered(state, &mut tx, scene),
-        "results-checking" => {
-            wait(&mut state, "the results check", |_| held.exists());
-            state.poll();
-            assert_eq!(
-                state.connection_status(),
-                "Checking the results folder on Beamline…"
-            );
-            // Add scans waits for the check, without an error, and opens when it passes.
-            state
-                .file_action(Action::Browse(Purpose::Import), &mut tx)
-                .unwrap();
-            assert_eq!(state.model.error, None);
-            if capturing() {
-                return snap(state, scene);
-            }
-            fs::write(root.join("release-check"), "").unwrap();
-            wait(&mut state, "the scan browser", |s| {
-                matches!(&s.files.panel, Panel::Browser(Purpose::Import))
-            });
-            assert_eq!(state.model.error, None);
-        }
-        "results-unusable" => {
-            // The folder was never made for this project: the check fails and says so.
-            wait(&mut state, "the failed check", |s| s.model.error.is_some());
-            assert_eq!(
-                state.connection_status(),
-                "Choose another results folder on Beamline"
-            );
-            // The connection's row offers the one thing it needs.
-            let mut rt = rune::Runtime::new(
-                state,
-                crate::ui::view,
-                (1440., 900.),
-                rune::Env::new(false, 1.),
-            );
-            rt.frame(0.);
-            assert!(
-                rt.elements()
-                    .iter()
-                    .any(|e| e.key.as_deref() == Some("results"))
-            );
-            let mut state = rt.state;
-            if capturing() {
-                return snap(state, scene);
-            }
-            // Once a folder passes, the message about the folder goes with the problem.
-            state.choose_results().unwrap();
-            wait(&mut state, "a writable suggestion", |s| {
-                s.files.listing.is_some() && !s.files.loading
-            });
-            state.file_action(Action::Accept, &mut tx).unwrap();
-            wait(&mut state, "the folder to pass", |s| !s.data_offline());
-            state.poll();
-            assert_eq!(state.model.error, None);
-            assert_eq!(state.connection_status(), "Connected to Beamline");
-        }
+        "results-checking" => checking(state, &mut tx, root, &held, scene),
+        "results-unusable" => unusable(state, &mut tx, scene),
         _ => unreachable!("{scene}"),
     }
 }
@@ -211,6 +157,66 @@ fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
     wait(&mut state, "the scan browser", |s| {
         matches!(&s.files.panel, Panel::Browser(Purpose::Import))
     });
+    assert_eq!(state.model.error, None);
+    assert_eq!(state.connection_status(), "Connected to Beamline");
+}
+
+/// A check held in flight: Add scans waits for it, without an error, and opens when it passes.
+fn checking(mut state: AppState, tx: &mut Tx, root: &Path, held: &Path, scene: &str) {
+    wait(&mut state, "the results check", |_| held.exists());
+    state.poll();
+    assert_eq!(
+        state.connection_status(),
+        "Checking the results folder on Beamline…"
+    );
+    // Add scans waits for the check, without an error, and opens when it passes.
+    state
+        .file_action(Action::Browse(Purpose::Import), tx)
+        .unwrap();
+    assert_eq!(state.model.error, None);
+    if capturing() {
+        return snap(state, scene);
+    }
+    fs::write(root.join("release-check"), "").unwrap();
+    wait(&mut state, "the scan browser", |s| {
+        matches!(&s.files.panel, Panel::Browser(Purpose::Import))
+    });
+    assert_eq!(state.model.error, None);
+}
+
+/// A failed check: its message lasts until another folder passes.
+fn unusable(mut state: AppState, tx: &mut Tx, scene: &str) {
+    // The folder was never made for this project: the check fails and says so.
+    wait(&mut state, "the failed check", |s| s.model.error.is_some());
+    assert_eq!(
+        state.connection_status(),
+        "Choose another results folder on Beamline"
+    );
+    // The connection's row offers the one thing it needs.
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::ui::view,
+        (1440., 900.),
+        rune::Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("results"))
+    );
+    let mut state = rt.state;
+    if capturing() {
+        return snap(state, scene);
+    }
+    // Once a folder passes, the message about the folder goes with the problem.
+    state.choose_results().unwrap();
+    wait(&mut state, "a writable suggestion", |s| {
+        s.files.listing.is_some() && !s.files.loading
+    });
+    state.file_action(Action::Accept, tx).unwrap();
+    wait(&mut state, "the folder to pass", |s| !s.data_offline());
+    state.poll();
     assert_eq!(state.model.error, None);
     assert_eq!(state.connection_status(), "Connected to Beamline");
 }
