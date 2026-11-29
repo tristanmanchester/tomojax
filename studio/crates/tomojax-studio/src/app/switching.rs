@@ -20,12 +20,57 @@ impl AppState {
         opened
     }
 
+    pub(super) fn flush_workspace(&mut self) -> Result<(), String> {
+        let workspace = self.capture_workspace();
+        if let Some(current) = &mut self.project {
+            current.document.workspace = workspace;
+            current
+                .changed()
+                .and_then(|()| current.flush())
+                .map_err(|error| {
+                    format!(
+                        "{} could not be saved, so it stays open: {error}",
+                        current.document.name
+                    )
+                })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn close_project(&mut self) -> Result<(), String> {
+        self.can_switch_project()?;
+        self.flush_workspace()?;
+        self.project = None;
+        self.connection_epoch += 1;
+        self.reset_project_view();
+        self.files = Default::default();
+        self.ui = Default::default();
+        self.model = Default::default();
+        self.engine = session::Session::Closed;
+        self.jobs = Default::default();
+        self.resources = Default::default();
+        self.pending.clear();
+        self.imports.clear();
+        self.imaging.invalidate();
+        self.imaging.detach();
+        self.previews.reset();
+        self.live.clear();
+        self.validation.reset();
+        self.preview_context = Default::default();
+        self.image_key.clear();
+        self.last_context = Value::Null;
+        self.demo = Demo::Off;
+        Ok(())
+    }
+
     pub(super) fn can_switch_project(&self) -> Result<(), String> {
         // Kept previews copy their arrays on a local task while their job runs.
         let running_job = self.project.as_ref().is_some_and(|project| {
             project.document.jobs.iter().any(|job| {
-                job.status == project::JobStatus::Running
-                    && (project.document.connection.is_none() || self.local_job(&job.id))
+                matches!(
+                    job.status,
+                    project::JobStatus::Running | project::JobStatus::Paused
+                ) && (project.document.connection.is_none() || self.local_job(&job.id))
             })
         });
         if !self.jobs.waiting.is_empty()

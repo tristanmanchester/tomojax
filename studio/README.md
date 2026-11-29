@@ -175,6 +175,8 @@ cache/                 # local viewer cache
 
 ## Shortcuts, preferences, and environment variables
 
+With an image focused, I and K move the cursor up and down. J and L move it left and right. Hold Shift with these keys to pan. When measuring on a plane, press Enter at each endpoint. The series chart and the difference-by-view plot use arrow keys to select a scan or view.
+
 Press **Ctrl+K** or click **Search commands** to run any command or open any operation, such as **Alignment**, from the keyboard. Open **Shortcuts** and click **Record** to rebind keys (conflicts and reserved keys are flagged immediately). View undo/redo steps through display and navigation changes without affecting queued or completed jobs.
 
 | Environment variable | Purpose |

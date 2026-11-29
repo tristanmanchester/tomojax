@@ -1,5 +1,5 @@
 //! Edit-time preflight uses the worker's exact operation and rejects obsolete drafts.
-use super::AppState;
+use super::{AppState, recipe};
 use crate::engine::EngineEvent;
 use crate::forms::{self, DraftError, FieldIssue};
 use crate::project::script::ProjectionRoles;
@@ -60,6 +60,7 @@ enum Next {
 
 #[derive(Default)]
 pub struct Controller {
+    run_grid: Option<(Value, [u64; 3])>,
     signature: Option<Value>,
     changed_at: Option<Instant>,
     next: Next,
@@ -75,6 +76,7 @@ impl Controller {
     /// Keep old request ownership while a project or form context is replaced.
     pub(super) fn reset(&mut self) {
         let revision = self.view.revision + 1;
+        self.run_grid = None;
         self.signature = None;
         self.changed_at = None;
         self.next = Next::Validate;
@@ -603,6 +605,40 @@ impl AppState {
         }
     }
 
+    /// A checked reconstruction grid remains useful in the run summary on the other steps.
+    fn run_grid_key(&self) -> Option<Value> {
+        let scan = self.recipe_scan()?;
+        Some(json!([
+            scan.id,
+            scan.path,
+            scan.intent,
+            recipe::effective_open(scan),
+            self.step_settings(scan, studio_core::recipe::Step::Align),
+            self.step_settings(scan, studio_core::recipe::Step::Correct),
+            self.step_settings(scan, studio_core::recipe::Step::Reconstruct)
+        ]))
+    }
+
+    pub(crate) fn planned_run_grid(&self) -> Option<[u64; 3]> {
+        let (key, dims) = self.validation.run_grid.as_ref()?;
+        (self.run_grid_key()?.eq(key)).then_some(*dims)
+    }
+
+    fn accept_plan(&mut self, plan: &Product) {
+        if let Product::ReconstructionPlan { grid, .. } = plan
+            && self.current_step() == Some(studio_core::recipe::Step::Reconstruct)
+        {
+            self.validation.run_grid = self
+                .run_grid_key()
+                .map(|key| (key, [grid.nx as u64, grid.ny as u64, grid.nz as u64]));
+        }
+        self.validation.view.plan = Some(plan.clone());
+        self.validation.view.plan_inputs = self.validation.input_context.clone();
+        self.validation.next = Next::Complete;
+        self.validation
+            .status(Phase::Valid, "Settings and plan checked.");
+    }
+
     /// Returns true only for requests owned by this controller.
     pub(super) fn validation_event(&mut self, event: &EngineEvent) -> bool {
         let EngineEvent::Reply { response, stale } = event else {
@@ -704,11 +740,7 @@ impl AppState {
                         }
                     }
                     (plan, Work::Plan) if plan.is_plan() => {
-                        self.validation.view.plan = Some(output.value.clone());
-                        self.validation.view.plan_inputs = self.validation.input_context.clone();
-                        self.validation.next = Next::Complete;
-                        self.validation
-                            .status(Phase::Valid, "Settings and plan checked.");
+                        self.accept_plan(plan);
                     }
                     _ => {
                         self.validation.next = Next::Complete;

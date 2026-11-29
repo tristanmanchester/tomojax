@@ -413,26 +413,40 @@ pub fn project_menu(state: &AppState) -> El {
         }
     }
     if let Some(project) = &state.model.project {
+        menu = menu.child(menu_item(
+            "menu-project-settings",
+            "Project settings…",
+            Some("Name, location and results folder"),
+            |s, tx| s.dispatch(UiAction::ProjectSettings, tx),
+        ));
         let path = project.path.clone();
-        menu = menu.child(separator().my(4.)).child(
-            menu_item(
-                "menu-show-project-folder",
-                "Show project folder",
-                None,
-                move |s, tx| {
-                    if let Err(e) = tx.open_path(&path) {
-                        s.model.error = Some(format!("Couldn't open the project folder: {e}"));
-                    }
-                },
-            )
+        menu = menu
+            .child(separator().my(4.))
             .child(
-                number(&project.path, 11., muted())
-                    .w_full()
-                    .min_w(0.)
-                    .truncate_middle(),
+                menu_item(
+                    "menu-show-project-folder",
+                    "Show project folder",
+                    None,
+                    move |s, tx| {
+                        if let Err(e) = tx.open_path(&path) {
+                            s.model.error = Some(format!("Couldn't open the project folder: {e}"));
+                        }
+                    },
+                )
+                .child(
+                    number(&project.path, 11., muted())
+                        .w_full()
+                        .min_w(0.)
+                        .truncate_middle(),
+                )
+                .help(&project.path),
             )
-            .help(&project.path),
-        );
+            .child(menu_item(
+                "menu-close-project",
+                "Close project",
+                None,
+                |s, tx| s.dispatch(UiAction::CloseProject, tx),
+            ));
     }
     menu
 }

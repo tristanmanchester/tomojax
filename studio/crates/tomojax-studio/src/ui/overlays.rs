@@ -193,7 +193,7 @@ fn job_actions(job: &JobView, compact: bool) -> El {
 }
 
 fn job_row(state: &AppState, job: &JobView, compact: bool) -> El {
-    let expanded = !compact && state.ui.selected_job.as_deref() == Some(&job.id);
+    let expanded = state.ui.selected_job.as_deref() == Some(&job.id);
     let id = job.id.clone();
     let mut heading = row()
         .gap(12.)
@@ -249,7 +249,8 @@ fn job_row(state: &AppState, job: &JobView, compact: bool) -> El {
                             job.state_label,
                             if expanded { "Hide" } else { "Show" }
                         ))
-                        .focusable(!compact)
+                        .focusable(true)
+                        .expanded(expanded)
                         .focus_ring(1.5, 2., forest())
                         .grow(1.)
                         .min_w(0.)

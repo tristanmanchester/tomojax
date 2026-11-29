@@ -670,7 +670,7 @@ fn detector_columns(scan: &Asset) -> Option<(usize, f64)> {
     Some((columns, pitch))
 }
 
-pub(super) fn effective_open(scan: &Asset) -> Value {
+pub(crate) fn effective_open(scan: &Asset) -> Value {
     let mut parameters = scan.open_parameters.clone();
     let load = load_settings(scan);
     if let Some(load) = load.as_object().filter(|l| !l.is_empty()) {

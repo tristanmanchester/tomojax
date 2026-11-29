@@ -279,9 +279,40 @@ pub fn toggle(
     if checked {
         tick = tick.child(icon(Icon::Check, 13., paper()));
     }
+    binary_control(key, title, checked, enabled, ("checkbox", tick), f)
+}
+
+pub fn switch(
+    key: &str,
+    title: &str,
+    checked: bool,
+    enabled: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let track = el()
+        .size(30., 16.)
+        .radius(8.)
+        .fill(if checked { forest() } else { muted() })
+        .child(
+            el().size(12., 12.)
+                .radius(6.)
+                .fill(paper())
+                .absolute(if checked { 16. } else { 2. }, 2.),
+        );
+    binary_control(key, title, checked, enabled, ("switch", track), f)
+}
+
+fn binary_control(
+    key: &str,
+    title: &str,
+    checked: bool,
+    enabled: bool,
+    (role, tick): (&'static str, El),
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
     row()
         .key(key)
-        .role("checkbox")
+        .role(role)
         .label(title)
         .checked(checked)
         .disabled(!enabled)

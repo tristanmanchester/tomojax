@@ -2,12 +2,18 @@ use super::*;
 
 pub(in crate::ui) fn dialog(state: &AppState) -> El {
     let panel = &state.files;
+    let editing = panel.editing_project;
+    let title = if editing {
+        "Project settings"
+    } else {
+        "New project"
+    };
     let machine = panel.new_connection.as_deref().unwrap_or("this computer");
     let locations = locations(panel);
     let mut form = col()
         .key("new-project-dialog")
         .role("dialog")
-        .label("New project")
+        .label(title)
         .modal(true, |s: &mut AppState| s.files.close_browser())
         .w(540.)
         .max_h(700.)
@@ -18,7 +24,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
         .gap(14.)
         .radius(12.)
         .fill(paper())
-        .child(strong("New project", 22., ink()))
+        .child(strong(title, 22., ink()))
         .child(help(
             "A project keeps your scans, recipes and results together. Its data stays where \
              it lives; this computer keeps the list.",
@@ -46,7 +52,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             "Full path to a new results folder",
             |s| &mut s.files.results_path,
         ))
-        .child(stays_note());
+        .child(if editing { help("Changing the location points Studio at the files you have placed there. Use the folder containing this project’s scans and jobs.") } else { stays_note() });
     if let Some(error) = panel
         .connection_error
         .as_ref()
@@ -76,10 +82,14 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
                     ))
                     .child(action(
                         "create-project",
-                        "Create project",
+                        if editing {
+                            "Save settings"
+                        } else {
+                            "Create project"
+                        },
                         true,
                         !panel.project_name.text.trim().is_empty()
-                            && !panel.results_path.text.trim().is_empty(),
+                            && (editing || !panel.results_path.text.trim().is_empty()),
                         Action::CreateProject,
                     )),
             ),
@@ -151,8 +161,7 @@ fn stays_note() -> El {
         .child(icon(Icon::Info, 13., muted()))
         .child(
             label(
-                "Scan paths only exist on the machine you pick, so a project stays \
-                 there. To work on another machine, make a project there.",
+                "Scans and jobs use paths on the machine you pick. This computer keeps the project file.",
                 11.5,
                 muted(),
             )

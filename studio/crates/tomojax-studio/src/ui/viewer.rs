@@ -4,6 +4,7 @@ mod drag;
 mod empty;
 pub(super) mod fit;
 mod footer;
+mod keyboard;
 mod labels;
 mod marks;
 mod segments;

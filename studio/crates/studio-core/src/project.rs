@@ -610,9 +610,7 @@ impl Project {
         migrate(&mut document)?;
         document.recover();
         if document.connection.is_none() {
-            for directory in ["derived", "inputs", "cache", "kept", "jobs"] {
-                fs::create_dir_all(root.join(directory)).map_err(|e| e.to_string())?;
-            }
+            Self::prepare_local_folders(document.data_root(&root))?;
         } else if document
             .results
             .as_ref()
@@ -663,16 +661,16 @@ impl Project {
         project.changed()?;
         Ok(project)
     }
-    /// Base for lexical data paths. A local project moves with its manifest.
-    pub fn data_root(&self) -> &Path {
-        match self.document.connection {
-            None => &self.root,
-            Some(_) => self
-                .document
-                .results
-                .as_ref()
-                .map_or(Path::new(""), WorkerPath::lexical),
+    pub fn prepare_local_folders(root: &Path) -> Result<(), String> {
+        for directory in ["derived", "inputs", "cache", "kept", "jobs"] {
+            fs::create_dir_all(root.join(directory)).map_err(|e| e.to_string())?;
         }
+        Ok(())
+    }
+
+    /// Base for stored paths. By default a local project's data moves with its manifest.
+    pub fn data_root(&self) -> &Path {
+        self.document.data_root(&self.root)
     }
 
     pub fn resolve(&self, path: &WorkerPath) -> WorkerPath {

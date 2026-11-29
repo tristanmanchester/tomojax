@@ -39,6 +39,121 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    pub(in crate::app) fn project_dialog(
+        &mut self,
+        editing: bool,
+        tx: &mut Tx,
+    ) -> Result<(), String> {
+        self.file_action(Action::Connections(true), tx)?;
+        self.files.editing_project = editing;
+        if editing {
+            self.edit_project_settings()?;
+        } else {
+            self.files.project_name = Default::default();
+            self.files.new_connection = None;
+            self.files.results_path = TextEdit::new(self.default_results_folder());
+        }
+        tx.focus_when_shown("project-name", true);
+        Ok(())
+    }
+
+    fn edit_project_settings(&mut self) -> Result<(), String> {
+        let project = self.project.as_ref().ok_or("Open a project")?;
+        self.files.project_name = TextEdit::new(&project.document.name);
+        self.files.new_connection = project.document.connection.clone();
+        let folder = project
+            .document
+            .requested_results
+            .as_ref()
+            .map_or(project.data_root(), WorkerPath::lexical);
+        self.files.results_path = TextEdit::new(folder.display().to_string());
+        Ok(())
+    }
+
+    pub(super) fn save_project_settings(&mut self) -> Result<(), String> {
+        let project = self.project.as_ref().ok_or("Open a project")?;
+        let name = self.files.project_name.text.trim().to_owned();
+        if name.is_empty() {
+            return Err("Enter a project name".into());
+        }
+        let folder = Path::new(self.files.results_path.text.trim());
+        let connection = self.files.new_connection.clone();
+        let old = project
+            .document
+            .requested_results
+            .as_ref()
+            .map_or(project.data_root(), WorkerPath::lexical);
+        let moved = connection != project.document.connection || folder != old;
+        if moved {
+            self.can_switch_project()?;
+            if project.document.jobs.iter().any(|j| j.status.active()) {
+                return Err(
+                    "Wait for the project's jobs to finish before changing its location.".into(),
+                );
+            }
+            if !folder.is_absolute() || folder.file_name().is_none() {
+                return Err("Enter the full path of the results folder".into());
+            }
+            if connection.is_none() {
+                if project
+                    .document
+                    .jobs
+                    .iter()
+                    .any(|j| j.script.is_some() && !folder.join("jobs").join(&j.id).is_dir())
+                    || project.document.assets.iter().any(|a| {
+                        a.path.lexical().is_relative() && !folder.join(a.path.lexical()).exists()
+                    })
+                {
+                    return Err(
+                        "Choose the folder holding this project's jobs and managed scans.".into(),
+                    );
+                }
+                if folder != project.root && folder.join(project::MANIFEST).exists() {
+                    return Err("This folder belongs to another project.".into());
+                }
+                Project::prepare_local_folders(folder)?;
+            }
+        }
+        let project = self.project.as_mut().ok_or("Open a project")?;
+        let previous = project.document.clone();
+        project.document.name = name.clone();
+        if moved {
+            let empty = project.document.jobs.is_empty() && project.document.assets.is_empty();
+            project.document.connection = connection;
+            if project.document.connection.is_some() && empty {
+                project.document.results = None;
+                project.document.requested_results = Some(folder.into());
+            } else {
+                project.document.results = Some(
+                    if folder == project.root && project.document.connection.is_none() {
+                        ".".into()
+                    } else {
+                        folder.into()
+                    },
+                );
+                project.document.requested_results = None;
+            }
+        }
+        if let Err(error) = project.changed().and_then(|()| project.flush()) {
+            project.document = previous;
+            project.changed()?;
+            return Err(error);
+        }
+        self.recent_names.insert(project.root.clone(), name);
+        self.files.close_browser();
+        if moved {
+            self.connection_epoch += 1;
+            self.previews.reset();
+            self.validation.reset();
+            self.live.clear();
+            self.form_context = Default::default();
+            self.select_project_source();
+            self.image_key.clear();
+            self.refresh_images();
+        }
+        Ok(())
+    }
+
     pub(super) fn create_from_dialog(&mut self) -> Result<(), String> {
         let name = self.files.project_name.text.trim().to_owned();
         if name.is_empty() {

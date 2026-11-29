@@ -107,13 +107,9 @@ impl AppState {
             UiAction::StackRole(volume) => self.ui.stack.volume = volume,
             UiAction::OpenStack => self.open_stack()?,
             UiAction::Files(action) => self.file_action(action, tx)?,
-            UiAction::NewProject => {
-                self.file_action(files::Action::Connections(true), tx)?;
-                self.files.project_name = Default::default();
-                self.files.new_connection = None;
-                self.files.results_path = rune::TextEdit::new(self.default_results_folder());
-                tx.focus_when_shown("project-name", true);
-            }
+            UiAction::NewProject => self.project_dialog(false, tx)?,
+            UiAction::CloseProject => self.close_project()?,
+            UiAction::ProjectSettings => self.project_dialog(true, tx)?,
             UiAction::OpenProject => Self::open_existing_dialog(tx),
             UiAction::OpenRecent(path) => self.open_project(Path::new(&path), false)?,
             UiAction::OpenDemo => {

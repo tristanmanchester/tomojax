@@ -265,6 +265,7 @@ pub fn recipe_chip(state: &AppState) -> El {
     chip.child(icon(Icon::Down, 13., muted()))
 }
 
+mod estimates;
 mod origin;
 pub use origin::{result_strip, variant_banner};
 mod align;
@@ -283,7 +284,7 @@ pub fn run_panel(state: &AppState) -> El {
     let ran: Vec<_> = steps.iter().map(|(s, _)| s.title()).collect();
     let edits = state.edited_steps();
     let changed = if edits.is_empty() {
-        "Nothing; the recipe as saved".to_owned()
+        "Saved recipe".to_owned()
     } else {
         edits
             .iter()
@@ -297,15 +298,16 @@ pub fn run_panel(state: &AppState) -> El {
         .map_or_else(|| "Off".to_owned(), |(_, v)| fit_words(&v["fit"]));
     let place = state.remote_project();
     let writes = match place {
-        Some(name) => format!("A new volume in the results folder on {name}"),
-        None => "A new volume in the results folder".to_owned(),
+        Some(name) => format!("Volume in the results folder on {name}"),
+        None => "Volume in the results folder".to_owned(),
     };
     let resources = state.job_resources(RUN);
     let rows = [
-        ("Runs", ran.join(", then ")),
         ("Changed", changed),
         ("Align", align),
         ("Writes", writes),
+        ("Size", estimates::size(state, &steps)),
+        ("Takes", estimates::takes(state, scan, &steps, &resources)),
     ];
     let line = |k: &str, v: El| {
         row()
@@ -315,7 +317,7 @@ pub fn run_panel(state: &AppState) -> El {
             .child(label(k, 11.5, muted()).w(60.))
             .child(v.grow(1.).min_w(0.))
     };
-    let mut summary = col().key("run-summary").gap(5.).w_full();
+    let mut summary = col().key("run-summary").gap(3.).w_full();
     for (k, v) in rows {
         summary = summary.child(line(k, label(v, 11.5, ink()).wrap()));
     }
@@ -360,6 +362,7 @@ pub fn run_panel(state: &AppState) -> El {
             ready,
             UiAction::RunRecipe,
         )
+        .help(ran.join(", then "))
         .w_full()
         .h(40.),
     )

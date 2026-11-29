@@ -41,7 +41,7 @@ pub(super) fn sections(state: &AppState) -> [El; 3] {
     let has_box = state.slice_box().is_some();
     let clip = col()
         .gap(4.)
-        .child(toggle(
+        .child(switch(
             "only-box",
             "Show only the box",
             has_box && display.only_box,

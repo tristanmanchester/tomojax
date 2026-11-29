@@ -102,6 +102,7 @@ VIEWS = ("start", *(workspace.lower() for workspace in PROJECT_VIEWS))
 # it starts from: menus, recipe steps, volume modes, series and the questions Studio asks.
 MENU_VIEWS = {
     "project-menu": "prepare",
+    "project-settings": "prepare",
     "location-menu": "prepare",
     "activity": "prepare",
     "new-project": "prepare",

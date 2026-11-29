@@ -41,6 +41,7 @@ pub(crate) struct FilePanel {
     pub panel: Panel,
     pub names: Vec<String>,
     pub creating: bool,
+    pub editing_project: bool,
     pub project_name: TextEdit,
     pub results_path: TextEdit,
     pub new_connection: Option<String>,
@@ -89,6 +90,7 @@ impl Default for FilePanel {
             panel: Panel::Closed,
             names: vec![],
             creating: false,
+            editing_project: false,
             project_name: Default::default(),
             results_path: Default::default(),
             new_connection: None,
@@ -122,6 +124,7 @@ impl FilePanel {
         self.review = None;
         self.new_connection = None;
         self.creating = false;
+        self.editing_project = false;
         self.panel = Panel::Closed;
         self.transfer = None;
         self.listing = None;
@@ -366,7 +369,11 @@ impl AppState {
                     .collect();
                 self.files.panel = Panel::Connections;
                 self.files.creating = creating;
+                if !creating {
+                    self.files.editing_project = false;
+                }
             }
+            Action::CreateProject if self.files.editing_project => self.save_project_settings()?,
             Action::CreateProject => self.create_from_dialog()?,
             Action::Choose(connection) => {
                 if let Some(name) = &connection
