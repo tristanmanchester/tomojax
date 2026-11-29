@@ -14,6 +14,12 @@ pub struct Field {
 const SPECIFIC: &[(&str, &str, &str, &str)] = &[
     (
         "CorrectionPreview",
+        "reconstruct_slice",
+        "Reconstruct a slice",
+        "Compare the middle slice before and after correction.",
+    ),
+    (
+        "CorrectionPreview",
         "paired",
         "Match corrected pixels",
         "Show the input on the same detector grid and retained views as the corrected image.",

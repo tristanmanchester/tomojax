@@ -875,6 +875,25 @@ fn each_recipe_step_previews_its_settings() {
                 .as_ref()
                 .is_some_and(|p| p.operation == operation && p.has_image)
         });
+        if step == Step::Correct {
+            state.ui.main_view = PlaneKind::Axial;
+            for corrections in [json!([]), json!([{"type":"Rings"}])] {
+                state.set_operation("correct", Some(&json!({"corrections": corrections})));
+                let expected = forms::parameters(&state.ui, &state.catalog).unwrap();
+                assert_eq!(expected["corrections"][0]["type"], corrections[0]["type"]);
+                drive(&mut state, "corrected slice", &|s| {
+                    s.previews
+                        .current(crate::previews::PreviewKind::Corrections)
+                        .is_some_and(|p| {
+                            p.parameters["reconstruct_slice"] == true
+                                && p.parameters["corrections"] == expected["corrections"]
+                        })
+                        && s.split.is_some()
+                        && s.spatial_preview(PlaneKind::Axial).is_some()
+                });
+                assert_eq!(state.ui.main_view, PlaneKind::Axial);
+            }
+        }
         assert!(state.model.error.is_none(), "{:?}", state.model.error);
     }
     // A fit beyond the centre previews on a binned copy when asked, and finds the centre.

@@ -14,7 +14,7 @@ impl AppState {
             (
                 Some(Step::Correct),
                 Some(PreviewKind::Corrections),
-                PlaneKind::Projection | PlaneKind::Sinogram
+                PlaneKind::Axial | PlaneKind::Projection | PlaneKind::Sinogram
             ) | (
                 Some(Step::Align),
                 Some(PreviewKind::Align),
@@ -38,6 +38,10 @@ impl AppState {
             .shown
             .arrays()
             .and_then(|arrays| arrays.get("before"))
+            .filter(|array| {
+                self.current_step() != Some(studio_core::recipe::Step::Correct)
+                    || (array.shape.len() == 2) == (self.ui.main_view == PlaneKind::Axial)
+            })
         else {
             self.imaging.clear(6);
             return;
@@ -75,7 +79,13 @@ impl AppState {
             } else {
                 self.compare_window(7).unwrap_or(right.statistics.window)
             };
-            let windows = [left_window, right_window];
+            let windows = if self.current_step() == Some(studio_core::recipe::Step::Correct)
+                && self.ui.main_view == PlaneKind::Axial
+            {
+                [right_window; 2]
+            } else {
+                [left_window, right_window]
+            };
             let key = (
                 [left.content_id(), right.content_id()],
                 fraction.to_bits(),

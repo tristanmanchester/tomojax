@@ -5519,7 +5519,7 @@
     },
     "CorrectionPreview": {
       "title": "CorrectionPreview",
-      "description": "Inspect original view IDs and corrected rows in a binned half-open interval.",
+      "description": "Compare corrections on detector rows or on a reconstructed middle slice.",
       "type": "object",
       "properties": {
         "type": {
@@ -5631,6 +5631,10 @@
           "items": false
         },
         "paired": {
+          "type": "boolean",
+          "default": false
+        },
+        "reconstruct_slice": {
           "type": "boolean",
           "default": false
         }

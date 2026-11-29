@@ -198,13 +198,9 @@ impl AppState {
             .flat_map(|array| array.artifacts().map(str::to_owned))
             .collect();
         let arrays = match &output.value {
-            Product::CorrectionPreview {
-                before,
-                after,
-                views,
-            } => vec![("before", before), ("after", after), ("views", views)],
-            Product::Sweep { planes } => vec![("sweep", planes)],
-            Product::Plane { plane } => vec![("plane", plane)],
+            Product::CorrectionPreview { .. } | Product::Sweep { .. } | Product::Plane { .. } => {
+                super::previewing::preview_arrays(&output.value)
+            }
             Product::Projections { projections } => vec![("projections", projections)],
             Product::Volume { volume } => vec![("volume", volume)],
             Product::Region {

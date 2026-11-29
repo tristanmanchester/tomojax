@@ -323,11 +323,14 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
         // A recipe step switches between the views it is judged in, in place of thumbnails.
         let views: Vec<_> = [
             (PlaneKind::Axial, "Slice"),
-            (PlaneKind::Projection, "Frames"),
             (PlaneKind::Sinogram, "Sinogram"),
+            (PlaneKind::Projection, "Frames"),
         ]
         .into_iter()
-        .filter(|(plane, _)| state.model.planes.get(plane).is_some_and(|p| p.available))
+        .filter(|(plane, _)| {
+            state.current_step() == Some(studio_core::recipe::Step::Correct)
+                || state.model.planes.get(plane).is_some_and(|p| p.available)
+        })
         .map(|(plane, title)| {
             Segment::new(
                 format!("view-{}", title.to_lowercase()),

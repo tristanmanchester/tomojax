@@ -209,6 +209,9 @@ impl AppState {
         let operation = step.operation();
         self.set_operation(operation, values.as_ref());
 
+        if step == Step::Correct {
+            self.ui.main_view = PlaneKind::Sinogram;
+        }
         if step == Step::Load
             && let Some(scan) = self.recipe_scan()
         {

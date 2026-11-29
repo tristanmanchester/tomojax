@@ -70,8 +70,8 @@ pub(crate) fn kind(operation: &str) -> Option<PreviewKind> {
 }
 
 impl AppState {
-    /// The preview a recipe step shows as its settings change: Correct a row of corrected
-    /// projections, Reconstruct the middle slice, and Align with only the centre to fit a sweep
+    /// The preview a recipe step shows as its settings change: Correct a detector band
+    /// or a reconstructed slice, Reconstruct the middle slice, and Align with only the centre to fit a sweep
     /// of trial centres reconstructed with the scan's Reconstruct settings.
     fn step_preview(&self) -> Option<(PreviewKind, Result<Value, String>)> {
         let step = self.current_step()?;
@@ -116,6 +116,7 @@ impl AppState {
                     let middle = rows / 2;
                     let half = (rows / 8).clamp(1, 16);
                     settings["paired"] = json!(true);
+                    settings["reconstruct_slice"] = json!(self.ui.main_view == PlaneKind::Axial);
                     settings["rows"] =
                         json!([middle.saturating_sub(half), (middle + half).min(rows)]);
                     settings
@@ -329,13 +330,12 @@ impl AppState {
                         });
                     self.preview_context.shown.supersede(held);
                     self.preview_context.signature = signature.clone();
-                    // The pending image has no pixels from a previous parameter value.
-                    self.ui.main_view = if kind == PreviewKind::Corrections {
-                        // Rings and stripes show plainest in the sinogram.
-                        if self.current_step().is_some() {
-                            PlaneKind::Sinogram
-                        } else {
-                            PlaneKind::Projection
+                    self.ui.main_view = if kind == PreviewKind::Corrections
+                        && parameters["reconstruct_slice"] != true
+                    {
+                        match self.ui.main_view {
+                            PlaneKind::Sinogram => PlaneKind::Sinogram,
+                            _ => PlaneKind::Projection,
                         }
                     } else {
                         match parameters["axis"].as_str().unwrap_or("z") {
@@ -378,7 +378,7 @@ impl AppState {
                     && !matches!(&self.preview_context.shown,
                         Shown::Result { request, .. } if *request == current.request)
                 {
-                    let arrays = preview_arrays(&current.output.value);
+                    let arrays = owned_preview_arrays(&current.output.value);
                     self.preview_context.shown = Shown::Result {
                         request: current.request.clone(),
                         arrays,
@@ -493,24 +493,29 @@ impl AppState {
 }
 
 /// The images a preview's result shows, by name.
-fn preview_arrays(product: &Product) -> BTreeMap<String, ArrayDescriptor> {
+pub(super) fn preview_arrays(product: &Product) -> Vec<(&str, &ArrayDescriptor)> {
     match product {
-        Product::Plane { plane } => BTreeMap::from([("plane".into(), plane.clone())]),
-        Product::Sweep { planes } => BTreeMap::from([("sweep".into(), planes.clone())]),
+        Product::Plane { plane } => vec![("plane", plane)],
+        Product::Sweep { planes } => vec![("sweep", planes)],
         Product::CorrectionPreview {
             before,
             after,
             views,
-        } => BTreeMap::from([
-            ("before".into(), before.clone()),
-            ("after".into(), after.clone()),
-            ("views".into(), views.clone()),
-        ]),
-        Product::AlignPreview { before, after, .. } => BTreeMap::from([
-            ("before".into(), before.clone()),
-            ("after".into(), after.clone()),
-        ]),
-        Product::Region { arrays, .. } => arrays.clone(),
-        _ => BTreeMap::new(),
+        } => [("before", before), ("after", after)]
+            .into_iter()
+            .chain(views.iter().map(|v| ("views", v)))
+            .collect(),
+        Product::AlignPreview { before, after, .. } => vec![("before", before), ("after", after)],
+        Product::Region { arrays, .. } => {
+            arrays.iter().map(|(name, a)| (name.as_str(), a)).collect()
+        }
+        _ => Vec::new(),
     }
+}
+
+fn owned_preview_arrays(product: &Product) -> BTreeMap<String, ArrayDescriptor> {
+    preview_arrays(product)
+        .into_iter()
+        .map(|(name, array)| (name.to_owned(), array.clone()))
+        .collect()
 }

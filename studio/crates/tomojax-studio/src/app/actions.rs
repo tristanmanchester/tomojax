@@ -698,6 +698,7 @@ impl AppState {
         self.remember_view();
         self.ui.volume_mode = mode;
         self.ui.main_view = match (mode, plane) {
+            (_, plane) if self.current_step().is_some() => plane,
             (VolumeMode::ThreeD, _) => PlaneKind::Volume,
             (VolumeMode::Planes | VolumeMode::Both, PlaneKind::Volume) => PlaneKind::Axial,
             (_, plane) => plane,
