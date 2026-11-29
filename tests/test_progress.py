@@ -926,7 +926,7 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry(tmp_path):
     assert isinstance(events[-1], progress.Advanced)
 
 
-@pytest.mark.parametrize("at", [1, 4])
+@pytest.mark.parametrize("at", ["first row batch", "last view batch"])
 def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkeypatch, at):
     import threading
 
@@ -938,15 +938,21 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
     monkeypatch.setattr("tomojax.corrections._row_slabs.SLAB_BYTES", 4 * 11 * 8)
     events, token, owner = [], progress.Control(), get_ident()
     workers = set(threading.enumerate())
+    units = {}
 
     def observe(event):
         assert get_ident() == owner
         events.append(event)
-        if isinstance(event, progress.Advanced) and event.done == at:
+        if isinstance(event, progress.Started):
+            units[event.task] = event.unit
+        if isinstance(event, progress.Advanced) and (
+            (at == "first row batch" and event.done == 1)
+            or (units[event.task] == "view batches" and event.done == event.total)
+        ):
             token.cancel()
 
     with progress.watch(observe, control=token):
-        if at == 1:
+        if at == "first row batch":
             with pytest.raises(progress.Canceled):
                 frames.corrected(Rings())
         else:
@@ -958,10 +964,10 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
     assert [(e.label, e.unit, e.total) for e in groups] == [
         ("fit rings", "row batches", 4),
         ("flat dark, log, rings", "view batches", 1),
-    ][: 1 if at == 1 else 2]
+    ][: 1 if at == "first row batch" else 2]
     done = [e.done for e in events if isinstance(e, progress.Advanced)]
-    assert done == ([1] if at == 1 else [1, 2, 3, 4, 1])
-    assert events[-1].status == ("canceled" if at == 1 else "done")
+    assert done == ([1] if at == "first row batch" else [1, 2, 3, 4, 1])
+    assert events[-1].status == ("canceled" if at == "first row batch" else "done")
     assert set(threading.enumerate()) <= workers
 
 

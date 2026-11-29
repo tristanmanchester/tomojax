@@ -250,7 +250,8 @@ def test_automatic_batch_budget_preserves_workspace_steps() -> None:
 
     assert frame_batch_size(1000, 512, 512, ()) == 256
     assert frame_batch_size(7, 512, 512, ()) == 7
-    assert frame_batch_size(10, 4096, 4096, ()) == 1
+    assert frame_batch_size(10, 4096, 4096, ()) == 4
+    assert frame_batch_size(10, 8192, 8192, ()) == 1
     phase = Paganin(delta_beta=100, distance=0.1, energy_kev=20, pixel_size=1e-6)
     pixels = 512 * 512 + phase.workspace_pixels(512, 512)
     assert frame_batch_size(1000, 512, 512, (phase,)) == (256 << 20) // (4 * pixels)
