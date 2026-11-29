@@ -136,23 +136,23 @@ fast-typecheck:
 architecture-check:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_architecture.py
 
-ci:
-    uv lock --check
-    uv run --no-sync ruff format --check src tests tools examples {{benchmark_scripts}}
-    uv run --no-sync ruff check src tests tools examples {{benchmark_scripts}}
-    uv run --no-sync basedpyright
-    JAX_PLATFORMS=cpu uv run --no-sync python tools/check_docstrings.py
-    uv run --no-sync lint-imports --config .importlinter
-    uv run --no-sync python tools/check_public_imports.py
-    rm -rf dist
-    uv build
-    uv run --no-sync twine check --strict dist/*
-    uv run --no-sync python tools/smoke_installed_wheel.py
-    uv run --no-sync python tools/smoke_cli_workflow.py
-    uv run --no-sync python examples/simulate_and_reconstruct.py
-    uv run --no-sync python tools/smoke_accelerator.py
+# The installed wheel runs in a temporary CPU environment. The checkout smoke
+# tests share the selected accelerator and run in sequence.
+[private]
+[parallel]
+ci-preflight: lock-check format-check lint typecheck docstrings imports package
+
+ci: ci-preflight smoke examples accelerator-smoke
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu and not slow" {{parallel}}
     just benchmark-smoke
+
+# Full local merge gate on a CUDA machine. ci includes the architecture
+# ratchets, formatting, types, imports, and docstrings.
+merge-gate:
+    uv sync --locked --extra cuda12 --dev
+    uv run --no-sync python tools/build_wire_options.py --check
+    uv run --no-sync python tools/build_wire_schemas.py --check
+    just docs studio-check ci test-cuda studio-verify
 
 surface-check:
     uv lock --check
