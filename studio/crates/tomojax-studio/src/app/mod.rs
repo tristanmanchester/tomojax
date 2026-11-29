@@ -521,7 +521,7 @@ impl AppState {
                 self.disconnect_interactive();
                 self.live.disconnected();
                 self.model.backend.ready = false;
-                self.model.backend.status = "Worker disconnected".into();
+                self.model.backend.status = "Disconnected from TomoJAX".into();
                 self.jobs = JobSession::default();
                 self.imports.clear();
                 self.pending.clear();
@@ -578,10 +578,7 @@ impl AppState {
     }
 
     fn send(&mut self, command: Value, pending: Pending) -> Result<String, String> {
-        let engine = self
-            .engine
-            .as_mut()
-            .ok_or("The TomoJAX worker is not connected")?;
+        let engine = self.engine.as_mut().ok_or("TomoJAX isn't connected")?;
         let id = engine.request(command, None)?;
         self.pending.insert(id.clone(), pending);
         Ok(id)

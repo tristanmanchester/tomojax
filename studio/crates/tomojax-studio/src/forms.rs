@@ -617,9 +617,12 @@ mod tests {
         assert_eq!(sentence("reconstruction"), "Reconstruction");
         assert_eq!(sentence(""), "");
         assert_eq!(crate::ui::unit_name("geometry_length"), "scan unit");
-        assert_eq!(crate::ui::unit_name("degree"), "degree");
+        assert_eq!(crate::ui::unit_name("degree"), "°");
         assert_eq!(crate::ui::unit_name("counts_per_line_integral"), "counts");
-        assert_eq!(crate::ui::unit_name("working_pixel"), "working px");
+        assert_eq!(
+            crate::ui::unit_name("working_pixel"),
+            "px at working resolution"
+        );
         assert_eq!(crate::ui::unit_name("1"), "");
     }
 

@@ -419,15 +419,12 @@ fn native_job_record_keeps_nested_progress_units_plots_and_critical_notes() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("2 / 12 steps · paused"), "{text}");
-    assert!(text.contains("ETA 30.0 s of active work · paused"));
+    assert!(text.contains("About 30 s left · paused"));
     assert!(text.contains("Recorded numerical warning"));
     for task in 1..=3 {
         find(&runtime, &format!("task-run-1-{task}"));
     }
-    for (metric, title) in [
-        ("objective", "Alignment objective"),
-        ("pose_step_rms", "Accepted pose step"),
-    ] {
+    for (metric, title) in [("objective", "Fit error"), ("pose_step_rms", "Pose change")] {
         let plot = find(&runtime, &format!("metric-plot-{metric}"));
         let unit = &crate::progress::metric_registry()[metric].unit;
         assert_eq!(
@@ -712,7 +709,7 @@ fn compare_switches_planes_and_modes_and_offers_no_export() {
 #[test]
 fn split_and_difference_need_one_shared_grid() {
     let (_directory, state) = comparison_state(Some(
-        "Grids differ: slices are matched by index, not position",
+        "The volumes have different grids, so slices are paired by number, not by position",
     ));
     let rt = runtime(state, (1540., 980.));
     assert!(find(&rt, "compare-mode-side-by-side").focusable);
@@ -905,7 +902,7 @@ fn a_close_waiting_for_a_checkpoint_says_so_and_offers_quit_now() {
     assert!(dialog.visible[2] > 300., "{dialog:?}");
     assert_eq!(
         dialog.label.as_deref(),
-        Some("Saving a checkpoint before closing")
+        Some("Saving progress before closing")
     );
     assert!(find(&saving, "quit-now").focusable);
     assert!(

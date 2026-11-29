@@ -10,9 +10,10 @@ pub fn unit_name(unit: &str) -> &str {
         "counts_per_line_integral" => "counts",
         "line_integral" => "line integral",
         "native_pixel" => "detector px",
-        "working_pixel" => "working px",
+        "working_pixel" => "px at working resolution",
         "pixel" => "px",
-        "noise_sigma" => "noise SD",
+        "degree" => "°",
+        "noise_sigma" => "× noise level",
         other => other,
     }
 }
@@ -29,6 +30,20 @@ pub fn coordinate(name: &str, value: f64, unit: &str) -> Option<String> {
                 .trim_end()
                 .to_owned(),
         ),
+    }
+}
+
+/// A time remaining as people say it: `40 s`, `12 min`, `3.5 h`, `32 h`.
+pub fn time_left(seconds: f64) -> String {
+    let seconds = seconds.max(0.);
+    if seconds < 60. {
+        format!("{seconds:.0} s")
+    } else if seconds < 3600. {
+        format!("{:.0} min", seconds / 60.)
+    } else if seconds < 36000. {
+        format!("{:.1} h", seconds / 3600.)
+    } else {
+        format!("{:.0} h", seconds / 3600.)
     }
 }
 

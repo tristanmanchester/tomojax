@@ -1,5 +1,13 @@
 //! The plain-language formatters for positions and file sizes.
-use super::{coordinate, files::file_size, forms::split_headline, platform_name};
+use super::{coordinate, files::file_size, forms::split_headline, platform_name, time_left};
+
+#[test]
+fn time_left_reads_in_the_largest_whole_unit() {
+    assert_eq!(time_left(30.), "30 s");
+    assert_eq!(time_left(720.), "12 min");
+    assert_eq!(time_left(12_600.), "3.5 h");
+    assert_eq!(time_left(116_917.), "32 h");
+}
 
 #[test]
 fn slice_positions_drop_padding_and_name_units() {

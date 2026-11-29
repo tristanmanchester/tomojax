@@ -21,7 +21,7 @@ impl AppState {
         job.telemetry = preview.telemetry;
         job.status = JobStatus::Running;
         job.started = Some(now_ms());
-        job.stage = "Keeping interactive preview".into();
+        job.stage = "Keeping the preview".into();
         job.kept_preview = Some(crate::project::KeptPreviewContext {
             request: preview.request,
             revision: preview.revision,
@@ -221,7 +221,7 @@ impl AppState {
             }
             _ => {
                 self.retire_output(&output);
-                self.fail_job(job, "This output has no persistable array", false);
+                self.fail_job(job, "This result has no data that can be kept", false);
                 return;
             }
         };
@@ -249,7 +249,7 @@ impl AppState {
                 self.retire_output(&output);
                 self.fail_job(
                     job,
-                    "This array's storage can't be copied into a project",
+                    "This result's data can't be copied into the project",
                     false,
                 );
                 return;
@@ -285,7 +285,7 @@ impl AppState {
         let handle = output.value.handle().map(str::to_owned);
         if let Some(job) = self.project.as_mut().and_then(|p| p.document.job_mut(job)) {
             job.destination = Some(destination.clone().into());
-            job.stage = "Copying preview arrays into project".into();
+            job.stage = "Copying the preview into the project".into();
             job.progress = None;
         }
         self.mark_dirty();
@@ -431,7 +431,7 @@ impl JobView {
         let state_label = if job.status == JobStatus::Queued && waiting {
             "Waiting to submit"
         } else if job.status == JobStatus::Queued && script.is_some_and(|s| s.seen.is_none()) {
-            "Awaiting confirmation"
+            "Waiting for TomoJAX to confirm"
         } else {
             job.status.title()
         };

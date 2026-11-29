@@ -110,7 +110,7 @@ impl AppState {
             return Err("Choose an interactive preview operation".into());
         }
         if !self.model.backend.ready {
-            return Err("Wait for the TomoJAX worker to become ready".into());
+            return Err("Wait for TomoJAX to start".into());
         }
         self.ui.workspace = Workspace::for_operation(operation);
         self.preview_context.suppressed = None;
@@ -188,7 +188,7 @@ impl AppState {
             let parameters = forms::parameters(&self.ui, &self.catalog);
             let mut message = None;
             if input.is_none() {
-                message = Some("Select a source scan for this preview".to_owned());
+                message = Some("Select a scan to preview".to_owned());
             } else if let Err(error) = &parameters {
                 message = Some(error.clone());
             } else if !self.model.backend.ready {
@@ -357,7 +357,7 @@ impl AppState {
             .as_ref()
             .is_some_and(|preview| preview.can_keep)
         {
-            return Err("Wait for the current settings and source to produce a preview".into());
+            return Err("Wait for the preview to finish".into());
         }
         let kind = self
             .preview_context

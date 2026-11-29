@@ -47,9 +47,9 @@ pub fn controls(state: &AppState) -> El {
         body = body
             .child(slider(
                 "preview-center",
-                "Single center offset",
+                "Center offset",
                 ((center + width) / (2. * width)) as f32,
-                &format!("{center:+.3} input px"),
+                &format!("{center:+.3} px"),
                 state.model.backend.ready && span.is_some(),
                 move |value| {
                     UiAction::SetPreviewCenter(
@@ -66,13 +66,13 @@ pub fn controls(state: &AppState) -> El {
                         input(
                             "preview-span",
                             &state.ui.preview_span,
-                            "Center slider half-range in input detector pixels",
+                            "How far the slider reaches each way, in detector pixels",
                             "",
                             |state| &mut state.ui.preview_span,
                         )
                         .w(62.),
                     )
-                    .child(label("input px", 11., muted())),
+                    .child(label("px", 11., muted())),
             );
     }
     if let Some(path) = &preview.error_path {
@@ -146,7 +146,7 @@ pub fn footer(state: &AppState) -> El {
     if let Some(job) = state.preview_blocker() {
         body = body
             .child(help(if job.status == JobStatus::Paused {
-                "A paused job holds the worker. Resume or cancel it to run previews."
+                "A paused job is holding TomoJAX. Resume or cancel it to run previews."
             } else {
                 "Previews run after this job."
             }))
@@ -209,7 +209,7 @@ pub fn status_bar(state: &AppState) -> El {
             if preview.has_image {
                 "Temporary preview"
             } else {
-                "Preview pending"
+                "Waiting for preview"
             },
             11.,
             forest(),

@@ -24,7 +24,7 @@ mod welcome;
 
 use crate::AppState;
 use controls::*;
-pub(crate) use format::{compact_number, coordinate, unit_name};
+pub(crate) use format::{compact_number, coordinate, time_left, unit_name};
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
 use tokens::*;
@@ -137,7 +137,7 @@ fn topbar(state: &AppState, narrow: bool, leading: f32) -> El {
     if state.model.project.is_some() {
         bar = bar.child(icon_button(
             "toggle-tree",
-            "Show or hide project navigator",
+            "Show or hide the scan list",
             Icon::Tree,
             true,
             |s, _| s.ui.tree_open = !s.ui.tree_open,
@@ -519,7 +519,7 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
         name = name.child(icon(Icon::Check, 13., forest()));
     }
     let subtitle = if asset.missing {
-        "Source missing".to_owned()
+        "Scan file missing".to_owned()
     } else if let Some(operation) = &asset.operation {
         crate::operations::title(operation).to_owned()
     } else if asset.simulated {
@@ -661,7 +661,7 @@ fn statusbar(state: &AppState) -> El {
         bar = bar
             .child(label(
                 format!(
-                    "Copying {} source{} into the project",
+                    "Copying {} scan file{} into the project",
                     state.copying,
                     if state.copying == 1 { "" } else { "s" }
                 ),

@@ -336,7 +336,7 @@ impl Previews {
                 Ok(Some(source)) => source,
                 Ok(None) => {
                     slot.status.phase = PreviewPhase::Opening;
-                    slot.status.message = "Opening source for interactive work".into();
+                    slot.status.message = "Reading the scan for the preview…".into();
                     continue;
                 }
                 Err(error) => {
@@ -347,7 +347,7 @@ impl Previews {
             };
             if engine.channel_capacity(kind.channel()) == 0 {
                 slot.status.phase = PreviewPhase::Queued;
-                slot.status.message = "Waiting for worker admission capacity".into();
+                slot.status.message = "Waiting for TomoJAX to finish other work…".into();
                 continue;
             }
             let source = match serde_json::to_value(source) {
@@ -365,7 +365,7 @@ impl Previews {
                 Ok(id) => {
                     intent.request = Some(id.clone());
                     slot.status.phase = PreviewPhase::Queued;
-                    slot.status.message = "Queued for the numerical worker".into();
+                    slot.status.message = "Waiting for TomoJAX…".into();
                     slot.status.request = Some(id.clone());
                     self.pending.insert(
                         id,
@@ -439,7 +439,7 @@ impl Previews {
         action: &str,
         engine: &mut Engine,
     ) -> Result<(), String> {
-        let not_admitted = "This preview has not entered the worker queue";
+        let not_admitted = "This preview hasn't started yet";
         let Some(slot) = self.slots.get_mut(&kind) else {
             return if action == "cancel" {
                 Ok(())
@@ -454,12 +454,19 @@ impl Previews {
         if let Some(target) = target {
             let id = engine.control(target, action)?;
             self.pending.insert(id, Pending::Cleanup);
-            slot.status.message = format!("{action} requested; waiting for a safe point");
+            slot.status.message = format!(
+                "{} at the next safe point…",
+                match action {
+                    "pause" => "Pausing",
+                    "resume" => "Resuming",
+                    _ => "Stopping",
+                }
+            );
             self.next_status = Instant::now();
         } else if action == "cancel" {
             slot.intent = None;
             slot.status.phase = PreviewPhase::Canceled;
-            slot.status.message = "Preview canceled before admission".into();
+            slot.status.message = "Preview canceled before it started".into();
         } else {
             return Err(not_admitted.into());
         }

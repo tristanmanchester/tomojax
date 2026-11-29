@@ -302,12 +302,14 @@ fn read(preview: &SolverPreview) -> Result<LiveFrame, String> {
     let files = preview
         .files
         .as_ref()
-        .ok_or("The file worker is disconnected")?;
+        .ok_or("Lost the connection to the files. Reconnect, then try again.")?;
     let mut planes = BTreeMap::new();
     for key in ["z", "y", "x"] {
         if let Some(array) = preview.arrays.get(key) {
             if array.shape.len() != 2 {
-                return Err(format!("The live {key} preview is not a registered plane."));
+                return Err(format!(
+                    "Studio can't show the live {key} preview as a slice."
+                ));
             }
             planes.insert(
                 key.into(),
@@ -321,9 +323,7 @@ fn read(preview: &SolverPreview) -> Result<LiveFrame, String> {
         .map(|desc| read_pose_table(files, desc))
         .transpose()?;
     if planes.is_empty() && poses.is_none() {
-        return Err(
-            "The worker preview contains no supported registered slices or pose table.".into(),
-        );
+        return Err("This job's preview has no slices or pose table to show.".into());
     }
     Ok(LiveFrame {
         info: preview.info.clone(),
