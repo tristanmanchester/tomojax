@@ -1,0 +1,23 @@
+name: Cache Studio build dependencies
+description: Reuse Cargo dependencies across commits and rebuild the workspace from source.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          studio/target/*/.fingerprint
+          studio/target/*/build
+          studio/target/*/deps
+        key: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ hashFiles('studio/Cargo.lock', 'studio/**/Cargo.toml', 'studio/rust-toolchain.toml', '.github/actions/cargo-cache/action.yml') }}
+
+    # An archive can come from a newer checkout than the one being tested. A
+    # workspace crate may include files outside studio/, so discard all of its
+    # cached products regardless of timestamps, including its build scripts.
+    - if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      working-directory: studio
+      run: cargo clean --workspace --locked
