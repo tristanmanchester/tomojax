@@ -176,7 +176,7 @@ def spread(
     devices = run_devices()
     # Two batches on each accelerator, so one transfers while the other computes.
     # Concurrent XLA CPU programs share one thread pool and can starve each other.
-    workers = 1 if devices[0].platform == "cpu" else 2 * len(devices)
+    workers = 1 if devices[0].platform == "cpu" else 4 * len(devices)
     tally = np.zeros(found, np.int64)
     place = threading.local()
     order = count()

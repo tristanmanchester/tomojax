@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A corrected scan larger than memory is written to its temporary file before the file is mapped. Diamond's GPFS writes a file that the same process maps at less than half speed: 165 GiB took 47.5 s unmapped and 106–108 s mapped. Ring correction of `k11-52567` on four V100S now takes about 120–140 s.
+- `tj.save` and `tomojax correct -o` write a large scan or volume into its NeXus file with eight parallel writes at the dataset's position, reading a scan held in a temporary file directly. Saving the corrected 177 GB `k11-52567` took 41.5 s instead of 296 s.
+- `RejectViews` on a scan larger than memory copies the kept views into a new temporary file instead of into memory, and `Scan.corrected` copies its input the same way.
+- Corrections on the CPU run one batch at a time. Several XLA programs on the CPU at once could stop each other, and a correction with `Paganin` could hang.
+
 ## 1.0.0rc11 (2026-11-29)
 
 - Ring correction of a raw scan reads the file in large blocks. With `Rings()`, the 8,000-view DIAD scan `k11-52567` (88 GB of counts, 177 GB of corrected line integrals) took about 20 hours as a Studio job on four V100S; it now takes 159 s in Python with the same settings, and the corrected values are unchanged. Steps that need every view of a detector row fit what they need on blocks of rows, read a megabyte or more of each view at a time, and then correct the scan view by view.
