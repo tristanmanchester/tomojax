@@ -31,11 +31,18 @@ or the log; pixels outside the row's measured span take no absorption. The
 narrower than the missing span.
 
 `Frames.corrected(..., binning=f)` averages blocks of the corrected line
-integrals on the device, so no unbinned stack reaches the host. When only
-whole-row steps (`Rings`) follow the `-log` and the source reads row windows
-cheaply (NumPy, uncompressed TIFF, unfiltered HDF5), it corrects slabs of rows
-read straight from the source, in blocks of a megabyte or more of each view;
-otherwise the steps that need full frames run unbinned first.
+integrals on the device, so no unbinned stack reaches the host.
+
+A step that needs every view of a detector row (`Rings`) runs in two passes.
+The first reads blocks of rows, a megabyte or more of each view at a time, and
+fits what the step needs on slabs of them; it writes nothing. The second
+corrects batches of views with that fit and writes each batch whole, which is
+how the stack is stored: on a parallel file system, writing a view-major
+stack a slab of rows at a time is several times slower. When only whole-row
+steps follow the flat and dark fields and the source reads row windows cheaply
+(NumPy, uncompressed TIFF, unfiltered HDF5), both passes read the raw counts
+and no uncorrected stack is kept; otherwise the steps before the whole-row
+step correct a stack first, and both passes read it.
 
 `tomojax correct` is a thin layer over these: its options build the same
 steps.
@@ -56,8 +63,10 @@ Steps, each a frozen dataclass of its settings:
 Also exported:
 
 - `Step`: the base class. A step has a `domain` (`"counts"`, `"transmission"`
-  or `"line integrals"`) and an `apply` on a `(views, rows, columns)` batch, or,
-  for a step that selects views, a `statistic` and a `select`.
+  or `"line integrals"`) and an `apply` on a `(views, rows, columns)` batch;
+  a step that needs whole rows has instead a `fit` of every view of a slab of
+  rows and an `apply_fit` correcting any views of those rows; a step that
+  selects views has a `statistic` and a `select`.
 - `Correction`: the record of one step, its `settings` and what it `found`.
 - `correct_frames` and `correct_projections`: the array-level engines behind
   `Frames.corrected` and `Scan.corrected`, returning a `Corrected` (the line
@@ -222,7 +231,8 @@ an 8,000-view 2160 × 2560 streamed Fourier reconstruction on one V100S, `Rings(
 adds about 10 s on a half turn and 20 s on a full turn, with ~15 MiB extra GPU
 memory ([ring measurements](../../../docs/measurements.md#automatic-corrections)).
 Because it acts on whole detector rows, it runs inside `tj.reconstruct_slabs`
-and fused row-slab correction without holding an unbinned stack in host memory.
+on bands of rows, and `Frames.corrected` fits it on blocks of rows and then
+corrects view by view ([correction timing](../../../docs/measurements.md#correcting-a-raw-scan-on-its-own)).
 
 Built-in angular geometries order views by angle within each trajectory and keep
 cone segments separate. Without such geometry, supply views in continuous
