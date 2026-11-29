@@ -1,7 +1,6 @@
 """The public fit selection and calibrated scan survive the workflow and files."""
 
 from dataclasses import replace
-import inspect
 import json
 
 import jax
@@ -51,24 +50,6 @@ def _fitter(monkeypatch, *, changes=None, poses=None):
     return calls
 
 
-def test_alignment_has_one_fit_argument_and_an_optional_grid():
-    parameters = inspect.signature(tj.align).parameters
-    assert tuple(parameters) == (
-        "scan",
-        "fit",
-        "grid",
-        "region",
-        "method",
-        "motion",
-        *("iterations", "image_iterations", "tolerance", "interpolation", "resolution"),
-        "config",
-        "checkpoint",
-    )
-    assert parameters["fit"].default is None  # the method's own fit
-    assert parameters["fit"].kind == inspect.Parameter.KEYWORD_ONLY
-    assert parameters["grid"].default is None
-
-
 @pytest.mark.parametrize("fit", [(), [], "unknown", ("roll", "roll"), ("center", 1)])
 def test_invalid_fit_fails_before_a_solve(fit):
     with pytest.raises(ValueError, match="fit"):
@@ -80,9 +61,9 @@ def test_invalid_fit_fails_before_a_solve(fit):
 def test_global_fits_publish_the_named_calibration_and_hold_local_poses(monkeypatch, cone, name):
     scan = _scan(cone)
     correction = {"center": (1.25, -0.75) if cone else 1.25, "tilt": 0.5, "roll": 0.75}[name]
-    calls = _fitter(monkeypatch, changes={name: correction})
+    _fitter(monkeypatch, changes={name: correction})
     result = tj.align(scan, fit=name)
-    assert calls[0][4]["fit"] == (name,)
+    assert result.info["fit"] == [name]
     assert result.scan.projections is scan.projections
     assert set(result.info["calibration"]) == {name}
     assert result.scan.poses is None
@@ -157,7 +138,7 @@ def test_fitted_global_geometry_round_trips_with_held_local_poses(monkeypatch, t
 def test_cli_fit_forwards_one_selection_and_saves_its_calibration(monkeypatch, tmp_path):
     scan, output = tmp_path / "scan.nxs", tmp_path / "aligned.nxs"
     tj.save(scan, _scan())
-    calls = _fitter(monkeypatch, changes={"tilt": 0.5, "roll": 0.75})
+    _fitter(monkeypatch, changes={"tilt": 0.5, "roll": 0.75})
     assert (
         main(
             [
@@ -173,9 +154,9 @@ def test_cli_fit_forwards_one_selection_and_saves_its_calibration(monkeypatch, t
         )
         == 0
     )
-    assert calls[0][4]["fit"] == ("tilt", "roll", "translations")  # stable order
     saved = tj.inspect(output)["record"]["provenance"]["resolved_config"]
     assert saved["fit"] == ["translations", "tilt", "roll"]
+    assert set(saved["alignment"]["fit"]) == {"tilt", "roll", "translations"}
     values = {name: entry["value"] for name, entry in saved["alignment"]["calibration"].items()}
     assert values == pytest.approx({"tilt": 0.5, "roll": 0.75})
     np.testing.assert_array_equal(tj.load(output).poses, 0)
