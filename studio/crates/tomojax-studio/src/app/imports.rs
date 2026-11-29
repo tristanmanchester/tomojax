@@ -1,6 +1,46 @@
 use super::*;
 
 impl AppState {
+    /// Records what a read of asset `id`'s file found (the header reader or the
+    /// worker's inspection), then brings the view up to date: an Open & calibrate
+    /// form still on the old kind follows the new one, and an active asset seen
+    /// for the first time opens on its default view at its central slices.
+    pub(super) fn record_read(
+        &mut self,
+        id: &str,
+        read: Result<
+            (
+                String,
+                std::collections::BTreeMap<String, crate::protocol::ArrayDescriptor>,
+            ),
+            String,
+        >,
+        report: Value,
+    ) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let root = project.data_root().to_owned();
+        let Some(asset) = project.document.asset_mut(id) else {
+            return;
+        };
+        let previous = asset.kind.clone();
+        let first = asset.arrays.is_empty();
+        asset.inspection = report;
+        match read {
+            Ok((kind, arrays)) => {
+                asset.issue = None;
+                asset.register_read(&kind, arrays, &root);
+            }
+            Err(error) => asset.issue = Some(error),
+        }
+        if asset.kind == "image_stack" && self.model.active_asset.as_deref() == Some(id) {
+            self.ui.inspector_open = true;
+        }
+        self.refresh_registration(id, &previous, first);
+        self.mark_dirty();
+    }
+
     pub fn import_paths(&mut self, paths: Vec<PathBuf>) {
         if self.remote_project().is_some() {
             self.model.error = Some("Use Import to select a file on this connection, or Copy from this computer to upload one.".into());
@@ -81,11 +121,11 @@ impl AppState {
         if self.shutting_down || !self.native_data_available() {
             return;
         }
-        let Some((path, intent)) = self
-            .project
-            .as_ref()
-            .and_then(|p| p.document.asset(id).map(|a| (p.resolve(&a.path), a.intent)))
-        else {
+        let Some((path, intent, cache)) = self.project.as_ref().and_then(|p| {
+            p.document
+                .asset(id)
+                .map(|a| (p.resolve(&a.path), a.intent, p.data_root().join("cache")))
+        }) else {
             return;
         };
         let asset = id.to_owned();
@@ -93,7 +133,7 @@ impl AppState {
         self.metadata_pending += 1;
         self.spawn_local(None, move |canceled| {
             let result =
-                check_cancel(&canceled).and_then(|()| local::stored(files, path.lexical(), None));
+                check_cancel(&canceled).and_then(|()| local::stored(files, path.lexical(), &cache));
             LocalEvent::Metadata {
                 inspect_if_unknown,
                 asset,

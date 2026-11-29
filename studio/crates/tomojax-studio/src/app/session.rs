@@ -230,6 +230,20 @@ impl AppState {
             let id = project.document.id.clone();
             self.results_problem = None;
             self.spawn_local(None, move |_| LocalEvent::Identity(files.request(json!({"type":"project_results","action":"verify","path":path,"project":id})).map(|_| ())));
+        } else if let Some(dest) = project
+            .document
+            .requested_results
+            .as_ref()
+            .map(|p| p.lexical())
+            && let (Some(parent), Some(name)) = (dest.parent(), dest.file_name())
+        {
+            self.claim_results(
+                files,
+                parent.into(),
+                name.to_string_lossy().into_owned(),
+                project.document.id.clone(),
+                true,
+            );
         } else if let Err(error) = self.choose_results() {
             self.model.error = Some(error);
         }

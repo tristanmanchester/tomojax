@@ -604,9 +604,16 @@ pub fn command_palette(state: &AppState) -> El {
         .child(panel)
 }
 
+fn shortcut_rows(query: &str) -> El {
+    let mut rows = col().gap(5.).padding(18.);
+    if "close popover escape".contains(query) {
+        rows = rows.child(property("Close the open panel or menu", "Esc"));
+    }
+    rows
+}
 pub fn shortcuts(state: &AppState) -> El {
     let query = state.ui.shortcut_query.text.to_lowercase();
-    let mut rows = col().gap(5.).padding(18.);
+    let mut rows = shortcut_rows(&query);
     for shortcut in state.model.shortcuts.iter().filter(|s| {
         format!(
             "{} {} {} {}",

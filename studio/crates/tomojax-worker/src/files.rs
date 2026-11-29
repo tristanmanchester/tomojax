@@ -226,6 +226,21 @@ fn publish_directory(stage: &Path, dest: &Path, result: rustix::io::Result<()>) 
 }
 
 pub fn stored(path: &Path) -> Result<Value> {
+    if path.is_dir() {
+        let header = peek(path)?;
+        if header["record"] == false
+            && header["candidate_count"] == 0
+            && header["tiff_files"].as_u64().is_some_and(|n| n > 0)
+        {
+            return Ok(crate::image_stack::question());
+        }
+    } else if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ["tif", "tiff"].iter().any(|s| ext.eq_ignore_ascii_case(s)))
+    {
+        return Ok(crate::image_stack::question());
+    }
     let metadata = metadata::quick_metadata(path).map_err(anyhow::Error::msg)?;
     Ok(match metadata {
         Some((kind, arrays, report)) => {

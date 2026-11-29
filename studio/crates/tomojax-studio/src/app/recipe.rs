@@ -21,9 +21,11 @@ pub enum StepState {
 /// Whether an item is a scan a recipe runs on: measured or simulated projections, raw or
 /// corrected, but not a volume or an alignment.
 pub(crate) fn runs_recipe(asset: &Asset) -> bool {
-    asset.variant_of.is_some()
-        || matches!(asset.kind.as_str(), "scan" | "frames" | "simulation")
-        || (!asset.is_result() && asset.projections().is_some())
+    // An image stack waits for its question to be answered before it is a scan.
+    asset.kind != "image_stack"
+        && (asset.variant_of.is_some()
+            || matches!(asset.kind.as_str(), "scan" | "frames" | "simulation")
+            || (!asset.is_result() && asset.projections().is_some()))
 }
 
 impl AppState {

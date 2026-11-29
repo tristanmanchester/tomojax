@@ -92,7 +92,10 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     // only while nothing has focus or the image or its slider has it. A field keeps every key,
     // Page Up and Down included, so typing or scrolling a form never moves the view.
     let plain = !(event.mods.cmd || event.mods.ctrl || event.mods.alt || event.mods.logo);
+    let workspace_navigation =
+        tx.focus_within("asset-list") || tx.focused().is_some_and(|key| key.starts_with("step-"));
     if plain
+        && !workspace_navigation
         && tx
             .focused()
             .is_some_and(|key| !key.starts_with("scientific-canvas-") && key != "image-index")
@@ -103,6 +106,18 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         if rune::Chord::parse(state.preferences.binding(id, default))
             .is_ok_and(|c| c.matches_tx(event, tx))
         {
+            if (*id == "run-recipe" || id.starts_with("step-") || id.ends_with("-row"))
+                && (state.ui.palette_open
+                    || state.ui.shortcuts_open
+                    || state.ui.choice_menu.is_some()
+                    || !matches!(state.files.panel, app::files::Panel::Closed)
+                    || state.resources.editor.target.is_some())
+            {
+                return false;
+            }
+            if *id == "run-recipe" && tx.key_repeat() {
+                return true;
+            }
             state.dispatch(UiAction::RunCommand((*id).into()), tx);
             latency::input("key", tx.input_time(), || {
                 latency::image(state, state.shown_view())

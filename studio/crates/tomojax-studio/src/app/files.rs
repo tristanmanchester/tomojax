@@ -1,5 +1,6 @@
 //! File selections belong to the current project and connection generation.
 pub(super) mod login;
+mod project_dialog;
 mod setup;
 use super::*;
 use crate::protocol::Listing;
@@ -39,6 +40,8 @@ pub(crate) struct FilePanel {
     pub panel: Panel,
     pub names: Vec<String>,
     pub creating: bool,
+    pub project_name: TextEdit,
+    pub results_path: TextEdit,
     pub new_connection: Option<String>,
     pub editor: [TextEdit; 7],
     pub original: Option<Profile>,
@@ -85,6 +88,8 @@ impl Default for FilePanel {
             panel: Panel::Closed,
             names: vec![],
             creating: false,
+            project_name: Default::default(),
+            results_path: Default::default(),
             new_connection: None,
             editor: Default::default(),
             original: None,
@@ -114,6 +119,8 @@ impl FilePanel {
         self.setup = None;
         self.login_needed = None;
         self.review = None;
+        self.new_connection = None;
+        self.creating = false;
         self.panel = Panel::Closed;
         self.transfer = None;
         self.listing = None;
@@ -144,6 +151,7 @@ pub enum SetupAction {
 pub enum Action {
     Connections(bool),
     NewConnection,
+    CreateProject,
     Setup(SetupAction),
     Choose(Option<String>),
     Edit(Option<String>),
@@ -305,6 +313,7 @@ impl AppState {
                 result.and_then(|path| {
                     let project = self.project.as_mut().ok_or("No project")?;
                     project.document.results = Some(path);
+                    project.document.requested_results = None;
                     project.changed()?;
                     project.flush()?;
                     self.preferences
@@ -353,9 +362,11 @@ impl AppState {
                 self.files.panel = Panel::Connections;
                 self.files.creating = creating;
             }
+            Action::CreateProject => self.create_from_dialog()?,
             Action::Choose(connection) => {
                 if let Some(name) = &connection
                     && self.files.creating
+                    && matches!(self.files.panel, Panel::Editor)
                 {
                     self.edit_connection(Some(name.clone()))?;
                     if self
@@ -368,7 +379,7 @@ impl AppState {
                         return self.start_setup(name, profile, SetupStep::Login, true);
                     }
                 }
-                self.choose_connection(connection, tx)?;
+                self.choose_connection(connection)?;
             }
             Action::NewConnection => {
                 self.file_action(Action::Connections(self.project.is_none()), tx)?;
@@ -427,26 +438,13 @@ impl AppState {
         Ok(())
     }
 
-    fn choose_connection(&mut self, connection: Option<String>, tx: &mut Tx) -> Result<(), String> {
+    fn choose_connection(&mut self, connection: Option<String>) -> Result<(), String> {
         if self.files.creating {
-            self.files.panel = Panel::Closed;
-            let options = FileDialogOptions {
-                title: "Create a project on this computer".into(),
-                file_name: Some("TomoJAX project".into()),
-                ..Default::default()
-            };
-            tx.save_file(options, move |s: &mut AppState, result, _| match result {
-                Ok(Some(path)) => {
-                    s.files.new_connection = connection.clone();
-                    s.files.first_scan = None;
-                    if let Err(error) = s.open_project(&path, true) {
-                        s.model.error = Some(error);
-                    }
-                    s.files.new_connection = None;
-                }
-                Err(e) => s.model.error = Some(e.to_string()),
-                Ok(None) => {}
-            });
+            if self.files.new_connection != connection {
+                self.files.new_connection = connection;
+                self.files.results_path = TextEdit::new(self.default_results_folder());
+            }
+            self.files.panel = Panel::Connections;
         } else if self.data_offline()
             && let Some(project) = &mut self.project
             && project.document.connection.is_some()
@@ -459,6 +457,27 @@ impl AppState {
             self.select_project_source();
         }
         Ok(())
+    }
+
+    pub(super) fn claim_results(
+        &mut self,
+        files: FileReads,
+        path: WorkerPath,
+        name: String,
+        id: String,
+        exact: bool,
+    ) {
+        let cmd = json!({"type":"project_results","action":"claim","parent":path,"name":name,"project":id,"exact":exact});
+        self.files.loading = true;
+        self.spawn_local(None, move |_| {
+            LocalEvent::FilePanel(FileReply::Claimed(
+                path,
+                files.request(cmd).and_then(|reply| match reply {
+                    ResultValue::ProjectResults { path } => Ok(path),
+                    _ => Err("Expected a results folder".into()),
+                }),
+            ))
+        });
     }
 
     fn accept_file(&mut self) -> Result<(), String> {
@@ -506,17 +525,7 @@ impl AppState {
                         "Choose a results folder outside the acquisition being copied.".into(),
                     );
                 }
-                let cmd = json!({"type":"project_results","action":"claim","parent":path,"name":doc.name,"project":doc.id});
-                self.files.loading = true;
-                self.spawn_local(None, move |_| {
-                    LocalEvent::FilePanel(FileReply::Claimed(
-                        path,
-                        files.request(cmd).and_then(|reply| match reply {
-                            ResultValue::ProjectResults { path } => Ok(path),
-                            _ => Err("Expected a results folder".into()),
-                        }),
-                    ))
-                });
+                self.claim_results(files, path, doc.name.clone(), doc.id.clone(), false);
                 return Ok(());
             }
             Purpose::Import => self.import_selected(vec![(path.lexical().into(), folder)]),

@@ -19,6 +19,7 @@ pub(super) enum LocalEvent {
     Resources(Result<(studio_core::resources::Site, Vec<String>, Vec<String>), String>),
     SessionAllocation(Result<(Vec<String>, Result<(), String>), String>),
     Identity(Result<(), String>),
+    Stack(String, u64, Result<local::HeaderMetadata, String>),
     FilePanel(files::FileReply),
     Copied {
         asset: Asset,
@@ -163,18 +164,18 @@ pub(super) type HeaderMetadata = (
 pub(super) fn stored(
     files: Option<studio_core::engine::FileReads>,
     path: &Path,
-    inspection: Option<&Value>,
+    sample_cache: &Path,
 ) -> Result<Option<HeaderMetadata>, String> {
     let files = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?;
-    let mut command = json!({"type":"stored","path":path});
-    if let Some(report) = inspection {
-        command["inspection"] = report.clone();
+    let mut reply = files.request(json!({"type":"stored","path":path}))?;
+    if matches!(&reply, ResultValue::Stored {kind:Some(kind),..} if kind == "image_stack") {
+        reply = files.request(json!({"type":"read_image_stack","path":path,"cache":sample_cache,"settings":{"sample":true}}))?;
     }
     let ResultValue::Stored {
         kind,
         arrays,
         report,
-    } = files.request(command)?
+    } = reply
     else {
         return Err("Expected stored metadata".into());
     };

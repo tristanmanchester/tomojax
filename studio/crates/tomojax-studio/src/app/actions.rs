@@ -1,5 +1,5 @@
 use super::*;
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
 impl AppState {
     pub fn dispatch(&mut self, action: UiAction, tx: &mut Tx) {
@@ -7,6 +7,7 @@ impl AppState {
             action,
             UiAction::SetCompareSplit(_)
                 | UiAction::ApplyWindow
+                | UiAction::StackRole(_)
                 | UiAction::AutoWindow
                 | UiAction::SetColormap(_)
                 | UiAction::SetInvert(_)
@@ -72,27 +73,17 @@ impl AppState {
 
     fn action(&mut self, action: UiAction, tx: &mut Tx) -> Result<(), String> {
         match action {
+            UiAction::StackRole(volume) => self.ui.stack.volume = volume,
+            UiAction::OpenStack => self.open_stack()?,
             UiAction::Files(action) => self.file_action(action, tx)?,
-            UiAction::NewProject => self.file_action(files::Action::Connections(true), tx)?,
-            UiAction::OpenProject => {
-                tx.open_folder(
-                    FileDialogOptions {
-                        title: "Open a TomoJAX project directory".into(),
-                        ..Default::default()
-                    },
-                    |s: &mut AppState, result, tx| match result {
-                        Ok(Some(path)) => {
-                            if let Err(error) = s.open_project(&path, false) {
-                                s.model.error = Some(error);
-                            }
-                            s.refresh_model();
-                            tx.wake_after(Duration::from_millis(50));
-                        }
-                        Ok(None) => {}
-                        Err(error) => s.model.error = Some(error.to_string()),
-                    },
-                );
+            UiAction::NewProject => {
+                self.file_action(files::Action::Connections(true), tx)?;
+                self.files.project_name = Default::default();
+                self.files.new_connection = None;
+                self.files.results_path = rune::TextEdit::new(self.default_results_folder());
+                tx.focus_when_shown("project-name", true);
             }
+            UiAction::OpenProject => Self::open_existing_dialog(tx),
             UiAction::OpenRecent(path) => self.open_project(Path::new(&path), false)?,
             UiAction::OpenDemo => {
                 self.open_demo_project()?;
@@ -563,12 +554,44 @@ impl AppState {
         }
     }
 
+    fn move_sidebar(&mut self, id: &str, tx: &mut Tx) -> Result<(), String> {
+        let rows = crate::ui::asset_rows(self);
+        let index = rows
+            .iter()
+            .position(|(asset, _, _)| Some(&asset.id) == self.model.active_asset.as_ref());
+        let index = match (index, id) {
+            (Some(i), "previous-row") => i.saturating_sub(1),
+            (Some(i), _) => (i + 1).min(rows.len() - 1),
+            _ => 0,
+        };
+        let Some((asset, _, _)) = rows.get(index) else {
+            return Ok(());
+        };
+        tx.scroll_into_view(format!("asset-{}", asset.id));
+        let action = UiAction::SelectAsset {
+            id: asset.id.clone(),
+            extend: false,
+        };
+        self.action(action, tx)
+    }
     fn run_command(&mut self, id: &str, tx: &mut Tx) -> Result<(), String> {
         if let Some(operation) = id.strip_prefix("operation:") {
             self.open_operation(operation);
             return Ok(());
         }
+        if let Some(step) = ["step-1", "step-2", "step-3", "step-4", "step-5"]
+            .iter()
+            .position(|&key| key == id)
+        {
+            if self.recipe_scan().is_none() {
+                return Ok(());
+            }
+            self.ui.inspector_open = true;
+            return self.action(UiAction::ShowStep(studio_core::recipe::Step::ALL[step]), tx);
+        }
         let action = match id {
+            "run-recipe" => UiAction::RunRecipe,
+            "previous-row" | "next-row" => return self.move_sidebar(id, tx),
             "new" => UiAction::NewProject,
             "open" => UiAction::OpenProject,
             "import" => UiAction::ImportFiles,

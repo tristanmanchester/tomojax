@@ -37,6 +37,13 @@ pub fn workspace(state: &AppState) -> El {
         .padding(20.)
         .gap(14.);
     center = center.child(heading(state));
+    if state.stack_question()
+        && let Some(count) = state
+            .stack_asset()
+            .and_then(|a| a.inspection["image_count"].as_u64())
+    {
+        center = center.child(help(format!("Image {} of {count}", count / 2 + 1)));
+    }
     if shows_volume(state) {
         if let Some(origin) = super::steps::result_strip(state) {
             center = center.child(origin);

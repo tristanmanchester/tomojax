@@ -5,6 +5,7 @@ pub mod inline;
 mod jobs;
 mod mcp;
 use tomojax_io::{metadata, pixels};
+mod image_stack;
 mod results;
 mod session;
 use studio_core::transfer;

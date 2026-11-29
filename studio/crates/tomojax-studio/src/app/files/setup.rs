@@ -94,7 +94,7 @@ impl AppState {
 
     fn after_login(&mut self, name: String, tx: &mut Tx) -> Result<(), String> {
         if self.files.creating {
-            self.choose_connection(Some(name), tx)
+            self.choose_connection(Some(name))
         } else {
             self.file_action(Action::Connections(false), tx)
         }

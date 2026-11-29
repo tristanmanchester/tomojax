@@ -27,6 +27,7 @@ pub const CAPABILITIES: &[&str] = &[
     "list",
     "project_results",
     "stored",
+    "read_image_stack",
     "peek",
     "copy",
     "upload",
