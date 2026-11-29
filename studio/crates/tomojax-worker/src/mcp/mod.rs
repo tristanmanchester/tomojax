@@ -10,6 +10,7 @@ mod ledger;
 mod namespace;
 mod parts;
 mod schema;
+mod site;
 mod summary;
 mod tasks;
 mod thumbnail;

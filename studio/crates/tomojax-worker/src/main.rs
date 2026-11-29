@@ -248,7 +248,12 @@ fn main() -> std::process::ExitCode {
         }
         Some("discover") => studio_core::connection::process::handle_signals()
             .map_err(studio_core::connection::Failure::from)
-            .and_then(|()| studio_core::connection::inspect_host(args.next().as_deref()))
+            .and_then(|()| {
+                studio_core::connection::inspect_host(
+                    args.next().as_deref().filter(|s| !s.is_empty()),
+                    &args.collect::<Vec<_>>(),
+                )
+            })
             .map_err(anyhow::Error::from)
             .and_then(|report| Ok(serde_json::to_writer(io::stdout().lock(), &report)?)),
         Some("mcp") => mcp::run(args),

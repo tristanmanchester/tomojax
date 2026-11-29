@@ -16,7 +16,8 @@ pub(super) struct LocalTask {
 }
 
 pub(super) enum LocalEvent {
-    Resources(Result<(studio_core::resources::Site, Vec<String>), String>),
+    Resources(Result<(studio_core::resources::Site, Vec<String>, Vec<String>), String>),
+    SessionAllocation(Result<(Vec<String>, Result<(), String>), String>),
     Identity(Result<(), String>),
     FilePanel(files::FileReply),
     Copied {

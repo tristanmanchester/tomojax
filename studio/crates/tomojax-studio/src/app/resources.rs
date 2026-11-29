@@ -10,25 +10,35 @@ use studio_core::{
 pub(crate) struct ResourceChoices {
     pub site: Option<Site>,
     pub defaults: Vec<String>,
+    pub session: Vec<String>,
+    pub changing_session: bool,
     pub drafts: BTreeMap<String, Resources>,
     pub editor: ResourceForm,
 }
 
+#[derive(Clone)]
+pub(crate) enum Target {
+    Job(String),
+    Session,
+}
+
 #[derive(Default)]
 pub(crate) struct ResourceForm {
-    pub operation: Option<String>,
+    pub target: Option<Target>,
     pub partition: Option<String>,
     pub device: Option<String>,
+    gpu_type: Option<String>,
     pub fields: [TextEdit; 5],
 }
 
 impl ResourceForm {
-    pub fn new(operation: &str, r: &Resources) -> Self {
+    pub fn new(target: Target, r: &Resources) -> Self {
         let number = |n: Option<u64>| n.map(|v| v.to_string()).unwrap_or_default();
         Self {
-            operation: Some(operation.into()),
+            target: Some(target),
             partition: r.partition.clone(),
             device: r.device.clone(),
+            gpu_type: r.gpu_type.clone(),
             fields: [
                 number(r.gpus.map(u64::from)),
                 number(r.cores.map(u64::from)),
@@ -52,6 +62,7 @@ impl ResourceForm {
         Ok(Resources {
             partition: self.partition.clone(),
             device: self.device.clone(),
+            gpu_type: self.gpu_type.clone(),
             gpus: number(&self.fields[0], "GPUs")?,
             cores: number(&self.fields[1], "CPU cores")?,
             memory_mib: number(&self.fields[2], "memory")?,
@@ -85,17 +96,25 @@ impl AppState {
                 files
                     .request(json!({"type":"site_resources"}))
                     .and_then(|r| match r {
-                        ResultValue::SiteResources { site, defaults } => Ok((site, defaults)),
+                        ResultValue::SiteResources {
+                            site,
+                            defaults,
+                            session,
+                        } => Ok((site, defaults, session)),
                         _ => Err("The worker did not return the site's resources.".into()),
                     }),
             )
         });
     }
-    pub(super) fn accept_resources(&mut self, result: Result<(Site, Vec<String>), String>) {
+    pub(super) fn accept_resources(
+        &mut self,
+        result: Result<(Site, Vec<String>, Vec<String>), String>,
+    ) {
         match result {
-            Ok((site, defaults)) => {
+            Ok((site, defaults, session)) => {
+                self.resources.session = session;
                 if let Some(name) = self.remote_project()
-                    && let Err(error) = Profile::cache_site(name, &site)
+                    && let Err(error) = Profile::load(name).and_then(|p| p.save_site(name, &site))
                 {
                     self.model.error = Some(error.to_string());
                 }
@@ -137,27 +156,102 @@ impl AppState {
             })
             .cloned()
             .unwrap_or_default();
-        self.resolve_resources(&r).map(Some)
+        site.resolve(&self.resources.defaults, &r)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
     pub(crate) fn resolve_resources(&self, request: &Resources) -> Result<Resources, String> {
+        let defaults = if matches!(self.resources.editor.target, Some(Target::Session)) {
+            studio_core::resources::SessionLauncher::parse(&self.resources.session).resource_options
+        } else {
+            self.resources.defaults.clone()
+        };
         self.resources
             .site
             .as_ref()
-            .ok_or("Checking the site's resources…")?
-            .resolve(&self.resources.defaults, request)
+            .ok_or("Checking site resources…")?
+            .resolve(&defaults, request)
             .map_err(|e| e.to_string())
     }
+
+    pub(crate) fn edit_session_resources(&mut self) {
+        let Some(site) = &self.resources.site else {
+            return;
+        };
+        let defaults = studio_core::resources::SessionLauncher::parse(&self.resources.session)
+            .resource_options;
+        let plan = if defaults.is_empty() {
+            site.light_session()
+        } else {
+            site.resolve(&defaults, &Default::default())
+        };
+        match plan {
+            Ok(r) => self.resources.editor = ResourceForm::new(Target::Session, &r),
+            Err(e) => {
+                self.resources.editor = ResourceForm::new(Target::Session, &Default::default());
+                self.model.error = Some(e.to_string());
+            }
+        }
+    }
+
+    fn change_session(&mut self, request: Resources) -> Result<(), String> {
+        let name = self
+            .remote_project()
+            .ok_or("Connect to a Slurm site first.")?
+            .to_owned();
+        let profile = Profile::load(&name).map_err(|e| e.to_string())?;
+        let files = self
+            .file_reads()
+            .ok_or("Reconnect to change session resources.")?;
+        self.resources.changing_session = true;
+        self.spawn_local(None, move |_| {
+            LocalEvent::SessionAllocation(
+                files
+                    .request(json!({"type":"set_session_resources","resources":request}))
+                    .and_then(|response| {
+                        let ResultValue::SessionAllocation { session, .. } = response else {
+                            return Err("The worker did not confirm the new allocation.".into());
+                        };
+                        let saved = profile.save_session(&name, &session).map_err(|e| {
+                            format!(
+                                "The session changed, but the new settings could not be saved: {e}"
+                            )
+                        });
+                        Ok((session, saved))
+                    }),
+            )
+        });
+        Ok(())
+    }
+    pub(super) fn session_changed(
+        &mut self,
+        result: Result<(Vec<String>, Result<(), String>), String>,
+    ) {
+        self.resources.changing_session = false;
+        match result {
+            Ok((session, saved)) => {
+                self.resources.session = session;
+                self.resources.editor.target = None;
+                self.files.panel = files::Panel::Closed;
+                if let Err(e) = saved {
+                    self.model.error = Some(e);
+                }
+            }
+            Err(e) => self.model.error = Some(e),
+        }
+    }
+
     pub(crate) fn edit_job_resources(&mut self, operation: &str) {
         let r = self
             .job_resources(operation)
             .ok()
             .flatten()
             .unwrap_or_default();
-        self.resources.editor = ResourceForm::new(operation, &r);
+        self.resources.editor = ResourceForm::new(Target::Job(operation.into()), &r);
     }
     pub(crate) fn choose_partition(&mut self, name: String) {
         let form = &self.resources.editor;
-        let Some(op) = form.operation.clone() else {
+        let Some(op) = form.target.clone() else {
             return;
         };
         let r = Resources {
@@ -169,20 +263,27 @@ impl AppState {
             return;
         };
         match site.resolve(&[], &r) {
-            Ok(plan) => self.resources.editor = ResourceForm::new(&op, &plan),
+            Ok(plan) => self.resources.editor = ResourceForm::new(op, &plan),
             Err(e) => self.model.error = Some(e.to_string()),
         }
     }
     pub(crate) fn apply_job_resources(&mut self) {
         let form = &self.resources.editor;
-        let Some(op) = form.operation.clone() else {
+        let Some(op) = form.target.clone() else {
             return;
         };
         match form.request().and_then(|r| self.resolve_resources(&r)) {
-            Ok(r) => {
-                self.resources.drafts.insert(op, r);
-                self.resources.editor.operation = None;
-            }
+            Ok(r) => match op {
+                Target::Job(operation) => {
+                    self.resources.drafts.insert(operation, r);
+                    self.resources.editor.target = None;
+                }
+                Target::Session => {
+                    if let Err(e) = self.change_session(r) {
+                        self.model.error = Some(e);
+                    }
+                }
+            },
             Err(e) => self.model.error = Some(e),
         }
     }

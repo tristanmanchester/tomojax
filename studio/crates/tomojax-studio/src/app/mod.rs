@@ -380,6 +380,7 @@ impl AppState {
 
     fn local_event(&mut self, event: LocalEvent) {
         match event {
+            LocalEvent::SessionAllocation(result) => self.session_changed(result),
             LocalEvent::Resources(result) => self.accept_resources(result),
             LocalEvent::Identity(result) => self.verified(result),
             LocalEvent::FilePanel(reply) => self.file_reply(reply),
@@ -497,6 +498,7 @@ impl AppState {
             EngineEvent::Disconnected { reason, .. } => {
                 if let session::Session::Named { verified, .. } = &mut self.engine {
                     *verified = false;
+                    self.resources.changing_session = false;
                     self.connection_epoch += 1;
                     self.metadata_pending = 0;
                     self.copying = 0;

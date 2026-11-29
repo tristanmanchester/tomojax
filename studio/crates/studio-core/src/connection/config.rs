@@ -145,11 +145,22 @@ impl Profile {
         Ok(())
     }
 
-    pub fn cache_site(name: &str, site: &crate::resources::Site) -> Result<(), Failure> {
-        let prior = Self::load(name)?;
-        let mut entry = prior.clone();
+    pub fn save_session(&self, name: &str, command: &[String]) -> Result<(), Failure> {
+        let mut entry = self.clone();
+        entry.session = Some(
+            shlex::try_join(command.iter().map(String::as_str))
+                .map_err(|e| Failure::blocked(e.to_string()))?,
+        );
+        Self::save(name, Some(self), &entry)
+    }
+
+    pub fn save_site(&self, name: &str, site: &crate::resources::Site) -> Result<(), Failure> {
+        if self.site.as_ref() == Some(site) {
+            return Ok(());
+        }
+        let mut entry = self.clone();
         entry.site = Some(site.clone());
-        Self::save(name, Some(&prior), &entry)
+        Self::save(name, Some(self), &entry)
     }
 
     pub fn job_defaults(&self) -> Result<Vec<String>, Failure> {
@@ -189,18 +200,14 @@ impl Profile {
             if jobs != "slurm" {
                 return None;
             }
-            let site = self.site.as_ref()?;
-            let partition = site.partitions.as_ref()?.iter().find(|p| p.cpu)?;
-            let request = crate::resources::Resources {
-                partition: Some(partition.name.clone()),
-                ..Default::default()
-            };
-            let allocation = site.resolve(&[], &request).ok()?;
-            let arguments = allocation.arguments();
-            Some(format!(
-                "srun --unbuffered {}",
-                shlex::try_join(arguments.iter().map(String::as_str)).ok()?
-            ))
+            let request = self
+                .site
+                .as_ref()
+                .and_then(|site| site.light_session().ok())
+                .map(|r| r.arguments())
+                .and_then(|args| shlex::try_join(args.iter().map(String::as_str)).ok())
+                .unwrap_or_else(|| "--cpus-per-task=1 --mem=2048M".into());
+            Some(format!("srun --unbuffered {request}"))
         });
         for (flag, value) in [
             ("--sbatch", &self.sbatch),

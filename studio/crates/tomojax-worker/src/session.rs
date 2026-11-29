@@ -36,6 +36,7 @@ pub const CAPABILITIES: &[&str] = &[
     "shutdown",
     "submit",
     "site_resources",
+    "set_session_resources",
     "jobs",
     "job",
     "job_control",
@@ -47,6 +48,17 @@ struct Request {
     id: String,
     channel: Option<String>,
     command: Value,
+}
+
+impl Request {
+    fn validate_ids(&self) -> Result<()> {
+        let valid = |id: &str| !id.is_empty() && id.len() <= 256;
+        ensure!(
+            valid(&self.id) && self.channel.as_deref().is_none_or(valid),
+            "invalid request or channel ID"
+        );
+        Ok(())
+    }
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -77,6 +89,7 @@ pub struct Session {
     shutdown: Option<Reply>,
     pub executor: Option<Executor>,
     generation: u64,
+    allocation_sequence: u64,
     root: Option<PathBuf>,
     detail: Value,
     retry: Instant,
@@ -107,7 +120,11 @@ impl Session {
         out.send(ready);
         let jobs = crate::jobs::service(&opts, crate::inline::Scripts::new(events.clone()))?;
         let placement = crate::jobs::Placement::new(opts.jobs)?;
-        let cpu_only = placement.as_ref().is_some_and(|p| p.cpu_only());
+        let cpu_only = placement.as_ref().is_some_and(|p| p.cpu_only())
+            || (tomojax_jobs::session_resources::SessionLauncher::is_srun(&opts.session)
+                && tomojax_jobs::session_resources::SessionLauncher::parse(&opts.session)
+                    .cpu_only()
+                    .unwrap_or(false));
         Ok(Self {
             opts,
             out,
@@ -115,6 +132,7 @@ impl Session {
             shutdown: None,
             executor: None,
             generation: 0,
+            allocation_sequence: 0,
             root: None,
             detail: Value::Null,
             retry: Instant::now(),
@@ -458,14 +476,7 @@ impl Session {
 
     fn admit(&mut self, r: Request, bytes: Vec<u8>) -> Result<()> {
         let id = &r.id;
-        ensure!(
-            !id.is_empty()
-                && id.len() <= 256
-                && r.channel
-                    .as_ref()
-                    .is_none_or(|c| !c.is_empty() && c.len() <= 256),
-            "invalid request or channel ID"
-        );
+        r.validate_ids()?;
         ensure!(
             !self.permanent.contains(id) && !self.active.contains_key(id),
             "duplicate id"
@@ -521,6 +532,9 @@ impl Session {
         }
         self.sequence += 1;
         let sequence = self.sequence;
+        if kind == "set_session_resources" {
+            self.allocation_sequence = sequence;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let reply = Reply {
             id: r.id.clone(),
@@ -717,6 +731,23 @@ impl Session {
         {
             let reply = a.reply.clone();
             match result {
+                Ok(Output::Allocation(resources, session)) => {
+                    if sequence != self.allocation_sequence
+                        || a.cancel.load(Ordering::Acquire)
+                        || self.shutdown_deadline.is_some()
+                    {
+                        self.cancel(id, "canceled", "Session change canceled");
+                    } else {
+                        if self.opts.session != session {
+                            self.opts.session = session;
+                            self.restart(
+                                resources.gpus == Some(0),
+                                "Updating the interactive allocation",
+                            );
+                        }
+                        self.finish(&reply,json!({"type":"session_allocation","resources":resources,"session":self.opts.session}));
+                    }
+                }
                 Ok(Output::Result(value)) => self.finish(&reply, value),
                 Ok(Output::Stream(p)) => {
                     if a.cancel.load(Ordering::Acquire) {

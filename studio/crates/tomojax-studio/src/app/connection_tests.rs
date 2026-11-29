@@ -643,6 +643,7 @@ fn batch_jobs_reconnect_with_the_session_executor_queued() {
     }
     if std::env::var_os("TOMOJAX_CONNECTION_CAPTURES").is_some() {
         for scene in [
+            "session-resources",
             "resources-cpu",
             "resources-gpu",
             "resources-refusal",
@@ -802,6 +803,12 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         })
     };
     let scene = std::env::var("TOMOJAX_BATCH_SCENE").unwrap_or_default();
+    if scene == "session-resources" {
+        state.edit_session_resources();
+        state.choose_partition("gpu".into());
+        state.resources.editor.fields[0] = rune::TextEdit::new("1");
+        return snap(state, &scene);
+    }
     if scene.starts_with("resources-") {
         state.edit_job_resources("reconstruct");
         if scene != "resources-cpu" {
@@ -838,6 +845,42 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     if !scene.is_empty() {
         return capture_batch_state(state, &batch, &raw, &scene, &id);
     }
+    // Reallocate only the interactive executor. The worker's files and the batch allocation
+    // stay available while the new srun waits, including after the SSH session reconnects.
+    let connection_epoch = state.connection_epoch;
+    fs::write(batch.join("hold-session"), "").unwrap();
+    state.edit_session_resources();
+    state.choose_partition("gpu".into());
+    state.resources.editor.fields[0] = rune::TextEdit::new("2");
+    state.apply_job_resources();
+    wait(&mut state, "new interactive allocation queued", |s| {
+        !s.resources.changing_session && s.model.backend.status.contains("808")
+    });
+    assert_eq!(state.connection_epoch, connection_epoch);
+    assert!(queued(&state, &id));
+    let files = state.file_reads().unwrap();
+    assert!(
+        files
+            .list(Some(&data.as_path().into()), None, 50)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|f| f.name == "Sphere scan.nxs")
+    );
+    let arguments = fs::read_to_string(batch.join("session-args")).unwrap();
+    assert!(arguments.lines().any(|line| line == "--gres=gpu:2"));
+    let profile = serde_json::to_value(Profile::load("Batch").unwrap()).unwrap();
+    assert!(
+        profile["session"]
+            .as_str()
+            .unwrap()
+            .contains("--gres=gpu:2")
+    );
+    assert!(profile["sbatch"].as_str().unwrap().contains("-p compute"));
+    fs::remove_file(batch.join("hold-session")).unwrap();
+    wait(&mut state, "replacement executor ready", |s| {
+        s.model.backend.ready
+    });
     let args = fs::read_to_string(batch.join("100/args")).unwrap();
     for family in [
         "--partition=",
@@ -887,7 +930,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     });
     state.shutdown();
     drop(state);
-    fs::write(root.join("hold-session"), "").unwrap();
+    fs::write(batch.join("hold-session"), "").unwrap();
     let time = Instant::now();
     let mut reopened = open(false);
     wait(&mut reopened, "project reconciled", |s| {

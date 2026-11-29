@@ -439,7 +439,13 @@ pub struct JobEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ResultValue {
+    SessionAllocation {
+        resources: crate::resources::Resources,
+        session: Vec<String>,
+    },
     SiteResources {
+        #[serde(default)]
+        session: Vec<String>,
         site: crate::resources::Site,
         defaults: Vec<String>,
     },

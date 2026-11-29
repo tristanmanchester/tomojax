@@ -31,40 +31,53 @@ pub fn cluster() -> io::Result<String> {
         .ok_or_else(|| io::Error::other("scontrol did not report ClusterName"))
 }
 
+pub(crate) fn option_parts(arg: &str) -> (&str, Option<&str>) {
+    if let Some((key, value)) = arg.split_once('=') {
+        return (key, Some(value));
+    }
+    if arg.starts_with('-')
+        && !arg.starts_with("--")
+        && let Some(short) = arg.get(..2)
+        && arg.len() > 2
+        && resource_name(short).is_some()
+    {
+        return (short, Some(&arg[2..]));
+    }
+    (arg, None)
+}
+
+pub(crate) fn resource_name(key: &str) -> Option<&'static str> {
+    match key {
+        "-p" | "--partition" => Some("partition"),
+        "-q" | "--qos" => Some("qos"),
+        "-A" | "--account" => Some("account"),
+        "--reservation" => Some("reservation"),
+        "-t" | "--time" => Some("time"),
+        "-c" | "--cpus-per-task" => Some("cpus-per-task"),
+        "--mem" => Some("mem"),
+        "--mem-per-cpu" => Some("mem-per-cpu"),
+        "--mem-per-gpu" => Some("mem-per-gpu"),
+        "-G" | "--gpus" => Some("gpus"),
+        "--gpus-per-node" => Some("gpus-per-node"),
+        "--gpus-per-task" => Some("gpus-per-task"),
+        "--gres" => Some("gres"),
+        "-C" | "--constraint" => Some("constraint"),
+        "-w" | "--nodelist" => Some("nodelist"),
+        "-x" | "--exclude" => Some("exclude"),
+        _ => None,
+    }
+}
+
 pub fn resources(options: &[String]) -> io::Result<Vec<String>> {
     let mut args = options.iter().map(String::as_str);
     let mut result = Vec::new();
     while let Some(arg) = args.next() {
-        let (key, value) = arg
-            .split_once('=')
-            .map_or((arg, None), |(k, v)| (k, Some(v)));
-        let opt = match key {
-            "-p" | "--partition" => "partition",
-            "-q" | "--qos" => "qos",
-            "-A" | "--account" => "account",
-            "--reservation" => "reservation",
-            "-t" | "--time" => "time",
-            "-c" | "--cpus-per-task" => "cpus-per-task",
-            "--mem" => "mem",
-            "--mem-per-cpu" => "mem-per-cpu",
-            "--mem-per-gpu" => "mem-per-gpu",
-            "-G" | "--gpus" => "gpus",
-            "--gpus-per-node" => "gpus-per-node",
-            "--gpus-per-task" => "gpus-per-task",
-            "--gres" => "gres",
-            "-C" | "--constraint" => "constraint",
-            "-w" | "--nodelist" => "nodelist",
-            "-x" | "--exclude" => "exclude",
-            "--exclusive" | "--nice" => {
-                result.push(arg.into());
-                continue;
-            }
-            _ => {
-                return Err(io::Error::other(format!(
-                    "unsupported scheduler option {arg}; use partition, QoS, account, reservation, time, CPU, memory, GPU, constraint, node list, exclusive or nice"
-                )));
-            }
-        };
+        let (key, value) = option_parts(arg);
+        if matches!(key, "--exclusive" | "--nice") {
+            result.push(arg.into());
+            continue;
+        }
+        let opt=resource_name(key).ok_or_else(||io::Error::other(format!("unsupported scheduler option {arg}; use partition, QoS, account, reservation, time, CPU, memory, GPU, constraint, node list, exclusive or nice")))?;
         let value = value
             .or_else(|| args.next())
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
@@ -74,7 +87,7 @@ pub fn resources(options: &[String]) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
-fn batch_command() -> Command {
+pub fn batch_command() -> Command {
     let mut command = Command::new("sbatch");
     // Connection options and our identity are the whole submission. Submit-host
     // defaults can otherwise silently make an array or move the job to a federation.

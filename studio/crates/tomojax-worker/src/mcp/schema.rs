@@ -139,7 +139,7 @@ pub fn output(name: &str) -> Value {
     let integer = json!({"type":"integer"});
     let mut properties = match name {
         "status" => {
-            json!({"versions":object,"devices":array,"allocators":array,"jobs":object,"handles":object,"python_namespace_bytes":integer,"connection":text,"host":text,"directory":text,"executor":text})
+            json!({"site":object,"site_error":text,"site_cache_error":text,"job_defaults":{},"session_resources":{},"versions":object,"devices":array,"allocators":array,"jobs":object,"handles":object,"python_namespace_bytes":integer,"connection":text,"host":text,"directory":text,"executor":text})
         }
         "inspect" => {
             json!({"valid":{"type":"boolean"},"issues":array,"projection":object,"volume":object,"geometry":object,"directory":text,"datasets":object,"loading":object,"checkpoints":array,"run":object,"request":{},"entries":object,"resume":text})

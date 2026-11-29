@@ -235,7 +235,7 @@ fn memory_limits(nodes: &mut BTreeMap<String, Partition>) -> Result<(), Failure>
     Ok(())
 }
 
-fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
+fn slurm_partitions(defaults: &[String]) -> Result<Option<Vec<Partition>>, Failure> {
     let Some(sinfo) = on_path("sinfo") else {
         return if on_path("sbatch").is_none() {
             Ok(None)
@@ -259,15 +259,24 @@ fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
     }
     let (mut nodes, default) = node_capacities(&info.out)?;
     memory_limits(&mut nodes)?;
+    let account: Vec<_> = tomojax_jobs::slurm::resources(defaults)?
+        .into_iter()
+        .filter(|word| {
+            word.starts_with("--account=")
+                || word.starts_with("--qos=")
+                || word.starts_with("--reservation=")
+        })
+        .collect();
     let mut partitions = Vec::new();
     let mut refusal = String::new();
     for (name, mut partition) in nodes {
         // Sinfo visibility alone does not test the user's account, QOS or GPU entitlement.
         // --test-only validates the request with Slurm without submitting a job.
         let mut allowed = |gpu: bool| -> Result<bool, Failure> {
-            let mut cmd = Command::new("sbatch");
+            let mut cmd = tomojax_jobs::slurm::batch_command();
             cmd.env("LC_ALL", "C")
                 .args(["--test-only", "--ntasks=1"])
+                .args(&account)
                 .arg(format!("--partition={name}"));
             if gpu {
                 cmd.arg("--gres=gpu:1");
@@ -295,13 +304,31 @@ fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
     Ok(Some(partitions))
 }
 
+fn visible_device(line: &str, mask: Option<&str>) -> bool {
+    let Some((index, description)) = line.strip_prefix("GPU ").and_then(|s| s.split_once(':'))
+    else {
+        return false;
+    };
+    let uuid = description
+        .rsplit_once("(UUID: ")
+        .and_then(|(_, id)| id.strip_suffix(')'));
+    mask.is_none_or(|list| {
+        list.split(',').any(|entry| {
+            let entry = entry.trim();
+            entry == index
+                || (entry.starts_with("GPU-") && uuid.is_some_and(|id| id.starts_with(entry)))
+        })
+    })
+}
+
 /// Refresh the site's scheduling limits without starting the Python executor.
-pub fn inspect_site(probe_slurm: bool) -> Result<Site, Failure> {
+pub fn inspect_site(probe_slurm: bool, defaults: &[String]) -> Result<Site, Failure> {
     let devices = if let Some(smi) = on_path("nvidia-smi") {
         let out = run(Command::new(smi).arg("-L"))?;
+        let mask = env::var("CUDA_VISIBLE_DEVICES").ok();
         out.out
             .lines()
-            .filter(|line| line.starts_with("GPU "))
+            .filter(|line| visible_device(line, mask.as_deref()))
             .map(str::to_owned)
             .collect()
     } else {
@@ -313,7 +340,7 @@ pub fn inspect_site(probe_slurm: bool) -> Result<Site, Failure> {
             .unwrap_or_default()
             .as_secs(),
         partitions: if probe_slurm {
-            slurm_partitions()?
+            slurm_partitions(defaults)?
         } else {
             None
         },
@@ -322,7 +349,7 @@ pub fn inspect_site(probe_slurm: bool) -> Result<Site, Failure> {
 }
 
 /// Called by the deployed worker on the data host.
-pub fn inspect_host(python: Option<&str>) -> Result<Discovery, Failure> {
+pub fn inspect_host(python: Option<&str>, defaults: &[String]) -> Result<Discovery, Failure> {
     let home = env::var("HOME")
         .map_err(|_| Failure::blocked("The data host did not report its home directory."))?;
     let environment = find_environment(Path::new(&home), python)?;
@@ -330,7 +357,7 @@ pub fn inspect_host(python: Option<&str>) -> Result<Discovery, Failure> {
         platform: format!("{} {}", env::consts::OS, env::consts::ARCH),
         home,
         environment,
-        site: inspect_site(true)?,
+        site: inspect_site(true, defaults)?,
     })
 }
 
@@ -382,9 +409,13 @@ fn remote(
     };
     let worker = quote(&program);
     let mut script = format!("exec {worker} discover");
-    if let Some(python) = &profile.python {
+    if profile.sbatch.is_some() || profile.python.is_some() {
         script.push(' ');
-        script.push_str(&quote(python));
+        script.push_str(&quote(profile.python.as_deref().unwrap_or("")));
+        for option in profile.job_defaults()? {
+            script.push(' ');
+            script.push_str(&quote(&option));
+        }
     }
     let output = run(script, Duration::from_secs(300))?;
     if output.success {

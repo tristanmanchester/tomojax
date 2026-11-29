@@ -52,8 +52,8 @@ pub(crate) fn service(opts: &Options, scripts: inline::Scripts) -> Result<Arc<Se
             Arc::new(scripts),
             Arc::new(stored),
         )?
-        .with_site_probe(|launcher| {
-            studio_core::connection::inspect_site(launcher == Launcher::Slurm)
+        .with_site_probe(|launcher, defaults| {
+            studio_core::connection::inspect_site(launcher == Launcher::Slurm, defaults)
                 .map_err(io::Error::other)
         }),
     ))

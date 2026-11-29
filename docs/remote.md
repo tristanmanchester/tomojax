@@ -60,6 +60,12 @@ When a host has several addresses, Studio shows the address SSH is trying. Once 
 
 The check prints executor startup messages and reports the host, executor version, devices, and job launcher; if the executor exits before becoming ready, it reports the reason. The first connection copies the laptop's worker to the data host. The Slurm executor can take longer to answer if its allocation is queued.
 
+## Change the interactive session
+
+New Slurm connections start an interactive session with one core and up to 2 GiB of requested memory. Studio chooses a CPU partition when one is available. An existing profile can supply its own session launcher and defaults.
+
+For a quick solve or GPU viewing, click the connection name in the status bar, then **Session resources…**. Choose a partition and resources, save any temporary interactive results you need, and choose **Restart session**. Studio starts a new `srun` allocation and shows its queue message beside the connection. You can browse files, view saved images and follow submitted jobs while it waits. Studio saves the new session choice with this connection.
+
 ## Choose the project and results folders
 
 1. On the Studio start screen choose **Create a project**, select **cluster** and choose **Use connection**. Choose a folder on the laptop for the project manifest.

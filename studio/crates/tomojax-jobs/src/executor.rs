@@ -25,13 +25,22 @@ pub struct ChildExecutor {
 }
 
 impl ChildExecutor {
-    pub fn start(python: &Path, dir: &Path, device: Option<&str>) -> io::Result<Self> {
+    pub fn start(
+        python: &Path,
+        dir: &Path,
+        resources: Option<&crate::resources::Resources>,
+    ) -> io::Result<Self> {
         let log = File::options()
             .append(true)
             .create(true)
             .open(dir.join("log.txt"))?;
         let mut command = crate::guard::command(python)?;
-        if let Some(device) = device {
+        if resources.is_some_and(|r| r.gpus == Some(0)) {
+            command
+                .env("CUDA_VISIBLE_DEVICES", "")
+                .env("JAX_PLATFORMS", "cpu");
+        }
+        if let Some(device) = resources.and_then(|r| r.device.as_deref()) {
             // nvidia-smi -L reports stable UUIDs even when CUDA renumbers devices.
             let uuid = device
                 .rsplit_once("(UUID: ")

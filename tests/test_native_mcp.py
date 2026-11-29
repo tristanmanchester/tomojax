@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 
 import h5py
 from jsonschema import Draft202012Validator
@@ -187,6 +188,7 @@ def test_session_end_saves_inline_checkpoint(tmp_path, monkeypatch, native, name
             "python",
             code=f"""
 import time
+import tomllib
 from pathlib import Path
 from tomojax.core.checkpoint import Session
 original_due = Session.due
@@ -237,15 +239,25 @@ Session.due = slow_boundary""",
     )
 
 
-def test_detached_job_survives_mcp_restart(tmp_path, monkeypatch, native):
+@pytest.fixture
+def slurm_site(tmp_path, monkeypatch):
     scheduler = Path(__file__).resolve().parents[1] / "studio/crates/tomojax-jobs/tests/slurm"
     control = tmp_path / "controller"
     control.mkdir()
     (control / "hold").touch()
+    (control / "partitions").write_text("cpu*|up|(null)\ngpu|up|gpu:a100:2\n")
+    (control / "partition-details").write_text("PartitionName=gpu DefMemPerCPU=1024\n")
+    for allowed in ["cpu-cpu", "gpu-cpu", "gpu-gpu"]:
+        (control / f"allow-{allowed}").touch()
     monkeypatch.setenv("FAKE_SLURM", str(control))
     monkeypatch.setenv("PATH", str(scheduler) + os.pathsep + os.environ["PATH"])
     root = tmp_path / "results"
     profile(tmp_path, monkeypatch, f'jobs = "slurm"\nresults = "{root}"\n')
+    return control, root
+
+
+def test_detached_job_survives_mcp_restart(slurm_site, native):
+    control, root = slurm_site
     with native("fixture") as c:
         bad = c.call(
             "submit",
@@ -259,8 +271,22 @@ def test_detached_job_survives_mcp_restart(tmp_path, monkeypatch, native):
         )
         assert bad["isError"] and "artifact" in bad["content"][0]["text"]
         assert not (root / "jobs").exists()
-        submission = checked(c, "submit", operation={"type": "simulate", "size": 8, "n_views": 6})
+        status = checked(c, "status")["structuredContent"]
+        assert [p["name"] for p in status["site"]["partitions"]] == ["cpu", "gpu"]
+        assert status["job_defaults"]["partition"] == "cpu"
+        cache = Path(os.environ["XDG_CONFIG_HOME"]) / "tomojax/connections.toml"
+        cached_site = tomllib.loads(cache.read_text())["fixture"]["site"]
+        assert cached_site["checked_at"] == status["site"]["checked_at"] > 0
+        assert [part["name"] for part in cached_site["partitions"]] == ["cpu", "gpu"]
+        request = {"partition": "gpu", "gpus": 2, "cores": 4, "time_minutes": 10}
+        operation = {"type": "simulate", "size": 8, "n_views": 6}
+        refused = c.call("submit", operation=operation, resources={**request, "partition": "cpu"})
+        assert refused["isError"] and "at most 0 GPUs" in refused["content"][0]["text"]
+        assert not (root / "jobs").exists()
+        submission = checked(c, "submit", operation=operation, resources=request)
         job = submission["structuredContent"]["job"]
+        resources = {**request, "memory_mib": 4096}
+        assert submission["structuredContent"]["resources"] == resources
     (control / "hold").unlink()
     with native("fixture") as c:
         end = time.monotonic() + 45
@@ -274,6 +300,7 @@ def test_detached_job_survives_mcp_restart(tmp_path, monkeypatch, native):
         else:
             pytest.fail("Job did not complete")
         done = checked(c, "jobs", job=job)
+        assert done["structuredContent"]["receipt"]["resources"] == resources
         planes = [image(b) for b in done["content"] if b["type"] == "image"]
         assert len(planes) == 3
         with h5py.File(root / "jobs" / job / "result" / "result.nxs") as dataset:
@@ -281,6 +308,49 @@ def test_detached_job_survives_mcp_restart(tmp_path, monkeypatch, native):
         for axis, plane in enumerate(planes):
             expected = np.take(phantom, 4, axis=axis)
             np.testing.assert_array_equal(plane, np.round(expected * 255))
+
+
+def test_workstation_job_uses_the_selected_gpu_uuid(tmp_path, monkeypatch, native):
+    devices = ["GPU 0: Test card (UUID: GPU-first)", "GPU 1: Test card (UUID: GPU-second)"]
+    smi = tmp_path / "nvidia-smi"
+    smi.write_text("#!/bin/sh\n" + "".join(f"echo '{device}'\n" for device in devices))
+    smi.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    observed = tmp_path / "selected-device"
+    python = tmp_path / "python"
+    python.write_text(
+        "#!/bin/sh\n"
+        'if test -n "$CUDA_VISIBLE_DEVICES"; then echo "$CUDA_VISIBLE_DEVICES" > "$OBSERVED"; fi\n'
+        'exec "$TEST_PYTHON" "$@"\n'
+    )
+    python.chmod(0o755)
+    monkeypatch.setenv("TEST_PYTHON", sys.executable)
+    monkeypatch.setenv("OBSERVED", str(observed))
+    config = tmp_path / "config" / "tomojax"
+    config.mkdir(parents=True)
+    (config / "connections.toml").write_text(
+        f'[lab]\npython = "{python}"\njobs = "process"\nresults = "{tmp_path}"\n'
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config.parent))
+    with native("lab") as c:
+        status = checked(c, "status")["structuredContent"]
+        assert status["site"]["devices"] == devices and status["site"]["partitions"] is None
+        reply = checked(
+            c,
+            "submit",
+            operation={"type": "simulate", "size": 8, "n_views": 6},
+            resources={"device": devices[1]},
+        )["structuredContent"]
+        end = time.monotonic() + 45
+        while time.monotonic() < end:
+            job = checked(c, "jobs", job=reply["job"])["structuredContent"]
+            if job["state"] == "completed":
+                break
+            assert job["state"] not in ("failed", "canceled"), job
+            time.sleep(0.1)
+        assert job["receipt"]["resources"] == {"device": devices[1]}
+        assert observed.read_text().strip() == "GPU-second"
 
 
 def test_login_failure_caches_the_remedy_and_submits_nothing(tmp_path, monkeypatch, native):
@@ -332,15 +402,8 @@ def test_incompatible_executor_refuses_worker_tools(tmp_path, monkeypatch, nativ
     assert requests.read_text() == ""
 
 
-def test_submit_resolves_nested_and_top_level_paths(tmp_path, monkeypatch, native):
-    scheduler = Path(__file__).resolve().parents[1] / "studio/crates/tomojax-jobs/tests/slurm"
-    control = tmp_path / "controller"
-    control.mkdir()
-    (control / "hold").touch()
-    monkeypatch.setenv("FAKE_SLURM", str(control))
-    monkeypatch.setenv("PATH", str(scheduler) + os.pathsep + os.environ["PATH"])
-    root = tmp_path / "results"
-    profile(tmp_path, monkeypatch, f'jobs = "slurm"\nresults = "{root}"\n')
+def test_submit_resolves_nested_and_top_level_paths(slurm_site, native):
+    control, root = slurm_site
     operation = {
         "type": "reconstruct",
         "method": "sirt",

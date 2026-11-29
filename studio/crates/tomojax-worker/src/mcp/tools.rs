@@ -19,7 +19,7 @@ pub fn list() -> Vec<Value> {
             json!({"path":{"type":"string"},"preview":{"type":"boolean","default":false},"detail":{"enum":["summary","full"]}}),vec!["path"]),
         ("describe", "Look up parameters, defaults, units and choices before configuring an operation. Supply method to see its solver settings.",
          json!({"operation":{"type":"string","minLength":1},"method":{"type":["string","null"]}}), vec!["operation"]),
-        ("status","List the connection, host, directory, launcher, executor devices, live handles and active requests.",
+        ("status","List the connection, host, directory, launcher, available partitions, resource limits, executor devices, live handles and active requests.",
          json!({"detail":{"type":"string","enum":["summary","full"],"default":"summary"}}), vec![]),
         ("submit","Submit one tomography operation. The reply gives the job ID and its result directory. Use paths on the connection for all inputs.",
          json!({"operation":{"type":"object","properties":{"type":{"enum":super::jobs::OPERATIONS}},"required":["type"]},"results":{"type":"string"}}),vec!["operation"]),
@@ -150,6 +150,7 @@ pub async fn run(
                 "host":state.worker["host"],"directory":state.worker["directory"],"launcher":state.worker["jobs"],
                 "executor":state.executor["state"],"handles":{},"worker_loss":connections.history.report(),
             });
+            session.site_report(&mut report).await;
             let executor = &state.executor["detail"];
             if state.executor["state"] == "ready" {
                 let status = query(&session, json!({"type":"status"})).await?;

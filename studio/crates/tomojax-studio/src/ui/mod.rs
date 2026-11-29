@@ -42,7 +42,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             .child(project_tree(state, project))
             .child(el().w(1.).h_full().fill(line()));
     }
-    let main = if state.resources.editor.operation.is_some() {
+    let main = if state.resources.editor.target.is_some() {
         resources::panel(state, &state.resources.editor)
     } else if !matches!(state.files.panel, crate::app::files::Panel::Closed) {
         files::view(state)
@@ -56,7 +56,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     body = body.child(main.grow(1.).min_w(0.).min_h(0.));
     if state.model.project.is_some()
         && matches!(state.files.panel, crate::app::files::Panel::Closed)
-        && state.resources.editor.operation.is_none()
+        && state.resources.editor.target.is_none()
         && state.ui.inspector_open
         && state.ui.workspace != Workspace::Jobs
     {

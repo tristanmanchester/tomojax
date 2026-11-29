@@ -155,6 +155,16 @@ Iterative `reconstruct` results carry every scalar diagnostic the solver reports
 
 Every handle reply that carries a scan (`open`, `correct`, `reconstruct`, `align`, `simulate`, and `edit_scan`) returns the ordered correction records from `scan.corrections` in `structuredContent.corrections`. The `flat_dark` record includes its settings and findings such as `flat_weights_from_views`, `later_flat_weight`, `flat_structure_unmatched`, and `flat_moved_by_views`. A large numeric list appears as `null` in the record, with its array reference under the matching JSON pointer in `info.arrays` (attached to `structuredContent.info` even at `detail="summary"`). `save` returns the saved dataset path in `structuredContent.paths` and as a resource link.
 
+### Choose job resources
+
+On a Slurm connection, call `status` for the account’s available partitions, per-node GPU, CPU and memory capacity, time limits, job defaults and current session request. Pass a `resources` object to `submit` for this job. Omitted fields use the connection and partition defaults. For example, on a partition named `gpu` that offers two GPUs:
+
+```json
+{"operation":{"type":"reconstruct","source":"/data/scan.nxs","method":"fbp"},"resources":{"partition":"gpu","gpus":2,"cores":8,"memory_mib":32768,"time_minutes":45}}
+```
+
+Use `gpus: 0` for a CPU job. For a reservation or account, add Slurm arguments such as `"additional":["--account=imaging"]`. On a workstation with several GPUs, pass a `device` from `status.site.devices`. The submission reply, `jobs` row and completed receipt carry the resolved request.
+
 ### Long jobs that must survive a kill
 
 Use `submit` on a `process` or `slurm` connection for work that must keep running after the client disconnects. For `reconstruct`, `reconstruct_slabs` and `align`, the launcher assigns a checkpoint directory inside the job folder by default. Reconnect and read the job with `job`. If the scheduler preempted it, the job reports which checkpoint can be resumed.

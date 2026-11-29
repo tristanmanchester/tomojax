@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Submit {
+    resources: Option<tomojax_jobs::resources::Resources>,
     operation: Value,
     results: Option<String>,
 }
@@ -178,6 +179,7 @@ pub async fn run(
     if name == "submit" {
         let Submit {
             mut operation,
+            resources,
             results,
         } = serde_json::from_value(args)?;
         ensure!(
@@ -202,7 +204,7 @@ pub async fn run(
         let line = json!({"id":format!("{id}.1"),"command":{"type":"run","operation":operation}});
         let mut reply = query(
             session,
-            json!({"type":"submit","directory":directory,"script":[line]}),
+            json!({"type":"submit","directory":directory,"script":[line],"resources":resources.or_else(||(inventory.worker["jobs"]=="slurm").then(Default::default))}),
         )
         .await?;
         reply["job"] = json!(id);
@@ -250,7 +252,7 @@ pub fn submission_schema() -> Value {
     let names = OPERATIONS.map(|tag| catalog[tag].0);
     let defs = parameter_defs(&names, false);
     let choices = names.map(|name| json!({"$ref":format!("#/$defs/{name}")}));
-    json!({"type":"object","properties":{"operation":{"oneOf":choices},"results":{"type":"string"}},
+    json!({"type":"object","properties":{"operation":{"oneOf":choices},"resources":tomojax_jobs::resources::Resources::schema(),"results":{"type":"string"}},
         "required":["operation"],"additionalProperties":false,"$defs":defs})
 }
 pub(super) fn parameter_defs(names: &[&str], session: bool) -> serde_json::Map<String, Value> {

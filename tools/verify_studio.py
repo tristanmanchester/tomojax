@@ -63,6 +63,7 @@ CONNECTION_VIEWS = (
     "resources-workstation",
     "resources-cpu",
     "resources-gpu",
+    "session-resources",
     "resources-refusal",
     "connecting",
     "closed",

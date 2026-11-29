@@ -696,7 +696,7 @@ fn discover_fixture() {
         return;
     }
     let python = std::env::var("TEST_INTERPRETER").ok();
-    match studio_core::connection::inspect_host(python.as_deref()) {
+    match studio_core::connection::inspect_host(python.as_deref(), &[]) {
         Ok(report) => println!("REPORT {}", serde_json::to_string(&report).unwrap()),
         Err(err) => {
             eprintln!("{err}");
@@ -725,6 +725,7 @@ printf '{{"python":"%s","version":"{version}"}}\n' "$0"
         let result = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "discover_fixture", "--nocapture"])
             .env("TEST_DISCOVERY", "1")
+            .env_remove("CUDA_VISIBLE_DEVICES")
             .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
             .env("TEST_INTERPRETER", &py)
             .env("HOME", dir)
@@ -819,6 +820,54 @@ printf '{{"python":"%s","version":"{version}"}}\n' "$0"
             .resolve(&[], &request(serde_json::json!({"gpus":1})))
             .is_err()
     );
+    let legacy = studio_core::resources::Resources::parse_additional(
+        "-pshared -c4 --mem-per-cpu=2G --gres=gpu:a100:2 -t0:30:00 --account=tomography",
+    )
+    .unwrap();
+    let resolved = site
+        .resolve(
+            &legacy,
+            &request(serde_json::json!({"cores":8,"time_minutes":10})),
+        )
+        .unwrap();
+    assert_eq!(resolved.gpus, Some(2));
+    assert_eq!(resolved.gpu_type.as_deref(), Some("a100"));
+    assert_eq!(resolved.memory_mib, Some(16384));
+    assert_eq!(
+        resolved
+            .arguments()
+            .iter()
+            .filter(|a| a.starts_with("--gres"))
+            .collect::<Vec<_>>(),
+        ["--gres=gpu:a100:2"]
+    );
+    let cpu = site
+        .resolve(&legacy, &request(serde_json::json!({"gpus":0})))
+        .unwrap();
+    assert_eq!(cpu.gpus, Some(0));
+    assert_eq!(cpu.gpu_type, None);
+    assert!(!cpu.arguments().iter().any(|a| a.starts_with("--gres")));
+    let custom = studio_core::resources::Resources::parse_additional(
+        "srun -u -pshared --gres=license:1,gpu:a100:2 -- env SITE=lab",
+    )
+    .unwrap();
+    let session = studio_core::resources::SessionLauncher::parse(&custom);
+    for (count, expected) in [(0, "--gres=license:1"), (1, "--gres=license:1,gpu:a100:1")] {
+        let allocation = site
+            .resolve(
+                &session.resource_options,
+                &request(serde_json::json!({"gpus":count})),
+            )
+            .unwrap();
+        let argv = session.command(&allocation);
+        assert_eq!(&argv[argv.len() - 4..], ["-u", "--", "env", "SITE=lab"]);
+        assert_eq!(
+            argv.iter()
+                .filter(|a| a.starts_with("--gres="))
+                .collect::<Vec<_>>(),
+            [expected]
+        );
+    }
     let configured = cluster.configure(profile).unwrap();
     let fields = serde_json::to_value(configured).unwrap();
     assert_eq!(fields["jobs"], "slurm");

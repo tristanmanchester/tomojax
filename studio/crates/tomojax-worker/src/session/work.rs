@@ -8,6 +8,9 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use tomojax_jobs::{
+    resources::Resources, script::Launcher, service::Service, session_resources::SessionLauncher,
+};
 
 impl Session {
     pub(super) fn schedule(
@@ -42,7 +45,19 @@ impl Session {
         leases: &mut Vec<String>,
     ) -> Result<Option<Work>> {
         Ok(Some(match kind {
-            "site_resources" | "submit" | "jobs" | "job" | "job_control" => {
+            "site_resources" => Work::Site(self.jobs.clone(), self.opts.session.clone()),
+            "set_session_resources" => {
+                anyhow::ensure!(
+                    self.opts.jobs == Launcher::Slurm,
+                    "Session allocations require a Slurm site."
+                );
+                Work::Allocation(
+                    self.jobs.clone(),
+                    self.opts.session.clone(),
+                    serde_json::from_value(cmd["resources"].clone())?,
+                )
+            }
+            "submit" | "jobs" | "job" | "job_control" => {
                 Work::Job(serde_json::from_value(cmd.clone())?, Arc::clone(&self.jobs))
             }
             "fetch" => {
@@ -89,6 +104,8 @@ impl Session {
 }
 
 pub(super) enum Work {
+    Site(Arc<Service>, Vec<String>),
+    Allocation(Arc<Service>, Vec<String>, Resources),
     Job(
         tomojax_jobs::commands::Command,
         Arc<tomojax_jobs::service::Service>,
@@ -102,12 +119,44 @@ pub(super) enum Work {
     Download(PathBuf),
 }
 pub enum Output {
+    Allocation(Resources, Vec<String>),
     Result(Value),
     Stream(Payload),
 }
 impl Work {
     fn run(self, cancel: &AtomicBool, progress: impl FnMut(u64)) -> Result<Output> {
         Ok(match self {
+            Work::Site(service, command) => {
+                let site = service.site()?;
+                let defaults = service.defaults();
+                let session = SessionLauncher::parse(&command);
+                let managed = SessionLauncher::is_srun(&command);
+                let current = if site.partitions.is_some() && managed {
+                    match Resources::from_options(&session.resource_options) {
+                        Ok(r) => json!(r),
+                        Err(e) => json!({"error":e.to_string()}),
+                    }
+                } else {
+                    Value::Null
+                };
+                // A stale profile default can still be repaired in the resource chooser.
+                let job_defaults = match site.resolve(defaults, &Default::default()) {
+                    Ok(r) => json!(r),
+                    Err(e) => json!({"error":e.to_string()}),
+                };
+                Output::Result(
+                    json!({"type":"site_resources","site":site,"defaults":defaults,"job_defaults":job_defaults,"session":command,"session_resources":current}),
+                )
+            }
+            Work::Allocation(service, command, request) => {
+                let session = SessionLauncher::parse(&command);
+                let allocation = service
+                    .site()?
+                    .resolve(&session.resource_options, &request)?;
+                tomojax_jobs::slurm::check_allocation(&allocation)?;
+                let command = session.command(&allocation);
+                Output::Allocation(allocation, command)
+            }
             Work::Job(command, service) => Output::Result(command.execute(&service, |path| {
                 files::resolve(
                     path.to_str()

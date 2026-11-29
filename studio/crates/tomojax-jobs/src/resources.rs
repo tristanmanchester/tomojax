@@ -1,4 +1,5 @@
 //! The site's advertised capacity and the allocation attached to a job or session.
+pub use crate::session_resources::SessionLauncher;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 
@@ -50,13 +51,16 @@ impl Memory {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Resources {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partition: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpus: Option<u32>,
+    /// GPU type requested by an existing Slurm profile (for example, a100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cores: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,9 +117,20 @@ fn family(option: &str) -> &str {
     let key = option.split('=').next().unwrap_or(option);
     match key {
         "--mem-per-cpu" | "--mem-per-gpu" => "--mem",
-        "--gres" | "--gpus-per-task" | "--gpus-per-node" => "--gpus",
+        "--gres"
+            if option
+                .strip_prefix("--gres=")
+                .is_some_and(|items| items.split(',').any(is_gpu)) =>
+        {
+            "--gpus"
+        }
+        "--gpus-per-task" | "--gpus-per-node" => "--gpus",
         other => other,
     }
+}
+
+fn is_gpu(item: &str) -> bool {
+    item == "gpu" || item.starts_with("gpu:")
 }
 
 fn choices(option: &str) -> bool {
@@ -133,7 +148,16 @@ pub fn merged(base: &[String], overrides: &[String]) -> io::Result<Vec<String>> 
         .into_iter()
         .chain(crate::slurm::resources(overrides)?)
     {
-        args.insert(family(&arg).to_owned(), arg);
+        if let Some(items) = arg.strip_prefix("--gres=") {
+            let (gpu, other): (Vec<_>, Vec<_>) = items.split(',').partition(|item| is_gpu(item));
+            for (key, group) in [("--gpus", gpu), ("--gres", other)] {
+                if !group.is_empty() {
+                    args.insert(key.to_owned(), format!("--gres={}", group.join(",")));
+                }
+            }
+        } else {
+            args.insert(family(&arg).to_owned(), arg);
+        }
     }
     Ok(args.into_values().collect())
 }
@@ -160,19 +184,36 @@ impl Resources {
                 }
                 "--time" if minutes(value).is_some() => r.time_minutes = minutes(value),
                 "--mem" if memory_mib(value).is_some() => r.memory_mib = memory_mib(value),
-                "--gpus" if value.parse::<u32>().is_ok() => r.gpus = value.parse().ok(),
-                "--gres"
-                    if value
-                        .strip_prefix("gpu:")
-                        .and_then(|n| n.parse::<u32>().ok())
-                        .is_some() =>
-                {
-                    r.gpus = value[4..].parse().ok()
+                "--gres" | "--gpus" | "--gpus-per-node" | "--gpus-per-task" => {
+                    let gpu = if key == "--gres" {
+                        value.strip_prefix("gpu:")
+                    } else {
+                        Some(value)
+                    };
+                    let parsed = gpu.and_then(|value| {
+                        let (kind, count) = value
+                            .rsplit_once(':')
+                            .map_or((None, value), |(k, n)| (Some(k), n));
+                        if kind.is_some_and(|s| s.is_empty() || s.contains([',', ':'])) {
+                            return None;
+                        }
+                        Some((kind, count.parse::<u32>().ok()?))
+                    });
+                    if let Some((kind, count)) = parsed {
+                        r.gpus = Some(count);
+                        r.gpu_type = kind.map(str::to_owned);
+                    } else {
+                        r.additional.push(arg);
+                    }
                 }
                 _ => r.additional.push(arg),
             }
         }
         Ok(r)
+    }
+
+    pub fn schema() -> serde_json::Value {
+        serde_json::json!(schemars::schema_for!(Resources))
     }
 
     pub fn parse_additional(text: &str) -> io::Result<Vec<String>> {
@@ -189,7 +230,10 @@ impl Resources {
             args.push(format!("--partition={p}"));
         }
         if let Some(n) = self.gpus.filter(|n| *n > 0) {
-            args.push(format!("--gres=gpu:{n}"));
+            args.push(match &self.gpu_type {
+                Some(model) => format!("--gres=gpu:{model}:{n}"),
+                None => format!("--gres=gpu:{n}"),
+            });
         }
         if let Some(n) = self.cores {
             args.push(format!("--cpus-per-task={n}"));
@@ -199,6 +243,15 @@ impl Resources {
         }
         if let Some(n) = self.time_minutes {
             args.push(format!("--time={n}"));
+        }
+        let gres: Vec<_> = args
+            .iter()
+            .filter_map(|s| s.strip_prefix("--gres="))
+            .collect();
+        if gres.len() > 1 {
+            let combined = format!("--gres={}", gres.join(","));
+            args.retain(|s| !s.starts_with("--gres="));
+            args.push(combined);
         }
         args
     }
@@ -212,7 +265,14 @@ impl Resources {
             parts.push(if n == 0 {
                 "CPU only".into()
             } else {
-                format!("{n} GPU{}", if n == 1 { "" } else { "s" })
+                format!(
+                    "{n} {}GPU{}",
+                    self.gpu_type
+                        .as_ref()
+                        .map(|kind| format!("{kind} "))
+                        .unwrap_or_default(),
+                    if n == 1 { "" } else { "s" }
+                )
             });
         }
         if let Some(n) = self.cores {
@@ -235,7 +295,10 @@ impl Resources {
 impl Site {
     pub fn resolve(&self, defaults: &[String], request: &Resources) -> io::Result<Resources> {
         let Some(parts) = &self.partitions else {
-            if !request.arguments().is_empty() || request.gpus.is_some() {
+            if !request.arguments().is_empty()
+                || request.gpus.is_some()
+                || request.gpu_type.is_some()
+            {
                 return Err(invalid(
                     "This computer runs jobs directly. Slurm resources require a cluster connection.",
                 ));
@@ -252,8 +315,17 @@ impl Site {
         if request.device.is_some() {
             return Err(invalid("Choose a GPU count for a Slurm partition."));
         }
+        if request.gpu_type.as_ref().is_some_and(|kind| {
+            kind.is_empty()
+                || kind
+                    .chars()
+                    .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+        }) {
+            return Err(invalid("Enter a Slurm GPU type such as a100."));
+        }
+        let inherited = Resources::from_options(defaults)?;
         for arg in crate::slurm::resources(&request.additional)? {
-            if choices(&arg) && !merged(defaults, &[])?.contains(&arg) {
+            if choices(&arg) && !inherited.additional.contains(&arg) {
                 return Err(invalid(format!(
                     "Set {arg} with the resource choices. Additional options accept other Slurm settings."
                 )));
@@ -264,7 +336,20 @@ impl Site {
         if request.gpus == Some(0) {
             defaults.retain(|s| family(s) != "--gpus");
         }
-        let r = Resources::from_options(&merged(&defaults, &request.arguments())?)?;
+        let mut r = Resources::from_options(&merged(&defaults, &request.arguments())?)?;
+        if r.gpus != Some(0) && request.gpus != Some(0) {
+            r.gpu_type = request
+                .gpu_type
+                .clone()
+                .or(r.gpu_type)
+                .or(inherited.gpu_type);
+        }
+        if r.gpu_type.is_some() && r.gpus.is_none() {
+            r.gpus = Some(1);
+        }
+        if request.gpus == Some(0) {
+            r.gpu_type = None;
+        }
         let p = match &r.partition {
             Some(name) => parts.iter().find(|p| &p.name == name).ok_or_else(|| {
                 invalid(format!("Partition {name} is unavailable to this account."))
@@ -281,7 +366,7 @@ impl Partition {
     fn allocate(&self, mut r: Resources, explicit_gpus: Option<u32>) -> io::Result<Resources> {
         r.partition = Some(self.name.clone());
         let inherited_gpu = r.additional.iter().any(|s| family(s) == "--gpus");
-        let inherited_memory = r.additional.iter().any(|s| family(s) == "--mem");
+
         let inherited_time = r.additional.iter().any(|s| family(s) == "--time");
         let gpus = explicit_gpus
             .or(r.gpus)
@@ -306,6 +391,22 @@ impl Partition {
         if cores == 0 {
             return Err(invalid("Request at least one CPU core."));
         }
+        r.additional.retain(|arg| {
+            let (per, count) = if let Some(value) = arg.strip_prefix("--mem-per-cpu=") {
+                (value, cores)
+            } else if let Some(value) = arg.strip_prefix("--mem-per-gpu=") {
+                (value, gpus)
+            } else {
+                return true;
+            };
+            if let Some(total) = memory_mib(per).and_then(|m| m.checked_mul(count.into())) {
+                r.memory_mib = Some(total);
+                false
+            } else {
+                true
+            }
+        });
+        let inherited_memory = r.additional.iter().any(|s| family(s) == "--mem");
         let max_mem = self.max_memory.total(cores);
         if !inherited_memory {
             let fallback = self.default_memory.total(cores).unwrap_or(2048);
@@ -331,7 +432,10 @@ impl Partition {
         }
         if !self.nodes.is_empty()
             && !self.nodes.iter().any(|n| {
-                cores <= n.cores && gpus <= n.gpus && r.memory_mib.unwrap_or(0) <= n.memory_mib
+                cores <= n.cores
+                    && gpus <= n.gpus
+                    && r.memory_mib.unwrap_or(0) <= n.memory_mib
+                    && (r.memory_mib != Some(0) || max_mem.is_none_or(|max| n.memory_mib <= max))
             })
         {
             return Err(invalid(format!(

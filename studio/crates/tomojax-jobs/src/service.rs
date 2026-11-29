@@ -27,13 +27,15 @@ use std::{
 
 pub type Stored = dyn Fn(&Path) -> io::Result<Value> + Send + Sync;
 
+type SiteProbe = fn(Launcher, &[String]) -> io::Result<Site>;
+
 pub struct Service {
     launcher: Launcher,
     python: PathBuf,
     worker: PathBuf,
     resources: Vec<String>,
     site: Mutex<Option<Site>>,
-    probe: Option<fn(Launcher) -> io::Result<Site>>,
+    probe: Option<SiteProbe>,
     inline: Arc<dyn InlineSession>,
     stored: Arc<Stored>,
     stop: Arc<AtomicBool>,
@@ -72,7 +74,7 @@ impl Service {
         &self.resources
     }
 
-    pub fn with_site_probe(mut self, probe: fn(Launcher) -> io::Result<Site>) -> Self {
+    pub fn with_site_probe(mut self, probe: SiteProbe) -> Self {
         self.probe = Some(probe);
         self
     }
@@ -86,7 +88,8 @@ impl Service {
         let found = self
             .probe
             .ok_or_else(|| io::Error::other("Site discovery is unavailable"))?(
-            self.launcher
+            self.launcher,
+            &self.resources,
         )?;
         if self.launcher == Launcher::Slurm && found.partitions.is_none() {
             return Err(io::Error::other(

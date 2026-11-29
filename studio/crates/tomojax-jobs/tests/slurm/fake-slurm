@@ -12,6 +12,16 @@ matches() {
     [[ -z "$cluster" || "$cluster" == "fixture" ]]
 }
 if [[ "$cmd" == srun ]]; then
+    if [[ -z "${SLURM_JOB_ID:-}" ]]; then
+        printf '%s\n' "$@" > "$root/session-args"
+        echo 'srun: job 808 queued and waiting for resources' >&2
+        while [[ -e "$root/hold-session" ]]; do sleep .05; done
+        while [[ "$1" == -* ]]; do
+            case "$1" in -p|-c|-t|-A) shift;; esac
+            shift
+        done
+        exec "$@"
+    fi
     shift # --ntasks=1
     job="$root/$SLURM_JOB_ID"
     lock

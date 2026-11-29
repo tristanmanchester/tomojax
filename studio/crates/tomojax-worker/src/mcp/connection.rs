@@ -110,14 +110,16 @@ impl Connections {
         let inventory = session
             .inventory(needs_executor, self.name == "local")
             .await?;
-        Ok((
-            Arc::new(Session {
-                space: inventory.space.clone(),
-                transport: session,
-                history: self.history.clone(),
-            }),
-            inventory,
-        ))
+        let session = Arc::new(Session {
+            space: inventory.space.clone(),
+            transport: session,
+            history: self.history.clone(),
+        });
+        session
+            .transport
+            .site
+            .refresh(&self.name, &inventory.worker, &session);
+        Ok((session, inventory))
     }
 }
 
@@ -167,6 +169,7 @@ pub struct Session {
     transport: Arc<Transport>,
 }
 struct Transport {
+    site: super::site::Inventory,
     inventory: watch::Receiver<Inventory>,
     outgoing: mpsc::Sender<Vec<u8>>,
     pending: PendingCalls,
@@ -228,6 +231,7 @@ impl Transport {
             }
         });
         Ok(Self {
+            site: Default::default(),
             inventory,
             outgoing,
             pending,
@@ -257,6 +261,10 @@ impl Transport {
     }
 }
 impl Session {
+    pub async fn site_report(&self, report: &mut Value) {
+        self.transport.site.report(report).await;
+    }
+
     pub async fn inventory(&self, needs_executor: bool, local: bool) -> Result<Inventory> {
         self.transport.inventory(needs_executor, local).await
     }
@@ -268,7 +276,8 @@ impl Session {
         let local_state = !matches!(
             command["type"].as_str(),
             Some(
-                "peek"
+                "site_resources"
+                    | "peek"
                     | "stored"
                     | "list"
                     | "job"

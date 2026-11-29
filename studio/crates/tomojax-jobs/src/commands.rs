@@ -10,7 +10,6 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    SiteResources,
     Submit {
         directory: PathBuf,
         script: Vec<Value>,
@@ -44,17 +43,17 @@ impl Command {
         resolve: impl Fn(&Path) -> io::Result<PathBuf>,
     ) -> io::Result<Value> {
         let mut row = match self {
-            Self::SiteResources => {
-                return Ok(
-                    json!({"type":"site_resources","site":service.site()?, "defaults":service.defaults()}),
-                );
-            }
             Self::Submit {
                 directory,
                 script,
                 options,
                 resources,
             } => {
+                if resources.is_some() && !options.trim().is_empty() {
+                    return Err(io::Error::other(
+                        "Put additional Slurm settings in resources.additional.",
+                    ));
+                }
                 let args = shlex::split(&options)
                     .ok_or_else(|| io::Error::other("unclosed quote in scheduler options"))?;
                 service.submit(&resolve(&directory)?, &script, &args, resources.as_ref())?

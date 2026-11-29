@@ -141,21 +141,23 @@ fn machine(key: &str, name: &str, status: Option<(String, rune::Color)>, actions
         .child(actions)
 }
 
+fn catalog_intro(creating: bool, current: Option<&str>) -> El {
+    help(if creating {
+        "Choose the machine that holds the scans. Studio keeps the project itself on this computer."
+            .to_owned()
+    } else if let Some(name) = current {
+        format!("This project’s scans are on {name}. Studio reaches it over SSH.")
+    } else {
+        "This project’s scans are on this computer.".to_owned()
+    })
+    .pb(12.)
+}
+
 fn catalog(state: &AppState) -> El {
     let panel = &state.files;
     let mut list = col().gap(0.).max_w(740.).w_full();
     let current = state.remote_project().filter(|_| !panel.creating);
-    list = list.child(
-        help(if panel.creating {
-            "Choose the machine that holds the scans. Studio keeps the project itself on this computer."
-                .to_owned()
-        } else if let Some(name) = current {
-            format!("This project’s scans are on {name}. Studio reaches it over SSH.")
-        } else {
-            "This project’s scans are on this computer.".to_owned()
-        })
-        .pb(12.),
-    );
+    list = list.child(catalog_intro(panel.creating, current));
     if let Some(error_message) = &panel.connection_error {
         list = list.child(
             col()
@@ -189,6 +191,15 @@ fn catalog(state: &AppState) -> El {
         ));
         let mut status = None;
         if current == Some(name.as_str()) {
+            if state.launcher() == Some("slurm") && state.resources.site.is_some() {
+                actions = actions.child(button(
+                    "session-resources",
+                    "Session resources…",
+                    false,
+                    true,
+                    |s, _| s.edit_session_resources(),
+                ));
+            }
             let connection = state.connection_state();
             let tone = match connection {
                 Some(State::Connected(_)) => forest(),

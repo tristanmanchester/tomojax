@@ -53,7 +53,19 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
         }
     }
     let plan = form.request().and_then(|r| state.resolve_resources(&r));
-    let enabled = plan.is_ok();
+    let session = matches!(form.target, Some(crate::app::resources::Target::Session));
+    let enabled = plan.is_ok() && !state.resources.changing_session;
+    if session {
+        body=body.child(help("Starting this allocation restarts the interactive TomoJAX executor. Save any session results you want to keep. Files, saved images and queued jobs stay available."));
+        if !studio_core::resources::SessionLauncher::is_srun(&state.resources.session)
+            && !state.resources.session.is_empty()
+        {
+            body = body.child(help(format!(
+                "The current session uses {}. This change starts the session with srun.",
+                state.resources.session.join(" ")
+            )));
+        }
+    }
     match plan {
         Ok(r) => {
             let summary = r.summary();
@@ -69,7 +81,15 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
         .w_full()
         .padding(24.)
         .gap(14.)
-        .child(strong("Job resources", 23., ink()))
+        .child(strong(
+            if session {
+                "Interactive session resources"
+            } else {
+                "Job resources"
+            },
+            23.,
+            ink(),
+        ))
         .child(
             col()
                 .grow(1.)
@@ -82,11 +102,15 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
             row()
                 .gap(10.)
                 .child(button("resource-cancel", "Cancel", false, true, |s, _| {
-                    s.resources.editor.operation = None
+                    s.resources.editor.target = None
                 }))
                 .child(button(
                     "resource-apply",
-                    "Use resources",
+                    if session {
+                        "Restart session"
+                    } else {
+                        "Use resources"
+                    },
                     true,
                     enabled,
                     |s, _| s.apply_job_resources(),

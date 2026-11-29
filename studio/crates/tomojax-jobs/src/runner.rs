@@ -349,7 +349,7 @@ fn run_script(
         None => Box::new(ChildExecutor::start(
             &claim.python,
             dir,
-            claim.resources.as_ref().and_then(|r| r.device.as_deref()),
+            claim.resources.as_ref(),
         )?),
     };
     let mut attempt = Attempt {
