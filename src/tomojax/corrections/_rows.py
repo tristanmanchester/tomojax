@@ -16,7 +16,6 @@ import numpy as np
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting
 from tomojax.core.devices import current_device
 from tomojax.core.host_transfer import upload_host
-from tomojax.core.host_volume import host_available_memory_bytes
 
 from ._engine import (
     Corrected,
@@ -33,6 +32,7 @@ from ._engine import (
 from ._fields import Fields
 from ._hardening import BeamHardening
 from ._records import Correction
+from ._row_slabs import block_rows
 from ._steps import RadialDistortion, Step, Zingers, apply_radial_window, radial_coordinates
 from ._validation import positive_finite
 
@@ -153,28 +153,6 @@ class CorrectedRows:
         return (self.flat, *before, log, *after)
 
 
-# Each view's rows of a raw block are one positional read. File systems serve reads
-# of a megabyte two to five times faster than the 130 KiB reads of 1 GiB blocks of an
-# 8,000-view scan 2560 pixels wide; a parallel file system shows the most difference.
-_RUN_BYTES = 1 << 20
-_BLOCK_BYTES = 1 << 30
-
-
-def _block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
-    """Rows per raw block: a megabyte per view, at least 1 GiB, within the host's room.
-
-    The two cached blocks and one prefetch take up to an eighth of available
-    host memory, or 1 GiB each on smaller hosts. Transfers can retain older blocks.
-    """
-    views, rows, cols = shape
-    row = views * cols * itemsize
-    size = max(_BLOCK_BYTES, views * _RUN_BYTES)
-    room = host_available_memory_bytes()
-    if room is not None:
-        size = min(size, max(_BLOCK_BYTES, room // 24))
-    return max(1, min(rows, size // row))
-
-
 def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
     """Estimate the bytes held in the raw reader's two cached blocks and its prefetch.
 
@@ -194,7 +172,7 @@ def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
         return counts.nbytes
     views, rows, cols = counts.shape
     itemsize = np.dtype(counts.dtype).itemsize
-    return views * min(rows, 3 * _block_rows((views, rows, cols), itemsize)) * cols * itemsize
+    return views * min(rows, 3 * block_rows((views, rows, cols), itemsize)) * cols * itemsize
 
 
 class _RowReader:
@@ -214,7 +192,7 @@ class _RowReader:
         if isinstance(counts, np.ndarray):  # already in memory: one block, never read
             self.blocks[0] = counts
         else:
-            self.batch = _block_rows((views, rows, cols), counts.dtype.itemsize)
+            self.batch = block_rows((views, rows, cols), counts.dtype.itemsize)
             self.future = self.pool.submit(self._read, 0)
 
     def _read(self, first: int) -> np.ndarray:

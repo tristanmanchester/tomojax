@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from tomojax.corrections import _rows  # check-public-imports: allow-private
+from tomojax.corrections import _row_slabs  # check-public-imports: allow-private
 from tomojax.corrections.api import corrected_row_source
 
 MiB, GiB = 1 << 20, 1 << 30
@@ -29,8 +29,8 @@ MiB, GiB = 1 << 20, 1 << 30
 def test_blocks_read_a_megabyte_per_view_within_an_eighth_of_the_room(
     monkeypatch, views, room, rows
 ):
-    monkeypatch.setattr(_rows, "host_available_memory_bytes", lambda: room)
-    assert _rows._block_rows((views, 2160, 2560), 2) == rows
+    monkeypatch.setattr(_row_slabs, "host_available_memory_bytes", lambda: room)
+    assert _row_slabs.block_rows((views, 2160, 2560), 2) == rows
 
 
 class Lazy:
@@ -54,8 +54,8 @@ class Lazy:
 
 def test_rows_across_raw_blocks_match_the_stack_in_memory(monkeypatch):
     # Two-row blocks: a three-row request spans two of them.
-    monkeypatch.setattr(_rows, "_BLOCK_BYTES", 2 * 6 * 5 * 2)
-    monkeypatch.setattr(_rows, "_RUN_BYTES", 1)
+    monkeypatch.setattr(_row_slabs, "BLOCK_BYTES", 2 * 6 * 5 * 2)
+    monkeypatch.setattr(_row_slabs, "RUN_BYTES", 1)
     rng = np.random.default_rng(4)
     raw = rng.integers(300, 900, (6, 9, 5)).astype(">u2")
     settings = dict(

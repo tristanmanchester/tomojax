@@ -764,7 +764,7 @@ def test_corrections_report_each_executed_group_on_the_caller(monkeypatch):
     grid = tj.Grid(8, 8, 4, 1, 1, 1)
     geometry = tj.ParallelGeometry(grid, tj.Detector(8, 4, 1, 1), np.arange(11))
     frames = tj.Frames(np.full((11, 4, 8), 500, np.uint16), geometry, white_level=1000)
-    monkeypatch.setattr("tomojax.corrections._engine._BATCH_BYTES", 8 * 11 * 8)
+    monkeypatch.setattr("tomojax.corrections._row_slabs.SLAB_BYTES", 4 * 11 * 8)
     steps = (Rings(), RejectViews(), BeamHardening((1.0,)), BeamHardening((1.0,)))
     events, owner = [], get_ident()
 
@@ -934,7 +934,7 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
     grid = tj.Grid(8, 8, 4, 1, 1, 1)
     geometry = tj.ParallelGeometry(grid, tj.Detector(8, 4, 1, 1), np.arange(11))
     frames = tj.Frames(np.full((11, 4, 8), 500, np.uint16), geometry, white_level=1000)
-    monkeypatch.setattr("tomojax.corrections._engine._BATCH_BYTES", 8 * 11 * 8)
+    monkeypatch.setattr("tomojax.corrections._row_slabs.SLAB_BYTES", 4 * 11 * 8)
     events, token, owner = [], progress.Control(), get_ident()
     workers = set(threading.enumerate())
 

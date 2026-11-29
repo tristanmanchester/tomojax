@@ -783,12 +783,12 @@ def test_row_slabs_match_view_batches_and_optional_binning(
 
     # A small budget makes the row-by-row path take several slabs where it applies.
     engine = importlib.import_module("tomojax.corrections._engine")
-    monkeypatch.setattr(engine, "_BATCH_BYTES", 5376)
-    slabs: list[int] = []
+    monkeypatch.setattr("tomojax.corrections._row_slabs.SLAB_BYTES", 4 * views * cols * 4)
+    fused: list[int] = []
     correct_slabs = engine._correct_row_slabs
 
     def spy(*args: Any, **kwargs: Any) -> Any:
-        slabs.append(kwargs["slab"])
+        fused.append(1)
         return correct_slabs(*args, **kwargs)
 
     monkeypatch.setattr(engine, "_correct_row_slabs", spy)
@@ -797,8 +797,7 @@ def test_row_slabs_match_view_batches_and_optional_binning(
     np.testing.assert_allclose(actual.projections, expected.projections, rtol=1e-5, atol=1e-6)
     assert actual.detector == expected.detector and actual.corrections == expected.corrections
     np.testing.assert_array_equal(actual.angles, expected.angles)
-    streamed = steps == (Rings(),) and (source != "tiff" or factor > 1)
-    assert slabs == ([4] if streamed else [])
+    assert fused == ([1] if steps == (Rings(),) else [])
 
 
 def test_cropping_reads_lazy_flats_and_darks_as_a_block(tmp_path: Path) -> None:

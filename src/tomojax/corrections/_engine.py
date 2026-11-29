@@ -12,9 +12,8 @@ line integrals. Both paths materialize the final corrected host stack.
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing, nullcontext
-from functools import partial
+from contextlib import closing
+from functools import cache, partial
 import logging
 from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, Unpack
 
@@ -25,6 +24,8 @@ import numpy as np
 from tomojax import progress
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
+from tomojax.core.devices import current_device
+from tomojax.core.host_transfer import upload_host
 from tomojax.core.host_volume import discard_failed_outputs, release_planes
 from tomojax.core.registration import correction_images
 
@@ -38,6 +39,7 @@ from ._batches import (
 from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields
 from ._flat_weights import view_weights
 from ._records import Correction, Json
+from ._row_slabs import block_rows, correct_row_slabs, host_rows
 from ._steps import DOMAINS, Step
 from ._validation import check_scan_steps, positive_finite, validated_views_per_batch
 
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from tomojax._data import FrameStack
+    from tomojax._typed_arrays import Device
     from tomojax.core.host_volume import HostOutputs
 
 LOG = logging.getLogger(__name__)
@@ -193,14 +196,12 @@ def correct_frames(
     transmission_head, transmission_tail = _split_at_break(list(transmission_steps))
     limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
     with discard_failed_outputs() as outputs:
-        slab = _row_slab(counts, ordered, views_per_batch, binning)
-        if slab is not None:
+        if _fuses_rows(counts, ordered, views_per_batch):
             out, tally = _correct_row_slabs(
                 counts,
                 fields,
                 interpolation,
                 tuple(line),
-                slab=slab,
                 outputs=outputs,
                 transmission_steps=transmission_steps,
                 epsilon=float(epsilon),
@@ -714,36 +715,19 @@ def reject_nonfinite(count: int, start: int, stop: int) -> None:
         )
 
 
-def _row_slab(
-    counts: CalibrationFrames,
-    ordered: Sequence[tuple[str, Step]],
-    views_per_batch: int | None,
-    factor: int,
-) -> int | None:
-    """Rows per slab to fuse raw-count correction with whole-row steps.
+def _fuses_rows(
+    counts: CalibrationFrames, ordered: Sequence[tuple[str, Step]], views_per_batch: int | None
+) -> bool:
+    """Whether calibration, log and whole-row steps run together on row slabs of ``counts``.
 
-    No step may look across rows, and the source must read a window of rows
-    without decoding whole frames. The slab is a multiple of ``factor`` rows
-    when the corrected line integrals are also binned.
+    No step may look across rows or select views, and the source must read a
+    window of rows without decoding whole frames.
     """
     if views_per_batch is not None or not ordered:
-        return None
-    # At native sampling, per-view file opens can cost more than the saved
-    # transfers. Keep the existing view path for sources without bulk reads.
-    if (
-        factor == 1
-        and not isinstance(counts, np.ndarray)
-        and not getattr(counts, "_bulk_row_reads", False)
-    ):
-        return None
+        return False
     if any(d == "counts" or not s.whole_rows or s.selects_views for d, s in ordered):
-        return None
-    if not isinstance(counts, np.ndarray) and not getattr(counts, "_efficient_row_windows", False):
-        return None
-    views, rows, cols = counts.shape
-    itemsize = max(4, np.dtype(counts.dtype).itemsize)
-    slab = min(rows, _BATCH_BYTES // (2 * itemsize * views * cols)) // factor * factor
-    return slab or None
+        return False
+    return isinstance(counts, np.ndarray) or getattr(counts, "_efficient_row_windows", False)
 
 
 def _correct_row_slabs(
@@ -752,95 +736,59 @@ def _correct_row_slabs(
     interpolation: tuple[np.ndarray, ...],
     steps: tuple[Step, ...],
     *,
-    slab: int,
     outputs: HostOutputs,
     transmission_steps: tuple[Step, ...],
     epsilon: float,
     factor: int,
     limit: np.float32,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Correct and optionally bin slabs of whole rows: the corrected stack and the tally."""
+    """Correct and optionally bin row slabs read straight from the counts: the stack and tally."""
     views, rows, cols = counts.shape
-    workspace = 2 * views * slab * cols * (np.dtype(counts.dtype).itemsize + 4)
-    out = outputs.allocate((views, rows // factor, cols // factor), workspace=workspace)
-    dark, usable = jax.device_put(fields.dark), jax.device_put(fields.usable)
-    flats, between = fields.flats, fields.weights
-    lo, hi, t, exposure_scale = (jax.device_put(q) for q in interpolation)
-    tally = np.zeros(3, np.int64)
+    itemsize = np.dtype(counts.dtype).itemsize
+    out = outputs.allocate(
+        (views, rows // factor, cols // factor),
+        workspace=3 * views * block_rows((views, rows, cols), itemsize) * cols * itemsize,
+    )
+    between = fields.weights
 
-    def collect(start: int, stop: int, result: jax.Array, *bad: jax.Array) -> None:
-        progress.check_canceled()
-        copies.into(out[:, start // factor : stop // factor], result)
-        tally[:] += [int(b) for b in bad]
-        reject_nonfinite(int(bad[1]), 0, views)
-        progress.step("row batches")
+    @cache
+    def constants(device: Device) -> tuple[jax.Array, ...]:
+        return tuple(jax.device_put(q, device) for q in interpolation)
 
-    def read(start: int, stop: int) -> np.ndarray:
+    def read(first: int, stop: int) -> np.ndarray:
         frames = (
-            counts[:, start:stop]
+            counts[:, first:stop]
             if isinstance(counts, np.ndarray)
-            else counts.window(slice(start, stop), slice(None))[:]
+            else counts.window(slice(first, stop), slice(None))[:]
         )
         return np.asarray(frames).astype(frames.dtype.newbyteorder("="), copy=False)
 
-    device = jax.config.jax_default_device
-    cpu = (device.platform if device is not None else jax.default_backend()) == "cpu"
+    def run(first: int, stop: int, raw: np.ndarray) -> tuple[jax.Array, ...]:
+        device = current_device()
+        window = slice(first, stop)
+        return first_pass(
+            upload_host(raw, device), *constants(device),
+            jnp.asarray(fields.flats[:, window]), jnp.asarray(fields.dark[window]),
+            jnp.asarray(fields.usable[window]), line_steps=steps,
+            weights=None if between is None else between.at(window),
+            fill_gaps=not bool(fields.usable[window].all()),
+            transmission_steps=transmission_steps, epsilon=epsilon, factor=factor, limit=limit,
+        )  # fmt: skip
 
-    def run(
-        start: int, stop: int, raw: np.ndarray
-    ) -> tuple[int, int, jax.Array, jax.Array, jax.Array, jax.Array]:
-        with jax.default_device(device):
-            done = first_pass(
-                jnp.asarray(raw), lo, hi, t, exposure_scale,
-                flats[:, start:stop], dark[start:stop],
-                usable[start:stop], line_steps=steps,
-                weights=None if between is None else between.at(slice(start, stop)),
-                fill_gaps=not bool(fields.usable[start:stop].all()),
-                transmission_steps=transmission_steps, epsilon=epsilon, factor=factor, limit=limit,
-            )  # fmt: skip
-            copies.start(done[0])
-            if cpu:
-                jax.block_until_ready(done)
-            return start, stop, *done
-
-    def now[R, *Args](function: Callable[[*Args], R], *args: *Args) -> Future[R]:
-        done: Future[R] = Future()
-        done.set_result(function(*args))
-        return done
-
-    pending = None
-    # CPU calls need workers; accelerators already overlap queued work and host copies.
-    starts = range(0, rows - rows % factor, slab)
-    parts = (
-        "flat_dark",
-        *transmission_steps,
-        "log",
-        *steps,
-        *(("binned",) if factor > 1 else ()),
-    )
     load = progress.for_unit("views")
-    with (
-        correction_group(parts, starts, "row batches"),
-        HostCopies() as copies,
-        ThreadPoolExecutor(max_workers=2) if cpu else nullcontext() as pool,
-    ):
-        submit = now if pool is None else pool.submit
-        for start in starts:
-            progress.check_canceled()
-            stop = min(start + slab, rows - rows % factor)
-            # Lazy sources may share caches: read serially, with at most two bands live.
-            raw = read(start, stop)
-            if load is not None and stop == rows - rows % factor:
-                load.advance(views, {})
-                progress.check_canceled()
-            with progress.preparing("correct detector rows", start):
-                done = submit(run, start, stop, raw)
+    corrected_rows = rows - rows % factor
 
-            if pending is not None:
-                collect(*pending.result())
-            pending = done
-        if pending is not None:
-            collect(*pending.result())
+    def progressed(stop: int) -> None:
+        # Every block holds rows of every view: the reading is done in proportion to its rows.
+        if load is not None:
+            load.advance(views * stop // corrected_rows, {})
+
+    parts = ("flat_dark", *transmission_steps, "log", *steps, *(("binned",) if factor > 1 else ()))
+    tally = correct_row_slabs(
+        out, (views, rows, cols, itemsize), read, run,
+        parts=parts, factor=factor, found=3, progressed=progressed,
+    )  # fmt: skip
+    reject_nonfinite(int(tally[1]), 0, views)
     return out, tally
 
 
@@ -930,50 +878,15 @@ def apply_steps(
 
 
 def _whole_rows(out: np.ndarray, step: Step) -> None:
-    """Correct row slabs with concurrent CPU calls or asynchronous accelerator transfers."""
+    """Correct every view of ``out`` in place, in row slabs on the run's devices."""
     views, rows, cols = out.shape
-    slab = max(1, min(rows, _BATCH_BYTES // (8 * views * cols)))  # two slabs are in flight
-    device = jax.config.jax_default_device
 
-    def run(r0: int) -> None:
-        # JAX's placement context is thread-local; it does not follow a worker task.
-        with jax.default_device(device):
-            out[:, r0 : r0 + slab] = np.asarray(
-                _apply((step,), jnp.asarray(out[:, r0 : r0 + slab]))
-            )
+    def run(_first: int, _stop: int, slab: np.ndarray) -> tuple[jax.Array, ...]:
+        return (_apply((step,), upload_host(slab, current_device())),)
 
-    starts = range(0, rows, slab)
-    with correction_group((step,), starts, "row batches"), HostCopies() as copies:
-        if (device.platform if device is not None else jax.default_backend()) == "cpu":
-            # Only integer offsets are queued. Each worker owns at most one slab's arrays.
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                pending = None
-                for r0 in starts:
-                    progress.check_canceled()
-                    launched = pool.submit(run, r0)
-                    if pending is not None:
-                        pending.result()
-                        progress.step("row batches")
-                    pending = launched
-                if pending is not None:
-                    progress.check_canceled()
-                    pending.result()
-                    progress.step("row batches")
-            return
-        # Keep accelerator work asynchronous: workers add workspace, not useful parallelism.
-        pending = None
-        for r0 in starts:
-            progress.check_canceled()
-            done = _apply((step,), jnp.asarray(out[:, r0 : r0 + slab]))
-            copies.start(done)
-            if pending is not None:
-                copies.into(out[:, pending[0] : pending[0] + slab], pending[1])
-                progress.step("row batches")
-            pending = (r0, done)
-        if pending is not None:
-            progress.check_canceled()
-            copies.into(out[:, pending[0] : pending[0] + slab], pending[1])
-            progress.step("row batches")
+    correct_row_slabs(
+        out, (views, rows, cols, out.dtype.itemsize), partial(host_rows, out), run, parts=(step,)
+    )
 
 
 @partial(jax.jit, static_argnames=("step",))
