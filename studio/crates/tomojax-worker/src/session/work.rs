@@ -171,7 +171,7 @@ impl Work {
                 .map_err(std::io::Error::other)
             })?),
             Work::Fetch(request, cache) => {
-                let (result, bytes) = pixels::fetch(&request, &cache)?;
+                let (result, bytes) = after_stale(|| pixels::fetch(&request, &cache))?;
                 Output::Stream(Payload::Frame {
                     result,
                     bytes,
@@ -183,11 +183,13 @@ impl Work {
             Work::ImageStack(python, request) => Output::Result(request.run(&python)?),
             Work::Stored(path, report) => Output::Result(match report {
                 Some(report) => {
-                    let arrays = crate::metadata::inspection_arrays(&report, &path)
-                        .map_err(anyhow::Error::msg)?;
+                    let arrays = after_stale(|| {
+                        crate::metadata::inspection_arrays(&report, &path)
+                            .map_err(anyhow::Error::msg)
+                    })?;
                     json!({"type":"stored","kind":crate::metadata::suggested_kind(&report),"arrays":arrays,"report":report})
                 }
-                None => files::stored(&path)?,
+                None => after_stale(|| files::stored(&path))?,
             }),
             Work::List(path, after, limit) => {
                 Output::Result(files::list(&path, after.as_deref(), limit)?)
@@ -195,5 +197,53 @@ impl Work {
             Work::Peek(path) => Output::Result(files::peek(&path)?),
             Work::Download(path) => Output::Stream(Payload::File(transfer::Download::open(&path)?)),
         })
+    }
+}
+
+/// NFS reports a file another machine has just replaced, such as a result a job
+/// published moments ago, as a stale handle until the name is looked up again; a
+/// second attempt looks it up afresh.
+fn after_stale<T>(mut read: impl FnMut() -> Result<T>) -> Result<T> {
+    const ESTALE: i32 = 116;
+    match read() {
+        Err(error)
+            if error.chain().any(|cause| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(std::io::Error::raw_os_error)
+                    == Some(ESTALE)
+                    || cause.to_string().contains("Stale file handle")
+            }) =>
+        {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            read()
+        }
+        result => result,
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_handle_is_read_again_and_other_errors_are_not() {
+        let mut attempts = 0;
+        let value = after_stale(|| {
+            attempts += 1;
+            if attempts == 1 {
+                Err(std::io::Error::from_raw_os_error(116).into())
+            } else {
+                Ok(7)
+            }
+        });
+        assert_eq!((value.unwrap(), attempts), (7, 2));
+        let mut attempts = 0;
+        let failed: Result<()> = after_stale(|| {
+            attempts += 1;
+            Err(anyhow::anyhow!("no such dataset"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(attempts, 1);
     }
 }
