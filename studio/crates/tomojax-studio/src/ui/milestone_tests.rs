@@ -27,7 +27,11 @@ fn project_dialog_creates_the_named_project_at_its_location() {
     click(&mut rt, "create-project");
     let project = rt.state.project.as_ref().unwrap();
     assert_eq!(project.document.name, "Foam series");
-    assert_eq!(project.data_root(), dest);
+    // macOS reaches its temporary folder through a symlink (/var to /private/var).
+    assert_eq!(
+        project.data_root().canonicalize().unwrap(),
+        dest.canonicalize().unwrap()
+    );
 }
 
 #[test]
