@@ -25,6 +25,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | Command | Purpose |
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
+| `just merge-gate` | Complete local CUDA release gate, including wire drift, docs, both test suites and Studio screenshots |
 | `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
 | `just surface-check` | Read-only format, lint, and import checks, CLI and accelerator smoke checks, and surface tests (excluding numerical and GPU markers) |
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
