@@ -142,7 +142,7 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
         ),
         SetupStep::Install { .. } => (
             format!("Installing TomoJAX {}…", studio_core::TOMOJAX_VERSION),
-            "Creating the environment on the login host. This can take a few minutes.",
+            "Creating a Python environment for TomoJAX. This can take a few minutes.",
         ),
     };
     col()
@@ -230,7 +230,7 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
             Some(env.python.as_str()),
         ),
         None if review.profile.python().is_some() => (
-            "Studio could not run this Python interpreter on the data host.".to_owned(),
+            "Studio could not run this Python interpreter on the computer.".to_owned(),
             review.profile.python(),
         ),
         _ => (
@@ -275,7 +275,7 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
             )),
     );
     body = body.child(help(
-        "It must be visible on the data host and its compute nodes.",
+        "Enter its path on the computer. Its compute nodes must see the same path.",
     ));
     if let Some(message) = &panel.connection_error {
         body = body.child(problem("ssh-form-error", message));

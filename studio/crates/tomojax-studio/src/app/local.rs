@@ -6,7 +6,7 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
-pub(super) const CANCELED: &str = "Canceled during file work";
+pub(super) const CANCELED: &str = "Canceled while copying files";
 pub(super) type Cancellation = Arc<AtomicBool>;
 
 pub(super) struct LocalTask {
@@ -141,7 +141,7 @@ pub(super) fn copy(
     canceled: &AtomicBool,
 ) -> Result<(), String> {
     check_cancel(canceled)?;
-    let result = files.ok_or("The file worker is disconnected")?.copy(
+    let result = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?.copy(
         json!({"type":"copy","destination":destination,"sources":sources,"documents":documents}),
         canceled,
     );
@@ -165,7 +165,7 @@ pub(super) fn stored(
     path: &Path,
     inspection: Option<&Value>,
 ) -> Result<Option<HeaderMetadata>, String> {
-    let files = files.ok_or("The file worker is disconnected")?;
+    let files = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?;
     let mut command = json!({"type":"stored","path":path});
     if let Some(report) = inspection {
         command["inspection"] = report.clone();

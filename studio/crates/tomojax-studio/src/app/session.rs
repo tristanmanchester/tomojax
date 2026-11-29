@@ -124,7 +124,7 @@ impl AppState {
                 return format!("Checking the results folder on {name}…");
             }
             Some(ResultsFolder::Unusable) => {
-                return format!("Choose another results folder on {name}");
+                return format!("Studio can't use the results folder on {name}. Choose another.");
             }
             None => {}
         }

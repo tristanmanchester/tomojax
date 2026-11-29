@@ -400,7 +400,7 @@ fn a_local_master_with_a_dead_network_is_retryable() {
         "{}",
         String::from_utf8_lossy(&silent.stderr)
     );
-    assert!(String::from_utf8_lossy(&silent.stderr).contains("first hop did not answer"));
+    assert!(String::from_utf8_lossy(&silent.stderr).contains("gateway did not answer"));
     assert!(start.elapsed() < Duration::from_secs(32));
 }
 

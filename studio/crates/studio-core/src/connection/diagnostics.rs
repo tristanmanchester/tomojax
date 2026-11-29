@@ -89,7 +89,7 @@ impl Diagnostics {
                 self.stage = Stage::Remote;
                 self.deadline = Some(Instant::now() + self.timeout);
                 if self.forward {
-                    eprintln!("SSH connected. Waiting for the worker to send ready…");
+                    eprintln!("SSH connected. Starting TomoJAX on the computer…");
                 }
                 return Ok(());
             }
@@ -177,7 +177,7 @@ impl Diagnostics {
     pub fn check(&self, message: &str) -> Result<(), Failure> {
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(Failure::silent(if matches!(self.stage, Stage::Ssh(_)) {
-                "Timed out waiting for SSH to reach the destination".into()
+                "SSH didn't reach the computer in time".into()
             } else {
                 format!("{message} within {} s", self.timeout.as_secs())
             }));

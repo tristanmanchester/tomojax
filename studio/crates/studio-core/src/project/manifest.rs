@@ -44,7 +44,7 @@ pub(super) fn migrate(document: &mut Document) -> Result<(), String> {
     }
     if document.version != 3 {
         return Err(format!(
-            "Project version {} is not supported by this build",
+            "This Studio can't open project version {}",
             document.version
         ));
     }

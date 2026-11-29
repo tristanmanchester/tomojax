@@ -36,7 +36,7 @@ impl Profile {
         let mut profiles = Self::catalog()?;
         let profile = profiles
             .remove(name)
-            .ok_or_else(|| Failure::blocked(format!("Unknown connection {name:?}")))?;
+            .ok_or_else(|| Failure::blocked(format!("No connection named {name:?}")))?;
         profile.validate()?;
         Ok(profile)
     }
@@ -45,7 +45,9 @@ impl Profile {
         let root = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .ok_or_else(|| Failure::blocked("No config directory for connections.toml"))?;
+            .ok_or_else(|| {
+                Failure::blocked("Studio found no settings folder to keep connections in")
+            })?;
         Ok(root.join("tomojax/connections.toml"))
     }
 
@@ -68,7 +70,7 @@ impl Profile {
             })
         {
             return Err(Failure::blocked(
-                "ssh needs zero, one or two SSH destinations",
+                "A connection has at most two SSH hosts: a gateway and the computer",
             ));
         }
         Ok(())

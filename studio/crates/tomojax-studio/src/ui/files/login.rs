@@ -17,7 +17,7 @@ pub(super) fn screen(state: &AppState, name: &str) -> El {
         let role = if prompt.hop < prompt.total {
             "Gateway"
         } else {
-            "Data host"
+            "Computer"
         };
         heading = heading.child(label(
             format!("Step {} of {} · {role}", prompt.hop, prompt.total),

@@ -236,7 +236,7 @@ fn exercise(root: &Path, scene: &str) {
 echo $$ > "$TOMOJAX_CONNECTION_FIXTURE/relay.pid"
 case "$TOMOJAX_CONNECTION_SCENE" in
 login-needed|logging-in|reopen-needs-login) if test "$3" = --login; then sleep 5; else exit 3; fi ;;
-blocked|blocked-project) echo 'Uploading the worker on Beamline failed. Disk quota exceeded. Check free space and write access in ~/.cache/tomojax on the data host, then retry.' >&2; exit 5 ;;
+blocked|blocked-project) echo 'Copying Studio'"'"'s helper program on Beamline failed. Disk quota exceeded. Check free space and write access in ~/.cache/tomojax there, then try again.' >&2; exit 5 ;;
 esac
 exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "$@"
 "#,
@@ -280,7 +280,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                     rt.elements()
                         .iter()
                         .filter_map(|e| e.text.as_deref())
-                        .any(|text| text.contains("Uploading the worker")
+                        .any(|text| text.contains("Copying Studio's helper program")
                             && text.contains("Disk quota exceeded")
                             && text.contains("free space"))
                 );

@@ -151,7 +151,7 @@ impl Owner {
     }
     pub fn login(&mut self, askpass: &Path) -> Result<(), String> {
         if self.login.is_some() || self.engine.is_some() {
-            return Err("The connection already has an active attempt".into());
+            return Err("Already connecting".into());
         }
         self.login = Some(
             SetupTask::login(&self.worker, &self.profile, askpass).map_err(|e| e.to_string())?,
@@ -204,7 +204,7 @@ impl Owner {
     pub fn request(&mut self, command: Value, channel: Option<&str>) -> Result<String, String> {
         self.engine
             .as_mut()
-            .ok_or("The worker is disconnected")?
+            .ok_or("Not connected to TomoJAX")?
             .request(command, channel)
     }
 
@@ -240,7 +240,7 @@ impl Owner {
                         .collect();
                     if !missing.is_empty() {
                         self.diagnostic = format!(
-                            "{} lacks required capabilities: {}",
+                            "The TomoJAX on {} lacks features this Studio needs: {}",
                             self.profile,
                             missing.join(", ")
                         );
@@ -283,7 +283,7 @@ impl Owner {
                 .is_some_and(|(_, deadline)| now >= *deadline)
             {
                 self.stop_code = Some(4);
-                engine.abort("Worker did not answer status within 30 s");
+                engine.abort("TomoJAX didn't answer within 30 s");
             } else if self.ping.is_none() && now >= self.next_ping {
                 match engine.request(json!({"type":"status"}), None) {
                     Ok(id) => self.ping = Some((id, now + Duration::from_secs(30))),

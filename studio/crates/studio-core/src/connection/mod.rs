@@ -85,7 +85,7 @@ impl Failure {
         }
         if message.contains("administratively prohibited") {
             return Self::blocked(
-                "The SSH gateway refused forwarding to the data host. Ask your site for a gateway that permits this connection or use a direct address.",
+                "The SSH gateway refused to pass the connection on to the computer. Ask your site for a gateway that allows it, or connect directly.",
             );
         }
         let status = if auth::refused(message) {
@@ -169,7 +169,7 @@ pub fn connect(
         .map_or("this computer", String::as_str);
     let route = command::Route::resolve(&profile).map_err(|e| {
         e.at(
-            "Resolving the SSH address",
+            "Looking up the address",
             host,
             "Check the host and gateway addresses in Connections.",
         )
@@ -194,7 +194,7 @@ pub fn connect(
         return Ok(0);
     }
     if let Some(host) = profile.hops().last() {
-        eprintln!("Checking the worker on {host}…");
+        eprintln!("Checking Studio's helper program on {host}…");
     }
     if option == "--discover" {
         let route = route.ok_or_else(|| Failure::blocked("Enter a remote computer address."))?;
@@ -221,7 +221,7 @@ pub fn connect(
         command::STARTUP,
     ) {
         Err(e) if let Some(route) = route => Err(route.classify(e, profile.hops().len()).at(
-            "Starting the worker session",
+            "Starting TomoJAX",
             host,
             "Check the connection settings, then retry.",
         )),

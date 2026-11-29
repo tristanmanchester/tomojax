@@ -100,9 +100,9 @@ impl Handshake {
                         let reason = reason.as_str().map_or(reason.to_string(), str::to_owned);
                         return Err(Failure::blocked(match &self.said {
                             Some(line) => {
-                                format!("The executor stopped before ready ({reason}): {line}")
+                                format!("TomoJAX stopped while starting ({reason}): {line}")
                             }
-                            None => format!("The executor stopped before ready: {reason}"),
+                            None => format!("TomoJAX stopped while starting: {reason}"),
                         }));
                     }
                     ExecutorState::Ready(Ready {
@@ -197,19 +197,19 @@ pub(super) fn session(
             }
         }
         diagnostics.check(if matches!(handshake.stage, Stage::Shutdown) {
-            "Worker did not shut down after check"
+            "Studio's helper program didn't stop after the check"
         } else {
-            "Worker did not send ready"
+            "Studio's helper program didn't start in time"
         })?;
     }
-    let status = diagnostics.wait(&mut worker, "Worker did not exit")?;
+    let status = diagnostics.wait(&mut worker, "Studio's helper program didn't stop")?;
     let code = status.code().unwrap_or(1);
     if matches!(handshake.stage, Stage::Forward | Stage::Shutdown) {
         return Ok(code);
     }
     if matches!(handshake.stage, Stage::Executor(_)) {
         return Err(Failure::silent(
-            "Worker exited before the executor was ready",
+            "Studio's helper program stopped before TomoJAX was ready",
         ));
     }
     Err(startup_failure(status, &diagnostics.tail))
@@ -225,7 +225,7 @@ fn startup_failure(status: std::process::ExitStatus, stderr: &[u8]) -> Failure {
         return Failure::ssh(diagnostics.trim());
     }
     let message = format!(
-        "Worker exited before ready ({status}): {}",
+        "Studio's helper program stopped while starting ({status}): {}",
         diagnostics.trim()
     );
     if status.code() == Some(4) {

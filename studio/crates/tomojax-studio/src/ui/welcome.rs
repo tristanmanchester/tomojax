@@ -21,7 +21,7 @@ fn without_tomojax(state: &AppState) -> Option<El> {
             .key("without-tomojax")
             .gap(8.)
             .child(help(format!(
-                "TomoJAX is not running on this computer ({reason}), so the demo, which simulates a scan here, is unavailable. Projects open and display without it. To work with TomoJAX on another computer, connect to it."
+                "TomoJAX isn't running on this computer ({reason}), so the demo can't run here. You can still open and view projects, or connect to another computer that has TomoJAX."
             )).wrap())
     )
 }

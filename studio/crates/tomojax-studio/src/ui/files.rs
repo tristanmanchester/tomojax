@@ -71,7 +71,7 @@ pub fn view(state: &AppState) -> El {
                 Purpose::FirstScan => "Choose the first scan",
                 Purpose::Import => "Import a scan",
                 Purpose::Folder => "Import an acquisition folder",
-                Purpose::Relink(..) => "Reconnect the original data",
+                Purpose::Relink(..) => "Find the scan's file",
                 Purpose::Browse => "Files",
                 Purpose::Export { .. } => "Choose an output folder",
             };
@@ -308,7 +308,7 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     ) {
         content = content.child(toggle(
             "copy-selected-source",
-            "Copy sources into the project",
+            "Copy the scan files into the project",
             state.ui.import_copy,
             true,
             |s, _| s.ui.import_copy = !s.ui.import_copy,

@@ -202,7 +202,7 @@ exec fixture-ssh "$@"
         stderr.contains("[fd00::2]") && stderr.contains("[192.0.2.1]"),
         "{stderr}"
     );
-    assert!(stderr.contains("Waiting for the worker"), "{stderr}");
+    assert!(stderr.contains("Starting TomoJAX"), "{stderr}");
     assert!(result.stdout.ends_with(b"\x00\xffabc\n"));
 }
 
@@ -228,8 +228,8 @@ fn data_host_platform_and_upload_errors_reach_the_client_before_startup() {
     let detail = String::from_utf8(refused.stderr).unwrap();
     assert_eq!(refused.status.code(), Some(5));
     assert!(
-        detail.contains("Platform check failed for workstation")
-            && detail.contains("Choose a data host running Linux")
+        detail.contains("Studio can't run on workstation")
+            && detail.contains("Connect to a computer running Linux")
             && detail.contains("Darwin arm64"),
         "{detail}"
     );
@@ -249,7 +249,7 @@ fn data_host_platform_and_upload_errors_reach_the_client_before_startup() {
     let detail = String::from_utf8(upload.stderr).unwrap();
     assert_eq!(upload.status.code(), Some(5));
     assert!(
-        detail.contains("Uploading the worker on workstation failed")
+        detail.contains("Copying Studio's helper program on workstation failed")
             && detail.contains("Disk quota exceeded")
             && detail.contains("free space"),
         "{detail}"

@@ -160,7 +160,7 @@ fn node_capacities(report: &str) -> Result<(BTreeMap<String, Partition>, String)
         ] = fields.as_slice()
         else {
             return Err(Failure::blocked(format!(
-                "Unexpected sinfo response: {line}"
+                "Studio couldn't read Slurm's list of partitions: {line}"
             )));
         };
         if *availability != "up" {
@@ -241,7 +241,7 @@ fn slurm_partitions(defaults: &[String]) -> Result<Option<Vec<Partition>>, Failu
             Ok(None)
         } else {
             Err(Failure::blocked(
-                "Slurm is installed, but sinfo is unavailable. Check the remote PATH or configure the site launcher under Advanced.",
+                "Slurm is installed, but Studio can't run sinfo there. Check your PATH on that computer, or set Session launcher under Advanced.",
             ))
         };
     };
@@ -297,7 +297,7 @@ fn slurm_partitions(defaults: &[String]) -> Result<Option<Vec<Partition>>, Failu
     }
     if partitions.is_empty() {
         return Err(Failure::blocked(format!(
-            "Slurm reported no usable partitions for this account. Check your allocation or set the site launcher under Advanced. {refusal}"
+            "Slurm lists no partitions this account can use. Check your allocation, or set Session launcher under Advanced. {refusal}"
         )));
     }
     partitions.sort_by_key(|p| p.name != default);
@@ -351,7 +351,7 @@ pub fn inspect_site(probe_slurm: bool, defaults: &[String]) -> Result<Site, Fail
 /// Called by the deployed worker on the data host.
 pub fn inspect_host(python: Option<&str>, defaults: &[String]) -> Result<Discovery, Failure> {
     let home = env::var("HOME")
-        .map_err(|_| Failure::blocked("The data host did not report its home directory."))?;
+        .map_err(|_| Failure::blocked("The computer didn't report your home folder."))?;
     let environment = find_environment(Path::new(&home), python)?;
     Ok(Discovery {
         platform: format!("{} {}", env::consts::OS, env::consts::ARCH),
@@ -444,14 +444,17 @@ fn remote(
         let release = reply
             .as_ref()
             .and_then(|v| v.pointer("/result/serverInfo/version")?.as_str());
-        let version = release.map_or_else(|| "of unknown version".to_owned(), |v| v.to_owned());
+        let version = release.map_or_else(
+            || "an unknown version".to_owned(),
+            |v| format!("version {v}"),
+        );
         return Err(Failure::blocked(format!(
-            "The TomoJAX worker on {host} is version {version}, too old for this Studio to check the computer. This Studio needs the Linux worker from its own build ({TOMOJAX_VERSION}). Install the matching Studio release on your computer, or place tomojax-worker-linux-ARCH for the data host beside Studio’s tomojax-worker and reconnect."
+            "Studio's helper program on {host} is {version}, too old for this Studio ({TOMOJAX_VERSION}). Install the matching Studio release on this computer, or put tomojax-worker-linux-ARCH from release {TOMOJAX_VERSION} beside tomojax-worker, then reconnect."
         )));
     }
     Err(Failure::blocked(output.err).at(
-        "Checking the remote environment",
+        "Checking TomoJAX on the computer",
         host,
-        "Check the interpreter or site launcher under Advanced.",
+        "Check Python interpreter and Session launcher under Advanced.",
     ))
 }

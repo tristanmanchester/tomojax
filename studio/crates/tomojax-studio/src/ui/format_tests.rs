@@ -38,10 +38,10 @@ fn platforms_read_as_their_makers_name_them() {
 fn a_problem_leads_with_its_first_sentence() {
     assert_eq!(
         split_headline(
-            "Uploading the worker on a@b.example failed. Disk quota exceeded. Check ~/.cache/tomojax."
+            "Copying the helper program on a@b.example failed. Disk quota exceeded. Check ~/.cache/tomojax."
         ),
         (
-            "Uploading the worker on a@b.example failed.",
+            "Copying the helper program on a@b.example failed.",
             "Disk quota exceeded. Check ~/.cache/tomojax."
         )
     );

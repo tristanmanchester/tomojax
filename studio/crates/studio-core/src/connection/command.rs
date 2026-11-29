@@ -327,7 +327,7 @@ impl<'a> Route<'a> {
             "did not answer"
         };
         Failure::silent(format!(
-            "{}. The first hop {observation} when checked again.",
+            "{}. The gateway {observation} when Studio checked again.",
             error.message.trim_end_matches('.')
         ))
     }
@@ -405,7 +405,7 @@ impl<'a> Route<'a> {
             let checked = probe(&mut self.control(depth, "check"), RECHECK, Stage::Local)?;
             if !checked.success {
                 return Err(Failure::blocked(format!(
-                    "SSH login succeeded but no persistent control master is available: {}",
+                    "SSH logged in, but couldn't keep the connection open to reuse it: {}",
                     checked.err
                 )));
             }

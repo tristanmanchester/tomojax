@@ -46,7 +46,7 @@ impl FileReads {
         let (send, receive) = mpsc::channel();
         let mut routes = self.routes.locked();
         if routes.closed {
-            return Err("The worker file connection is closed".into());
+            return Err("Lost the connection to the files. Reconnect, then try again.".into());
         }
         routes.next += 1;
         let id = format!("file-{}", routes.next);
@@ -68,7 +68,7 @@ impl FileReads {
         Self::result(
             receive
                 .recv()
-                .map_err(|_| "The worker file connection closed")?,
+                .map_err(|_| "Lost the connection to the files. Reconnect, then try again.")?,
         )
     }
 
@@ -175,7 +175,9 @@ impl FileReads {
             match receive.recv_timeout(std::time::Duration::from_millis(50)) {
                 Ok(response) => return Self::result(response).map(|_| ()),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("The worker file connection closed".into());
+                    return Err(
+                        "Lost the connection to the files. Reconnect, then try again.".into(),
+                    );
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if !stopping && canceled.load(std::sync::atomic::Ordering::Acquire) {

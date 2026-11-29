@@ -53,9 +53,9 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
     )
     .map_err(|e| {
         e.at(
-            "Checking the data-host platform",
+            "Checking the operating system",
             host,
-            "Check that SSH can reach the home directory and run uname.",
+            "Check that you can log in there with SSH.",
         )
     })?;
     let mut lines = probe.lines();
@@ -66,7 +66,8 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         }
         (binary.to_path_buf(), native)
     } else {
-        let worker = foreign_worker(&platform.arch, binary).map_err(|e| e.at("Getting the matching Linux worker", host, "Check the laptop's package index or supply the matching Linux worker beside Studio."))?;
+        let worker = foreign_worker(&platform.arch, binary)
+            .map_err(|e| no_worker(e, host, &platform.arch))?;
         let hash = sha256(&worker)?;
         let existing = run(
             format!("cd \"$HOME\" && {}", present(&hash)),
@@ -75,9 +76,9 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         )
         .map_err(|e| {
             e.at(
-                "Checking the worker cache",
+                "Checking for Studio's helper program",
                 host,
-                "Check access to the remote home directory.",
+                "Check that you can write to your home folder there.",
             )
         })?;
         if existing.trim() == "present" {
@@ -106,12 +107,23 @@ ln -T -- "$part" '{path}' || {{ test -x '{path}' && printf '%s  %s\n' '{hash}' '
     );
     run(script, compressed.into(), Duration::from_secs(300)).map_err(|e| {
         e.at(
-            "Uploading the worker",
+            "Copying Studio's helper program",
             host,
-            "Check free space and write access in ~/.cache/tomojax on the data host, then retry.",
+            "Check free space and write access in ~/.cache/tomojax there, then try again.",
         )
     })?;
     Ok(path)
+}
+
+/// Studio couldn't get its helper program for `arch`, and what to do about it.
+fn no_worker(error: Failure, host: &str, arch: &str) -> Failure {
+    error.at(
+        "Getting Studio's helper program for Linux",
+        host,
+        &format!(
+            "Check that this computer can reach the package index, or put tomojax-worker-linux-{arch} beside tomojax-worker."
+        ),
+    )
 }
 
 fn sha256(path: &Path) -> Result<String, Failure> {
@@ -140,7 +152,7 @@ impl Platform {
     }
     fn data_host(uname: &str, host: &str) -> Result<Self, Failure> {
         Self::parse(uname).filter(|p| p.os == "linux" && matches!(p.arch.as_str(), "x86_64" | "aarch64")).ok_or_else(|| Failure::blocked(format!(
-            "Platform check failed for {host}. The data host reported {uname:?}. Choose a data host running Linux on x86-64 or Arm64."
+            "Studio can't run on {host}, which reports {uname:?}. Connect to a computer running Linux on x86-64 or Arm64."
         )))
     }
     fn native() -> Self {
@@ -260,8 +272,9 @@ fn cache_dir() -> Result<PathBuf, Failure> {
             .map(PathBuf::from)
             .or_else(|| home().map(|h| h.join(".cache")))
     };
-    base.map(|b| b.join("tomojax"))
-        .ok_or_else(|| Failure::blocked("No cache directory for the data host's worker"))
+    base.map(|b| b.join("tomojax")).ok_or_else(|| {
+        Failure::blocked("Studio has no cache folder on this computer for its helper program")
+    })
 }
 
 /// Install on the login host, where uv can reach the package index. The
@@ -274,21 +287,21 @@ base="$HOME/.local/share/tomojax/envs"
 mkdir -p -- "$base"
 envdir=$(mktemp -d "$base/$version-XXXXXXXXXX")
 trap 'rm -rf -- "$envdir"' EXIT
-command -v uv >/dev/null || {{ echo "The login host needs uv to install TomoJAX. Choose an existing Python environment or ask the site to provide uv." >&2; exit 1; }}
+command -v uv >/dev/null || {{ echo "The computer you log in to needs uv to install TomoJAX. Choose an existing Python environment, or ask your site to provide uv." >&2; exit 1; }}
 echo "Creating the Python environment…" >&2
 uv venv --python '>=3.12,<3.15' "$envdir" >&2 || {{
-    echo "Could not create a Python environment. Check that the login host has a suitable Python or can download one, or choose an existing environment." >&2
+    echo "Could not create a Python environment. Check that the computer you log in to has Python 3.12 or later or can download it, or choose an existing environment." >&2
     exit 1
 }}
 echo "Installing TomoJAX $version from the package index…" >&2
 uv pip install --python "$envdir/bin/python" "tomojax{extra}==$version" >&2 || {{
-    echo "Check the login host’s access to its package index, or choose an existing environment." >&2
+    echo "Check that the computer you log in to can reach its Python package index, or choose an existing environment." >&2
     exit 1
 }}
 echo "Checking the installed version…" >&2
 actual=$("$envdir/bin/python" -m tomojax.cli.main --version)
 if [ "$actual" != "tomojax $version" ]; then
-    echo "Expected tomojax $version, got $actual" >&2
+    echo "Installed $actual, but Studio needs tomojax $version" >&2
     exit 1
 fi
 ln -s -- "$envdir" "$envdir/.publish"
@@ -330,7 +343,7 @@ printf '%s\n' "$base/$version{suffix}/bin/python"
         let mut lines = result.err.lines().rev();
         let summary = lines
             .next()
-            .unwrap_or("The installer exited without a diagnostic.");
+            .unwrap_or("The installer stopped without saying why.");
         // The remote's own diagnostic comes before the installer's advice.
         let remote = lines.next().filter(|line| !line.ends_with('…'));
         Err(Failure::blocked(remote.map_or_else(

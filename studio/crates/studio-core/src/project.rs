@@ -619,13 +619,13 @@ impl Project {
             doc
         } else {
             let size = fs::metadata(&manifest)
-                .map_err(|e| format!("No project manifest in {}: {e}", root.display()))?
+                .map_err(|e| format!("No TomoJAX project in {}: {e}", root.display()))?
                 .len();
             if size > MAX_MANIFEST_BYTES {
-                return Err("Project manifest exceeds the 32 MiB limit".into());
+                return Err("The project file is larger than 32 MiB".into());
             }
             serde_json::from_slice::<Document>(&fs::read(&manifest).map_err(|e| e.to_string())?)
-                .map_err(|e| format!("Invalid project manifest: {e}"))?
+                .map_err(|e| format!("The project file is damaged: {e}"))?
         };
         migrate(&mut document)?;
         document.recover();
@@ -638,7 +638,7 @@ impl Project {
             .as_ref()
             .is_some_and(|p| !p.lexical().is_absolute())
         {
-            return Err("A remote results folder needs an absolute path".into());
+            return Err("Enter the results folder as a full path, starting with /".into());
         }
         if create {
             atomic_write(
@@ -715,7 +715,7 @@ impl Project {
         let asset = self
             .document
             .asset(id)
-            .ok_or("The selected input no longer exists")?;
+            .ok_or("The selected scan or result is no longer in the project")?;
         Ok(CapturedInput::from_asset(asset, self.data_root()))
     }
     pub fn changed(&mut self) -> Result<(), String> {
@@ -731,7 +731,7 @@ impl Project {
             }
         };
         if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-            let error = "Project metadata exceeds the 32 MiB manifest limit. Latest changes remain in memory; the previous saved manifest is intact.".to_owned();
+            let error = "The project file would be larger than 32 MiB, so the latest changes aren't saved. The last saved version is unchanged.".to_owned();
             self.save_error = Some(error.clone());
             return Err(error);
         }
@@ -741,7 +741,7 @@ impl Project {
         });
         self.signal
             .send(())
-            .map_err(|_| "The project writer stopped".to_string())
+            .map_err(|_| "Studio can no longer save the project".to_string())
     }
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
@@ -774,7 +774,7 @@ impl Project {
             let ack = self
                 .completed
                 .recv()
-                .map_err(|_| "Project writer stopped before saving".to_string())?;
+                .map_err(|_| "Studio can no longer save the project".to_string())?;
             self.apply(ack);
         }
         match &self.save_error {

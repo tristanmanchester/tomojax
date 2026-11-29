@@ -64,9 +64,12 @@ impl ProjectionRoles {
             Some((rank, index, member, registered))
         });
         let selected = if parameters[key].is_null() {
-            Some(candidates.by_ref().min().ok_or_else(|| {
-                format!("Select an input containing {key}, or provide its storage reference")
-            })?)
+            Some(
+                candidates
+                    .by_ref()
+                    .min()
+                    .ok_or_else(|| format!("Select a result that has {key}"))?,
+            )
         } else {
             None
         };
@@ -93,7 +96,7 @@ impl ProjectionRoles {
             if registered {
                 storage = Some(
                     descriptor
-                        .ok_or("The selected array has no storage")?
+                        .ok_or("The selected result has no saved data")?
                         .storage
                         .clone(),
                 );
@@ -173,13 +176,13 @@ impl Script {
             return Err("Job settings must be an object".into());
         }
         operation["type"] = json!(if op == "plan" { "reconstruct" } else { op });
-        let first = || job.inputs.first().ok_or("Select an input");
+        let first = || job.inputs.first().ok_or("Select a scan or result");
         let source = |index: usize| -> Result<Value, String> {
-            let input = job.inputs.get(index).ok_or("Select an input")?;
+            let input = job.inputs.get(index).ok_or("Select a scan or result")?;
             let member = match input.kind.as_str() {
                 "scan" | "frames" => "self",
                 "reconstruction" | "simulation" | "alignment" => "scan",
-                _ => return Err("Select a dataset to supply the scan".into()),
+                _ => return Err("Select a scan, or a result made from one".into()),
             };
             Ok(json!({"type":"member","member":member,"handle":id(index)}))
         };
