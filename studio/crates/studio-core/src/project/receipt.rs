@@ -270,6 +270,25 @@ impl Reading {
         }
         false
     }
+    /// What a running job is doing: the step of a run of several, the task within it,
+    /// then where it runs.
+    fn running_stage(
+        &self,
+        script: &super::script::Script,
+        telemetry: &crate::progress::JobProgress,
+    ) -> Option<String> {
+        let task = telemetry.current().filter(|t| t.state.active());
+        let parts: Vec<&str> = [
+            script.running_step(telemetry),
+            task.map(|t| t.title()),
+            Some(self.detail.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
     fn observe(
         &self,
         job: &mut Job,
@@ -321,13 +340,9 @@ impl Reading {
         } else if self.pause_requested && status == JobStatus::Running {
             stage = "Pause requested".into();
         } else if status == JobStatus::Running
-            && let Some(task) = job.telemetry.current()
+            && let Some(running) = self.running_stage(script, &job.telemetry)
         {
-            stage = if self.detail.is_empty() {
-                task.title().into()
-            } else {
-                format!("{} · {}", task.title(), self.detail)
-            };
+            stage = running;
         }
         if status == JobStatus::Running || status == JobStatus::Paused {
             job.started.get_or_insert_with(now_ms);

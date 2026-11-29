@@ -24,6 +24,50 @@ pub struct Script {
     pub devices: Vec<String>,
 }
 
+impl Script {
+    /// The step a run of several steps is on, in words: the one with an active task, or
+    /// else the one after the last that finished. One operation has no steps to name.
+    pub fn running_step(&self, telemetry: &crate::progress::JobProgress) -> Option<&'static str> {
+        if self.lines.len() < 2 {
+            return None;
+        }
+        let mut next = 0;
+        for (i, line) in self.lines.iter().enumerate() {
+            let id = line["id"].as_str().unwrap_or_default();
+            let mut roots = telemetry
+                .tasks
+                .iter()
+                .filter(|task| task.request == id && task.parent.is_none())
+                .peekable();
+            if roots.peek().is_some() {
+                if roots.any(|task| task.state.active()) {
+                    return step_words(line);
+                }
+                next = i + 1;
+            }
+        }
+        self.lines.get(next).and_then(step_words)
+    }
+}
+
+/// What a run is doing while it runs one of its lines.
+fn step_words(line: &Value) -> Option<&'static str> {
+    let command = &line["command"];
+    let operation = if command["type"] == "open" {
+        "open"
+    } else {
+        command["operation"]["type"].as_str()?
+    };
+    Some(match operation {
+        "open" => "Opening the scan",
+        "correct" => "Correcting",
+        "align" => "Aligning",
+        "reconstruct" | "reconstruct_slabs" => "Reconstructing",
+        "save" | "export" => "Saving",
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Checkpoint {
     pub line: usize,
@@ -309,4 +353,57 @@ fn registered_grid(volume: &ArrayDescriptor) -> Option<Value> {
         "vx": x.1, "vy": y.1, "vz": z.1,
         "vol_origin": [x.0, y.0, z.0],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::{JobProgress, TaskProgress, TaskState};
+
+    fn task(request: &str, state: TaskState) -> TaskProgress {
+        TaskProgress {
+            request: request.into(),
+            id: 1,
+            parent: None,
+            name: "work".into(),
+            label: String::new(),
+            unit: String::new(),
+            done: 0,
+            total: None,
+            started: 0.,
+            time: 0.,
+            finished: None,
+            eta: None,
+            state,
+            devices: Vec::new(),
+            metrics: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_run_says_which_of_its_steps_it_is_on() {
+        let script = Script {
+            lines: vec![
+                json!({"id": "j.open-0", "command": {"type": "open"}}),
+                json!({"id": "j.correct", "command": {"type": "run", "operation": {"type": "correct"}}}),
+                json!({"id": "j.align", "command": {"type": "run", "operation": {"type": "align"}}}),
+                json!({"id": "j.result", "command": {"type": "run", "operation": {"type": "reconstruct"}}}),
+            ],
+            ..Script::default()
+        };
+        let mut telemetry = JobProgress::default();
+        assert_eq!(script.running_step(&telemetry), Some("Opening the scan"));
+        telemetry.tasks.push(task("j.correct", TaskState::Running));
+        assert_eq!(script.running_step(&telemetry), Some("Correcting"));
+        telemetry.tasks[0].state = TaskState::Done;
+        telemetry.tasks.push(task("j.align", TaskState::Done));
+        // Between the alignment's end and the reconstruction's first task.
+        assert_eq!(script.running_step(&telemetry), Some("Reconstructing"));
+        // A single operation keeps its own task titles.
+        let single = Script {
+            lines: script.lines[3..].to_vec(),
+            ..Script::default()
+        };
+        assert_eq!(single.running_step(&telemetry), None);
+    }
 }
