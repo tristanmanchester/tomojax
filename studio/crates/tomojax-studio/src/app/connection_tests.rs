@@ -118,11 +118,25 @@ fn named_project_reads_and_reconnects() {
     } else {
         vec![""]
     };
-    for scene in scenes {
+    capture_scenes(&scenes, |scene| {
         isolated_scene(
             "app::connection_tests::named_project_reads_and_reconnects",
             scene,
         );
+    });
+}
+
+// Each child has its own worker, project, profile and screenshot. Leave CPU
+// capacity for its Python executor and bound the number of live GPU renderers.
+fn capture_scenes(scenes: &[&str], capture: impl Fn(&str) + Sync) {
+    let workers =
+        std::thread::available_parallelism().map_or(1, |cpus| cpus.get().div_ceil(4).min(4));
+    for batch in scenes.chunks(workers) {
+        std::thread::scope(|scope| {
+            for scene in batch {
+                scope.spawn(|| capture(scene));
+            }
+        });
     }
 }
 
@@ -649,28 +663,29 @@ fn batch_jobs_reconnect_with_the_session_executor_queued() {
         return batch_reconnect(Path::new(&root));
     }
     if std::env::var_os("TOMOJAX_CONNECTION_CAPTURES").is_some() {
-        for scene in [
-            "resources-queue",
-            "session-entry",
-            "session-starting",
-            "session-resources",
-            "session-restarting",
-            "session-restart",
-            "session-gpu",
-            "resources-cpu",
-            "resources-gpu",
-            "resources-refusal",
-            "resources-many",
-            "queued",
-            "running",
-            "finished",
-            "failed",
-            "interrupted",
-            "unknown",
-            "cancelled",
-        ] {
-            batch_child(scene);
-        }
+        capture_scenes(
+            &[
+                "resources-queue",
+                "session-entry",
+                "session-starting",
+                "session-resources",
+                "session-restarting",
+                "session-restart",
+                "session-gpu",
+                "resources-cpu",
+                "resources-gpu",
+                "resources-refusal",
+                "resources-many",
+                "queued",
+                "running",
+                "finished",
+                "failed",
+                "interrupted",
+                "unknown",
+                "cancelled",
+            ],
+            batch_child,
+        );
     } else {
         batch_child("");
     }
