@@ -479,7 +479,7 @@ def test_following_each_loading_error_loads_the_scan(tmp_path: Path) -> None:
     scan = tj.load(gda)
     with pytest.raises(ValueError) as caught:
         tj.reconstruct(scan)
-    assert named(caught) == {"geometry"} and "tomojax.load" in str(caught.value)
+    assert named(caught) == {"geometry"} <= takes
     result = tj.reconstruct(tj.load(gda, geometry=geometry))
     assert np.isfinite(np.asarray(result.volume)).all()
 
