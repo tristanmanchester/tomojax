@@ -312,7 +312,7 @@ impl AppState {
                     let (_, ready, action) = self.queue_action(&operation);
                     self.resources.drafts.insert(operation, r);
                     self.resources.editor.target = None;
-                    if ready {
+                    if ready && self.active_series().is_none() {
                         self.dispatch(action, tx);
                     }
                 }

@@ -387,6 +387,9 @@ impl Engine {
         let execution = !matches!(
             tag,
             "submit"
+                | "series_control"
+                | "stage_array_task"
+                | "submit_array"
                 | "job"
                 | "jobs"
                 | "job_control"

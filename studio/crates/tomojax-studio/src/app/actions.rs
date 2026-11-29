@@ -2,6 +2,39 @@ use super::*;
 use rune::{FileDialogOptions, Tx};
 
 impl AppState {
+    fn select_asset(&mut self, id: String, extend: bool) -> Result<(), String> {
+        self.series.active = None;
+        if self
+            .project
+            .as_ref()
+            .and_then(|p| p.document.asset(&id))
+            .is_none()
+        {
+            return Err("This scan or result is no longer in the project".into());
+        }
+        // The form holds the previous scan's step settings until it changes scan.
+        self.keep_step_settings();
+        if !extend {
+            self.model.selected_assets.clear();
+        }
+        // The active asset is always one of the selected ones: removing it
+        // from the selection makes the next selected asset active.
+        if extend && self.model.selected_assets.remove(&id) {
+            self.settle_active();
+        } else {
+            self.model.selected_assets.insert(id.clone());
+            self.activate(id);
+        }
+        if let Some(step) = studio_core::recipe::Step::of_operation(&self.ui.operation)
+            && let Some(values) = self
+                .recipe_scan()
+                .map(|scan| self.step_settings(scan, step))
+        {
+            self.set_operation(step.operation(), Some(&values));
+        }
+        Ok(())
+    }
+
     pub fn dispatch(&mut self, action: UiAction, tx: &mut Tx) {
         let display_only = matches!(
             action,
@@ -96,36 +129,7 @@ impl AppState {
                 };
                 self.file_action(files::Action::Browse(purpose), tx)?;
             }
-            UiAction::SelectAsset { id, extend } => {
-                if self
-                    .project
-                    .as_ref()
-                    .and_then(|p| p.document.asset(&id))
-                    .is_none()
-                {
-                    return Err("This scan or result is no longer in the project".into());
-                }
-                // The form holds the previous scan's step settings until it changes scan.
-                self.keep_step_settings();
-                if !extend {
-                    self.model.selected_assets.clear();
-                }
-                // The active asset is always one of the selected ones: removing it
-                // from the selection makes the next selected asset active.
-                if extend && self.model.selected_assets.remove(&id) {
-                    self.settle_active();
-                } else {
-                    self.model.selected_assets.insert(id.clone());
-                    self.activate(id);
-                }
-                if let Some(step) = studio_core::recipe::Step::of_operation(&self.ui.operation)
-                    && let Some(values) = self
-                        .recipe_scan()
-                        .map(|scan| self.step_settings(scan, step))
-                {
-                    self.set_operation(step.operation(), Some(&values));
-                }
-            }
+            UiAction::SelectAsset { id, extend } => self.select_asset(id, extend)?,
             UiAction::SelectAllAssets => {
                 self.model.selected_assets = self
                     .project
@@ -165,6 +169,9 @@ impl AppState {
                 }
                 // Only the project's reference goes; files on disk stay where they are.
                 project.document.assets.retain(|asset| asset.id != id);
+                for series in &mut project.document.series {
+                    series.members.retain(|m| m.scan != id);
+                }
                 for asset in &mut project.document.assets {
                     if asset.parent.as_deref() == Some(id.as_str()) {
                         asset.parent = None;

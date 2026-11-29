@@ -20,6 +20,7 @@ mod pixels;
 mod previewing;
 pub(crate) mod recipe;
 pub(crate) mod resources;
+pub(crate) mod series;
 pub(crate) mod session;
 #[cfg(test)]
 mod state_machine_tests;
@@ -65,6 +66,7 @@ pub(crate) enum Demo {
 }
 
 pub struct AppState {
+    pub(crate) series: series::SeriesView,
     pub ui: UiState,
     pub model: UiModel,
     pub project: Option<Project>,
@@ -141,6 +143,7 @@ impl AppState {
         let window_wake = std::sync::Arc::new(std::sync::OnceLock::<rune::Waker>::new());
         let event_wake = window_wake.clone();
         let mut state = Self {
+            series: Default::default(),
             ui: UiState::default(),
             model: UiModel::default(),
             project: None,
@@ -270,6 +273,7 @@ impl AppState {
     }
 
     pub fn set_workspace(&mut self, workspace: Workspace) {
+        self.series.active = None;
         self.ui.workspace = workspace;
         self.ui.operation_menu = false;
         self.ui.choice_menu = None;
@@ -367,6 +371,7 @@ impl AppState {
             self.submit_imports();
         }
         if !self.shutting_down {
+            self.poll_series();
             self.schedule();
         }
         if self.project.is_some() && self.last_autosave.elapsed() > Duration::from_millis(400) {
@@ -390,6 +395,9 @@ impl AppState {
 
     fn local_event(&mut self, event: LocalEvent) {
         match event {
+            LocalEvent::SeriesThumbnail(id, pixels) => {
+                self.series.thumbs.extend(pixels.map(|p| (id, p)))
+            }
             LocalEvent::SessionAllocation(result) => self.session_changed(result),
             LocalEvent::Resources(result) => self.accept_resources(result),
             LocalEvent::Identity(result) => self.verified(result),
@@ -631,6 +639,11 @@ impl AppState {
         Ok(())
     }
 
+    fn reset_project_view(&mut self) {
+        self.series = Default::default();
+        self.view_history.clear();
+        self.view_future.clear();
+    }
     fn open_project(&mut self, path: &Path, create: bool) -> Result<(), String> {
         self.can_switch_project()?;
         if let Some(current) = &self.project
@@ -659,8 +672,7 @@ impl AppState {
         let connection = self.files.new_connection.take().filter(|_| create);
         let project = Project::open_on(path, create, connection)?;
         // View undo belongs to the project it was recorded in.
-        self.view_history.clear();
-        self.view_future.clear();
+        self.reset_project_view();
         let document = &project.document;
         let mut context = document.workspace.clone();
         context.selected.retain(|id| document.asset(id).is_some());
@@ -683,8 +695,8 @@ impl AppState {
         let unread: Vec<_> = document
             .assets
             .iter()
-            .filter(|asset| asset.arrays.is_empty())
-            .map(|asset| asset.id.clone())
+            .filter(|a| a.arrays.is_empty())
+            .map(|a| a.id.clone())
             .collect();
         self.preferences.visit(&project.root)?;
         self.connection_epoch += 1;

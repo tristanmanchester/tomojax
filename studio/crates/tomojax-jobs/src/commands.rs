@@ -10,12 +10,28 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    SeriesControl {
+        jobs: PathBuf,
+        series: String,
+        paused: bool,
+    },
     Submit {
+        series: Option<String>,
         directory: PathBuf,
         script: Vec<Value>,
         #[serde(default)]
         options: String,
         resources: Option<crate::resources::Resources>,
+    },
+    StageArrayTask {
+        series: String,
+        directory: PathBuf,
+        script: Vec<Value>,
+    },
+    SubmitArray {
+        directories: Vec<PathBuf>,
+        resources: Option<crate::resources::Resources>,
+        concurrency: std::num::NonZeroUsize,
     },
     Jobs {
         root: PathBuf,
@@ -43,7 +59,16 @@ impl Command {
         resolve: impl Fn(&Path) -> io::Result<PathBuf>,
     ) -> io::Result<Value> {
         let mut row = match self {
+            Self::SeriesControl {
+                jobs,
+                series,
+                paused,
+            } => {
+                crate::series::set_paused(&resolve(&jobs)?, &series, paused)?;
+                return Ok(json!({"type":"jobs","jobs":[]}));
+            }
             Self::Submit {
+                series,
                 directory,
                 script,
                 options,
@@ -56,7 +81,33 @@ impl Command {
                 }
                 let args = shlex::split(&options)
                     .ok_or_else(|| io::Error::other("unclosed quote in scheduler options"))?;
-                service.submit(&resolve(&directory)?, &script, &args, resources.as_ref())?
+                let dir = resolve(&directory)?;
+                if let Some(series) = series {
+                    crate::script::publish_script(&dir, &script)?;
+                    crate::series::attach(&dir, &series)?;
+                }
+                service.submit(&dir, &script, &args, resources.as_ref())?
+            }
+            Self::StageArrayTask {
+                directory,
+                script,
+                series,
+            } => {
+                let dir = resolve(&directory)?;
+                crate::script::publish_script(&dir, &script)?;
+                crate::series::attach(&dir, &series)?;
+                return Ok(json!({"type":"jobs","jobs":[{"directory":dir}]}));
+            }
+            Self::SubmitArray {
+                directories,
+                resources,
+                concurrency,
+            } => {
+                let dirs = directories
+                    .iter()
+                    .map(|d| resolve(d))
+                    .collect::<io::Result<Vec<_>>>()?;
+                return service.submit_array(&dirs, resources.as_ref(), concurrency);
             }
             Self::Jobs { root } => {
                 return Ok(json!({"type":"jobs","jobs":service::jobs(&resolve(&root)?)?}));

@@ -16,6 +16,7 @@ const BROWSER_PAGE: usize = 128;
 pub enum Purpose {
     Import,
     Folder,
+    Series,
     Relink(String, bool),
     Results,
     FirstScan,
@@ -127,6 +128,7 @@ pub(super) enum FileReply {
     Listed(u64, bool, Result<Listing, String>),
     Claimed(WorkerPath, Result<WorkerPath, String>),
     Transferred(Result<(String, Option<WorkerPath>), String>),
+    Series(String, bool, Result<super::series::Discovery, String>),
     Imported(Result<Vec<(PathBuf, bool)>, String>),
 }
 
@@ -332,6 +334,9 @@ impl AppState {
                 }
                 Ok(())
             }),
+            FileReply::Series(id, watch, result) => {
+                result.and_then(|rows| self.apply_discovery(&id, watch, rows))
+            }
             FileReply::Imported(result) => result.map(|paths| self.import_selected(paths)),
         };
         if let Err(error) = result {
@@ -520,6 +525,12 @@ impl AppState {
                 return Ok(());
             }
             Purpose::Import => self.import_selected(vec![(path.lexical().into(), folder)]),
+            Purpose::Series => {
+                if !folder {
+                    return Err("Choose the folder containing the scans".into());
+                }
+                self.add_series(path)?;
+            }
             Purpose::Folder => {
                 if !folder {
                     return Err("Choose an acquisition folder".into());

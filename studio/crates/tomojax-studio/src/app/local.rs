@@ -16,6 +16,7 @@ pub(super) struct LocalTask {
 }
 
 pub(super) enum LocalEvent {
+    SeriesThumbnail(String, Option<rune::Pixels>),
     Resources(Result<(studio_core::resources::Site, Vec<String>, Vec<String>), String>),
     SessionAllocation(Result<(Vec<String>, Result<(), String>), String>),
     Identity(Result<(), String>),

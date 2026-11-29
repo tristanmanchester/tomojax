@@ -272,11 +272,7 @@ impl AppState {
         let mut jobs = Vec::new();
         for id in ids {
             let scan = project.document.asset(&id).ok_or("Select a scan to run")?;
-            let input = self.opened_with_load(project.capture(&id)?);
-            let steps = steps_to_run(&scan.kind, |s| self.step_settings(scan, s));
-            let mut job = project::Job::new(RUN, run_parameters(&steps), vec![input]);
-            job.name = format!("Run · {}", scan.name);
-            jobs.push(job);
+            jobs.push(self.recipe_job(scan)?);
         }
         if jobs.is_empty() {
             return Err("Select a scan to run".into());
@@ -289,6 +285,19 @@ impl AppState {
         self.ui.activity.follow(queued);
         self.refresh_model();
         Ok(())
+    }
+
+    pub(super) fn recipe_job(&self, scan: &Asset) -> Result<project::Job, String> {
+        let input = self.opened_with_load(
+            self.project
+                .as_ref()
+                .ok_or("Open a project")?
+                .capture(&scan.id)?,
+        );
+        let steps = steps_to_run(&scan.kind, |s| self.step_settings(scan, s));
+        let mut job = project::Job::new(RUN, run_parameters(&steps), vec![input]);
+        job.name = format!("Run · {}", scan.name);
+        Ok(job)
     }
 
     /// Drop the active scan's edits so it follows its recipe again.
@@ -463,7 +472,7 @@ impl AppState {
     pub(crate) fn centre_column(&self, offset: f64) -> Option<f64> {
         let scan = self.recipe_scan()?;
         let (columns, _) = detector_columns(scan)?;
-        Some((columns as f64 - 1.) / 2. + offset)
+        Some((columns as f64 - 1.) / 2. - offset)
     }
 
     /// Make the previewed trial centre the scan's own: its Load settings place the detector
@@ -518,21 +527,7 @@ impl AppState {
         else {
             return input;
         };
-        let load = load_settings(scan);
-        if let Some(load) = load.as_object().filter(|l| !l.is_empty()) {
-            if !input.open_parameters.is_object() {
-                input.open_parameters = serde_json::json!({});
-            }
-            for (key, value) in load {
-                // Load's geometry adds to one the file's open settings declare.
-                match (value, input.open_parameters[key].as_object_mut()) {
-                    (Value::Object(fields), Some(declared)) if key == "geometry" => {
-                        declared.extend(fields.clone());
-                    }
-                    _ => input.open_parameters[key] = value.clone(),
-                }
-            }
-        }
+        input.open_parameters = effective_open(scan);
         input
     }
 
@@ -650,6 +645,26 @@ fn detector_columns(scan: &Asset) -> Option<(usize, f64)> {
         _ => return None,
     };
     Some((columns, pitch))
+}
+
+pub(super) fn effective_open(scan: &Asset) -> Value {
+    let mut parameters = scan.open_parameters.clone();
+    let load = load_settings(scan);
+    if let Some(load) = load.as_object().filter(|l| !l.is_empty()) {
+        if !parameters.is_object() {
+            parameters = serde_json::json!({});
+        }
+        for (key, value) in load {
+            // Load's geometry adds to one the file's open settings declare.
+            match (value, parameters[key].as_object_mut()) {
+                (Value::Object(fields), Some(declared)) if key == "geometry" => {
+                    declared.extend(fields.clone());
+                }
+                _ => parameters[key] = value.clone(),
+            }
+        }
+    }
+    parameters
 }
 
 /// What Load changes when opening the scan: its geometry and pixel size, over the file's.

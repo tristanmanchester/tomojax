@@ -14,3 +14,5 @@ pub mod service;
 pub mod session_resources;
 pub mod slurm;
 pub mod state;
+
+pub mod series;

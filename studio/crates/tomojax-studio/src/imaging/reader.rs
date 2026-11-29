@@ -100,7 +100,7 @@ fn scale(
     })
 }
 
-pub(crate) fn plane(
+pub fn plane(
     files: &FileReads,
     descriptor: &ArrayDescriptor,
     axis: usize,

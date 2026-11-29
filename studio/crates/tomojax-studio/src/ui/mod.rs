@@ -18,6 +18,7 @@ mod overlays;
 mod preview;
 mod progress;
 mod resources;
+mod series;
 pub mod steps;
 #[cfg(test)]
 mod tests;
@@ -53,7 +54,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     } else if state.ui.workspace == Workspace::Jobs {
         overlays::jobs_workspace(state)
     } else {
-        viewer::workspace(state)
+        if let Some(series) = state.active_series() {
+            series::view(state, series)
+        } else {
+            viewer::workspace(state)
+        }
     };
     body = body.child(main.grow(1.).min_w(0.).min_h(0.));
     if state.model.project.is_some()
@@ -62,9 +67,13 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         && state.ui.inspector_open
         && state.ui.workspace != Workspace::Jobs
     {
-        body = body
-            .child(el().w(1.).h_full().fill(line()))
-            .child(inspector::view(state));
+        body = body.child(el().w(1.).h_full().fill(line())).child(
+            if let Some(series) = state.active_series() {
+                series::inspector(state, series)
+            } else {
+                inspector::view(state)
+            },
+        );
     }
     let mut result = col()
         .key("studio-root")
@@ -127,6 +136,46 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     result
 }
 
+fn tree_header(state: &AppState) -> El {
+    col()
+        .padding(18.)
+        .gap(12.)
+        .child(search_input(
+            "asset-search",
+            &state.ui.asset_query,
+            "Find data",
+            |s| &mut s.ui.asset_query,
+        ))
+        .child(
+            row()
+                .gap(7.)
+                .child(
+                    action_button_icon(
+                        "import-files",
+                        "Add scans",
+                        Icon::Add,
+                        false,
+                        true,
+                        UiAction::ImportFiles,
+                    )
+                    .grow(1.),
+                )
+                .child(icon_button(
+                    "import-folder",
+                    "Add a folder as a series",
+                    Icon::Folder,
+                    true,
+                    |s, tx| {
+                        s.dispatch(
+                            UiAction::Files(crate::app::files::Action::Browse(
+                                crate::app::files::Purpose::Series,
+                            )),
+                            tx,
+                        )
+                    },
+                )),
+        )
+}
 fn project_tree(state: &AppState) -> El {
     let mut tree = col()
         .key("project-tree")
@@ -134,39 +183,7 @@ fn project_tree(state: &AppState) -> El {
         .h_full()
         .min_h(0.)
         .fill(paper());
-    tree = tree.child(
-        col()
-            .padding(18.)
-            .gap(12.)
-            .child(search_input(
-                "asset-search",
-                &state.ui.asset_query,
-                "Find data",
-                |s| &mut s.ui.asset_query,
-            ))
-            .child(
-                row()
-                    .gap(7.)
-                    .child(
-                        action_button_icon(
-                            "import-files",
-                            "Add scans",
-                            Icon::Add,
-                            false,
-                            true,
-                            UiAction::ImportFiles,
-                        )
-                        .grow(1.),
-                    )
-                    .child(icon_button(
-                        "import-folder",
-                        "Add a scan folder",
-                        Icon::Folder,
-                        true,
-                        |s, tx| s.dispatch(UiAction::ImportFolder, tx),
-                    )),
-            ),
-    );
+    tree = tree.child(tree_header(state));
     let query = state.ui.asset_query.text.trim().to_lowercase();
     let mut listing = col()
         .key("asset-list")
@@ -175,13 +192,16 @@ fn project_tree(state: &AppState) -> El {
         .px(10.)
         .gap(3.)
         .w_full();
-    if state.model.assets.is_empty() {
+    let grouped = series::grouped(state);
+    listing = series::folders(state, listing);
+    if state.model.assets.is_empty() && grouped.is_empty() {
         listing = listing.child(help("No scans").padding(8.));
     } else if query.is_empty() {
         for asset in state.model.assets.iter().filter(|a| {
-            a.parent
-                .as_ref()
-                .is_none_or(|p| !state.model.assets.iter().any(|b| &b.id == p))
+            !grouped.contains(a.id.as_str())
+                && a.parent
+                    .as_ref()
+                    .is_none_or(|p| !state.model.assets.iter().any(|b| &b.id == p))
         }) {
             listing = listing.child(asset_branch(state, asset, 0));
         }

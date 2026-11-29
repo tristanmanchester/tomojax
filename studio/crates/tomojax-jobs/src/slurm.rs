@@ -124,14 +124,6 @@ pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -
     if checkpoint {
         command.args(["--signal=TERM@300", "--requeue"]);
     }
-    let quote = |p: &Path| {
-        shlex::try_quote(
-            p.to_str()
-                .ok_or_else(|| io::Error::other("non-UTF8 job path"))?,
-        )
-        .map(|s| s.into_owned())
-        .map_err(io::Error::other)
-    };
     let mut script = format!(
         "#!/bin/sh\nsrun --ntasks=1 {} job {}\nstatus=$?\n",
         quote(&claim.worker)?,
@@ -141,6 +133,62 @@ pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -
         script.push_str(&format!("if [ \"$status\" -eq 130 ] && [ ! -e {} ]; then\n  scontrol requeue \"$SLURM_JOB_ID\" || exit 1\n  exit 0\nfi\n",quote(&dir.join("cancel"))?));
     }
     script.push_str("exit \"$status\"\n");
+    submit_script(command, &script)
+}
+
+fn quote(p: &Path) -> io::Result<String> {
+    shlex::try_quote(
+        p.to_str()
+            .ok_or_else(|| io::Error::other("non-UTF8 job path"))?,
+    )
+    .map(|s| s.into_owned())
+    .map_err(io::Error::other)
+}
+
+pub fn submit_array(
+    claim: &Claim,
+    dirs: &[std::path::PathBuf],
+    checkpoint: bool,
+    concurrency: std::num::NonZeroUsize,
+) -> io::Result<u64> {
+    let mut command = batch_command();
+    command
+        .args(
+            claim
+                .resources
+                .as_ref()
+                .expect("array allocation")
+                .arguments(),
+        )
+        .args(["--parsable", "--ntasks=1", "--open-mode=append"])
+        .arg(format!("--job-name={}", claim.name))
+        .arg(format!("--array=0-{}%{concurrency}", dirs.len() - 1))
+        .arg(format!(
+            "--output={}",
+            dirs[0].join("slurm-%A_%a.log").display()
+        ));
+    let mut script = String::from("#!/bin/sh\ncase \"$SLURM_ARRAY_TASK_ID\" in\n");
+    for (index, dir) in dirs.iter().enumerate() {
+        script.push_str(&format!("{index}) dir={} ;;\n", quote(dir)?));
+    }
+    script.push_str("*) exit 2 ;;\nesac\n");
+    script.push_str(&format!(
+        "srun --ntasks=1 {} job \"$dir\" >>\"$dir/log.txt\" 2>&1\nstatus=$?\n",
+        quote(&claim.worker)?
+    ));
+    if checkpoint {
+        command.args(["--signal=TERM@300", "--requeue"]);
+        script.push_str(concat!(
+            "if [ \"$status\" -eq 130 ] && [ ! -e \"$dir/cancel\" ]; then\n",
+            "  scontrol requeue \"${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}\" || exit 1\n",
+            "  exit 0\nfi\n"
+        ));
+    }
+    script.push_str("exit \"$status\"\n");
+    submit_script(command, &script)
+}
+
+fn submit_script(mut command: Command, script: &str) -> io::Result<u64> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -200,12 +248,23 @@ fn scheduler(cmd: &str, claim: &Claim) -> Command {
     command
 }
 
-pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
-    let identify = |id: &str, name: &str| {
-        id.parse::<u64>()
-            .ok()
-            .filter(|id| matches_allocation(&claim.name, launch, name, *id))
+fn allocation_id(claim: &Claim, launch: Launch, id: &str, name: &str) -> Option<u64> {
+    let id = match claim.array_task {
+        Some(index) => {
+            let (base, task) = id.split_once('_')?;
+            if task.parse::<usize>().ok()? != index {
+                return None;
+            }
+            base
+        }
+        None => id,
     };
+    id.parse::<u64>()
+        .ok()
+        .filter(|id| matches_allocation(&claim.name, launch, name, *id))
+}
+pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
+    let identify = |id: &str, name: &str| allocation_id(claim, launch, id, name);
     // Accounting can lag or contain the previous attempt of a requeued allocation.
     // Query it before the controller, so the controller's live phase always wins.
     let mut accounting = scheduler("sacct", claim);
@@ -220,10 +279,17 @@ pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
         "-P",
         &format!("--starttime={}", claim.submitted),
         "-o",
-        "JobIDRaw,JobName%200,State",
+        if claim.array_task.is_some() {
+            "JobID%64,JobName%200,State"
+        } else {
+            "JobIDRaw,JobName%200,State"
+        },
     ]));
-    let live =
-        output(scheduler("squeue", claim).args(["-h", "--states=all", "-o", "%i|%j|%T|%R|%S|%N"]))?;
+    let mut queue = scheduler("squeue", claim);
+    if claim.array_task.is_some() {
+        queue.arg("--array");
+    }
+    let live = output(queue.args(["-h", "--states=all", "-o", "%i|%j|%T|%R|%S|%N"]))?;
     for line in live.lines() {
         let mut fields = line.trim().split('|');
         let Some(id) = identify(fields.next().unwrap_or(""), fields.next().unwrap_or("")) else {
@@ -320,9 +386,11 @@ fn describe(phase: &str, reason: &str, node: &str) -> String {
 
 pub fn withdraw(claim: &Claim, id: u64) -> io::Result<()> {
     output(
-        scheduler("scancel", claim)
-            .arg("--ctld")
-            .arg(id.to_string()),
+        scheduler("scancel", claim).arg("--ctld").arg(
+            claim
+                .array_task
+                .map_or_else(|| id.to_string(), |task| format!("{id}_{task}")),
+        ),
     )
     .map(drop)
 }

@@ -327,6 +327,8 @@ impl JobStatus {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
     #[serde(default)]
     pub found: crate::series::Measurements,
     pub id: String,
@@ -406,6 +408,7 @@ impl Job {
     }
     pub fn new(operation: &str, parameters: Value, inputs: Vec<CapturedInput>) -> Self {
         Self {
+            series: None,
             found: Default::default(),
             id: new_id("job"),
             name: crate::operations::title(operation).into(),

@@ -138,7 +138,7 @@ fn footer(
     let title = match &form.target {
         Some(Target::Job(op)) => {
             let (base, ready, action) = state.queue_action(op);
-            if ready {
+            if ready && state.active_series().is_none() {
                 queue_label(base, &action, plan.as_ref().ok())
             } else {
                 "Use these resources".into()

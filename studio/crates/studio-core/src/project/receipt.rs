@@ -295,13 +295,7 @@ impl Reading {
                         .collect();
                 }
                 Some("result") => {
-                    if let Some(found) = crate::series::Measurements::from_result(&record["result"])
-                    {
-                        job.found.column = found.column.or(job.found.column);
-                        job.found.coverage = found.coverage.or(job.found.coverage);
-                        job.found.views = found.views.or(job.found.views);
-                        job.found.partial |= found.partial;
-                    }
+                    job.found.observe(&record["result"]);
                 }
                 Some("progress") => {
                     if let (Some(request), Ok(progress)) = (
