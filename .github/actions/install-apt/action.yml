@@ -1,0 +1,31 @@
+name: Install native test dependencies
+description: Share verified Ubuntu packages between runners installing the same versions.
+inputs:
+  packages:
+    description: Space-separated Ubuntu package names
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        sudo apt-get update
+        read -ra packages <<< "$PACKAGES"
+        LC_ALL=C apt-get --simulate install "${packages[@]}" > "$RUNNER_TEMP/apt-plan"
+        echo "key=$(git hash-object "$RUNNER_TEMP/apt-plan")" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/tomojax-apt/*.deb
+        key: apt-${{ runner.arch }}-${{ steps.plan.outputs.key }}
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        read -ra packages <<< "$PACKAGES"
+        archive="$HOME/.cache/tomojax-apt"
+        mkdir -p "$archive"
+        sudo apt-get -o Dir::Cache::archives="$archive" -o APT::Keep-Downloaded-Packages=true \
+          install -y "${packages[@]}"
