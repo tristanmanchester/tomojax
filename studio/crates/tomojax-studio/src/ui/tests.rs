@@ -928,3 +928,26 @@ fn a_close_waiting_for_a_checkpoint_says_so_and_offers_quit_now() {
     );
     assert!(find(&stopping, "quit-now").focusable);
 }
+
+/// Export options whose values are a known set are picked from a menu that names each
+/// value; the chosen value is what the export receives.
+#[test]
+fn export_options_with_known_values_are_picked_by_name() {
+    let (_directory, mut state) = viewing_state();
+    state.model.assets[0].export = Export::Volume;
+    state.ui.export_format = "ImageJ TIFF".into();
+    let mut rt = runtime(state, (1440., 1600.));
+    for (key, value, name) in [
+        ("dtype", "uint16", "16-bit integer"),
+        ("axis", "y", "Coronal (y)"),
+        ("compress", "false", "Off"),
+    ] {
+        let menu = format!("export-{key}");
+        assert_eq!(find(&rt, &menu).label.as_deref(), Some("Automatic"));
+        click(&mut rt, &menu);
+        click(&mut rt, &format!("{menu}-{value}"));
+        rt.frame(2. / 60.);
+        assert_eq!(find(&rt, &menu).label.as_deref(), Some(name));
+        assert_eq!(rt.state.ui.export_edits[key].text, value);
+    }
+}

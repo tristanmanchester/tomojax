@@ -131,7 +131,7 @@ impl DisplayWindow {
     /// The window the fields describe: `None` when both are blank (automatic).
     pub(crate) fn parse(&self) -> Result<Option<[f32; 2]>, String> {
         let limit = |side: usize| -> Result<Option<f32>, String> {
-            let missing = || format!("Enter a finite {} window limit", ["lower", "upper"][side]);
+            let missing = || format!("Enter a number for the {} limit", ["lower", "upper"][side]);
             match self.reading(side) {
                 Reading::Blank => Ok(None),
                 Reading::Limit(exact) => Ok(Some(exact)),
@@ -142,11 +142,11 @@ impl DisplayWindow {
         let window = match (limit(0)?, limit(1)?) {
             (None, None) => return Ok(None),
             (Some(low), Some(high)) => [low, high],
-            (None, Some(_)) => return Err("Enter a finite lower window limit".into()),
-            (Some(_), None) => return Err("Enter a finite upper window limit".into()),
+            (None, Some(_)) => return Err("Enter a number for the minimum".into()),
+            (Some(_), None) => return Err("Enter a number for the maximum".into()),
         };
         if !window.iter().all(|limit| limit.is_finite()) || window[0] >= window[1] {
-            return Err("Display window limits must be finite, with minimum below maximum".into());
+            return Err("Enter numbers with the minimum below the maximum".into());
         }
         Ok(Some(window))
     }

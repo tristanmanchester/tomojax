@@ -10,11 +10,11 @@ pub fn view(state: &AppState) -> El {
     let mut body = col().w_full().gap(18.);
     if let Some(asset) = state.model.active().filter(|a| a.missing) {
         body = body
-            .child(help("Source not found."))
+            .child(help("Studio can't find this scan's file."))
             .child(
                 action_button(
                     "relink-inspector",
-                    "Reconnect source",
+                    "Reconnect file…",
                     true,
                     true,
                     UiAction::RelinkAsset(asset.id.clone()),
@@ -89,7 +89,7 @@ fn processing(state: &AppState) -> El {
             )
             .child(toggle(
                 "copy-imports",
-                "Copy sources into the project",
+                "Copy the scan files into the project",
                 state.ui.import_copy,
                 true,
                 |s, _| s.ui.import_copy = !s.ui.import_copy,
@@ -171,85 +171,6 @@ fn processing(state: &AppState) -> El {
                 .w_full(),
             ),
     ))
-}
-
-fn validation_summary(state: &AppState) -> El {
-    let validation = &state.model.validation;
-    if validation.phase == Phase::Idle {
-        return el();
-    }
-    let tone = match validation.phase {
-        Phase::Invalid => error(),
-        Phase::Valid => forest(),
-        _ => muted(),
-    };
-    let mut content = col()
-        .key("form-validation")
-        .role("status")
-        .w_full()
-        .gap(6.)
-        .child(label(&validation.message, 11., tone).wrap());
-    if !validation.scope.is_empty() {
-        content = content.child(property("Applies to", &validation.scope));
-    }
-    for issue in &validation.issues {
-        if let Some(control) = &issue.control {
-            let control = control.clone();
-            let json = control == "corrections-json";
-            content = content.child(
-                button(
-                    &format!("review-error-{}", issue.path),
-                    &format!("Review {}", issue.path),
-                    false,
-                    true,
-                    move |state, tx| {
-                        state.ui.advanced_open = true;
-                        if json {
-                            super::corrections::reveal_json(&mut state.ui);
-                        }
-                        tx.focus(control.clone(), true);
-                        tx.scroll_into_view(format!("validation-field-{control}"));
-                    },
-                )
-                .w_full()
-                .h(30.),
-            );
-        } else {
-            content = content.child(label(&issue.message, 11., error()).wrap());
-        }
-    }
-    content
-}
-
-pub(super) fn field_errors(state: &AppState, control: &str, field: El) -> El {
-    let issues: Vec<_> = state
-        .model
-        .validation
-        .issues
-        .iter()
-        .filter(|issue| issue.control.as_deref() == Some(control))
-        .collect();
-    if issues.is_empty() {
-        return field;
-    }
-    let mut content = col()
-        .key(format!("validation-field-{control}"))
-        .w_full()
-        .min_w(0.)
-        .gap(6.)
-        .padding(5.)
-        .radius(6.)
-        .border(1., error())
-        .child(field);
-    for issue in issues {
-        content = content.child(
-            label(format!("{}: {}", issue.path, issue.message), 11., error())
-                .key(format!("validation-message-{}", issue.path))
-                .role("alert")
-                .wrap(),
-        );
-    }
-    content
 }
 
 fn operation_selector(state: &AppState) -> El {
@@ -510,8 +431,8 @@ fn explore(state: &AppState) -> El {
             .child(help(if state.model.preview.is_some() { "Keep the preview to measure it." } else { match state.ui.inspect_tool{
                 InspectTool::Navigate if state.model.active().is_some_and(|a|a.kind==AssetKind::Volume)&&[PlaneKind::Axial,PlaneKind::Coronal,PlaneKind::Sagittal].iter().all(|p|state.model.planes.get(p).is_some_and(|p|p.available))=>"Drag to place the linked crosshair. Middle-drag pans; the wheel moves through slices.",
                 InspectTool::Navigate=>"Middle-drag pans; the wheel moves through the available planes.",
-                InspectTool::Distance=>"Drag between two points in the slice to measure their calibrated distance.",
-                InspectTool::Region=>"Drag a rectangular region to inspect its sampled values."}}));
+                InspectTool::Distance=>"Drag between two points in the slice to measure the distance between them.",
+                InspectTool::Region=>"Drag a box to see the statistics of its values."}}));
         for measurement in state
             .model
             .measurements
@@ -575,7 +496,7 @@ fn explore(state: &AppState) -> El {
                     UiAction::ClearMeasurements,
                 )
                 .w_full()
-                .help("Remove measurements from this asset."),
+                .help("Remove the measurements on this image."),
             );
         }
         sections.push(section("Measure", measure));
@@ -585,14 +506,14 @@ fn explore(state: &AppState) -> El {
         && let Some(stats) = &plane.statistics
     {
         sections.push(section(
-            "Sampled image values",
+            "Values in the box",
             col()
                 .gap(10.)
                 .child(property("Minimum", compact_number(stats.min)))
                 .child(property("Maximum", compact_number(stats.max)))
                 .child(property("Mean", compact_number(stats.mean)))
                 .child(property("Standard deviation", compact_number(stats.std)))
-                .child(help(format!("{} sampled pixels", stats.sampled_pixels))),
+                .child(help(format!("{} pixels", stats.sampled_pixels))),
         ));
     }
     if !state.active_export_format().is_empty() {
@@ -748,7 +669,7 @@ fn histogram(plane: &PlaneView) -> El {
                 .h(74.)
                 .w_full()
                 .role("image")
-                .label("Sampled intensity distribution"),
+                .label("Histogram"),
         )
         .child(
             row()
@@ -881,6 +802,9 @@ mod plan;
 use plan::plan_details;
 mod footer;
 use footer::footer;
+mod validation;
+pub(super) use validation::field_errors;
+use validation::validation_summary;
 
 #[cfg(test)]
 mod tests {

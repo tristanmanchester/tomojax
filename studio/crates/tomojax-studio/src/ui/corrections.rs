@@ -36,16 +36,16 @@ const PRESETS: &[Preset] = &[
     Preset {
         name: "Zingers",
         title: "Remove zingers",
-        help: "Replace isolated high-intensity pixels using a local median.",
+        help: "Replaces bright specks (zingers) with the median of the pixels around them. A pixel is a zinger when it is brighter than that median by more than the threshold, as a fraction of the open beam.",
         fields: &[
             Field {
                 name: "threshold",
                 title: "Threshold",
-                unit: "open beam",
+                unit: "× open beam",
             },
             Field {
                 name: "size",
-                title: "Neighborhood",
+                title: "Neighborhood size",
                 unit: "px",
             },
         ],
@@ -53,26 +53,26 @@ const PRESETS: &[Preset] = &[
     Preset {
         name: "Rings",
         title: "Suppress rings",
-        help: "Fit detector response over angular bins, then correct every view. Enter null to fit every view.",
+        help: "Evens out each detector column's response, which shows as rings in the slices. The fit averages the views in about this many groups of neighboring angles; leave it blank for 512.",
         fields: &[Field {
             name: "views",
-            title: "Angular bins",
-            unit: "bins",
+            title: "Groups of views",
+            unit: "",
         }],
     },
     Preset {
         name: "Paganin",
         title: "Retrieve phase",
-        help: "Paganin retrieval needs the material ratio and sample-plane calibration. In cone beam, divide distance and detector pixel size by magnification.",
+        help: "Paganin phase retrieval for a sample of one material. For a cone beam, divide the propagation distance and the pixel size by the magnification.",
         fields: &[
             Field {
                 name: "delta_beta",
-                title: "Delta / beta",
+                title: "δ/β of the material",
                 unit: "",
             },
             Field {
                 name: "distance",
-                title: "Effective propagation distance",
+                title: "Propagation distance",
                 unit: "m",
             },
             Field {
@@ -109,12 +109,14 @@ fn draft(ui: &UiState) -> Result<Vec<Value>, String> {
         .get("corrections")
         .map_or("[]", |t| t.text.as_str())
         .trim();
-    let value: Value = serde_json::from_str(if text.is_empty() { "[]" } else { text })
-        .map_err(|e| format!("Corrections must be a JSON array: {e}"))?;
-    value
-        .as_array()
-        .cloned()
-        .ok_or_else(|| "Corrections must be a JSON array of correction objects".into())
+    let value: Value =
+        serde_json::from_str(if text.is_empty() { "[]" } else { text }).map_err(|_| {
+            "The corrections aren't valid JSON. Check the brackets, commas and quotes.".to_owned()
+        })?;
+    value.as_array().cloned().ok_or_else(|| {
+        "Enter the corrections as a list in square brackets, such as [{\"type\": \"Zingers\"}]."
+            .into()
+    })
 }
 
 /// Rebuild field drafts after selecting an operation or loading a recipe.
@@ -163,9 +165,41 @@ fn reset_definitions(ui: &mut UiState, definitions: Value) {
     };
 }
 
+/// The steps by their titles, in the order they run.
+fn order(steps: &[Value]) -> String {
+    let names = steps
+        .iter()
+        .filter_map(|step| step["type"].as_str())
+        .map(|kind| {
+            PRESETS
+                .iter()
+                .find(|preset| preset.name == kind)
+                .map_or_else(|| words(kind), |preset| preset.title.to_owned())
+        })
+        .collect::<Vec<_>>();
+    format!("Runs in this order: {}", names.join(", "))
+}
+
+/// A correction type's name in words: `BeamHardening` → `Beam hardening`.
+fn words(kind: &str) -> String {
+    let mut text = String::new();
+    for (i, c) in kind.chars().enumerate() {
+        if i > 0 && c.is_uppercase() {
+            text.push(' ');
+            text.extend(c.to_lowercase());
+        } else {
+            text.push(c);
+        }
+    }
+    text
+}
+
 /// Produce the exact array submitted to TomoJAX, preserving correction order.
 pub fn parameters(ui: &UiState) -> Result<Value, String> {
-    parameters_detailed(ui).map_err(|error| error.message)
+    parameters_detailed(ui).map_err(|error| match guided_field(ui, &error.path) {
+        Some((_, place)) => format!("{place}: {}", error.message),
+        None => error.message,
+    })
 }
 
 pub fn parameters_detailed(ui: &UiState) -> Result<Value, DraftError> {
@@ -183,7 +217,7 @@ pub fn parameters_detailed(ui: &UiState) -> Result<Value, DraftError> {
         let object = step.as_object_mut().ok_or_else(|| {
             DraftError::new(
                 format!("corrections[{index}]"),
-                "Each correction must be an object",
+                "Write each correction in braces, such as {\"type\": \"Zingers\"}.",
             )
         })?;
         for field in preset.fields {
@@ -198,37 +232,24 @@ pub fn parameters_detailed(ui: &UiState) -> Result<Value, DraftError> {
                     .as_array()
                     .is_some_and(|items| items.iter().any(|v| v == field.name));
                 if required {
-                    return Err(DraftError::new(
-                        path,
-                        format!("{}: {} is required", preset.title, field.title),
-                    ));
+                    return Err(DraftError::new(path, "Enter a value."));
                 }
                 object.remove(field.name);
                 continue;
             }
-            let value: Value = serde_json::from_str(input).map_err(|_| {
-                DraftError::new(
-                    &path,
-                    format!("{}: enter a valid value for {}", preset.title, field.title),
-                )
-            })?;
+            let value: Value = serde_json::from_str(input)
+                .map_err(|_| DraftError::new(&path, "Enter a number."))?;
             let property = &definition(ui, &kind)["properties"][field.name];
-            let valid = match property.get("type").and_then(Value::as_str) {
-                Some("number") => value.is_number(),
-                Some("integer") => value.is_i64() || value.is_u64(),
-                Some("boolean") => value.is_boolean(),
-                _ => true,
+            let problem = match property.get("type").and_then(Value::as_str) {
+                Some("number") if !value.is_number() => Some("Enter a number."),
+                Some("integer") if !(value.is_i64() || value.is_u64()) => {
+                    Some("Enter a whole number.")
+                }
+                Some("boolean") if !value.is_boolean() => Some("Choose on or off."),
+                _ => None,
             };
-            if !valid {
-                return Err(DraftError::new(
-                    path,
-                    format!(
-                        "{}: {} must be {}",
-                        preset.title,
-                        field.title,
-                        property["type"].as_str().unwrap_or("valid")
-                    ),
-                ));
+            if let Some(problem) = problem {
+                return Err(DraftError::new(path, problem));
             }
             object.insert(field.name.into(), value);
         }
@@ -237,33 +258,22 @@ pub fn parameters_detailed(ui: &UiState) -> Result<Value, DraftError> {
 }
 
 /// Resolve an indexed worker error to the guided control, or its ordered JSON editor.
-pub fn error_control(ui: &UiState, path: &str) -> String {
-    let json = || "corrections-json".to_owned();
+/// The guided control an error at `path` belongs to, and its name ("Retrieve phase –
+/// Beam energy"); `None` when the error belongs to the JSON editor.
+pub fn guided_field(ui: &UiState, path: &str) -> Option<(String, String)> {
     if ui.corrections.json_mode {
-        return json();
+        return None;
     }
-    let Some(rest) = path.strip_prefix("corrections[") else {
-        return json();
-    };
-    let Some((index, property)) = rest.split_once("].") else {
-        return json();
-    };
-    let Some(index) = index.parse::<usize>().ok() else {
-        return json();
-    };
-    let Ok(steps) = draft(ui) else {
-        return json();
-    };
-    let Some(kind) = steps.get(index).and_then(|step| step["type"].as_str()) else {
-        return json();
-    };
-    let Some(preset) = PRESETS.iter().find(|preset| preset.name == kind) else {
-        return json();
-    };
-    if !preset.fields.iter().any(|field| property == field.name) {
-        return json();
-    }
-    format!("correction-{}", field_key(kind, property))
+    let (index, property) = path.strip_prefix("corrections[")?.split_once("].")?;
+    let index = index.parse::<usize>().ok()?;
+    let steps = draft(ui).ok()?;
+    let kind = steps.get(index)?["type"].as_str()?;
+    let preset = PRESETS.iter().find(|preset| preset.name == kind)?;
+    let field = preset.fields.iter().find(|field| property == field.name)?;
+    Some((
+        format!("correction-{}", field_key(kind, property)),
+        format!("{} – {}", preset.title, field.title),
+    ))
 }
 
 /// Reveal a nested JSON error without losing valid guided edits.
@@ -319,7 +329,7 @@ pub fn view(state: &AppState) -> El {
             field(
                 "corrections-json",
                 value,
-                "Ordered correction objects",
+                "Corrections, in the order they run",
                 "JSON",
                 |s| {
                     s.ui.parameter_edits
@@ -378,18 +388,13 @@ pub fn view(state: &AppState) -> El {
             body = body.child(item);
         }
         if !steps.is_empty() {
-            let order = steps
-                .iter()
-                .filter_map(|step| step["type"].as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            body = body.child(label(format!("Order: {order}"), 11., muted()).wrap());
+            body = body.child(label(order(&steps), 11., muted()).wrap());
         }
     }
     body.child(button("corrections-mode",if json_mode{"Use guided controls"}else{"Edit corrections as JSON"},false,true,move|s,_|{
         if json_mode {
             match draft(&s.ui) {
-                Ok(_)=>{let definitions=s.ui.corrections.definitions.clone();reset_definitions(&mut s.ui,definitions);if s.ui.corrections.json_mode{s.model.error=Some("Repeated correction steps require JSON mode to preserve their individual settings".into());}},
+                Ok(_)=>{let definitions=s.ui.corrections.definitions.clone();reset_definitions(&mut s.ui,definitions);if s.ui.corrections.json_mode{s.model.error=Some("A correction is used more than once with different settings, so these corrections stay as JSON.".into());}},
                 Err(error)=>s.model.error=Some(error),
             }
         }else{
@@ -441,7 +446,7 @@ mod tests {
         assert!(
             parameters(&ui)
                 .unwrap_err()
-                .contains("Delta / beta is required")
+                .contains("Retrieve phase – δ/β of the material: Enter a value.")
         );
         set_enabled(&mut ui, "Paganin", false).unwrap();
         assert_eq!(parameters(&ui).unwrap(), json!([]));

@@ -27,13 +27,13 @@ pub(super) fn footer(state: &AppState) -> El {
                         &state.model.backend.status
                     }
                 } else if state.model.active().is_some_and(|asset| asset.missing) {
-                    "Reconnect the source to queue processing."
+                    "Reconnect the scan's file to queue this."
                 } else if let Err(problem) = &resources {
                     problem
                 } else if state.current_validation_error(operation).is_some() {
-                    "Resolve the validation error to queue this operation."
+                    "Fix the highlighted setting to queue this."
                 } else {
-                    "Select inputs to queue this operation."
+                    "Select a scan or result to queue this."
                 };
                 content = content.child(help(reason).key("queue-unavailable").role("status"));
             }

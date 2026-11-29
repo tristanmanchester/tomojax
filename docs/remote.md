@@ -69,7 +69,7 @@ For a quick solve or GPU viewing, click the connection name in the status bar, t
 ## Choose the project and results folders
 
 1. On the Studio start screen choose **Create a project**, select **cluster** and choose **Use connection**. Choose a folder on the laptop for the project manifest.
-2. Use **Choose first scan…** to browse files on the cluster. For a multi-file acquisition, select its header or master file. Leave **Copy sources into the project** off to read the acquisition where it was collected. You can also import later with **Add scans**.
+2. Use **Choose first scan…** to browse files on the cluster. For a multi-file acquisition, select its header or master file. Leave **Copy the scan files into the project** off to read the acquisition where it was collected. You can also import later with **Add scans**.
 3. Select a writable **results folder** on the cluster. For a read-only beamtime folder, choose the visit's processing directory. Studio can suggest the scan's folder when it is writable, or a previously chosen or configured results location. **Use this folder** creates a project subfolder there. It holds managed inputs, kept previews and job results. Studio checks its project marker when you reconnect.
 
 To try the workflow with simulated data, choose the results folder first and use **Simulation** in **Prepare** to create a phantom scan. For raw detector counts, use **Open & calibrate** in **Prepare** to select flats, darks and geometry before reconstructing. Studio shows and lets you probe the first projection of a raw scan (including HDF5, TIFF, and vendor stacks) before full numerical inspection finishes.

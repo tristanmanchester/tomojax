@@ -665,7 +665,7 @@ impl ExportFormat {
         mask: bool,
         path: &std::path::Path,
         text: impl Fn(&str) -> Option<&'a str>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, InvalidOption> {
         let mut value = serde_json::json!({"path": path});
         for field in self.fields(catalog, mask) {
             let Some(input) = text(&field.name).map(str::trim).filter(|s| !s.is_empty()) else {
@@ -679,12 +679,16 @@ impl ExportFormat {
             value[&field.name] = if string {
                 Value::String(input.into())
             } else {
-                serde_json::from_str(input).map_err(|e| format!("{}: {e}", field.name))?
+                serde_json::from_str(input).map_err(|_| InvalidOption(field.name.clone()))?
             };
         }
         Ok(value)
     }
 }
+
+/// An export option whose text is not valid JSON; holds the option's name.
+#[derive(Debug)]
+pub struct InvalidOption(pub String);
 
 #[derive(Debug, Clone)]
 pub struct Parameter {

@@ -1,6 +1,9 @@
 //! Explore's output choices use the worker's format and option descriptions.
 use super::{controls::*, model::*, tokens::*};
-use crate::{AppState, protocol::Product};
+use crate::{
+    AppState,
+    protocol::{ExportFormat, Parameter, Product},
+};
 use rune::{El, TextEdit, col};
 use serde_json::Value;
 
@@ -8,7 +11,7 @@ pub(super) fn form(state: &AppState) -> El {
     let selected = state.active_export_format();
     let name = match selected {
         "nxs" => "TomoJAX result (.nxs)",
-        "array" => "NPY array bundle",
+        "array" => "NumPy arrays (.npy)",
         name => name,
     };
     let mut body = format_picker(state, selected, name);
@@ -39,8 +42,9 @@ pub(super) fn form(state: &AppState) -> El {
         body = body.child(property(
             "Output",
             format!(
-                "{count} file{} · {bytes} bytes",
-                if count == 1 { "" } else { "s" }
+                "{count} file{} · {}",
+                if count == 1 { "" } else { "s" },
+                super::files::file_size(bytes)
             ),
         ));
         if let Some(first) = files["first"].as_str() {
@@ -50,43 +54,140 @@ pub(super) fn form(state: &AppState) -> El {
             body = body.child(help(carries).wrap());
         }
     } else if path.is_some() {
-        let validation = &state.model.validation;
-        let message = validation
-            .issues
-            .first()
-            .map(|i| i.message.as_str())
-            .unwrap_or(&validation.message);
+        let message = issue_message(state, format);
         body = body.child(help(message).wrap());
     }
     let mask = state.model.active().is_some_and(|a| a.mask);
     for field in format.fields(&state.catalog, mask) {
-        let key = field.name;
-        let fallback = TextEdit::default();
-        let edit = state.ui.export_edits.get(&key).unwrap_or(&fallback);
-        let hint = match key.as_str() {
-            "crop" => "[[0, 128], null, null]".into(),
-            "range" => "[low, high]".into(),
-            "compress" => "Automatic, true or false".into(),
-            _ if !field.choices.is_empty() => field
-                .choices
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
-            _ => field
-                .default
-                .as_ref()
-                .filter(|v| !v.is_null())
-                .map_or_else(|| "Automatic".into(), ToString::to_string),
-        };
-        let editor = input_hint(&format!("export-{key}"), edit, &key, "", &hint, {
-            let key = key.clone();
-            move |s| s.ui.export_edits.entry(key.clone()).or_default()
-        })
-        .help(&field.description);
-        body = body.child(col().gap(4.).child(label(&key, 11., muted())).child(editor));
+        body = body.child(option(state, &field));
     }
     section("Output", body)
+}
+
+/// One export option: a menu when its values are a known set, otherwise a text field.
+fn option(state: &AppState, field: &Parameter) -> El {
+    let key = &field.name;
+    let name = crate::wording::label("Export", key);
+    let help = crate::wording::field("Export", key).map_or(field.description.as_str(), |f| f.help);
+    let content = col().gap(4.).child(label(&name, 11., muted()));
+    if let Some(values) = known_values(state, field) {
+        return content.child(option_menu(state, key, &values).help(help));
+    }
+    let fallback = TextEdit::default();
+    let edit = state.ui.export_edits.get(key).unwrap_or(&fallback);
+    let hint = match key.as_str() {
+        "crop" => "[[0, 128], null, null]".into(),
+        "range" => "[low, high]".into(),
+        _ => field
+            .default
+            .as_ref()
+            .filter(|v| !v.is_null())
+            .map_or_else(|| "Automatic".into(), ToString::to_string),
+    };
+    let editor = input_hint(&format!("export-{key}"), edit, &name, "", &hint, {
+        let key = key.clone();
+        move |s| s.ui.export_edits.entry(key.clone()).or_default()
+    })
+    .help(help);
+    content.child(editor)
+}
+
+/// An option's values and their names when they are a known set, with "Automatic"
+/// first for the default: number formats, on/off, and the axes of the result.
+fn known_values(state: &AppState, field: &Parameter) -> Option<Vec<(String, String)>> {
+    let schemas = field.schema["anyOf"].as_array();
+    let accepts = |ty: &str| {
+        field.schema["type"] == ty || schemas.is_some_and(|s| s.iter().any(|t| t["type"] == ty))
+    };
+    let values: Vec<String> = if !field.choices.is_empty() {
+        field
+            .choices
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    } else if accepts("boolean") {
+        vec!["true".into(), "false".into()]
+    } else if field.name == "axis" {
+        let axes: &[&str] = match state.model.active().map(|a| a.export) {
+            Some(Export::Volume) => &["z", "y", "x"],
+            _ => &["view", "v", "u"],
+        };
+        axes.iter().map(|&a| a.to_owned()).collect()
+    } else {
+        return None;
+    };
+    let named = values.into_iter().map(|value| {
+        let name = match value.as_str() {
+            "true" => "On".to_owned(),
+            "false" => "Off".to_owned(),
+            v => crate::wording::choice(&field.name, v)
+                .unwrap_or(v)
+                .to_owned(),
+        };
+        (value, name)
+    });
+    Some(
+        std::iter::once((String::new(), "Automatic".to_owned()))
+            .chain(named)
+            .collect(),
+    )
+}
+
+fn option_menu(state: &AppState, key: &str, values: &[(String, String)]) -> El {
+    let menu = format!("export-{key}");
+    let open = state.ui.choice_menu.as_deref() == Some(menu.as_str());
+    let current = state.ui.export_edits.get(key).map_or("", |e| e.text.trim());
+    let title = values
+        .iter()
+        .find(|(value, _)| value == current)
+        .map_or(current, |(_, name)| name.as_str());
+    let mut picker = col().gap(3.).w_full().child(
+        button(&menu, title, false, true, {
+            let menu = menu.clone();
+            move |s, _| s.ui.choice_menu = (!open).then(|| menu.clone())
+        })
+        .w_full()
+        .justify_between()
+        .child(icon(Icon::Down, 14., muted())),
+    );
+    if open {
+        for (value, name) in values {
+            let (key, value) = (key.to_owned(), value.clone());
+            picker = picker.child(menu_option(
+                &format!("{menu}-{value}"),
+                name,
+                value == current,
+                move |s, _| {
+                    s.ui.export_edits.insert(key.clone(), TextEdit::new(&value));
+                    s.ui.choice_menu = None;
+                },
+            ));
+        }
+    }
+    picker
+}
+
+/// The first problem with the export settings, named by the option's label.
+fn issue_message(state: &AppState, format: &ExportFormat) -> String {
+    let validation = &state.model.validation;
+    let mask = state.model.active().is_some_and(|a| a.mask);
+    let shown = format.fields(&state.catalog, mask);
+    validation.issues.first().map_or_else(
+        || validation.message.clone(),
+        |issue| {
+            let root = issue.path.split(['.', '[']).next().unwrap_or_default();
+            if shown.iter().any(|field| field.name == root) {
+                format!(
+                    "{}: {}",
+                    crate::wording::label("Export", root),
+                    issue.message
+                )
+            } else {
+                issue.message.clone()
+            }
+        },
+    )
 }
 
 fn format_picker(state: &AppState, selected: &str, name: &str) -> El {

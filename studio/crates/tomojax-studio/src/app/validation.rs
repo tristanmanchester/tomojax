@@ -102,7 +102,7 @@ impl Controller {
         self.view = ValidationView {
             revision: self.view.revision + 1,
             phase: Phase::Editing,
-            message: "Waiting for edits to settle…".into(),
+            message: "Waiting for you to finish typing…".into(),
             ..Default::default()
         };
         true
@@ -244,7 +244,7 @@ impl AppState {
                 .view
                 .issues
                 .first()
-                .map(|issue| format!("{}: {}", issue.path, issue.message))
+                .map(FieldIssue::sentence)
                 .unwrap_or_else(|| self.validation.view.message.clone()),
         )
     }
@@ -323,7 +323,7 @@ impl AppState {
             self.validation.next = Next::Complete;
             return self.validation.status(
                 Phase::Unavailable,
-                "Edit-time validation is not provided for this operation.",
+                "These settings are checked when the job runs.",
             );
         }
         if self.validation.next == Next::Validate {
@@ -336,7 +336,7 @@ impl AppState {
                 Ok(None) => {
                     return self.validation.status(
                         Phase::Waiting,
-                        self.validation_wait_message("Opening input for validation…"),
+                        self.validation_wait_message("Reading the input to check the settings…"),
                     );
                 }
                 Err(error) => {
@@ -348,7 +348,7 @@ impl AppState {
         if self.previews.has_priority_work() {
             return self.validation.status(
                 Phase::Waiting,
-                self.validation_wait_message("Waiting for the interactive preview…"),
+                self.validation_wait_message("Waiting for the preview…"),
             );
         }
         let work = if self.validation.next == Next::Plan {
@@ -369,7 +369,7 @@ impl AppState {
         if engine.channel_capacity(channel) == 0 {
             return self
                 .validation
-                .status(Phase::Waiting, "Waiting for space in the worker queue…");
+                .status(Phase::Waiting, "Waiting for TomoJAX to finish other work…");
         }
         let tag = if work == Work::Validate {
             "validate"
@@ -387,9 +387,9 @@ impl AppState {
                 self.validation.status(
                     Phase::Waiting,
                     self.validation_wait_message(if work == Work::Validate {
-                        "Validation queued…"
+                        "Waiting to check the settings…"
                     } else {
-                        "Plan queued…"
+                        "Waiting to plan the reconstruction…"
                     }),
                 );
             }
@@ -408,14 +408,14 @@ impl AppState {
             .iter()
             .any(|job| job.status == JobStatus::Paused)
         {
-            "Waiting for the paused job to release the worker. Resume or cancel it in Jobs.".into()
+            "A paused job is holding TomoJAX. Resume or cancel it in Jobs.".into()
         } else if self
             .model
             .jobs
             .iter()
             .any(|job| job.status == JobStatus::Running)
         {
-            "Queued behind the running job".into()
+            "Waiting for the running job to finish".into()
         } else {
             otherwise.into()
         }
@@ -437,7 +437,7 @@ impl AppState {
             return Ok(Some(Value::Object(value)));
         }
         let input = self.current_form_input().ok_or_else(|| {
-            DraftError::new("source", "Select an input to validate these settings.")
+            DraftError::new("source", "Select a scan to check these settings against.")
         })?;
         self.validation.input_context = Some(json!(input));
         if self.validating_export() {
@@ -528,12 +528,12 @@ impl AppState {
             self.validation.view.scope = format!("{} selected inputs", inputs.len());
         } else if properties.get("source").is_some() {
             let source = sources.first().ok_or_else(|| {
-                DraftError::new("source", "Select an input with a retained source scan.")
+                DraftError::new("source", "Select a result that still has its source scan.")
             })?;
             value.insert("source".into(), json!(source));
             self.validation.view.scope = if self.current_form_inputs().len() > 1 {
                 format!(
-                    "{} · active input; each queued input is checked at execution",
+                    "{} · the other inputs are checked when the job runs",
                     input.name
                 )
             } else {
@@ -561,9 +561,9 @@ impl AppState {
         self.validation.status(
             Phase::Invalid,
             if highlighted {
-                "Review the highlighted setting."
+                "Check the highlighted setting."
             } else {
-                "These settings could not be validated."
+                "TomoJAX found a problem with these settings."
             },
         );
         // Revealing a JSON editor preserves the submitted values; it is not a new edit.
@@ -576,12 +576,12 @@ impl AppState {
             self.validation.next = Next::Complete;
             self.validation.status(
                 Phase::Unavailable,
-                "Device availability will be checked when the job starts.",
+                "TomoJAX checks for a GPU when the job starts.",
             );
         } else if matches!(error.kind, ErrorKind::Canceled | ErrorKind::Superseded) {
             self.validation.next = Next::Complete;
             self.validation
-                .status(Phase::Unavailable, "Validation did not complete.");
+                .status(Phase::Unavailable, "The settings check didn't finish.");
         } else {
             self.validation_error(DraftError::new(
                 error.path.clone().unwrap_or_default(),
@@ -601,7 +601,7 @@ impl AppState {
                 self.validation.view.plan_inputs = None;
                 self.validation.status(
                     Phase::Unavailable,
-                    "Worker disconnected; settings are not validated.",
+                    "Disconnected before the settings were checked.",
                 );
                 self.model.validation = self.validation.view.clone();
             }
@@ -623,10 +623,8 @@ impl AppState {
             if !current && self.validation.in_flight.as_deref() == Some(id) {
                 self.validation.in_flight = None;
                 self.validation.next = Next::Complete;
-                self.validation.status(
-                    Phase::Unavailable,
-                    "Validation was superseded before completion.",
-                );
+                self.validation
+                    .status(Phase::Unavailable, "The settings changed during the check.");
             }
         }
         if !current {
@@ -645,7 +643,7 @@ impl AppState {
                     if request.work == Work::Validate {
                         "Checking settings…"
                     } else {
-                        "Resolving reconstruction plan…"
+                        "Planning the reconstruction…"
                     },
                 );
             }
@@ -665,7 +663,7 @@ impl AppState {
                         } else {
                             self.validation.status(
                                 Phase::Invalid,
-                                "Choose a destination with the selected format’s suffix.",
+                                "Choose a file name that ends in the selected format's extension.",
                             );
                         }
                     }
@@ -685,14 +683,11 @@ impl AppState {
                                 .any(|name| name == "plan")
                         {
                             self.validation.next = Next::Plan;
-                            self.validation.status(
-                                Phase::Waiting,
-                                "Settings valid; waiting to refresh the plan…",
-                            );
+                            self.validation
+                                .status(Phase::Waiting, "Settings are fine. Updating the plan…");
                         } else {
                             self.validation.next = Next::Complete;
-                            self.validation
-                                .status(Phase::Valid, "Settings checked by TomoJAX.");
+                            self.validation.status(Phase::Valid, "Settings checked.");
                         }
                     }
                     (plan, Work::Plan) if plan.is_plan() => {
@@ -700,13 +695,13 @@ impl AppState {
                         self.validation.view.plan_inputs = self.validation.input_context.clone();
                         self.validation.next = Next::Complete;
                         self.validation
-                            .status(Phase::Valid, "Settings and plan checked by TomoJAX.");
+                            .status(Phase::Valid, "Settings and plan checked.");
                     }
                     _ => {
                         self.validation.next = Next::Complete;
                         self.validation.status(
                             Phase::Unavailable,
-                            "The worker returned an unexpected preflight result.",
+                            "TomoJAX sent an unexpected reply while checking the settings.",
                         );
                     }
                 }

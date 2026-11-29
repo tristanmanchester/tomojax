@@ -49,7 +49,7 @@ impl AppState {
                 for (index, array) in arrays.values_mut().enumerate() {
                     let mut copy = |storage: &mut Storage, suffix: &str| -> Result<(), String> {
                         let Storage::Npy { path, artifact } = storage else {
-                            return Err("This bundle export supports durable NPY arrays only".into());
+                            return Err("This export copies arrays saved as .npy files only".into());
                         };
                         let name = format!("array-{index}{suffix}.npy");
                         sources.push(json!({"name":name,"path":path,"artifact":artifact}));
@@ -105,9 +105,16 @@ impl AppState {
             .as_deref()
             .ok_or("Choose a destination")?;
         let asset = self.model.active().ok_or("Select a result to export")?;
-        let mut parameters = format.parameters(&self.catalog, asset.mask, path, |key| {
-            self.ui.export_edits.get(key).map(|e| e.text.as_str())
-        })?;
+        let mut parameters = format
+            .parameters(&self.catalog, asset.mask, path, |key| {
+                self.ui.export_edits.get(key).map(|e| e.text.as_str())
+            })
+            .map_err(|option| {
+                format!(
+                    "{}: This isn't valid JSON. Check the brackets, commas and quotes.",
+                    crate::wording::label("Export", &option.0)
+                )
+            })?;
         if asset.export == Export::Dataset && !asset.mask {
             parameters["member"] = json!("projections");
         }
@@ -188,13 +195,13 @@ impl AppState {
 
     pub(super) fn queue_current_export(&mut self) -> Result<(), String> {
         if !self.export_plan_current() {
-            return Err("Wait for the current export plan".into());
+            return Err("Wait while Studio checks the export".into());
         }
         let id = self
             .model
             .active_asset
             .as_deref()
-            .ok_or("Select an input")?;
+            .ok_or("Select a result to export")?;
         let input = self.project.as_ref().ok_or("No project")?.capture(id)?;
         let format = self.active_export_format().to_string();
         let path = self.ui.export_path.clone().ok_or("Choose a destination")?;

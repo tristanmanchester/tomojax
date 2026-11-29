@@ -11,6 +11,7 @@ mod forms;
 mod latency;
 mod preferences;
 mod ui;
+mod wording;
 
 pub use app::AppState;
 use rune::{AppSpec, Key, KeyEvent, Tx};

@@ -27,6 +27,49 @@ pub struct FieldIssue {
     pub parameter: String,
     pub control: Option<String>,
     pub message: String,
+    /// The setting the issue is in, by its label, and inside a structured setting
+    /// where in the value: `Method settings (interpolation)`. `None` when the issue
+    /// belongs to no setting on the form.
+    pub place: Option<String>,
+    /// Where in its field's value the issue is, for the message under that field;
+    /// empty when the field itself is the place.
+    pub within: String,
+}
+
+impl FieldIssue {
+    /// The issue as one line: "Detector pixel size: Enter a number."
+    pub fn sentence(&self) -> String {
+        self.place.as_ref().map_or_else(
+            || self.message.clone(),
+            |place| format!("{place}: {}", self.message),
+        )
+    }
+
+    /// The message under the issue's field.
+    pub fn under_field(&self) -> String {
+        if self.within.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{}: {}", self.within, self.message)
+        }
+    }
+}
+
+/// A path inside a structured value in plain words: `[1].threshold` → `item 2, threshold`.
+fn plain_path(path: &str) -> String {
+    path.split(['.', '['])
+        .filter(|s| !s.is_empty())
+        .map(|segment| {
+            match segment
+                .strip_suffix(']')
+                .and_then(|i| i.parse::<usize>().ok())
+            {
+                Some(index) => format!("item {}", index + 1),
+                None => segment.replace('_', " "),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn field_issue(ui: &UiState, parameters: &[ParameterView], error: DraftError) -> FieldIssue {
@@ -39,18 +82,41 @@ pub fn field_issue(ui: &UiState, parameters: &[ParameterView], error: DraftError
         })
         .max_by_key(|parameter| parameter.name.len());
     let name = parameter.map_or_else(String::new, |parameter| parameter.name.clone());
-    let control = parameter.map(|parameter| {
-        if parameter.name == "corrections" {
-            crate::ui::corrections::error_control(ui, &error.path)
-        } else {
-            format!("parameter-{}", parameter.name)
+    let within = plain_path(error.path.strip_prefix(&name).unwrap_or_default());
+    let label = || label(&definition(&ui.operation), &name);
+    let (control, place, within) = match parameter {
+        None => (None, None, String::new()),
+        Some(p) if p.name == "corrections" => {
+            match crate::ui::corrections::guided_field(ui, &error.path) {
+                Some((control, place)) => (Some(control), Some(place), String::new()),
+                None => (
+                    Some("corrections-json".to_owned()),
+                    Some(if within.is_empty() {
+                        label()
+                    } else {
+                        format!("{} ({within})", label())
+                    }),
+                    within,
+                ),
+            }
         }
-    });
+        Some(p) => (
+            Some(format!("parameter-{}", p.name)),
+            Some(if within.is_empty() {
+                label()
+            } else {
+                format!("{} ({within})", label())
+            }),
+            within,
+        ),
+    };
     FieldIssue {
         path: error.path,
         parameter: name,
         control,
         message: error.message,
+        place,
+        within,
     }
 }
 
@@ -135,27 +201,8 @@ fn accepts(schema: &Value, kind: &str) -> bool {
             .is_some_and(|alternatives| alternatives.iter().any(|a| accepts(a, kind)))
 }
 
-fn label(key: &str) -> String {
-    match key {
-        "tv_weight" => "TV regularization".into(),
-        "n_views" => "Number of views".into(),
-        "source_to_axis" => "Source to axis".into(),
-        "source_to_detector" => "Source to detector".into(),
-        "translation_sigma" => "Per-view shift (SD)".into(),
-        "nonnegative" => "Nonnegative constraint".into(),
-        "fit" => "Geometry parameters to fit".into(),
-        "data_path" => "HDF5 data dataset".into(),
-        "angles_path" => "HDF5 angles dataset".into(),
-        "poses" => "Pose table (storage reference or null)".into(),
-        _ => {
-            let text = key.replace('_', " ");
-            let mut chars = text.chars();
-            chars
-                .next()
-                .map(|c| c.to_uppercase().to_string() + chars.as_str())
-                .unwrap_or_default()
-        }
-    }
+fn label(definition: &str, key: &str) -> String {
+    crate::wording::label(definition, key)
 }
 
 pub fn initialize(
@@ -169,7 +216,8 @@ pub fn initialize(
     ui.parameter_choices.clear();
     ui.parameter_toggles.clear();
     let mut views = Vec::new();
-    for p in catalog.parameters(&definition(operation)) {
+    let definition = definition(operation);
+    for p in catalog.parameters(&definition) {
         if ["source", "sources", "path", "force"].contains(&p.name.as_str()) {
             continue;
         }
@@ -247,14 +295,15 @@ pub fn initialize(
         let effective_default = p.schema.get("x-default").cloned();
         views.push(ParameterView {
             name: p.name.clone(),
-            label: label(&p.name),
-            help: if structured {
-                format!(
-                    "{} Enter a JSON value; blank uses the TomoJAX default.",
-                    p.description
-                )
-            } else {
-                p.description
+            label: label(&definition, &p.name),
+            help: {
+                let help = crate::wording::field(&definition, &p.name)
+                    .map_or(p.description, |field| field.help.to_owned());
+                if structured {
+                    format!("{help} Enter it as JSON, or leave it blank for the default.")
+                } else {
+                    help
+                }
             },
             unit: crate::ui::unit_name(&p.unit.unwrap_or_default()).to_owned(),
             kind,
@@ -275,19 +324,11 @@ pub fn initialize(
                         v => v.to_string(),
                     },
                     label: match v {
-                        Value::String(s) if p.name == "method" => crate::operations::method_name(s),
-                        Value::String(s) if s == "auto" => "Automatic".into(),
-                        Value::String(s) if p.name == "filter" => match s.as_str() {
-                            "ramp" => "Ramp",
-                            "hann" => "Hann",
-                            "shepp-logan" => "Shepp–Logan",
-                            other => other,
-                        }
-                        .into(),
-                        Value::String(s) => sentence(&s.replace('_', " ")),
+                        Value::String(s) => crate::wording::choice(&p.name, s)
+                            .map_or_else(|| sentence(&s.replace('_', " ")), str::to_owned),
                         Value::Null => "Default".into(),
-                        Value::Bool(true) => "Enabled".into(),
-                        Value::Bool(false) => "Disabled".into(),
+                        Value::Bool(true) => "On".into(),
+                        Value::Bool(false) => "Off".into(),
                         v => v.to_string(),
                     },
                 })
@@ -443,7 +484,8 @@ pub fn parameters(ui: &UiState, catalog: &SchemaCatalog) -> Result<Value, String
 
 pub fn parameters_detailed(ui: &UiState, catalog: &SchemaCatalog) -> Result<Value, DraftError> {
     let mut result = Map::new();
-    for p in catalog.parameters(&definition(&ui.operation)) {
+    let definition = definition(&ui.operation);
+    for p in catalog.parameters(&definition) {
         if ["source", "sources", "path", "force"].contains(&p.name.as_str()) {
             continue;
         }
@@ -468,7 +510,9 @@ pub fn parameters_detailed(ui: &UiState, catalog: &SchemaCatalog) -> Result<Valu
             if p.required && !matches!(p.name.as_str(), "poses" | "volume" | "projections") {
                 return Err(DraftError::new(
                     &p.name,
-                    format!("{} is required", label(&p.name)),
+                    crate::wording::missing(&p.name)
+                        .unwrap_or("Fill in this setting.")
+                        .to_owned(),
                 ));
             }
             if p.name == "poses" {
@@ -498,23 +542,17 @@ pub fn parameters_detailed(ui: &UiState, catalog: &SchemaCatalog) -> Result<Valu
             serde_json::from_str::<Value>(text).map_err(|_| {
                 DraftError::new(
                     &p.name,
-                    format!(
-                        "{} needs {}",
-                        label(&p.name),
-                        match ty {
-                            "number" => "a finite number",
-                            "integer" => "an integer",
-                            _ => "valid JSON",
-                        }
-                    ),
+                    match ty {
+                        "number" => "Enter a number.".to_owned(),
+                        "integer" => "Enter a whole number.".to_owned(),
+                        _ => "This isn't valid JSON. Check the brackets, commas and quotes."
+                            .to_owned(),
+                    },
                 )
             })?
         };
         if ty == "integer" && !value.is_i64() && !value.is_u64() {
-            return Err(DraftError::new(
-                &p.name,
-                format!("{} needs an integer", label(&p.name)),
-            ));
+            return Err(DraftError::new(&p.name, "Enter a whole number.".to_owned()));
         }
         // A field whose schema also takes an array or an object (a [u, v] pixel
         // size, a storage reference to per-view exposure times) accepts that JSON;
@@ -522,10 +560,7 @@ pub fn parameters_detailed(ui: &UiState, catalog: &SchemaCatalog) -> Result<Valu
         let alternative = (value.is_array() && accepts(&p.schema, "array"))
             || (value.is_object() && accepts(&p.schema, "object"));
         if ty == "number" && !value.is_number() && !alternative {
-            return Err(DraftError::new(
-                &p.name,
-                format!("{} needs a number", label(&p.name)),
-            ));
+            return Err(DraftError::new(&p.name, "Enter a number.".to_owned()));
         }
         result.insert(p.name, value);
     }
@@ -722,7 +757,7 @@ mod tests {
                 .find(|view| view.name == "config")
                 .unwrap()
                 .help
-                .contains("Current worker configuration metadata")
+                .contains("Advanced settings for the chosen method.")
         );
         assert!(parameters(&ui, &catalog).is_err());
     }

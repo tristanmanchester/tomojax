@@ -189,6 +189,12 @@ fn nested_error_reveals_its_actual_editor_and_the_review_action_focuses_it() {
         .into_iter()
         .find(|element| element.key.as_deref() == Some("review-error-config.interpolation"))
         .unwrap();
+    assert_eq!(
+        review.label.as_deref(),
+        Some(
+            "Method settings (interpolation): Cubic interpolation is unavailable for this geometry."
+        )
+    );
     let (x, y) = (
         review.rect[0] + review.rect[2] / 2.,
         review.rect[1] + review.rect[3] / 2.,
@@ -217,7 +223,7 @@ fn nested_error_reveals_its_actual_editor_and_the_review_action_focuses_it() {
             .text
             .as_ref()
             .unwrap()
-            .contains("config.interpolation: Cubic interpolation")
+            .contains("interpolation: Cubic interpolation")
     );
     assert!(
         message.visible[3] >= message.rect[3] - 1.,

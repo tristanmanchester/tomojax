@@ -59,7 +59,7 @@ impl AppState {
                 );
             }
             let label = match format {
-                "array" => "Export NPY bundle",
+                "array" => "Export NumPy arrays",
                 "nxs" => "Save TomoJAX result",
                 _ => "Choose destination…",
             };

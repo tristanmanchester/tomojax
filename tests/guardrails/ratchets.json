@@ -71,7 +71,7 @@
   "studio_allows": 1,
   "studio_long_files": {
     "studio/crates/tomojax-studio/src/app/viewing.rs": 1219,
-    "studio/crates/tomojax-studio/src/ui/inspector.rs": 884
+    "studio/crates/tomojax-studio/src/ui/inspector.rs": 808
   },
   "studio_long_functions": {
     "studio/crates/studio-core/src/previews.rs::poll": 130,
@@ -83,12 +83,12 @@
     "studio/crates/tomojax-studio/src/app/jobs.rs::copy_kept_preview": 129,
     "studio/crates/tomojax-studio/src/app/mod.rs::open_project": 101,
     "studio/crates/tomojax-studio/src/app/previewing.rs::poll_interactive": 223,
-    "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 134,
+    "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 129,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_operation": 121,
     "studio/crates/tomojax-studio/src/app/viewing.rs::measure": 112,
     "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_model": 205,
     "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_plane_model": 146,
-    "studio/crates/tomojax-studio/src/forms.rs::initialize": 169,
+    "studio/crates/tomojax-studio/src/forms.rs::initialize": 163,
     "studio/crates/tomojax-studio/src/ui/controls.rs::icon": 146,
     "studio/crates/tomojax-studio/src/ui/inspector.rs::display": 107,
     "studio/crates/tomojax-studio/src/ui/inspector.rs::explore": 172,

@@ -50,13 +50,13 @@ pub(super) fn plan_details(state: &AppState, plan: &Product) -> El {
     if !state.detached_jobs() {
         content = content.child(plan_placement(placement));
     }
-    section("Resolved plan", content)
+    section("Plan", content)
 }
 
 fn plan_grid(state: &AppState, grid: &Grid) -> El {
-    let unit = state.model.active().map_or("source length unit", |asset| {
+    let unit = state.model.active().map_or("scan unit", |asset| {
         if asset.units.is_empty() {
-            "source length unit"
+            "scan unit"
         } else {
             unit_name(&asset.units)
         }
@@ -69,7 +69,7 @@ fn plan_grid(state: &AppState, grid: &Grid) -> El {
             format!("{} × {} × {}", grid.nx, grid.ny, grid.nz),
         ))
         .child(property(
-            "Voxel pitch",
+            "Voxel size",
             format!(
                 "{} × {} × {} {unit}",
                 compact_number(grid.vx),
@@ -84,10 +84,10 @@ fn plan_placement(placement: &Placement) -> El {
         .gap(7.)
         .w_full()
         .child(property(
-            "Placement",
+            "Runs",
             match placement.strategy.as_str() {
-                "resident" => "Whole volume in memory",
-                "slabbed" => "In slabs",
+                "resident" => "With the whole volume in memory",
+                "slabbed" => "A slab at a time",
                 other => other,
             },
         ))
@@ -101,11 +101,11 @@ fn plan_placement(placement: &Placement) -> El {
                 .join(", "),
         ))
         .child(property(
-            "Estimated host memory",
+            "Memory needed",
             memory_bytes(placement.host_bytes),
         ))
         .child(property(
-            "Estimated device memory",
+            "GPU memory needed",
             memory_bytes(placement.device_bytes),
         ));
     for snapshot in &placement.snapshot {
@@ -113,13 +113,13 @@ fn plan_placement(placement: &Placement) -> El {
             content = content.child(
                 property(
                     &if snapshot.scope == "host" {
-                        "Available host memory".to_owned()
+                        "Memory available".to_owned()
                     } else {
                         format!("Available on {}", device_name(&snapshot.device))
                     },
                     memory_bytes(available),
                 )
-                .help(format!("Worker snapshot time: {} seconds", snapshot.time)),
+                .help(format!("Measured {} seconds ago", snapshot.time)),
             );
         }
     }
