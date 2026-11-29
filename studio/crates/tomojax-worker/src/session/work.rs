@@ -42,7 +42,7 @@ impl Session {
         leases: &mut Vec<String>,
     ) -> Result<Option<Work>> {
         Ok(Some(match kind {
-            "submit" | "jobs" | "job" | "job_control" => {
+            "site_resources" | "submit" | "jobs" | "job" | "job_control" => {
                 Work::Job(serde_json::from_value(cmd.clone())?, Arc::clone(&self.jobs))
             }
             "fetch" => {

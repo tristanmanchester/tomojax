@@ -740,11 +740,11 @@ printf '{{"python":"%s","version":"{version}"}}\n' "$0"
     };
     let workstation = inspect().unwrap();
     assert_eq!(workstation.matching_python(), py.to_str());
-    assert!(workstation.gpu && workstation.partitions.is_none());
+    assert!(!workstation.site.devices.is_empty() && workstation.site.partitions.is_none());
     let host = serde_json::from_value(serde_json::json!({"ssh":["lab"]})).unwrap();
-    let profile = workstation.configure(host, None, false).unwrap();
+    let profile = workstation.configure(host).unwrap();
     assert_eq!(profile.results.as_deref(), dir.to_str());
-    for bin in ["sinfo", "sbatch"] {
+    for bin in ["sinfo", "sbatch", "scontrol"] {
         symlink(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../tomojax-jobs/tests/slurm/fake-slurm"),
             dir.join(bin),
@@ -753,32 +753,77 @@ printf '{{"python":"%s","version":"{version}"}}\n' "$0"
     }
     fs::write(
         dir.join("partitions"),
-        "closed|down|gpu:4\nshared*|up|(null)\nshared*|up|gpu:a100:8(S:0-1)\nsecret|up|(null)\n",
+        "closed|down|gpu:4\nshared*|up|(null)|64|131072|02:00:00|00:20:00\nshared*|up|gpu:a100:8(S:0-1)|16|32768|02:00:00|00:20:00\nsecret|up|(null)\n",
     )
     .unwrap();
     fs::write(dir.join("allow-shared-cpu"), "").unwrap();
     assert!(
         inspect()
             .unwrap()
+            .site
             .partitions
             .unwrap()
             .iter()
             .all(|p| p.name == "shared" && p.cpu && !p.gpu)
     );
     fs::write(dir.join("allow-shared-gpu"), "").unwrap();
+    fs::write(
+        dir.join("partition-details"),
+        "PartitionName=shared DefMemPerCPU=2048 MaxMemPerNode=65536",
+    )
+    .unwrap();
     let cluster = inspect().unwrap();
+    let site = &cluster.site;
+    let request =
+        |value| serde_json::from_value::<studio_core::resources::Resources>(value).unwrap();
+    let defaults = site.resolve(&[], &Default::default()).unwrap();
+    assert_eq!(
+        serde_json::to_value(defaults).unwrap(),
+        serde_json::json!({"partition":"shared","gpus":0,"cores":1,"memory_mib":2048,"time_minutes":20})
+    );
+    for (r, reason) in [
+        (
+            serde_json::json!({"partition":"secret"}),
+            "unavailable to this account",
+        ),
+        (serde_json::json!({"gpus":9}), "at most 8 GPUs"),
+        (
+            serde_json::json!({"time_minutes":121}),
+            "120-minute time limit",
+        ),
+        (serde_json::json!({"memory_mib":65537}), "allows 65536 MiB"),
+        (serde_json::json!({"gpus":2,"cores":32}), "No node"),
+        (serde_json::json!({"cores":0}), "at least one"),
+        (
+            serde_json::json!({"additional":["-p","shared"]}),
+            "resource choices",
+        ),
+    ] {
+        assert!(
+            site.resolve(&[], &request(r))
+                .unwrap_err()
+                .to_string()
+                .contains(reason),
+            "{reason}"
+        );
+    }
     assert!(
-        cluster
-            .configure(profile.clone(), Some("secret"), true)
+        workstation
+            .site
+            .resolve(&[], &request(serde_json::json!({"device":"missing"})))
             .is_err()
     );
-    let configured = cluster.configure(profile, Some("shared"), true).unwrap();
+    assert!(
+        workstation
+            .site
+            .resolve(&[], &request(serde_json::json!({"gpus":1})))
+            .is_err()
+    );
+    let configured = cluster.configure(profile).unwrap();
     let fields = serde_json::to_value(configured).unwrap();
     assert_eq!(fields["jobs"], "slurm");
-    assert_eq!(
-        fields["session"],
-        "srun --partition='shared' --gres=gpu:1 --unbuffered"
-    );
+    assert!(fields["session"].is_null() && fields["sbatch"].is_null());
+    assert_eq!(fields["site"]["partitions"][0]["nodes"][1]["gpus"], 8);
     fs::write(dir.join("offline"), "").unwrap();
     assert!(inspect().unwrap_err().contains("controller offline"));
 }

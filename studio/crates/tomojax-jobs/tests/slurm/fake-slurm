@@ -44,15 +44,16 @@ if [[ "$cmd" == scheduler ]]; then
 fi
 if [[ -e "$root/offline" ]]; then echo 'controller offline' >&2; exit 1; fi
 if [[ "$cmd" == sinfo ]]; then
-    [[ "$*" == "--local --noheader --format=%P|%a|%G" ]] || exit 2
-    cat "$root/partitions"
+    [[ "$*" == "--local --noheader --exact --format=%P|%a|%G|%c|%m|%l|%L" ]] || exit 2
+    # Fixture rows may omit the node shape for tests concerned only with account access.
+    awk -F'|' '{print (NF == 3 ? $0 "|32|65536|1-00:00:00|01:00:00" : $0)}' "$root/partitions"
     exit
 fi
 if [[ "$cmd" == sbatch && "$1" == --test-only ]]; then
     [[ "${*: -1}" == "--wrap=true" ]] || exit 2
     access=cpu
     for arg in "$@"; do
-        case "$arg" in --partition=*) partition=${arg#*=};; --gres=gpu:1) access=gpu;; esac
+        case "$arg" in --partition=*) partition=${arg#*=};; --gres=gpu:*|--gpus=*|--gpus-per-node=*) access=gpu;; esac
     done
     if [[ -f "$root/allow-$partition-$access" ]]; then exit 0; fi
     echo "Invalid account or account/partition combination" >&2
@@ -110,6 +111,7 @@ case "$cmd" in
         if [[ -e "$job/task" ]]; then kill -TERM "$(cat "$job/task")" 2>/dev/null || true; fi
         ;;
     scontrol)
+        if [[ "$*" == "--oneliner show partition" ]]; then cat "$root/partition-details"; exit; fi
         case "$1" in
             show) echo 'ClusterName = fixture';;
             requeue|requeuehold)

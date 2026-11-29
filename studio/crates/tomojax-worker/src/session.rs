@@ -35,6 +35,7 @@ pub const CAPABILITIES: &[&str] = &[
     "control",
     "shutdown",
     "submit",
+    "site_resources",
     "jobs",
     "job",
     "job_control",

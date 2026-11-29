@@ -119,7 +119,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     let dir = root.path();
     fs::create_dir_all(dir.join("work/session")).unwrap();
     let python = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python");
-    let mut process = ChildExecutor::start(&python, dir).unwrap();
+    let mut process = ChildExecutor::start(&python, dir, None).unwrap();
     let ready = process.receive(Duration::from_secs(60)).unwrap().unwrap();
     let session = Arc::new(Session {
         process: Mutex::new(process),
@@ -142,7 +142,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     api.submit(&seed,&[
         json!({"id":"seed.sim","command":{"type":"run","operation":{"type":"simulate","size":8,"n_views":8}}}),
         json!({"id":"seed.save","command":{"type":"run","operation":{"type":"save","source":{"type":"member","handle":"seed.sim","member":"self"},"path":source,"include_scan":true}}}),
-    ],&[]).unwrap();
+    ], &[], None).unwrap();
     wait_for(&seed, "completed");
     assert_eq!(resource_counts(&session, "after-seed"), baseline);
     let script = |id: &str| {
@@ -153,7 +153,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     };
     *session.hold.0.lock().unwrap() = true;
     let first = dir.join("first");
-    api.submit(&first, &script("first"), &[]).unwrap();
+    api.submit(&first, &script("first"), &[], None).unwrap();
     let (started, _) = session
         .opening
         .1
@@ -167,7 +167,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     drop(started);
     service::control(&first, "pause").unwrap();
     let second = dir.join("second");
-    api.submit(&second, &script("second"), &[]).unwrap();
+    api.submit(&second, &script("second"), &[], None).unwrap();
     wait_for(&second, "queued");
     *session.hold.0.lock().unwrap() = false;
     session.hold.1.notify_all();
@@ -177,7 +177,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     assert_eq!(resource_counts(&session, "after-success"), baseline);
     let mut bad = script("failed");
     bad[1]["command"]["operation"]["method"] = json!("no such solver");
-    api.submit(&dir.join("failed"), &bad, &[]).unwrap();
+    api.submit(&dir.join("failed"), &bad, &[], None).unwrap();
     wait_for(&dir.join("failed"), "failed");
     let failed = service::control(&dir.join("failed"), "cancel").unwrap();
     assert_eq!(failed["state"], "failed");
@@ -192,7 +192,8 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     *session.hold.0.lock().unwrap() = true;
     *session.opening.0.lock().unwrap() = false;
     let cancel = dir.join("cancelled");
-    api.submit(&cancel, &script("cancelled"), &[]).unwrap();
+    api.submit(&cancel, &script("cancelled"), &[], None)
+        .unwrap();
     let (started, _) = session
         .opening
         .1

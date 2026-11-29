@@ -7,7 +7,7 @@ mod deploy;
 mod diagnostics;
 mod discovery;
 pub use deploy::worker_path;
-pub use discovery::{Discovery, inspect_host};
+pub use discovery::{Discovery, inspect_host, inspect_site};
 pub mod process;
 mod prompt;
 pub use prompt::{Challenge, SshPrompt, relay_prompt};

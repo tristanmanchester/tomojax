@@ -22,6 +22,7 @@ pub struct Profile {
     pub(super) jobs: Option<Jobs>,
     pub(super) sbatch: Option<String>,
     pub results: Option<String>,
+    pub site: Option<crate::resources::Site>,
 }
 
 impl Profile {
@@ -144,6 +145,18 @@ impl Profile {
         Ok(())
     }
 
+    pub fn cache_site(name: &str, site: &crate::resources::Site) -> Result<(), Failure> {
+        let prior = Self::load(name)?;
+        let mut entry = prior.clone();
+        entry.site = Some(site.clone());
+        Self::save(name, Some(&prior), &entry)
+    }
+
+    pub fn job_defaults(&self) -> Result<Vec<String>, Failure> {
+        shlex::split(self.sbatch.as_deref().unwrap_or(""))
+            .ok_or_else(|| Failure::blocked("Unclosed quote in scheduler defaults"))
+    }
+
     pub fn python(&self) -> Option<&str> {
         self.python.as_deref()
     }
@@ -172,9 +185,26 @@ impl Profile {
             "--idle-exit".into(),
             "120".into(),
         ];
+        let session = self.session.clone().or_else(|| {
+            if jobs != "slurm" {
+                return None;
+            }
+            let site = self.site.as_ref()?;
+            let partition = site.partitions.as_ref()?.iter().find(|p| p.cpu)?;
+            let request = crate::resources::Resources {
+                partition: Some(partition.name.clone()),
+                ..Default::default()
+            };
+            let allocation = site.resolve(&[], &request).ok()?;
+            let arguments = allocation.arguments();
+            Some(format!(
+                "srun --unbuffered {}",
+                shlex::try_join(arguments.iter().map(String::as_str)).ok()?
+            ))
+        });
         for (flag, value) in [
             ("--sbatch", &self.sbatch),
-            ("--session", &self.session),
+            ("--session", &session),
             ("--results", &self.results),
             ("--python", &self.python),
         ] {

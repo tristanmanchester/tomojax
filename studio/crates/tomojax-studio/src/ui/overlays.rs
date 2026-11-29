@@ -315,13 +315,11 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
             "Resume continues from the saved checkpoint. Retry job starts again from the beginning.",
         ));
     }
-    if compact || expanded {
-        if !job.scheduler_options.is_empty() {
-            body = body.child(property("Scheduler options", &job.scheduler_options));
-        }
-        if !job.devices.is_empty() {
-            body = body.child(property("Devices", &job.devices));
-        }
+    if !job.resources.is_empty() {
+        body = body.child(property("Requested resources", &job.resources));
+    }
+    if (compact || expanded) && !job.devices.is_empty() {
+        body = body.child(property("Devices", &job.devices));
     }
     body = body.child(super::progress::telemetry(state, job, compact, expanded));
     if expanded && (!job.settings.is_empty() || !job.inputs.is_empty()) {

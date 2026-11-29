@@ -20,3 +20,4 @@ pub mod worker_path;
 
 /// Python package version paired with these native binaries.
 pub const TOMOJAX_VERSION: &str = env!("TOMOJAX_VERSION");
+pub use tomojax_jobs::resources;

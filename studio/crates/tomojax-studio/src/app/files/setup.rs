@@ -108,11 +108,7 @@ impl AppState {
             .ok_or("Check this computer first.")?;
         let profile = review
             .report
-            .configure(
-                review.profile.clone(),
-                review.partition.as_deref(),
-                review.gpu,
-            )
+            .configure(review.profile.clone())
             .map_err(|e| e.to_string())?;
         Profile::save(&review.name, self.files.original.as_ref(), &profile)
             .map_err(|e| e.to_string())?;
@@ -140,26 +136,13 @@ impl AppState {
                 self.start_setup(name, profile, SetupStep::Discover, false)
             }
             SetupReply::Discovered(report) => {
-                let pick_partition = report.needs_partition(&profile);
-                let ready = report.matching_python().is_some() && !pick_partition;
-                let previous = self.files.review.take();
+                let ready = report.matching_python().is_some();
                 self.files.editor[2] = TextEdit::new(profile.python().unwrap_or(""));
-                let choice = previous
-                    .as_ref()
-                    .and_then(|r| r.partition.clone())
-                    .filter(|name| report.partitions.iter().flatten().any(|p| &p.name == name))
-                    .or_else(|| report.partitions.as_ref()?.first().map(|p| p.name.clone()));
-                let mut review = HostReview {
-                    gpu: previous.map_or(report.gpu, |r| r.gpu),
+                self.files.review = Some(HostReview {
                     report,
-                    partition: None,
                     name,
                     profile,
-                };
-                if let Some(name) = choice {
-                    review.select_partition(&name);
-                }
-                self.files.review = Some(review);
+                });
                 if ready {
                     self.accept_setup(tx)?;
                 }
@@ -228,16 +211,6 @@ impl AppState {
                 let (name, profile) = self.connection_draft()?;
                 self.start_setup(name, profile, SetupStep::Login, false)?;
             }
-            SetupAction::Partition(name) => {
-                if let Some(r) = &mut self.files.review {
-                    r.select_partition(&name);
-                }
-            }
-            SetupAction::Gpu(gpu) => {
-                if let Some(r) = &mut self.files.review {
-                    r.gpu = gpu;
-                }
-            }
             SetupAction::AcceptSetup => self.accept_setup(tx)?,
             SetupAction::AdjustSetup => {
                 self.files.review = None;
@@ -251,7 +224,16 @@ impl AppState {
                     .ok_or("Check this computer first.")?;
                 let mut profile = review.profile.clone();
                 let step = if matches!(action, SetupAction::Install) {
-                    SetupStep::Install { gpu: review.gpu }
+                    SetupStep::Install {
+                        gpu: !review.report.site.devices.is_empty()
+                            || review
+                                .report
+                                .site
+                                .partitions
+                                .iter()
+                                .flatten()
+                                .any(|p| p.gpu),
+                    }
                 } else {
                     profile.set_python(self.files.editor[2].text.trim().to_owned());
                     SetupStep::Discover

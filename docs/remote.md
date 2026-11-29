@@ -8,7 +8,7 @@ Run Studio on your laptop and keep the scan and reconstruction on the machine th
 
 1. Open TomoJAX Studio on your Mac or Linux laptop. Choose **Connect to a computer**. Enter the host name or IP address of the computer that holds the scans. Use `user@host` if your account there has a different name. If you reach it through a gateway, enter the gateway address in the second field.
 2. Choose **Connect**. The Connect screen names the machine asking each question. On a first visit, compare the host key fingerprint with the one from your site, then choose **Trust and continue**. Enter the password, key passphrase or one-time code when asked and press Return. If a known key has changed, SSH stops. Verify the change with your site administrator. Studio sends each answer to SSH and never saves it. An interactive second hop requires the gateway to permit SSH forwarding.
-3. Studio checks the data host’s platform before uploading its worker. Choose a Linux x86-64 or Arm64 data host. Studio then checks for a matching TomoJAX environment, an NVIDIA GPU and Slurm. If it finds Slurm, choose an available partition and **CPU** or **GPU**. Studio uses the partition for interactive work and submitted jobs. A workstation runs jobs as separate processes.
+3. Studio checks the data host’s platform before uploading its worker. Choose a Linux x86-64 or Arm64 data host. Studio then checks for a matching TomoJAX environment, an NVIDIA GPU and Slurm. If it finds Slurm, Studio remembers the partitions your account can use and their limits. One connection serves CPU and GPU work at the site. A workstation runs jobs as separate processes.
 4. If the matching version is missing, choose **Install matching TomoJAX**, or enter the Python interpreter from a site environment and choose **Check environment**. Installation runs on the first SSH host and needs `uv`, package-index access and a home directory shared with the data host and compute nodes. Studio verifies the interpreter on the data host before using it.
 5. Studio saves the connection under the host name. Choose a folder on the laptop for the project, then choose the results folder on the data host. For another project on the same machine, choose its name under **Saved connections** on the connection form. SSH reuses the login until it expires.
 
@@ -35,7 +35,7 @@ sbatch = "-p gpu --gres=gpu:1 -c 4 --mem=16G -t 1:00:00"
 results = "/shared/visit/processing"
 ```
 
-The worker runs on the last SSH host. It uses `session` to start an interactive Python executor and `sbatch` for submitted jobs. The submit host and compute nodes must see the same scan, Python environment and results folder. On a workstation, a connection can be as short as `[workstation]` followed by `ssh = ["lab-gpu"]`. It runs submitted jobs as separate processes.
+The worker runs on the last SSH host. It uses `session` to start an interactive Python executor. The `sbatch` options supply defaults for jobs. The submit host and compute nodes must see the same scan, Python environment and results folder. On a workstation, a connection can be as short as `[workstation]` followed by `ssh = ["lab-gpu"]`. It runs submitted jobs as separate processes.
 
 Log in from the laptop. SSH handles the site's prompts. A subsequent connection reuses the login. TomoJAX requests eight idle hours for its SSH master unless your SSH configuration sets the lifetime.
 
@@ -70,7 +70,9 @@ To try the workflow with simulated data, choose the results folder first and use
 
 ## Queue and view a reconstruction
 
-Select the calibrated scan, open **Reconstruct**, choose a method and review the grid and settings. For a parallel-beam scan, **FBP** gives a first look at the reconstruction. On Slurm the connection supplies the resource request. Use **Scheduler options** if the job needs different resources. Choose **Queue reconstruction** and open **Jobs**. Once Activity reports the worker's **Queued** or **Running** state, the remote job can finish with Studio closed.
+Select the calibrated scan, open **Reconstruct**, choose a method and review the grid and settings. For a parallel-beam scan, **FBP** gives a first look at the reconstruction. On Slurm choose **Choose job resources…**. Select a partition, then the GPU count, CPU cores, memory in MiB and time limit in minutes. The initial values come from the site and any configured defaults. For a reservation, account or QoS, use **Additional Slurm options**. Choose **Use resources** to review the request alongside the plan.
+
+Choose **Queue reconstruction** and open **Jobs** to see the requested resources. The next reconstruction on this connection starts with those choices. Alignments, slab reconstructions and exports each remember their own settings. On a workstation with several GPUs, the resource chooser selects a device. On a single-GPU or CPU workstation, queue the job directly. Once Activity reports the worker's **Queued** or **Running** state, the remote job can finish with Studio closed.
 
 Open the local project folder again. The connection checks the results folder and retrieves the job's progress. If Slurm finishes before the results become visible on the submit host, the job stays **Running** until the worker can read its result. Open the completed job and choose **Explore result**. Scroll through axial, coronal and sagittal planes. While scrolling, Studio requests small images. When you stop, it fetches lossless samples for probing and measurements. Zoom in on a feature and pause to fetch finer samples from the visible region. Volume rendering and display window adjustments run on the laptop.
 

@@ -73,25 +73,8 @@ pub(crate) struct ConnectionAttempt {
 
 pub(crate) struct HostReview {
     pub report: Discovery,
-    pub partition: Option<String>,
-    pub gpu: bool,
     name: String,
     pub profile: Profile,
-}
-
-impl HostReview {
-    fn select_partition(&mut self, name: &str) {
-        if let Some(p) = self
-            .report
-            .partitions
-            .iter()
-            .flatten()
-            .find(|p| p.name == name)
-        {
-            self.partition = Some(p.name.clone());
-            self.gpu = p.gpu && (self.gpu || !p.cpu);
-        }
-    }
 }
 
 impl Default for FilePanel {
@@ -150,8 +133,6 @@ pub enum SetupAction {
     Login,
     CheckPython,
     Install,
-    Partition(String),
-    Gpu(bool),
     AcceptSetup,
     AdjustSetup,
 }

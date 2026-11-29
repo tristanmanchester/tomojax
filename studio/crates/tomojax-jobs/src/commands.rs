@@ -10,11 +10,13 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    SiteResources,
     Submit {
         directory: PathBuf,
         script: Vec<Value>,
         #[serde(default)]
         options: String,
+        resources: Option<crate::resources::Resources>,
     },
     Jobs {
         root: PathBuf,
@@ -42,14 +44,20 @@ impl Command {
         resolve: impl Fn(&Path) -> io::Result<PathBuf>,
     ) -> io::Result<Value> {
         let mut row = match self {
+            Self::SiteResources => {
+                return Ok(
+                    json!({"type":"site_resources","site":service.site()?, "defaults":service.defaults()}),
+                );
+            }
             Self::Submit {
                 directory,
                 script,
                 options,
+                resources,
             } => {
                 let args = shlex::split(&options)
                     .ok_or_else(|| io::Error::other("unclosed quote in scheduler options"))?;
-                service.submit(&resolve(&directory)?, &script, &args)?
+                service.submit(&resolve(&directory)?, &script, &args, resources.as_ref())?
             }
             Self::Jobs { root } => {
                 return Ok(json!({"type":"jobs","jobs":service::jobs(&resolve(&root)?)?}));

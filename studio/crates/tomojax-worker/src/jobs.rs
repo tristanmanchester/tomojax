@@ -43,14 +43,20 @@ fn stored(path: &Path) -> io::Result<Value> {
 }
 
 pub(crate) fn service(opts: &Options, scripts: inline::Scripts) -> Result<Arc<Service>> {
-    Ok(Arc::new(Service::new(
-        opts.jobs,
-        (&opts.python).into(),
-        std::env::current_exe()?,
-        &opts.sbatch,
-        Arc::new(scripts),
-        Arc::new(stored),
-    )?))
+    Ok(Arc::new(
+        Service::new(
+            opts.jobs,
+            (&opts.python).into(),
+            std::env::current_exe()?,
+            &opts.sbatch,
+            Arc::new(scripts),
+            Arc::new(stored),
+        )?
+        .with_site_probe(|launcher| {
+            studio_core::connection::inspect_site(launcher == Launcher::Slurm)
+                .map_err(io::Error::other)
+        }),
+    ))
 }
 
 pub(crate) fn run(mut args: impl Iterator<Item = String>) -> Result<u8> {

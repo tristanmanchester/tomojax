@@ -11,6 +11,7 @@ type Arrays = BTreeMap<String, ArrayDescriptor>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reading {
+    pub resources: Option<crate::resources::Resources>,
     pub directory: WorkerPath,
     pub launcher: Option<String>,
     pub state: String,
@@ -260,6 +261,15 @@ fn current_source<'a>(job: &Job, assets: &'a mut [Asset]) -> Result<Option<&'a m
 }
 
 impl Reading {
+    fn observe_resources(&self, script: &mut super::script::Script) -> bool {
+        if let Some(r) = &self.resources
+            && script.resources.as_ref() != Some(r)
+        {
+            script.resources = Some(r.clone());
+            return true;
+        }
+        false
+    }
     fn observe(
         &self,
         job: &mut Job,
@@ -328,7 +338,9 @@ impl Reading {
         } else {
             job.finished = None;
         }
-        let changed = !self.records.is_empty()
+        let allocation_changed = self.observe_resources(script);
+        let changed = allocation_changed
+            || !self.records.is_empty()
             || job.status != status
             || job.stage != stage
             || script.offset != self.offset.unwrap_or(script.offset)

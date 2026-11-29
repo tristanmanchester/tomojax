@@ -92,8 +92,6 @@ fn named_project_reads_and_reconnects() {
             "ssh-environment",
             "ssh-install",
             "ssh-install-error",
-            "ssh-partitions",
-            "ssh-partitions-many",
             "connecting",
             "closed",
             "reopen-needs-login",
@@ -107,6 +105,7 @@ fn named_project_reads_and_reconnects() {
             "copy-from",
             "starting",
             "connected",
+            "resources-workstation",
             "executor-stopped",
             "not-live",
             "reconnected",
@@ -185,9 +184,15 @@ fn exercise(root: &Path, scene: &str) {
         &launcher,
         "#!/bin/sh\necho $$ > \"$TOMOJAX_CONNECTION_FIXTURE/allocation.pid\"\nwhile test ! -f \"$TOMOJAX_CONNECTION_FIXTURE/allocated\"; do sleep .05; done\nexec \"$@\"\n",
     );
-    let profile: Profile =
-        serde_json::from_value(json!({"python":python,"session":launcher,"results":fallback}))
-            .unwrap();
+    let mut settings = json!({"python":python,"session":launcher,"results":fallback});
+    if scene == "resources-workstation" {
+        settings["jobs"] = json!("process");
+        executable(
+            &root.join("nvidia-smi"),
+            "#!/bin/sh\necho 'GPU 0: Lab GPU (UUID: GPU-a)'\n",
+        );
+    }
+    let profile: Profile = serde_json::from_value(settings).unwrap();
     Profile::save("Beamline", None, &profile).unwrap();
     let mut state = AppState::init();
     let mut tx = Tx::default();
@@ -415,6 +420,18 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     }
     fs::write(root.join("allocated"), []).unwrap();
     wait(&mut state, "executor ready", |s| s.model.backend.ready);
+    if scene == "resources-workstation" {
+        assert_eq!(state.launcher(), Some("process"));
+        wait(&mut state, "workstation discovery", |s| {
+            s.resources
+                .site
+                .as_ref()
+                .is_some_and(|site| site.devices.len() == 1 && site.partitions.is_none())
+        });
+        state.set_workspace(Workspace::Reconstruct);
+        assert!(state.job_resources("reconstruct").unwrap().is_none());
+        return snap(state, scene);
+    }
     if scene == "connected" {
         return snap(state, scene);
     }
@@ -626,6 +643,9 @@ fn batch_jobs_reconnect_with_the_session_executor_queued() {
     }
     if std::env::var_os("TOMOJAX_CONNECTION_CAPTURES").is_some() {
         for scene in [
+            "resources-cpu",
+            "resources-gpu",
+            "resources-refusal",
             "queued",
             "running",
             "finished",
@@ -685,6 +705,15 @@ fn batch_reconnect(root: &Path) {
     let batch = root.join("slurm");
     fs::create_dir(&batch).unwrap();
     fs::write(batch.join("hold"), "").unwrap();
+    fs::write(
+        batch.join("partitions"),
+        "compute*|up|(null)\ngpu|up|gpu:a100:4\n",
+    )
+    .unwrap();
+    for name in ["allow-compute-cpu", "allow-gpu-cpu", "allow-gpu-gpu"] {
+        fs::write(batch.join(name), "").unwrap();
+    }
+    fs::write(batch.join("partition-details"),"PartitionName=compute DefMemPerCPU=2048 MaxMemPerNode=65536\nPartitionName=gpu DefMemPerNode=8192 MaxMemPerNode=65536\n").unwrap();
     let session = root.join("session");
     executable(
         &session,
@@ -712,7 +741,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     let data = root.join("worker");
     fs::create_dir(&data).unwrap();
     let profile = serde_json::from_value(
-        json!({"jobs":"slurm","python":interpreter,"session":session,"results":data}),
+        json!({"jobs":"slurm","python":interpreter,"session":session,"results":data, "sbatch":"-p compute -c 4 --mem=16G --time=00:30:00 --account=beamtime"}),
     )
     .unwrap();
     Profile::save("Batch", None, &profile).unwrap();
@@ -757,7 +786,14 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                 && s.model.validation.message.contains("job starts")
         });
     }
-    state.ui.scheduler_options.replace_text("--time=00:03:00");
+    wait(&mut state, "site inventory", |s| s.resources.site.is_some());
+    state.edit_job_resources("reconstruct");
+    if gpu {
+        state.choose_partition("gpu".into());
+        state.resources.editor.fields[0] = rune::TextEdit::new("1");
+    }
+    state.resources.editor.fields[3] = rune::TextEdit::new("3");
+    state.apply_job_resources();
     let queued = |s: &AppState, id: &str| {
         s.project.as_ref().unwrap().document.jobs.iter().any(|j| {
             j.id == id
@@ -766,6 +802,19 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         })
     };
     let scene = std::env::var("TOMOJAX_BATCH_SCENE").unwrap_or_default();
+    if scene.starts_with("resources-") {
+        state.edit_job_resources("reconstruct");
+        if scene != "resources-cpu" {
+            state.choose_partition("gpu".into());
+            state.resources.editor.fields[0] =
+                rune::TextEdit::new(if scene == "resources-refusal" {
+                    "5"
+                } else {
+                    "2"
+                });
+        }
+        return snap(state, &scene);
+    }
     if matches!(scene.as_str(), "running" | "interrupted") {
         // Long enough to still be running when its first solver preview arrives; the
         // capture cancels it afterwards.
@@ -789,6 +838,25 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     if !scene.is_empty() {
         return capture_batch_state(state, &batch, &raw, &scene, &id);
     }
+    let args = fs::read_to_string(batch.join("100/args")).unwrap();
+    for family in [
+        "--partition=",
+        "--mem=",
+        "--time=",
+        "--cpus-per-task=",
+        "--account=",
+    ] {
+        assert_eq!(
+            args.lines().filter(|a| a.starts_with(family)).count(),
+            1,
+            "{args}"
+        );
+    }
+    assert!(args.lines().any(|a| a == "--time=3"));
+    assert_eq!(
+        state.job_resources("align").unwrap().unwrap().time_minutes,
+        Some(30)
+    );
     state.queue_operation("reconstruct").unwrap();
     let cancel = state
         .project
@@ -875,7 +943,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     let p = reopened.project.as_ref().unwrap();
     let job = p.document.jobs.iter().find(|j| j.id == id).unwrap();
     let s = job.script.as_ref().unwrap();
-    assert_eq!(s.options, "--time=00:03:00");
+    assert_eq!(s.resources.as_ref().unwrap().time_minutes, Some(3));
     if gpu {
         let activity = reopened.model.jobs.iter().find(|j| j.id == id).unwrap();
         assert!(activity.devices.contains("NVIDIA"), "{}", activity.devices);
@@ -891,6 +959,18 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         1
     );
     let directory = p.job_directory(&id);
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(directory.join("result/receipt.json").lexical()).unwrap())
+            .unwrap();
+    assert_eq!(receipt["resources"], json!(s.resources));
+    assert_eq!(
+        reopened
+            .job_resources("reconstruct")
+            .unwrap()
+            .unwrap()
+            .time_minutes,
+        Some(3)
+    );
     assert_eq!(
         fs::read_to_string(directory.join("replies.jsonl").lexical())
             .unwrap()
@@ -1016,7 +1096,7 @@ fn capture_batch_state(mut state: AppState, batch: &Path, scan: &Path, scene: &s
     assert!(
         tree.contains("jobs-drawer")
             && tree.contains(&format!("{control}-{id}"))
-            && tree.contains("Scheduler options"),
+            && tree.contains("Requested resources"),
         "{scene}: drawer, options or action missing"
     );
 }
@@ -1123,38 +1203,6 @@ esac"#,
             "#!/bin/sh\necho 'Disk quota exceeded' >&2\nexit 1\n",
         );
     }
-    // A synchrotron cluster where an account sees fifteen partitions; the chosen one,
-    // `tomography`, sits below the first six.
-    let many = scene == "ssh-partitions-many";
-    if many {
-        let mut lines = String::new();
-        for (name, gres) in [
-            ("analysis*", "(null)"),
-            ("beamline", "gpu:a100:2"),
-            ("cpu-long", "(null)"),
-            ("cpu-short", "(null)"),
-            ("debug", "(null)"),
-            ("gpu-a100", "gpu:a100:4"),
-            ("gpu-h100", "gpu:h100:4"),
-            ("gpu-v100", "gpu:v100:4"),
-            ("highmem", "(null)"),
-            ("interactive", "gpu:1"),
-            ("large", "(null)"),
-            ("medium", "(null)"),
-            ("small", "(null)"),
-            ("tomography", "gpu:a100:2"),
-            ("visualisation", "gpu:1"),
-        ] {
-            lines.push_str(&format!("{name}|up|{gres}\n"));
-            let name = name.trim_end_matches('*');
-            let gpu = gres != "(null)";
-            fs::write(root.join(format!("allow-{name}-cpu")), "").unwrap();
-            if gpu {
-                fs::write(root.join(format!("allow-{name}-gpu")), "").unwrap();
-            }
-        }
-        fs::write(root.join("partitions"), lines).unwrap();
-    }
     state.file_action(Action::NewConnection, tx).unwrap();
     state.files.editor[1] = rune::TextEdit::new("scientist@beamline");
     state.files.gateway = rune::TextEdit::new("gateway");
@@ -1248,25 +1296,17 @@ esac"#,
             .as_deref(),
         Some("0.0.1")
     );
-    let parts = review.report.partitions.as_ref().unwrap();
-    if many {
-        assert_eq!(parts.len(), 15);
-    } else {
-        assert_eq!(
-            parts
-                .iter()
-                .map(|p| (&*p.name, p.cpu, p.gpu))
-                .collect::<Vec<_>>(),
-            [("analysis", true, false), ("beamline", false, true)]
-        );
-    }
+    let parts = review.report.site.partitions.as_ref().unwrap();
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| (&*p.name, p.cpu, p.gpu))
+            .collect::<Vec<_>>(),
+        [("analysis", true, false), ("beamline", false, true)]
+    );
     if scene == "ssh-environment" {
         return snap(state, scene);
     }
-    let chosen = if many { "tomography" } else { "beamline" };
-    state
-        .file_action(Action::Setup(SetupAction::Partition(chosen.into())), tx)
-        .unwrap();
     fs::write(root.join("index-offline"), "").unwrap();
     state
         .file_action(Action::Setup(SetupAction::Install), tx)
@@ -1300,56 +1340,15 @@ esac"#,
     }
     finish(&mut state, tx);
     assert!(
-        state
-            .files
-            .review
-            .as_ref()
-            .unwrap()
-            .report
-            .matching_python()
-            .is_some(),
-        "{:?}",
-        state.files.connection_error
-    );
-    if many {
-        // At 1440 × 900 the chosen partition and everything after the list stay in view.
-        let mut rt = rune::Runtime::new(
-            state,
-            crate::ui::view,
-            (1440., 900.),
-            rune::Env::new(false, 1.),
-        );
-        for frame in 0..30 {
-            rt.frame(f64::from(frame) / 60.);
-        }
-        let elements = rt.elements();
-        for key in ["partition-tomography", "gpu", "accept-setup", "edit-setup"] {
-            let e = elements
-                .iter()
-                .find(|e| e.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing {key}"));
-            assert!(
-                e.visible[3] >= e.rect[3] - 1.,
-                "{key} is out of view: {e:?}"
-            );
-        }
-        return snap(rt.state, scene);
-    }
-    if scene == "ssh-partitions" {
-        return snap(state, scene);
-    }
-    state
-        .file_action(Action::Setup(SetupAction::AcceptSetup), tx)
-        .unwrap();
-    assert!(
         matches!(state.files.panel, Panel::Closed),
         "{:?}",
         state.files.connection_error
     );
     let saved = serde_json::to_value(Profile::load("beamline").unwrap()).unwrap();
     assert_eq!(saved["jobs"], "slurm");
-    assert!(saved["sbatch"].as_str().unwrap().contains("--gres=gpu:1"));
-    assert!(saved["session"].as_str().unwrap().contains("beamline"));
+    assert!(saved["sbatch"].is_null());
+    assert!(saved["session"].is_null());
+    assert!(saved["site"]["checked_at"].as_u64().unwrap() > 0);
     assert_eq!(
         Profile::load("beamline").unwrap().hops(),
         ["gateway", "scientist@beamline"]

@@ -433,7 +433,14 @@ impl JobView {
                     )
                 })
                 .collect(),
-            scheduler_options: script.map(|s| s.options.clone()).unwrap_or_default(),
+            resources: script
+                .map(|s| {
+                    s.resources
+                        .as_ref()
+                        .map(|r| r.summary())
+                        .unwrap_or_else(|| s.options.clone())
+                })
+                .unwrap_or_default(),
             devices: script.map(|s| s.devices.join(", ")).unwrap_or_default(),
             elapsed: job.started.map(|start| {
                 let seconds =

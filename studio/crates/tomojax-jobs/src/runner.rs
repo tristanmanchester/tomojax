@@ -182,7 +182,12 @@ impl Attempt<'_> {
         }
     }
 
-    fn execute(&mut self, lines: &[Value], stored: &Stored<'_>) -> io::Result<()> {
+    fn execute(
+        &mut self,
+        lines: &[Value],
+        resources: Option<&crate::resources::Resources>,
+        stored: &Stored<'_>,
+    ) -> io::Result<()> {
         loop {
             if self.stopping() {
                 return Err(stopped());
@@ -213,9 +218,12 @@ impl Attempt<'_> {
                 return Err(io::Error::other("save did not return files"));
             }
         }
-        let receipt = publication::receipt(self.dir, command, output, stored)?;
+        let mut receipt = publication::receipt(self.dir, command, output, stored)?;
         if self.stopping() {
             return Err(stopped());
+        }
+        if let Some(resources) = resources {
+            receipt["resources"] = json!(resources);
         }
         publication::publish(self.dir, &receipt)
     }
@@ -338,7 +346,11 @@ fn run_script(
         None if claim.launcher == Launcher::Inline => {
             return Err(io::Error::other("inline job has no session executor"));
         }
-        None => Box::new(ChildExecutor::start(&claim.python, dir)?),
+        None => Box::new(ChildExecutor::start(
+            &claim.python,
+            dir,
+            claim.resources.as_ref().and_then(|r| r.device.as_deref()),
+        )?),
     };
     let mut attempt = Attempt {
         dir,
@@ -358,6 +370,6 @@ fn run_script(
         handles: BTreeSet::new(),
         artifacts: BTreeSet::new(),
     };
-    let result = attempt.execute(&lines, stored);
+    let result = attempt.execute(&lines, claim.resources.as_ref(), stored);
     result.and(attempt.release())
 }

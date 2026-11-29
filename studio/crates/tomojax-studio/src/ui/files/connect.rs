@@ -1,11 +1,8 @@
 //! The SSH form and the choices reported by the data host.
 use super::*;
 use crate::app::files::{ConnectionAttempt, FilePanel, HostReview, SetupAction};
-use rune::{GrowthSpec, ScrollSpec};
-use studio_core::connection::SetupStep;
 
-/// Partitions shown before the list scrolls inside itself.
-const VISIBLE_PARTITIONS: usize = 6;
+use studio_core::connection::SetupStep;
 
 pub(super) fn editor(state: &AppState) -> El {
     let panel = &state.files;
@@ -287,132 +284,13 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
 }
 
 fn resources(review: &HostReview) -> El {
-    let Some(parts) = &review.report.partitions else {
-        return col()
-            .w_full()
-            .gap(10.)
-            .child(property(
-                "NVIDIA GPU",
-                if review.report.gpu {
-                    "Available"
-                } else {
-                    "None reported"
-                },
-            ))
-            .child(property("Jobs", "Separate processes on this computer"));
-    };
-    if !review.report.needs_partition(&review.profile) {
-        return help("Jobs use the launcher set in Advanced settings.");
+    match &review.report.site.partitions {
+        Some(parts) => help(format!(
+            "Jobs use Slurm. Choose from {} partitions when you queue work.",
+            parts.len()
+        )),
+        None => help("Jobs run as separate processes on this computer."),
     }
-    let choices = partitions(review);
-    let Some(p) = parts
-        .iter()
-        .find(|p| Some(p.name.as_str()) == review.partition.as_deref())
-    else {
-        return choices;
-    };
-    col()
-        .w_full()
-        .gap(14.)
-        .child(choices)
-        .child(device_choice(review, p.cpu, p.gpu))
-}
-
-/// The Slurm partitions the account may use. A site can offer a dozen or more: past six
-/// rows the list scrolls inside itself and brings the chosen one into view, so the
-/// actions below it stay on screen.
-fn partitions(review: &HostReview) -> El {
-    let parts = review.report.partitions.as_deref().unwrap_or_default();
-    let rows = parts.iter().map(|p| {
-        let name = p.name.clone();
-        radio_line(
-            &format!("partition-{}", p.name),
-            &p.name,
-            match (p.cpu, p.gpu) {
-                (true, true) => "CPU or GPU jobs",
-                (false, true) => "GPU jobs",
-                (true, false) => "CPU jobs",
-                (false, false) => "",
-            },
-            review.partition.as_deref() == Some(&p.name),
-            true,
-            move |s, tx| {
-                s.dispatch(
-                    UiAction::Files(Action::Setup(SetupAction::Partition(name.clone()))),
-                    tx,
-                )
-            },
-        )
-    });
-    let list = col().w_full().gap(4.).children(rows);
-    let list = if parts.len() > VISIBLE_PARTITIONS {
-        col()
-            .key("partition-scroll")
-            .w_full()
-            .max_h(VISIBLE_PARTITIONS as f32 * 40. - 20.)
-            .scroll(ScrollSpec::default())
-            // Most of the neighbouring row stays visible under the fade, so the list
-            // plainly continues past the chosen partition.
-            .scroll_edge_fade(20.)
-            .scroll_margin(30.)
-            .child(
-                list.key("partition-rows")
-                    .growth(GrowthSpec::default())
-                    .virtualize(40.)
-                    .reveal_selected(true),
-            )
-    } else {
-        list
-    };
-    col()
-        .key("partitions")
-        .role("radiogroup")
-        .label("Slurm partition")
-        .w_full()
-        .gap(6.)
-        .child(label(
-            format!(
-                "{} Slurm partition{} your account may use",
-                parts.len(),
-                if parts.len() == 1 { "" } else { "s" }
-            ),
-            11.,
-            muted(),
-        ))
-        .child(list)
-}
-
-/// CPU or GPU on the chosen partition, saying which one it does not offer.
-fn device_choice(review: &HostReview, cpu: bool, gpu: bool) -> El {
-    let device = |key: &str, title: &str, gpu: bool, offered: bool| {
-        radio_line(
-            key,
-            title,
-            if offered {
-                ""
-            } else {
-                "Not offered on this partition"
-            },
-            review.gpu == gpu,
-            offered,
-            move |s, tx| s.dispatch(UiAction::Files(Action::Setup(SetupAction::Gpu(gpu))), tx),
-        )
-        .grow(1.)
-    };
-    col()
-        .key("job-device")
-        .role("radiogroup")
-        .label("Run jobs on")
-        .w_full()
-        .gap(6.)
-        .child(label("Run jobs on", 11., muted()))
-        .child(
-            row()
-                .w_full()
-                .gap(8.)
-                .child(device("cpu", "CPU", false, cpu))
-                .child(device("gpu", "GPU", true, gpu)),
-        )
 }
 
 fn advanced_fields(panel: &FilePanel) -> El {

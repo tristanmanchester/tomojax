@@ -113,6 +113,8 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
 #[derive(Default, Serialize, Deserialize)]
 pub struct Preferences {
     #[serde(default)]
+    pub job_resources: BTreeMap<String, BTreeMap<String, studio_core::resources::Resources>>,
+    #[serde(default)]
     pub recent: Vec<PathBuf>,
     #[serde(default)]
     pub shortcuts: BTreeMap<String, String>,

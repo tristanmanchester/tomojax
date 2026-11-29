@@ -4,11 +4,12 @@ use crate::protocol::{ArrayDescriptor, Coordinates, Storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Script {
     pub lines: Vec<Value>,
     pub roles: Option<ProjectionRoles>,
     pub options: String,
+    pub resources: Option<crate::resources::Resources>,
     pub intent: Option<u64>,
     #[serde(default)]
     pub offset: u64,
@@ -248,13 +249,7 @@ impl Script {
             roles,
             options,
             intent,
-            offset: 0,
-            launcher: None,
-            checkpoint: None,
-            seen: None,
-            pause_requested: false,
-            cancel_pending: false,
-            devices: vec![],
+            ..Default::default()
         })
     }
 }

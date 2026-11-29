@@ -63,6 +63,14 @@ impl AppState {
 
     pub(super) fn select_project_source(&mut self) {
         self.jobs = JobSession::default();
+        self.resources = Default::default();
+        if let Some(profile) = self
+            .remote_project()
+            .and_then(|name| studio_core::connection::Profile::load(name).ok())
+        {
+            self.resources.defaults = profile.job_defaults().unwrap_or_default();
+            self.resources.site = profile.site;
+        }
         self.pending.clear();
         self.imports.clear();
         self.pane_edges = [1024; 8];

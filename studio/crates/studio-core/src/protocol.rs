@@ -439,6 +439,10 @@ pub struct JobEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ResultValue {
+    SiteResources {
+        site: crate::resources::Site,
+        defaults: Vec<String>,
+    },
     Job(Box<crate::project::receipt::Reading>),
     Jobs {
         jobs: Vec<JobEntry>,

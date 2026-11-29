@@ -16,6 +16,7 @@ mod jobs;
 mod local;
 mod pixels;
 mod previewing;
+pub(crate) mod resources;
 mod session;
 #[cfg(test)]
 mod state_machine_tests;
@@ -35,7 +36,7 @@ use crate::{
     ui::model::*,
 };
 use durable::{JobSession, Pending};
-use local::{CANCELED, LocalMessage, LocalTask, check_cancel};
+use local::{CANCELED, LocalEvent, LocalMessage, LocalTask, check_cancel};
 
 /// The local-task key of copies into a project, which **Cancel copy** stops.
 const IMPORT_COPY: &str = "import-copy";
@@ -44,34 +45,6 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-
-enum LocalEvent {
-    Identity(Result<(), String>),
-    FilePanel(files::FileReply),
-    Copied {
-        asset: Asset,
-        result: Result<PathBuf, String>,
-        /// The selection when the copy started; the copy opens only if it stands.
-        selection: Vec<String>,
-    },
-    Persisted {
-        job: String,
-        asset: Asset,
-        artifacts: Vec<String>,
-        handle: Option<String>,
-        result: Result<(), String>,
-    },
-    Metadata {
-        inspect_if_unknown: bool,
-        intent: u64,
-        asset: String,
-        result: Result<Option<local::HeaderMetadata>, String>,
-    },
-    Exported {
-        job: String,
-        result: Result<(), String>,
-    },
-}
 
 /// Plane ids of the two compared images, the split fraction and both windows, as bits.
 type PlanePair = [[u64; 2]; 2];
@@ -112,6 +85,7 @@ pub struct AppState {
     pub(crate) catalog: SchemaCatalog,
     pending: HashMap<String, Pending>,
     jobs: JobSession,
+    pub(crate) resources: resources::ResourceChoices,
     imports: VecDeque<(String, u64)>,
     wake: rune::Waker,
     window_wake: std::sync::Arc<std::sync::OnceLock<rune::Waker>>,
@@ -181,6 +155,7 @@ impl AppState {
             catalog,
             pending: HashMap::new(),
             jobs: JobSession::default(),
+            resources: Default::default(),
             imports: VecDeque::new(),
             wake: std::sync::Arc::new(move || {
                 if let Some(wake) = event_wake.get() {
@@ -219,31 +194,35 @@ impl AppState {
         state.set_operation("reconstruct", None);
         state.model.error = preference_error;
         state.configure_planes();
-        if let Some(path) = state.startup_input.clone()
+        state.open_startup_project();
+        state.refresh_model();
+        if rune::tooling::is_headless() && state.project.is_some() {
+            state.preload_planes();
+        }
+        state
+    }
+
+    fn open_startup_project(&mut self) {
+        if let Some(path) = self.startup_input.clone()
             && project::folder(&path, false)
                 .join(project::MANIFEST)
                 .is_file()
         {
             // A project is opened, never imported, even when it can't be opened
             // (another window holds it).
-            state.startup_input = None;
-            if let Err(error) = state.open_project(&path, false) {
-                state.model.error = Some(error);
+            self.startup_input = None;
+            if let Err(error) = self.open_project(&path, false) {
+                self.model.error = Some(error);
             }
         }
-        if let Some(path) = &state.startup_input
-            && state.model.error.is_none()
+        if let Some(path) = &self.startup_input
+            && self.model.error.is_none()
         {
-            state.model.error = Some(format!(
+            self.model.error = Some(format!(
                 "Create or open a project, then import {}",
                 path.display()
             ));
         }
-        state.refresh_model();
-        if rune::tooling::is_headless() && state.project.is_some() {
-            state.preload_planes();
-        }
-        state
     }
 
     pub fn setup(&mut self, wake: rune::Waker) {
@@ -401,6 +380,7 @@ impl AppState {
 
     fn local_event(&mut self, event: LocalEvent) {
         match event {
+            LocalEvent::Resources(result) => self.accept_resources(result),
             LocalEvent::Identity(result) => self.verified(result),
             LocalEvent::FilePanel(reply) => self.file_reply(reply),
             LocalEvent::Copied {
@@ -500,6 +480,7 @@ impl AppState {
         }
         match event {
             EngineEvent::Ready(ready) => {
+                self.refresh_resources(&ready);
                 self.session_ready();
                 self.model.backend = ready.into();
                 self.model.backend.ready = false;

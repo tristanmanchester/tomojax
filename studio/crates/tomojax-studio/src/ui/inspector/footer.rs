@@ -22,21 +22,9 @@ pub(super) fn footer(state: &AppState) -> El {
                 && (state.model.backend.ready || state.detached_jobs())
                 && (state.model.selection_count() > 0 || state.ui.operation == "simulate")
                 && state.model.active().is_none_or(|a| !a.missing)
-                && !invalid;
-            if state.launcher() == Some("slurm")
-                && !matches!(state.ui.operation.as_str(), "plan" | "inspect" | "open")
-            {
-                content = content
-                    .child(label("Scheduler options", 12., muted()))
-                    .child(input_hint(
-                        "scheduler-options",
-                        &state.ui.scheduler_options,
-                        "Scheduler options",
-                        "",
-                        "--time=00:30:00",
-                        |s| &mut s.ui.scheduler_options,
-                    ));
-            }
+                && !invalid
+                && state.job_resources(&state.ui.operation).is_ok();
+            content = content.child(crate::ui::resources::queue(state, &state.ui.operation));
             if !available {
                 let reason = if state.data_offline() {
                     "Not connected"
@@ -68,7 +56,17 @@ pub(super) fn footer(state: &AppState) -> El {
                 .h(40.),
             );
         }
-        Workspace::Explore => content = content.child(crate::ui::export::submit(state)),
+        Workspace::Explore => {
+            let op = match state.active_export_format() {
+                "array" | "" => None,
+                "nxs" => Some("save"),
+                _ => Some("export"),
+            };
+            if let Some(op) = op {
+                content = content.child(crate::ui::resources::queue(state, op));
+            }
+            content = content.child(crate::ui::export::submit(state));
+        }
         Workspace::Compare | Workspace::Jobs => return el(),
     }
     col().w_full().child(separator()).child(content)

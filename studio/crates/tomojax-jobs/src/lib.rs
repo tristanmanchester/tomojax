@@ -7,6 +7,7 @@ mod inline_ids;
 pub mod locks;
 pub mod log;
 pub mod publication;
+pub mod resources;
 pub mod runner;
 pub mod script;
 pub mod service;

@@ -18,6 +18,7 @@ pub enum Launcher {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Claim {
+    pub resources: Option<crate::resources::Resources>,
     pub launcher: Launcher,
     pub name: String,
     pub host: String,
@@ -91,14 +92,13 @@ fn validate_inputs(value: &Value, previous: &HashSet<&str>) -> io::Result<()> {
 
 /// Persist the client's exact script before competing for the launch claim. Linux directory
 /// rename refuses an existing, nonempty job directory even across submit hosts.
-pub fn publish_script(dir: &Path, script: &[Value]) -> io::Result<LauncherChoice> {
+pub fn publish_script(dir: &Path, script: &[Value]) -> io::Result<()> {
     let id = job_id(dir)?;
     let parent = dir
         .parent()
         .ok_or_else(|| io::Error::other("job directory needs a parent"))?;
     fs::create_dir_all(parent)?;
     let mut ids = HashSet::new();
-    let mut runs = false;
     let mut bytes = Vec::new();
     for line in script {
         let request = line["id"]
@@ -115,8 +115,7 @@ pub fn publish_script(dir: &Path, script: &[Value]) -> io::Result<LauncherChoice
             return Err(io::Error::other("duplicate script request ID"));
         }
         match line["command"]["type"].as_str() {
-            Some("run") => runs = true,
-            Some("open" | "inspect" | "plan") => {}
+            Some("run" | "open" | "inspect" | "plan") => {}
             _ => {
                 return Err(io::Error::other(
                     "a script line must open, inspect, plan or run",
@@ -149,16 +148,7 @@ pub fn publish_script(dir: &Path, script: &[Value]) -> io::Result<LauncherChoice
             "job directory contains a different script",
         ));
     }
-    Ok(if runs {
-        LauncherChoice::Configured
-    } else {
-        LauncherChoice::Inline
-    })
-}
-
-pub enum LauncherChoice {
-    Inline,
-    Configured,
+    Ok(())
 }
 
 pub fn prepare(

@@ -74,7 +74,7 @@ pub fn resources(options: &[String]) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
-pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -> io::Result<u64> {
+fn batch_command() -> Command {
     let mut command = Command::new("sbatch");
     // Connection options and our identity are the whole submission. Submit-host
     // defaults can otherwise silently make an array or move the job to a federation.
@@ -83,6 +83,22 @@ pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -
             command.env_remove(name);
         }
     }
+    command
+}
+
+pub fn check_allocation(allocation: &crate::resources::Resources) -> io::Result<()> {
+    output(
+        batch_command()
+            .arg("--test-only")
+            .args(allocation.arguments())
+            .args(["--ntasks=1", "--wrap=true"]),
+    )
+    .map(|_| ())
+    .map_err(|e| io::Error::other(format!("Slurm refused the resource check: {e}")))
+}
+
+pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -> io::Result<u64> {
+    let mut command = batch_command();
     command
         .args(options)
         .args(["--parsable", "--ntasks=1", "--open-mode=append"])

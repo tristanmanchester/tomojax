@@ -25,12 +25,20 @@ pub struct ChildExecutor {
 }
 
 impl ChildExecutor {
-    pub fn start(python: &Path, dir: &Path) -> io::Result<Self> {
+    pub fn start(python: &Path, dir: &Path, device: Option<&str>) -> io::Result<Self> {
         let log = File::options()
             .append(true)
             .create(true)
             .open(dir.join("log.txt"))?;
         let mut command = crate::guard::command(python)?;
+        if let Some(device) = device {
+            // nvidia-smi -L reports stable UUIDs even when CUDA renumbers devices.
+            let uuid = device
+                .rsplit_once("(UUID: ")
+                .and_then(|(_, id)| id.strip_suffix(')'))
+                .ok_or_else(|| io::Error::other("The selected GPU did not report a UUID"))?;
+            command.env("CUDA_VISIBLE_DEVICES", uuid);
+        }
         command
             // -P keeps files in the working directory from shadowing Python modules.
             .args(["-P", "-u", "-m", "tomojax.cli.main", "serve"])

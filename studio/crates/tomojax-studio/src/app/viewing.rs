@@ -762,10 +762,6 @@ impl AppState {
                     .map(|(key, edit)| (format!("correction:{key}"), edit.text.clone())),
             )
             .collect();
-        draft_edits.insert(
-            "studio:scheduler_options".into(),
-            self.ui.scheduler_options.text.clone(),
-        );
         draft_choices.insert("studio:export_format".into(), self.ui.export_format.clone());
         if let Some(path) = &self.ui.export_path {
             draft_edits.insert(
@@ -859,13 +855,6 @@ impl AppState {
             .get("studio:export_format")
             .cloned()
             .unwrap_or_else(|| "nxs".into());
-        self.ui.scheduler_options.replace_text(
-            context
-                .draft_edits
-                .get("studio:scheduler_options")
-                .cloned()
-                .unwrap_or_default(),
-        );
         self.ui.export_path = context
             .draft_edits
             .get("studio:export_path")

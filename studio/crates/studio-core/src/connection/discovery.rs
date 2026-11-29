@@ -4,7 +4,10 @@ use super::{
     command::{self, quote},
     diagnostics::Stage,
 };
-use crate::TOMOJAX_VERSION;
+use crate::{
+    TOMOJAX_VERSION,
+    resources::{Capacity, Memory, Partition, Site, minutes},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -22,19 +25,12 @@ pub struct Environment {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Partition {
-    pub name: String,
-    pub cpu: bool,
-    pub gpu: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Discovery {
     pub platform: String,
     pub home: String,
     pub environment: Option<Environment>,
-    pub gpu: bool,
-    pub partitions: Option<Vec<Partition>>,
+    #[serde(flatten)]
+    pub site: Site,
 }
 
 impl Discovery {
@@ -45,19 +41,7 @@ impl Discovery {
             .map(|e| e.python.as_str())
     }
 
-    pub fn needs_partition(&self, profile: &Profile) -> bool {
-        self.partitions.is_some()
-            && matches!(profile.jobs, None | Some(super::config::Jobs::Slurm))
-            && (profile.session.is_none() || profile.sbatch.is_none())
-    }
-
-    /// Fill only settings for which the user has not supplied a site-specific override.
-    pub fn configure(
-        &self,
-        mut profile: Profile,
-        partition: Option<&str>,
-        gpu: bool,
-    ) -> Result<Profile, Failure> {
+    pub fn configure(&self, mut profile: Profile) -> Result<Profile, Failure> {
         let python = self.matching_python().ok_or_else(|| {
             Failure::blocked(format!(
                 "Choose an environment with TomoJAX {TOMOJAX_VERSION}"
@@ -65,25 +49,8 @@ impl Discovery {
         })?;
         profile.python = Some(python.into());
         profile.results.get_or_insert_with(|| self.home.clone());
-        if let Some(partitions) = &self.partitions
-            && self.needs_partition(&profile)
-        {
-            let selected = partitions
-                .iter()
-                .find(|p| Some(p.name.as_str()) == partition && if gpu { p.gpu } else { p.cpu })
-                .ok_or_else(|| {
-                    Failure::blocked("Choose an available Slurm partition and resource type.")
-                })?;
-            let mut options = format!("--partition={}", quote(&selected.name));
-            if gpu {
-                options.push_str(" --gres=gpu:1");
-            }
-            profile
-                .session
-                .get_or_insert_with(|| format!("srun {options} --unbuffered"));
-            profile.sbatch.get_or_insert(options);
-        }
-        if self.partitions.is_some() && profile.jobs.is_none() {
+        profile.site = Some(self.site.clone());
+        if self.site.partitions.is_some() && profile.jobs.is_none() {
             profile.jobs = Some(super::config::Jobs::Slurm);
         }
         Ok(profile)
@@ -177,6 +144,97 @@ print(json.dumps(dict(python=sys.executable, version=version)))"#,
     Ok(first)
 }
 
+fn node_capacities(report: &str) -> Result<(BTreeMap<String, Partition>, String), Failure> {
+    let mut nodes = BTreeMap::<String, Partition>::new();
+    let mut default = String::new();
+    for line in report.lines() {
+        let fields: Vec<_> = line.trim().split('|').collect();
+        let [
+            partition,
+            availability,
+            resources,
+            cores,
+            memory,
+            limit,
+            default_time,
+        ] = fields.as_slice()
+        else {
+            return Err(Failure::blocked(format!(
+                "Unexpected sinfo response: {line}"
+            )));
+        };
+        if *availability != "up" {
+            continue;
+        }
+        let name = partition.trim_end_matches('*');
+        if partition.ends_with('*') {
+            default = name.to_owned();
+        }
+        let p = nodes.entry(name.to_owned()).or_insert_with(|| Partition {
+            name: name.to_owned(),
+            max_minutes: minutes(limit),
+            default_minutes: minutes(default_time),
+            ..Default::default()
+        });
+        let gpus = resources
+            .split(',')
+            .filter_map(|r| {
+                let gpu = r.split('(').next()?.strip_prefix("gpu:")?;
+                gpu.rsplit(':').next()?.parse::<u32>().ok()
+            })
+            .sum();
+        let capacity = Capacity {
+            gpus,
+            cores: cores
+                .parse()
+                .map_err(|_| Failure::blocked(format!("Invalid CPU count in sinfo: {line}")))?,
+            memory_mib: memory
+                .parse()
+                .map_err(|_| Failure::blocked(format!("Invalid memory in sinfo: {line}")))?,
+        };
+        if !p.nodes.contains(&capacity) {
+            p.nodes.push(capacity);
+        }
+    }
+    Ok((nodes, default))
+}
+
+fn memory_limits(nodes: &mut BTreeMap<String, Partition>) -> Result<(), Failure> {
+    if let Some(scontrol) = on_path("scontrol") {
+        let report = run(Command::new(scontrol).env("LC_ALL", "C").args([
+            "--oneliner",
+            "show",
+            "partition",
+        ]))?;
+        if report.success {
+            for line in report.out.lines() {
+                let fields: BTreeMap<_, _> = line
+                    .split_whitespace()
+                    .filter_map(|pair| pair.split_once('='))
+                    .collect();
+                let Some(p) = fields
+                    .get("PartitionName")
+                    .and_then(|name| nodes.get_mut(*name))
+                else {
+                    continue;
+                };
+                let memory = |per_cpu, per_node| {
+                    if let Some(n) = fields.get(per_cpu).and_then(|v| v.parse().ok()) {
+                        Memory::PerCpu(n)
+                    } else if let Some(n) = fields.get(per_node).and_then(|v| v.parse().ok()) {
+                        Memory::PerNode(n)
+                    } else {
+                        Memory::Unspecified
+                    }
+                };
+                p.default_memory = memory("DefMemPerCPU", "DefMemPerNode");
+                p.max_memory = memory("MaxMemPerCPU", "MaxMemPerNode");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
     let Some(sinfo) = on_path("sinfo") else {
         return if on_path("sbatch").is_none() {
@@ -190,7 +248,8 @@ fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
     let info = run(Command::new(sinfo).env("LC_ALL", "C").args([
         "--local",
         "--noheader",
-        "--format=%P|%a|%G",
+        "--exact",
+        "--format=%P|%a|%G|%c|%m|%l|%L",
     ]))?;
     if !info.success {
         return Err(Failure::blocked(format!(
@@ -198,28 +257,11 @@ fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
             info.err
         )));
     }
-    let mut nodes = BTreeMap::new();
-    let mut default = String::new();
-    for line in info.out.lines() {
-        let fields: Vec<_> = line.trim().split('|').collect();
-        let [partition, availability, resources] = fields.as_slice() else {
-            return Err(Failure::blocked(format!(
-                "Unexpected sinfo response: {line}"
-            )));
-        };
-        if *availability != "up" {
-            continue;
-        }
-        let name = partition.trim_end_matches('*');
-        if partition.ends_with('*') {
-            default = name.to_owned();
-        }
-        let gpu = resources.split(',').any(|r| r.starts_with("gpu:"));
-        *nodes.entry(name.to_owned()).or_insert(false) |= gpu;
-    }
+    let (mut nodes, default) = node_capacities(&info.out)?;
+    memory_limits(&mut nodes)?;
     let mut partitions = Vec::new();
     let mut refusal = String::new();
-    for (name, has_gpu) in nodes {
+    for (name, mut partition) in nodes {
         // Sinfo visibility alone does not test the user's account, QOS or GPU entitlement.
         // --test-only validates the request with Slurm without submitting a job.
         let mut allowed = |gpu: bool| -> Result<bool, Failure> {
@@ -237,9 +279,11 @@ fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
             Ok(result.success)
         };
         let cpu = allowed(false)?;
-        let gpu = has_gpu && allowed(true)?;
+        let gpu = partition.nodes.iter().any(|n| n.gpus > 0) && allowed(true)?;
         if cpu || gpu {
-            partitions.push(Partition { name, cpu, gpu });
+            partition.cpu = cpu;
+            partition.gpu = gpu;
+            partitions.push(partition);
         }
     }
     if partitions.is_empty() {
@@ -251,23 +295,42 @@ fn slurm_partitions() -> Result<Option<Vec<Partition>>, Failure> {
     Ok(Some(partitions))
 }
 
+/// Refresh the site's scheduling limits without starting the Python executor.
+pub fn inspect_site(probe_slurm: bool) -> Result<Site, Failure> {
+    let devices = if let Some(smi) = on_path("nvidia-smi") {
+        let out = run(Command::new(smi).arg("-L"))?;
+        out.out
+            .lines()
+            .filter(|line| line.starts_with("GPU "))
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Site {
+        checked_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        partitions: if probe_slurm {
+            slurm_partitions()?
+        } else {
+            None
+        },
+        devices,
+    })
+}
+
 /// Called by the deployed worker on the data host.
 pub fn inspect_host(python: Option<&str>) -> Result<Discovery, Failure> {
     let home = env::var("HOME")
         .map_err(|_| Failure::blocked("The data host did not report its home directory."))?;
-    let gpu = if let Some(smi) = on_path("nvidia-smi") {
-        let devices = run(Command::new(smi).arg("-L"))?;
-        devices.success && devices.out.lines().any(|line| line.starts_with("GPU "))
-    } else {
-        false
-    };
     let environment = find_environment(Path::new(&home), python)?;
     Ok(Discovery {
         platform: format!("{} {}", env::consts::OS, env::consts::ARCH),
         home,
         environment,
-        gpu,
-        partitions: slurm_partitions()?,
+        site: inspect_site(true)?,
     })
 }
 

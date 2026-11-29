@@ -42,26 +42,27 @@ impl AppState {
     }
 
     pub(super) fn capture_jobs(&mut self, mut jobs: Vec<Job>) -> Result<Vec<String>, String> {
-        let options = if self.launcher() == Some("slurm") {
-            self.ui.scheduler_options.text.clone()
-        } else {
-            String::new()
-        };
-        let project = self.project.as_mut().ok_or("Open a project first")?;
+        let mut remembered = Vec::new();
         for job in &mut jobs {
             if job.operation != "export_array" {
-                job.script = Some(Script::build(
-                    job,
-                    self.live.enabled(),
-                    if job.session_operation() {
-                        String::new()
-                    } else {
-                        options.clone()
-                    },
-                    None,
-                )?);
+                let mut script = Script::build(job, self.live.enabled(), String::new(), None)?;
+                script.resources = self.job_resources(&job.operation)?;
+                if let Some(r) = &script.resources {
+                    remembered.push((job.operation.clone(), r.clone()));
+                }
+                job.script = Some(script);
             }
         }
+        if !remembered.is_empty() {
+            let name = self.remote_project().unwrap_or("local").to_owned();
+            self.preferences
+                .job_resources
+                .entry(name)
+                .or_default()
+                .extend(remembered);
+            self.preferences.save()?;
+        }
+        let project = self.project.as_mut().ok_or("Open a project first")?;
         let mut ids = Vec::new();
         for mut job in jobs {
             if matches!(job.operation.as_str(), "open" | "inspect")
@@ -169,7 +170,7 @@ impl AppState {
             }
             let Some(script) = &job.script else { continue };
             let directory = self.project.as_ref().map(|p| p.job_directory(&job.id));
-            let command = json!({"type":"submit","directory":directory,"script":script.lines,"options":script.options});
+            let command = json!({"type":"submit","directory":directory,"script":script.lines,"options":script.options,"resources":script.resources});
             if let Err(error) = self.send(command, Pending::Submit(job.id.clone())) {
                 self.fail_job(&job.id, &error, false);
             } else if inline {
@@ -460,6 +461,7 @@ impl AppState {
                 .unwrap_or_default(),
             None,
         )?;
+        script.resources = j.script.as_ref().and_then(|s| s.resources.clone());
         let operation = script
             .lines
             .get_mut(checkpoint.line)

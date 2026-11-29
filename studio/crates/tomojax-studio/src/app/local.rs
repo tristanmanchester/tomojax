@@ -15,6 +15,35 @@ pub(super) struct LocalTask {
     pub thread: JoinHandle<()>,
 }
 
+pub(super) enum LocalEvent {
+    Resources(Result<(studio_core::resources::Site, Vec<String>), String>),
+    Identity(Result<(), String>),
+    FilePanel(files::FileReply),
+    Copied {
+        asset: Asset,
+        result: Result<PathBuf, String>,
+        /// The selection when the copy started; the copy opens only if it stands.
+        selection: Vec<String>,
+    },
+    Persisted {
+        job: String,
+        asset: Asset,
+        artifacts: Vec<String>,
+        handle: Option<String>,
+        result: Result<(), String>,
+    },
+    Metadata {
+        inspect_if_unknown: bool,
+        intent: u64,
+        asset: String,
+        result: Result<Option<local::HeaderMetadata>, String>,
+    },
+    Exported {
+        job: String,
+        result: Result<(), String>,
+    },
+}
+
 pub(super) struct LocalMessage {
     pub task: String,
     pub epoch: u64,

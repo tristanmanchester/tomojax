@@ -44,6 +44,9 @@ pub(super) fn plan_details(state: &AppState, plan: &Product) -> El {
     for reason in reasons {
         content = content.child(help(reason));
     }
+    if let Ok(Some(resources)) = state.job_resources(&state.ui.operation) {
+        content = content.child(property("Requested resources", resources.summary()));
+    }
     if !state.detached_jobs() {
         content = content.child(plan_placement(placement));
     }

@@ -3,10 +3,10 @@ use crate::{
     directory::{Submission, create_record, observation, optional, read_files},
     locks::held,
     log, publication,
+    resources::{Resources, Site, merged},
     runner::{self, InlineSession},
     script::{
-        Claim, Launcher, LauncherChoice, checkpoint_status, host, job_id, mark, prepare,
-        publish_script, read_claim,
+        Claim, Launcher, checkpoint_status, host, job_id, mark, prepare, publish_script, read_claim,
     },
     slurm::{self, Report},
     state::{Account, Launch, Outcome, State, needs_withdrawal, observed},
@@ -32,6 +32,8 @@ pub struct Service {
     python: PathBuf,
     worker: PathBuf,
     resources: Vec<String>,
+    site: Mutex<Option<Site>>,
+    probe: Option<fn(Launcher) -> io::Result<Site>>,
     inline: Arc<dyn InlineSession>,
     stored: Arc<Stored>,
     stop: Arc<AtomicBool>,
@@ -56,7 +58,9 @@ impl Service {
             launcher,
             python,
             worker,
-            resources: slurm::resources(options)?,
+            resources: merged(&[], options)?,
+            site: Default::default(),
+            probe: None,
             inline,
             stored,
             stop: Arc::default(),
@@ -64,22 +68,73 @@ impl Service {
         })
     }
 
-    pub fn submit(&self, dir: &Path, script: &[Value], options: &[String]) -> io::Result<Value> {
+    pub fn defaults(&self) -> &[String] {
+        &self.resources
+    }
+
+    pub fn with_site_probe(mut self, probe: fn(Launcher) -> io::Result<Site>) -> Self {
+        self.probe = Some(probe);
+        self
+    }
+
+    /// One worker serves one connection. Share its first successful probe across readers.
+    pub fn site(&self) -> io::Result<Site> {
+        let mut site = self.site.lock().unwrap();
+        if let Some(site) = &*site {
+            return Ok(site.clone());
+        }
+        let found = self
+            .probe
+            .ok_or_else(|| io::Error::other("Site discovery is unavailable"))?(
+            self.launcher
+        )?;
+        if self.launcher == Launcher::Slurm && found.partitions.is_none() {
+            return Err(io::Error::other(
+                "This connection uses Slurm, but sinfo is unavailable on the data host.",
+            ));
+        }
+        *site = Some(found.clone());
+        Ok(found)
+    }
+
+    pub fn submit(
+        &self,
+        dir: &Path,
+        script: &[Value],
+        options: &[String],
+        request: Option<&Resources>,
+    ) -> io::Result<Value> {
         let dir = std::path::absolute(dir)?;
-        let mut resources = self.resources.clone();
-        resources.extend(slurm::resources(options)?);
-        let launcher = match publish_script(&dir, script)? {
-            LauncherChoice::Configured => self.launcher,
-            LauncherChoice::Inline => Launcher::Inline,
-        };
         if dir.join("launch").try_exists()? {
+            publish_script(&dir, script)?;
             return status(&dir);
         }
+        let launcher = if script.iter().any(|line| line["command"]["type"] == "run") {
+            self.launcher
+        } else {
+            Launcher::Inline
+        };
+        let defaults = merged(&self.resources, options)?;
+        let allocation = match (launcher, request) {
+            (Launcher::Inline, Some(_)) => {
+                return Err(io::Error::other(
+                    "This operation runs in the interactive session.",
+                ));
+            }
+            (_, Some(request)) => Some(self.site()?.resolve(&defaults, request)?),
+            (Launcher::Slurm, None) => Some(Resources::from_options(&defaults)?),
+            _ => None,
+        };
+        if launcher == Launcher::Slurm && request.is_some() {
+            slurm::check_allocation(allocation.as_ref().expect("Slurm allocation"))?;
+        }
+        publish_script(&dir, script)?;
         let cluster = (launcher == Launcher::Slurm)
             .then(slurm::cluster)
             .transpose()?;
         let claim = Claim {
             launcher,
+            resources: allocation,
             // Scripts are client-named. Two projects may legitimately submit "run-1".
             // Keep lookup unambiguous even before the scheduler returns an ID.
             name: format!(
@@ -110,7 +165,16 @@ impl Service {
                         Ok(id) => Submission::Accepted(id.into()),
                         Err(e) => Submission::Rejected(e.to_string()),
                     }),
-                    Launcher::Slurm => match slurm::submit(&claim, &dir, &resources, checkpoint) {
+                    Launcher::Slurm => match slurm::submit(
+                        &claim,
+                        &dir,
+                        &claim
+                            .resources
+                            .as_ref()
+                            .expect("Slurm allocation")
+                            .arguments(),
+                        checkpoint,
+                    ) {
                         Ok(id) => Some(Submission::Accepted(id)),
                         Err(e)
                             if e.kind() == io::ErrorKind::InvalidInput
@@ -294,7 +358,7 @@ pub fn status(dir: &Path) -> io::Result<Value> {
         };
         return Ok(
             json!({"directory":dir,"state":state,"cancel_requested":after.cancel,"pause_requested":dir.join("paused").try_exists()?,"abandoned":after.abandoned,"receipt":receipt,"checkpoint":checkpoint,
-            "launcher":claim.as_ref().map(|c|c.launcher),"job_name":claim.as_ref().map(|c|&c.name),"detail":detail}),
+            "resources":claim.as_ref().and_then(|c|c.resources.as_ref()),"launcher":claim.as_ref().map(|c|c.launcher),"job_name":claim.as_ref().map(|c|&c.name),"detail":detail}),
         );
     }
 }
