@@ -24,8 +24,12 @@ for flag in "$@"; do
 done
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-tmp_cache="$HOME/.cache/tomojax-tmp"
-export TMPDIR="${TMPDIR:-$tmp_cache}"
+if [[ "$dry_run" == true ]]; then
+    TMPDIR=$(tools/worktree_tmpdir.sh --dry-run)
+else
+    TMPDIR=$(tools/worktree_tmpdir.sh)
+fi
+export TMPDIR
 platform=$(uname -s)
 
 if [[ "$extra" == auto ]]; then
@@ -42,6 +46,5 @@ if [[ "$dry_run" == true ]]; then
     printf 'export TMPDIR=%q\n' "$TMPDIR"
     printf '%s\n' "${sync_command[*]}"
 else
-    mkdir -p -- "$TMPDIR"
     exec "${sync_command[@]}"
 fi
