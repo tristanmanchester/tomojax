@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 import json
+from pathlib import Path
+import sys
 
 import jax
 import numpy as np
@@ -13,6 +15,8 @@ import tomojax as tj
 from tomojax._workflow import smooth_alignment as _smooth_alignment
 from tomojax.cli.main import main
 from tomojax.geometry import stack_view_poses
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 
 pytestmark = pytest.mark.surface
 
@@ -128,7 +132,7 @@ def test_fitted_global_geometry_round_trips_with_held_local_poses(monkeypatch, t
     np.testing.assert_allclose(
         stack_view_poses(loaded.geometry, 60), stack_view_poses(result.scan.geometry, 60), atol=2e-6
     )
-    from bench.fit_alignment import scan_rays
+    from synthetic_scan import scan_rays
 
     rays, expected = scan_rays(loaded), scan_rays(result.scan)
     points = np.array([[0, 0, 0], [-9, 6, 15], [7, -11, -13]])

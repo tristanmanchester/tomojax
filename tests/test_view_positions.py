@@ -6,6 +6,9 @@ marginalization: a random walk observed at fewer times has, at those times, the
 precision of the full chain with the missing times integrated out.
 """
 
+from pathlib import Path
+import sys
+
 import numpy as np
 import pytest
 
@@ -17,6 +20,8 @@ from tomojax.alignment._joint._pose import MotionPrior, ViewOrder
 # check-public-imports: allow-private
 from tomojax.alignment._joint._report import isolated_views
 from tomojax.corrections import RejectViews
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 
 
 def _laplacian(n, positions=None):
@@ -97,7 +102,7 @@ def test_a_view_next_to_a_break_is_not_judged_against_another_acquisition():
 
 @pytest.mark.slow
 def test_a_regular_selection_aligns_exactly_as_consecutive_views():
-    from bench.fit_alignment import make_case
+    from fit_alignment import make_case
 
     scan, _, _, _ = make_case("translations", geometry="parallel", size=24, views=40, grid_size=12)
     plain = tj.align(scan, fit="translations").poses
@@ -106,7 +111,7 @@ def test_a_regular_selection_aligns_exactly_as_consecutive_views():
 
 
 def test_a_slip_inside_a_gap_is_recovered_at_its_true_size():
-    from bench.fit_alignment import make_case
+    from fit_alignment import make_case
     from scipy import ndimage
 
     scan, _, _, meta = make_case(

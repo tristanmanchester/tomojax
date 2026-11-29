@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `bench/synthetic_scan.py` writes a raw scan of any size up to a full DIAD scan (2,560 × 2,160 pixels, 8,000 views) with known motion, laid out as K11 writes one: uint16 counts with flats and darks before and after the views, in an HDF5 file linked from a NeXus file that `tj.load_frames` reads without options. Scenes of sharp and smooth, dense and sparse, and truncated objects, poles that cross the beam for part of the scan, per-view translations and axis wobble with jumps, drift, sinusoids and jitter, a center offset, tilt and roll, and detector rings, dead pixels and flat drift are each chosen by name and seed. Line integrals are evaluated in closed form along the true rays, never through TomoJAX's projector. A full-size scan takes about 4.5 minutes on one V100S.
+- `bench/pipeline_speed.py` times loading, correction, center finding, each `fit=` setting of `tj.align`, reconstruction and saving on such a scan, cold and warm, by GPU count, through Python or through `tomojax serve` as Studio and MCP jobs do. Each row gives the pose error against the truth beside the time.
+- `bench/fit_alignment.py` renders its analytic phantoms with the same closed-form renderer.
+
 ## 1.0.0rc11 (2026-11-29)
 
 - Ring correction of a raw scan reads the file in large blocks. With `Rings()`, the 8,000-view DIAD scan `k11-52567` (88 GB of counts, 177 GB of corrected line integrals) took about 20 hours as a Studio job on four V100S; it now takes 159 s in Python with the same settings, and the corrected values are unchanged. Steps that need every view of a detector row fit what they need on blocks of rows, read a megabyte or more of each view at a time, and then correct the scan view by view.
