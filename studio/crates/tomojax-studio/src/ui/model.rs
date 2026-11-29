@@ -386,6 +386,12 @@ pub struct AssetView {
     pub method: Option<String>,
     pub simulated: bool,
     pub operation: Option<String>,
+    /// What the item holds, in words: "Raw projections", "Volume".
+    pub content: &'static str,
+    /// The file format it was read from: "NeXus", "TIFF stack".
+    pub format: &'static str,
+    /// The latest job that took this item as input, while it still needs watching.
+    pub activity: Option<(JobStatus, Option<f32>)>,
 }
 pub use crate::project::JobStatus;
 

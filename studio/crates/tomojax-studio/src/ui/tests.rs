@@ -606,7 +606,7 @@ fn contextual_tools_and_named_toolbar_controls_fit_the_workspace() {
         for (key, name) in [
             ("toggle-inspector", "Inspector"),
             ("toggle-jobs", "Activity"),
-            ("shortcut-settings", "Shortcuts"),
+            ("shortcut-settings", "Keyboard shortcuts"),
         ] {
             let e = find(&rt, key);
             assert_eq!(e.label.as_deref(), Some(name));
@@ -965,4 +965,40 @@ fn closing_a_banner_moves_the_page_up_at_once() {
         runtime.frame(1. / 60.);
     }
     assert_eq!(find(&runtime, "image-workspace").rect, page.rect);
+}
+
+#[test]
+fn project_menu_and_location_panel_open_below_their_triggers() {
+    let (_dir, state) = viewing_state();
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, "project-button");
+    rt.frame(0.5);
+    let trigger = find(&rt, "project-button").rect;
+    let menu = find(&rt, "project-menu").rect;
+    assert!(
+        menu[1] >= trigger[1] + trigger[3],
+        "the menu opens below its trigger"
+    );
+    find(&rt, "menu-new-project");
+    find(&rt, "menu-open-project");
+    find(&rt, "menu-show-project-folder");
+    // A click outside closes the menu, as a native menu does; the next opens the panel.
+    click(&mut rt, "location-chip");
+    rt.frame(1.);
+    assert_eq!(
+        rt.state.ui.choice_menu, None,
+        "a click outside closes the menu"
+    );
+    // A local project runs on this computer, and the panel says so.
+    click(&mut rt, "location-chip");
+    rt.frame(2.);
+    let panel = find(&rt, "location-menu");
+    assert_eq!(panel.label.as_deref(), Some("Where this project runs"));
+    find(&rt, "location-session");
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("menu-browse-files")),
+        "a project on this computer has no remote files to browse"
+    );
 }

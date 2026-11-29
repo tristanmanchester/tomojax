@@ -157,6 +157,12 @@ fn app_spec() -> AppSpec<AppState> {
             ("compare", |s| s.ui.workspace = Workspace::Compare),
             ("jobs", |s| s.ui.workspace = Workspace::Jobs),
             ("palette", |s| s.ui.palette_open = true),
+            ("project-menu", |s| {
+                s.ui.choice_menu = Some(ui::topbar::PROJECT_MENU.into())
+            }),
+            ("location-menu", |s| {
+                s.ui.choice_menu = Some(ui::topbar::LOCATION_MENU.into())
+            }),
             ("shortcuts", |s| s.ui.shortcuts_open = true),
             ("closing", |s| {
                 s.model.closing = Some(ui::model::ClosingView {
@@ -174,6 +180,8 @@ fn app_spec() -> AppSpec<AppState> {
                 s.ui.main_view = PlaneKind::Projection;
             }),
         ],
+        fonts: ui::tokens::FONTS,
+        families: ui::tokens::FAMILIES,
         ..AppSpec::new("TomoJAX Studio", (1540., 980.), AppState::init, ui::view)
     }
 }

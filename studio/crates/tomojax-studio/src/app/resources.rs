@@ -176,6 +176,35 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
+    /// What the interactive session asked its launcher for, when it was started with resources.
+    fn session_resources(&self) -> Option<Resources> {
+        let options = studio_core::resources::SessionLauncher::parse(&self.resources.session)
+            .resource_options;
+        if options.is_empty() {
+            return None;
+        }
+        self.resources
+            .site
+            .as_ref()?
+            .resolve(&options, &Default::default())
+            .ok()
+    }
+
+    /// The interactive session's resources as the resource picker words them.
+    pub(crate) fn session_summary(&self) -> Option<String> {
+        self.session_resources().map(|r| r.summary())
+    }
+
+    /// A few words for the location chip: the session's partition and whether it has GPUs.
+    pub(crate) fn session_partition(&self) -> Option<String> {
+        let r = self.session_resources()?;
+        let partition = r.partition?;
+        Some(match r.gpus {
+            Some(0) | None => format!("{partition} · CPU"),
+            Some(n) => format!("{partition} · {n} GPU"),
+        })
+    }
+
     pub(crate) fn edit_session_resources(&mut self) {
         let Some(site) = &self.resources.site else {
             return;

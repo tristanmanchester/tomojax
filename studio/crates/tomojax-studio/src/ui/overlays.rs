@@ -396,13 +396,34 @@ pub fn jobs_drawer(state: &AppState) -> El {
         rows = rows.child(super::progress::live(state, true));
     }
     if jobs.is_empty() {
-        rows = rows.child(help("No active jobs"));
+        rows = rows.child(help(
+            "Nothing is running. Queued jobs and their progress show here.",
+        ));
     }
-    for (i, job) in jobs.into_iter().enumerate() {
-        if i > 0 {
-            rows = rows.child(separator());
+    // Work still going first, then what stopped and needs a decision.
+    let (going, stopped): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|j| {
+        matches!(
+            j.status,
+            JobStatus::Running | JobStatus::Paused | JobStatus::Queued | JobStatus::Unknown
+        )
+    });
+    for (title, group) in [("Running now", going), ("Need attention", stopped)] {
+        if group.is_empty() {
+            continue;
         }
-        rows = rows.child(job_row(state, job, true));
+        rows = rows.child(
+            row()
+                .gap(6.)
+                .items_center()
+                .child(strong(title, 11.5, muted()))
+                .child(number(group.len().to_string(), 11., muted())),
+        );
+        for (i, job) in group.into_iter().enumerate() {
+            if i > 0 {
+                rows = rows.child(separator());
+            }
+            rows = rows.child(job_row(state, job, true));
+        }
     }
     // A panel under its top-bar trigger, sized to its content. It opens by itself when work is
     // queued, so it never blocks the rest of the window; Escape or its close button dismisses it.
@@ -411,8 +432,8 @@ pub fn jobs_drawer(state: &AppState) -> El {
         .role("region")
         .label("Activity")
         .w(440.)
-        .max_h(520.)
-        .pin(None, Some(70.), Some(18.), None)
+        .max_h(560.)
+        .anchored_fit("toggle-jobs", rune::Side::Bottom, rune::Align::End, 6.)
         .radius(10.)
         .fill(paper())
         .shadow(8., 30., ink().alpha(0.18))

@@ -20,30 +20,29 @@ colors:
   axis-x: "#A9B4D6"
 typography:
   headline:
-    fontFamily: "Inter, sans-serif"
+    fontFamily: "Atkinson Hyperlegible Next, sans-serif"
     fontSize: "24px"
     fontWeight: 600
   title:
-    fontFamily: "Inter, sans-serif"
+    fontFamily: "Atkinson Hyperlegible Next, sans-serif"
     fontSize: "22px"
     fontWeight: 600
   body:
-    fontFamily: "Inter, sans-serif"
+    fontFamily: "Atkinson Hyperlegible Next, sans-serif"
     fontSize: "12px"
     fontWeight: 400
   action:
-    fontFamily: "Inter, sans-serif"
+    fontFamily: "Atkinson Hyperlegible Next, sans-serif"
     fontSize: "12px"
     fontWeight: 600
   label:
-    fontFamily: "Inter, sans-serif"
+    fontFamily: "Atkinson Hyperlegible Next, sans-serif"
     fontSize: "11px"
     fontWeight: 400
   numeric:
-    fontFamily: "Inter, sans-serif"
+    fontFamily: "Azeret Mono, monospace"
     fontSize: "12px"
-    fontWeight: 450
-    fontFeature: "'tnum' 1"
+    fontWeight: 400
 rounded:
   field: "5px"
   control: "6px"
@@ -134,8 +133,10 @@ colormap. Changing a colormap must change the rendered data mapping explicitly.
 
 ## Typography
 
-Rune supplies embedded Inter. Use its sans family throughout the application;
-numbers use tabular figures in the same family. The headline and title roles
+Studio bundles two faces. Atkinson Hyperlegible Next carries labels, explanations,
+buttons and headings. Azeret Mono, the face of the TomoJAX wordmark, carries data:
+numbers and readouts, values in fields, scan IDs and file paths. Never set prose or
+control labels in the mono face. The headline and title roles
 establish the active specimen and inspector. Body and label roles carry controls
 and technical context without uppercase section ornaments.
 
@@ -148,7 +149,7 @@ required parameter guidance.
 ## Layout
 
 The default window is 1540 × 980 points; the minimum is 1180 × 780. The topbar is
-64 points high, the project navigator is 228 points wide, the inspector is 304
+56 points high, the project navigator is 228 points wide, the inspector is 304
 points wide, and the status line is 28 points high. The image workspace takes the
 remaining space. Navigator and inspector can be hidden independently.
 
@@ -182,8 +183,8 @@ buttons; image surfaces and dialogs have the larger radii. Keep rectangular
 images rectangular inside their fitted viewport. The outer workspace can clip
 its corners without cropping the scientific image itself.
 
-Icons are authored line paths in a consistent 24-unit view box with 1.5-unit
-strokes. Use the same set for the tree, toolbar, jobs and dialogs. Every icon-only
+Icons come from IBM's Carbon set, filled paths in a 32-unit view box
+(`ui/carbon.rs`). Use the same set for the tree, toolbar, jobs and dialogs. Every icon-only
 action has a visible focus state, an accessible name and native help.
 
 ## Components

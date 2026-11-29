@@ -1,5 +1,18 @@
 //! Terrarium's native UI palette and compact, readable type roles.
-use rune::{Color, El, TextStyle, text};
+use rune::{Color, El, Family, TextStyle, text};
+
+/// Atkinson Hyperlegible Next carries the interface; Azeret Mono, the face of the TomoJAX
+/// wordmark, carries data: numbers, readouts, scan IDs and paths.
+pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
+    include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-Medium.ttf"),
+    include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-Bold.ttf"),
+    include_bytes!("../../assets/fonts/AzeretMono-Regular.ttf"),
+    include_bytes!("../../assets/fonts/AzeretMono-Medium.ttf"),
+    include_bytes!("../../assets/fonts/AzeretMono-SemiBold.ttf"),
+];
+pub const FAMILIES: (&str, &str) = ("Atkinson Hyperlegible Next", "Azeret Mono");
 
 pub fn color(rgb: [u8; 3]) -> Color {
     let [r, g, b] = rgb.map(|channel| rune::color::srgb_decode(f32::from(channel) / 255.));
@@ -67,10 +80,16 @@ pub fn label(value: impl Into<String>, size: f32, color: Color) -> El {
 pub fn strong(value: impl Into<String>, size: f32, color: Color) -> El {
     text(value).font(type_style(size, 600.0)).color(color)
 }
+/// Data in the mono face: numbers, readouts, scan IDs and paths. Azeret Mono runs wide, so it
+/// sets a little smaller than the text beside it.
+pub fn mono_style(size: f32, weight: f32) -> TextStyle {
+    type_style(size, weight).family(Family::Mono)
+}
 pub fn number(value: impl Into<String>, size: f32, color: Color) -> El {
-    text(value)
-        .font(type_style(size, 450.0).features("'tnum' 1"))
-        .color(color)
+    text(value).font(mono_style(size, 400.0)).color(color)
+}
+pub fn mono_strong(value: impl Into<String>, size: f32, color: Color) -> El {
+    text(value).font(mono_style(size, 600.0)).color(color)
 }
 
 #[cfg(test)]

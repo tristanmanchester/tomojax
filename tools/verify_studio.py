@@ -98,6 +98,8 @@ CONNECTION_VIEWS = (
 READY_VIEWS = ("prepare", "reconstruct")
 ACTIVITY_STATES = ("queued", "running", "finished", "failed", "interrupted", "unknown", "cancelled")
 VIEWS = ("start", *(workspace.lower() for workspace in PROJECT_VIEWS))
+# Top-bar menus, opened over a project by the named scene of the same name.
+MENU_VIEWS = {"project-menu": "prepare", "location-menu": "prepare"}
 
 
 def locate_binary(*, binary: Path | None = None, build: bool = False) -> Path | None:
@@ -450,11 +452,13 @@ def capture(binary: Path, out_dir: Path, viewport: Viewport, *, live_export: boo
         projects = write_fixture(stage / "studio-visual-verification-fixture")
         views: dict[str, dict[str, object]] = {}
         expected = viewport.pixels
-        for label in VIEWS:
+        for label in (*VIEWS, *MENU_VIEWS):
             path = stage / f"{label}.png"
             env["TOMOJAX_STUDIO_SETTINGS"] = str(stage / f"{label}-settings.json")
-            if label in projects:
-                env["TOMOJAX_STUDIO_INPUT"] = str(projects[label])
+            project = MENU_VIEWS.get(label, label)
+            if project in projects:
+                env["TOMOJAX_STUDIO_INPUT"] = str(projects[project])
+            scene = ["--scene", label] if label in MENU_VIEWS else []
             try:
                 # Studio preloads the saved arrays before frame zero. Capture there
                 # to minimize wall-clock autosave changes in the status bar.
@@ -471,6 +475,7 @@ def capture(binary: Path, out_dir: Path, viewport: Viewport, *, live_export: boo
                         "light",
                         "--at",
                         "0",
+                        *scene,
                     ],
                     env=env,
                     check=True,

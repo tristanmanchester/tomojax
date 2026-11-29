@@ -1,4 +1,5 @@
 //! Terrarium: a persistent project around a live scientific image workspace.
+mod carbon;
 mod closing;
 mod controls;
 pub mod corrections;
@@ -18,12 +19,12 @@ mod progress;
 mod resources;
 #[cfg(test)]
 mod tests;
-mod tokens;
+pub mod tokens;
+pub mod topbar;
 mod viewer;
 mod welcome;
 
 use crate::AppState;
-use crate::app::session::SessionWait;
 use controls::*;
 pub(crate) use format::{compact_number, coordinate, time_left, unit_name};
 use model::*;
@@ -36,11 +37,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .layout_with("studio-root", |r| r[2] < 1320.)
         .unwrap_or(false);
     let mut body = row().grow(1.).min_h(0.).min_w(0.).w_full();
-    if let Some(project) = &state.model.project
-        && state.ui.tree_open
-    {
+    if state.model.project.is_some() && state.ui.tree_open {
         body = body
-            .child(project_tree(state, project))
+            .child(project_tree(state))
             .child(el().w(1.).h_full().fill(line()));
     }
     let main = if state.resources.editor.target.is_some() {
@@ -71,7 +70,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .h_full()
         .fill(background())
         .on_drop_files(|s: &mut AppState, files, _| s.import_paths(files.to_vec()))
-        .child(topbar(state, narrow, cx.chrome_insets().leading))
+        .child(topbar::view(state, narrow, cx.chrome_insets().leading))
         .child(separator());
     if let Some(error) = &state.model.error {
         result = result.child(
@@ -104,6 +103,13 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if state.ui.activity.is_open() && state.ui.workspace != Workspace::Jobs {
         result = result.child(overlays::jobs_drawer(state));
     }
+    match state.ui.choice_menu.as_deref() {
+        Some(topbar::PROJECT_MENU) => result = result.child(topbar::project_menu(state)),
+        Some(topbar::LOCATION_MENU) if state.model.project.is_some() => {
+            result = result.child(topbar::location_menu(state))
+        }
+        _ => {}
+    }
     if state.ui.palette_open {
         result = result.child(overlays::command_palette(state));
     }
@@ -116,137 +122,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     result
 }
 
-/// The bar with its brand. `leading` is what the macOS window buttons take at its start.
-fn topbar_frame(leading: f32) -> El {
-    let bar = row()
-        .key("topbar")
-        .h(64.)
-        .w_full()
-        .px(22.)
-        .pl(if leading > 0. { leading + 16. } else { 22. })
-        .gap(12.)
-        .items_center()
-        .fill(paper())
-        .child(brand_mark(28.))
-        .child(strong("TomoJAX", 19., ink()).min_w(94.));
-    // Where the content runs under the macOS title bar, the whole bar moves the window.
-    if leading > 0. { bar.window_drag() } else { bar }
-}
-
-fn topbar(state: &AppState, narrow: bool, leading: f32) -> El {
-    let mut bar = topbar_frame(leading);
-    if state.model.project.is_some() {
-        bar = bar.child(icon_button(
-            "toggle-tree",
-            "Show or hide the scan list",
-            Icon::Tree,
-            true,
-            |s, _| s.ui.tree_open = !s.ui.tree_open,
-        ));
-    }
-    let mut navigation = row()
-        .gap(if narrow { 1. } else { 7. })
-        .h_full()
-        .items_center();
-    for workspace in Workspace::ALL {
-        let selected = workspace == state.ui.workspace;
-        let available = state.model.project.is_some();
-        let mut tab = el()
-            .key(format!("workspace-{}", workspace.title().to_lowercase()))
-            .role("tab")
-            .label(workspace.title())
-            .focus_selected(selected)
-            .focusable(available)
-            .disabled(!available)
-            .h_full()
-            .px(if narrow { 9. } else { 12. })
-            .center()
-            .hover(forest().alpha(0.04))
-            .focus_ring(2., -3., forest())
-            .opacity(if available { 1. } else { 0.45 })
-            .on_press_tx(move |s: &mut AppState, tx| {
-                if available {
-                    s.dispatch(UiAction::SetWorkspace(workspace), tx)
-                }
-            })
-            .child(strong(
-                workspace.title(),
-                12.,
-                if selected { forest() } else { muted() },
-            ));
-        if selected && available {
-            tab = tab.child(el().h(3.).radius(1.5).fill(color([0x68, 0x8E, 0x6E])).pin(
-                Some(10.),
-                None,
-                Some(10.),
-                Some(0.),
-            ));
-        }
-        navigation = navigation.child(tab);
-    }
-    bar = bar.child(navigation).child(spacer());
-    // The navigator header names the project; the bar repeats it only while the navigator is hidden.
-    if let Some(project) = state.model.project.as_ref().filter(|_| !state.ui.tree_open) {
-        bar = bar.child(
-            label(&project.name, 12., ink())
-                .min_w(0.)
-                .max_w(if narrow { 140. } else { 220. })
-                .shrink()
-                .truncate_middle()
-                .help(&project.path),
-        );
-    }
-    bar = bar.child(
-        button(
-            "command-palette",
-            if narrow { "Search" } else { "Search commands" },
-            false,
-            true,
-            |s, tx| s.dispatch(UiAction::ShowPalette, tx),
-        )
-        .help("Search commands"),
-    );
-    bar = bar.child(quiet_button(
-        "shortcut-settings",
-        "Shortcuts",
-        state.ui.shortcuts_open,
-        |s, tx| s.dispatch(UiAction::ShowShortcuts, tx),
-    ));
-    if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
-        let count = state.model.active_jobs();
-        let title = if count == 0 {
-            "Activity".into()
-        } else {
-            format!("Activity · {count}")
-        };
-        bar = bar
-            .child(
-                quiet_button(
-                    "toggle-jobs",
-                    &title,
-                    state.ui.activity.is_open(),
-                    |s, _| {
-                        if s.ui.activity.is_open() {
-                            s.ui.activity.close();
-                        } else {
-                            s.show_activity();
-                        }
-                    },
-                )
-                .label("Activity"),
-            )
-            .child(icon_button(
-                "toggle-inspector",
-                "Inspector",
-                Icon::Inspector,
-                true,
-                |s, _| s.ui.inspector_open = !s.ui.inspector_open,
-            ));
-    }
-    bar
-}
-
-fn project_tree(state: &AppState, project: &ProjectView) -> El {
+fn project_tree(state: &AppState) -> El {
     let mut tree = col()
         .key("project-tree")
         .w(228.)
@@ -257,30 +133,10 @@ fn project_tree(state: &AppState, project: &ProjectView) -> El {
         col()
             .padding(18.)
             .gap(12.)
-            .child(
-                row()
-                    .gap(8.)
-                    .items_center()
-                    .child(icon(Icon::Folder, 17., forest()))
-                    .child(
-                        strong(&project.name, 13., ink())
-                            .grow(1.)
-                            .min_w(0.)
-                            .truncate()
-                            .help(&project.path),
-                    )
-                    .child(icon_button(
-                        "open-project",
-                        "Open another project",
-                        Icon::Arrow,
-                        true,
-                        |s, tx| s.dispatch(UiAction::OpenProject, tx),
-                    )),
-            )
             .child(search_input(
                 "asset-search",
                 &state.ui.asset_query,
-                "Find scans and results",
+                "Find data",
                 |s| &mut s.ui.asset_query,
             ))
             .child(
@@ -406,13 +262,7 @@ fn project_tree(state: &AppState, project: &ProjectView) -> El {
                 ),
         );
     }
-    tree.child(
-        col().padding(18.).gap(8.).child(separator()).child(
-            label(&project.path, 11., muted())
-                .truncate_middle()
-                .help(&project.path),
-        ),
-    )
+    tree
 }
 
 fn asset_branch(state: &AppState, asset: &AssetView, depth: usize) -> El {
@@ -484,13 +334,22 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
             .grow(1.),
         );
     } else {
+        let title = tree_label(state, asset);
+        // Scan IDs and file names read as data; names people typed read as text.
         name = name.child(
-            strong(tree_label(state, asset), 12., ink())
-                .grow(1.)
-                .min_w(0.)
-                .truncate()
-                .help(&asset.name),
+            if title.contains(' ') {
+                strong(title, 12.5, ink())
+            } else {
+                mono_strong(title, 12., ink())
+            }
+            .grow(1.)
+            .min_w(0.)
+            .truncate()
+            .help(&asset.name),
         );
+        if let Some(word) = status_word(asset) {
+            name = name.child(word.key(format!("asset-status-{}", asset.id)));
+        }
     }
     let confirming = state.ui.confirm_remove.as_deref() == Some(asset.id.as_str());
     if active && !renaming && !confirming {
@@ -521,14 +380,18 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
     }
     let subtitle = if asset.missing {
         "Scan file missing".to_owned()
-    } else if let Some(operation) = &asset.operation {
-        crate::operations::title(operation).to_owned()
-    } else if asset.simulated {
-        format!("Simulated {}", asset.kind.title().to_lowercase())
     } else if !asset.status.is_empty() {
         asset.status.clone()
+    } else if let Some(operation) = &asset.operation {
+        format!(
+            "{} · {}",
+            asset.content,
+            crate::operations::title(operation)
+        )
+    } else if asset.format.is_empty() {
+        asset.content.to_owned()
     } else {
-        asset.kind.title().to_owned()
+        format!("{} · {}", asset.content, asset.format)
     };
     let item = col()
         .key(format!("asset-{}", asset.id))
@@ -566,12 +429,10 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
         })
         .child(name)
         .child(
-            label(
-                subtitle,
-                10.5,
-                if asset.missing { error() } else { muted() },
-            )
-            .pl(if has_children { 47. } else { 22. }),
+            label(subtitle, 11., if asset.missing { error() } else { muted() })
+                .min_w(0.)
+                .truncate()
+                .pl(if has_children { 47. } else { 22. }),
         );
     if confirming {
         return item.child(
@@ -621,6 +482,26 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
         );
     }
     item
+}
+
+/// One word on the right of a tree row for what needs watching: a running job's progress, a
+/// queued or failed job, or a missing file.
+fn status_word(asset: &AssetView) -> Option<El> {
+    if asset.missing {
+        return Some(strong("Missing", 11.5, error()));
+    }
+    let (status, progress) = asset.activity?;
+    Some(match status {
+        JobStatus::Running => match progress {
+            Some(p) => number(format!("{:.0}%", p * 100.), 11.5, forest()),
+            None => strong("Running", 11.5, forest()),
+        },
+        JobStatus::Queued => strong("Queued", 11.5, muted()),
+        JobStatus::Paused => strong("Paused", 11.5, muted()),
+        JobStatus::Failed => strong("Failed", 11.5, error()),
+        JobStatus::Interrupted => strong("Stopped", 11.5, warning()),
+        JobStatus::Completed | JobStatus::Canceled | JobStatus::Unknown => return None,
+    })
 }
 
 /// A child result is listed under its parent, so the parent's name prefix is dropped there.
@@ -689,67 +570,6 @@ fn statusbar(state: &AppState) -> El {
         bar = bar.child(
             label(text, 11., tone).help(project.save_error.as_deref().unwrap_or(&project.path)),
         );
-    }
-    connection_chip(state, bar)
-}
-
-/// The connection's state as a button that does the one thing it still needs, then what the
-/// session runs on, or what still works while it cannot answer.
-fn connection_chip(state: &AppState, mut bar: El) -> El {
-    let needs_login = state.connection_state() == Some(studio_core::connection::State::LoginNeeded);
-    let connection = if needs_login {
-        bar = bar.child(label(state.connection_status(), 11., muted()).key("login-needed"));
-        "Log in…".to_owned()
-    } else {
-        state.connection_status()
-    };
-    // The button does the one thing the project still needs.
-    let results = state.results_folder_needed();
-    let waiting = state.session_waiting();
-    let restarting = waiting == Some(SessionWait::Restarting);
-    bar = bar.child(
-        quiet_button("connections", &connection, false, move |s, tx| {
-            use crate::app::{files::Action, session::ResultsFolder};
-            let action = match results {
-                _ if needs_login => Action::Login,
-                Some(ResultsFolder::Choose | ResultsFolder::Unusable) => {
-                    Action::Browse(crate::app::files::Purpose::Results)
-                }
-                Some(ResultsFolder::Checking) => return,
-                None if restarting => return,
-                None => Action::Connections(false),
-            };
-            s.dispatch(UiAction::Files(action), tx);
-        })
-        .h(24.),
-    );
-    // While the session cannot answer, say what still works rather than its last line.
-    if let Some(wait) = waiting {
-        let text = match wait {
-            SessionWait::Stopped => "Starting it again. Files and queued jobs stay available.",
-            _ => "Files and queued jobs are available meanwhile.",
-        };
-        return bar.child(
-            label(text, 11., muted())
-                .key("session-meanwhile")
-                .truncate()
-                .help(&state.model.backend.status),
-        );
-    }
-    let executor_visible = state.remote_project().is_none()
-        || matches!(
-            state.connection_state(),
-            Some(studio_core::connection::State::Connected(_))
-        );
-    if executor_visible && !state.model.backend.status.is_empty() {
-        bar = bar.child(
-            label(&state.model.backend.status, 11., muted())
-                .truncate()
-                .help(&state.model.backend.status),
-        );
-    }
-    if executor_visible && state.model.backend.ready && !state.model.backend.device.is_empty() {
-        bar = bar.child(label(&state.model.backend.device, 11., muted()));
     }
     bar
 }

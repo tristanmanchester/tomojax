@@ -1099,6 +1099,33 @@ impl AppState {
                             ),
                             method: a.method.clone(),
                             simulated: a.simulated,
+                            content: if a.kind == "feature" {
+                                "Mask"
+                            } else if a.volume().is_some() {
+                                "Volume"
+                            } else if a.kind == "frames" {
+                                "Raw projections"
+                            } else if a.simulated {
+                                "Simulated projections"
+                            } else if a.projections().is_some() || a.kind == "scan" {
+                                "Projections"
+                            } else {
+                                "Result"
+                            },
+                            format: file_format(&a.path.to_string(), a.folder),
+                            activity: p
+                                .document
+                                .jobs
+                                .iter()
+                                .filter(|job| job.inputs.iter().any(|i| i.asset == a.id))
+                                .max_by_key(|job| job.submitted)
+                                .filter(|job| {
+                                    !matches!(
+                                        job.status,
+                                        JobStatus::Completed | JobStatus::Canceled
+                                    )
+                                })
+                                .map(|job| (job.status, job.progress)),
                             operation: if a.is_result() {
                                 p.document
                                     .jobs
@@ -1216,4 +1243,25 @@ fn registered_plane_kind(array: &ArrayDescriptor) -> Option<PlaneKind> {
             "x" => Some(PlaneKind::Sagittal),
             _ => None,
         })
+}
+
+/// The format a project item was read from, named as people know it.
+fn file_format(path: &str, folder: bool) -> &'static str {
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "nxs" | "nx" => "NeXus",
+        "h5" | "hdf" | "hdf5" => "HDF5",
+        "tif" | "tiff" => "TIFF stack",
+        _ if folder => "Image folder",
+        "npy" => "NumPy",
+        "xtekct" | "xtekvolume" => "Nikon",
+        "txrm" | "txm" => "Zeiss",
+        "log" => "SkyScan",
+        "edf" => "ESRF EDF",
+        "mat" => "MATLAB",
+        _ => "",
+    }
 }
