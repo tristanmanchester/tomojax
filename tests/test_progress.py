@@ -663,7 +663,7 @@ def test_load_reports_completed_views_and_fused_corrections(tmp_path, monkeypatc
 
     path = tmp_path / "raw.nxs"
     write_raw_nxtomo(path)
-    monkeypatch.setattr("tomojax.corrections._engine._SIMPLE_FRAME_BYTES", 16)
+    monkeypatch.setattr("tomojax.corrections._engine._BATCH_BYTES", 16)
     owner, events, token = get_ident(), [], progress.Control()
     workers = set(threading.enumerate())
 

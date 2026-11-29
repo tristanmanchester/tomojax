@@ -494,7 +494,7 @@ def test_raw_partitions_stage_counts_and_only_transfer_bracketing_flats(tmp_path
     reference = evaluate(replace(scan, projections=data), tmp_path)
     plane = data[0].nbytes
     monkeypatch.setattr("tomojax._workflow.evaluation._PARTITION_BYTES", plane)
-    monkeypatch.setattr("tomojax.corrections._engine._SIMPLE_FRAME_BYTES", plane)
+    monkeypatch.setattr("tomojax.corrections._engine._BATCH_BYTES", plane)
     transfer = jax.device_put
     corrected = tj.Frames.corrected
 

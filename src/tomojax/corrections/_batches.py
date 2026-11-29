@@ -49,8 +49,10 @@ def _shaped(value: object) -> TypeGuard[_Shaped]:
 class HostCopies(AbstractContextManager["HostCopies"]):
     """Join every submitted download before its producer releases its buffers.
 
-    Downloads land in their host targets in row bands on several threads: filling
-    a new host stack is bound by first-touch page faults, which one core takes in turn.
+    Downloads land in their host targets in bands on several threads: filling a
+    new host stack is bound by first-touch page faults, which one core takes in
+    turn. Bands are of whole views where there are enough views, so that each
+    band of a stack in a file is one write.
     """
 
     def __init__(self) -> None:
@@ -65,8 +67,8 @@ class HostCopies(AbstractContextManager["HostCopies"]):
         """Copy the submitted ``batch`` into ``target``, a host array of its shape."""
         host: np.ndarray = np.asarray(batch)
         del self.pending[id(batch)]
-        axis = int(target.shape[1] > target.shape[0])
         parts = min(HOST_THREADS, host.nbytes // _COPY_BYTES)
+        axis = int(len(target) < min(parts, len(target[0])))
 
         def copy(band: slice) -> None:
             key = (slice(None),) * axis + (band,)

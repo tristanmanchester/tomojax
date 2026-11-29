@@ -248,7 +248,7 @@ def test_automatic_batch_budget_preserves_workspace_steps() -> None:
     # check-public-imports: allow-private
     from tomojax.corrections._engine import frame_batch_size
 
-    assert frame_batch_size(1000, 512, 512, ()) == 32
+    assert frame_batch_size(1000, 512, 512, ()) == 256
     assert frame_batch_size(7, 512, 512, ()) == 7
     assert frame_batch_size(10, 4096, 4096, ()) == 1
     phase = Paganin(delta_beta=100, distance=0.1, energy_kev=20, pixel_size=1e-6)
