@@ -402,20 +402,7 @@ impl AppState {
                 self.edit_connection(name)?;
                 tx.focus_when_shown("host", true);
             }
-            Action::Save => {
-                let (name, profile) = self.connection_draft()?;
-                let before = Profile::load(&name).ok();
-                Profile::save(&name, self.files.original.as_ref(), &profile)
-                    .map_err(|e| e.to_string())?;
-                // The project's own connection runs with what was saved: reconnect it, so a
-                // new interpreter or launcher is what the session and its jobs use.
-                if self.remote_project() == Some(name.as_str())
-                    && before.is_none_or(|before| !before.same_session(&profile))
-                {
-                    self.select_project_source();
-                }
-                self.file_action(Action::Connections(self.files.creating), tx)?;
-            }
+            Action::Save => self.save_connection(tx)?,
             Action::Retry => {
                 if let Some(owner) = self.engine.owner_mut() {
                     owner.retry_now();
@@ -456,6 +443,21 @@ impl AppState {
             Action::Download | Action::Upload => self.transfer_dialog(action, tx)?,
         }
         Ok(())
+    }
+
+    /// Save the connection form. The project's own connection runs with what was saved:
+    /// a new interpreter, launcher or job options reconnect it, so the session and its
+    /// jobs use them.
+    fn save_connection(&mut self, tx: &mut Tx) -> Result<(), String> {
+        let (name, profile) = self.connection_draft()?;
+        let before = Profile::load(&name).ok();
+        Profile::save(&name, self.files.original.as_ref(), &profile).map_err(|e| e.to_string())?;
+        if self.remote_project() == Some(name.as_str())
+            && before.is_none_or(|before| !before.same_session(&profile))
+        {
+            self.select_project_source();
+        }
+        self.file_action(Action::Connections(self.files.creating), tx)
     }
 
     fn choose_connection(&mut self, connection: Option<String>) -> Result<(), String> {

@@ -36,6 +36,40 @@ fn is_hdf5(path: &Path) -> bool {
         })
 }
 
+/// Frames of each image key (sample 0, flat 1, dark 2) and the first sample frame,
+/// leaving out those an `image_key_control` beside the keys marks as return or
+/// alignment images (-1).
+fn key_counts(file: &hdf5::File, path: &str) -> Result<([usize; 3], Option<usize>), String> {
+    let read = |name: &str| -> Result<Vec<i64>, String> {
+        file.dataset(name)
+            .and_then(|keys| keys.read_raw::<i64>())
+            .map_err(|error| error.to_string())
+    };
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let control_path = format!("{folder}/image_key_control");
+    let control = if file.link_exists(&control_path) {
+        Some(read(&control_path)?)
+    } else {
+        None
+    };
+    let mut counts = [0usize; 3];
+    let mut first = None;
+    for (i, key) in read(path)?.iter().enumerate() {
+        let kept = control
+            .as_ref()
+            .is_none_or(|values| values.get(i) != Some(&-1));
+        if let Ok(kind @ 0..=2) = usize::try_from(*key)
+            && kept
+        {
+            counts[kind] += 1;
+            if kind == 0 && first.is_none() {
+                first = Some(i);
+            }
+        }
+    }
+    Ok((counts, first))
+}
+
 /// Fast first-image metadata for standard NXtomo layouts. No pixel datasets or
 /// coordinate vectors are read; the full worker inspection remains an explicit audit.
 pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
@@ -104,44 +138,12 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
         .filter(|name| file.link_exists(name))
         .or_else(|| frames.and_then(|frames| only_per_frame(&file, "image_key", frames)));
     let key_found = image_key.is_some();
-    let read_keys = |name: &str| -> Result<Option<Vec<i64>>, String> {
-        if !file.link_exists(name) {
-            return Ok(None);
+    let (counts, first_sample) = match &image_key {
+        Some(path) => {
+            let (counts, first) = key_counts(&file, path)?;
+            (Some(counts), first)
         }
-        file.dataset(name)
-            .and_then(|keys| keys.read_raw::<i64>())
-            .map(Some)
-            .map_err(|error| error.to_string())
-    };
-    // Frames of each image key (sample 0, flat 1, dark 2), leaving out those the
-    // control marks as return or alignment images.
-    let (counts, first_sample) = if let Some(path) = &image_key {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let control = read_keys(&format!("{folder}/image_key_control"))?;
-        let keys = file
-            .dataset(path)
-            .and_then(|d| d.read_raw::<i64>())
-            .map_err(|e| e.to_string())?;
-        let kept = |i: usize| {
-            control
-                .as_ref()
-                .is_none_or(|values| values.get(i) != Some(&-1))
-        };
-        let mut counts = [0usize; 3];
-        let mut first = None;
-        for (i, key) in keys.iter().enumerate() {
-            if let Ok(kind @ 0..=2) = usize::try_from(*key)
-                && kept(i)
-            {
-                counts[kind] += 1;
-                if kind == 0 && first.is_none() {
-                    first = Some(i);
-                }
-            }
-        }
-        (Some(counts), first)
-    } else {
-        (None, None)
+        None => (None, None),
     };
     let sample_count = counts.map(|c| c[0]);
     let flat_count = counts.map(|c| c[1]);

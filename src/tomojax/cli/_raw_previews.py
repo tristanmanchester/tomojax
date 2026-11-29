@@ -1,0 +1,110 @@
+"""The scan a reconstruction, alignment or preview reads, raw frames corrected for previews."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import msgspec
+
+import tomojax as tj
+from tomojax.cli import operations as op
+from tomojax.cli._arguments import arguments, scan_layout, scan_source, source
+from tomojax.corrections import Step
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from tomojax.cli import execution as ex
+
+
+type Fitted = op.Reconstruct | op.Slice | op.Align | op.AlignPreview
+
+# Fields of a fitted operation that are not keyword options of its library call.
+NOT_OPTIONS = (
+    "source",
+    "axis",
+    "index",
+    "centers",
+    "checkpoint",
+    "binning",
+    "corrections",
+    "epsilon",
+    "flat_weights",
+)
+
+# Detector rows corrected around an axial preview plane: enough for row-wise steps and
+# the reconstruction's interpolation, or for the neighbours a 2-D step reads.
+_ROWS = 8
+_ROWS_2D = 64
+
+
+def fit_scan(
+    operation: Fitted,
+    context: ex.ExecutionContext,
+    *,
+    layout_only: bool,
+    options: Mapping[str, object],
+) -> tuple[tj.Scan, Fitted, int | None]:
+    """The scan ``operation`` reads, the operation to run on it and a preview plane's index.
+
+    Checking settings or planning on raw frames reads the corrected scan's layout. A slice
+    or centre-sweep preview of raw frames corrects them first, as Correct would; its plane
+    keeps the returned index in the scan's grid. Reconstructing or aligning raw frames
+    asks for the correction.
+    """
+    match source(operation.source, context, kinds=(tj.Scan, tj.Frames), layout_only=layout_only):
+        case tj.Scan() as scan:
+            return scan, operation, None
+        case tj.Frames() as frames:
+            if layout_only:
+                return scan_layout(frames, raw=True), operation, None
+            if not isinstance(operation, op.Slice):
+                return scan_source(operation.source, context), operation, None
+            scan, plane = preview_scan(
+                frames, operation, correction_steps(operation, context), options
+            )
+            return scan, plane, operation.index
+    raise TypeError("expected a scan or frames")
+
+
+def correction_steps(operation: op.Slice, context: ex.ExecutionContext) -> tuple[Step, ...]:
+    """The preview's corrections as library steps, decoded as Correct decodes them."""
+    names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")
+    steps: tuple[Step, ...] = arguments(operation, context, omit=names)["corrections"]
+    return steps
+
+
+def preview_scan(
+    frames: tj.Frames,
+    operation: op.Slice,
+    steps: tuple[Step, ...],
+    options: Mapping[str, object],
+) -> tuple[tj.Scan, op.Slice]:
+    """Correct raw frames for a slice or centre-sweep preview, and the plane's index on them.
+
+    An axial plane of an unposed parallel-beam scan on its own grid needs only the
+    detector rows around it, so only those are read and corrected, and the plane is
+    reconstructed on the band's grid. Otherwise every frame is corrected.
+    """
+    geometry = frames.geometry
+    rows = geometry.detector.nv
+    band = (
+        operation.axis == "z"
+        and type(geometry) is tj.ParallelGeometry
+        and options.get("grid") is None
+        and options.get("region") is None
+        and geometry.grid.nz == rows
+        and operation.index < rows
+    )
+    if not band:
+        return frames.corrected(
+            *steps, epsilon=operation.epsilon, flat_weights=operation.flat_weights
+        ), operation
+    half = _ROWS if all(step.whole_rows for step in steps) else _ROWS_2D
+    first = max(0, operation.index - half)
+    stop = min(rows, operation.index + half + 1)
+    window = frames.cropped(slice(first, stop), slice(None))
+    return (
+        window.corrected(*steps, epsilon=operation.epsilon, flat_weights=operation.flat_weights),
+        msgspec.structs.replace(operation, index=operation.index - first),
+    )

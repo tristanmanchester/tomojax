@@ -45,19 +45,17 @@ def slice_product(
     plan = plans[0]
     axis, index = command.axis, command.index
     write = partial(stage_array, context)
-    if isinstance(command, op.CenterSweep):
-        pixels = interactive.resolved_sweep(plans, axis, index)
-        leading = (
-            Axis("center", "detector", "pixel", Coordinates(write(np.asarray(command.centers)))),
-        )
-        product = p.Sweep
-    else:
-        pixels = interactive.resolved_slice(plan, axis, index)
-        leading = ()
-        product = p.PlaneResult
+    sweep = isinstance(command, op.CenterSweep)
+    leading = (
+        (Axis("center", "detector", "pixel", Coordinates(write(np.asarray(command.centers)))),)
+        if isinstance(command, op.CenterSweep)
+        else ()
+    )
     unit = unit_of(plan.scan)
     sample = registered_plane(
-        pixels,
+        interactive.resolved_sweep(plans, axis, index)
+        if sweep
+        else interactive.resolved_slice(plan, axis, index),
         volume_axes(plan.scan.grid, unit),
         plane_dimension(plan.scan.grid, axis, index),
         index,
@@ -69,7 +67,8 @@ def slice_product(
             sample,
             fixed=tuple(msgspec.structs.replace(f, index=registered) for f in sample.fixed),
         )
-    return product(sample.store(write))
+    stored = sample.store(write)
+    return p.Sweep(stored) if sweep else p.PlaneResult(stored)
 
 
 def correction_product(
