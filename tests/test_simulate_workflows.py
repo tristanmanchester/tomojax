@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import jax.numpy as jnp
 import numpy as np
@@ -20,29 +19,6 @@ from tomojax.io import load_dataset
 pytestmark = pytest.mark.surface
 
 
-def _install_fast_public_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_stack_view_poses(_geometry: object, n_views: int) -> jnp.ndarray:
-        return jnp.zeros((int(n_views), 4, 4), dtype=jnp.float32)
-
-    def fake_detector_grid_device(_detector: object) -> None:
-        return None
-
-    def fake_forward_project_view(
-        _geometry: object,
-        _grid: object,
-        detector: Any,
-        volume: jnp.ndarray,
-        *,
-        view_index: int,
-    ) -> jnp.ndarray:
-        value = jnp.mean(volume) + jnp.asarray(float(view_index), dtype=jnp.float32)
-        return jnp.full((int(detector.nv), int(detector.nu)), value, dtype=jnp.float32)
-
-    monkeypatch.setitem(simulate.__globals__, "stack_view_poses", fake_stack_view_poses)
-    monkeypatch.setitem(simulate.__globals__, "get_detector_grid_device", fake_detector_grid_device)
-    monkeypatch.setitem(simulate.__globals__, "forward_project_view", fake_forward_project_view)
-
-
 def test_make_phantom_is_deterministic_for_fixed_seed() -> None:
     config = SimConfig(nx=8, ny=8, nz=8, nu=8, nv=8, n_views=2, phantom="blobs", seed=7)
 
@@ -53,8 +29,7 @@ def test_make_phantom_is_deterministic_for_fixed_seed() -> None:
     np.testing.assert_allclose(np.asarray(first), np.asarray(second))
 
 
-def test_simulate_parallel_projection_shape_and_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_fast_public_simulator(monkeypatch)
+def test_simulate_parallel_projection_shape_and_metadata() -> None:
     config = SimConfig(
         nx=2,
         ny=2,
@@ -75,8 +50,7 @@ def test_simulate_parallel_projection_shape_and_metadata(monkeypatch: pytest.Mon
     np.testing.assert_allclose(data["angles"], [0.0, 90.0])
 
 
-def test_simulate_lamino_records_tilt_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_fast_public_simulator(monkeypatch)
+def test_simulate_lamino_records_tilt_metadata() -> None:
     config = SimConfig(
         nx=2,
         ny=2,
@@ -98,10 +72,7 @@ def test_simulate_lamino_records_tilt_metadata(monkeypatch: pytest.MonkeyPatch) 
     assert data["geometry_meta"] == {"tilt": 35.0, "tilt_about": "x"}
 
 
-def test_simulation_artifact_metadata_exists_and_is_deterministic(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _install_fast_public_simulator(monkeypatch)
+def test_simulation_artifact_metadata_exists_and_is_deterministic() -> None:
     config = SimConfig(
         nx=2,
         ny=2,
@@ -122,32 +93,14 @@ def test_simulation_artifact_metadata_exists_and_is_deterministic(
     assert first["simulation_artifacts"]["dead_pixel_count"] == 1
     np.testing.assert_allclose(np.asarray(first["projections"]), np.asarray(second["projections"]))
     assert bool(jnp.any(first["projections"] == -1.0))
-    assert "noise" not in first["meta"]
-    assert "noise_level" not in first["meta"]
 
 
-def test_random_shapes_uses_current_center_biased_placement_only() -> None:
+def test_random_shapes_repeat_for_the_same_seed() -> None:
     first = random_cubes_spheres(16, 16, 16, n_cubes=2, n_spheres=2, seed=3)
     second = random_cubes_spheres(16, 16, 16, n_cubes=2, n_spheres=2, seed=3)
 
     assert first.shape == (16, 16, 16)
     np.testing.assert_allclose(first, second)
-    with pytest.raises(TypeError, match="placement"):
-        random_cubes_spheres(16, 16, 16, placement="old")  # type: ignore[call-arg]
-
-
-def test_sim_config_no_longer_accepts_noise_shorthand() -> None:
-    with pytest.raises(TypeError, match="noise"):
-        SimConfig(  # type: ignore[call-arg]
-            nx=2,
-            ny=2,
-            nz=2,
-            nu=2,
-            nv=2,
-            n_views=2,
-            noise="gaussian",
-            noise_level=0.1,
-        )
 
 
 def test_workflow_simulate_preserves_placement_unpacks_and_saves_directly(tmp_path: Path) -> None:

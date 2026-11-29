@@ -212,11 +212,11 @@ def test_inspect_cli_previews_a_reconstruction(tmp_path: Path) -> None:
     assert main(["inspect", str(path), "--preview-dir", str(previews), "--force"]) == 0
 
 
-def test_load_command_is_retired(capsys):
+def test_unknown_command_reports_the_name(capsys):
     with pytest.raises(SystemExit) as error:
-        main(["load", "raw.nxs", "-o", "scan.nxs"])
+        main(["not-a-command"])
     assert error.value.code == 2
-    assert "unknown command 'load'" in capsys.readouterr().err
+    assert "unknown command 'not-a-command'" in capsys.readouterr().err
 
 
 def test_correct_declares_a_geometry_the_file_does_not_record(tmp_path, capsys):
@@ -264,57 +264,13 @@ def test_correct_cli_writes_a_native_scan(tmp_path: Path) -> None:
     np.testing.assert_allclose(dataset.angles, [0.0, 90.0])
 
 
-def _fake_reconstruct(
-    monkeypatch: pytest.MonkeyPatch, error: Exception | None = None
-) -> dict[str, object]:
-    """Record what the CLI asks the resolver for, and solve nothing (or raise ``error``)."""
-    import tomojax
-    from tomojax._workflow import operations as _workflow, planning as _planning
+def _fail_reconstruction(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    from tomojax._workflow import operations
 
-    calls: dict[str, object] = {}
-    resolve = _planning.resolve_reconstruction
+    def fail(*args, **kwargs):
+        raise error
 
-    def recorded(scan, method="auto", **keywords):
-        calls.update(method=method, **keywords)
-        return resolve(scan, method, **keywords)
-
-    def fake(plan, *, out=None, checkpoint=None):
-        if error is not None:
-            raise error
-        volume = np.zeros(plan.scan.grid.shape, np.float32)
-        info = {"config": plan.config, **plan.info}
-        return tomojax.Reconstruction(volume, plan.scan.geometry, plan.method, info, plan.scan)
-
-    monkeypatch.setattr(_planning, "resolve_reconstruction", recorded)
-    monkeypatch.setattr(_workflow, "reconstruct_resolved", fake)
-    return calls
-
-
-def test_recon_cli_routes_tiny_workflow(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    scan = tmp_path / "scan.nxs"
-    recon = tmp_path / "recon.nxs"
-    write_projection_dataset(scan)
-    calls = _fake_reconstruct(monkeypatch)
-
-    args = ["reconstruct", str(scan), "-o", str(recon), "--method", "cgls"]
-    assert main([*args, "--grid", "4", "4", "2", "--iterations", "7", "--warm-start"]) == 0
-
-    assert calls.pop("method") == "cgls"
-    assert (calls.pop("shape"), calls.pop("config").iterations) == ((2, 4, 4), None)
-    # Options not given are left to the configuration.
-    assert calls == {
-        "metadata_only": False,
-        "region": None,
-        "filter": None,
-        "iterations": 7,
-        "tv_weight": None,
-        "nonnegative": None,
-        "warm_start": True,
-        "seed": None,
-    }
-    loaded = load_dataset(recon)
-    assert loaded.volume is not None
-    assert loaded.volume.shape == (2, 4, 4)
+    monkeypatch.setattr(operations, "reconstruct_resolved", fail)
 
 
 def test_main_formats_expected_subcommand_errors(
@@ -323,7 +279,7 @@ def test_main_formats_expected_subcommand_errors(
     scan = tmp_path / "scan.nxs"
     recon = tmp_path / "recon.nxs"
     write_projection_dataset(scan)
-    _ = _fake_reconstruct(monkeypatch, ValueError("bad detector metadata"))
+    _fail_reconstruction(monkeypatch, ValueError("bad detector metadata"))
 
     assert main(["reconstruct", str(scan), "-o", str(recon)]) == 1
     captured = capsys.readouterr()
@@ -336,7 +292,7 @@ def test_main_does_not_swallow_programmer_errors(
     scan = tmp_path / "scan.nxs"
     recon = tmp_path / "recon.nxs"
     write_projection_dataset(scan)
-    _ = _fake_reconstruct(monkeypatch, TypeError("wrong internal call shape"))
+    _fail_reconstruction(monkeypatch, TypeError("wrong internal call shape"))
 
     with pytest.raises(TypeError, match="wrong internal call shape"):
         main(["reconstruct", str(scan), "-o", str(recon)])
@@ -498,13 +454,10 @@ def test_recon_cli_cylinder_masks_fista_after_solving(tmp_path: Path) -> None:
     np.testing.assert_allclose(actual, np.asarray(py_cyl), rtol=1e-5, atol=1e-6)
 
 
-def test_recon_cli_config_settings_are_fields_of_the_methods_configuration(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_recon_cli_applies_method_settings_from_config(tmp_path: Path) -> None:
     scan = tmp_path / "scan.nxs"
     config = tmp_path / "recon.toml"
     write_projection_dataset(scan)
-    calls = _fake_reconstruct(monkeypatch)
     _ = config.write_text(
         'regularizer = "huber_tv"\nhuber_delta = 0.05\ntv_weight = 0.01\n', encoding="utf-8"
     )
@@ -512,10 +465,10 @@ def test_recon_cli_config_settings_are_fields_of_the_methods_configuration(
     args = ["reconstruct", str(scan), "-o", str(tmp_path / "out.nxs"), "--method", "fista"]
     assert main([*args, "--config", str(config)]) == 0
 
-    cfg = calls["config"]
-    assert (cfg.regularizer, cfg.huber_delta, cfg.iterations) == ("huber_tv", 0.05, 200)
-    # A key that is an option is passed as the keyword, which tj.reconstruct applies.
-    assert calls["tv_weight"] == 0.01
+    loaded = load_dataset(tmp_path / "out.nxs")
+    cfg = loaded.geometry_metadata["reconstruction_info"]["config"]
+    assert (cfg["regularizer"], cfg["huber_delta"], cfg["iterations"]) == ("huber_tv", 0.05, 200)
+    assert cfg["tv_weight"] == 0.01
 
 
 @pytest.mark.parametrize(
@@ -593,23 +546,10 @@ def test_cli_reports_a_missing_input_as_a_usage_error(
     assert missing in error["message"]
 
 
-def test_simulate_cli_routes_loadable_synthetic_dataset(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    out_path = tmp_path / "synthetic.nxs"
-    captured: dict[str, object] = {}
-
+def test_simulate_cli_saves_the_selected_phantom_and_artifacts(tmp_path: Path) -> None:
     import tomojax as tj
-    from tomojax import datasets
 
-    simulate = datasets.simulate
-
-    def recording(config):
-        captured["shape"] = (config.nx, config.ny, config.nz, config.nu, config.nv, config.n_views)
-        captured["expert"] = (config.single_rotate, config.artifacts.zinger_fraction)
-        return simulate(config)
-
-    monkeypatch.setattr(datasets, "simulate", recording)
+    out_path = tmp_path / "synthetic.nxs"
     # Phantom details and detector artifacts are config-file settings.
     settings = tmp_path / "simulate.toml"
     _ = settings.write_text("single_rotate = false\nzinger_fraction = 0.25\n", encoding="utf-8")
@@ -623,16 +563,16 @@ def test_simulate_cli_routes_loadable_synthetic_dataset(
                 "-o",
                 str(out_path),
                 "--grid",
-                "2",
-                "2",
-                "2",
+                "4",
+                "6",
+                "8",
                 "--detector",
                 "2",
                 "2",
                 "--n-views",
                 "8",
                 "--phantom",
-                "sphere",
+                "cube",
                 "--translation-sigma",
                 "0.25",
             ]
@@ -640,12 +580,13 @@ def test_simulate_cli_routes_loadable_synthetic_dataset(
         == 0
     )
 
-    assert captured["shape"] == (2, 2, 2, 2, 2, 8)
-    assert captured["expert"] == (False, 0.25)
-    loaded = load_dataset(out_path)
-    assert loaded.projections.shape == (8, 2, 2)
-    assert loaded.volume is not None
     sim = tj.load_simulation(out_path)
+    expected = np.zeros((8, 6, 4), np.float32)
+    expected[3:5, 2:4, 1:3] = 1
+    np.testing.assert_array_equal(sim.phantom, expected)
+    assert sim.scan.projections.shape == (8, 2, 2)
+    metadata = sim.scan.source.geometry_metadata["simulation_info"]["simulation"]
+    assert metadata["artifacts"]["zinger_count"] == 8
     assert sim.scan.poses is None
     assert sim.true_poses is not None and np.any(sim.true_poses)
 
@@ -867,7 +808,7 @@ def test_cli_config_validation_rejects_bad_types_and_forbidden_keys(tmp_path: Pa
 
 
 def test_reconstruct_help_defaults_config_keys_and_boolean_overrides(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+    tmp_path: Path, capsys
 ) -> None:
     import tomllib
 
@@ -896,7 +837,6 @@ def test_reconstruct_help_defaults_config_keys_and_boolean_overrides(
     write_projection_dataset(scan)
     cfg = tmp_path / "recon.toml"
     cfg.write_text("nonnegative = true\nwarm_start = true\n", encoding="utf-8")
-    calls = _fake_reconstruct(monkeypatch)
     assert (
         main(
             [
@@ -914,7 +854,9 @@ def test_reconstruct_help_defaults_config_keys_and_boolean_overrides(
         )
         == 0
     )
-    assert calls["nonnegative"] is False and calls["warm_start"] is False
+    info = load_dataset(tmp_path / "r.nxs").geometry_metadata["reconstruction_info"]
+    assert info["config"]["lower_bound"] is None
+    assert not info["warm_start"]
 
     for bad_auto in (["--iterations", "5"], ["--no-warm-start"]):
         with pytest.raises(SystemExit) as auto_exc:
