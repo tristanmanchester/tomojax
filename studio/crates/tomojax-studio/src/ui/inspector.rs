@@ -504,8 +504,7 @@ fn explore(state: &AppState) -> El {
         }
         sections.push(section("Measure", measure));
     }
-    // The planes of a volume fold the display to one line above the tools, as recipe steps
-    // do, so the tools stay in reach; their readouts follow them.
+    // A volume's planes fold the display above the tools, as recipe steps do.
     if super::viewer::shows_volume(state)
         && state.ui.volume_mode == VolumeMode::Planes
         && kind.axis().is_some()
