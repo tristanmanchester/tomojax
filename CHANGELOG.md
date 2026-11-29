@@ -11,6 +11,9 @@
 - **Process** in a project with no scans asks for a scan instead of showing the old **Open & calibrate** form, selecting a result opens it in **Explore**, and the inspector's heading reads **Process** like its tab.
 - **Session resources…** and the job resources open with the connection's own partition, cores, memory and time from the moment a project opens, instead of one core, 2 GB and an hour or an empty form.
 - A queued Slurm job says why it waits in words ("other jobs are ahead of it") and when Slurm expects it to start, instead of "((Priority))".
+- A run of several steps says which step it is on (**Correcting**, **Aligning**, **Reconstructing**) and the task within it in **Activity** and **Jobs**, instead of only where it runs.
+- A volume opens on its middle slices, also when it is chosen while a step's preview is showing, and the side planes of a large reconstruction on a network file system appear in about a second instead of over a minute: the worker reads a plane across a contiguous volume in parallel.
+- A raw scan's view count leaves out its flats and darks above the image and on a volume's recipe strip.
 
 ## 1.0.0rc12 (2026-11-29)
 
