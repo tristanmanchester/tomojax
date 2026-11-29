@@ -7,11 +7,16 @@ constructors, and compares projections of a random volume through both. A tilted
 axis is a laminography geometry with that tilt.
 """
 
-from bench.fit_alignment import make_case
+from pathlib import Path
+import sys
+
 import numpy as np
 import pytest
 
 import tomojax as tj
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+from fit_alignment import make_case
 
 
 def _fitted(case, geometry, name):
