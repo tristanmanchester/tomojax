@@ -407,6 +407,7 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
     let same_units =
         plane.axes[0].unit == plane.axes[1].unit && plane.axes[0].frame == plane.axes[1].frame;
     let mut view = PlaneView {
+        reversed: plane.axes.each_ref().map(|axis| axis.spacing < 0.),
         available: true,
         pixel_shape: plane.source_shape,
         spacing: if same_units {
@@ -496,4 +497,39 @@ fn default_python() -> PathBuf {
         .and_then(|exe| Some(exe.parent()?.join(name)))
         .filter(|beside| beside.is_file())
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "python" } else { "python3" }))
+}
+
+pub(super) fn volume_view(volume: &crate::imaging::VolumeData) -> PlaneView {
+    let statistics = &volume.statistics;
+    let bins = statistics.histogram.len().max(1);
+    PlaneView {
+        available: true,
+        pixel_shape: [volume.shape[1], volume.shape[2]],
+        reversed: [false; 2],
+        spacing: [volume.spacing[1], volume.spacing[0]],
+        axes: ["y".into(), "x".into()],
+        units: volume.value_unit.clone(),
+        index: 0,
+        count: 1,
+        quality: if volume.stride == 1 {
+            "full resolution".into()
+        } else {
+            format!("preview showing 1 in {} pixels", volume.stride)
+        },
+        range: [statistics.min as f64, statistics.max as f64],
+        histogram: statistics.histogram.clone(),
+        histogram_edges: (0..=bins)
+            .map(|i| {
+                statistics.min as f64
+                    + (statistics.max - statistics.min) as f64 * i as f64 / bins as f64
+            })
+            .collect(),
+        statistics: Some(Statistics {
+            min: statistics.min as f64,
+            max: statistics.max as f64,
+            mean: statistics.mean,
+            std: statistics.std,
+            sampled_pixels: statistics.finite_count,
+        }),
+    }
 }

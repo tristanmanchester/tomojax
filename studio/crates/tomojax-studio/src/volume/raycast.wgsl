@@ -26,6 +26,27 @@ fn density(p: vec3<f32>) -> f32 {
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), c > vec3(0.04045));
 }
+fn shade(value: f32, p: vec3<f32>, direction: vec3<f32>, voxel: vec3<f32>, optical_depth: f32) -> vec4<f32> {
+    let delta = 1. / u.dimensions.xyz;
+    let light = normalize(-u.forward.xyz + vec3(-0.3, 0.2, 0.6));
+    let scalar = clamp((value - u.right.w) / (u.up.w - u.right.w), 0., 1.);
+    let material = textureSampleLevel(transfer, linear_sampler, vec2(scalar, 0.5), 0.);
+    let alpha = 1. - exp(-max(material.a, 0.) * optical_depth);
+    if alpha <= 0.0001 { return vec4(0.); }
+    var color = srgb_to_linear(material.rgb);
+    if u.lighting.w > 0.5 {
+        let gradient = vec3(density(p + vec3(delta.x,0.,0.)) - density(p - vec3(delta.x,0.,0.)),
+            density(p + vec3(0.,delta.y,0.)) - density(p - vec3(0.,delta.y,0.)),
+            density(p + vec3(0.,0.,delta.z)) - density(p - vec3(0.,0.,delta.z))) / (2. * voxel);
+        var normal = -direction;
+        if dot(gradient, gradient) > 1.e-10 { normal = -normalize(gradient); }
+        if dot(normal, -direction) < 0. { normal = -normal; }
+        let lambert = max(dot(normal, light), 0.);
+        let highlight = pow(max(dot(normal, normalize(light - direction)), 0.), 28.);
+        color = color * (u.lighting.x + u.lighting.y * lambert) + vec3(u.lighting.z * highlight);
+    }
+    return vec4(color * alpha, alpha);
+}
 @fragment fn fs(input: Vertex) -> @location(0) vec4<f32> {
     let screen = vec2((input.uv.x * 2. - 1.) * u.eye.w, 1. - input.uv.y * 2.);
     let direction = normalize(u.forward.xyz + u.forward.w * (screen.x * u.right.xyz + screen.y * u.up.xyz));
@@ -42,36 +63,26 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let voxel = u.extent.xyz / u.dimensions.xyz;
     let desired_step = min(min(voxel.x, voxel.y), voxel.z) * u.dimensions.w;
     let step = max(desired_step, (leave - enter) / u.clip_max.w);
+    var peak = -2.e20;
+    var peak_position = vec3(0.);
     var t = enter;
     var accumulated = vec4(0.);
-    let delta = 1. / u.dimensions.xyz;
-    let light = normalize(-u.forward.xyz + vec3(-0.3, 0.2, 0.6));
     for (var i = 0u; i < 768u; i += 1u) {
         if t >= leave || accumulated.a > 0.99 { break; }
         let segment = min(step, leave - t);
         let p = (u.eye.xyz + (t + segment * 0.5) * direction) / u.extent.xyz + 0.5;
         let value = density(p);
         if value >= -1.e20 && value <= 1.e20 {
-            let scalar = clamp((value - u.right.w) / (u.up.w - u.right.w), 0., 1.);
-            let material = textureSampleLevel(transfer, linear_sampler, vec2(scalar, 0.5), 0.);
-            let alpha = 1. - exp(-max(material.a, 0.) * u.extent.w * segment * 80.);
-            if alpha > 0.0001 {
-                var color = srgb_to_linear(material.rgb);
-                if u.lighting.w > 0.5 {
-                    let gradient = vec3(density(p + vec3(delta.x,0.,0.)) - density(p - vec3(delta.x,0.,0.)),
-                        density(p + vec3(0.,delta.y,0.)) - density(p - vec3(0.,delta.y,0.)),
-                        density(p + vec3(0.,0.,delta.z)) - density(p - vec3(0.,0.,delta.z))) / (2. * voxel);
-                    var normal = -direction;
-                    if dot(gradient, gradient) > 1.e-10 { normal = -normalize(gradient); }
-                    if dot(normal, -direction) < 0. { normal = -normal; }
-                    let lambert = max(dot(normal, light), 0.);
-                    let highlight = pow(max(dot(normal, normalize(light - direction)), 0.), 28.);
-                    color = color * (u.lighting.x + u.lighting.y * lambert) + vec3(u.lighting.z * highlight);
-                }
-                accumulated += vec4(color * alpha, alpha) * (1. - accumulated.a);
+            if u.clip_min.w > 0.5 {
+                if value > peak { peak = value; peak_position = p; }
+            } else {
+                accumulated += shade(value, p, direction, voxel, u.extent.w * segment * 80.) * (1. - accumulated.a);
             }
         }
         t += segment;
+    }
+    if u.clip_min.w > 0.5 && peak >= -1.e20 {
+        return shade(peak, peak_position, direction, voxel, u.extent.w);
     }
     return accumulated;
 }

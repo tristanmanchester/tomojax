@@ -448,7 +448,12 @@ pub struct Workspace {
     pub colormap: String,
     pub invert: bool,
     pub camera: [f32; 2],
-    pub clip: [f32; 3],
+    #[serde(default)]
+    pub opacity_curve: Option<[f32; 3]>,
+    #[serde(default)]
+    pub brightest: bool,
+    #[serde(default)]
+    pub only_box: bool,
     pub density: f32,
     #[serde(default)]
     pub threshold: f32,

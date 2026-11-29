@@ -18,10 +18,11 @@ impl AppState {
                 | UiAction::Zoom { .. }
                 | UiAction::FitView
                 | UiAction::CameraDrag { .. }
-                | UiAction::SetClip { .. }
+                | UiAction::SetOpacityCurve(_)
+                | UiAction::SetBrightest(_)
+                | UiAction::SetOnlyBox(_)
                 | UiAction::SetDensity(_)
                 | UiAction::SetLighting(_)
-                | UiAction::SetThreshold(_)
                 | UiAction::SetInspectTool(_)
                 | UiAction::MeasureDrag { .. }
                 | UiAction::CancelMeasurement
@@ -449,14 +450,10 @@ impl AppState {
                 self.orbit(travel, view);
                 tx.wake_after(Duration::from_millis(180));
             }
-            UiAction::SetClip { axis, value } => {
-                if axis < 3 && value.is_finite() {
-                    self.ui.display.clip[axis] = value.clamp(0.01, 1.);
-                    self.last_interaction = Instant::now();
-                }
-            }
-            UiAction::SetDensity(value) => self.ui.display.density = value.clamp(0.05, 8.),
-            UiAction::SetThreshold(value) => self.ui.display.threshold = value.clamp(0., 0.99),
+            UiAction::SetOpacityCurve(curve) => self.ui.display.opacity_curve = curve,
+            UiAction::SetBrightest(brightest) => self.ui.display.brightest = brightest,
+            UiAction::SetOnlyBox(only_box) => self.ui.display.only_box = only_box,
+            UiAction::SetDensity(value) => self.ui.display.density = value.clamp(0., 4.),
             UiAction::SetLighting(value) => self.ui.display.lighting = value.clamp(0., 1.),
             UiAction::SwapComparison => {
                 std::mem::swap(&mut self.model.compare_left, &mut self.model.compare_right)

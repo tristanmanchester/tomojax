@@ -61,6 +61,8 @@ impl AppState {
 
     /// The 3D view's camera and rendering settings.
     pub(crate) fn volume_settings(&self, display: &DisplaySettings) -> VolumeSettings {
+        let bounds = self.ui.display.only_box.then(|| self.slice_box()).flatten();
+        let (clip_min, clip_max) = bounds.unwrap_or(([0.; 3], [1.; 3]));
         VolumeSettings {
             yaw: self.ui.display.azimuth,
             pitch: self.ui.display.elevation,
@@ -73,10 +75,34 @@ impl AppState {
             threshold: self.ui.display.threshold,
             lighting: self.ui.display.lighting > 0.,
             diffuse: self.ui.display.lighting,
-            clip_max: self.ui.display.clip,
+            clip_min,
+            clip_max,
+            brightest: self.ui.display.brightest,
+            opacity_curve: self.ui.display.opacity_curve,
             interacting: self.last_interaction.elapsed() < Duration::from_millis(160),
             ..Default::default()
         }
+    }
+
+    /// The most recently drawn slice region extends through the volume on its third axis.
+    pub(crate) fn slice_box(&self) -> Option<([f32; 3], [f32; 3])> {
+        let region = self.model.measurements.iter().rev().find(|m| {
+            m.tool == InspectTool::Region && self.model.active_asset.as_ref() == Some(&m.asset)
+        })?;
+        let plane = self.model.planes.get(&region.plane)?;
+        let [a, b] = region.points;
+        let mut low = [0.; 3];
+        let mut high = [1.; 3];
+        for (uv, index) in [1, 0].into_iter().enumerate() {
+            let axis = ["x", "y", "z"]
+                .iter()
+                .position(|&name| plane.axes[index] == name)?;
+            let physical = |v| if plane.reversed[index] { 1. - v } else { v };
+            let (a, b) = (physical(a[uv]), physical(b[uv]));
+            low[axis] = a.min(b);
+            high[axis] = a.max(b);
+        }
+        Some((low, high))
     }
 
     /// Turns the 3D view for pointer travel across a view of `view` points.

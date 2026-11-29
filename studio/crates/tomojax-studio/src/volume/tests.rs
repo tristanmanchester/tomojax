@@ -372,3 +372,36 @@ fn a_changing_picture_keeps_drawing_until_its_still_frame_is_sharp() {
         "once still, the picture is the sharp one again"
     );
 }
+
+#[test]
+#[ignore = "requires a real wgpu adapter"]
+fn brightest_ray_sees_past_an_opaque_layer_and_respects_the_box() {
+    let mut data = block();
+    // With the camera on -Y the nearer half is grey, with bright material behind it.
+    Arc::make_mut(&mut data).texels = (0..16 * 16 * 16)
+        .map(|i| half::f16::from_f32(if i / 16 % 16 < 8 { 0.4 } else { 1. }).to_bits())
+        .collect();
+    let mut settings = VolumeSettings {
+        yaw: 0.,
+        pitch: 0.,
+        window: Some([0., 1.]),
+        lighting: false,
+        colormap: crate::imaging::ColorMap::Gray,
+        opacity_curve: Some([1.; 3]),
+        opacity: 4.,
+        ..Default::default()
+    };
+    let item = |settings: &VolumeSettings| RenderItem::Volume {
+        mark: 1,
+        data: data.clone(),
+        settings: settings.clone(),
+    };
+    let mut rig = Rig::new(item(&settings));
+    let front = rig.draw(item(&settings));
+    settings.brightest = true;
+    let peak = rig.draw(item(&settings));
+    assert!(sample(&peak, 48, 48)[0] > sample(&front, 48, 48)[0] + 80);
+    settings.clip_max[1] = 0.45;
+    let cropped = rig.draw(item(&settings));
+    assert!(sample(&peak, 48, 48)[0] > sample(&cropped, 48, 48)[0] + 80);
+}

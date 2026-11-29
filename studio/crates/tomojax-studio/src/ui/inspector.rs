@@ -409,48 +409,8 @@ fn explore(state: &AppState) -> El {
         sections.push(section("Correction preview", choices));
     }
     // The view's own tools lead so they stay visible at the minimum window size.
-    if kind == PlaneKind::Volume {
-        sections.push(section(
-            "Volume appearance",
-            col()
-                .gap(10.)
-                .child(slider(
-                    "opacity-threshold",
-                    "Opacity threshold",
-                    state.ui.display.threshold,
-                    &format!("{:.0}%", state.ui.display.threshold * 100.),
-                    true,
-                    UiAction::SetThreshold,
-                ))
-                .child(slider(
-                    "density",
-                    "Density",
-                    state.ui.display.density / 4.,
-                    &format!("{:.2}", state.ui.display.density),
-                    true,
-                    |v| UiAction::SetDensity(v * 4.),
-                ))
-                .child(slider(
-                    "lighting",
-                    "Lighting",
-                    state.ui.display.lighting,
-                    &format!("{:.0}%", state.ui.display.lighting * 100.),
-                    true,
-                    UiAction::SetLighting,
-                )),
-        ));
-        let mut clipping = col().gap(10.);
-        for (axis, name) in ["X extent", "Y extent", "Z extent"].into_iter().enumerate() {
-            clipping = clipping.child(slider(
-                &format!("clip-{axis}"),
-                name,
-                state.ui.display.clip[axis],
-                &format!("{:.0}%", state.ui.display.clip[axis] * 100.),
-                true,
-                move |value| UiAction::SetClip { axis, value },
-            ));
-        }
-        sections.push(section("Clip the volume", clipping));
+    if volume::visible(state) {
+        sections.extend(volume::sections(state));
     } else if kind.axis().is_some() {
         let enabled = state.model.preview.is_none()
             && state.model.planes.get(&kind).is_some_and(|p| p.available);
@@ -624,38 +584,11 @@ fn display(state: &AppState) -> El {
                     UiAction::AutoWindow,
                 )),
         )
-        .child(
-            row()
-                .gap(4.)
-                .child(choice(
-                    "colormap-gray",
-                    "Gray",
-                    state.ui.display.colormap == "gray",
-                    ready,
-                    UiAction::SetColormap("gray".into()),
-                ))
-                .child(choice(
-                    "colormap-bone",
-                    "Bone",
-                    state.ui.display.colormap == "bone",
-                    ready,
-                    UiAction::SetColormap("bone".into()),
-                ))
-                .child(choice(
-                    "colormap-viridis",
-                    "Viridis",
-                    state.ui.display.colormap == "viridis",
-                    ready,
-                    UiAction::SetColormap("viridis".into()),
-                ))
-                .child(choice(
-                    "colormap-magma",
-                    "Magma",
-                    state.ui.display.colormap == "magma",
-                    ready,
-                    UiAction::SetColormap("magma".into()),
-                )),
-        )
+        .child(if volume::visible(state) {
+            el()
+        } else {
+            colormaps(state, ready)
+        })
         .child(toggle(
             "invert-display",
             "Invert display",
@@ -862,4 +795,20 @@ mod tests {
             );
         }
     }
+}
+
+mod volume;
+fn colormaps(state: &AppState, ready: bool) -> El {
+    ["Gray", "Bone", "Viridis", "Magma"]
+        .into_iter()
+        .fold(row().gap(4.), |row, title| {
+            let map = title.to_lowercase();
+            row.child(choice(
+                &format!("colormap-{map}"),
+                title,
+                state.ui.display.colormap == map,
+                ready,
+                UiAction::SetColormap(map),
+            ))
+        })
 }
