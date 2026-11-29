@@ -181,6 +181,10 @@ def test_session_end_saves_inline_checkpoint(tmp_path, monkeypatch, native, name
     term = tool == "python"
     with native(name, exit_code=-signal.SIGTERM if term else 0) as client:
         ready(client)
+        # Compute the reference before interruption, on a different worker from the resume.
+        whole = str(visible / "whole.nxs")
+        uninterrupted = f"tj.reconstruct(tj.load({source!r}), 'sirt', iterations=8)"
+        checked(client, "python", code=f"tj.save({whole!r}, {uninterrupted})")
         # Hold the real solver at a boundary until shutdown requests cancellation.
         # Seven seconds models a save that exceeded both old process deadlines.
         checked(
@@ -227,12 +231,6 @@ Session.due = slow_boundary""",
                 path=str(visible / "result.nxs"),
             )
     assert not (disk / "run").exists()
-    # The uninterrupted reference runs on the same machine and device as the resumed solve.
-    whole = str(visible / "whole.nxs")
-    with native(name) as client:
-        ready(client)
-        uninterrupted = f"tj.reconstruct(tj.load({source!r}), 'sirt', iterations=8)"
-        checked(client, "python", code=f"tj.save({whole!r}, {uninterrupted})")
     np.testing.assert_array_equal(
         tj.load_reconstruction(disk / "result.nxs").volume,
         tj.load_reconstruction(disk / "whole.nxs").volume,
