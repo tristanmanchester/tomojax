@@ -83,6 +83,16 @@ pub struct ArrayDescriptor {
 }
 
 impl ArrayDescriptor {
+    /// A volume's (z, y, x) slice counts, by its axes' names.
+    pub fn zyx_shape(&self) -> Option<[usize; 3]> {
+        let mut shape = [0; 3];
+        for (physical, name) in ["z", "y", "x"].iter().enumerate() {
+            let stored = self.axes.iter().position(|axis| axis.name == *name)?;
+            shape[physical] = *self.shape.get(stored)?;
+        }
+        Some(shape)
+    }
+
     /// Stores file paths inside `root` relative to it.
     pub fn relative_to(&mut self, root: &std::path::Path) {
         let relative = |storage: &mut Storage| {

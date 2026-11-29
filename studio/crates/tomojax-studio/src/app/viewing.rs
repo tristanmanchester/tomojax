@@ -69,13 +69,17 @@ impl AppState {
             .and_then(|id| self.project.as_ref()?.document.asset(id)?.volume())
     }
     pub(super) fn volume_dimensions(&self) -> Option<[usize; 3]> {
-        let volume = self.active_volume()?;
-        let mut dimensions = [0; 3];
-        for (physical, name) in ["z", "y", "x"].iter().enumerate() {
-            let stored = volume.axes.iter().position(|axis| axis.name == *name)?;
-            dimensions[physical] = *volume.shape.get(stored)?;
-        }
-        Some(dimensions)
+        self.active_volume()?.zyx_shape()
+    }
+    /// Where asset `id`'s volume opens, whatever preview is showing: its middle slices.
+    fn middle_slices(&self, id: &str) -> [usize; 3] {
+        let volume = self
+            .project
+            .as_ref()
+            .and_then(|p| p.document.asset(id)?.volume());
+        volume
+            .and_then(ArrayDescriptor::zyx_shape)
+            .map_or([0; 3], |shape| shape.map(|n| n / 2))
     }
     pub(super) fn active_projections(&self) -> Option<&ArrayDescriptor> {
         if self.preview_context.active == Some(crate::previews::PreviewKind::Corrections) {
@@ -117,13 +121,11 @@ impl AppState {
         self.ui.stack = Default::default();
         self.ui.rename_asset = None;
         self.switch_zoom_and_pan(&id);
+        self.ui.display.indices = self.middle_slices(&id);
         self.model.active_asset = Some(id);
         self.image_key.clear();
         self.window.restore(None);
         self.center_sinogram = true;
-        self.ui.display.indices = self
-            .volume_dimensions()
-            .map_or([0; 3], |shape| shape.map(|n| n / 2));
         self.ui.main_view = self.default_view();
         if self.ui.operation == "open" {
             self.set_operation("open", None);
@@ -212,9 +214,7 @@ impl AppState {
                     .insert("kind".into(), open_kind(&kind));
             }
             if first {
-                self.ui.display.indices = self
-                    .volume_dimensions()
-                    .map_or([0; 3], |shape| shape.map(|n| n / 2));
+                self.ui.display.indices = self.middle_slices(id);
                 self.ui.main_view = self.default_view();
             }
         }

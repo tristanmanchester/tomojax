@@ -338,6 +338,20 @@ fn ramp_volume(directory: &Path, name: &str, depth: usize) -> Asset {
 }
 
 #[test]
+fn a_volume_chosen_while_a_step_previews_opens_on_its_middle_slices() {
+    let directory = tempfile::tempdir().unwrap();
+    let volume = ramp_volume(directory.path(), "result", 6);
+    let id = volume.id.clone();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(directory.path(), true).unwrap());
+    state.project.as_mut().unwrap().document.assets = vec![volume];
+    // Reconstruct's slice preview was showing when the result was chosen.
+    state.preview_context.active = Some(crate::previews::PreviewKind::Slice);
+    state.activate(id);
+    assert_eq!(state.ui.display.indices, [3, 2, 2]);
+}
+
+#[test]
 fn compared_volumes_of_different_depth_show_the_same_slice() {
     let directory = tempfile::tempdir().unwrap();
     let left = ramp_volume(directory.path(), "deep", 6);
