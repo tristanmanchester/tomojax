@@ -212,15 +212,13 @@ fn details(state: &AppState, asset: &AssetView) -> Vec<String> {
     } else if asset.kind == AssetKind::Scan
         && let [views, rows, columns] = asset.shape[..]
     {
-        // Projection stacks are (view, v, u), as `tomojax inspect` reports them. A raw
-        // stack's views leave out the flats and darks its image key marks.
+        // Projection stacks are (view, v, u), as `tomojax inspect` reports them.
         let stored = state.shows_stored_frames();
-        let views = state
-            .recipe_scan()
-            .and_then(|scan| scan.inspection.pointer("/flats_darks/sample_count"))
-            .and_then(serde_json::Value::as_u64)
-            .filter(|_| !stored)
-            .map_or(views, |samples| samples as usize);
+        let views = if stored {
+            views
+        } else {
+            state.sample_views(views)
+        };
         let frames = match (stored, views == 1) {
             (true, true) => "frame",
             (true, false) => "frames",

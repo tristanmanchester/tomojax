@@ -94,6 +94,15 @@ impl AppState {
     }
 
     /// The scan the step strip edits: the active item, when it holds projections.
+    /// The active scan's views: a raw stack's leave out the flats and darks its image
+    /// key marks; otherwise every one of `stored`.
+    pub(crate) fn sample_views(&self, stored: usize) -> usize {
+        self.recipe_scan()
+            .and_then(|scan| scan.inspection.pointer("/flats_darks/sample_count"))
+            .and_then(Value::as_u64)
+            .map_or(stored, |samples| samples as usize)
+    }
+
     pub(crate) fn recipe_scan(&self) -> Option<&Asset> {
         let id = self.model.active_asset.as_ref()?;
         let asset = self.project.as_ref()?.document.asset(id)?;
