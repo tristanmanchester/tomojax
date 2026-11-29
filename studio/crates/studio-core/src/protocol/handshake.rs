@@ -1,8 +1,22 @@
 //! A Rust session announces its machine immediately. Its Python executor can
 //! be starting, ready or gone independently of the SSH transport.
-use super::{Device, Versions};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub platform: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Versions {
+    pub tomojax: String,
+    pub jax: String,
+    pub cuda: Option<String>,
+    pub cupy: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ready {

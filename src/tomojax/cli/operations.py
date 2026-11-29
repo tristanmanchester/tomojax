@@ -418,6 +418,23 @@ class AlignPreview(AlignSettings, tag="align_preview", kw_only=True):
     index: Count | None = None
 
 
+class CheckVolume(Record, tag="check_volume"):
+    """Compare a reconstruction with the line integrals used to make it."""
+
+    source: Member
+    acquisition: Open | None = None
+
+
+class ScoreOmitted(Record, tag="score_omitted"):
+    """Score saved voxels on the complement of the recipe's recorded selection."""
+
+    source: Member
+    volume: PathInput
+    kept: tuple[Count, ...]
+    correct: Correct | None = None
+    alignment: AlignSettings | None = None
+
+
 class RegionPreview(Record, tag="region_preview"):
     """Estimate physical bounds and registered overlays."""
 
@@ -442,7 +459,16 @@ type Workflow = (
     | Combine
     | Feature
 )
-type Interactive = Plane | Slice | CenterSweep | CorrectionPreview | AlignPreview | RegionPreview
+type Interactive = (
+    Plane
+    | Slice
+    | CenterSweep
+    | CorrectionPreview
+    | AlignPreview
+    | RegionPreview
+    | CheckVolume
+    | ScoreOmitted
+)
 
 
 class Run(Record, tag="run"):

@@ -110,23 +110,8 @@ impl ArrayDescriptor {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Device {
-    pub id: String,
-    pub platform: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Versions {
-    pub tomojax: String,
-    pub jax: String,
-    pub cuda: Option<String>,
-    pub cupy: Option<String>,
-}
-
 mod handshake;
-pub use handshake::{ExecutorState, Peer, Ready};
+pub use handshake::{Device, ExecutorState, Peer, Ready, Versions};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChannelRevision {
@@ -238,6 +223,21 @@ pub enum Product {
     Sweep {
         planes: ArrayDescriptor,
     },
+    OmittedScore {
+        views: usize,
+        rms: f64,
+        relative_l2: Option<f64>,
+    },
+    Evaluation {
+        scores: Vec<Value>,
+    },
+    VolumeCheck {
+        measured: ArrayDescriptor,
+        predicted: ArrayDescriptor,
+        difference: ArrayDescriptor,
+        angles: Vec<f64>,
+        rms: Vec<f64>,
+    },
     CorrectionPreview {
         before: ArrayDescriptor,
         after: ArrayDescriptor,
@@ -311,6 +311,9 @@ impl Product {
             Self::Volume { .. } => "volume",
             Self::Sweep { .. } => "sweep",
             Self::CorrectionPreview { .. } => "correction_preview",
+            Self::OmittedScore { .. } => "omitted_score",
+            Self::Evaluation { .. } => "evaluation",
+            Self::VolumeCheck { .. } => "volume_check",
             Self::AlignPreview { .. } => "align_preview",
             Self::Region { .. } => "region",
             Self::Files { .. } => "files",
@@ -409,6 +412,12 @@ impl Product {
                 after,
                 views,
             } => vec![before, after, views],
+            Self::VolumeCheck {
+                measured,
+                predicted,
+                difference,
+                ..
+            } => vec![measured, predicted, difference],
             Self::AlignPreview { before, after, .. } => vec![before, after],
             Self::Region { arrays, .. } => arrays.values().collect(),
             _ => self.primary_array().into_iter().collect(),

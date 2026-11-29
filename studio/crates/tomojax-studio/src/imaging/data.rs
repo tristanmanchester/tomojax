@@ -27,6 +27,20 @@ pub enum ColorMap {
     Viridis,
     Magma,
     Bone,
+    Residual,
+}
+
+/// Signed detector errors run from blue through the dark canvas at zero to orange.
+/// The detector image shader interpolates these same sRGB endpoints.
+pub fn residual_color(t: f32) -> [f32; 3] {
+    let signed = t.clamp(0., 1.) * 2. - 1.;
+    let middle = [0.067, 0.102, 0.09];
+    let end = if signed < 0. {
+        [0.25, 0.55, 1.]
+    } else {
+        [1., 0.41, 0.17]
+    };
+    std::array::from_fn(|i| middle[i] + signed.abs() * (end[i] - middle[i]))
 }
 
 #[derive(Clone, Debug, PartialEq)]

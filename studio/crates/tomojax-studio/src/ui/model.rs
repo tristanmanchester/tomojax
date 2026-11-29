@@ -684,6 +684,10 @@ pub enum UiAction {
     PreviewBinned,
     /// Show the volume as planes, in 3D, both, or checked against its data.
     SetVolumeMode(VolumeMode),
+    CheckView(usize),
+    FlagView,
+    CheckVariant,
+    ScoreVolume,
     /// Load the scan as parallel beam, cone beam or laminography.
     SetGeometryKind(String),
     PauseJob(String),

@@ -19,6 +19,12 @@
         },
         {
           "$ref": "#/$defs/RegionPreview"
+        },
+        {
+          "$ref": "#/$defs/CheckVolume"
+        },
+        {
+          "$ref": "#/$defs/ScoreOmitted"
         }
       ],
       "discriminator": {
@@ -29,7 +35,9 @@
           "center_sweep": "#/$defs/CenterSweep",
           "correction_preview": "#/$defs/CorrectionPreview",
           "align_preview": "#/$defs/AlignPreview",
-          "region_preview": "#/$defs/RegionPreview"
+          "region_preview": "#/$defs/RegionPreview",
+          "check_volume": "#/$defs/CheckVolume",
+          "score_omitted": "#/$defs/ScoreOmitted"
         }
       }
     },
@@ -5881,36 +5889,36 @@
         }
       }
     },
-    "Inspect": {
-      "title": "Inspect",
-      "description": "Read a file's inspection report, optionally publishing its first detector sample.",
+    "CheckVolume": {
+      "title": "CheckVolume",
+      "description": "Compare a reconstruction with the line integrals used to make it.",
       "type": "object",
       "properties": {
         "type": {
           "enum": [
-            "inspect"
+            "check_volume"
           ]
         },
-        "path": {
-          "type": "string",
-          "minLength": 1,
-          "description": "HDF5/NXtomo dataset, saved reconstruction, recognized raw acquisition, or checkpoint directory."
+        "source": {
+          "$ref": "#/$defs/Member"
         },
-        "previews": {
-          "type": "boolean",
-          "default": false
+        "acquisition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Open"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "type",
-        "path"
+        "source"
       ],
-      "additionalProperties": false,
-      "x-python": {
-        "inspect": {
-          "path": "path"
-        }
-      }
+      "additionalProperties": false
     },
     "Open": {
       "title": "Open",
@@ -6384,6 +6392,91 @@
       "required": [],
       "additionalProperties": false
     },
+    "ScoreOmitted": {
+      "title": "ScoreOmitted",
+      "description": "Score saved voxels on the complement of the recipe's recorded selection.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "score_omitted"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/Member"
+        },
+        "volume": {
+          "$ref": "#/$defs/PathInput"
+        },
+        "kept": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "correct": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Correct"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "alignment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AlignSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "source",
+        "volume",
+        "kept"
+      ],
+      "additionalProperties": false
+    },
+    "Inspect": {
+      "title": "Inspect",
+      "description": "Read a file's inspection report, optionally publishing its first detector sample.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "inspect"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "HDF5/NXtomo dataset, saved reconstruction, recognized raw acquisition, or checkpoint directory."
+        },
+        "previews": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "additionalProperties": false,
+      "x-python": {
+        "inspect": {
+          "path": "path"
+        }
+      }
+    },
     "Plan": {
       "title": "Plan",
       "description": "Resolve budgets, grids and placement estimates.",
@@ -6522,6 +6615,12 @@
                 },
                 {
                   "$ref": "#/$defs/RegionPreview"
+                },
+                {
+                  "$ref": "#/$defs/CheckVolume"
+                },
+                {
+                  "$ref": "#/$defs/ScoreOmitted"
                 }
               ],
               "discriminator": {
@@ -6532,7 +6631,9 @@
                   "center_sweep": "#/$defs/CenterSweep",
                   "correction_preview": "#/$defs/CorrectionPreview",
                   "align_preview": "#/$defs/AlignPreview",
-                  "region_preview": "#/$defs/RegionPreview"
+                  "region_preview": "#/$defs/RegionPreview",
+                  "check_volume": "#/$defs/CheckVolume",
+                  "score_omitted": "#/$defs/ScoreOmitted"
                 }
               }
             },

@@ -453,7 +453,7 @@ impl AppState {
     }
     pub fn render_items(&self) -> Vec<RenderItem> {
         let display = self.display_settings();
-        let mut items = Vec::new();
+        let mut items = self.check_render_items();
         if let Some(frame) = self.live.frame() {
             for (axis, mark) in [("z", 40), ("y", 41), ("x", 42)] {
                 if let Some(data) = frame.planes.get(axis) {

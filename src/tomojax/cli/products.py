@@ -144,6 +144,24 @@ class AlignPreviewResult(Record, tag="align_preview"):
     fitted: dict[str, float]
 
 
+class OmittedScore(Record, tag="omitted_score"):
+    """Prediction errors on views excluded from this reconstruction."""
+
+    views: int
+    rms: float
+    relative_l2: float | None
+
+
+class VolumeCheck(Record, tag="volume_check"):
+    """Detector images and full-resolution root mean square differences by view."""
+
+    measured: Array
+    predicted: Array
+    difference: Array
+    angles: tuple[float, ...]
+    rms: tuple[float, ...]
+
+
 class Region(Record, tag="region"):
     """Estimated support and registered overlay planes."""
 
@@ -270,6 +288,8 @@ type DataProduct = (
     | Volume
     | Sweep
     | CorrectionResult
+    | OmittedScore
+    | VolumeCheck
     | AlignPreviewResult
     | Files
     | PythonResult
