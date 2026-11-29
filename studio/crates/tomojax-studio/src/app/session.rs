@@ -27,6 +27,23 @@ pub(crate) enum ResultsFolder {
     Unusable,
 }
 
+/// What a connected project's interactive session is doing while it cannot answer yet. Files
+/// and queued jobs go through the worker, so they stay available in each of these.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SessionWait {
+    /// A change of session resources is being submitted.
+    Restarting,
+    /// The session waits in the Slurm queue as this job.
+    Queued(String),
+    /// TomoJAX is starting.
+    Starting,
+    /// TomoJAX stopped; the worker starts it again.
+    Stopped,
+}
+
+/// How the backend status begins once TomoJAX has stopped.
+pub(crate) const STOPPED: &str = "TomoJAX stopped";
+
 impl Session {
     pub fn local(engine: Engine) -> Self {
         Self::Local(Box::new(engine))
@@ -116,8 +133,41 @@ impl AppState {
         })
     }
 
+    /// What the connection's session is doing while it cannot answer; `None` when it is ready,
+    /// or while the connection or its results folder comes first.
+    pub(crate) fn session_waiting(&self) -> Option<SessionWait> {
+        let Session::Named { owner, .. } = &self.engine else {
+            return None;
+        };
+        if !matches!(owner.state(), State::Connected(_)) || self.results_folder_needed().is_some() {
+            return None;
+        }
+        if self.resources.changing_session {
+            return Some(SessionWait::Restarting);
+        }
+        if self.model.backend.ready {
+            return None;
+        }
+        if self.model.backend.status.starts_with(STOPPED) {
+            return Some(SessionWait::Stopped);
+        }
+        Some(match self.executor_said.as_deref().and_then(srun_queued) {
+            Some(job) => SessionWait::Queued(job.to_owned()),
+            None => SessionWait::Starting,
+        })
+    }
+
     pub(crate) fn connection_status(&self) -> String {
         let name = self.remote_project().unwrap_or("the connection");
+        match self.session_waiting() {
+            Some(SessionWait::Restarting) => return format!("Restarting the session on {name}…"),
+            Some(SessionWait::Queued(job)) => {
+                return format!("Session queued on {name} as Slurm job {job}");
+            }
+            Some(SessionWait::Starting) => return format!("Starting TomoJAX on {name}…"),
+            Some(SessionWait::Stopped) => return format!("TomoJAX stopped on {name}"),
+            None => {}
+        }
         match self.results_folder_needed() {
             Some(ResultsFolder::Choose) => return format!("Choose a results folder on {name}"),
             Some(ResultsFolder::Checking) => {
@@ -256,10 +306,8 @@ impl AppState {
                     .executor_said
                     .take()
                     .or_else(|| detail.as_str().map(str::to_owned));
-                self.model.backend.status = format!(
-                    "TomoJAX stopped: {}",
-                    reason.as_deref().unwrap_or("restarting")
-                );
+                self.model.backend.status =
+                    format!("{STOPPED}: {}", reason.as_deref().unwrap_or("restarting"));
                 // The worker still reads stored planes, so the panes keep their pictures and
                 // navigation goes on. Only what the executor made (previews, live frames) goes.
                 self.live.disconnected();
@@ -269,22 +317,23 @@ impl AppState {
     }
 }
 
+/// The job srun says is waiting in the queue: "srun: job 808 queued and waiting for resources".
+fn srun_queued(message: &str) -> Option<&str> {
+    message
+        .strip_prefix("srun: job ")?
+        .strip_suffix(" queued and waiting for resources")
+}
+
 /// srun's own progress lines, in Studio's words; anything else as the launcher said it.
 pub(crate) fn launcher_news(message: &str) -> String {
-    let job = |rest: &str| {
-        rest.split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    };
-    if let Some(rest) = message.strip_prefix("srun: job ") {
-        let id = job(rest);
-        if rest.ends_with("queued and waiting for resources") {
-            return format!("waiting in the Slurm queue as job {id}");
-        }
-        if rest.ends_with("has been allocated resources") {
-            return format!("Slurm job {id} has its resources");
-        }
+    if let Some(id) = srun_queued(message) {
+        return format!("waiting in the Slurm queue as job {id}");
+    }
+    if let Some(id) = message
+        .strip_prefix("srun: job ")
+        .and_then(|rest| rest.strip_suffix(" has been allocated resources"))
+    {
+        return format!("Slurm job {id} has its resources");
     }
     message.to_owned()
 }

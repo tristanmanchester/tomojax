@@ -23,6 +23,7 @@ mod viewer;
 mod welcome;
 
 use crate::AppState;
+use crate::app::session::SessionWait;
 use controls::*;
 pub(crate) use format::{compact_number, coordinate, unit_name};
 use model::*;
@@ -689,6 +690,12 @@ fn statusbar(state: &AppState) -> El {
             label(text, 11., tone).help(project.save_error.as_deref().unwrap_or(&project.path)),
         );
     }
+    connection_chip(state, bar)
+}
+
+/// The connection's state as a button that does the one thing it still needs, then what the
+/// session runs on, or what still works while it cannot answer.
+fn connection_chip(state: &AppState, mut bar: El) -> El {
     let needs_login = state.connection_state() == Some(studio_core::connection::State::LoginNeeded);
     let connection = if needs_login {
         bar = bar.child(label(state.connection_status(), 11., muted()).key("login-needed"));
@@ -698,6 +705,8 @@ fn statusbar(state: &AppState) -> El {
     };
     // The button does the one thing the project still needs.
     let results = state.results_folder_needed();
+    let waiting = state.session_waiting();
+    let restarting = waiting == Some(SessionWait::Restarting);
     bar = bar.child(
         quiet_button("connections", &connection, false, move |s, tx| {
             use crate::app::{files::Action, session::ResultsFolder};
@@ -707,12 +716,26 @@ fn statusbar(state: &AppState) -> El {
                     Action::Browse(crate::app::files::Purpose::Results)
                 }
                 Some(ResultsFolder::Checking) => return,
+                None if restarting => return,
                 None => Action::Connections(false),
             };
             s.dispatch(UiAction::Files(action), tx);
         })
         .h(24.),
     );
+    // While the session cannot answer, say what still works rather than its last line.
+    if let Some(wait) = waiting {
+        let text = match wait {
+            SessionWait::Stopped => "Starting it again. Files and queued jobs stay available.",
+            _ => "Files and queued jobs are available meanwhile.",
+        };
+        return bar.child(
+            label(text, 11., muted())
+                .key("session-meanwhile")
+                .truncate()
+                .help(&state.model.backend.status),
+        );
+    }
     let executor_visible = state.remote_project().is_none()
         || matches!(
             state.connection_state(),

@@ -447,7 +447,13 @@ impl From<crate::protocol::Ready> for BackendView {
             } => (
                 devices
                     .iter()
-                    .map(|d| d.name.as_str())
+                    .map(|d| {
+                        if d.platform == "cpu" {
+                            "CPU"
+                        } else {
+                            d.name.as_str()
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(" · "),
                 format!("TomoJAX {}", versions.tomojax),
