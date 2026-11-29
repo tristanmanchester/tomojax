@@ -466,10 +466,12 @@ class Projection:
         absolute: bool = False,
         precision: jax.Array | None = None,
         active: tuple[jax.Array, ...] | None = None,
+        z_fast: bool = False,
     ) -> jax.Array:
         """Accumulate A.T y (or |A|.T y) over the valid views.
 
         With ``active`` lists, voxels outside their mask may lack the transpose.
+        A z-fast plane accumulator has shape (nx, ny, nz).
         """
         if not absolute:
             y = column_filter(
@@ -495,6 +497,7 @@ class Projection:
             absolute_weights=absolute,
             accumulate=accumulator,
             active=active,
+            z_fast=z_fast,
         )
 
     def columns(
@@ -504,6 +507,7 @@ class Projection:
         tangent: jax.Array,
         *,
         precision: jax.Array | None = None,
+        z_fast: bool = False,
     ) -> jax.Array:
         """Prediction and its pose columns, (views, 1 + dofs, v, u)."""
         if not self.cone:
@@ -515,6 +519,7 @@ class Projection:
                 self.detector,
                 backend=self.backend,
                 interpolation=self.interpolation,
+                z_fast=z_fast,
             )
         elif self.backend == "cuda":
             images = cone_pose_columns(

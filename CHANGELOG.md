@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On CUDA, `tj.align` reuses the volume layout across view batches in parallel-beam and laminography fits. Computing pose derivatives, scoring trial poses and backprojecting the image step each read or write the volume in the order the projector needs.
 - `bench/synthetic_scan.py` writes a raw scan of any size up to a full DIAD scan (2,560 × 2,160 pixels, 8,000 views) with known motion, laid out as K11 writes one: uint16 counts with flats and darks before and after the views, in an HDF5 file linked from a NeXus file that `tj.load_frames` reads without options. Scenes of sharp and smooth, dense and sparse, and truncated objects, poles that cross the beam for part of the scan, per-view translations and axis wobble with jumps, drift, sinusoids and jitter, a center offset, tilt and roll, and detector rings, dead pixels and flat drift are each chosen by name and seed. Line integrals are evaluated in closed form along the true rays, never through TomoJAX's projector. A full-size scan takes about 4.5 minutes on one V100S.
 - `bench/pipeline_speed.py` times loading, correction, center finding, each `fit=` setting of `tj.align`, reconstruction and saving on such a scan, cold and warm, by GPU count, through Python or through `tomojax serve` as Studio and MCP jobs do. Each row gives the pose error against the truth beside the time.
 - `bench/fit_alignment.py` renders its analytic phantoms with the same closed-form renderer.

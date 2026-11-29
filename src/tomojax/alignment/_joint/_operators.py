@@ -503,14 +503,19 @@ class Operators:
         precision: jax.Array | None = None,
         scales: jax.Array | None = None,
         frames: jax.Array | None = None,
+        z_fast: bool = False,
     ) -> jax.Array:
         """Projections and pose derivatives, (view, 1 + dofs, v, u)."""
         cf = self.coefficients(nominal, q, valid, scales, frames)
         tangent = self._tangent(nominal, q, valid, scales, frames)
-        return self.projection.columns(cf, x, tangent, precision=precision)
+        return self.projection.columns(cf, x, tangent, precision=precision, z_fast=z_fast)
 
-    def _zeros(self) -> jax.Array:
-        return jnp.zeros(self.shape, jnp.float32)
+    def _zeros(self, *, z_fast: bool = False) -> jax.Array:
+        return jnp.zeros(self.shape[::-1] if z_fast else self.shape, jnp.float32)
+
+    def projector_order(self, volume: jax.Array) -> jax.Array:
+        """Exchange the solver and plane-kernel volume orders at a view loop's boundary."""
+        return transpose_volume(volume) if self.z_fast else volume
 
     def views(self, q: jax.Array) -> ViewBatch:
         """Batched geometry inputs, sharing the fixed affine map when angles are held."""
@@ -544,6 +549,8 @@ class Operators:
         precision: ArrayStack | None,
         delta: float | jax.Array,
     ) -> jax.Array:
+        x = self.projector_order(x)
+
         def step(a: jax.Array, z: tuple[jax.Array, Coefficients]) -> tuple[jax.Array, None]:
             i, cf = z
             yb, wb = y.read(i), self.batch_of(precision, i)
@@ -551,7 +558,7 @@ class Operators:
             # The start fits the objective the solver then uses: each view's
             # offset and row ramp profiled out. Huber, not redescending: the
             # initialization never discards data.
-            e = profiled_residual(self.project(cf, x, precision=wb) - yb, wb)
+            e = profiled_residual(self.project(cf, x, precision=wb, z_fast=self.z_fast) - yb, wb)
             s0 = jnp.sqrt(wb.astype(jnp.float32))
             clipped = jnp.clip(e, -delta, delta)
             return self.back(a, cf, s0 * profile(s0 * clipped, s0), precision=wb), None
@@ -585,6 +592,7 @@ class Operators:
         The stacks are rewritten in place; the gradient and diagonal are written into the
         two volumes, unread.
         """
+        x = self.projector_order(x)
 
         def step(
             state: _LinearCarry, z: IndexedViewBatch
@@ -595,7 +603,7 @@ class Operators:
             wb = self.batch_precision(wb, valid)
             cf = self.coefficients(nominal, qb, valid, scales, frames)
             tangent = self._tangent(nominal, qb, valid, scales, frames)
-            raw = self.projection.columns(cf, x, tangent, precision=wb)
+            raw = self.projection.columns(cf, x, tangent, precision=wb, z_fast=self.z_fast)
             r = profiled_residual(raw[:, 0] - yb, wb)
             # The step stores the weights and columns in FP16; the score and
             # Gram matrix below use the same rounded values.
@@ -707,6 +715,7 @@ class Operators:
         delta: float | jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
         """The profiled robust data term, and the residual's shared moments b (``_common``)."""
+        x = self.projector_order(x)
 
         def step(
             total: tuple[jax.Array, jax.Array], z: IndexedViewBatch
@@ -715,7 +724,7 @@ class Operators:
             yb, wb = y.read(i), self.batch_of(precision, i)
             wb = self.batch_precision(wb, valid)
             cf = self.coefficients(nominal, qb, valid, scales, frames)
-            raw = jnp.where(wb > 0, self.project(cf, x, precision=wb) - yb, 0)
+            raw = jnp.where(wb > 0, self.project(cf, x, precision=wb, z_fast=self.z_fast) - yb, 0)
             value = robust_value(profiled_residual(raw, wb), wb, delta)
             return (total[0] + value, total[1] + _common.moments(raw, wb)), None
 
@@ -755,6 +764,7 @@ class Operators:
         residual is what remains of each view, weighted by the precision and
         averaged over the view's measured pixels.
         """
+        x = self.projector_order(x)
 
         def step(z: IndexedViewBatch) -> jax.Array:
             i, nominal, qb, valid, scales, frames = z
@@ -762,8 +772,9 @@ class Operators:
             wb = self.batch_precision(wb, valid)
             cf = self.coefficients(nominal, qb, valid, scales, frames)
             root = jnp.sqrt(wb.astype(jnp.float64))
-            c0, c1, ss, sv = _offset_and_ramp(root * (yb - self.project(cf, x, precision=wb)), root)
-            whitened = root * (yb - self.project(cf, x, precision=wb)) - ss * c0[:, None, None]
+            residual = root * (yb - self.project(cf, x, precision=wb, z_fast=self.z_fast))
+            c0, c1, ss, sv = _offset_and_ramp(residual, root)
+            whitened = residual - ss * c0[:, None, None]
             whitened = whitened - sv * c1[:, None, None]
             mass = jnp.maximum(jnp.sum(wb, axis=(-2, -1), dtype=jnp.float64), 1e-300)
             energy = jnp.sum(whitened**2, axis=(-2, -1)) / mass
@@ -807,7 +818,7 @@ class Operators:
         The CUDA plane kernels read adjacent detector rows along z. One conversion to
         z-contiguous storage serves all the batches in this product.
         """
-        x = transpose_volume(x) if self.z_fast else x
+        x = self.projector_order(x)
 
         def step(r: ArrayStack, z: tuple[jax.Array, Coefficients]) -> tuple[ArrayStack, jax.Array]:
             i, cf = z
@@ -847,11 +858,20 @@ class Operators:
             )
             s0, rho = self._split(s, wb, cf.valid)
             image = self._transpose(rb - _apply_columns(jb, pb), s0, rho)
-            return self.projection.back(a, cf, image, precision=wb, active=active), None
+            return self.projection.back(
+                a, cf, image, precision=wb, active=active, z_fast=self.z_fast
+            ), None
 
         packet = self.batches(q)
         batches = (jnp.arange(len(packet.valid)), packet, self.batches(rows))
-        return jax.lax.scan(step, self._zeros() if accumulator is None else accumulator, batches)[0]
+        # Keep the running transpose in the gather kernel's order across all
+        # batches. An axial gather otherwise repacks every volume band twice per batch.
+        start = (
+            self._zeros(z_fast=self.z_fast)
+            if accumulator is None
+            else self.projector_order(accumulator)
+        )
+        return self.projector_order(jax.lax.scan(step, start, batches)[0])
 
     def _pose_back(
         self,

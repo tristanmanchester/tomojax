@@ -148,6 +148,19 @@ On Walnut 1, alignment lowers FDK support error from 0.26 to 0.11, matching the 
 - **Crossing shadows:** attenuation crossing the detector is fitted as motion, pulling horizontal translation on `k11-52544` to 22.4 px versus 2.89 px without the shadow.
 - **Axial rotations:** per-view rotations are weakly determined on axial parallel scans, worsening 5 of 13 synthetic scans and raising held-out error by 2% on `k11-52544`.
 
+### Joint fit on synthetic K11 scans
+
+One V100S ran the Python `tj.align` stage of the [pipeline benchmark](../bench/README.md) after correction. Both parallel-beam scans use `beads+rig`, mixed motion, typical detector effects and seed 1. Each fit started in a fresh process. Second-call times are repeats in the same process. Pose errors are measured in detector pixels against 27 known landmarks after removing a single rigid motion.
+
+| Views | Detector (cols × rows) | Fit | First call (s) | Second call (s) | RMS (px) | Worst view (px) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1,000 | 320 × 270 | Translations | 110.3 | 95.3 | 0.967 | 9.070 |
+| 1,000 | 320 × 270 | Translations + rotations | 296.2 | — | 0.843 | 2.951 |
+| 1,000 | 320 × 270 | Center + tilt + roll | 273.7 | — | 1.030 | 2.307 |
+| 4,000 | 1,280 × 1,080 | Translations | 412.5 | — | 3.321 | 28.127 |
+
+The 1,000-view errors matched the fits before layout reuse. On 4,000 views, translation RMS rose by 0.012 px and the worst-view error fell by 1.676 px.
+
 ### Axial rotation center
 
 Direct `tj.align(scan, fit="center")` on unposed axial parallel half-turns (CPU) recovers the axis under severe detector defects. Across 80 low-contrast 512-column scans with rings, streaks, and flat drift, its median error was 0.32 px (worst 2.4 px). Seeded joint fitting had 3.0 px median error, and opposite-views registration had 104 px. On 22 real DIAD specimen bands (4.7 s median), direct centering agreed with opposite-views registration to 0.020 px median.
