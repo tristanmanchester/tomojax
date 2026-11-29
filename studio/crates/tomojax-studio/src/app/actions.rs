@@ -37,9 +37,11 @@ impl AppState {
         );
         // The split composite bakes in both display windows.
         let window_change = matches!(action, UiAction::ApplyWindow | UiAction::AutoWindow);
+        let banners = self.banners();
         if let Err(error) = self.action(action, tx) {
             self.model.error = Some(error);
         }
+        self.move_for_banners(banners, tx);
         if window_change && self.ui.compare_mode == CompareMode::Split {
             self.refresh_plane_model();
         }

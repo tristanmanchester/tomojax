@@ -951,3 +951,21 @@ fn export_options_with_known_values_are_picked_by_name() {
         assert_eq!(rt.state.ui.export_edits[key].text, value);
     }
 }
+
+#[test]
+fn closing_a_banner_moves_the_page_up_at_once() {
+    let (_directory, mut state) = viewing_state();
+    state.model.error = Some("Could not read scan.nxs".into());
+    let mut runtime = runtime(state, (1440., 900.));
+    let settled = find(&runtime, "image-workspace").rect;
+    click(&mut runtime, "dismiss-error");
+    // The very next frame has the page in its new place, not sliding or fading into it.
+    let page = find(&runtime, "image-workspace");
+    assert!(!page.moving, "the page animates into place");
+    assert_eq!(page.opacity, 1.);
+    assert!(page.rect[1] < settled[1], "{:?} → {:?}", settled, page.rect);
+    for _ in 0..60 {
+        runtime.frame(1. / 60.);
+    }
+    assert_eq!(find(&runtime, "image-workspace").rect, page.rect);
+}

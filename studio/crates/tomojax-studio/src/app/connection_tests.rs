@@ -99,6 +99,10 @@ fn named_project_reads_and_reconnects() {
             "logging-in",
             "blocked",
             "blocked-project",
+            "results-unanswered",
+            "results-checking",
+            "results-unusable",
+            "prepare-empty",
             "results",
             "browser",
             "copy-to",
@@ -172,6 +176,9 @@ pub(super) fn isolated_scene(test: &str, scene: &str) {
 }
 
 fn exercise(root: &Path, scene: &str) {
+    if results::SCENES.contains(&scene) {
+        return results::exercise(root, scene);
+    }
     let data = root.join("Beamline scans");
     fs::create_dir(&data).unwrap();
     let source = data.join("rotation.nxs");
@@ -1145,6 +1152,7 @@ fn capture_batch_state(mut state: AppState, batch: &Path, scan: &Path, scene: &s
 }
 
 mod login;
+mod results;
 mod zoom;
 
 fn import_named(

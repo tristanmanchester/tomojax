@@ -2123,3 +2123,44 @@ fn each_image_opens_fitted_and_returns_to_its_own_zoom_and_pan() {
     select(&mut reopened, &ids[0], tx);
     assert_eq!(view(&reopened), first_view);
 }
+
+#[test]
+fn a_message_about_a_missing_project_goes_once_one_is_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.import_selected(vec![(directory.path().join("scan.nxs"), false)]);
+    assert!(
+        state.model.error.is_some(),
+        "no project, so the scan cannot go anywhere"
+    );
+    state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
+    state.poll();
+    assert_eq!(state.model.error, None);
+    // A message about something that happened stays until it is dismissed.
+    state.model.error = Some("Could not read scan.nxs".into());
+    state.poll();
+    assert_eq!(
+        state.model.error.as_deref(),
+        Some("Could not read scan.nxs")
+    );
+}
+
+#[test]
+fn an_operation_with_nothing_to_work_on_shows_no_errors() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
+    state.model.backend.ready = true;
+    state.set_workspace(Workspace::Prepare);
+    for _ in 0..5 {
+        state.poll();
+    }
+    let validation = &state.model.validation;
+    assert!(validation.issues.is_empty(), "{:?}", validation.issues);
+    assert_ne!(
+        validation.phase,
+        validation::Phase::Invalid,
+        "{}",
+        validation.message
+    );
+}

@@ -696,12 +696,18 @@ fn statusbar(state: &AppState) -> El {
     } else {
         state.connection_status()
     };
+    // The button does the one thing the project still needs.
+    let results = state.results_folder_needed();
     bar = bar.child(
         quiet_button("connections", &connection, false, move |s, tx| {
-            let action = if needs_login {
-                crate::app::files::Action::Login
-            } else {
-                crate::app::files::Action::Connections(false)
+            use crate::app::{files::Action, session::ResultsFolder};
+            let action = match results {
+                _ if needs_login => Action::Login,
+                Some(ResultsFolder::Choose | ResultsFolder::Unusable) => {
+                    Action::Browse(crate::app::files::Purpose::Results)
+                }
+                Some(ResultsFolder::Checking) => return,
+                None => Action::Connections(false),
             };
             s.dispatch(UiAction::Files(action), tx);
         })

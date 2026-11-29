@@ -56,6 +56,8 @@ pub(crate) struct FilePanel {
     pub transfer: Option<String>,
     pub loading: bool,
     pub first_scan: Option<(WorkerPath, bool)>,
+    /// A browse asked for before the project's results folder was usable: it opens once it is.
+    pub after_results: Option<Purpose>,
     revision: u64,
 }
 
@@ -100,6 +102,7 @@ impl Default for FilePanel {
             transfer: None,
             loading: false,
             first_scan: None,
+            after_results: None,
             revision: 0,
         }
     }
@@ -165,12 +168,9 @@ impl AppState {
         self.remote_project().unwrap_or("local")
     }
     fn browsing_files(&mut self) -> Result<FileReads, String> {
-        if self.remote_project().is_some()
-            && self
-                .project
-                .as_ref()
-                .is_some_and(|p| p.document.results.is_none())
-        {
+        // Until its results folder passes its check, a project browses through the
+        // connection itself: to choose the folder, or another one when the check failed.
+        if self.data_offline() {
             return self
                 .engine
                 .owner()
@@ -179,6 +179,34 @@ impl AppState {
                 .ok_or("Not connected".into());
         }
         self.file_reads().ok_or("Not connected".into())
+    }
+
+    /// Opens the file browser for `purpose` on the project's data.
+    pub(super) fn browse(&mut self, purpose: Purpose) -> Result<(), String> {
+        if purpose == Purpose::Results {
+            return self.choose_results();
+        }
+        self.files.panel = Panel::Browser(purpose);
+        let path = self
+            .preferences
+            .recent_folders
+            .get(self.machine())
+            .and_then(|v| v.first())
+            .cloned();
+        self.list_folder(path, None)
+    }
+
+    /// A browse of a connection project's data waits for its results folder: it is chosen
+    /// first, or its check finishes, or the connection comes up, and then the browse opens.
+    fn browse_after_results(&mut self, purpose: Purpose, tx: &mut Tx) -> Result<(), String> {
+        self.files.after_results = Some(purpose);
+        match self.results_folder_needed() {
+            Some(session::ResultsFolder::Choose | session::ResultsFolder::Unusable) => {
+                self.choose_results()
+            }
+            Some(session::ResultsFolder::Checking) => Ok(()),
+            None => self.file_action(Action::Connections(false), tx),
+        }
     }
 
     pub(super) fn choose_results(&mut self) -> Result<(), String> {
@@ -375,22 +403,9 @@ impl AppState {
             Action::Browse(purpose) => {
                 if self.data_offline() && !matches!(purpose, Purpose::Results | Purpose::FirstScan)
                 {
-                    return Err(
-                        "Connect and select the project's results folder before browsing its data."
-                            .into(),
-                    );
+                    return self.browse_after_results(purpose, tx);
                 }
-                if purpose == Purpose::Results {
-                    return self.choose_results();
-                }
-                self.files.panel = Panel::Browser(purpose);
-                let path = self
-                    .preferences
-                    .recent_folders
-                    .get(self.machine())
-                    .and_then(|v| v.first())
-                    .cloned();
-                self.list_folder(path, None)?;
+                self.browse(purpose)?;
             }
             Action::Output(path) => {
                 self.files.panel = Panel::Browser(Purpose::Browse);
