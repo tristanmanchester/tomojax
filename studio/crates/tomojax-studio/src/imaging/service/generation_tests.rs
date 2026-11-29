@@ -40,6 +40,8 @@ proptest! {
                     bound=Some(binding);
                     wanted=Some(request.generation);
                     if images.status(1) == &ImagingStatus::Ready { displayed=Some((request.generation,true)); }
+                    // A slice seen before shows its kept preview at once, until its exact plane.
+                    if images.status(1) == &ImagingStatus::Refining { displayed=Some((request.generation,false)); }
                     for exact in [false,true] {replies.push((epoch,request.clone(),exact));}
                 }
                 3 => {
