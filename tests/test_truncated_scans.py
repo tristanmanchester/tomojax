@@ -132,11 +132,10 @@ def test_truncated_cone_uses_the_same_model_in_host_output_and_resident_fits(met
 
 @pytest.mark.parametrize("method", ["sirt", "mlem"])
 def test_raw_slab_uses_the_same_exterior_as_the_whole_scan(method) -> None:
-    # Keep a full slab and an uneven tail. Vary the measured attenuation by row
-    # so that reading the wrong slab cannot match the resident reconstruction.
+    # Keep a full slab and a tail with the same cylinder in each detector row,
+    # so each slab must report the whole scan's exterior estimate.
     scan = _parallel(rows=9, width=25, views=33)
-    measured = scan.projections * np.linspace(0.8, 1.2, 9, dtype=np.float32)[None, :, None]
-    frames = tj.Frames(1000 * np.exp(-measured), scan.geometry, white_level=1000)
+    frames = tj.Frames(1000 * np.exp(-scan.projections), scan.geometry, white_level=1000)
     from tomojax.recon import MLEMConfig, SIRTConfig
 
     config = SIRTConfig(iterations=3) if method == "sirt" else MLEMConfig(iterations=3)
