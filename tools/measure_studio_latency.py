@@ -82,12 +82,24 @@ class Nested:
                     return item
             return None
 
-        found = cast("dict[str, object]", wait_for("the nested Hyprland", mine))
-        self.instance = cast("str", found["instance"])
-        self.socket = cast("str", found["wl_socket"])
-        monitor = cast("list[dict[str, float]]", hyprctl(self.instance, "monitors"))[0]
-        self.size = (int(monitor["width"]), int(monitor["height"]))
-        self.hz = monitor["refreshRate"]
+        self.instance = ""
+        try:
+            found = cast("dict[str, object]", wait_for("the nested Hyprland", mine))
+            self.instance = cast("str", found["instance"])
+            self.socket = cast("str", found["wl_socket"])
+            monitors = cast(
+                "list[dict[str, float]]",
+                wait_for("its output", lambda: hyprctl(self.instance, "monitors")),
+            )
+        except BaseException:
+            self.close()
+            raise
+        self.size = (int(monitors[0]["width"]), int(monitors[0]["height"]))
+        self.hz = monitors[0]["refreshRate"]
+
+    def origin(self, pid: int) -> tuple[int, int]:
+        """Where the window of process `pid` sits, in pointer coordinates."""
+        return window_origin(self.instance, pid)
 
     def close(self) -> None:
         """Stops the nested Hyprland and removes its runtime directory."""
@@ -96,10 +108,67 @@ class Nested:
             _ = self.process.wait(10)
         except subprocess.TimeoutExpired:
             self.process.kill()
-        shutil.rmtree(
-            Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hypr" / self.instance,
-            ignore_errors=True,
+        if self.instance:
+            shutil.rmtree(
+                Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hypr" / self.instance,
+                ignore_errors=True,
+            )
+
+
+def window_origin(instance: str, pid: int) -> tuple[int, int]:
+    """The top-left corner of the window of process `pid` in Hyprland `instance`."""
+
+    def find() -> tuple[int, int] | None:
+        for client in cast("list[dict[str, object]]", hyprctl(instance, "clients")):
+            if client["pid"] == pid:
+                x, y = cast("list[int]", client["at"])
+                return (x, y)
+        return None
+
+    return cast("tuple[int, int]", wait_for("Studio's window", find))
+
+
+class Live:
+    """The current Hyprland session, on an empty workspace that is left when done.
+
+    The virtual pointer moves the session's own cursor, so nobody should be using the machine.
+    The workspace, the focused window and the cursor are put back on close.
+    """
+
+    def __init__(self) -> None:
+        self.instance = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or cast(
+            "str", cast("list[dict[str, object]]", hyprctl("", "instances"))[0]["instance"]
         )
+        self.socket = os.environ["WAYLAND_DISPLAY"]
+        workspace = cast("dict[str, object]", hyprctl(self.instance, "activeworkspace"))
+        window = cast("dict[str, object]", hyprctl(self.instance, "activewindow"))
+        cursor = cast("dict[str, int]", hyprctl(self.instance, "cursorpos"))
+        self.restore = (workspace["id"], window.get("address"), (cursor["x"], cursor["y"]))
+        monitors = cast("list[dict[str, float]]", hyprctl(self.instance, "monitors"))
+        right = max(m["x"] + m["width"] / m["scale"] for m in monitors)
+        bottom = max(m["y"] + m["height"] / m["scale"] for m in monitors)
+        self.size = (round(right), round(bottom))
+        self.hz = monitors[0]["refreshRate"]
+        self.dispatch('hl.dsp.focus({ workspace = "empty" })')
+
+    def dispatch(self, action: str) -> None:
+        """Runs a Hyprland dispatcher, written in its Lua form, in the session."""
+        env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=self.instance)
+        _ = subprocess.run(
+            ["hyprctl", "dispatch", action], env=env, check=True, timeout=10, capture_output=True
+        )
+
+    def origin(self, pid: int) -> tuple[int, int]:
+        """Where the window of process `pid` sits, in pointer coordinates."""
+        return window_origin(self.instance, pid)
+
+    def close(self) -> None:
+        """Returns to the workspace, window and cursor position that were showing."""
+        workspace, window, (x, y) = self.restore
+        self.dispatch(f"hl.dsp.focus({{ workspace = {workspace} }})")
+        if window:
+            self.dispatch(f'hl.dsp.focus({{ window = "address:{window}" }})')
+        self.dispatch(f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})")
 
 
 def pane_centre(trace: Path, key: str) -> tuple[int, int] | None:
@@ -142,19 +211,42 @@ def script(view: str, at: tuple[int, int]) -> list[dict[str, object]]:
 
 
 def studio(
-    binary: Path, nested: Nested, project: Path, extra: dict[str, str], *args: str
+    binary: Path,
+    display: Nested | Live,
+    project: Path,
+    extra: dict[str, str],
+    *args: str,
+    log: Path | None = None,
 ) -> subprocess.Popen[bytes]:
-    """Opens Studio on `project` inside `nested`."""
+    """Opens Studio on `project` in `display`, writing its output to `log`."""
     env = dict(
         os.environ,
-        WAYLAND_DISPLAY=nested.socket,
+        WAYLAND_DISPLAY=display.socket,
         TOMOJAX_STUDIO_INPUT=str(project),
         **extra,
     )
     _ = env.pop("DISPLAY", None)
-    return subprocess.Popen(
-        [str(binary), *args], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+    output = log.open("wb") if log else subprocess.DEVNULL
+    return subprocess.Popen([str(binary), *args], env=env, stdout=output, stderr=output)
+
+
+def copy_project(template: Path | None, root: Path, size: int, view: str) -> Path:
+    """A project to open showing `view`: simulated, or a copy of `template`.
+
+    The copy links to the template's data files, so a large volume is not copied.
+    """
+    if template is None:
+        return replay_studio_input.project(root, size, view, [1.0, 1.0, 1.0])
+    folder = root / template.name
+    folder.mkdir(parents=True)
+    for item in template.iterdir():
+        if item.name == verify_studio.PROJECT_MANIFEST:
+            document = cast("dict[str, dict[str, object]]", json.loads(item.read_text()))
+            document["workspace"]["view"] = view
+            _ = (folder / item.name).write_text(json.dumps(document))
+        else:
+            (folder / item.name).symlink_to(item.resolve())
+    return folder
 
 
 def stop(app: subprocess.Popen[bytes]) -> None:
@@ -167,19 +259,22 @@ def stop(app: subprocess.Popen[bytes]) -> None:
 
 
 def measure(
-    binary: Path, driver: Path, out: Path, view: str, size: int, mode: str
+    binary: Path,
+    driver: Path,
+    out: Path,
+    view: str,
+    size: int,
+    display: Nested | Live,
+    template: Path | None = None,
 ) -> dict[str, object]:
-    """Times `view` in its own nested Hyprland and summarises the latency log."""
+    """Times `view` in `display` and summarises the latency log and the 3D passes."""
     root = out / view
-    shutil.rmtree(root, ignore_errors=True)
-    root.mkdir(parents=True)
-    nested = Nested(root, mode)
     try:
         settings = {"TOMOJAX_STUDIO_SETTINGS": str(root / "settings")}
         # Where the pane is, from a traced launch.
-        located = replay_studio_input.project(root / "located", size, view, [1.0, 1.0, 1.0])
+        located = copy_project(template, root / "located", size, view)
         trace = root / "trace.jsonl"
-        app = studio(binary, nested, located, settings, "--native", "--trace", str(trace))
+        app = studio(binary, display, located, settings, "--native", "--trace", str(trace))
         try:
             at = cast(
                 "tuple[int, int]",
@@ -190,16 +285,19 @@ def measure(
         finally:
             stop(app)
         # The measured launch, untraced.
-        project = replay_studio_input.project(root / "measured", size, view, [1.0, 1.0, 1.0])
+        project = copy_project(template, root / "measured", size, view)
         log = root / "latency.jsonl"
-        app = studio(binary, nested, project, {**settings, "TOMOJAX_STUDIO_LATENCY": str(log)})
+        output = root / "studio.log"
+        extra = {**settings, "TOMOJAX_STUDIO_LATENCY": str(log)}
+        app = studio(binary, display, project, extra, log=output)
         try:
-            time.sleep(8)
+            origin = display.origin(app.pid)
+            time.sleep(8 if template is None else 20)
             moves = root / "script.json"
-            _ = moves.write_text(json.dumps(script(view, at)))
-            env = dict(os.environ, WAYLAND_DISPLAY=nested.socket)
+            _ = moves.write_text(json.dumps(script(view, (origin[0] + at[0], origin[1] + at[1]))))
+            env = dict(os.environ, WAYLAND_DISPLAY=display.socket)
             _ = subprocess.run(
-                [str(driver), str(moves), f"{nested.size[0]}x{nested.size[1]}"],
+                [str(driver), str(moves), f"{display.size[0]}x{display.size[1]}"],
                 env=env,
                 check=True,
                 timeout=60,
@@ -207,9 +305,22 @@ def measure(
             time.sleep(1)
         finally:
             stop(app)
-        return {"view": view, "output": [*nested.size, nested.hz], **summary(log)}
+        passes = [
+            line
+            for line in output.read_text(errors="replace").splitlines()
+            if "3D ray pass" in line
+        ]
+        return {
+            "view": view,
+            "output": [*display.size, display.hz],
+            **summary(log),
+            "gpu": passes,
+        }
     finally:
-        nested.close()
+        display.close()
+        # The projects are throwaway copies; the log and script stay.
+        for copy in ("located", "measured"):
+            shutil.rmtree(root / copy, ignore_errors=True)
 
 
 def summary(log: Path) -> dict[str, object]:
@@ -239,6 +350,14 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument("--size", type=int, default=128, help="Simulated volume edge")
     _ = parser.add_argument("--mode", default="1600x1000@120", help="Nested output mode")
     _ = parser.add_argument("--view", choices=sorted(PANES), action="append")
+    _ = parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Use the current Hyprland session on an empty workspace; moves its cursor",
+    )
+    _ = parser.add_argument(
+        "--project", type=Path, help="Open this project's data instead of a simulated volume"
+    )
     args = parser.parse_args(argv)
     if not os.environ.get("WAYLAND_DISPLAY"):
         # Without a session to nest in, Hyprland would try to take the display itself.
@@ -251,10 +370,15 @@ def main(argv: list[str] | None = None) -> int:
     if not driver.is_file():
         parser.error(f"no {driver}; run cargo build --release --example wayland_input")
     out = cast("Path", args.out)
-    results = [
-        measure(binary, driver, out, view, cast("int", args.size), cast("str", args.mode))
-        for view in cast("list[str] | None", args.view) or sorted(PANES)
-    ]
+    results: list[dict[str, object]] = []
+    for view in cast("list[str] | None", args.view) or sorted(PANES):
+        root = out / view
+        shutil.rmtree(root, ignore_errors=True)
+        root.mkdir(parents=True)
+        display = Live() if cast("bool", args.live) else Nested(root, cast("str", args.mode))
+        template = cast("Path | None", args.project)
+        size = cast("int", args.size)
+        results.append(measure(binary, driver, out, view, size, display, template))
     text = json.dumps(results, indent=1)
     _ = (out / "summary.json").write_text(text)
     print(text)

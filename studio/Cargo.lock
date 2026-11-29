@@ -4281,6 +4281,7 @@ dependencies = [
  "half",
  "hdf5-metno",
  "image",
+ "libc",
  "ndarray",
  "npyz",
  "proptest",
@@ -4292,6 +4293,7 @@ dependencies = [
  "tempfile",
  "tomojax-io",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-wlr",
  "wgpu",
 ]

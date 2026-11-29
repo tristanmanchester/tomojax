@@ -34,6 +34,11 @@ npyz = "0.9"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client"] }
+libc = "0.2"
 
 [[example]]
 name = "wayland_input"
+
+[[example]]
+name = "wayland_present"

@@ -28,13 +28,32 @@ struct Input {
     shows: Shows,
 }
 
+/// When a frame's work started, its encoding finished and its present call returned.
+#[derive(Clone, Copy)]
+struct Frame {
+    started: Option<Instant>,
+    encoded: Instant,
+    returned: Option<Instant>,
+}
+
+#[cfg(test)]
+impl Frame {
+    fn at(encoded: Instant) -> Self {
+        Self {
+            started: None,
+            encoded,
+            returned: None,
+        }
+    }
+}
+
 struct Recorder {
     file: std::fs::File,
     waiting: Vec<Input>,
-    /// The frame last encoded: its sequence number and when encoding finished.
-    encoded: Option<(u64, Instant)>,
+    /// The frame last encoded, by sequence number.
+    encoded: Option<(u64, Frame)>,
     /// Inputs a drawn frame answered, by frame, until it is presented.
-    in_flight: HashMap<u64, (Instant, Vec<Input>)>,
+    in_flight: HashMap<u64, (Frame, Vec<Input>)>,
 }
 
 thread_local! {
@@ -95,7 +114,12 @@ pub(crate) fn install(app: rune::App<AppState>) -> rune::App<AppState> {
         if frame.outcome() == rune::FrameOutcome::Drawn {
             RECORDER.with_borrow_mut(|r| {
                 if let Some(r) = r {
-                    r.encoded = Some((frame.seq(), frame.at()));
+                    let times = Frame {
+                        started: frame.started(),
+                        encoded: frame.at(),
+                        returned: frame.present_returned(),
+                    };
+                    r.encoded = Some((frame.seq(), times));
                 }
             });
         }
@@ -132,7 +156,13 @@ fn drawn(recorder: &mut Recorder, shown: &dyn Fn(Shows) -> bool) {
     // An image the user stepped past is never shown; drop it after a while.
     recorder.waiting = waiting
         .into_iter()
-        .filter(|input| encoded.saturating_duration_since(input.at).as_secs() < 5)
+        .filter(|input| {
+            encoded
+                .encoded
+                .saturating_duration_since(input.at)
+                .as_secs()
+                < 5
+        })
         .collect();
     if !answered.is_empty() {
         recorder
@@ -150,7 +180,7 @@ fn drawn(recorder: &mut Recorder, shown: &dyn Fn(Shows) -> bool) {
 }
 
 fn presented(recorder: &mut Recorder, seq: u64, at: Option<Instant>) {
-    let Some((encoded, inputs)) = recorder.in_flight.remove(&seq) else {
+    let Some((frame, inputs)) = recorder.in_flight.remove(&seq) else {
         return;
     };
     let ms = |from: Instant, to: Instant| to.saturating_duration_since(from).as_secs_f64() * 1e3;
@@ -158,7 +188,9 @@ fn presented(recorder: &mut Recorder, seq: u64, at: Option<Instant>) {
         let present = at.map(|at| ms(input.at, at));
         let line = serde_json::json!({
             "input": input.kind,
-            "encode_ms": ms(input.at, encoded),
+            "start_ms": frame.started.map(|t| ms(input.at, t)),
+            "encode_ms": ms(input.at, frame.encoded),
+            "submit_ms": frame.returned.map(|t| ms(input.at, t)),
             "present_ms": present,
         });
         let _ = writeln!(recorder.file, "{line}");
@@ -190,9 +222,9 @@ mod tests {
             });
         }
         // The next frame shows the turn at once; the new slice is still being read.
-        recorder.encoded = Some((1, after(5)));
+        recorder.encoded = Some((1, Frame::at(after(5))));
         drawn(&mut recorder, &|shows| shows == Shows::Change);
-        recorder.encoded = Some((2, after(21)));
+        recorder.encoded = Some((2, Frame::at(after(21))));
         drawn(&mut recorder, &|_| true);
         presented(&mut recorder, 2, Some(after(40)));
         presented(&mut recorder, 1, Some(after(24)));
