@@ -15,8 +15,10 @@ from tomojax.core.host_volume import store
 
 from ._steps import step_name
 
-# Raw views read per request: enough frames for a positional reader to read them at once.
-_READ_BYTES = 256 * 2**20
+# Raw views read per request: enough frames for a positional reader to keep its 32
+# reads in flight. With 22 frames of 11 MB a request, the next request waited on
+# the slowest read and a parallel file system delivered half its read rate.
+_READ_BYTES = 2**30
 # Host-memory work (copies, calibration sums) runs in bands on this many threads,
 # with copies of at least _COPY_BYTES a band.
 HOST_THREADS = 8
