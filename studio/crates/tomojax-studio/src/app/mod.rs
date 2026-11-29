@@ -21,6 +21,7 @@ mod previewing;
 pub(crate) mod recipe;
 pub(crate) mod resources;
 pub(crate) mod session;
+pub(crate) mod stack;
 #[cfg(test)]
 mod state_machine_tests;
 #[cfg(test)]
@@ -392,6 +393,7 @@ impl AppState {
         match event {
             LocalEvent::SessionAllocation(result) => self.session_changed(result),
             LocalEvent::Resources(result) => self.accept_resources(result),
+            LocalEvent::Stack(id, intent, result) => self.stack_read(&id, intent, result),
             LocalEvent::Identity(result) => self.verified(result),
             LocalEvent::FilePanel(reply) => self.file_reply(reply),
             LocalEvent::Copied {
@@ -633,7 +635,7 @@ impl AppState {
 
     fn open_project(&mut self, path: &Path, create: bool) -> Result<(), String> {
         self.can_switch_project()?;
-        if let Some(current) = &self.project
+        if let Some(current) = self.project.as_ref().filter(|_| !create)
             && std::fs::canonicalize(project::folder(path, create))
                 .ok()
                 .as_ref()

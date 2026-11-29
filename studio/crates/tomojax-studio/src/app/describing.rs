@@ -5,7 +5,9 @@ use crate::project::{Job, JobStatus};
 
 /// What an item holds, as people would say it.
 pub(super) fn content(a: &Asset) -> &'static str {
-    if a.kind == "feature" {
+    if a.kind == "image_stack" {
+        "Images · needs one answer"
+    } else if a.kind == "feature" {
         "Mask"
     } else if a.volume().is_some() {
         "Volume"

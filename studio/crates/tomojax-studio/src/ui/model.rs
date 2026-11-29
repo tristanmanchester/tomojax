@@ -143,6 +143,7 @@ pub struct GeometryEdit {
 }
 
 pub struct UiState {
+    pub(crate) stack: crate::app::stack::Draft,
     pub workspace: Workspace,
     pub main_view: PlaneKind,
     pub preview_array: String,
@@ -214,6 +215,7 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
+            stack: Default::default(),
             workspace: Workspace::Explore,
             main_view: PlaneKind::Volume,
             preview_array: "after".into(),
@@ -662,6 +664,8 @@ pub enum UiAction {
     ShowStep(studio_core::recipe::Step),
     /// Run the recipe on the selected scans.
     RunRecipe,
+    OpenStack,
+    StackRole(bool),
     RevertRecipe,
     /// Save the active scan's settings as a new recipe named by `recipe_name`.
     SaveRecipeAs,

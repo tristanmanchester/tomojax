@@ -75,10 +75,18 @@ impl AppState {
         if matches!(self.files.panel, Panel::Browser(Purpose::Results)) {
             self.files.after_results = None;
         }
+        let creating = self.files.creating;
+        let editing_project = creating && matches!(self.files.panel, Panel::Editor);
+        let selected = self.files.new_connection.clone();
         self.files.close_browser();
         if cancel_form {
+            self.files.creating = creating;
             self.files.panel = Panel::Editor;
             tx.focus_when_shown("host", true);
+        } else if editing_project {
+            self.files.creating = true;
+            self.files.new_connection = selected;
+            self.files.panel = Panel::Connections;
         } else if cancel_saved {
             self.files.panel = Panel::Connections;
             tx.focus_when_shown("login", true);

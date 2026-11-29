@@ -106,6 +106,7 @@ impl AppState {
         if self.model.active_asset.as_ref() == Some(&id) {
             return;
         }
+        self.ui.stack = Default::default();
         self.ui.rename_asset = None;
         self.switch_zoom_and_pan(&id);
         self.model.active_asset = Some(id);
@@ -180,37 +181,6 @@ impl AppState {
                 self.image_key.clear();
             }
         }
-    }
-
-    /// Records what a read of asset `id`'s file found (the header reader or the
-    /// worker's inspection), then brings the view up to date: an Open & calibrate
-    /// form still on the old kind follows the new one, and an active asset seen
-    /// for the first time opens on its default view at its central slices.
-    pub(super) fn record_read(
-        &mut self,
-        id: &str,
-        read: Result<(String, std::collections::BTreeMap<String, ArrayDescriptor>), String>,
-        report: Value,
-    ) {
-        let Some(project) = &mut self.project else {
-            return;
-        };
-        let root = project.data_root().to_owned();
-        let Some(asset) = project.document.asset_mut(id) else {
-            return;
-        };
-        let previous = asset.kind.clone();
-        let first = asset.arrays.is_empty();
-        asset.inspection = report;
-        match read {
-            Ok((kind, arrays)) => {
-                asset.issue = None;
-                asset.register_read(&kind, arrays, &root);
-            }
-            Err(error) => asset.issue = Some(error),
-        }
-        self.refresh_registration(id, &previous, first);
-        self.mark_dirty();
     }
 
     pub(super) fn refresh_registration(&mut self, id: &str, previous: &str, first: bool) {

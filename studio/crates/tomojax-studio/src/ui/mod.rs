@@ -13,11 +13,14 @@ mod forms;
 #[cfg(test)]
 mod input_tests;
 mod inspector;
+#[cfg(test)]
+mod milestone_tests;
 pub mod model;
 mod overlays;
 mod preview;
 mod progress;
 mod resources;
+mod stack;
 pub mod steps;
 #[cfg(test)]
 mod tests;
@@ -46,7 +49,10 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     let main = if state.resources.editor.target.is_some() {
         resources::panel(state, &state.resources.editor)
-    } else if !matches!(state.files.panel, crate::app::files::Panel::Closed) {
+    } else if !matches!(state.files.panel, crate::app::files::Panel::Closed)
+        && !(state.files.creating
+            && matches!(state.files.panel, crate::app::files::Panel::Connections))
+    {
         files::view(state)
     } else if state.model.project.is_none() {
         welcome::welcome(state)
@@ -102,6 +108,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(body)
         .child(separator())
         .child(statusbar(state));
+    if state.files.creating && matches!(state.files.panel, crate::app::files::Panel::Connections) {
+        return result.child(files::new_project(state));
+    }
     if state.ui.activity.is_open() && state.ui.workspace != Workspace::Jobs {
         result = result.child(overlays::jobs_drawer(state));
     }
@@ -167,7 +176,6 @@ fn project_tree(state: &AppState) -> El {
                     )),
             ),
     );
-    let query = state.ui.asset_query.text.trim().to_lowercase();
     let mut listing = col()
         .key("asset-list")
         .role("tree")
@@ -177,26 +185,13 @@ fn project_tree(state: &AppState) -> El {
         .w_full();
     if state.model.assets.is_empty() {
         listing = listing.child(help("No scans").padding(8.));
-    } else if query.is_empty() {
-        for asset in state.model.assets.iter().filter(|a| {
-            a.parent
-                .as_ref()
-                .is_none_or(|p| !state.model.assets.iter().any(|b| &b.id == p))
-        }) {
-            listing = listing.child(asset_branch(state, asset, 0));
-        }
     } else {
-        let matches: Vec<_> = state
-            .model
-            .assets
-            .iter()
-            .filter(|a| a.name.to_lowercase().contains(&query))
-            .collect();
-        if matches.is_empty() {
+        let rows = asset_rows(state);
+        if rows.is_empty() {
             listing = listing.child(help("No matching scans or results.").padding(8.));
         }
-        for asset in matches {
-            listing = listing.child(asset_row(state, asset, 0, false));
+        for (asset, depth, children) in rows {
+            listing = listing.child(asset_row(state, asset, depth, children));
         }
     }
     if !state.model.recipes.is_empty() {
@@ -270,24 +265,56 @@ fn project_tree(state: &AppState) -> El {
     tree
 }
 
-fn asset_branch(state: &AppState, asset: &AssetView, depth: usize) -> El {
-    let children: Vec<_> = state
-        .model
-        .assets
+fn asset_subtitle(asset: &AssetView) -> String {
+    if asset.missing {
+        "Scan file missing".to_owned()
+    } else if !asset.status.is_empty() {
+        asset.status.clone()
+    } else if let Some(operation) = &asset.operation {
+        format!(
+            "{} · {}",
+            asset.content,
+            crate::operations::title(operation)
+        )
+    } else if asset.format.is_empty() {
+        asset.content.to_owned()
+    } else {
+        format!("{} · {}", asset.content, asset.format)
+    }
+}
+pub(crate) fn asset_rows(state: &AppState) -> Vec<(&AssetView, usize, bool)> {
+    let assets = &state.model.assets;
+    let query = state.ui.asset_query.text.trim().to_lowercase();
+    if !query.is_empty() {
+        return assets
+            .iter()
+            .filter(|a| a.name.to_lowercase().contains(&query))
+            .map(|a| (a, 0, false))
+            .collect();
+    }
+    let mut rows = Vec::new();
+    let mut pending: Vec<_> = assets
         .iter()
-        .filter(|a| a.parent.as_deref() == Some(&asset.id))
+        .rev()
+        .filter(|a| {
+            a.parent
+                .as_ref()
+                .is_none_or(|id| !assets.iter().any(|p| &p.id == id))
+        })
+        .map(|a| (a, 0))
         .collect();
-    let has_children = !children.is_empty();
-    let mut branch = col()
-        .w_full()
-        .gap(3.)
-        .child(asset_row(state, asset, depth, has_children));
-    if !state.ui.collapsed_assets.contains(&asset.id) && depth < 12 {
-        for child in children {
-            branch = branch.child(asset_branch(state, child, depth + 1));
+    while let Some((asset, depth)) = pending.pop() {
+        let mut children = assets
+            .iter()
+            .rev()
+            .filter(|a| a.parent.as_deref() == Some(&asset.id))
+            .peekable();
+        rows.push((asset, depth, children.peek().is_some()));
+        if depth < 12 && !state.ui.collapsed_assets.contains(&asset.id) {
+            pending.extend(children.map(|a| (a, depth + 1)));
         }
     }
-    branch
+    rows
 }
 
 /// Folds or unfolds the results listed under a scan.
@@ -329,6 +356,15 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
         15.,
         if active { forest() } else { muted() },
     ));
+    if active && state.answered_stack() {
+        name = name.child(icon_button(
+            "change-stack",
+            "Change what these images hold",
+            Icon::Edit,
+            true,
+            |s, _| s.edit_stack(),
+        ));
+    }
     let renaming = state.ui.rename_asset.as_ref() == Some(&asset.id);
     if renaming {
         name = name.child(
@@ -386,21 +422,7 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
     } else if selected && !renaming && !confirming {
         name = name.child(icon(Icon::Check, 13., forest()));
     }
-    let subtitle = if asset.missing {
-        "Scan file missing".to_owned()
-    } else if !asset.status.is_empty() {
-        asset.status.clone()
-    } else if let Some(operation) = &asset.operation {
-        format!(
-            "{} · {}",
-            asset.content,
-            crate::operations::title(operation)
-        )
-    } else if asset.format.is_empty() {
-        asset.content.to_owned()
-    } else {
-        format!("{} · {}", asset.content, asset.format)
-    };
+    let subtitle = asset_subtitle(asset);
     let item = col()
         .key(format!("asset-{}", asset.id))
         .role("treeitem")

@@ -12,6 +12,8 @@ use std::path::{Component, Path};
 pub enum Results {
     Claim {
         parent: String,
+        #[serde(default)]
+        exact: bool,
         name: String,
         project: String,
     },
@@ -60,6 +62,7 @@ impl Results {
             }
             Self::Claim {
                 parent,
+                exact,
                 name,
                 project,
             } => {
@@ -82,6 +85,11 @@ impl Results {
                         }
                         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                             if !belongs(&path, &marker) {
+                                ensure!(
+                                    !exact,
+                                    "{} already exists. Choose a new results folder.",
+                                    path.display()
+                                );
                                 continue;
                             }
                         }
@@ -115,6 +123,7 @@ mod tests {
             Results::Claim {
                 parent: root.path().display().to_string(),
                 name: "Scan".into(),
+                exact: false,
                 project: id.into(),
             }
             .run()

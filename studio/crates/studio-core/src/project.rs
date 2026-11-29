@@ -474,6 +474,8 @@ pub struct Document {
     pub connection: Option<String>,
     #[serde(default)]
     pub results: Option<WorkerPath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_results: Option<WorkerPath>,
     pub version: u32,
     pub id: String,
     pub name: String,
@@ -490,6 +492,7 @@ impl Document {
         Self {
             version: 3,
             results: Some(".".into()),
+            requested_results: None,
             connection: None,
             id: new_id("project"),
             name: path

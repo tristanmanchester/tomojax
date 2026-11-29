@@ -6,6 +6,9 @@ use crate::protocol::Product;
 use rune::{El, ScrollSpec, Shape, Side, TextEdit, canvas, col, el, row};
 
 pub fn view(state: &AppState) -> El {
+    if state.stack_question() {
+        return super::stack::question(state);
+    }
     let title = match state.current_step() {
         Some(step) => step.title(),
         None => state.ui.workspace.title(),

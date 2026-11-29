@@ -1,5 +1,7 @@
 //! The connection catalog and the file browser occupy the central workspace.
 mod connect;
+mod project_dialog;
+pub(super) use project_dialog::dialog as new_project;
 mod login;
 use super::{controls::*, model::UiAction, tokens::*};
 use crate::{
@@ -47,15 +49,7 @@ pub fn view(state: &AppState) -> El {
             "Connect to a computer".to_owned(),
             login::screen(state, state.remote_project().unwrap_or("computer")),
         ),
-        Panel::Connections => (
-            if panel.creating {
-                "Where are the project’s scans?"
-            } else {
-                "Connections"
-            }
-            .to_owned(),
-            catalog(state),
-        ),
+        Panel::Connections => ("Connections".into(), catalog(state)),
         Panel::Editor => (
             match &panel.original {
                 Some(_) if !panel.editor[0].text.is_empty() => {
@@ -141,11 +135,8 @@ fn machine(key: &str, name: &str, status: Option<(String, rune::Color)>, actions
         .child(actions)
 }
 
-fn catalog_intro(creating: bool, current: Option<&str>) -> El {
-    help(if creating {
-        "Choose the machine that holds the scans. Studio keeps the project itself on this computer."
-            .to_owned()
-    } else if let Some(name) = current {
+fn catalog_intro(current: Option<&str>) -> El {
+    help(if let Some(name) = current {
         format!("This project’s scans are on {name}. Studio reaches it over SSH.")
     } else {
         "This project’s scans are on this computer.".to_owned()
@@ -156,8 +147,8 @@ fn catalog_intro(creating: bool, current: Option<&str>) -> El {
 fn catalog(state: &AppState) -> El {
     let panel = &state.files;
     let mut list = col().gap(0.).max_w(740.).w_full();
-    let current = state.remote_project().filter(|_| !panel.creating);
-    list = list.child(catalog_intro(panel.creating, current));
+    let current = state.remote_project();
+    list = list.child(catalog_intro(current));
     if let Some(error_message) = &panel.connection_error {
         list = list.child(
             col()
@@ -166,22 +157,8 @@ fn catalog(state: &AppState) -> El {
                 .child(problem("ssh-form-error", error_message)),
         );
     }
-    if panel.creating {
-        list = list.child(separator()).child(machine(
-            "machine-local",
-            "This computer",
-            None,
-            action(
-                "choose-local",
-                "Use this computer",
-                false,
-                true,
-                Action::Choose(None),
-            ),
-        ));
-    }
     for (i, name) in panel.names.iter().enumerate() {
-        let pick = panel.creating || state.data_offline();
+        let pick = state.data_offline();
         let mut actions = row().gap(8.).items_center().child(action(
             &format!("profile-edit-{i}"),
             "Edit",
