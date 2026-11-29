@@ -401,7 +401,8 @@ class WorkArray:
         _require_room(shape, directory, dtype)
         file = _WorkFile(directory, shape, math.prod(shape) * dtype.itemsize)
         # Byte offsets without storage: a strided view of one element, never read.
-        strides = np.empty((0, *shape[1:]), dtype).strides  # C order, without storage
+        # C-order strides; the view of one element is never read.
+        strides = tuple(int(n) for n in np.cumprod((dtype.itemsize, *shape[:0:-1]))[::-1])
         layout = np.lib.stride_tricks.as_strided(
             np.zeros(1, dtype), shape, strides, writeable=False
         )
