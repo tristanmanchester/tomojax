@@ -15,6 +15,7 @@ the true rays, so a faster stage with a worse answer shows as such.
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
@@ -177,9 +178,18 @@ def memory() -> dict[str, float]:
     return {"rss_gib": rss / 2**30, "device_peak_gib": peak / 2**30}
 
 
+@dataclass(frozen=True)
+class Begin:
+    """A stage about to run, so a failure can name it."""
+
+    stage: str
+    repeat: int
+    fit: str | None = None
+
+
 def python_stages(
     dataset: Path, truth: Truth, args: argparse.Namespace, scratch: Path
-) -> Iterator[dict[str, Any]]:
+) -> Iterator[Begin | dict[str, Any]]:
     """Run the stages through the Python API, yielding one row per stage."""
     import tomojax as tj
     from tomojax import progress
@@ -189,11 +199,13 @@ def python_stages(
     geometry = python_geometry(truth)
     for repeat in range(args.repeats):
         result: tj.Alignment | None = None
+        yield Begin("load", repeat)
         t = time.perf_counter()
         frames = tj.load_frames(nexus, geometry=geometry)
         yield {"stage": "load", "repeat": repeat, "seconds": time.perf_counter() - t}
         if "correct" not in args.stages:
             continue
+        yield Begin("correct", repeat)
         t = time.perf_counter()
         scan = frames.corrected()
         yield {"stage": "correct", "repeat": repeat, "seconds": time.perf_counter() - t}
@@ -204,6 +216,7 @@ def python_stages(
             if stage not in args.stages:
                 continue
             phases = Phases()
+            yield Begin(stage, repeat, fit)
             t = time.perf_counter()
             with progress.watch(phases):
                 result = tj.align(scan, fit=tuple(fit.split("+")))
@@ -224,6 +237,7 @@ def python_stages(
         if result is None:
             continue
         if "reconstruct" in args.stages:
+            yield Begin("reconstruct", repeat)
             t = time.perf_counter()
             recon = tj.reconstruct(result.scan, grid=band_grid(truth, args.rows))
             np.asarray(recon.volume)
@@ -235,6 +249,7 @@ def python_stages(
             }
         if "save" in args.stages:
             target = scratch / f"aligned-{repeat}.nxs"
+            yield Begin("save", repeat)
             t = time.perf_counter()
             tj.save(target, result)
             yield {"stage": "save", "repeat": repeat, "seconds": time.perf_counter() - t}
@@ -281,6 +296,12 @@ class Executor:
         """Run one operation."""
         return self({"type": "run", "operation": operation})
 
+    def timed(self, operation: dict[str, Any]) -> tuple[dict[str, Any], float]:
+        """Run one operation and return its result with the seconds it took."""
+        start = time.perf_counter()
+        result = self.run(operation)
+        return result, time.perf_counter() - start
+
     def close(self) -> None:
         """Shut the executor down."""
         self({"type": "shutdown"})
@@ -289,7 +310,7 @@ class Executor:
 
 def job_stages(
     dataset: Path, truth: Truth, args: argparse.Namespace, scratch: Path
-) -> Iterator[dict[str, Any]]:
+) -> Iterator[Begin | dict[str, Any]]:
     """Run the stages through ``tomojax serve``, as a Studio or MCP job does."""
     import tomojax as tj
 
@@ -299,6 +320,7 @@ def job_stages(
     geometry = declared(truth)
     try:
         for repeat in range(args.repeats):
+            yield Begin("load", repeat)
             t = time.perf_counter()
             opened = executor(
                 {"type": "open", "kind": "frames", "path": str(nexus)}
@@ -309,6 +331,7 @@ def job_stages(
             yield {"stage": "load", "repeat": repeat, "seconds": time.perf_counter() - t}
             if "correct" not in args.stages:
                 continue
+            yield Begin("correct", repeat)
             t = time.perf_counter()
             source = {"type": "member", "handle": frames, "member": "self"}
             corrected = executor.run({"type": "correct", "source": source})
@@ -320,22 +343,22 @@ def job_stages(
                 stage = "center" if fit == "center" else "align"
                 if stage not in args.stages:
                     continue
-                t = time.perf_counter()
-                fitted = executor.run({"type": "align", "source": scan, "fit": fit.split("+")})
-                seconds = time.perf_counter() - t
+                yield Begin(stage, repeat, fit)
+                fitted, seconds = executor.timed(
+                    {"type": "align", "source": scan, "fit": fit.split("+")}
+                )
                 handle = fitted["value"]["handle"]
                 handles.append(handle)
                 # Score from the saved alignment, read back as any user would.
                 target = scratch / f"{stage}-{repeat}.nxs"
-                t = time.perf_counter()
-                executor.run(
+                yield Begin("save", repeat, fit)
+                _, saving = executor.timed(
                     {
                         "type": "save",
                         "source": {"type": "member", "handle": handle, "member": "self"},
                         "path": str(target),
                     }
                 )
-                saving = time.perf_counter() - t
                 loaded = tj.load_alignment(target)
                 calibration = loaded.info.get("calibration", {})
                 yield (
@@ -354,6 +377,7 @@ def job_stages(
                 last = handle
             if last is not None and "reconstruct" in args.stages:
                 grid = band_grid(truth, args.rows)
+                yield Begin("reconstruct", repeat)
                 t = time.perf_counter()
                 recon = executor.run(
                     {
@@ -400,9 +424,19 @@ def child(args: argparse.Namespace) -> int:
     }
     scratch = Path(tempfile.mkdtemp(prefix="pipeline-", dir=args.scratch))
     stages = python_stages if args.path == "python" else job_stages
+    running = None
     try:
         for row in stages(dataset, truth, args, scratch):
-            print(json.dumps(common | row | memory()), flush=True)
+            if isinstance(row, Begin):
+                running = row
+            else:
+                print(json.dumps(common | row | memory()), flush=True)
+    except Exception as error:
+        if running is None:
+            raise
+        failed = asdict(running) | {"error": f"{type(error).__name__}: {error}"}
+        print(json.dumps(common | failed), flush=True)
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return 0
@@ -460,6 +494,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     pool = visible.split(",") if visible else [str(i) for i in range(max(args.gpus))]
     rows: list[dict[str, Any]] = []
+    failures: list[str] = []
     for path in args.path:
         for count in args.gpus:
             if count > len(pool):
@@ -491,11 +526,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                         with args.output.open("a") as out:
                             out.write(line)
             if p.returncode:
-                print(
-                    f"{path} with {count} GPUs failed with status {p.returncode}", file=sys.stderr
+                failed = next((r for r in reversed(rows) if "error" in r), None)
+                where = (
+                    "before its first stage"
+                    if failed is None
+                    else (
+                        f"in stage {failed['stage']}"
+                        + (f" ({failed['fit']})" if failed.get("fit") else "")
+                        + f", repeat {failed['repeat']}: {failed['error']}"
+                    )
                 )
+                failures.append(f"{path} with {count} GPUs failed {where}")
     print(table(rows))
-    return 0
+    for failure in failures:
+        print(failure, file=sys.stderr)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

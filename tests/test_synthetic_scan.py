@@ -178,3 +178,30 @@ def test_motion_is_deterministic_zero_mean_and_scaled():
     assert not np.array_equal(a["x"], c["x"])
     assert offsets["center_u"] == pytest.approx(0.25 * 12.5)
     assert offsets["roll"] == pytest.approx(0.25)
+
+
+def test_a_failed_stage_fails_the_benchmark_run_and_names_it(tmp_path, capsys):
+    import pipeline_speed
+
+    ss.generate(tmp_path / "scan", ss.Acquisition(40, 24, 30), scene="blobs", seed=1)
+    status = pipeline_speed.main(
+        [
+            str(tmp_path / "scan"),
+            "--stages",
+            "load",
+            "correct",
+            "align",
+            "--fit",
+            "no-such-fit",
+            "--repeats",
+            "1",
+            "--gpus",
+            "1",
+        ]
+    )
+    out, err = capsys.readouterr()
+    rows = [json.loads(line) for line in out.splitlines() if line[:1] == "{"]
+    assert status == 1
+    assert [row["stage"] for row in rows] == ["load", "correct", "declared", "align"]
+    assert rows[-1]["fit"] == "no-such-fit" and "error" in rows[-1]
+    assert "failed in stage align (no-such-fit), repeat 0" in err
