@@ -21,6 +21,7 @@ mod plane_inspector;
 mod preview;
 mod progress;
 mod resources;
+mod series;
 mod stack;
 pub mod steps;
 #[cfg(test)]
@@ -48,30 +49,20 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             .child(project_tree(state))
             .child(el().w(1.).h_full().fill(line()));
     }
-    let main = if state.resources.editor.target.is_some() {
-        resources::panel(state, &state.resources.editor)
-    } else if !matches!(state.files.panel, crate::app::files::Panel::Closed)
-        && !(state.files.creating
-            && matches!(state.files.panel, crate::app::files::Panel::Connections))
-    {
-        files::view(state)
-    } else if state.model.project.is_none() {
-        welcome::welcome(state)
-    } else if state.ui.workspace == Workspace::Jobs {
-        overlays::jobs_workspace(state)
-    } else {
-        viewer::workspace(state)
-    };
-    body = body.child(main.grow(1.).min_w(0.).min_h(0.));
+    body = body.child(main_area(state).grow(1.).min_w(0.).min_h(0.));
     if state.model.project.is_some()
         && matches!(state.files.panel, crate::app::files::Panel::Closed)
         && state.resources.editor.target.is_none()
         && state.ui.inspector_open
         && state.ui.workspace != Workspace::Jobs
     {
-        body = body
-            .child(el().w(1.).h_full().fill(line()))
-            .child(inspector::view(state));
+        body = body.child(el().w(1.).h_full().fill(line())).child(
+            if let Some(series) = state.active_series() {
+                series::inspector(state, series)
+            } else {
+                inspector::view(state)
+            },
+        );
     }
     let mut result = col()
         .key("studio-root")
@@ -82,25 +73,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(topbar::view(state, narrow, cx.chrome_insets().leading))
         .child(separator());
     if let Some(error) = &state.model.error {
-        result = result.child(
-            row()
-                .key("error-banner")
-                .role("alert")
-                .px(20.)
-                .py(10.)
-                .gap(12.)
-                .items_center()
-                .fill(color([0xFA, 0xEA, 0xE4]))
-                .child(icon(Icon::Alert, 16., tokens::error()))
-                .child(label(error, 12., tokens::error()).wrap().grow(1.).min_w(0.))
-                .child(icon_button(
-                    "dismiss-error",
-                    "Dismiss message",
-                    Icon::Close,
-                    true,
-                    |s, tx| s.dispatch(UiAction::DismissError, tx),
-                )),
-        );
+        result = result.child(error_banner(error));
     }
     if let Some(failure) = files::failure_banner(state) {
         result = result.child(failure);
@@ -137,6 +110,88 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     result
 }
 
+/// What fills the middle: a settings panel, the file browser, the welcome page, jobs, a
+/// series, or the viewer.
+fn main_area(state: &AppState) -> El {
+    if state.resources.editor.target.is_some() {
+        resources::panel(state, &state.resources.editor)
+    } else if !matches!(state.files.panel, crate::app::files::Panel::Closed)
+        && !(state.files.creating
+            && matches!(state.files.panel, crate::app::files::Panel::Connections))
+    {
+        files::view(state)
+    } else if state.model.project.is_none() {
+        welcome::welcome(state)
+    } else if state.ui.workspace == Workspace::Jobs {
+        overlays::jobs_workspace(state)
+    } else if let Some(series) = state.active_series() {
+        series::view(state, series)
+    } else {
+        viewer::workspace(state)
+    }
+}
+
+/// The last error, across the top until dismissed.
+fn error_banner(error: &str) -> El {
+    row()
+        .key("error-banner")
+        .role("alert")
+        .px(20.)
+        .py(10.)
+        .gap(12.)
+        .items_center()
+        .fill(color([0xFA, 0xEA, 0xE4]))
+        .child(icon(Icon::Alert, 16., tokens::error()))
+        .child(label(error, 12., tokens::error()).wrap().grow(1.).min_w(0.))
+        .child(icon_button(
+            "dismiss-error",
+            "Dismiss message",
+            Icon::Close,
+            true,
+            |s, tx| s.dispatch(UiAction::DismissError, tx),
+        ))
+}
+
+fn tree_header(state: &AppState) -> El {
+    col()
+        .padding(18.)
+        .gap(12.)
+        .child(search_input(
+            "asset-search",
+            &state.ui.asset_query,
+            "Find data",
+            |s| &mut s.ui.asset_query,
+        ))
+        .child(
+            row()
+                .gap(7.)
+                .child(
+                    action_button_icon(
+                        "import-files",
+                        "Add scans",
+                        Icon::Add,
+                        false,
+                        true,
+                        UiAction::ImportFiles,
+                    )
+                    .grow(1.),
+                )
+                .child(icon_button(
+                    "import-folder",
+                    "Add a folder as a series",
+                    Icon::Folder,
+                    true,
+                    |s, tx| {
+                        s.dispatch(
+                            UiAction::Files(crate::app::files::Action::Browse(
+                                crate::app::files::Purpose::Series,
+                            )),
+                            tx,
+                        )
+                    },
+                )),
+        )
+}
 fn project_tree(state: &AppState) -> El {
     let mut tree = col()
         .key("project-tree")
@@ -144,39 +199,7 @@ fn project_tree(state: &AppState) -> El {
         .h_full()
         .min_h(0.)
         .fill(paper());
-    tree = tree.child(
-        col()
-            .padding(18.)
-            .gap(12.)
-            .child(search_input(
-                "asset-search",
-                &state.ui.asset_query,
-                "Find data",
-                |s| &mut s.ui.asset_query,
-            ))
-            .child(
-                row()
-                    .gap(7.)
-                    .child(
-                        action_button_icon(
-                            "import-files",
-                            "Add scans",
-                            Icon::Add,
-                            false,
-                            true,
-                            UiAction::ImportFiles,
-                        )
-                        .grow(1.),
-                    )
-                    .child(icon_button(
-                        "import-folder",
-                        "Add a scan folder",
-                        Icon::Folder,
-                        true,
-                        |s, tx| s.dispatch(UiAction::ImportFolder, tx),
-                    )),
-            ),
-    );
+    tree = tree.child(tree_header(state));
     let mut listing = col()
         .key("asset-list")
         .role("tree")
@@ -184,7 +207,9 @@ fn project_tree(state: &AppState) -> El {
         .px(10.)
         .gap(3.)
         .w_full();
-    if state.model.assets.is_empty() {
+    let grouped = series::grouped(state);
+    listing = series::folders(state, listing);
+    if state.model.assets.is_empty() && grouped.is_empty() {
         listing = listing.child(help("No scans").padding(8.));
     } else {
         let rows = asset_rows(state);
@@ -283,6 +308,27 @@ fn asset_subtitle(asset: &AssetView) -> String {
         format!("{} · {}", asset.content, asset.format)
     }
 }
+/// A scan and, unless folded, the results under it.
+fn asset_branch(state: &AppState, asset: &AssetView, depth: usize) -> El {
+    let children: Vec<_> = state
+        .model
+        .assets
+        .iter()
+        .filter(|a| a.parent.as_deref() == Some(&asset.id))
+        .collect();
+    let mut branch =
+        col()
+            .w_full()
+            .gap(3.)
+            .child(asset_row(state, asset, depth, !children.is_empty()));
+    if !state.ui.collapsed_assets.contains(&asset.id) && depth < 12 {
+        for child in children {
+            branch = branch.child(asset_branch(state, child, depth + 1));
+        }
+    }
+    branch
+}
+
 pub(crate) fn asset_rows(state: &AppState) -> Vec<(&AssetView, usize, bool)> {
     let assets = &state.model.assets;
     let query = state.ui.asset_query.text.trim().to_lowercase();
@@ -294,13 +340,16 @@ pub(crate) fn asset_rows(state: &AppState) -> Vec<(&AssetView, usize, bool)> {
             .collect();
     }
     let mut rows = Vec::new();
+    // A series lists its scans in its own folder.
+    let grouped = series::grouped(state);
     let mut pending: Vec<_> = assets
         .iter()
         .rev()
         .filter(|a| {
-            a.parent
-                .as_ref()
-                .is_none_or(|id| !assets.iter().any(|p| &p.id == id))
+            !grouped.contains(a.id.as_str())
+                && a.parent
+                    .as_ref()
+                    .is_none_or(|id| !assets.iter().any(|p| &p.id == id))
         })
         .map(|a| (a, 0))
         .collect();

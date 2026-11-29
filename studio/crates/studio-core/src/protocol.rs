@@ -443,6 +443,8 @@ pub struct Listing {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
+    #[serde(default)]
+    pub modified: Option<f64>,
     pub name: String,
     pub kind: String,
     pub size: u64,

@@ -132,28 +132,7 @@ impl Service {
             slurm::check_allocation(allocation.as_ref().expect("Slurm allocation"))?;
         }
         publish_script(&dir, script)?;
-        let cluster = (launcher == Launcher::Slurm)
-            .then(slurm::cluster)
-            .transpose()?;
-        let claim = Claim {
-            launcher,
-            resources: allocation,
-            // Scripts are client-named. Two projects may legitimately submit "run-1".
-            // Keep lookup unambiguous even before the scheduler returns an ID.
-            name: format!(
-                "tj-{:.64}-{:016x}",
-                job_id(&dir)?,
-                getrandom::u64().map_err(io::Error::other)?
-            ),
-            host: host(),
-            user: slurm::output(Command::new("id").arg("-un"))?.trim().into(),
-            cluster,
-            python: self.python.clone(),
-            worker: self.worker.clone(),
-            submitted: slurm::output(Command::new("date").arg("+%Y-%m-%dT%H:%M:%S"))?
-                .trim()
-                .into(),
-        };
+        let claim = self.claim(launcher, &dir, allocation)?;
         let checkpoint = !prepare(&dir, launcher, &mut script.to_vec())?.is_empty();
         if create_record(&dir.join("launch"), &claim)? {
             let response = if dir.join("cancel").try_exists()? {
@@ -197,6 +176,105 @@ impl Service {
             }
         }
         status(&dir)
+    }
+
+    fn claim(
+        &self,
+        launcher: Launcher,
+        dir: &Path,
+        allocation: Option<Resources>,
+    ) -> io::Result<Claim> {
+        let cluster = (launcher == Launcher::Slurm)
+            .then(slurm::cluster)
+            .transpose()?;
+        Ok(Claim {
+            array_task: None,
+            launcher,
+            resources: allocation,
+            // Scripts are client-named. Two projects may legitimately submit "run-1".
+            // Keep lookup unambiguous even before the scheduler returns an ID.
+            name: format!(
+                "tj-{:.64}-{:016x}",
+                job_id(dir)?,
+                getrandom::u64().map_err(io::Error::other)?
+            ),
+            host: host(),
+            user: slurm::output(Command::new("id").arg("-un"))?.trim().into(),
+            cluster,
+            python: self.python.clone(),
+            worker: self.worker.clone(),
+            submitted: slurm::output(Command::new("date").arg("+%Y-%m-%dT%H:%M:%S"))?
+                .trim()
+                .into(),
+        })
+    }
+
+    pub fn submit_array(
+        &self,
+        tasks: &[PathBuf],
+        request: Option<&Resources>,
+        concurrency: std::num::NonZeroUsize,
+    ) -> io::Result<Value> {
+        if self.launcher != Launcher::Slurm || tasks.is_empty() {
+            return Err(io::Error::other(
+                "Choose Slurm and at least one scan for an array",
+            ));
+        }
+        let allocation = match request {
+            Some(r) => self.site()?.resolve(&self.resources, r)?,
+            None => Resources::from_options(&self.resources)?,
+        };
+        slurm::check_allocation(&allocation)?;
+        let mut dirs = Vec::with_capacity(tasks.len());
+        let mut checkpoint = false;
+        for dir in tasks {
+            let dir = std::path::absolute(dir)?;
+            if dirs.contains(&dir) {
+                return Err(io::Error::other("Duplicate scan job directory"));
+            }
+            let mut script = crate::script::read_script(&dir)?;
+            checkpoint |= !prepare(&dir, Launcher::Slurm, &mut script)?.is_empty();
+            dirs.push(dir);
+        }
+        let mut claim = self.claim(Launcher::Slurm, &dirs[0], Some(allocation))?;
+        for (i, dir) in dirs.iter().enumerate() {
+            claim.array_task = Some(i);
+            let recorded=create_record(&dir.join("launch"),&claim).and_then(|fresh|if fresh{Ok(())}else{Err(io::Error::other("A task already has a launch record. Check its progress before submitting another array."))});
+            if let Err(e) = recorded {
+                for owned in &dirs[..i] {
+                    create_record(
+                        &owned.join("submission.json"),
+                        &Submission::Rejected(e.to_string()),
+                    )?;
+                }
+                return Err(e);
+            }
+        }
+        let response = match slurm::submit_array(&claim, &dirs, checkpoint, concurrency) {
+            Ok(id) => Some(Submission::Accepted(id)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                Some(Submission::Rejected(e.to_string()))
+            }
+            Err(e) => {
+                for dir in &dirs {
+                    create_record(&dir.join("submission-error.json"), &e.to_string())?;
+                }
+                None
+            }
+        };
+        if let Some(response) = response {
+            for dir in &dirs {
+                create_record(&dir.join("submission.json"), &response)?;
+            }
+        }
+        Ok(
+            json!({"type":"jobs","jobs":dirs.iter().map(|d|json!({"directory":d})).collect::<Vec<_>>()}),
+        )
     }
 
     fn inline(&self, dir: &Path) -> io::Result<()> {
@@ -360,7 +438,7 @@ pub fn status(dir: &Path) -> io::Result<Value> {
             warning.unwrap_or(report.detail)
         };
         return Ok(
-            json!({"directory":dir,"state":state,"cancel_requested":after.cancel,"pause_requested":dir.join("paused").try_exists()?,"abandoned":after.abandoned,"receipt":receipt,"checkpoint":checkpoint,
+            json!({"directory":dir,"state":state,"cancel_requested":after.cancel,"pause_requested":crate::series::paused(dir,crate::series::pause_marker(dir)?.as_deref())?,"abandoned":after.abandoned,"receipt":receipt,"checkpoint":checkpoint,
             "resources":claim.as_ref().and_then(|c|c.resources.as_ref()),"launcher":claim.as_ref().map(|c|c.launcher),"job_name":claim.as_ref().map(|c|&c.name),"detail":detail}),
         );
     }

@@ -64,6 +64,7 @@ pub fn view(state: &AppState) -> El {
                 Purpose::Results => "Where should this project save results?",
                 Purpose::FirstScan => "Choose the first scan",
                 Purpose::Import => "Import a scan",
+                Purpose::Series => "Add a folder as a series",
                 Purpose::Folder => "Import an acquisition folder",
                 Purpose::Relink(..) => "Find the scan's file",
                 Purpose::Browse => "Files",
@@ -491,6 +492,7 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     let enabled = !panel.loading;
     let accept = match purpose {
         Purpose::Results | Purpose::Export { .. } => Some("Use this folder"),
+        Purpose::Series => Some("Add series"),
         Purpose::FirstScan => Some("Use this scan"),
         Purpose::Relink(..) => Some("Reconnect"),
         Purpose::Import | Purpose::Folder => Some("Import"),

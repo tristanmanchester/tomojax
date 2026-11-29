@@ -21,10 +21,12 @@ mod files;
 mod manifest;
 pub mod receipt;
 pub mod script;
+mod status;
 mod variants;
 
 pub use files::{holds_whole_acquisition, is_hdf5};
 use manifest::migrate;
+pub use status::JobStatus;
 
 /// The project's own name, from its manifest, without opening the project.
 pub fn manifest_name(root: &Path) -> Option<String> {
@@ -296,42 +298,12 @@ pub struct KeptPreviewContext {
     pub revision: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum JobStatus {
-    #[default]
-    Queued,
-    Running,
-    Paused,
-    Completed,
-    Failed,
-    Canceled,
-    Interrupted,
-    Unknown,
-}
-impl JobStatus {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Queued => "Queued",
-            Self::Running => "Running",
-            Self::Paused => "Paused",
-            Self::Completed => "Complete",
-            Self::Failed => "Failed",
-            Self::Canceled => "Cancelled",
-            Self::Interrupted => "Interrupted",
-            Self::Unknown => "State unknown",
-        }
-    }
-    pub fn active(self) -> bool {
-        matches!(
-            self,
-            Self::Queued | Self::Running | Self::Paused | Self::Unknown
-        )
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    #[serde(default)]
+    pub found: crate::series::Measurements,
     pub id: String,
     pub name: String,
     pub operation: String,
@@ -412,6 +384,8 @@ impl Job {
     }
     pub fn new(operation: &str, parameters: Value, inputs: Vec<CapturedInput>) -> Self {
         Self {
+            series: None,
+            found: Default::default(),
             id: new_id("job"),
             name: crate::operations::title(operation).into(),
             operation: operation.into(),
@@ -495,6 +469,8 @@ pub struct Document {
     pub name: String,
     pub created: u64,
     pub modified: u64,
+    #[serde(default)]
+    pub series: Vec<crate::series::Series>,
     pub assets: Vec<Asset>,
     pub jobs: Vec<Job>,
     pub recipes: Vec<Recipe>,
@@ -516,6 +492,7 @@ impl Document {
                 .into(),
             created: now_ms(),
             modified: now_ms(),
+            series: vec![],
             assets: Vec::new(),
             jobs: Vec::new(),
             recipes: Vec::new(),

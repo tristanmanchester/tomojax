@@ -57,7 +57,8 @@ impl Session {
                     serde_json::from_value(cmd["resources"].clone())?,
                 )
             }
-            "submit" | "jobs" | "job" | "job_control" => {
+            "submit" | "series_control" | "stage_array_task" | "submit_array" | "jobs" | "job"
+            | "job_control" => {
                 Work::Job(serde_json::from_value(cmd.clone())?, Arc::clone(&self.jobs))
             }
             "fetch" => {

@@ -22,11 +22,13 @@ mod plane_box;
 mod previewing;
 pub(crate) mod recipe;
 pub(crate) mod resources;
+pub(crate) mod series;
 pub(crate) mod session;
 mod split;
 pub(crate) mod stack;
 #[cfg(test)]
 mod state_machine_tests;
+mod switching;
 #[cfg(test)]
 mod tests;
 pub(crate) mod validation;
@@ -70,6 +72,7 @@ pub(crate) enum Demo {
 
 pub struct AppState {
     pub(crate) check: checking::Check,
+    pub(crate) series: series::SeriesView,
     pub ui: UiState,
     pub model: UiModel,
     pub project: Option<Project>,
@@ -112,8 +115,8 @@ pub struct AppState {
     startup_input: Option<PathBuf>,
     last_context: Value,
     difference: Option<(PlanePair, std::sync::Arc<crate::imaging::PlaneData>)>,
-    /// The Split composite and the (left, right, curtain) it was built from.
     pub(crate) plane_box: plane_box::PlaneBox,
+    /// The Split composite and the (left, right, curtain) it was built from.
     split: Option<(SplitKey, std::sync::Arc<crate::imaging::PlaneData>)>,
     /// Project names read once from each recent project's manifest.
     recent_names: std::collections::HashMap<PathBuf, String>,
@@ -148,6 +151,7 @@ impl AppState {
         let event_wake = window_wake.clone();
         let mut state = Self {
             check: Default::default(),
+            series: Default::default(),
             ui: UiState::default(),
             model: UiModel::default(),
             project: None,
@@ -278,6 +282,7 @@ impl AppState {
     }
 
     pub fn set_workspace(&mut self, workspace: Workspace) {
+        self.series.active = None;
         self.ui.workspace = workspace;
         self.ui.operation_menu = false;
         self.ui.choice_menu = None;
@@ -376,6 +381,7 @@ impl AppState {
             self.submit_imports();
         }
         if !self.shutting_down {
+            self.poll_series();
             self.schedule();
         }
         if self.project.is_some() && self.last_autosave.elapsed() > Duration::from_millis(400) {
@@ -399,6 +405,9 @@ impl AppState {
 
     fn local_event(&mut self, event: LocalEvent) {
         match event {
+            LocalEvent::SeriesThumbnail(id, pixels) => {
+                self.series.thumbs.extend(pixels.map(|p| (id, p)))
+            }
             LocalEvent::SessionAllocation(result) => self.session_changed(result),
             LocalEvent::Resources(result) => self.accept_resources(result),
             LocalEvent::Stack(id, intent, result) => self.stack_read(&id, intent, result),
@@ -604,43 +613,11 @@ impl AppState {
         }
     }
 
-    /// Create and open a new project under the demo folder, named "Demo project", "Demo
-    /// project 2" and so on, so earlier demos are kept.
-    fn open_demo_project(&mut self) -> Result<(), String> {
-        let folder = crate::preferences::Preferences::data_dir().join("Demo projects");
-        let path = (1..=u32::MAX)
-            .map(|n| match n {
-                1 => folder.join("Demo project"),
-                n => folder.join(format!("Demo project {n}")),
-            })
-            .find(|path| !path.exists())
-            .ok_or("Could not find an unused demo project name")?;
-        // A scan passed at launch belongs in the user's own project, not the demo.
-        let pending = self.startup_input.take();
-        let opened = self.open_project(&path, true);
-        self.startup_input = pending;
-        opened
+    fn reset_project_view(&mut self) {
+        self.series = Default::default();
+        self.view_history.clear();
+        self.view_future.clear();
     }
-
-    fn can_switch_project(&self) -> Result<(), String> {
-        // Kept previews copy their arrays on a local task while their job runs.
-        let running_job = self.project.as_ref().is_some_and(|project| {
-            project.document.jobs.iter().any(|job| {
-                job.status == project::JobStatus::Running
-                    && (project.document.connection.is_none() || self.local_job(&job.id))
-            })
-        });
-        if !self.jobs.waiting.is_empty()
-            || running_job
-            || self.copying > 0
-            || self.metadata_pending > 0
-            || (self.remote_project().is_none() && !self.pending.is_empty())
-        {
-            return Err("Finish or cancel active work before switching projects".into());
-        }
-        Ok(())
-    }
-
     fn open_project(&mut self, path: &Path, create: bool) -> Result<(), String> {
         self.can_switch_project()?;
         if let Some(current) = self.project.as_ref().filter(|_| !create)
@@ -669,8 +646,7 @@ impl AppState {
         let connection = self.files.new_connection.take().filter(|_| create);
         let project = Project::open_on(path, create, connection)?;
         // View undo belongs to the project it was recorded in.
-        self.view_history.clear();
-        self.view_future.clear();
+        self.reset_project_view();
         let document = &project.document;
         let mut context = document.workspace.clone();
         context.selected.retain(|id| document.asset(id).is_some());
@@ -693,8 +669,8 @@ impl AppState {
         let unread: Vec<_> = document
             .assets
             .iter()
-            .filter(|asset| asset.arrays.is_empty())
-            .map(|asset| asset.id.clone())
+            .filter(|a| a.arrays.is_empty())
+            .map(|a| a.id.clone())
             .collect();
         self.preferences.visit(&project.root)?;
         self.connection_epoch += 1;

@@ -281,6 +281,7 @@ impl Reading {
         for record in &self.records {
             match record["type"].as_str() {
                 Some("attempt") => {
+                    job.found = Default::default();
                     job.telemetry = Default::default();
                     paused = false;
                     script.devices.clear();
@@ -292,6 +293,9 @@ impl Reading {
                         .flatten()
                         .filter_map(|d| d["name"].as_str().map(str::to_owned))
                         .collect();
+                }
+                Some("result") => {
+                    job.found.observe(&record["result"]);
                 }
                 Some("progress") => {
                     if let (Some(request), Ok(progress)) = (

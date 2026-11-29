@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Default)]
 pub(super) struct JobSession {
     pub waiting: HashMap<String, u64>,
+    pub(super) arrays: Vec<(Vec<String>, std::num::NonZeroUsize)>,
+    staged: HashSet<String>,
     observed: HashSet<String>,
     reads: BTreeMap<String, Instant>,
     list_after: Option<Instant>,
@@ -20,6 +22,9 @@ pub(super) struct JobSession {
 pub(super) enum Pending {
     List,
     Submit(String),
+    Array(Vec<String>),
+    Stage(String),
+    SeriesPause(String, bool),
     Read(String, u64),
     Inspect(String, u64, Box<Reading>),
     Control(String),
@@ -100,57 +105,46 @@ impl AppState {
             }
             return;
         }
-        let now = Instant::now();
-        let due: Vec<_> = self
-            .jobs
-            .reads
-            .iter()
-            .filter(|(_, t)| **t <= now)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in due {
-            self.jobs.reads.remove(&id);
-            let Some(p) = &self.project else { return };
-            let Some(script) = p
-                .document
-                .jobs
-                .iter()
-                .find(|j| j.id == id)
-                .and_then(|j| j.script.as_ref())
-            else {
-                continue;
-            };
-            let offset = script.offset;
-            let command = json!({"type":"job","directory":p.job_directory(&id),"offset":offset});
-            if let Err(error) = self.send(command, Pending::Read(id.clone(), offset)) {
-                self.job_request_failed(Pending::Read(id, offset), error);
-            }
-        }
+        self.read_due_jobs();
         let Some(p) = &self.project else { return };
         if p.save_error.is_some() {
             return;
         }
+        self.schedule_arrays();
+        let Some(p) = &self.project else { return };
         let busy = p.document.jobs.iter().any(|j| {
             j.script.is_some()
                 && j.status.active()
                 && !self.jobs.waiting.contains_key(&j.id)
                 && (launcher == "inline" || j.session_operation())
         });
+        let members: HashSet<_> = self.jobs.arrays.iter().flat_map(|(ids, _)| ids).collect();
         let jobs: Vec<_> = p
             .document
             .jobs
             .iter()
             .filter(|j| {
-                self.jobs
-                    .waiting
-                    .get(&j.id)
-                    .is_some_and(|g| *g <= p.saved_generation)
+                !members.contains(&j.id)
+                    && self
+                        .jobs
+                        .waiting
+                        .get(&j.id)
+                        .is_some_and(|g| *g <= p.saved_generation)
             })
             .cloned()
             .collect();
         let mut inline_busy =
             busy || self.previews.has_priority_work() || !self.model.backend.ready;
         for job in jobs {
+            if self
+                .pending
+                .values()
+                .filter(|p| matches!(p, Pending::Submit(_)))
+                .count()
+                >= 4
+            {
+                break;
+            }
             let inline = launcher == "inline" || job.session_operation();
             if inline && inline_busy && job.operation != "export_array" {
                 continue;
@@ -170,7 +164,7 @@ impl AppState {
             }
             let Some(script) = &job.script else { continue };
             let directory = self.project.as_ref().map(|p| p.job_directory(&job.id));
-            let command = json!({"type":"submit","directory":directory,"script":script.lines,"options":script.options,"resources":script.resources});
+            let command = json!({"type":"submit","series":job.series,"directory":directory,"script":script.lines,"options":script.options,"resources":script.resources});
             if let Err(error) = self.send(command, Pending::Submit(job.id.clone())) {
                 self.fail_job(&job.id, &error, false);
             } else if inline {
@@ -179,8 +173,147 @@ impl AppState {
         }
     }
 
+    fn read_due_jobs(&mut self) {
+        let now = Instant::now();
+        let read_slots = 4usize.saturating_sub(
+            self.pending
+                .values()
+                .filter(|p| matches!(p, Pending::Read(..)))
+                .count(),
+        );
+        let mut due: Vec<_> = self
+            .jobs
+            .reads
+            .iter()
+            .filter(|(_, t)| **t <= now)
+            .map(|(id, t)| (*t, id.clone()))
+            .collect();
+        due.sort();
+        for (_, id) in due.into_iter().take(read_slots) {
+            self.jobs.reads.remove(&id);
+            let Some(p) = &self.project else { return };
+            let Some(script) = p
+                .document
+                .jobs
+                .iter()
+                .find(|j| j.id == id)
+                .and_then(|j| j.script.as_ref())
+            else {
+                continue;
+            };
+            let offset = script.offset;
+            let command = json!({"type":"job","directory":p.job_directory(&id),"offset":offset});
+            if let Err(error) = self.send(command, Pending::Read(id.clone(), offset)) {
+                self.job_request_failed(Pending::Read(id, offset), error);
+            }
+        }
+    }
+    fn schedule_arrays(&mut self) {
+        let Some(project) = &self.project else { return };
+        let mut commands = vec![];
+        let mut room = 4usize.saturating_sub(
+            self.pending
+                .values()
+                .filter(|p| matches!(p, Pending::Stage(_)))
+                .count(),
+        );
+        let staging: HashSet<_> = self
+            .pending
+            .values()
+            .filter_map(|p| match p {
+                Pending::Stage(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.jobs.arrays.retain_mut(|(ids, limit)| {
+            ids.retain(|id| self.jobs.waiting.contains_key(id));
+            if ids.is_empty() {
+                return false;
+            }
+            if ids
+                .iter()
+                .any(|id| self.jobs.waiting[id] > project.saved_generation)
+            {
+                return true;
+            }
+            let mut ready = true;
+            for id in ids.iter().filter(|id| !self.jobs.staged.contains(*id)) {
+                ready = false;
+                if room == 0 || staging.contains(id.as_str()) {
+                    continue;
+                }
+                let Some(job) = project.document.jobs.iter().find(|j| &j.id == id) else {
+                    continue;
+                };
+                let Some(script) = job.script.as_ref() else {
+                    continue;
+                };
+                let command = json!({
+                    "type": "stage_array_task","series":job.series,
+                    "directory": project.job_directory(id),
+                    "script": script.lines,
+                });
+                commands.push((Pending::Stage(id.clone()), command));
+                room -= 1;
+            }
+            if !ready {
+                return true;
+            }
+            let resources = project
+                .document
+                .jobs
+                .iter()
+                .find(|j| j.id == ids[0])
+                .and_then(|j| j.script.as_ref())
+                .and_then(|s| s.resources.as_ref());
+            let directories: Vec<_> = ids.iter().map(|id| project.job_directory(id)).collect();
+            let command = json!({
+                "type": "submit_array", "directories": directories,
+                "resources": resources, "concurrency": limit,
+            });
+            commands.push((Pending::Array(ids.clone()), command));
+            for id in ids {
+                self.jobs.waiting.remove(id);
+                self.jobs.staged.remove(id);
+            }
+            false
+        });
+        for (pending, command) in commands {
+            match self
+                .engine
+                .as_mut()
+                .ok_or_else(|| "TomoJAX isn't connected".to_owned())
+                .and_then(|e| e.request(command, None))
+            {
+                Ok(id) => {
+                    self.pending.insert(id, pending);
+                }
+                Err(e) => self.job_request_failed(pending, e),
+            }
+        }
+    }
     pub(super) fn job_reply(&mut self, pending: Pending, result: ResultValue) {
         match (pending, result) {
+            (Pending::SeriesPause(id, paused), ResultValue::Jobs { .. }) => {
+                if let Some(series) = self
+                    .project
+                    .as_mut()
+                    .and_then(|p| p.document.series.iter_mut().find(|s| s.id == id))
+                {
+                    series.paused = paused;
+                    self.mark_dirty();
+                }
+            }
+            (Pending::Stage(id), ResultValue::Jobs { .. }) => {
+                if self.jobs.waiting.contains_key(&id) {
+                    self.jobs.staged.insert(id);
+                }
+            }
+            (Pending::Array(ids), ResultValue::Jobs { .. }) => {
+                self.jobs
+                    .reads
+                    .extend(ids.into_iter().map(|id| (id, Instant::now())));
+            }
             (Pending::List, ResultValue::Jobs { jobs }) => {
                 self.jobs.listed = true;
                 let Some(p) = &self.project else { return };
@@ -358,6 +491,29 @@ impl AppState {
                 self.jobs.list_after = Some(Instant::now() + Duration::from_secs(2));
                 self.model.error = Some(error);
             }
+            Pending::SeriesPause(..) => self.model.error = Some(error),
+            Pending::Stage(id) => {
+                if let Some(i) = self
+                    .jobs
+                    .arrays
+                    .iter()
+                    .position(|(ids, _)| ids.contains(&id))
+                {
+                    let (ids, _) = self.jobs.arrays.remove(i);
+                    for task in ids {
+                        self.jobs.staged.remove(&task);
+                        if self.jobs.waiting.remove(&task).is_some() {
+                            self.fail_job(&task, &error, false);
+                        }
+                    }
+                }
+            }
+            Pending::Array(ids) => {
+                for id in ids {
+                    self.fail_job(&id, &error, false);
+                    self.jobs.reads.insert(id, Instant::now());
+                }
+            }
             Pending::Submit(id) => {
                 self.fail_job(&id, &error, false);
                 self.jobs.reads.insert(id, Instant::now());
@@ -417,11 +573,10 @@ impl AppState {
                 script.cancel_pending = true;
             }
             self.mark_dirty();
-            if self
-                .pending
-                .values()
-                .any(|r| matches!(r, Pending::Submit(submitted) if submitted == id))
-            {
+            if self.pending.values().any(|r| {
+                matches!(r, Pending::Submit(submitted) if submitted == id)
+                    || matches!(r,Pending::Array(ids) if ids.iter().any(|task|task==id))
+            }) {
                 return Ok(());
             }
         }

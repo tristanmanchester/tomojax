@@ -16,6 +16,7 @@ pub(super) struct LocalTask {
 }
 
 pub(super) enum LocalEvent {
+    SeriesThumbnail(String, Option<rune::Pixels>),
     Resources(Result<(studio_core::resources::Site, Vec<String>, Vec<String>), String>),
     SessionAllocation(Result<(Vec<String>, Result<(), String>), String>),
     Identity(Result<(), String>),
@@ -164,11 +165,19 @@ pub(super) type HeaderMetadata = (
 pub(super) fn stored(
     files: Option<studio_core::engine::FileReads>,
     path: &Path,
-    sample_cache: &Path,
+    sample_cache: Option<&Path>,
+    inspection: Option<&Value>,
 ) -> Result<Option<HeaderMetadata>, String> {
     let files = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?;
-    let mut reply = files.request(json!({"type":"stored","path":path}))?;
-    if matches!(&reply, ResultValue::Stored {kind:Some(kind),..} if kind == "image_stack") {
+    let mut command = json!({"type":"stored","path":path});
+    if let Some(report) = inspection {
+        command["inspection"] = report.clone();
+    }
+    let mut reply = files.request(command)?;
+    // An image stack shows a sample while its question is answered.
+    if let Some(sample_cache) = sample_cache
+        && matches!(&reply, ResultValue::Stored {kind:Some(kind),..} if kind == "image_stack")
+    {
         reply = files.request(json!({"type":"read_image_stack","path":path,"cache":sample_cache,"settings":{"sample":true}}))?;
     }
     let ResultValue::Stored {

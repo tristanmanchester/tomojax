@@ -132,8 +132,8 @@ impl AppState {
         let files = self.file_reads();
         self.metadata_pending += 1;
         self.spawn_local(None, move |canceled| {
-            let result =
-                check_cancel(&canceled).and_then(|()| local::stored(files, path.lexical(), &cache));
+            let result = check_cancel(&canceled)
+                .and_then(|()| local::stored(files, path.lexical(), Some(&cache), None));
             LocalEvent::Metadata {
                 inspect_if_unknown,
                 asset,

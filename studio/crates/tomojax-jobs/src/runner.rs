@@ -33,6 +33,7 @@ enum Lifetime {
 
 struct Attempt<'a> {
     dir: &'a Path,
+    series_pause: Option<std::path::PathBuf>,
     stop: &'a AtomicBool,
     executor: &'a mut dyn Executor,
     log: &'a mut Log,
@@ -98,7 +99,7 @@ impl Attempt<'_> {
     }
 
     fn line(&mut self, line: &Value) -> io::Result<Value> {
-        while self.dir.join("paused").try_exists()? {
+        while crate::series::paused(self.dir, self.series_pause.as_deref())? {
             if self.stopping() {
                 return Err(stopped());
             }
@@ -119,7 +120,7 @@ impl Attempt<'_> {
         let mut paused = false;
         loop {
             if control && !cancel_sent {
-                let pause = self.dir.join("paused").try_exists()?;
+                let pause = crate::series::paused(self.dir, self.series_pause.as_deref())?;
                 let action = if self.stopping() || self.record_error.is_some() {
                     cancel_sent = true;
                     Some("cancel")
@@ -353,6 +354,7 @@ fn run_script(
         )?),
     };
     let mut attempt = Attempt {
+        series_pause: crate::series::pause_marker(dir)?,
         dir,
         stop,
         executor: &mut *executor,

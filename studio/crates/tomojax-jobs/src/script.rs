@@ -18,6 +18,8 @@ pub enum Launcher {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Claim {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array_task: Option<usize>,
     pub resources: Option<crate::resources::Resources>,
     pub launcher: Launcher,
     pub name: String,
