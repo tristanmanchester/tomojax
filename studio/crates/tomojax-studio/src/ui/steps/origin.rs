@@ -42,11 +42,19 @@ pub fn result_strip(state: &AppState) -> Option<El> {
     let strip = cards(|step| {
         let settings = job.ran_step(step).unwrap_or(&Value::Null);
         let words = match step {
-            Step::Load => input
-                .arrays
-                .get("projections")
-                .or_else(|| input.arrays.get("counts"))
-                .and_then(|a| a.shape.first())
+            // A raw stack's views leave out the flats and darks its image key marks.
+            Step::Load => doc
+                .asset(&input.asset)
+                .and_then(|scan| scan.inspection.pointer("/flats_darks/sample_count"))
+                .and_then(Value::as_u64)
+                .map(|views| views as usize)
+                .or_else(|| {
+                    input
+                        .arrays
+                        .get("projections")
+                        .or_else(|| input.arrays.get("counts"))
+                        .and_then(|a| a.shape.first().copied())
+                })
                 .map_or_else(
                     || "Scan opened".into(),
                     |views| format!("{views} views read"),
