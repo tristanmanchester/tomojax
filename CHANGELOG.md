@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A run of a raw scan no longer fails at once with `unknown geometry ''`, and **Load** no longer shows "Choose what the file contains." with nothing to choose.
+- **Load** counts a raw stack's views apart from its flat and dark fields: `k11-52567` reads as 8,000 projections with 200 flat and 200 dark fields, not 8,400 projections and no calibration.
+- **Align** and **Reconstruct** preview a raw scan. The preview corrects only the detector rows around its slice with the **Correct** step's settings, so the centre of `k11-52567` previews in about 17 s. The worker's `slice` and `center_sweep` take raw frames with `corrections`, `epsilon` and `flat_weights`, and validating a reconstruction of raw frames checks it against the corrected scan's layout.
+- **Restart session** restarts the session even when its resources are unchanged, and saving a new Python interpreter, launcher or job options for the project's connection reconnects it, so the location chip shows the TomoJAX version in use.
+- **Change** beside **Runs on** runs the scan's recipe on the resources you choose (**Run on k11 · 4 GPUs**) instead of stopping with "A run needs at least one step".
+- A Slurm run that fails within seconds shows **Failed** with its own reason in **Activity**, instead of "Interrupted · The Slurm job failed".
+- **Process** in a project with no scans asks for a scan instead of showing the old **Open & calibrate** form, selecting a result opens it in **Explore**, and the inspector's heading reads **Process** like its tab.
+- **Session resources…** and the job resources open with the connection's own partition, cores, memory and time from the moment a project opens, instead of one core, 2 GB and an hour or an empty form.
+- A queued Slurm job says why it waits in words ("other jobs are ahead of it") and when Slurm expects it to start, instead of "((Priority))".
+
 ## 1.0.0rc12 (2026-11-29)
 
 - Studio now centers each scan on a five-step recipe (**Load**, **Correct**, **Align**, **Reconstruct**, and **Export**) in **Process** instead of separate Prepare and Reconstruct forms. Each step shows its status and summary on the step strip, previews its own settings in the viewer with a folded **Display** line above the settings, and keeps edits on the scan until you open the **Recipe** menu to revert, save a new recipe, update the shared recipe across scans that use it, or switch recipes. One run executes the whole recipe as a single job, with a Run panel estimating output size from the planned grid and run time from the last matching run.
