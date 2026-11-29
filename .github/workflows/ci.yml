@@ -3,8 +3,8 @@ name: CI
 # `just ci` and `just test-cuda` run locally before each push. Here the CPU gate runs on
 # pull requests to main and on demand (`gh workflow run CI`): the static checks and smoke
 # workflows in product-spine, and the CPU tests of `just ci` split among eight jobs. The
-# release workflow calls this one first, with the installed-package matrix, before
-# anything is published. The alignment fits marked `slow` run only in `just test-cuda`.
+# release workflow publishes artifacts from a successful full run on the release commit.
+# The alignment fits marked `slow` run only in `just test-cuda`.
 on:
   pull_request:
     branches: [main]
@@ -12,7 +12,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -289,6 +288,18 @@ jobs:
         run: |
           uv run --no-project --python "${{ matrix.python }}" python tools/smoke_installed_wheel.py --extra cpu --studio-wheel dist-studio/*.whl
           uv run --no-project --python "${{ matrix.python }}" python tools/smoke_installed_wheel.py --extra cpu --artifact sdist
+
+      # Release promotes the exact archives installed by this job.
+      - name: Validate and retain the checked distributions
+        if: matrix.python == '3.12'
+        run: uvx twine check --strict dist/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.python == '3.12'
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
 
   installed-package-macos:
     needs: build-studio-macos
