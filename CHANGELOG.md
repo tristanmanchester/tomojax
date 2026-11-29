@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc11 (2026-11-29)
 
+- Studio's text is in plain words. Every operation setting has its own label, help line and named choices, an empty required setting says what to choose, and status, job, connection and error messages say what happened and what to do. Export's choices are menus.
+- TomoJAX's loading errors name the parameter to pass. The CLI shows the matching flag, and Studio shows the message under the matching setting.
+- In a project on another computer, adding scans before the results folder is chosen leads to choosing it. A message about a state clears when the state does, a form with nothing selected shows no errors, and closing a banner no longer animates the page.
 - A single Studio connection serves CPU and GPU jobs across a site’s Slurm partitions. Choose a partition, GPUs, cores, memory and time when queueing. Each operation remembers its last request on that connection, and the worker records the resources with the job.
 - Change the interactive Slurm allocation from the connection chip while files and submitted jobs stay available. MCP agents can inspect the same site limits with `status` and choose resources with `submit`.
 - Studio's 3D view is no longer capped at 192 voxels a side. It arrives at about 80 a side, then refines to as many as the pane has pixels, up to 64 million voxels. A 2000 × 2000 × 256 volume shows at 1:25 in 0.2 s and 1:3 in 10 s on this computer; through a 1.2 MB/s link it shows at 1:25 in 0.4 s and keeps refining while slices still arrive. On a GPU too slow to turn the fine volume at the pane's size, such as a laptop's integrated one, turning draws from the 1:11 pass and the fine one returns when the hand stops.
