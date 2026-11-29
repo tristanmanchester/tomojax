@@ -9,6 +9,8 @@ use studio_core::{
 #[derive(Default)]
 pub(crate) struct ResourceChoices {
     pub site: Option<Site>,
+    /// The saved connection's job launcher, before its worker reports one.
+    pub launcher: Option<&'static str>,
     pub defaults: Vec<String>,
     pub session: Vec<String>,
     pub changing_session: bool,
@@ -130,13 +132,14 @@ impl AppState {
     }
 
     pub(crate) fn job_resources(&self, operation: &str) -> Result<Option<Resources>, String> {
-        if !matches!(self.launcher(), Some("slurm" | "process"))
+        let launcher = self.launcher().or(self.resources.launcher);
+        if !matches!(launcher, Some("slurm" | "process"))
             || matches!(operation, "inspect" | "open" | "plan" | "export_array")
         {
             return Ok(None);
         }
         let Some(site) = &self.resources.site else {
-            return if self.launcher() == Some("slurm") {
+            return if launcher == Some("slurm") {
                 Err("Checking the site's Slurm partitions…".into())
             } else {
                 Ok(None)

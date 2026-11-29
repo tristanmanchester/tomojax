@@ -68,7 +68,10 @@ impl AppState {
             .remote_project()
             .and_then(|name| studio_core::connection::Profile::load(name).ok())
         {
+            // What the connection says, until its worker reports what it runs with.
             self.resources.defaults = profile.job_defaults().unwrap_or_default();
+            self.resources.session = profile.session_command();
+            self.resources.launcher = profile.launcher();
             self.resources.site = profile.site;
         }
         self.pending.clear();

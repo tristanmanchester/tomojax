@@ -1268,6 +1268,61 @@ fn process_without_a_scan_asks_for_one_and_a_result_opens_in_explore() {
 }
 
 #[test]
+fn resources_before_the_worker_reports_come_from_the_saved_connection() {
+    let (_dir, mut state) = viewing_state();
+    let k11 = studio_core::resources::Partition {
+        name: "k11".into(),
+        cpu: true,
+        gpu: true,
+        max_minutes: Some(11520),
+        nodes: vec![studio_core::resources::Capacity {
+            cores: 40,
+            memory_mib: 366_000,
+            gpus: 4,
+        }],
+        ..Default::default()
+    };
+    state.resources.site = Some(studio_core::resources::Site {
+        checked_at: 1,
+        partitions: Some(vec![k11]),
+        devices: vec![],
+    });
+    state.resources.defaults = ["-p", "k11", "-c", "4", "--mem=16G", "-t", "0:30:00"]
+        .map(String::from)
+        .to_vec();
+    // Not connected yet: the saved connection runs jobs with Slurm.
+    assert_eq!(state.launcher(), None);
+    state.resources.launcher = Some("slurm");
+    let r = state
+        .job_resources(studio_core::recipe::RUN)
+        .unwrap()
+        .expect("the run's resources");
+    assert_eq!(r.partition.as_deref(), Some("k11"));
+    assert_eq!(r.cores, Some(4));
+    assert_eq!(r.time_minutes, Some(30));
+    // And the session dialog starts from the session the connection starts.
+    state.resources.session = [
+        "srun",
+        "-p",
+        "k11",
+        "-c",
+        "4",
+        "--mem=16G",
+        "-t",
+        "2:00:00",
+        "-J",
+        "tj-session",
+        "-u",
+    ]
+    .map(String::from)
+    .to_vec();
+    state.edit_session_resources();
+    let form = &state.resources.editor;
+    assert_eq!(form.fields[1].text, "4");
+    assert_eq!(form.fields[3].text, "120");
+}
+
+#[test]
 fn load_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
     let (_dir, mut state) = viewing_state();
     state.ui.workspace = Workspace::Prepare;

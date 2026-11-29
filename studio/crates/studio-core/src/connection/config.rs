@@ -192,6 +192,21 @@ impl Profile {
     pub fn python(&self) -> Option<&str> {
         self.python.as_deref()
     }
+    /// How this connection runs jobs, as the worker names its launcher.
+    pub fn launcher(&self) -> Option<&'static str> {
+        self.jobs.map(|jobs| match jobs {
+            Jobs::Inline => "inline",
+            Jobs::Process => "process",
+            Jobs::Slurm => "slurm",
+        })
+    }
+    /// The interactive session's launcher command, as the worker runs it.
+    pub fn session_command(&self) -> Vec<String> {
+        self.session
+            .as_deref()
+            .and_then(shlex::split)
+            .unwrap_or_default()
+    }
     pub fn set_python(&mut self, python: String) {
         self.python = (!python.is_empty()).then_some(python);
     }
@@ -247,6 +262,33 @@ impl Profile {
 #[cfg(test)]
 mod session_tests {
     use super::Profile;
+
+    #[test]
+    fn a_connection_names_its_launcher_and_session_command() {
+        let profile: Profile = serde_json::from_value(serde_json::json!({
+            "ssh": ["gateway", "host"],
+            "jobs": "slurm",
+            "session": "srun -p k11 -c 4 --mem=16G -t 2:00:00 -J tj-session -u",
+        }))
+        .unwrap();
+        assert_eq!(profile.launcher(), Some("slurm"));
+        assert_eq!(
+            profile.session_command(),
+            [
+                "srun",
+                "-p",
+                "k11",
+                "-c",
+                "4",
+                "--mem=16G",
+                "-t",
+                "2:00:00",
+                "-J",
+                "tj-session",
+                "-u"
+            ]
+        );
+    }
 
     #[test]
     fn a_new_interpreter_changes_the_running_session_and_a_results_folder_does_not() {
