@@ -77,11 +77,15 @@ pub fn resources(options: &[String]) -> io::Result<Vec<String>> {
             result.push(arg.into());
             continue;
         }
-        let opt=resource_name(key).ok_or_else(||io::Error::other(format!("unsupported scheduler option {arg}; use partition, QoS, account, reservation, time, CPU, memory, GPU, constraint, node list, exclusive or nice")))?;
+        let opt = resource_name(key).ok_or_else(|| {
+            io::Error::other(format!(
+                "Studio cannot pass {arg} to Slurm. It passes account, QoS, reservation, constraint, node list, exclude, exclusive and nice options, and the resource choices."
+            ))
+        })?;
         let value = value
             .or_else(|| args.next())
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
-            .ok_or_else(|| io::Error::other(format!("missing value for {key}")))?;
+            .ok_or_else(|| io::Error::other(format!("{key} needs a value, as in {key}=value.")))?;
         result.push(format!("--{opt}={value}"));
     }
     Ok(result)
@@ -107,7 +111,7 @@ pub fn check_allocation(allocation: &crate::resources::Resources) -> io::Result<
             .args(["--ntasks=1", "--wrap=true"]),
     )
     .map(|_| ())
-    .map_err(|e| io::Error::other(format!("Slurm refused the resource check: {e}")))
+    .map_err(|e| io::Error::other(format!("Slurm would not accept these resources. {e}")))
 }
 
 pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -> io::Result<u64> {

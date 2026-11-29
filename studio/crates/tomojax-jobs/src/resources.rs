@@ -142,6 +142,37 @@ fn choices(option: &str) -> bool {
     )
 }
 
+/// What a resource option sets, in the words of the resource choices.
+fn choice_name(option: &str) -> &'static str {
+    match family(option) {
+        "--partition" => "the partition",
+        "--mem" => "the memory",
+        "--cpus-per-task" => "the CPU cores",
+        "--time" => "the time limit",
+        _ => "the GPUs",
+    }
+}
+
+/// A Slurm time in minutes as people say it: "45 minutes", "2 hours", "1 day 6 hours".
+pub fn duration(minutes: u32) -> String {
+    let unit = |n: u32, name: &str| format!("{n} {name}{}", if n == 1 { "" } else { "s" });
+    let (days, hours, mins) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    let parts: Vec<_> = [(days, "day"), (hours, "hour"), (mins, "minute")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, name)| unit(n, name))
+        .collect();
+    if parts.is_empty() {
+        unit(0, "minute")
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn cores(n: u32) -> String {
+    format!("{n} CPU core{}", if n == 1 { "" } else { "s" })
+}
+
 /// Older profiles and wire clients supply Slurm words. Normalize aliases and replace
 /// mutually exclusive requests before translating them to the shared resource record.
 pub fn merged(base: &[String], overrides: &[String]) -> io::Result<Vec<String>> {
@@ -219,11 +250,26 @@ impl Resources {
     }
 
     pub fn parse_additional(text: &str) -> io::Result<Vec<String>> {
-        shlex::split(text).ok_or_else(|| invalid("Unclosed quote in additional Slurm options."))
+        shlex::split(text)
+            .ok_or_else(|| invalid("A quote in the other Slurm options is not closed."))
     }
 
+    /// The options as typed: quoted only where a space or quote would split them.
     pub fn additional_text(&self) -> String {
-        shlex::try_join(self.additional.iter().map(String::as_str)).unwrap_or_default()
+        self.additional
+            .iter()
+            .map(|arg| {
+                if arg.is_empty()
+                    || arg.starts_with('#')
+                    || arg.contains(|c: char| c.is_whitespace() || "'\"\\".contains(c))
+                {
+                    shlex::try_quote(arg).map_or_else(|_| arg.clone(), |q| q.into_owned())
+                } else {
+                    arg.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub fn arguments(&self) -> Vec<String> {
@@ -261,7 +307,7 @@ impl Resources {
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         if let Some(p) = &self.partition {
-            parts.push(p.clone());
+            parts.push(format!("{p} partition"));
         }
         if let Some(n) = self.gpus {
             parts.push(if n == 0 {
@@ -278,13 +324,13 @@ impl Resources {
             });
         }
         if let Some(n) = self.cores {
-            parts.push(format!("{n} core{}", if n == 1 { "" } else { "s" }));
+            parts.push(cores(n));
         }
         if let Some(n) = self.memory_mib {
             parts.push(format!("{} GB", slurm_gb(n)));
         }
         if let Some(n) = self.time_minutes {
-            parts.push(format!("{n} min"));
+            parts.push(duration(n));
         }
         if let Some(device) = &self.device {
             parts.push(device.clone());
@@ -302,7 +348,7 @@ impl Site {
                 || request.gpu_type.is_some()
             {
                 return Err(invalid(
-                    "This computer runs jobs directly. Slurm resources require a cluster connection.",
+                    "This computer runs jobs itself, without Slurm, so it takes no partition, GPU count or Slurm options.",
                 ));
             }
             if let Some(device) = &request.device
@@ -315,7 +361,9 @@ impl Site {
             return Ok(request.clone());
         };
         if request.device.is_some() {
-            return Err(invalid("Choose a GPU count for a Slurm partition."));
+            return Err(invalid(
+                "A Slurm job asks for a number of GPUs, not a particular GPU.",
+            ));
         }
         if request.gpu_type.as_ref().is_some_and(|kind| {
             kind.is_empty()
@@ -329,7 +377,8 @@ impl Site {
         for arg in crate::slurm::resources(&request.additional)? {
             if choices(&arg) && !inherited.additional.contains(&arg) {
                 return Err(invalid(format!(
-                    "Set {arg} with the resource choices. Additional options accept other Slurm settings."
+                    "{arg} sets {}, which has its own choice. Remove it from the other Slurm options.",
+                    choice_name(&arg)
                 )));
             }
         }
@@ -354,17 +403,47 @@ impl Site {
         }
         let p = match &r.partition {
             Some(name) => parts.iter().find(|p| &p.name == name).ok_or_else(|| {
-                invalid(format!("Partition {name} is unavailable to this account."))
+                invalid(format!(
+                    "Your account cannot use partition {name}. Choose another partition."
+                ))
             })?,
-            None => parts
-                .first()
-                .ok_or_else(|| invalid("This account has no available Slurm partitions."))?,
+            None => parts.first().ok_or_else(|| {
+                invalid("Your account cannot use any Slurm partition on this site.")
+            })?,
         };
         p.allocate(r, request.gpus)
     }
 }
 
 impl Partition {
+    fn too_many_gpus(&self, gpus: u32) -> io::Error {
+        invalid(if self.gpu {
+            format!(
+                "Partition {} has at most {} GPUs on a node. This job asks for {gpus}.",
+                self.name,
+                self.gpu_count()
+            )
+        } else {
+            format!(
+                "Partition {} has no GPUs. Choose CPU only, or a partition with GPUs.",
+                self.name
+            )
+        })
+    }
+
+    fn too_long(&self, minutes: u32, max: u32) -> io::Error {
+        invalid(if minutes == 0 {
+            "Enter a time limit of at least one minute.".to_owned()
+        } else {
+            format!(
+                "Partition {} has a time limit of {}. This job asks for {}.",
+                self.name,
+                duration(max),
+                duration(minutes)
+            )
+        })
+    }
+
     fn allocate(&self, mut r: Resources, explicit_gpus: Option<u32>) -> io::Result<Resources> {
         r.partition = Some(self.name.clone());
         let inherited_gpu = r.additional.iter().any(|s| family(s) == "--gpus");
@@ -378,20 +457,16 @@ impl Partition {
             r.gpus = Some(gpus);
         }
         if (!self.gpu && gpus > 0) || gpus > self.gpu_count() {
-            return Err(invalid(format!(
-                "Partition {} offers at most {} GPUs per node; this job asks for {gpus}.",
-                self.name,
-                self.gpu_count()
-            )));
+            return Err(self.too_many_gpus(gpus));
         }
         if gpus == 0 && !self.cpu {
             return Err(invalid(format!(
-                "Partition {} requires a GPU. Choose a GPU or another partition.",
+                "Partition {} runs only GPU jobs. Ask for at least one GPU, or choose another partition.",
                 self.name
             )));
         }
         if cores == 0 {
-            return Err(invalid("Request at least one CPU core."));
+            return Err(invalid("Ask for at least one CPU core."));
         }
         r.additional.retain(|arg| {
             let (per, count) = if let Some(value) = arg.strip_prefix("--mem-per-cpu=") {
@@ -428,9 +503,10 @@ impl Partition {
             && n > max
         {
             return Err(invalid(format!(
-                "Partition {} allows {} GB for {cores} cores; this job asks for {} GB.",
+                "Partition {} allows {} GB of memory with {}. This job asks for {} GB.",
                 self.name,
                 slurm_gb(max),
+                self::cores(cores),
                 slurm_gb(n)
             )));
         }
@@ -443,7 +519,7 @@ impl Partition {
             })
         {
             return Err(invalid(format!(
-                "No node in {} offers the requested cores, memory and GPUs together.",
+                "No node in partition {} has this many CPU cores, this much memory and these GPUs together. Ask for less, or choose another partition.",
                 self.name
             )));
         }
@@ -457,11 +533,47 @@ impl Partition {
         if let (Some(n), Some(max)) = (r.time_minutes, self.max_minutes)
             && (n == 0 || n > max)
         {
-            return Err(invalid(format!(
-                "Partition {} has a {max}-minute time limit; this job asks for {n} minutes.",
-                self.name
-            )));
+            return Err(self.too_long(n, max));
         }
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_options_read_back_as_written_and_split_the_same() {
+        let args = [
+            "--account=beamtime",
+            "--qos=normal",
+            "--comment=two words",
+            "it's",
+            "#x",
+            "",
+        ]
+        .map(String::from)
+        .to_vec();
+        let r = Resources {
+            additional: args.clone(),
+            ..Default::default()
+        };
+        let text = r.additional_text();
+        assert!(
+            text.starts_with("--account=beamtime --qos=normal "),
+            "{text}"
+        );
+        assert_eq!(Resources::parse_additional(&text).unwrap(), args);
+    }
+
+    #[test]
+    fn durations_read_as_people_say_them() {
+        assert_eq!(duration(0), "0 minutes");
+        assert_eq!(duration(1), "1 minute");
+        assert_eq!(duration(45), "45 minutes");
+        assert_eq!(duration(60), "1 hour");
+        assert_eq!(duration(150), "2 hours 30 minutes");
+        assert_eq!(duration(1440 + 360), "1 day 6 hours");
     }
 }

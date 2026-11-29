@@ -57,16 +57,16 @@ impl ResourceForm {
             }
             text.parse()
                 .map(Some)
-                .map_err(|_| format!("Enter a whole number for {label}."))
+                .map_err(|_| format!("Enter {label} as a whole number."))
         }
         Ok(Resources {
             partition: self.partition.clone(),
             device: self.device.clone(),
             gpu_type: self.gpu_type.clone(),
-            gpus: number(&self.fields[0], "GPUs")?,
-            cores: number(&self.fields[1], "CPU cores")?,
+            gpus: number(&self.fields[0], "the number of GPUs")?,
+            cores: number(&self.fields[1], "the number of CPU cores")?,
             memory_mib: parse_slurm_gb(&self.fields[2].text).map_err(|e| e.to_string())?,
-            time_minutes: number(&self.fields[3], "time")?,
+            time_minutes: number(&self.fields[3], "the time limit in minutes")?,
             additional: Resources::parse_additional(&self.fields[4].text)
                 .map_err(|e| e.to_string())?,
         })
@@ -101,7 +101,7 @@ impl AppState {
                             defaults,
                             session,
                         } => Ok((site, defaults, session)),
-                        _ => Err("The worker did not return the site's resources.".into()),
+                        _ => Err("The connection did not report the site's resources.".into()),
                     }),
             )
         });
@@ -122,7 +122,9 @@ impl AppState {
                 self.resources.defaults = defaults;
             }
             Err(error) => {
-                self.model.error = Some(format!("Could not check available resources: {error}"))
+                self.model.error = Some(format!(
+                    "Studio could not check the site's resources. {error}"
+                ))
             }
         }
     }
@@ -169,7 +171,7 @@ impl AppState {
         self.resources
             .site
             .as_ref()
-            .ok_or("Checking site resources…")?
+            .ok_or("Checking the site's resources…")?
             .resolve(&defaults, request)
             .map_err(|e| e.to_string())
     }
@@ -210,11 +212,14 @@ impl AppState {
                     .request(json!({"type":"set_session_resources","resources":request}))
                     .and_then(|response| {
                         let ResultValue::SessionAllocation { session, .. } = response else {
-                            return Err("The worker did not confirm the new allocation.".into());
+                            return Err(
+                                "The session did not confirm its restart. Check the connection, then restart the session again."
+                                    .into(),
+                            );
                         };
                         let saved = profile.save_session(&name, &session).map_err(|e| {
                             format!(
-                                "The session changed, but the new settings could not be saved: {e}"
+                                "The session restarted with the new resources, but Studio could not remember them for next time. {e}"
                             )
                         });
                         Ok((session, saved))

@@ -245,7 +245,7 @@ impl AppState {
                     .or(self.executor_said.take());
                 self.model.backend.status = detail.as_str().map_or_else(
                     || "Starting TomoJAX".into(),
-                    |message| format!("Starting TomoJAX · {message}"),
+                    |message| format!("Starting TomoJAX · {}", launcher_news(message)),
                 );
             }
             ExecutorState::Gone(detail) => {
@@ -267,4 +267,38 @@ impl AppState {
             }
         }
     }
+}
+
+/// srun's own progress lines, in Studio's words; anything else as the launcher said it.
+pub(crate) fn launcher_news(message: &str) -> String {
+    let job = |rest: &str| {
+        rest.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if let Some(rest) = message.strip_prefix("srun: job ") {
+        let id = job(rest);
+        if rest.ends_with("queued and waiting for resources") {
+            return format!("waiting in the Slurm queue as job {id}");
+        }
+        if rest.ends_with("has been allocated resources") {
+            return format!("Slurm job {id} has its resources");
+        }
+    }
+    message.to_owned()
+}
+
+#[cfg(test)]
+#[test]
+fn srun_progress_reads_as_a_queue_position() {
+    assert_eq!(
+        launcher_news("srun: job 808 queued and waiting for resources"),
+        "waiting in the Slurm queue as job 808"
+    );
+    assert_eq!(
+        launcher_news("srun: job 808 has been allocated resources"),
+        "Slurm job 808 has its resources"
+    );
+    assert_eq!(launcher_news("Loading modules"), "Loading modules");
 }
