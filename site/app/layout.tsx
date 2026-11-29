@@ -1,13 +1,17 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Atkinson_Hyperlegible_Next, Azeret_Mono } from "next/font/google";
 import { Provider } from "@/components/provider";
 import { appName, siteUrl, tagline } from "@/lib/shared";
 import "./global.css";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const mono = JetBrains_Mono({
+// The same faces as Studio: Atkinson Hyperlegible Next for text, Azeret Mono for code.
+const sans = Atkinson_Hyperlegible_Next({
   subsets: ["latin"],
-  variable: "--font-jetbrains",
+  variable: "--font-atkinson",
+});
+const mono = Azeret_Mono({
+  subsets: ["latin"],
+  variable: "--font-azeret",
 });
 
 export const metadata: Metadata = {
@@ -27,7 +31,7 @@ export default function Layout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${mono.variable}`}
+      className={`${sans.variable} ${mono.variable}`}
       suppressHydrationWarning
     >
       <body className="flex flex-col min-h-screen">

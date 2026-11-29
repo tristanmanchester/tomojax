@@ -21,8 +21,8 @@
   --color-fd-accent-foreground: #24382d;
   --color-fd-ring: #315d46;
   --color-fd-overlay: rgba(36, 56, 45, 0.22);
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+  --font-sans: var(--font-atkinson), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-azeret), ui-monospace, SFMono-Regular, monospace;
 }
 
 /* Callout semantic colors are read via runtime var() references, so keep them static. */
