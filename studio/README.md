@@ -1,8 +1,8 @@
 # TomoJAX Studio
 
-TomoJAX Studio is a native desktop workspace for tomography. A project on this computer records your scans, processing settings and results. Choose where the data lives and the jobs run when you create the project. You can inspect slices, sinograms and volumes while a job runs.
+TomoJAX Studio is a native desktop workspace for tomography. A project on this computer records your scans, recipes, series, and results while its data stays on the machine you choose when creating the project. Each scan moves through a five-step recipe (**Load** → **Correct** → **Align** → **Reconstruct** → **Export**) with previews at every step, and one run executes the whole recipe as a single job.
 
-![TomoJAX Studio showing the aligned FISTA-TV reconstruction of a 29 mm mechanical watch movement as a 3D GPU volume render, with linked axial, coronal, sagittal, projection, and sinogram thumbnails below, the project tree and saved recipes on the left, and volume appearance and clipping controls on the right.](../docs/images/studio-explore-volume.png)
+![TomoJAX Studio in Process showing a scan's five-step recipe strip (Load, Correct, Align, Reconstruct, Export), the Correct step's draggable Before and After split preview, the folded Display line, correction switches, and the Run panel.](../docs/images/studio-process.png)
 
 ## Install and run
 
@@ -54,89 +54,108 @@ tomojax studio /path/to/scan.nxs      # launch with an acquisition ready to impo
 tomojax studio --demo                 # create a demo project and simulate a scan in it
 ```
 
-## Workspaces at a glance
+## Top bar and workspaces
 
-Five top-bar workspaces cover the full tomography loop, while the left sidebar keeps the project tree and saved recipes in view:
+The top bar keeps project and connection controls alongside four workspaces:
+
+- **Project menu:** open **New project…**, **Open project…**, **Recent** projects, **Project settings…** (rename the project or change its location and results folder), **Show project folder**, or **Close project**.
+- **Location chip:** shows **This computer** or the active SSH connection with its status and device or partition. Open it to inspect the **Interactive session** (used for previews and file reads, separate from queued job resources), change **Session resources…** on Slurm, **Browse files…**, **Log in again**, or manage **Connections…**.
+- **Search commands**, **Keyboard shortcuts**, **Activity**, and panel toggles for the scan list and inspector sit at the right of the top bar.
 
 | Workspace | Purpose |
 | --- | --- |
-| **Prepare** | Import acquisitions, calibrate raw frames, run corrections, crop/bin/select views, align geometry, and preview slices or center sweeps |
-| **Reconstruct** | Configure analytical, iterative, or slab reconstructions with live parameter validation and memory plans, then queue jobs |
-| **Explore** | Inspect 3D GPU volume renders and linked axial, coronal, sagittal, projection, and sinogram views; take physical distance and ROI measurements; export volumes |
-| **Compare** | Compare two reconstructions side by side, with a draggable split curtain, or as a difference map on a shared display window |
-| **Jobs** | Follow active progress, live slice previews, per-view pose tables, convergence plots, and the full processing record |
+| **Process** | Step through a scan's recipe (**Load**, **Correct**, **Align**, **Reconstruct**, **Export**), preview each step, manage shared recipes, and run or review scan series |
+| **Explore** | Inspect reconstructed volumes as **Planes**, **3D**, **Both**, or **Check against data**, take physical box and cursor measurements, fork a recorded recipe as a new variant, and export results |
+| **Compare** | Compare two volumes **Side by side**, with a draggable **Split** curtain, or as a **Difference** map |
+| **Jobs** | Follow running, queued, and finished jobs with live slice previews, per-view pose tables, convergence plots, and logs |
 
 ## Start a project and import data
 
-Choose **Create a project**, name its folder, and add acquisitions in **Prepare** using **Add scans**, **Add a scan folder**, or drag-and-drop. Drop multiple files or choose a directory containing several NXtomo files to import a batch.
+Choose **Create a project** on the start screen (or **New project…** from the project menu). In the **New project** dialog, give the project a **Name**, choose **This computer** or a saved SSH connection (or choose **Add a connection…**), enter the **Results folder** on that machine, and select **Create project**. Studio keeps the project file on this computer while scans and results stay on the machine you chose.
 
-- **Referenced vs managed copies:** by default, Studio references files in place. Enable **Copy the scan files into the project** before importing to stage managed copies under `inputs/` while leaving originals untouched. For header-driven formats such as Nikon `.xtekct` or SkyScan `.log`, copying brings along the whole acquisition folder. Reference HDF5 files that use external links, virtual datasets, or external raw storage in place.
-- **Supported formats:** NXtomo/HDF5, Data Exchange, ESRF Bliss/EDF/PyHST, Nikon `.xtekct`, Zeiss `.txrm`, SkyScan logs, PSI cSAXS `.mat`, TIFF stacks, and numeric `.npy` arrays. For older TomoJAX datasets, install the migration release with `python -m pip install "tomojax[cpu]==1.0.0rc7"` and re-save them before importing.
-- **Fast initial preview and full inspection:** standard NXtomo/HDF5 metadata and initial views load through `tomojax-worker` while the numerical executor starts. When inspecting TIFF or vendor scans, Studio displays and lets you probe the first projection before full numerical statistics finish. Click **Inspect dataset** to run TomoJAX's full inspection report, including projection statistics across the stack.
-- **Saved datasets:** Studio reads the registration and default plot of format-2 TomoJAX files directly. Opening an rc6 file gives the Python commands to re-save it before importing.
-- **Calibration:** use **Open & calibrate** when an acquisition needs explicit loader settings (raw-frame kind, flats, darks, angles, pixel pitch, or declared geometry). The form is generated from the worker's parameter schema and reports any missing fields before queuing.
+Add scans in the sidebar with **Add scans**, **Add a folder as a series**, or drag-and-drop. Derived volumes nest under the scan that produced them, and each row shows its content kind, format, and a status word (`Running`, percentage progress, `Queued`, `Paused`, `Failed`, `Stopped`, or `Missing`).
 
-To try Studio without scan files on disk, choose **Try a demo project** on the start screen or launch with `tomojax studio --demo`. Studio creates a new project under its data folder (`~/.local/share/tomojax/Demo projects` on Linux, `~/Library/Application Support/tomojax/Demo projects` on macOS) and simulates a phantom scan with its ground truth; reconstruct it in **Reconstruct**. In any project, **Simulation** in **Prepare** does the same, and **Random shift per view** adds random per-view motion to try **Alignment** on.
+- **Referenced vs managed copies:** by default, Studio references files in place. Enable **Copy the scan files into the project** before importing to copy inputs under `inputs/` while leaving originals untouched. For header-driven formats such as Nikon `.xtekct` or SkyScan `.log`, copying brings along the whole acquisition folder. Reference HDF5 files that use external links, virtual datasets, or external raw storage in place.
+- **Supported formats:** NXtomo/HDF5, Data Exchange, ESRF Bliss/EDF/PyHST, Nikon `.xtekct`, Zeiss `.txrm`, SkyScan logs, PSI cSAXS `.mat`, TIFF stacks, and numeric `.npy` arrays. For older TomoJAX rc6 datasets, install `tomojax==1.0.0rc7` and re-save them before importing.
+- **TIFF stacks:** opening a TIFF file or a folder of TIFFs asks once **What do these images hold?** Choose **Projections** (and supply the rotation angles file, plus optional flat and dark fields) or **Slices of a volume** (with **Slice order**, optional **Voxel size**, and **Units of the values**). You can change the answer later from the file's row.
+- **Fast initial preview:** standard NXtomo/HDF5 metadata and initial views load through `tomojax-worker` while the Python executor starts. For TIFF or vendor scans, Studio displays and lets you probe the first projection before full numerical statistics finish.
+
+To try Studio without scan files on disk, choose **Try a demo project** on the start screen or launch with `tomojax studio --demo`. Studio creates a project under its data folder (`~/.local/share/tomojax/Demo projects` on Linux, `~/Library/Application Support/tomojax/Demo projects` on macOS) and simulates a phantom scan with ground truth. In any project, open **Search commands** (`Ctrl+K` / `⌘K`) and run **Configure simulation** to generate a synthetic scan.
 
 ## Create a project on another machine
 
-Follow [Reconstruct a scan on another machine](../docs/remote.md) to set up SSH, install the executor, choose a results folder and queue a workstation or Slurm job. Reopen the project folder on the laptop to inspect the finished reconstruction.
+Follow [Reconstruct a scan on another machine](../docs/remote.md) to set up SSH, install the matching TomoJAX environment, choose a results folder, and queue jobs on a workstation or Slurm cluster. Reopen the project folder on your laptop to inspect the finished volume.
 
-## Prepare, preview, and reconstruct
+## Process a scan with a recipe
 
-**Prepare** and **Reconstruct** expose the full public TomoJAX operation set: calibration (`Open & calibrate`), flat/dark and artifact corrections, alignment (direct parallel center measurement and joint volume-and-pose alignment), simulation, view selection, detector cropping and binning, pose tables, multi-orbit scan combination, analytical and iterative reconstruction, slab reconstruction, forward projection, and backprojection.
+Select a scan in the sidebar to open it in **Process**. Five cards across the top show the scan's recipe in order: **Load** → **Correct** → **Align** → **Reconstruct** → **Export**. Each card shows its status icon and a two-line summary (`Edited`, `Running`, done check, or a warning when required input is missing). The viewer toolbar switches between the views that fit the current step, and a folded **Display** line sits at the top of the inspector above the step's settings.
 
-### Live interactive previews
+- **Load:** shows what TomoJAX read from the file (**From the file**: projections, angles, flat and dark fields, detector size, pixel size, and recorded geometry) and lets you choose **Parallel**, **Cone**, or **Laminography** under **Geometry**. If a scan lacks a value that TomoJAX cannot infer (such as a laminography tilt or cone-beam source distances), **Load** highlights the field with where to find it, marks the step on the strip, and disables Run until you enter the value. Switch between **Frames** and **Sinogram** in the viewer.
+- **Correct:** turns raw detector counts into line integrals and runs ordered correction steps (**Remove zingers**, **Suppress rings**, **Retrieve phase**, and **Edit corrections as JSON** for custom pipelines). Switch between **Slice**, **Sinogram**, and **Frames** in the viewer and drag the vertical line to compare **Before** and **After**. **Slice** reconstructs the middle plane on both sides; for raw frames, the before slice applies flat- and dark-field calibration.
+- **Align:** choose a preset under **What to fix**: **Centre only** (fastest), **Centre and drift** (fits the centre and smooth per-view shifts), or **Everything** (adds axis tilt, detector roll, and per-view wobble). Open **Customise** to toggle individual shared and per-view terms. For centre-only fits, drag the **Centre of rotation, detector column** slider until edges are single and arcs disappear, then click **Use this centre for the scan** to store that column in the scan's **Load** settings so later runs open there. For fits beyond the centre, click **Preview on a binned copy** to test the fit on a downsampled copy first; Studio shows one plane before and after alongside **Centre column**, **Largest shift**, and **Largest wobble**, and displays an **Out of date** notice if you change alignment settings afterwards. Switch between **Result**, **Sinogram**, and **Frames** in the viewer.
 
-Four interactive previews update automatically as you adjust settings, without adding jobs to the project history:
+![The Align step in Process showing the Centre only, Centre and drift, and Everything presets, the collapsed Customise row, the edited Align card on the step strip, and the Recipe chip marked edited.](../docs/images/studio-align.png)
 
-- **Slice preview:** reconstructs a single plane at its physical orientation.
-- **Center sweep:** evaluates one offset with the center slider, or an ordered list of signed detector offsets in pixels in **Centers**, so you can step through candidates and pick the sharpest rotation center.
-- **Correction preview:** in the Correct step, choose **Slice**, **Sinogram** or **Frames** and drag the line to compare corrections. Slice reconstructs the middle plane on both sides. For raw frames, the before slice uses flat- and dark-field calibration to convert counts to line integrals.
-- **Estimate support:** runs TomoJAX's calibrated laminography region estimator and displays its three orthogonal overlays and physical bounds.
+- **Reconstruct:** previews the middle slice as you change the method or solver settings, validates parameters against the worker, and shows the resolved **Plan** (method and voxel grid). Expand **Show advanced settings** for solver options and checkpoint folders.
+- **Export:** writes the reconstructed volume as a NeXus file in the results folder (and lets you export to interchange formats from **Explore** once the volume finishes).
 
-Changing a control supersedes any in-flight preview request while keeping the last image on screen until the new one arrives. Use **Stop** to cancel a preview, **Update preview** to rerun it, or **Keep result** to promote a preview into a durable project asset with its parameters and provenance.
+### Recipes and one-job runs
 
-### Validation, plans, recipes, and batch queuing
+Edits you make in any step stay on that scan without changing other scans, and the **Recipe** chip beside the scan's name shows an **edited** badge. Open the **Recipe** menu to:
 
-- **Guided controls and advanced settings:** common correction options (zingers, rings, Paganin phase retrieval) have dedicated fields; ordered multi-step corrections, solver `*Config` options, and nested settings are available in the advanced fields and JSON editor using the worker schema's field names.
-- **Live validation and plans:** edits validate automatically against the worker and highlight exact parameter paths on error (**Review** focuses the failing field). Reconstruction and alignment forms also request the worker's execution plan (showing the resolved method, reasons, and grid, plus device placement and memory estimates for inline jobs) before you submit.
-- **Recipes and batches:** save any configured operation as a named recipe in the sidebar to reuse across scans; applying a recipe populates the form for review before queuing. Select multiple scans in the project tree to queue the same operation across all of them, or choose **Combine scans** to merge selected cone-beam orbits in project order.
-- **Immutable job capture:** submitting a job snapshots its parameters and input paths. Continuing to edit forms, apply recipes, or relink assets leaves queued and running work unchanged.
+- **Revert to the recipe:** discard this scan's own edits.
+- **Update `<recipe>`:** write this scan's settings back to the shared recipe (the menu tells you how many other scans use it).
+- **Save as a new recipe:** name and save the current pipeline to reuse on other scans or series.
+- **Use another recipe:** switch this scan to another saved recipe or back to **Defaults**.
 
-On this computer, Studio runs one job at a time in its worker. You can reorder waiting jobs, browse volumes, or prepare the next batch while a job runs. Interactive previews share the same worker, so when a durable job is running or paused the preview footer links directly to that job's controls.
+The Run panel stays pinned at the bottom of the inspector and summarizes what one run will do: **Changed**, **Align**, **Writes**, **Size** (estimated from the planned or configured grid), **Takes** (from the last matching completed run), and **Runs on**. On a Slurm cluster or multi-GPU workstation, choose **Change** beside **Runs on** to pick the partition, GPU count, CPU cores, memory, time limit, or additional Slurm options. Click **Run `<scan>`** (or press `Ctrl+Enter` / `⌘Enter`) to queue one job that corrects, aligns, and reconstructs in sequence. While that job runs, its live preview replaces the viewer image.
 
-## Explore, measure, and compare
+Changing a control supersedes any in-flight interactive preview while keeping the last image on screen until the new one arrives. On this computer, Studio runs one job at a time in its worker; you can reorder waiting jobs, inspect finished volumes, or prepare the next scan while a job runs.
 
-**Explore** pairs a main viewport (**3D** volume render or **Slice** view) with a linked thumbnail strip showing **Axial**, **Coronal**, **Sagittal**, **Projection**, and **Sinogram** views whenever those arrays are present.
+## Run and review a series of scans
 
-![Axial slice through the hairspring and balance wheel of the aligned watch movement in Explore, showing physical distance and region attenuation measurements in millimeters and inverse millimeters alongside the display window histogram.](../docs/images/studio-explore-slice.png)
+Click the folder icon beside **Add scans** in the sidebar (**Add a folder as a series**) to group a folder of scans that share one recipe. The series appears as a collapsible folder row in the sidebar with a progress bar and a count of finished scans and scans that need a look.
+
+![A scan series in Studio showing completion counts, the per-scan Centre chart plotted relative to the series median, the contact sheet tagging Centre off and Partial scan, and the review inspector.](../docs/images/studio-series.png)
+
+- **Progress and per-scan chart:** the top cards show counts for **Done**, **Running**, **Queued**, and **Need a look**, beside a per-scan chart switching between **Centre**, **Angular coverage**, and **Views** plotted relative to the series median.
+- **Contact sheet:** switch thumbnails between **Middle slice** and **Sinogram**. Shift-click to select multiple scans. Scans that need attention carry a tag (**Run failed**, **Partial scan**, **Centre off**, or **Fewer views**).
+- **Review worst first:** click **Review the N that need a look** to step through flagged scans in priority order. For each scan, choose **Pin to the neighbours' centre**, **Leave out** (or **Include again**), **Accept as it is**, or **Open this scan** to inspect it in detail. Then click **Rerun changed scans** to reprocess only the scans whose decisions changed.
+- **Slurm arrays and folder watching:** choose the shared **Recipe** in the inspector, adjust how many scans run at once (`N scans at a time`) and click **Resources…** to configure the allocation, then run the series. On a Slurm connection, Studio submits the scans as one Slurm job array. Use **Pause series** / **Resume series** to hold or resume queued scans, and enable **Watch the folder** (off by default) to process newly arriving scans automatically while the project is open.
+
+## Explore, check, and compare volumes
+
+Select a volume in the sidebar to open it in **Explore**. Four modes sit beside the volume's name: **Planes**, **3D**, **Both**, and **Check against data**.
+
+![A reconstructed volume in Explore using Both mode: linked Axial, Coronal, and Sagittal planes with scale bars and sliders beside the 3D volume render, the recorded recipe provenance strip above, and Opacity and colour, Rendering, and Clip controls on the right.](../docs/images/studio-explore-both.png)
+
+- **Planes:** shows one large zoomable plane beside the other two orthogonal planes, with axis-colored crosshairs, per-plane sliders, and physical scale bars. Expand **Display** to adjust the grayscale window, histogram, colormap (**Gray**, **Bone**, **Viridis**, **Magma**), or contrast inversion. Under **Measure**, switch between **Navigate**, **Distance**, and **Region** (or click **Draw a box**) to compute **Values in the box** (dimensions, mean, standard deviation, minimum, maximum, and valid samples) while **Cursor** reports **Position (X, Y, Z)** in physical units, **Voxel (X, Y, Z)**, and **Value**.
+- **3D** and **Both:** **3D** fills the viewer with the GPU ray caster; **Both** places **Axial**, **Coronal**, **Sagittal**, and **3D volume** in a two-by-two grid. Under **Opacity and colour**, drag the three opacity handles (**Low values**, **Middle values**, **High values**) over the volume histogram or click **Auto**, choose a colormap, and tune **Overall opacity**. Under **Rendering**, switch between **Full** and **Brightest along the ray** and adjust **Lighting**. Under **Clip**, enable **Show only the box** to restrict the 3D view to the region box drawn on a slice. The 3D view arrives coarse in a fraction of a second and refines up to 64 million voxels while you hold still; while turning, it stays within the display's frame budget.
+- **Check against data:** projects the volume back onto its measured views and shows **Measured**, **Predicted**, and **Measured − predicted** with a symmetric residual color bar above the **Difference by view** angle plot. Click any point on the plot (or use **Show the worst view**, **Previous**, and **Next**) to inspect a view. Use **Flag this view** and **Leave flagged views out, as a new variant** to rebuild without disturbed views, or click **Score on held-out views** to evaluate the volume on omitted views (or refit the recorded recipe with every fifth view held back).
+- **Provenance and variants:** above any volume produced by a recipe run, a read-only step strip shows the recorded settings and the source scan, recipe name, and timestamp (**Made from …**). Click any step on that strip to open the recorded recipe as a separate editable variant; a banner confirms you are editing a new variant, and clicking **Run as a new variant** writes a new volume while keeping the original intact.
 
 | Interaction | Action |
 | --- | --- |
 | Drag in **3D** mode | Orbit the volume camera |
 | Scroll wheel over a slice | Step through slices |
 | Wheel in **3D**, Ctrl+wheel over an image, or Cmd+wheel on macOS | Zoom about the pointer, 1.2× per notch |
-| Middle-button drag over a slice | Pan |
-| Click or drag in **Navigate** mode | Move linked crosshairs across all orthogonal views |
-| Double-click, **Fit image** or F | Reset zoom and pan |
-| = and − | Zoom in and out about the pane's centre |
-| ← and →, Page Up and Page Down, Home and End | Step one image, ten images, or to the first or last |
-| Shift with the arrow keys | Turn or tilt the **3D** view 15° |
+| Middle-button drag over a slice, or Shift-drag in **3D** | Pan |
+| Click or drag in **Navigate** mode | Move linked crosshairs across orthogonal views |
+| Double-click, **Fit image**, or `F` | Reset zoom and pan |
+| `=` and `−` | Zoom in and out about the pane's center |
+| `←` and `→`, `Page Up` and `Page Down`, `Home` and `End` | Step one image, ten images, or to the first or last |
+| `Shift` with arrow keys | Turn or tilt the **3D** view 15° |
+| `I`, `J`, `K`, `L` on a focused image (`Shift` to pan) | Move the cursor pixel by pixel; press `Enter` at measurement endpoints |
 | **Distance**, then drag on a slice | Measure physical distance between sample centers |
 | **Region**, then drag a box on a slice | Compute mean, standard deviation, and range of finite samples |
 
-- **Display controls:** adjust the grayscale window (**Apply window** commits typed bounds; **Auto** resets from the image), choose a color map (**Gray**, **Bone**, **Viridis**, **Magma**), or invert display contrast. Display settings change rendering on the GPU without altering stored float values.
-- **Keys:** **Keyboard shortcuts** lists and rebinds every key above. Keys without Cmd or Ctrl act on the view while no text field has focus; a focused field keeps them.
-- **Pixel probe and zoom detail:** rest the pointer on a 2D pane to read the stored sample under it and its source row and column. While the pane shows a coarse overview, one stored pixel in several, the readout gives that sample's own row and column and says how many pixels it stands for. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels. The probe appears when lossless samples arrive.
+- **Pixel probe and zoom detail:** rest the pointer on a 2D pane to read the stored sample under it and its source row and column. Over a coarse overview, the readout notes how many stored pixels each sample stands for. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels.
 - **Zoom and pan per image:** each scan and result keeps its own zoom and pan, saved with the project. One opened for the first time is fitted to its pane.
-
-- **3D volume rendering:** tune **Opacity threshold**, **Density**, **Lighting**, and **X / Y / Z extent** clipping planes. The 3D view arrives coarse in a fraction of a second and refines to as many voxels a side as the pane has pixels, up to 64 million voxels in all. On a connection the refinement reads in small pieces and waits while slices are on their way, so it never holds up the main pane. On a GPU too slow to turn the fine volume at the pane's size, turning draws from a coarser pass and the fine one returns when you let go. While it moves, the picture gets the GPU time a display refresh leaves after the rest of the window, so a turn answers as quickly as a slice step; on an integrated GPU with a high-resolution screen it is drawn at fewer pixels until you let go.
-- **Measurements:** saved distance and ROI measurements stay tied to their asset, slice index, and physical coordinate frame, and reappear whenever you return to that slice.
+- **Measurements:** saved distance and region measurements stay tied to their asset, slice index, and physical coordinate frame, and reappear whenever you return to that slice.
 
 ### Compare results
 
-Open **Compare** and pick a **Left** and **Right** result in the inspector (or select two results in the project tree and choose **Compare selection**). Pick **Axial**, **Coronal**, or **Sagittal**, then switch between three modes:
+Open **Compare** and pick **Left** and **Right** volumes in the inspector (or select two volumes in the sidebar). Pick **Axial**, **Coronal**, or **Sagittal**, then switch between three modes:
 
 | Mode | Shows |
 | --- | --- |
@@ -146,38 +165,47 @@ Open **Compare** and pick a **Left** and **Right** result in the inspector (or s
 
 **Split** and **Difference** compare results on matching grids. Enable **Share display window** to lock both sides to one intensity range, or disable it to scale each side independently.
 
-![Compare workspace in Split mode comparing nominal geometry FISTA-TV on the left against aligned FISTA-TV on the right on the same axial plane and shared display window, showing doubled features before alignment and sharp gear teeth and mainspring coils after.](../docs/images/studio-compare.png)
+![Compare workspace showing two reconstructed volumes side by side on the same axial plane and shared display window.](../docs/images/studio-compare.png)
 
-## Follow jobs and convergence
+## Activity and Jobs
 
-**Jobs** displays running, queued, and completed work with nested task progress, active-time ETAs, and live slice previews (orthogonal slices for iterative reconstruction and alignment, plus per-view pose tables for alignment). **Activity** in the top bar opens a compact drawer of active jobs from any workspace.
+Click **Activity** in the top bar from any workspace to open the Activity popover. It groups running jobs (with live previews and progress) apart from jobs that need attention (failed, canceled, or interrupted jobs with recovery actions) and links to all jobs.
 
-Expand **Details** on any job to inspect its convergence plots (such as fit error and pose change across pyramid levels), the settings used, recorded warnings, and **Show log** for each stage the job went through. You can pause an inline solve at its next iteration, slab or alignment step. For a batch job, Activity shows the scheduler state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
-
-![Jobs workspace with Details expanded on the watch-movement alignment job, showing multi-level Fit error and Pose change convergence plots alongside the job history.](../docs/images/studio-jobs.png)
+Open **Jobs** for the full history, nested task progress, active-time ETAs, live slice previews, and per-view pose tables. Expand **Details** on any job to inspect its convergence plots, captured settings, recorded warnings, and **Show log**. You can pause an inline solve at its next iteration, slab, or alignment step. For a batch job, Activity and Jobs show the scheduler state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
 
 ## Project layout, recovery, and export
 
 The manifest lives in the local project folder. Data paths below are relative to the project's results folder on its connection.
 
 ```text
-project.tomojax.json   # assets, recipes, job records, provenance, and workspace state
+project.tomojax.json   # assets, recipes, series, job records, provenance, and workspace state
 inputs/                # managed source copies (when copying is enabled)
-jobs/                  # immutable scripts, progress records, checkpoints and published results
+jobs/                  # immutable scripts, progress records, checkpoints, and published results
 kept/                  # saved interactive previews
-cache/                 # local viewer cache
+cache/                 # local viewer cache and registered TIFF stacks
 ```
 
-- **Autosave and locking:** workspace state (active asset, slice indices, display window, 3D camera, clipping, comparison pair, measurements, and parameter drafts) saves atomically in the background. An OS file lock ensures only one Studio window writes to a project at a time. The manifest holds up to 32 MiB; if a write fails, the previous manifest stays intact and the status bar reports the error.
+- **Autosave and locking:** workspace state (active asset, recipe edits, slice indices, display window, 3D camera, clipping, comparison pair, measurements, and series decisions) saves atomically in the background. An OS file lock ensures only one Studio window writes to a project at a time. The manifest holds up to 32 MiB; if a write fails, the previous manifest stays intact and the status bar reports the error.
 - **Managing assets:** rename results inline in the project tree, or remove unused entries from the project (files on disk remain untouched). Assets referenced by a queued or running job stay protected until that job completes or is canceled.
-- **Session recovery:** process and Slurm jobs keep running after disconnection. Reopening the project retrieves their progress and results. Inline work, including jobs on this computer, ends with the worker session. A canceled or interrupted solve with a usable checkpoint offers **Resume**. If the scheduler cannot locate a job, **Abandon** leaves a cancellation request against that job's recorded identity.
-- **Export:** save derived results from **Explore** as TomoJAX NeXus (`.nxs`), any supported interchange format (ImageJ TIFF, OME-TIFF, TIFF slices, raw, MetaImage, AmiraMesh, NeXus NXdata, or OME-Zarr 0.5), or registered NPY bundles for array-only previews. See [Export from Explore](#export-from-explore).
+- **Session recovery:** process and Slurm jobs keep running after disconnection. Reopening the project retrieves their progress and results. Inline work, including jobs on this computer, ends with the worker session (giving a checkpointed inline solve up to 120 seconds to save when you quit). A canceled or interrupted solve with a usable checkpoint offers **Resume** in **Activity** or **Jobs**. If the scheduler cannot locate a job, **Abandon** leaves a cancellation request against that job's recorded identity.
+- **Export:** save derived volumes from **Explore** as TomoJAX NeXus (`.nxs`), any supported interchange format (ImageJ TIFF, OME-TIFF, TIFF slices, raw, MetaImage, AmiraMesh, NeXus NXdata, or OME-Zarr 0.5), or registered NPY bundles for array-only previews. See [Export from Explore](#export-from-explore).
 
 ## Shortcuts, preferences, and environment variables
 
-With an image focused, I and K move the cursor up and down. J and L move it left and right. Hold Shift with these keys to pan. When measuring on a plane, press Enter at each endpoint. The series chart and the difference-by-view plot use arrow keys to select a scan or view.
+Press `Ctrl+K` (or `⌘K` on macOS) or click **Search commands** to run any command from the keyboard. Open **Keyboard shortcuts** (`Ctrl+,` / `⌘,`) and click **Record** to rebind keys (conflicts and reserved keys are flagged immediately). Keys without `Ctrl` or `Cmd` leave a focused text field alone, and `Esc` closes open menus and popovers.
 
-Press **Ctrl+K** or click **Search commands** to run any command or open any operation, such as **Alignment**, from the keyboard. Open **Shortcuts** and click **Record** to rebind keys (conflicts and reserved keys are flagged immediately). View undo/redo steps through display and navigation changes without affecting queued or completed jobs.
+| Default shortcut | Action |
+| --- | --- |
+| `1`–`5` | Switch recipe step (**Load**, **Correct**, **Align**, **Reconstruct**, **Export**) |
+| `[` and `]` | Previous / next row in the sidebar |
+| `Ctrl+Enter` / `⌘Enter` | Run the active scan's recipe |
+| `Ctrl+K` / `⌘K` | **Search commands** |
+| `Ctrl+,` / `⌘,` | **Keyboard shortcuts** |
+| `A`, `C`, `S`, `V` | Axial, Coronal, Sagittal, or 3D volume view |
+| `F`, `W` | **Fit image**, **Auto** display window |
+| `I`, `J`, `K`, `L` (+ `Shift`) | Move cursor on a focused image (hold `Shift` to pan; `Enter` sets measurement endpoints) |
+| `←` / `→` | Step images, or select scans on the series chart and views on the difference-by-view plot |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo display and navigation changes (never rewinds jobs or recipe edits) |
 
 | Environment variable | Purpose |
 | --- | --- |
@@ -191,11 +219,11 @@ Press **Ctrl+K** or click **Search commands** to run any command or open any ope
 
 ## Export from Explore
 
-Select a result and choose its output format in Explore. **TomoJAX result (.nxs)** saves a result for reopening. For interchange ([Export a reconstruction](../docs/export.md)), choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. The crop and range fields accept JSON arrays. The worker shows the number of files, uncompressed bytes and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
+Select a volume and choose its output format under **Output** in **Explore**. **TomoJAX result (.nxs)** saves a result for reopening. For interchange ([Export a reconstruction](../docs/export.md)), choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. The crop and range fields accept JSON arrays. The worker shows the number of files, uncompressed bytes, and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
 
 ## Verification
 
-From the repository root, `just studio-check` runs formatting, Clippy and the tests, and `just studio-verify` builds Studio. It captures the Start screen, each workspace of a small simulated project, the named scenes in [scenes.rs](crates/tomojax-studio/src/scenes.rs) (menus, each recipe step, the volume modes, a series and its review, the TIFF question and the New project dialog), Prepare and Reconstruct again with TomoJAX ready, the remote file browser, transfers, connection states, and seven Activity states from a worker using a test Slurm scheduler into `.artifacts/studio-snap/`. It fails on a missing, wrongly sized or blank image; look at the images to judge a visual change. The underlying commands:
+From the repository root, `just studio-check` runs formatting, Clippy, and the tests, and `just studio-verify` builds Studio. It captures the Start screen, each workspace of a small simulated project, the named scenes in [scenes.rs](crates/tomojax-studio/src/scenes.rs) (menus, project settings, each recipe step, the volume modes, a series and its review, the TIFF question, and the New project dialog), live **Process** steps with TomoJAX ready, the remote file browser, transfers, connection states, and seven Activity states from a worker using a test Slurm scheduler into `.artifacts/studio-snap/`. It fails on a missing, wrongly sized, or blank image; look at the images to judge a visual change. The underlying commands:
 
 ```sh
 export RUSTUP_TOOLCHAIN=1.99.1
@@ -214,9 +242,9 @@ TOMOJAX_STUDIO_SLOWLINK='["'"$PWD"'/tools/slowlink.py","--rate","1200000","--del
 just studio-verify
 ```
 
-Studio and its worker share a Cargo workspace. `studio-core` handles projects, the worker client and previews. `tomojax-studio` renders the desktop. `tomojax-worker` serves files and manages the Python executor, using `tomojax-io` for storage and `tomojax-jobs` for job execution. `studio-core` builds without Rune, wgpu or HDF5, so `cargo test --manifest-path studio/Cargo.toml -p studio-core` checks the protocol, manifest and state-machine logic in seconds.
+Studio and its worker share a Cargo workspace. `studio-core` handles projects, recipes, series, the worker client, and previews. `tomojax-studio` renders the desktop. `tomojax-worker` serves files and manages the Python executor, using `tomojax-io` for storage and `tomojax-jobs` for job execution. `studio-core` builds without Rune, wgpu, or HDF5, so `cargo test --manifest-path studio/Cargo.toml -p studio-core` checks the protocol, manifest, recipe, series, and state-machine logic in seconds.
 
-The `--ignored` suite exercises the live Python worker (preview supersession, validation, plans, pause/cancel boundaries, and durable saves), checks `tomojax-io`'s NeXus metadata reader against what `tj.load` and `tj.inspect` read from files TomoJAX writes, and checks GPU rendering pixels and opacity against analytic expectations.
+The `--ignored` suite exercises the live Python worker (preview supersession, validation, plans, pause/cancel boundaries, recipe runs, and durable saves), checks `tomojax-io`'s NeXus metadata reader against what `tj.load` and `tj.inspect` read from files TomoJAX writes, and checks GPU rendering pixels and opacity against analytic expectations.
 
 Each checkout builds into its own `studio/target` unless `CARGO_TARGET_DIR` says otherwise. Give every worktree its own `CARGO_TARGET_DIR`: Cargo leaves a local package's path out of its artifact names, so two checkouts of this workspace sharing one directory overwrite each other's test binaries. The ignored tests that run TomoJAX need a Python with `tomojax` in `TOMOJAX_TEST_PYTHON` (and `TOMOJAX_STUDIO_PYTHON` for the ones started directly) and `tomojax-worker` built in the same target directory; they stop at once and say which is missing.
 

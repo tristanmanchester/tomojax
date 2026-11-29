@@ -41,20 +41,20 @@ Numerical commands that write data take `-o OUTPUT` and refuse to overwrite exis
 
 ## Studio
 
-[TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) is a native [Rune](https://github.com/anomalyco/rune) desktop workspace for persistent tomography projects. Keep acquisitions, reconstructions, saved recipes, and job records together; queue operations locally or over SSH on a workstation or Slurm cluster ([remote sessions](https://tomojax.dev/remote/)); and inspect linked orthogonal slices, sinograms, side-by-side comparisons, and 3D GPU volume renderings while jobs run.
+[TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) is a native [Rune](https://github.com/anomalyco/rune) desktop workspace for persistent tomography projects. Each scan moves through a five-step recipe (**Load** → **Correct** → **Align** → **Reconstruct** → **Export**) with live previews at every step, and one run executes the whole recipe locally or over SSH on a workstation or Slurm cluster ([remote sessions](https://tomojax.dev/remote/)). Run folders of scans as a series on a Slurm array, and inspect finished volumes as linked **Planes**, **3D**, **Both**, or **Check against data**, or side by side in **Compare**.
 
-![TomoJAX Studio showing the aligned FISTA-TV watch movement in 3D volume view with linked axial, coronal, sagittal, projection, and sinogram thumbnails.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-volume.png)
+![TomoJAX Studio in Explore using Both mode: linked Axial, Coronal, and Sagittal planes beside the 3D volume render, the recorded Load to Export recipe strip above, and Opacity and colour, Rendering, and Clip controls on the right.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-both.png)
 
-Install the prebuilt Linux `x86_64` or `aarch64` wheel alongside TomoJAX (while `1.0.0` is in release candidate, include `--prerelease=allow`, or `--pre` with `pip`). The `tomojax-studio` wheel bundles both Studio and `tomojax-worker`, which also serves remote sessions and `tomojax mcp`:
+Install the prebuilt Linux (`x86_64`, `aarch64`) or macOS Apple silicon wheel alongside TomoJAX (while `1.0.0` is in release candidate, include `--prerelease=allow`, or `--pre` with `pip`). The `tomojax-studio` wheel bundles both Studio and `tomojax-worker`, which also serves remote sessions and `tomojax mcp`:
 
 ```bash
 uv pip install --prerelease=allow "tomojax[cuda12]" tomojax-studio
 tomojax studio
 ```
 
-Use `cpu` on CPU-only machines, or build from a source checkout with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`; see [install and run](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md#install-and-run)). Choose **Create a project** and add scans, or **Try a demo project** to simulate a scan and reconstruct it. Reopen a project later with `tomojax studio /path/to/project`.
+Use `cpu` on macOS or CPU-only Linux machines, or build from a source checkout with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`; see [install and run](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md#install-and-run)). Choose **Create a project** and add scans or a series folder, or **Try a demo project** to simulate a scan and reconstruct it. Reopen a project later with `tomojax studio /path/to/project`.
 
-See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) for calibration, live previews, measurements, comparison modes, exports, and verification, and [studio/ARCHITECTURE.md](https://github.com/tristanmanchester/tomojax/blob/main/studio/ARCHITECTURE.md) for its persistence and rendering architecture.
+See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) for recipes, previews, scan series, volume checks, measurements, comparison modes, exports, and verification, and [studio/ARCHITECTURE.md](https://github.com/tristanmanchester/tomojax/blob/main/studio/ARCHITECTURE.md) for its persistence and rendering architecture.
 
 ## Choose a workflow
 

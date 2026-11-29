@@ -90,6 +90,8 @@ components:
 
 # Design System: TomoJAX Studio
 
+![TomoJAX Studio in Explore using Planes mode: warm white chrome, Atkinson Hyperlegible Next prose, Azeret Mono data readouts, IBM Carbon icons, recorded recipe provenance strip, linked dark scientific canvases, and a 304-point inspector.](../docs/images/studio-explore-planes.png)
+
 ## Overview
 
 **Creative North Star: "Terrarium"**
@@ -159,18 +161,24 @@ stays visible. Its paired fields shrink within the available width; labels and
 input text must never overlap their neighbor. The project tree, jobs list and
 modal results have their own bounded scrolling regions.
 
-The central composition uses one large active image and a linked strip below it.
-Promoting a slice changes the main canvas while preserving the project and
-controls. Fit 2D scientific images according to their physical aspect ratio.
-Axis labels follow array metadata, including arrays whose storage order differs
-from the usual `(z, y, x)` convention.
+The central composition adapts to the item selected. In **Process**, a scan
+shows its five-step strip (**Load**, **Correct**, **Align**, **Reconstruct**,
+**Export**) above one main image canvas whose toolbar switches views for that
+step (no thumbnail strip). In **Explore**, a volume switches between **Planes**
+(one large plane beside the other two linked planes), **3D**, **Both** (three
+planes and the 3D view in a two-by-two grid), and **Check against data**
+(Measured, Predicted, and Measured − predicted detector panes over the
+difference-by-view angle plot). Fit 2D scientific images according to their
+physical aspect ratio. Axis labels follow array metadata, including arrays
+whose storage order differs from the usual `(z, y, x)` convention.
 
 ## Elevation & Depth
 
 Persistent regions use tonal surfaces and one-point seams. Buttons and job rows
-use a border without a shadow. Command search and shortcut dialogs float above a
-dimmed workspace and use Rune's native shadow treatment. The jobs drawer retains
-the current specimen as context.
+use a border without a shadow. Command search, shortcut dialogs, top-bar menus,
+the **New project** and **Project settings** dialogs, and the **Activity**
+popover float above the workspace with Rune's native shadow treatment. The
+**Activity** popover retains the current specimen as context.
 
 Pointer-driven image changes commit immediately. Progress is determined by real
 worker events; an indeterminate stage stays textual until a progress value is
@@ -217,10 +225,19 @@ segments. Options change values, never add or remove sections.
 
 ### Navigation and lists
 
-Prepare, Reconstruct, Explore, Compare and Jobs are workspaces inside one project.
-The active workspace has forest text and a short underline. The asset tree keeps
-derived results under their source. Selection, missing sources and saved state
-must be described with text as well as color.
+The top bar carries the TomoJAX mark and wordmark, the sidebar toggle, the
+**Project** menu, the location chip (showing **This computer** or the active
+connection and opening the connection and **Interactive session** panel), four
+workspaces (**Process**, **Explore**, **Compare**, and **Jobs**), **Search
+commands**, **Keyboard shortcuts**, **Activity**, and the inspector toggle. The
+active workspace has forest text and a short underline.
+
+In **Process**, the five-card step strip (**Load** → **Correct** → **Align** →
+**Reconstruct** → **Export**) reserves two lines per card for status and
+summaries so changing settings never shifts the canvas. The asset tree keeps
+derived volumes under their scan and groups scan series under folder rows with
+progress bars and review counts. Selection, missing sources, and saved or job
+states are described with text as well as color.
 
 Job rows show the submitted inputs, status, worker stage and applicable controls.
 Pause, resume and cancel stay beside the heading, above long task histories.

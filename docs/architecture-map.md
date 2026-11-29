@@ -32,11 +32,10 @@ Three private modules stay at the root: `_parameters.py` holds the parameter voc
 
 | Workspace | Responsibilities and starting points |
 | --- | --- |
-| **Prepare** | Import, calibrate, correct and align acquisitions. [Inspector](../studio/crates/tomojax-studio/src/ui/inspector.rs) · [Preview control](../studio/crates/tomojax-studio/src/app/previewing.rs) |
-| **Reconstruct** | Configure and queue reconstructions with worker validation and memory plans. [Inspector](../studio/crates/tomojax-studio/src/ui/inspector.rs) · [Validation and plans](../studio/crates/tomojax-studio/src/app/validation.rs) |
-| **Explore** | View linked slices and volumes, measure in physical coordinates and export results. [Viewer](../studio/crates/tomojax-studio/src/ui/viewer.rs) · [Viewing state](../studio/crates/tomojax-studio/src/app/viewing.rs) |
+| **Process** | Scan recipe strip (**Load**, **Correct**, **Align**, **Reconstruct**, **Export**) with per-step previews, single-job recipe runs, recipe sharing, TIFF stack prompts, and scan series with Slurm array submission and review. [Step strip](../studio/crates/tomojax-studio/src/ui/steps/mod.rs) · [Series](../studio/crates/tomojax-studio/src/ui/series.rs) · [Inspector](../studio/crates/tomojax-studio/src/ui/inspector.rs) · [Preview control](../studio/crates/tomojax-studio/src/app/previewing.rs) · [Validation and plans](../studio/crates/tomojax-studio/src/app/validation.rs) |
+| **Explore** | View volumes in **Planes**, **3D**, **Both**, or **Check against data** modes; measure in physical coordinates; fork a volume's recorded recipe as a new variant; and export results. [Viewer](../studio/crates/tomojax-studio/src/ui/viewer.rs) · [Volume modes](../studio/crates/tomojax-studio/src/ui/viewer/volume.rs) · [Check against data](../studio/crates/tomojax-studio/src/ui/viewer/check.rs) · [Viewing state](../studio/crates/tomojax-studio/src/app/viewing.rs) |
 | **Compare** | Inspect paired results side by side, with a split curtain or as a difference. [Viewer](../studio/crates/tomojax-studio/src/ui/viewer.rs) |
-| **Jobs** | Track the queue, durable remote jobs, live slice previews, pose tables, and convergence. [Job scheduling](../studio/crates/tomojax-studio/src/app/jobs.rs) · [Durable jobs](../studio/crates/tomojax-studio/src/app/durable.rs) · [Progress views](../studio/crates/tomojax-studio/src/ui/progress.rs) |
+| **Jobs** | Track the queue, durable remote and Slurm array jobs, live slice previews, pose tables, and convergence. [Job scheduling](../studio/crates/tomojax-studio/src/app/jobs.rs) · [Durable jobs](../studio/crates/tomojax-studio/src/app/durable.rs) · [Progress views](../studio/crates/tomojax-studio/src/ui/progress.rs) |
 
 ## Sources of truth
 

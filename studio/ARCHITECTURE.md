@@ -30,6 +30,9 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `transfer.rs` | SHA-256 verified file upload and download up to 100 MiB |
 | `engine.rs` | Bounded worker transport, request correlation, process lifecycle |
 | `project.rs` | Versioned manifest, captured inputs, job records, single writer and atomic autosave |
+| `recipe.rs` | Pipeline steps (**Load** to **Export**), per-scan recipe edits, default settings, and run step selection |
+| `series.rs` | Ordered scan series, per-run measured values, neighbour-based concern detection, and review decisions |
+| `project/variants.rs` | Forking a volume's recorded recipe run into an independently editable scan variant |
 | `operations.rs` | Operation names, groups and method titles shared by projects and forms |
 | `previews.rs` | Temporary per-control requests, warm sources and supersession |
 | `project/script.rs`, `project/receipt.rs` | Capture projection roles and requests, then apply progress and the final receipt to the project |
@@ -37,15 +40,21 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 
 | `tomojax-studio` module | Responsibility |
 | --- | --- |
-| `app/` | Workflow scheduling, dialogs, project actions, presentation model and view coordination |
-| `ui/files/login.rs` | Host-key confirmation and secure SSH challenge fields in the connection screen |
+| `app/` | Workflow scheduling, recipes, series discovery and review, volume checking, dialogs, project actions, presentation model and view coordination |
+| `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
+| `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
+| `ui/steps/` | Recipe step strip, **Load** geometry editor, **Align** presets and binned preview, **Recipe** chip menu, run estimates, and volume provenance/variant strip |
+| `ui/series.rs`, `ui/series/inspector.rs` | Series progress, per-scan value chart, contact sheet, and worst-first review inspector |
+| `ui/viewer/volume.rs`, `ui/viewer/check.rs` | Volume **Planes**, **3D**, **Both**, and **Check against data** views |
+| `ui/stack.rs` | One-time TIFF stack role question (**Projections** or **Slices of a volume**) |
+| `ui/files/project_dialog.rs`, `ui/files/login.rs` | **New project** and **Project settings** dialogs, host-key confirmation, and secure SSH challenge fields |
 | `forms.rs`, `app/validation.rs` | Schema-derived drafts, exact field paths, debounced worker validation and plans |
-| `app/durable.rs` | Sends captured scripts after a manifest save, polls the job directory and handles controls and receipts |
+| `app/durable.rs` | Sends captured scripts and Slurm arrays after a manifest save, polls job directories and handles controls and receipts |
 | `app/previewing.rs` | Edit intents to preview requests, and explicit Keep |
 | `live.rs` | Coherent registered solver previews, pose tables and artifact read leases |
 | `imaging/` | Registered display geometry, worker-backed plane and volume reads, bounded scalar cache |
-| `volume/` | Scalar image shaders, transfer textures and volume ray casting within Rune |
-| `preferences.rs` | Recent projects and keyboard shortcuts |
+| `volume/` | Scalar image shaders, transfer textures, opacity curve, and volume ray casting within Rune |
+| `preferences.rs` | Recent projects, remembered per-operation job resources, and keyboard shortcuts |
 | `ui/` | Native layout, controls, scientific overlays and presentation-only drafts |
 
 The library target holds `imaging`, `live` and `volume`; the binary
@@ -87,12 +96,7 @@ Controls name a job directory. Studio reads scheduler state from the worker and 
 
 ### Interactive requests
 
-`slice`, `center_sweep`, `correction_preview` and `region_preview` have separate
-worker channels. The preview controller debounces edits for 35 ms, shares warm
-source handles with form preflight, and admits replacements independently of the
-durable scheduler and autosave. A local intent generation invalidates an older
-answer immediately, including a terminal already buffered before the next
-channel admission. The bridge also rejects obsolete admitted revisions.
+`slice`, `center_sweep`, `correction_preview` (detector rows or reconstructed middle slice), `align_preview`, `check_volume`, `score_omitted`, `evaluate` (held-out scoring), and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
 
 The worker still executes one device request at a time. Replacing a preview
 does not interrupt an unrelated reconstruction. Pausing that reconstruction
