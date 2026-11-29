@@ -170,11 +170,12 @@ fn footer(
                 "Restarting clears previews you have not kept. Files, kept results and queued jobs stay as they are.",
             ));
         }
-        if !studio_core::resources::SessionLauncher::is_srun(&state.resources.session)
+        if !changing
+            && !studio_core::resources::SessionLauncher::is_srun(&state.resources.session)
             && !state.resources.session.is_empty()
         {
             footer = footer.child(help(format!(
-                "This connection starts its session with {}. Restarting replaces that with a Slurm request for the resources above.",
+                "Restarting replaces the session launcher in this connection’s settings, {}.",
                 state.resources.session.join(" ")
             )));
         }

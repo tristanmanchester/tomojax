@@ -652,8 +652,11 @@ fn batch_jobs_reconnect_with_the_session_executor_queued() {
         for scene in [
             "resources-queue",
             "session-entry",
+            "session-starting",
             "session-resources",
+            "session-restarting",
             "session-restart",
+            "session-gpu",
             "resources-cpu",
             "resources-gpu",
             "resources-refusal",
@@ -813,12 +816,23 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         };
         state
     };
+    if scene == "session-starting" {
+        // The session's launcher holds TomoJAX back; files work meanwhile.
+        fs::write(root.join("hold-session"), "").unwrap();
+    }
     let mut state = open(true);
     wait(&mut state, "results folder", |s| s.files.listing.is_some());
     state.files.first_scan = Some((raw.as_path().into(), false));
     state
         .file_action(Action::Accept, &mut Tx::default())
         .unwrap();
+    if scene == "session-starting" {
+        wait(&mut state, "session starting", |s| {
+            s.session_waiting() == Some(session::SessionWait::Starting)
+                && s.model.selection_count() > 0
+        });
+        return snap(state, &scene);
+    }
     wait(&mut state, "session CPU and input", |s| {
         s.model.backend.ready && s.current_form_input().is_some_and(|i| !i.arrays.is_empty())
     });
@@ -836,6 +850,12 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     }
     wait(&mut state, "site inventory", |s| s.resources.site.is_some());
     if scene == "resources-queue" {
+        return snap(state, &scene);
+    }
+    if scene == "session-gpu" {
+        // The fixture runs TomoJAX on the CPU; the name stands in for a GPU's to show how
+        // the status line reads on one.
+        state.model.backend.device = "NVIDIA A100-SXM4-80GB".into();
         return snap(state, &scene);
     }
     if scene == "session-entry" {
@@ -857,15 +877,19 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                 && j.script.as_ref().and_then(|s| s.launcher.as_deref()) == Some("slurm")
         })
     };
-    if scene == "session-restart" {
+    if matches!(scene.as_str(), "session-restart" | "session-restarting") {
         // The new session waits in the Slurm queue; the status line says so.
         fs::write(batch.join("hold-session"), "").unwrap();
         state.edit_session_resources();
         state.choose_partition("gpu".into());
         state.resources.editor.fields[0] = rune::TextEdit::new("1");
         state.confirm_resources(&mut Tx::default());
+        if scene == "session-restarting" {
+            return snap(state, &scene);
+        }
         wait(&mut state, "new session queued", |s| {
-            !s.resources.changing_session && s.resources.editor.target.is_none()
+            matches!(s.session_waiting(), Some(session::SessionWait::Queued(_)))
+                && s.resources.editor.target.is_none()
         });
         return snap(state, &scene);
     }
