@@ -785,19 +785,19 @@ printf '{{"python":"%s","version":"{version}"}}\n' "$0"
     for (r, reason) in [
         (
             serde_json::json!({"partition":"secret"}),
-            "unavailable to this account",
+            "cannot use partition secret",
         ),
         (serde_json::json!({"gpus":9}), "at most 8 GPUs"),
         (
             serde_json::json!({"time_minutes":121}),
-            "120-minute time limit",
+            "time limit of 2 hours. This job asks for 2 hours 1 minute.",
         ),
         (serde_json::json!({"memory_mib":65537}), "allows 64 GB"),
         (serde_json::json!({"gpus":2,"cores":32}), "No node"),
         (serde_json::json!({"cores":0}), "at least one"),
         (
             serde_json::json!({"additional":["-p","shared"]}),
-            "resource choices",
+            "--partition=shared sets the partition, which has its own choice.",
         ),
     ] {
         assert!(

@@ -76,7 +76,9 @@ impl Site {
             .partitions
             .as_ref()
             .and_then(|parts| parts.iter().find(|p| p.cpu).or(parts.first()))
-            .ok_or_else(|| io::Error::other("No Slurm partition is available for a session."))?;
+            .ok_or_else(|| {
+                io::Error::other("Your account has no Slurm partition that can run the session.")
+            })?;
         let mut r = self.resolve(
             &[],
             &Resources {

@@ -93,7 +93,7 @@ impl Service {
         )?;
         if self.launcher == Launcher::Slurm && found.partitions.is_none() {
             return Err(io::Error::other(
-                "This connection uses Slurm, but sinfo is unavailable on the data host.",
+                "Slurm's sinfo command is missing on the computer this connection uses. Connect to the cluster's login node, or add Slurm's commands to the PATH there.",
             ));
         }
         *site = Some(found.clone());

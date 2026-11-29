@@ -281,7 +281,7 @@ def test_detached_job_survives_mcp_restart(slurm_site, native):
         request = {"partition": "gpu", "gpus": 2, "cores": 4, "time_minutes": 10}
         operation = {"type": "simulate", "size": 8, "n_views": 6}
         refused = c.call("submit", operation=operation, resources={**request, "partition": "cpu"})
-        assert refused["isError"] and "at most 0 GPUs" in refused["content"][0]["text"]
+        assert refused["isError"] and "Partition cpu has no GPUs." in refused["content"][0]["text"]
         assert not (root / "jobs").exists()
         submission = checked(c, "submit", operation=operation, resources=request)
         job = submission["structuredContent"]["job"]
