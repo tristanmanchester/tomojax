@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc13 (2026-11-30)
 
 - A run of a raw scan no longer fails at once with `unknown geometry ''`, and **Load** no longer shows "Choose what the file contains." with nothing to choose.
 - **Load** counts a raw stack's views apart from its flat and dark fields: `k11-52567` reads as 8,000 projections with 200 flat and 200 dark fields, not 8,400 projections and no calibration.
