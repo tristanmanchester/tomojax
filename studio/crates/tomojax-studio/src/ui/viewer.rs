@@ -8,6 +8,7 @@ mod labels;
 mod marks;
 mod segments;
 mod volume;
+mod zoom;
 pub(crate) use volume::shows_volume;
 pub(super) mod wheel;
 use empty::empty_project;
@@ -17,6 +18,7 @@ use labels::{axes_label, plane_title};
 use marks::{cursor_lines, curtain, measurements};
 use rune::{El, PointerButton, Shape, canvas, col, el, row};
 use segments::{Segment, canvas_segments};
+use zoom::zoom_controls;
 
 use super::{controls::*, model::*, tokens::*};
 use crate::AppState;
@@ -378,60 +380,6 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
             |s, tx| s.dispatch(UiAction::Redo, tx),
         ))
         .child(zoom_controls(state))
-}
-
-fn zoom_controls(state: &AppState) -> El {
-    row()
-        .gap(10.)
-        .items_center()
-        .child(tinted_icon_button(
-            "zoom-out",
-            "Zoom out",
-            Icon::Minus,
-            true,
-            canvas_muted(),
-            |s, tx| {
-                s.dispatch(
-                    UiAction::Zoom {
-                        factor: wheel::ZOOM_STEP.recip(),
-                        at: [0.5; 2],
-                    },
-                    tx,
-                )
-            },
-        ))
-        .child(
-            number(
-                format!("{:.0}%", state.shown_zoom() * 100.),
-                11.,
-                canvas_muted(),
-            )
-            .min_w(34.),
-        )
-        .child(tinted_icon_button(
-            "zoom-in",
-            "Zoom in",
-            Icon::Plus,
-            true,
-            canvas_muted(),
-            |s, tx| {
-                s.dispatch(
-                    UiAction::Zoom {
-                        factor: wheel::ZOOM_STEP,
-                        at: [0.5; 2],
-                    },
-                    tx,
-                )
-            },
-        ))
-        .child(tinted_icon_button(
-            "fit-image",
-            "Fit image",
-            Icon::Fit,
-            true,
-            canvas_muted(),
-            |s, tx| s.dispatch(UiAction::FitView, tx),
-        ))
 }
 
 pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) -> El {
