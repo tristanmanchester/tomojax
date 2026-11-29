@@ -66,7 +66,7 @@ pub(super) fn read<T: Copy + Send + From<u8> + From<u16> + From<f32>>(
     }
 }
 
-fn gather<T: Copy + Send + From<u8>, const N: usize>(
+pub(super) fn gather<T: Copy + Send + From<u8>, const N: usize>(
     file: &File,
     offsets: &[u64],
     columns: usize,
@@ -75,7 +75,9 @@ fn gather<T: Copy + Send + From<u8>, const N: usize>(
 ) -> Option<Vec<T>> {
     let mut data = vec![0u8.into(); offsets.len() * columns];
     // Overlap NFS round trips while keeping enough reads per lane to amortize a thread.
-    let per_thread = offsets.len().div_ceil(32).max(64);
+    // Single samples, as across a contiguous volume, are all latency: use more lanes.
+    let lanes = if columns == 1 { 128 } else { 32 };
+    let per_thread = offsets.len().div_ceil(lanes).max(64);
     thread::scope(|scope| {
         let mut tasks = Vec::new();
         for (starts, output) in offsets

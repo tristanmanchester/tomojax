@@ -9,6 +9,8 @@ use studio_core::protocol::Storage;
 use crate::npy::Npy;
 #[cfg(feature = "static-hdf5")]
 mod chunks;
+#[cfg(feature = "static-hdf5")]
+mod contiguous;
 mod neighbors;
 #[cfg(feature = "static-hdf5")]
 mod rows;
@@ -162,7 +164,7 @@ impl Selection {
         T: hdf5::H5Type + Send + Copy + From<u8> + From<u16> + From<f32>,
     {
         #[cfg(feature = "static-hdf5")]
-        if let Some(row) = rows::read(data, self) {
+        if let Some(row) = rows::read(data, self).or_else(|| contiguous::read(data, self)) {
             return Ok(row);
         }
         let Some((first, counts)) = self.dense_counts::<T>(data) else {
