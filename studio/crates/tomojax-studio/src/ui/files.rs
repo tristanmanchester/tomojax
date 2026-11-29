@@ -234,6 +234,8 @@ fn catalog(state: &AppState) -> El {
     )))
 }
 
+use crate::app::session::ResultsFolder;
+
 /// The next step for the project's own connection, from its state.
 fn connection_action(state: &AppState, connection: Option<State>) -> Option<El> {
     Some(match connection? {
@@ -242,10 +244,10 @@ fn connection_action(state: &AppState, connection: Option<State>) -> Option<El> 
             action("retry", "Retry now", true, true, Action::Retry)
         }
         State::Connected(_)
-            if state
-                .project
-                .as_ref()
-                .is_some_and(|p| p.document.results.is_none()) =>
+            if matches!(
+                state.results_folder_needed(),
+                Some(ResultsFolder::Choose | ResultsFolder::Unusable)
+            ) =>
         {
             action(
                 "results",
