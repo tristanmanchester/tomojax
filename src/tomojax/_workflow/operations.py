@@ -1105,7 +1105,11 @@ def _estimate_center(scan: Scan, selection: CenterSelection) -> tuple[Scan, dict
         geometry, diagnostics = report.geometry, report.to_dict()
         method = "opposite_view_correlation"
     else:
-        progress.placed(("cpu:0",))
+        from tomojax._typed_arrays import device_id
+        from tomojax.core.devices import current_device
+
+        # The half-turn focus score runs on JAX's default device, the rest on the CPU.
+        progress.placed(tuple(dict.fromkeys(("cpu:0", device_id(current_device())))))
         value, diagnostics = selection.focused(scan.projections, scan.view_positions)
         d = selection.geometry.detector
         geometry = replace(
@@ -1210,8 +1214,8 @@ def align(
     is refused with :class:`tomojax.errors.InvalidParameter`. Cone-beam pose
     derivatives accumulate with floating-point atomics, so two cone fits can
     differ in the last bits; resuming on a different GPU model or build can
-    also change the last bits. Direct axial center fits run on CPU without an
-    iterative loop.
+    also change the last bits. Direct axial center fits have no iterative loop
+    to checkpoint.
 
     Parameters
     ----------

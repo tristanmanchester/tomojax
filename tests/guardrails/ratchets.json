@@ -62,7 +62,7 @@
     "reportMissingTypeStubs": 28,
     "reportUnknownArgumentType": 878,
     "reportUnknownMemberType": 1697,
-    "reportUnknownVariableType": 989,
+    "reportUnknownVariableType": 988,
     "reportUnusedCallResult": 119
   },
   "explicit_any": 407,
