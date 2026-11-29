@@ -22,6 +22,10 @@ pub fn shows_recipe(state: &AppState) -> bool {
 /// in words how it stands.
 pub fn strip(state: &AppState) -> El {
     let current = state.current_step();
+    cards(|step| card(state, step, current == Some(step)))
+}
+
+fn cards(card: impl Fn(Step) -> El) -> El {
     let mut strip = row()
         .key("step-strip")
         .role("tablist")
@@ -41,7 +45,7 @@ pub fn strip(state: &AppState) -> El {
                 color([0xC9, 0xD3, 0xC5]),
             )));
         }
-        strip = strip.child(card(state, step, current == Some(step)));
+        strip = strip.child(card(step));
     }
     strip
 }
@@ -49,6 +53,22 @@ pub fn strip(state: &AppState) -> El {
 fn card(state: &AppState, step: Step, selected: bool) -> El {
     let stand = state.step_state(step);
     let summary = summary(state, step);
+    step_card(
+        step,
+        selected,
+        stand,
+        summary,
+        Some(UiAction::ShowStep(step)),
+    )
+}
+
+fn step_card(
+    step: Step,
+    selected: bool,
+    stand: StepState,
+    summary: String,
+    action: Option<UiAction>,
+) -> El {
     let (marker, subtitle): (El, String) = match stand {
         StepState::Done => (
             el().size(18., 18.)
@@ -79,7 +99,8 @@ fn card(state: &AppState, step: Step, selected: bool) -> El {
         .role("tab")
         .label(step.title())
         .focus_selected(selected)
-        .focusable(true)
+        .focusable(action.is_some())
+        .disabled(action.is_none())
         .grow(1.)
         .min_w(0.)
         .px(9.)
@@ -92,7 +113,11 @@ fn card(state: &AppState, step: Step, selected: bool) -> El {
         .hover(forest().alpha(0.05))
         .press(ink().alpha(0.08))
         .focus_ring(2., 0., forest())
-        .on_press_tx(move |s: &mut AppState, tx| s.dispatch(UiAction::ShowStep(step), tx))
+        .on_press_tx(move |s: &mut AppState, tx| {
+            if let Some(action) = &action {
+                s.dispatch(action.clone(), tx)
+            }
+        })
         .child(marker)
         .child(
             col()
@@ -136,35 +161,37 @@ fn summary(state: &AppState, step: Step) -> String {
             Some(shape) if !shape.is_empty() => format!("{} views read", shape[0]),
             _ => "Reading the file".into(),
         },
-        Step::Correct => {
-            let names: Vec<_> = settings["corrections"]
-                .as_array()
-                .map(|steps| {
-                    steps
-                        .iter()
-                        .filter_map(|s| s["type"].as_str())
-                        .map(|t| crate::ui::corrections::step_name(t).to_lowercase())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let base = if scan.kind == "frames" {
-                "Flat and dark"
-            } else if names.is_empty() {
-                "Already corrected"
-            } else {
-                "Corrected"
-            };
-            if names.is_empty() {
-                base.into()
-            } else {
-                format!("{base}, {}", names.join(", "))
-            }
-        }
+        Step::Correct => correction_words(&scan.kind, &settings),
         Step::Align => fit_words(&settings["fit"]),
         Step::Reconstruct => {
             crate::operations::method_name(settings["method"].as_str().unwrap_or("auto"))
         }
         Step::Export => "NeXus, in the results folder".into(),
+    }
+}
+
+fn correction_words(kind: &str, settings: &Value) -> String {
+    let names: Vec<_> = settings["corrections"]
+        .as_array()
+        .map(|steps| {
+            steps
+                .iter()
+                .filter_map(|s| s["type"].as_str())
+                .map(|t| crate::ui::corrections::step_name(t).to_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+    let base = if kind == "frames" {
+        "Flat and dark"
+    } else if names.is_empty() {
+        "Already corrected"
+    } else {
+        "Corrected"
+    };
+    if names.is_empty() {
+        base.into()
+    } else {
+        format!("{base}, {}", names.join(", "))
     }
 }
 
@@ -236,6 +263,8 @@ pub fn recipe_chip(state: &AppState) -> El {
     chip.child(icon(Icon::Down, 13., muted()))
 }
 
+mod origin;
+pub use origin::{result_strip, variant_banner};
 mod align;
 mod load;
 mod menu;
@@ -293,6 +322,7 @@ pub fn run_panel(state: &AppState) -> El {
         && missing.is_none()
         && resources.is_ok();
     let title = match resources.as_ref().ok().and_then(Option::as_ref) {
+        _ if scan.variant_of.is_some() => "Run as a new variant".to_owned(),
         Some(r) if r.partition.is_some() => format!(
             "Run {} on {}",
             scan.name,

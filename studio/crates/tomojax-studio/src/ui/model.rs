@@ -659,6 +659,7 @@ pub enum UiAction {
     SaveRecipe,
     ApplyRecipe(String),
     /// Show a step of the active scan's recipe in the inspector.
+    EditResultStep(studio_core::recipe::Step),
     ShowStep(studio_core::recipe::Step),
     /// Run the recipe on the selected scans.
     RunRecipe,

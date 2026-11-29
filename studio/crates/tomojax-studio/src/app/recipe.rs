@@ -21,7 +21,8 @@ pub enum StepState {
 /// Whether an item is a scan a recipe runs on: measured or simulated projections, raw or
 /// corrected, but not a volume or an alignment.
 pub(crate) fn runs_recipe(asset: &Asset) -> bool {
-    matches!(asset.kind.as_str(), "scan" | "frames" | "simulation")
+    asset.variant_of.is_some()
+        || matches!(asset.kind.as_str(), "scan" | "frames" | "simulation")
         || (!asset.is_result() && asset.projections().is_some())
 }
 
@@ -45,6 +46,20 @@ impl AppState {
                     operation: self.ui.operation.clone(),
                     parameters,
                 });
+                self.mark_dirty();
+            }
+            UiAction::EditResultStep(step) => {
+                let result = self.model.active_asset.clone().ok_or("Select a result")?;
+                let id = self
+                    .project
+                    .as_mut()
+                    .ok_or("No project")?
+                    .document
+                    .fork_variant(&result)?;
+                self.model.selected_assets = [id.clone()].into_iter().collect();
+                self.activate(id);
+                self.load_step(step);
+                self.set_workspace(Workspace::for_operation(step.operation()));
                 self.mark_dirty();
             }
             UiAction::ShowStep(step) => self.show_step(step),
@@ -97,7 +112,11 @@ impl AppState {
 
     /// The name of the recipe the active scan follows.
     pub(crate) fn recipe_name(&self) -> Option<String> {
-        let scan = self.recipe_scan()?;
+        self.scan_recipe_name(self.recipe_scan()?)
+            .map(str::to_owned)
+    }
+
+    fn scan_recipe_name(&self, scan: &Asset) -> Option<&str> {
         let id = scan.recipe.recipe.as_ref()?;
         self.project
             .as_ref()?
@@ -105,7 +124,7 @@ impl AppState {
             .recipes
             .iter()
             .find(|r| &r.id == id)
-            .map(|r| r.name.clone())
+            .map(|r| r.name.as_str())
     }
 
     /// The steps the active scan's settings differ from its recipe in.
@@ -177,12 +196,17 @@ impl AppState {
     /// Show a step: keep what the inspector holds, then load the step's settings for the scan.
     pub(crate) fn show_step(&mut self, step: Step) {
         self.keep_step_settings();
+        self.load_step(step);
+        self.set_workspace(Workspace::for_operation(step.operation()));
+    }
+
+    pub(super) fn load_step(&mut self, step: Step) {
         let values = self
             .recipe_scan()
             .map(|scan| self.step_settings(scan, step));
         let operation = step.operation();
         self.set_operation(operation, values.as_ref());
-        self.set_workspace(Workspace::for_operation(operation));
+
         if step == Step::Load
             && let Some(scan) = self.recipe_scan()
         {
@@ -224,22 +248,15 @@ impl AppState {
             .iter()
             .filter(|j| j.operation == RUN && j.inputs.iter().any(|i| i.asset == scan.id))
             .max_by_key(|j| j.submitted);
-        let included = |job: &project::Job| -> Option<Value> {
-            job.parameters["steps"]
-                .as_array()?
-                .iter()
-                .find(|s| s["operation"] == step.operation())
-                .map(|s| s["parameters"].clone())
-        };
         if let Some(job) = latest {
-            if job.status.active() && included(job).is_some() {
+            if job.status.active() && job.ran_step(step).is_some() {
                 return StepState::Running;
             }
             if job.status == project::JobStatus::Completed
-                && let Some(ran) = included(job)
+                && let Some(ran) = job.ran_step(step)
             {
                 let now = self.step_settings(scan, step);
-                if studio_core::recipe::same(&ran, &now) {
+                if studio_core::recipe::same(ran, &now) {
                     return StepState::Done;
                 }
             }
@@ -275,6 +292,7 @@ impl AppState {
             let input = self.opened_with_load(project.capture(&id)?);
             let steps = steps_to_run(&scan.kind, |s| self.step_settings(scan, s));
             let mut job = project::Job::new(RUN, run_parameters(&steps), vec![input]);
+            job.recipe_name = Some(self.scan_recipe_name(scan).unwrap_or("Defaults").to_owned());
             job.name = format!("Run · {}", scan.name);
             jobs.push(job);
         }

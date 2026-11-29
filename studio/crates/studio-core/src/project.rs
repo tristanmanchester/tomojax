@@ -21,6 +21,7 @@ mod files;
 mod manifest;
 pub mod receipt;
 pub mod script;
+mod variants;
 
 pub use files::{holds_whole_acquisition, is_hdf5};
 use manifest::migrate;
@@ -91,6 +92,9 @@ pub struct Asset {
     /// when it was imported, so a moved one is reconnected by choosing a folder.
     #[serde(default)]
     pub folder: bool,
+    /// The result whose captured settings started this editable variant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_of: Option<String>,
     /// The settings this scan's runs use, and the saved recipe they follow.
     #[serde(default, skip_serializing_if = "crate::recipe::ScanRecipe::is_empty")]
     pub recipe: crate::recipe::ScanRecipe,
@@ -125,6 +129,7 @@ impl Asset {
             open_parameters: Value::Null,
             intent: 0,
             folder,
+            variant_of: None,
             recipe: Default::default(),
         }
     }
@@ -332,6 +337,9 @@ pub struct Job {
     pub operation: String,
     pub parameters: Value,
     pub inputs: Vec<CapturedInput>,
+    /// Recipe name at submission, independent of later renames and edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_name: Option<String>,
     pub submitted: u64,
     pub started: Option<u64>,
     pub finished: Option<u64>,
@@ -409,6 +417,7 @@ impl Job {
             operation: operation.into(),
             parameters,
             inputs,
+            recipe_name: None,
             submitted: now_ms(),
             started: None,
             finished: None,
