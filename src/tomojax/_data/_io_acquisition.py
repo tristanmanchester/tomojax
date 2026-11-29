@@ -16,14 +16,10 @@ def calibration_issues(
     """Required intensity references, shared by inspection and raw-frame loading."""
     issues = []
     if flats is None and white_level is None:
-        issues.append(
-            "No flat fields: pass flats=... (frames or one level), or use tomojax correct --flats"
-        )
+        issues.append("No flat fields: pass flats=... (frames or one level)")
     if darks is None:
         issues.append(
-            "No dark fields: pass darks=..., "
-            "or use tomojax correct --darks "
-            "(zero only for counts already dark-corrected)"
+            "No dark fields: pass darks=... (zero only for counts already dark-corrected)"
         )
     return issues
 

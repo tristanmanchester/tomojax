@@ -27,6 +27,7 @@ from tomojax._data import (
 )
 from tomojax.core.geometry import Detector, Grid, ScanGeometry
 from tomojax.core.input_files import InputFiles, current_inputs, reading
+from tomojax.errors import InvalidParameter
 from tomojax.io._tiff import TIFF_SUFFIXES, read_tiff_frames
 from tomojax.io.dataset_paths import HDF5_SUFFIXES, check_native_destination
 
@@ -364,17 +365,17 @@ class ProjectionDataset:
         """
         detector = self.detector
         if self.geometry_metadata.get("axis_status") == "not_recorded":
-            raise ValueError("Missing calibrated rotation axis: pass geometry=...")
+            raise InvalidParameter(
+                "geometry", "Missing calibrated rotation axis: pass geometry=..."
+            )
         if detector is None:
-            raise ValueError(
-                "Missing detector pixel sizes: pass pixel_size=..., detector=... or "
-                "geometry=..., or use tomojax correct --pixel-size"
+            raise InvalidParameter(
+                "pixel_size",
+                "Missing detector pixel sizes: pass pixel_size=..., detector=... or geometry=...",
             )
         views = len(self.angles) if self.projections is None else self.projections.shape[0]
         if not views or self.angles.shape != (views,):
-            raise ValueError(
-                "Missing view angles: pass angles=..., or use tomojax correct --angles"
-            )
+            raise InvalidParameter("angles", "Missing view angles: pass angles=...")
         payload: dict[str, Any] = {
             "detector": detector.to_dict(),
             "angles": self.angles,
@@ -695,10 +696,7 @@ def _dataset_issues(input_path: Path) -> list[str]:
         located = locate_frames(str(input_path))
         return _frame_issues(located.angles, located.image_key)
     if input_path.is_dir() or suffix in _TIFF_SUFFIXES:
-        return [
-            "TIFF stacks require an angle sidecar or explicit angles; "
-            "pass them with tomojax correct --angles, or tj.load(angles=...)"
-        ]
+        return ["TIFF stacks require an angle sidecar or explicit angles: pass angles=..."]
     return [f"unsupported dataset format for {input_path}"]
 
 

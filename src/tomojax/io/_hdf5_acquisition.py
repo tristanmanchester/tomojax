@@ -14,6 +14,7 @@ import h5py
 import numpy as np
 
 from tomojax._data import child_dataset, locate_frames, native_file
+from tomojax.errors import InvalidParameter
 
 from ._acquisition import RawAcquisition
 from ._datasets import ProjectionDataset
@@ -106,7 +107,9 @@ def _layout(file: h5py.File, data_path: str | None) -> tuple[str, str, str, str,
     if data_path is not None and len(entries) > 1:
         entries = [entry for entry in entries if _contains(file, entry, data_path)]
     if len(entries) != 1:
-        raise ValueError("Several NXtomo entries: pass data_path=... for the detector stack")
+        raise InvalidParameter(
+            "data_path", "Several NXtomo entries: pass data_path=... for the detector stack"
+        )
     entry = entries[0]
     geometry = file.get(entry + "/geometry")
     if isinstance(geometry, h5py.Group) and "type" in geometry.attrs:
@@ -215,9 +218,10 @@ def read_hdf5_acquisition(
         if name == "nxtomo" and located.image_key is None:
             # NXtomo may interleave flats/darks with projections; unlike Data
             # Exchange's data array, its stack is not implicitly sample-only.
-            raise ValueError(
+            raise InvalidParameter(
+                "image_key_path",
                 "NXtomo has no frame labels: pass image_key_path=... "
-                "to identify its sample/flat/dark frames"
+                "to identify its sample/flat/dark frames",
             )
         acquisition = _metadata(file, name, entry, where)
         # How discovery completed the record: unit sources, per-frame record counts.

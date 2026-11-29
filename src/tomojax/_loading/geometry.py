@@ -127,8 +127,9 @@ def _declared_geometry(
     detector = record.detector
     if detector is None:
         if declared.kind == "cone":
-            raise ValueError(
-                "Cone geometry requires a detector pixel size: pass --pixel-size or detector=..."
+            raise InvalidParameter(
+                "pixel_size",
+                "Cone geometry requires a detector pixel size: pass pixel_size=... or detector=...",
             )
         record = record.with_parallel_detector()
         detector = record.detector

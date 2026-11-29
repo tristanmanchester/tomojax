@@ -134,7 +134,7 @@ def flat_fields(
     if not np.any(usable):
         raise ValueError(
             "No detector pixels have resolved illumination above the dark field: "
-            "supply illuminated flats=... and matching darks=... (CLI --flats/--darks), "
+            "supply illuminated flats=... and matching darks=..., "
             "or include an illuminated detector region in the crop"
         )
     found: dict[str, Json] = {"pixels_without_light": int(np.count_nonzero(~usable))}
