@@ -454,7 +454,7 @@ impl AppState {
             .iter()
             .find(|j| j.id == id)
             .ok_or("Job no longer in project")?;
-        let mut job = Job::new(&j.operation, j.parameters.clone(), j.inputs.clone());
+        let mut job = j.resubmit();
         let mut script = Script::build(
             &job,
             self.live.enabled(),

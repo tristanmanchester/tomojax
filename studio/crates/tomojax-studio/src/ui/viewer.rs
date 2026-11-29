@@ -38,9 +38,15 @@ pub fn workspace(state: &AppState) -> El {
         .gap(14.);
     center = center.child(heading(state));
     if shows_volume(state) {
+        if let Some(origin) = super::steps::result_strip(state) {
+            center = center.child(origin);
+        }
         return center.child(volume::body(state));
     }
     if super::steps::shows_recipe(state) {
+        if let Some(banner) = super::steps::variant_banner(state) {
+            center = center.child(banner);
+        }
         center = center.child(super::steps::strip(state));
     }
     // A recipe step's preview speaks up only while it works or when it fails.

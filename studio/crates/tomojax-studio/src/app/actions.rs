@@ -120,11 +120,9 @@ impl AppState {
                     self.activate(id);
                 }
                 if let Some(step) = studio_core::recipe::Step::of_operation(&self.ui.operation)
-                    && let Some(values) = self
-                        .recipe_scan()
-                        .map(|scan| self.step_settings(scan, step))
+                    && self.recipe_scan().is_some()
                 {
-                    self.set_operation(step.operation(), Some(&values));
+                    self.load_step(step);
                 }
             }
             UiAction::SelectAllAssets => {
@@ -266,6 +264,7 @@ impl AppState {
             }
             action @ (UiAction::SaveRecipe
             | UiAction::ApplyRecipe(_)
+            | UiAction::EditResultStep(_)
             | UiAction::ShowStep(_)
             | UiAction::RunRecipe
             | UiAction::RevertRecipe
@@ -301,8 +300,7 @@ impl AppState {
                         destination
                     ));
                 }
-                let mut job =
-                    project::Job::new(&old.operation, old.parameters.clone(), old.inputs.clone());
+                let mut job = old.resubmit();
                 job.name = format!("{} · retry", old.name);
                 job.destination.clone_from(&old.destination);
                 self.capture_jobs(vec![job])?;

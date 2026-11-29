@@ -4284,6 +4284,7 @@ dependencies = [
  "half",
  "hdf5-metno",
  "image",
+ "jiff",
  "libc",
  "ndarray",
  "npyz",

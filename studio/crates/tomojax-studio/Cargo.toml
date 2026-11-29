@@ -12,6 +12,7 @@ accessibility = ["rune/accessibility"]
 native-dialogs = ["rune/native-file-dialog"]
 
 [dependencies]
+jiff = { version = "1", default-features = false, features = ["std"] }
 studio-core.workspace = true
 rune = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", default-features = false, features = ["embedded-fonts", "tooling", "metal-backend"] }
 serde.workspace = true
