@@ -1,9 +1,9 @@
 //! Resource choices are scoped to an operation on this connection.
 use super::*;
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 use studio_core::{
     connection::Profile,
-    resources::{Resources, Site},
+    resources::{Resources, Site, parse_slurm_gb, slurm_gb},
 };
 
 #[derive(Default)]
@@ -42,7 +42,7 @@ impl ResourceForm {
             fields: [
                 number(r.gpus.map(u64::from)),
                 number(r.cores.map(u64::from)),
-                number(r.memory_mib),
+                r.memory_mib.map(slurm_gb).unwrap_or_default(),
                 number(r.time_minutes.map(u64::from)),
                 r.additional_text(),
             ]
@@ -65,7 +65,7 @@ impl ResourceForm {
             gpu_type: self.gpu_type.clone(),
             gpus: number(&self.fields[0], "GPUs")?,
             cores: number(&self.fields[1], "CPU cores")?,
-            memory_mib: number(&self.fields[2], "memory")?,
+            memory_mib: parse_slurm_gb(&self.fields[2].text).map_err(|e| e.to_string())?,
             time_minutes: number(&self.fields[3], "time")?,
             additional: Resources::parse_additional(&self.fields[4].text)
                 .map_err(|e| e.to_string())?,
@@ -267,7 +267,7 @@ impl AppState {
             Err(e) => self.model.error = Some(e.to_string()),
         }
     }
-    pub(crate) fn apply_job_resources(&mut self) {
+    pub(crate) fn confirm_resources(&mut self, tx: &mut Tx) {
         let form = &self.resources.editor;
         let Some(op) = form.target.clone() else {
             return;
@@ -275,8 +275,12 @@ impl AppState {
         match form.request().and_then(|r| self.resolve_resources(&r)) {
             Ok(r) => match op {
                 Target::Job(operation) => {
+                    let (_, ready, action) = self.queue_action(&operation);
                     self.resources.drafts.insert(operation, r);
                     self.resources.editor.target = None;
+                    if ready {
+                        self.dispatch(action, tx);
+                    }
                 }
                 Target::Session => {
                     if let Err(e) = self.change_session(r) {

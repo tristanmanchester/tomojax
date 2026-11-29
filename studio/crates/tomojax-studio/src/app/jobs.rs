@@ -46,6 +46,42 @@ impl AppState {
             .retire_resources(artifacts, output.value.handle().map(str::to_owned));
     }
 
+    pub(crate) fn queue_action(&self, operation: &str) -> (&'static str, bool, UiAction) {
+        if matches!(operation, "save" | "export" | "export_array") {
+            let format = self.active_export_format();
+            let queue = self.interchange_format().is_some() && self.ui.export_path.is_some();
+            let ready = !self.data_offline() && !format.is_empty();
+            if queue {
+                return (
+                    "Queue export",
+                    ready && self.export_plan_current(),
+                    UiAction::QueueExport,
+                );
+            }
+            let label = match format {
+                "array" => "Export NPY bundle",
+                "nxs" => "Save TomoJAX result",
+                _ => "Choose destination…",
+            };
+            return (label, ready, UiAction::Export(format.into()));
+        }
+        let label = match operation {
+            "open" => "Open selected scans",
+            "reconstruct" => "Queue reconstruction",
+            "reconstruct_slabs" => "Queue slabs",
+            "correct" => "Queue corrections",
+            "align" => "Queue alignment",
+            "simulate" => "Queue simulation",
+            _ => "Queue operation",
+        };
+        let ready = !self.data_offline()
+            && (self.model.backend.ready || self.detached_jobs())
+            && (self.model.selection_count() > 0 || operation == "simulate")
+            && self.model.active().is_none_or(|a| !a.missing)
+            && self.current_validation_error(operation).is_none();
+        (label, ready, UiAction::QueueOperation(operation.into()))
+    }
+
     pub(super) fn queue_operation(&mut self, operation: &str) -> Result<(), String> {
         if matches!(
             operation,

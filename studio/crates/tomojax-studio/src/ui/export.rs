@@ -133,28 +133,25 @@ fn format_picker(state: &AppState, selected: &str, name: &str) -> El {
 
 pub(super) fn submit(state: &AppState) -> El {
     let format = state.active_export_format();
-    let selected = state.interchange_format().is_some();
-    let queue = selected && state.ui.export_path.is_some();
-    let title = if queue {
-        "Queue export"
-    } else {
-        match format {
-            "array" => "Export NPY bundle",
-            "nxs" => "Save TomoJAX result",
-            _ => "Choose destination…",
-        }
+    let operation = match format {
+        "nxs" => "save",
+        "array" => "export_array",
+        _ => "export",
     };
+    let (base, ready, action) = state.queue_action(operation);
+    let resources = state.job_resources(operation);
+    let title = super::resources::queue_label(
+        base,
+        &action,
+        resources.as_ref().ok().and_then(Option::as_ref),
+    );
     action_button_icon(
         "export-result",
-        title,
+        &title,
         Icon::Export,
         true,
-        !state.data_offline() && !format.is_empty() && (!queue || state.export_plan_current()),
-        if queue {
-            UiAction::QueueExport
-        } else {
-            UiAction::Export(format.into())
-        },
+        ready && resources.is_ok(),
+        action,
     )
     .w_full()
     .h(40.)

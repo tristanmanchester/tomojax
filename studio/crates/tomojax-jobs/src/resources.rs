@@ -1,5 +1,7 @@
 //! The site's advertised capacity and the allocation attached to a job or session.
+mod memory;
 pub use crate::session_resources::SessionLauncher;
+pub use memory::{parse_slurm_gb, slurm_gb};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 
@@ -279,7 +281,7 @@ impl Resources {
             parts.push(format!("{n} core{}", if n == 1 { "" } else { "s" }));
         }
         if let Some(n) = self.memory_mib {
-            parts.push(format!("{n} MiB"));
+            parts.push(format!("{} GB", slurm_gb(n)));
         }
         if let Some(n) = self.time_minutes {
             parts.push(format!("{n} min"));
@@ -426,8 +428,10 @@ impl Partition {
             && n > max
         {
             return Err(invalid(format!(
-                "Partition {} allows {max} MiB for {cores} cores; this job asks for {n} MiB.",
-                self.name
+                "Partition {} allows {} GB for {cores} cores; this job asks for {} GB.",
+                self.name,
+                slurm_gb(max),
+                slurm_gb(n)
             )));
         }
         if !self.nodes.is_empty()

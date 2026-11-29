@@ -792,7 +792,7 @@ printf '{{"python":"%s","version":"{version}"}}\n' "$0"
             serde_json::json!({"time_minutes":121}),
             "120-minute time limit",
         ),
-        (serde_json::json!({"memory_mib":65537}), "allows 65536 MiB"),
+        (serde_json::json!({"memory_mib":65537}), "allows 64 GB"),
         (serde_json::json!({"gpus":2,"cores":32}), "No node"),
         (serde_json::json!({"cores":0}), "at least one"),
         (

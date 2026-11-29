@@ -794,7 +794,6 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         state.resources.editor.fields[0] = rune::TextEdit::new("1");
     }
     state.resources.editor.fields[3] = rune::TextEdit::new("3");
-    state.apply_job_resources();
     let queued = |s: &AppState, id: &str| {
         s.project.as_ref().unwrap().document.jobs.iter().any(|j| {
             j.id == id
@@ -810,7 +809,6 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         return snap(state, &scene);
     }
     if scene.starts_with("resources-") {
-        state.edit_job_resources("reconstruct");
         if scene != "resources-cpu" {
             state.choose_partition("gpu".into());
             state.resources.editor.fields[0] =
@@ -830,7 +828,8 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
             Some(&json!({"method":"sirt","iterations":360000})),
         );
     }
-    state.queue_operation("reconstruct").unwrap();
+    state.resources.editor.fields[2] = rune::TextEdit::new("7.5");
+    state.confirm_resources(&mut Tx::default());
     let id = state
         .project
         .as_ref()
@@ -852,7 +851,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     state.edit_session_resources();
     state.choose_partition("gpu".into());
     state.resources.editor.fields[0] = rune::TextEdit::new("2");
-    state.apply_job_resources();
+    state.confirm_resources(&mut Tx::default());
     wait(&mut state, "new interactive allocation queued", |s| {
         !s.resources.changing_session && s.model.backend.status.contains("808")
     });
@@ -896,6 +895,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         );
     }
     assert!(args.lines().any(|a| a == "--time=3"));
+    assert!(args.lines().any(|a| a == "--mem=7680M"));
     assert_eq!(
         state.job_resources("align").unwrap().unwrap().time_minutes,
         Some(30)

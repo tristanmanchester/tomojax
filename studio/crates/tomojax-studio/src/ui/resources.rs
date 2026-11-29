@@ -1,6 +1,29 @@
 use super::*;
 use crate::app::resources::ResourceForm;
 
+pub(super) fn queue_label(
+    label: &str,
+    action: &UiAction,
+    r: Option<&studio_core::resources::Resources>,
+) -> String {
+    if matches!(action, UiAction::QueueOperation(_) | UiAction::QueueExport)
+        && let Some(r) = r
+    {
+        if let Some(partition) = &r.partition {
+            return match r.gpus {
+                Some(0) => format!("Queue on {partition} · CPU"),
+                Some(1) => format!("Queue on {partition} · 1 GPU"),
+                Some(n) => format!("Queue on {partition} · {n} GPUs"),
+                None => format!("Queue on {partition}"),
+            };
+        }
+        if let Some(device) = &r.device {
+            return format!("Queue on {}", device.split(':').next().unwrap_or(device));
+        }
+    }
+    label.into()
+}
+
 pub(super) fn queue(state: &AppState, operation: &str) -> El {
     let title = match state.job_resources(operation) {
         Ok(None) => return el(),
@@ -66,6 +89,17 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
             )));
         }
     }
+    let title = match &form.target {
+        Some(crate::app::resources::Target::Job(op)) => {
+            let (base, ready, action) = state.queue_action(op);
+            if ready {
+                queue_label(base, &action, plan.as_ref().ok())
+            } else {
+                "Review job settings".into()
+            }
+        }
+        _ => "Restart session".into(),
+    };
     match plan {
         Ok(r) => {
             let summary = r.summary();
@@ -104,17 +138,9 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
                 .child(button("resource-cancel", "Cancel", false, true, |s, _| {
                     s.resources.editor.target = None
                 }))
-                .child(button(
-                    "resource-apply",
-                    if session {
-                        "Restart session"
-                    } else {
-                        "Use resources"
-                    },
-                    true,
-                    enabled,
-                    |s, _| s.apply_job_resources(),
-                )),
+                .child(button("resource-apply", &title, true, enabled, |s, tx| {
+                    s.confirm_resources(tx)
+                })),
         )
 }
 
@@ -191,7 +217,7 @@ fn slurm_fields(form: &ResourceForm, partitions: &[studio_core::resources::Parti
             .w_full()
             .gap(10.)
             .child(field(form, 1, "CPU cores", "").grow(1.))
-            .child(field(form, 2, "Memory", "MiB").grow(1.))
+            .child(field(form, 2, "Memory", "GB").grow(1.))
             .child(field(form, 3, "Time limit", "min").grow(1.)),
     );
     body = body

@@ -7,23 +7,15 @@ pub(super) fn footer(state: &AppState) -> El {
     let mut content = col().px(22.).py(18.).gap(8.).fill(paper());
     match state.ui.workspace {
         Workspace::Prepare | Workspace::Reconstruct => {
-            let name = match state.ui.operation.as_str() {
-                "open" => "Open selected scans",
-                "reconstruct" => "Queue reconstruction",
-                "correct" => "Queue corrections",
-                "align" => "Queue alignment",
-                "simulate" => "Queue simulation",
-                _ => "Queue operation",
-            };
-            let invalid = state
-                .current_validation_error(&state.ui.operation)
-                .is_some();
-            let available = !state.data_offline()
-                && (state.model.backend.ready || state.detached_jobs())
-                && (state.model.selection_count() > 0 || state.ui.operation == "simulate")
-                && state.model.active().is_none_or(|a| !a.missing)
-                && !invalid
-                && state.job_resources(&state.ui.operation).is_ok();
+            let operation = &state.ui.operation;
+            let (base, ready, action) = state.queue_action(operation);
+            let resources = state.job_resources(operation);
+            let available = ready && resources.is_ok();
+            let name = crate::ui::resources::queue_label(
+                base,
+                &action,
+                resources.as_ref().ok().and_then(Option::as_ref),
+            );
             content = content.child(crate::ui::resources::queue(state, &state.ui.operation));
             if !available {
                 let reason = if state.data_offline() {
@@ -36,7 +28,9 @@ pub(super) fn footer(state: &AppState) -> El {
                     }
                 } else if state.model.active().is_some_and(|asset| asset.missing) {
                     "Reconnect the source to queue processing."
-                } else if invalid {
+                } else if let Err(problem) = &resources {
+                    problem
+                } else if state.current_validation_error(operation).is_some() {
                     "Resolve the validation error to queue this operation."
                 } else {
                     "Select inputs to queue this operation."
@@ -46,11 +40,11 @@ pub(super) fn footer(state: &AppState) -> El {
             content = content.child(
                 action_button_icon(
                     "queue-operation",
-                    name,
+                    &name,
                     Icon::Play,
                     true,
                     available,
-                    UiAction::QueueOperation(state.ui.operation.clone()),
+                    action,
                 )
                 .w_full()
                 .h(40.),
