@@ -63,6 +63,7 @@ pub(crate) fn kind(operation: &str) -> Option<PreviewKind> {
         "slice" => Some(PreviewKind::Slice),
         "center_sweep" => Some(PreviewKind::Centers),
         "correction_preview" => Some(PreviewKind::Corrections),
+        "align_preview" => Some(PreviewKind::Align),
         "region_preview" => Some(PreviewKind::Region),
         _ => None,
     }
@@ -120,19 +121,60 @@ impl AppState {
                 PreviewKind::Slice,
                 forms::parameters(&self.ui, &self.catalog).map(plane),
             ),
-            studio_core::recipe::Step::Align => {
-                let fit = forms::parameters(&self.ui, &self.catalog).ok()?["fit"].clone();
-                if fit != json!("center") {
+            // Fits beyond the centre take minutes: they preview on a binned copy, and only
+            // when asked, with the settings they were asked with.
+            studio_core::recipe::Step::Align if self.align_fit() != ["center"] => {
+                let (id, settings) = self.ui.binned_preview.as_ref()?;
+                if *id != scan.id {
                     return None;
                 }
+                let mut settings = settings.clone();
+                settings["binning"] = json!(super::recipe::preview_binning(scan));
+                settings["axis"] = json!("z");
+                (PreviewKind::Align, Ok(settings))
+            }
+            studio_core::recipe::Step::Align => {
                 let mut settings =
                     plane(self.step_settings(scan, studio_core::recipe::Step::Reconstruct));
-                settings["centers"] = json!([-8., -4., 0., 4., 8.]);
+                settings["centers"] = json!([self.ui.align_center]);
                 (PreviewKind::Centers, Ok(settings))
             }
             _ => return None,
         };
         Some(preview(kind, settings))
+    }
+
+    /// Align a binned copy of the active scan with the Align step's settings as they are now.
+    pub(super) fn preview_binned(&mut self) -> Result<(), String> {
+        let scan = self.recipe_scan().ok_or("Select a scan")?;
+        let settings = forms::parameters(&self.ui, &self.catalog)?;
+        self.ui.binned_preview = Some((scan.id.clone(), settings));
+        self.ui.preview_array = "after".into();
+        self.preview_context.suppressed = None;
+        Ok(())
+    }
+
+    /// Whether the binned alignment preview shown ran with other settings than the step's.
+    pub(crate) fn binned_preview_stale(&self) -> bool {
+        self.ui
+            .binned_preview
+            .as_ref()
+            .is_some_and(|(_, settings)| {
+                forms::parameters(&self.ui, &self.catalog).is_ok_and(|now| now != *settings)
+            })
+    }
+
+    /// What the binned alignment preview found for the active scan, once it has.
+    pub(crate) fn binned_fit(&self) -> Option<&BTreeMap<String, f64>> {
+        let (id, _) = self.ui.binned_preview.as_ref()?;
+        let current = self.previews.current(PreviewKind::Align)?;
+        if current.input.asset != *id || self.model.active_asset.as_ref() != Some(id) {
+            return None;
+        }
+        match &current.output.value {
+            Product::AlignPreview { fitted, .. } => Some(fitted),
+            _ => None,
+        }
     }
 
     pub(crate) fn pending_preview_plane(
@@ -253,7 +295,9 @@ impl AppState {
         }
 
         if let Some(kind) = active {
-            let input = self.current_form_input();
+            let input = self
+                .current_form_input()
+                .map(|input| self.opened_with_load(input));
             let parameters = match step_preview {
                 Some((_, parameters)) => parameters,
                 None => forms::parameters(&self.ui, &self.catalog),
@@ -330,25 +374,7 @@ impl AppState {
                     && !matches!(&self.preview_context.shown,
                         Shown::Result { request, .. } if *request == current.request)
                 {
-                    let arrays = match &current.output.value {
-                        Product::Plane { plane } => {
-                            BTreeMap::from([("plane".into(), plane.clone())])
-                        }
-                        Product::Sweep { planes } => {
-                            BTreeMap::from([("sweep".into(), planes.clone())])
-                        }
-                        Product::CorrectionPreview {
-                            before,
-                            after,
-                            views,
-                        } => BTreeMap::from([
-                            ("before".into(), before.clone()),
-                            ("after".into(), after.clone()),
-                            ("views".into(), views.clone()),
-                        ]),
-                        Product::Region { arrays, .. } => arrays.clone(),
-                        _ => BTreeMap::new(),
-                    };
+                    let arrays = preview_arrays(&current.output.value);
                     self.preview_context.shown = Shown::Result {
                         request: current.request.clone(),
                         arrays,
@@ -459,5 +485,28 @@ impl AppState {
             self.preview_context.shown = Shown::Nothing;
             self.refresh_images();
         }
+    }
+}
+
+/// The images a preview's result shows, by name.
+fn preview_arrays(product: &Product) -> BTreeMap<String, ArrayDescriptor> {
+    match product {
+        Product::Plane { plane } => BTreeMap::from([("plane".into(), plane.clone())]),
+        Product::Sweep { planes } => BTreeMap::from([("sweep".into(), planes.clone())]),
+        Product::CorrectionPreview {
+            before,
+            after,
+            views,
+        } => BTreeMap::from([
+            ("before".into(), before.clone()),
+            ("after".into(), after.clone()),
+            ("views".into(), views.clone()),
+        ]),
+        Product::AlignPreview { before, after, .. } => BTreeMap::from([
+            ("before".into(), before.clone()),
+            ("after".into(), after.clone()),
+        ]),
+        Product::Region { arrays, .. } => arrays.clone(),
+        _ => BTreeMap::new(),
     }
 }

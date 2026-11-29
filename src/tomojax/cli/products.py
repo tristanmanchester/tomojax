@@ -131,6 +131,19 @@ class CorrectionResult(Record, tag="correction_preview"):
     views: Array
 
 
+class AlignPreviewResult(Record, tag="align_preview"):
+    """One plane of a binned copy before and after alignment, and what the fit found.
+
+    ``fitted`` holds ``center``, the rotation axis's offset from the detector's middle in
+    input detector pixels, and the largest per-view ``shift`` (length units) and
+    ``rotation`` (degrees).
+    """
+
+    before: Array
+    after: Array
+    fitted: dict[str, float]
+
+
 class Region(Record, tag="region"):
     """Estimated support and registered overlay planes."""
 
@@ -257,6 +270,7 @@ type DataProduct = (
     | Volume
     | Sweep
     | CorrectionResult
+    | AlignPreviewResult
     | Files
     | PythonResult
     | Evaluation

@@ -149,6 +149,21 @@ def scan_layout(frames: tj.Frames, *, raw: bool) -> tj.Scan:
     )
 
 
+def scan_source(
+    ref: op.Source,
+    context: ex.ExecutionContext,
+    *,
+    field: str = "source",
+    layout_only: bool = False,
+) -> tj.Scan:
+    """Resolve an input that must be a scan."""
+    match source(ref, context, kinds=(tj.Scan,), field=field, layout_only=layout_only):
+        case tj.Scan() as scan:
+            return scan
+        case other:
+            raise TypeError(f"expected a scan, got {type(other).__name__}")
+
+
 def source(
     ref: op.Source,
     context: ex.ExecutionContext,

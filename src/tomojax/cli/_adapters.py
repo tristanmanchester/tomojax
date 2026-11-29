@@ -36,11 +36,16 @@ from tomojax._workflow.planning import ResolvedReconstruction, resolve_reconstru
 from tomojax._workflow.resources import sample
 from tomojax._workflow.smooth_alignment import resolve_alignment
 from tomojax.cli import execution as ex, operations as op, products as p
-from tomojax.cli._arguments import arguments, scan_layout, source
+from tomojax.cli._arguments import arguments, scan_layout, scan_source, source
 from tomojax.cli._browse import check_input_grid, source_array
 from tomojax.cli._handles import Root, handle, stage_array
 from tomojax.cli._inputs import check_scan_calibration
-from tomojax.cli._interactive import correction_product, region_product, slice_product
+from tomojax.cli._interactive import (
+    align_preview_product,
+    correction_product,
+    region_product,
+    slice_product,
+)
 from tomojax.cli._options import check_destinations, checkpointed
 from tomojax.cli._plans import plan_product
 from tomojax.cli._results import scan_product_info
@@ -72,6 +77,7 @@ EXECUTABLE = (
     op.Slice,
     op.CenterSweep,
     op.CorrectionPreview,
+    op.AlignPreview,
     op.RegionPreview,
 )
 
@@ -351,13 +357,7 @@ class Admission:
     @prepare.register
     def combine(self, operation: op.Combine) -> Work:
         scans = [
-            source(
-                ref,
-                self.context,
-                kinds=(tj.Scan,),
-                layout_only=self.validating,
-                field=f"sources[{i}]",
-            )
+            scan_source(ref, self.context, layout_only=self.validating, field=f"sources[{i}]")
             for i, ref in enumerate(operation.sources)
         ]
         try:
@@ -454,27 +454,38 @@ class Admission:
         )
 
     @prepare.register
-    def fit(self, operation: op.Reconstruct | op.Slice | op.Align) -> Work:
+    def fit(self, operation: op.Reconstruct | op.Slice | op.Align | op.AlignPreview) -> Work:
         layout_only = self.validating or self.plan
-        scan = source(operation.source, self.context, kinds=(tj.Scan,), layout_only=layout_only)
+        scan = scan_source(operation.source, self.context, layout_only=layout_only)
         options = arguments(
             operation,
             self.context,
-            omit=("source", "axis", "index", "centers", "checkpoint"),
+            omit=("source", "axis", "index", "centers", "checkpoint", "binning"),
             layout_only=layout_only,
         )
-        checkpoint = None if isinstance(operation, op.Slice) else operation.checkpoint
+        checkpoint = (
+            operation.checkpoint if isinstance(operation, op.Reconstruct | op.Align) else None
+        )
         check_checkpoint(checkpoint)
-        if not isinstance(operation, op.Align):
+        if not isinstance(operation, op.Align | op.AlignPreview):
             options["metadata_only"] = layout_only
-        if isinstance(operation, op.Align):
+        if isinstance(operation, op.AlignPreview):
+            check_binning(operation.binning, scan.detector.nv, scan.detector.nu)
+            # A layout has no pixels to bin; the binned copy has the same settings.
+            if not layout_only:
+                scan = scan.binned(operation.binning)
+        if isinstance(operation, op.Align | op.AlignPreview):
             alignment = resolve_alignment(scan, **options)
 
             def apply_alignment() -> tj.Alignment:
                 with alignment_task(operation.method, operation.fit):
                     return align_resolved(scan, alignment, checkpoint=checkpoint)
 
-            compute = apply_alignment
+            compute = (
+                partial(align_preview_product, operation, scan, alignment, self.context)
+                if isinstance(operation, op.AlignPreview)
+                else apply_alignment
+            )
             work = alignment
         elif isinstance(operation, op.Slice):
             if isinstance(operation, op.CenterSweep):
@@ -511,7 +522,7 @@ class Admission:
     def region(self, operation: op.RegionPreview) -> Work:
         from tomojax._workflow.region import check_region_geometry
 
-        scan = source(operation.source, self.context, kinds=(tj.Scan,), layout_only=self.validating)
+        scan = scan_source(operation.source, self.context, layout_only=self.validating)
         check_region_geometry(scan)
         return partial(region_product, scan, self.context)
 

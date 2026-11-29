@@ -15,6 +15,9 @@
           "$ref": "#/$defs/CorrectionPreview"
         },
         {
+          "$ref": "#/$defs/AlignPreview"
+        },
+        {
           "$ref": "#/$defs/RegionPreview"
         }
       ],
@@ -25,6 +28,7 @@
           "slice": "#/$defs/Slice",
           "center_sweep": "#/$defs/CenterSweep",
           "correction_preview": "#/$defs/CorrectionPreview",
+          "align_preview": "#/$defs/AlignPreview",
           "region_preview": "#/$defs/RegionPreview"
         }
       }
@@ -5626,6 +5630,213 @@
       ],
       "additionalProperties": false
     },
+    "AlignPreview": {
+      "title": "AlignPreview",
+      "description": "Align a copy binned ``binning`` times; one plane of it before and after the fit.\n\n    ``index`` is on the binned copy's grid; None takes the middle plane.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "align_preview"
+          ]
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "grid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Grid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "region": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "enum": [
+                    "auto",
+                    "bbox",
+                    "cube",
+                    "cyl"
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/Member"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "method": {
+          "anyOf": [
+            {
+              "enum": [
+                "joint",
+                "opposite-views"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "motion": {
+          "anyOf": [
+            {
+              "enum": [
+                "independent",
+                "smooth"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "iterations": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "image_iterations": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "interpolation": {
+          "anyOf": [
+            {
+              "enum": [
+                "cubic",
+                "linear"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "config": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AlignConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathInput"
+            },
+            {
+              "$ref": "#/$defs/Member"
+            }
+          ],
+          "discriminator": {
+            "propertyName": "type",
+            "mapping": {
+              "path": "#/$defs/PathInput",
+              "member": "#/$defs/Member"
+            }
+          }
+        },
+        "binning": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "default": 1
+        },
+        "axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ],
+          "default": "z"
+        },
+        "index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "source"
+      ],
+      "additionalProperties": false
+    },
     "RegionPreview": {
       "title": "RegionPreview",
       "description": "Estimate physical bounds and registered overlays.",
@@ -6303,6 +6514,9 @@
                   "$ref": "#/$defs/CorrectionPreview"
                 },
                 {
+                  "$ref": "#/$defs/AlignPreview"
+                },
+                {
                   "$ref": "#/$defs/RegionPreview"
                 }
               ],
@@ -6313,6 +6527,7 @@
                   "slice": "#/$defs/Slice",
                   "center_sweep": "#/$defs/CenterSweep",
                   "correction_preview": "#/$defs/CorrectionPreview",
+                  "align_preview": "#/$defs/AlignPreview",
                   "region_preview": "#/$defs/RegionPreview"
                 }
               }

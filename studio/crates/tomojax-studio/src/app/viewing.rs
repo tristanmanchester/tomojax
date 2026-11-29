@@ -25,7 +25,7 @@ impl AppState {
                 .and_then(|id| self.project.as_ref()?.document.asset(id))?
                 .arrays
         };
-        arrays.values().find(|array| {
+        let shows = |array: &&ArrayDescriptor| {
             let spatial = if array.shape.len() == 2 {
                 true
             } else {
@@ -33,7 +33,12 @@ impl AppState {
                     && array.axes.first().is_some_and(|axis| axis.name == "center")
             };
             spatial && registered_plane_kind(array) == Some(plane)
-        })
+        };
+        // Before and after planes: the one chosen.
+        arrays
+            .get(&self.ui.preview_array)
+            .filter(shows)
+            .or_else(|| arrays.values().find(shows))
     }
     pub(super) fn slice_count(&self, axis: usize) -> usize {
         self.volume_dimensions()
@@ -988,22 +993,7 @@ impl AppState {
     }
 
     pub(super) fn refresh_model(&mut self) {
-        self.model.preview_choices = if self.preview_context.active
-            == Some(crate::previews::PreviewKind::Corrections)
-            || self
-                .model
-                .active_asset
-                .as_ref()
-                .and_then(|id| self.project.as_ref()?.document.asset(id))
-                .is_some_and(|asset| asset.kind == "correction_preview")
-        {
-            vec![
-                ("before".into(), "Before correction".into()),
-                ("after".into(), "After correction".into()),
-            ]
-        } else {
-            Vec::new()
-        };
+        self.model.preview_choices = self.preview_choices();
         self.model.project = self.project.as_ref().map(|p| ProjectView {
             name: p.document.name.clone(),
             path: p.root.to_string_lossy().into(),
@@ -1099,33 +1089,9 @@ impl AppState {
                             ),
                             method: a.method.clone(),
                             simulated: a.simulated,
-                            content: if a.kind == "feature" {
-                                "Mask"
-                            } else if a.volume().is_some() {
-                                "Volume"
-                            } else if a.kind == "frames" {
-                                "Raw projections"
-                            } else if a.simulated {
-                                "Simulated projections"
-                            } else if a.projections().is_some() || a.kind == "scan" {
-                                "Projections"
-                            } else {
-                                "Result"
-                            },
-                            format: file_format(&a.path.to_string(), a.folder),
-                            activity: p
-                                .document
-                                .jobs
-                                .iter()
-                                .filter(|job| job.inputs.iter().any(|i| i.asset == a.id))
-                                .max_by_key(|job| job.submitted)
-                                .filter(|job| {
-                                    !matches!(
-                                        job.status,
-                                        JobStatus::Completed | JobStatus::Canceled
-                                    )
-                                })
-                                .map(|job| (job.status, job.progress)),
+                            content: describing::content(a),
+                            format: describing::file_format(&a.path.to_string(), a.folder),
+                            activity: describing::activity(&p.document.jobs, &a.id),
                             operation: if a.is_result() {
                                 p.document
                                     .jobs
@@ -1243,25 +1209,4 @@ fn registered_plane_kind(array: &ArrayDescriptor) -> Option<PlaneKind> {
             "x" => Some(PlaneKind::Sagittal),
             _ => None,
         })
-}
-
-/// The format a project item was read from, named as people know it.
-fn file_format(path: &str, folder: bool) -> &'static str {
-    let ext = path
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "nxs" | "nx" => "NeXus",
-        "h5" | "hdf" | "hdf5" => "HDF5",
-        "tif" | "tiff" => "TIFF stack",
-        _ if folder => "Image folder",
-        "npy" => "NumPy",
-        "xtekct" | "xtekvolume" => "Nikon",
-        "txrm" | "txm" => "Zeiss",
-        "log" => "SkyScan",
-        "edf" => "ESRF EDF",
-        "mat" => "MATLAB",
-        _ => "",
-    }
 }

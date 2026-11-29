@@ -7,6 +7,7 @@ mod conditions;
 mod connection_tests;
 #[cfg(all(test, unix))]
 mod crash_tests;
+mod describing;
 mod display;
 mod durable;
 mod editing;

@@ -329,6 +329,7 @@ fn choices(name: &str) -> Vec<&str> {
             "slice",
             "center_sweep",
             "correction_preview",
+            "align_preview",
             "region_preview",
         ],
         other => vec![other],

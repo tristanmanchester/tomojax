@@ -82,6 +82,9 @@
                   "$ref": "#/$defs/CorrectionResult"
                 },
                 {
+                  "$ref": "#/$defs/AlignPreviewResult"
+                },
+                {
                   "$ref": "#/$defs/Files"
                 },
                 {
@@ -121,6 +124,7 @@
                   "volume": "#/$defs/Volume",
                   "sweep": "#/$defs/Sweep",
                   "correction_preview": "#/$defs/CorrectionResult",
+                  "align_preview": "#/$defs/AlignPreviewResult",
                   "files": "#/$defs/Files",
                   "python": "#/$defs/PythonResult",
                   "evaluation": "#/$defs/Evaluation",
@@ -696,6 +700,37 @@
         "before",
         "after",
         "views"
+      ],
+      "additionalProperties": false
+    },
+    "AlignPreviewResult": {
+      "title": "AlignPreviewResult",
+      "description": "One plane of a binned copy before and after alignment, and what the fit found.\n\n    ``fitted`` holds ``center``, the rotation axis's offset from the detector's middle in\n    input detector pixels, and the largest per-view ``shift`` (length units) and\n    ``rotation`` (degrees).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "align_preview"
+          ]
+        },
+        "before": {
+          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+        },
+        "after": {
+          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+        },
+        "fitted": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "before",
+        "after",
+        "fitted"
       ],
       "additionalProperties": false
     },

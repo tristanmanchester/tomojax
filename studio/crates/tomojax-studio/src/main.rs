@@ -163,6 +163,16 @@ fn app_spec() -> AppSpec<AppState> {
             ("location-menu", |s| {
                 s.ui.choice_menu = Some(ui::topbar::LOCATION_MENU.into())
             }),
+            ("load-step", |s| {
+                s.set_workspace(Workspace::Prepare);
+                s.show_step(studio_core::recipe::Step::Load);
+                s.ui.geometry.kind = "lamino".into();
+            }),
+            ("align-step", |s| {
+                s.set_workspace(Workspace::Prepare);
+                s.show_step(studio_core::recipe::Step::Align);
+                s.set_align_fit(&["center".into(), "translations".into()]);
+            }),
             ("shortcuts", |s| s.ui.shortcuts_open = true),
             ("closing", |s| {
                 s.model.closing = Some(ui::model::ClosingView {

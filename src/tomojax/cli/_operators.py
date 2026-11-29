@@ -9,7 +9,7 @@ import numpy as np
 import tomojax as tj
 from tomojax._loading.registration import unit_of
 from tomojax.cli import execution as ex, operations as op, products as p
-from tomojax.cli._arguments import arguments, source
+from tomojax.cli._arguments import arguments, scan_source
 from tomojax.cli._browse import operator_input
 from tomojax.cli._handles import stage_array
 from tomojax.core.array_grid import Grid
@@ -25,7 +25,7 @@ def project_work(
     forward = isinstance(operation, op.Project)
     name = "volume" if forward else "projections"
     options = arguments(operation, context, omit=("source", name), layout_only=validating)
-    scan: tj.Scan = source(operation.source, context, kinds=(tj.Scan,), layout_only=True)
+    scan = scan_source(operation.source, context, layout_only=True)
     grid: tj.Grid = options["grid"] or scan.grid
     unit = unit_of(scan)
     if isinstance(operation, op.Project):

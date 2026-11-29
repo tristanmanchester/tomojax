@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rune::TextEdit;
 
+pub use super::activity::Activity;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Workspace {
     Prepare,
@@ -107,6 +109,18 @@ pub enum CompareMode {
     Difference,
 }
 
+/// The Load step's geometry as the inspector edits it.
+#[derive(Default)]
+pub struct GeometryEdit {
+    /// "parallel", "cone" or "lamino".
+    pub kind: String,
+    /// Tilt of the rotation axis in degrees, for laminography.
+    pub tilt: TextEdit,
+    /// Source distances to the rotation axis and the detector, for cone beam.
+    pub source_to_axis: TextEdit,
+    pub source_to_detector: TextEdit,
+}
+
 pub struct UiState {
     pub workspace: Workspace,
     pub main_view: PlaneKind,
@@ -120,6 +134,15 @@ pub struct UiState {
     pub advanced_open: bool,
     /// The Display section above a recipe step's settings is open.
     pub display_open: bool,
+    /// The Align step's Customise list is open.
+    pub customise_open: bool,
+    /// The trial centre the Align step previews, as an offset from the detector's middle in
+    /// pixels.
+    pub align_center: f64,
+    /// The scan and Align settings the binned alignment preview last ran with.
+    pub binned_preview: Option<(String, serde_json::Value)>,
+    /// The Load step's geometry: parallel, cone or lamino, and the values it needs.
+    pub geometry: GeometryEdit,
     pub import_copy: bool,
     pub compare_linked: bool,
     pub compare_plane: PlaneKind,
@@ -180,6 +203,10 @@ impl Default for UiState {
             shortcuts_open: false,
             advanced_open: false,
             display_open: false,
+            customise_open: false,
+            align_center: 0.,
+            binned_preview: None,
+            geometry: GeometryEdit::default(),
             import_copy: false,
             compare_linked: true,
             compare_plane: PlaneKind::Axial,
@@ -560,81 +587,6 @@ pub struct Choice {
     pub value: String,
     pub label: String,
 }
-/// The Activity popover over the jobs panel. Each open state lists the jobs it has shown
-/// or opened for; a failed one stays listed with its error until Activity closes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Activity {
-    #[default]
-    Closed,
-    /// Opened by the user; it stays open until they close it.
-    Shown { jobs: Vec<String> },
-    /// Opened for queued work; it closes once that work has finished without a failure.
-    Following { jobs: Vec<String> },
-}
-
-impl Activity {
-    pub fn is_open(&self) -> bool {
-        match self {
-            Self::Closed => false,
-            Self::Shown { .. } | Self::Following { .. } => true,
-        }
-    }
-
-    /// Whether open Activity has shown, or opened for, the job `id`.
-    pub fn tracks(&self, id: &str) -> bool {
-        match self {
-            Self::Closed => false,
-            Self::Shown { jobs } | Self::Following { jobs } => jobs.iter().any(|job| job == id),
-        }
-    }
-
-    /// Opens Activity as the user's choice, over the `active` jobs.
-    pub fn show(&mut self, active: Vec<String>) {
-        *self = Self::Shown { jobs: active };
-    }
-
-    /// Lists newly `queued` jobs, opening Activity for them when it is closed.
-    pub fn follow(&mut self, queued: Vec<String>) {
-        match self {
-            Self::Closed => *self = Self::Following { jobs: queued },
-            Self::Shown { jobs } | Self::Following { jobs } => jobs.extend(queued),
-        }
-    }
-
-    pub fn close(&mut self) {
-        *self = Self::Closed;
-    }
-
-    /// Lists every active job of `all`, and closes Activity opened for queued work once
-    /// every job it lists has finished without a failure.
-    pub fn observe(&mut self, all: &[crate::project::Job]) {
-        use crate::project::JobStatus;
-        let listed = match self {
-            Self::Closed => return,
-            Self::Shown { jobs } | Self::Following { jobs } => jobs,
-        };
-        for job in all.iter().filter(|job| job.status.active()) {
-            if !listed.contains(&job.id) {
-                listed.push(job.id.clone());
-            }
-        }
-        let finished = all
-            .iter()
-            .filter(|job| listed.contains(&job.id))
-            .all(|job| match job.status {
-                JobStatus::Completed | JobStatus::Canceled | JobStatus::Interrupted => true,
-                JobStatus::Queued
-                | JobStatus::Running
-                | JobStatus::Paused
-                | JobStatus::Unknown
-                | JobStatus::Failed => false,
-            });
-        if finished && matches!(self, Self::Following { .. }) {
-            self.close();
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct CommandView {
     pub id: String,
@@ -692,6 +644,14 @@ pub enum UiAction {
     SaveRecipeAs,
     UpdateRecipe,
     UseRecipe(Option<String>),
+    /// Fit these parameters in the Align step: "center", "translations" and so on.
+    SetAlignFit(Vec<String>),
+    /// Use the previewed trial centre as the scan's centre of rotation.
+    PinCentre,
+    /// Align a binned copy of the scan with the Align step's settings and show it.
+    PreviewBinned,
+    /// Load the scan as parallel beam, cone beam or laminography.
+    SetGeometryKind(String),
     PauseJob(String),
     ResumeJob(String),
     AbandonJob(String),

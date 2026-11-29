@@ -11,7 +11,8 @@ import numpy as np
 from tomojax import interactive
 from tomojax._loading.registration import unit_of
 from tomojax._scan.model import detector_window
-from tomojax._workflow.planning import plane_dimension
+from tomojax._workflow.operations import align_resolved, alignment_task
+from tomojax._workflow.planning import plane_dimension, resolve_reconstruction
 from tomojax.cli import execution as ex, operations as op, products as p
 from tomojax.cli._handles import stage_array
 from tomojax.cli.wire_options import Grid
@@ -19,8 +20,11 @@ from tomojax.core.registration import registered_plane, scan_axes, volume_axes
 from tomojax.wire.arrays import Array, Axis, Coordinates
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     import tomojax as tj
     from tomojax._workflow.planning import ResolvedReconstruction
+    from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
     from tomojax.corrections import Step
 
 
@@ -101,6 +105,47 @@ def correction_product(
             "view_indices",
         ),
     )
+
+
+def align_preview_product(
+    command: op.AlignPreview,
+    scan: tj.Scan,
+    plan: CenterSelection | JointSelection,
+    context: ex.ExecutionContext,
+) -> p.AlignPreviewResult:
+    """Fit the binned copy ``scan``, then reconstruct one plane of it with and without the fit."""
+    with alignment_task(command.method, command.fit):
+        alignment = align_resolved(scan, plan)
+    axis = command.axis
+    # The fit's working grid follows the binned detector; a grid the file states may not.
+    grid = alignment.grid or scan.grid
+    size = {"z": grid.nz, "y": grid.ny, "x": grid.nx}[axis]
+    index = size // 2 if command.index is None else command.index
+    unit = unit_of(scan)
+    write = partial(stage_array, context)
+
+    def plane(item: tj.Scan) -> Array:
+        pixels = np.asarray(
+            interactive.resolved_slice(
+                resolve_reconstruction(item, grid=grid, plane=(axis, index)), axis, index
+            )
+        )
+        sample = registered_plane(
+            pixels,
+            volume_axes(grid, unit),
+            plane_dimension(grid, axis, index),
+            index,
+            unit,
+        )
+        return sample.store(write)
+
+    poses: NDArray[np.float64] = np.abs(np.asarray(alignment.poses, dtype=np.float64))
+    fitted = {
+        "center": float(alignment.scan.detector.center[0]) / scan.detector.du * command.binning,
+        "shift": float(np.max(poses[:, 3:], initial=0.0)),
+        "rotation": float(np.max(poses[:, :3], initial=0.0)),
+    }
+    return p.AlignPreviewResult(plane(scan), plane(alignment.scan), fitted)
 
 
 def region_product(scan: tj.Scan, context: ex.ExecutionContext) -> ex.NewHandle:

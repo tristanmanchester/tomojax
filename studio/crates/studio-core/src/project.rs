@@ -17,9 +17,12 @@ use serde_json::Value;
 use crate::protocol::{ArrayDescriptor, Provenance};
 use crate::sync::Locked;
 use crate::worker_path::WorkerPath;
+mod files;
 mod manifest;
 pub mod receipt;
 pub mod script;
+
+pub use files::{holds_whole_acquisition, is_hdf5};
 use manifest::migrate;
 
 /// The project's own name, from its manifest, without opening the project.
@@ -89,12 +92,8 @@ pub struct Asset {
     #[serde(default)]
     pub folder: bool,
     /// The settings this scan's runs use, and the saved recipe they follow.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(default, skip_serializing_if = "crate::recipe::ScanRecipe::is_empty")]
     pub recipe: crate::recipe::ScanRecipe,
-}
-
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
 }
 
 impl Asset {
@@ -284,27 +283,6 @@ impl CapturedInput {
             arrays,
         }
     }
-}
-
-pub fn is_hdf5(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "nx" | "nxs" | "h5" | "hdf" | "hdf5"
-        )
-    })
-}
-
-/// Whether a file holds its whole acquisition. Parameter and header files (Nikon
-/// `.xtekct`, SkyScan `.log`, ESRF `.edf`/`.par`) are read together with the frames
-/// beside them.
-pub fn holds_whole_acquisition(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "nx" | "nxs" | "h5" | "hdf" | "hdf5" | "npy" | "tif" | "tiff" | "txrm" | "txm" | "mat"
-        )
-    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

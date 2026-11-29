@@ -44,12 +44,20 @@ pub fn controls(state: &AppState) -> El {
             .filter(|v| v.is_finite() && *v > 0.);
         let width = span.unwrap_or(8.);
         let center = preview.center.unwrap_or(0.);
+        // In a recipe the centre reads as the detector column it falls on.
+        let (title, reading) = match state.centre_column(center) {
+            Some(column) if state.current_step().is_some() => (
+                "Centre of rotation, detector column",
+                format!("{column:.2}"),
+            ),
+            _ => ("Center offset", format!("{center:+.3} px")),
+        };
         body = body
             .child(slider(
                 "preview-center",
-                "Center offset",
+                title,
                 ((center + width) / (2. * width)) as f32,
-                &format!("{center:+.3} px"),
+                &reading,
                 state.model.backend.ready && span.is_some(),
                 move |value| {
                     UiAction::SetPreviewCenter(
@@ -74,6 +82,22 @@ pub fn controls(state: &AppState) -> El {
                     )
                     .child(label("px", 11., muted())),
             );
+        if state.current_step() == Some(studio_core::recipe::Step::Align) {
+            body = body
+                .child(help(
+                    "Move the centre until edges are single and arcs disappear, then use it. The scan is read again with its centre there, and Align stops fitting it.",
+                ))
+                .child(
+                    action_button(
+                        "pin-centre",
+                        "Use this centre for the scan",
+                        false,
+                        state.model.backend.ready,
+                        UiAction::PinCentre,
+                    )
+                    .w_full(),
+                );
+        }
     }
     if let Some(path) = &preview.error_path {
         body = body.child(label(format!("{path}: {}", preview.message), 11., error()).wrap());

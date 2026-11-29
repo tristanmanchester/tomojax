@@ -1092,3 +1092,69 @@ fn a_recipe_step_switches_views_in_place_of_thumbnails_and_keeps_its_run() {
     click(&mut rt, "display-toggle");
     assert!(rt.state.ui.display_open);
 }
+
+#[test]
+fn align_presets_set_what_the_step_fits_and_keep_it_on_the_scan() {
+    use studio_core::recipe::Step;
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    // Tall enough that the Customise list fits without scrolling the inspector.
+    let mut rt = runtime(state, (1540., 1600.));
+    click(&mut rt, "step-align");
+    assert_eq!(rt.state.align_fit(), ["center"]);
+    find(&rt, "align-preset-centre-only");
+    click(&mut rt, "align-preset-centre-and-drift");
+    assert_eq!(rt.state.align_fit(), ["center", "translations"]);
+    assert_eq!(rt.state.ui.parameter_choices["motion"], "smooth");
+    assert_eq!(rt.state.edited_steps(), [Step::Align]);
+    rt.frame(2.);
+    // A fit beyond the centre offers its binned preview.
+    find(&rt, "preview-binned");
+    click(&mut rt, "customise-toggle");
+    click(&mut rt, "fit-translations");
+    assert_eq!(rt.state.align_fit(), ["center"]);
+    // Back to the default fit: the scan no longer differs from its recipe there.
+    assert!(rt.state.edited_steps().is_empty());
+}
+
+#[test]
+fn a_laminography_scan_needs_its_tilt_before_it_runs() {
+    use studio_core::recipe::Step;
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    let mut rt = runtime(state, (1540., 1100.));
+    click(&mut rt, "step-open");
+    find(&rt, "load-facts");
+    assert_eq!(rt.state.ui.geometry.kind, "parallel");
+    click(&mut rt, "geometry-lamino");
+    let scan = rt.state.recipe_scan().unwrap().clone();
+    assert!(rt.state.geometry_missing(&scan).is_some());
+    assert_eq!(
+        rt.state.step_state(Step::Load),
+        crate::app::recipe::StepState::NeedsInput
+    );
+    rt.frame(2.);
+    find(&rt, "geometry-tilt");
+    assert!(
+        find(&rt, "run-unavailable")
+            .text
+            .is_some_and(|t| t.contains("laminography tilt"))
+    );
+    rt.state.ui.geometry.tilt = rune::TextEdit::new("30");
+    assert!(rt.state.geometry_missing(&scan).is_none());
+    // Leaving Load keeps the geometry on the scan, and its runs open the scan with it.
+    click(&mut rt, "step-reconstruct");
+    let scan = rt.state.recipe_scan().unwrap();
+    assert_eq!(
+        crate::app::recipe::load_settings(scan)["geometry"],
+        serde_json::json!({"kind": "lamino", "tilt": 30.0})
+    );
+    assert_eq!(rt.state.edited_steps(), [Step::Load]);
+    click(&mut rt, "step-open");
+    assert_eq!(rt.state.ui.geometry.tilt.text, "30");
+    // Back to the file's geometry: nothing is kept.
+    click(&mut rt, "geometry-parallel");
+    click(&mut rt, "step-reconstruct");
+    assert!(rt.state.edited_steps().is_empty());
+}

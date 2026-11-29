@@ -28,6 +28,7 @@ pub enum PreviewKind {
     Slice,
     Centers,
     Corrections,
+    Align,
     Region,
 }
 
@@ -37,6 +38,7 @@ impl PreviewKind {
             Self::Slice => "slice",
             Self::Centers => "center_sweep",
             Self::Corrections => "correction_preview",
+            Self::Align => "align_preview",
             Self::Region => "region_preview",
         }
     }
@@ -45,6 +47,7 @@ impl PreviewKind {
             Self::Slice => "preview.slice",
             Self::Centers => "preview.centers",
             Self::Corrections => "preview.corrections",
+            Self::Align => "preview.align",
             Self::Region => "preview.region",
         }
     }
@@ -54,6 +57,7 @@ impl PreviewKind {
             (Self::Slice, Product::Plane { .. })
                 | (Self::Centers, Product::Sweep { .. })
                 | (Self::Corrections, Product::CorrectionPreview { .. })
+                | (Self::Align, Product::AlignPreview { .. })
                 | (Self::Region, Product::Region { .. })
         )
     }

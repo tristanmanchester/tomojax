@@ -83,6 +83,11 @@ pub struct ScanRecipe {
 }
 
 impl ScanRecipe {
+    /// Whether the scan follows the defaults with no edits of its own.
+    pub fn is_empty(&self) -> bool {
+        self.recipe.is_none() && self.edits.is_empty()
+    }
+
     /// A step's settings: the scan's own edit, else the recipe's, else the default.
     pub fn settings(&self, step: Step, recipe: Option<&Value>) -> Value {
         let op = step.operation();
@@ -104,6 +109,16 @@ impl ScanRecipe {
             self.edits.remove(op);
         } else {
             self.edits.insert(op.into(), settings);
+        }
+    }
+
+    /// Record a step's settings as an edit unless they are the same as `base`, what the scan
+    /// would run without one, as the settings form spells it out.
+    pub fn keep(&mut self, step: Step, settings: Value, base: &Value) {
+        if same(&settings, base) {
+            self.edits.remove(step.operation());
+        } else {
+            self.edits.insert(step.operation().into(), settings);
         }
     }
 

@@ -99,7 +99,12 @@ READY_VIEWS = ("prepare", "reconstruct")
 ACTIVITY_STATES = ("queued", "running", "finished", "failed", "interrupted", "unknown", "cancelled")
 VIEWS = ("start", *(workspace.lower() for workspace in PROJECT_VIEWS))
 # Top-bar menus, opened over a project by the named scene of the same name.
-MENU_VIEWS = {"project-menu": "prepare", "location-menu": "prepare"}
+MENU_VIEWS = {
+    "project-menu": "prepare",
+    "location-menu": "prepare",
+    "load-step": "prepare",
+    "align-step": "prepare",
+}
 
 
 def locate_binary(*, binary: Path | None = None, build: bool = False) -> Path | None:
@@ -360,6 +365,7 @@ def capture_live(
     for test in (
         "a_recipe_run_aligns_and_reconstructs_in_one_job",
         "each_recipe_step_previews_its_settings",
+        "a_pinned_centre_opens_every_run_there_and_leaves_the_fit",
     ):
         _ = subprocess.run(
             [

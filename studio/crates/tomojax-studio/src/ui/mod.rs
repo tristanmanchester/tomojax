@@ -1,4 +1,5 @@
 //! Terrarium: a persistent project around a live scientific image workspace.
+mod activity;
 mod carbon;
 mod closing;
 mod controls;
@@ -289,32 +290,35 @@ fn asset_branch(state: &AppState, asset: &AssetView, depth: usize) -> El {
     branch
 }
 
+/// Folds or unfolds the results listed under a scan.
+fn expand_toggle(state: &AppState, asset: &AssetView) -> El {
+    let expanded = !state.ui.collapsed_assets.contains(&asset.id);
+    let toggle_id = asset.id.clone();
+    icon_button(
+        &format!("expand-{}", asset.id),
+        if expanded {
+            "Collapse scan results"
+        } else {
+            "Expand scan results"
+        },
+        if expanded { Icon::Down } else { Icon::Right },
+        true,
+        move |s, _| {
+            if !s.ui.collapsed_assets.remove(&toggle_id) {
+                s.ui.collapsed_assets.insert(toggle_id.clone());
+            }
+        },
+    )
+    .size(18., 24.)
+}
+
 fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bool) -> El {
     let active = state.model.active_asset.as_deref() == Some(&asset.id);
     let selected = state.model.selected_assets.contains(&asset.id);
     let id = asset.id.clone();
     let mut name = row().gap(7.).items_center().w_full();
     if has_children {
-        let expanded = !state.ui.collapsed_assets.contains(&asset.id);
-        let toggle_id = asset.id.clone();
-        name = name.child(
-            icon_button(
-                &format!("expand-{}", asset.id),
-                if expanded {
-                    "Collapse scan results"
-                } else {
-                    "Expand scan results"
-                },
-                if expanded { Icon::Down } else { Icon::Right },
-                true,
-                move |s, _| {
-                    if !s.ui.collapsed_assets.remove(&toggle_id) {
-                        s.ui.collapsed_assets.insert(toggle_id.clone());
-                    }
-                },
-            )
-            .size(18., 24.),
-        );
+        name = name.child(expand_toggle(state, asset));
     }
     name = name.child(icon(
         if asset.kind == AssetKind::Volume {

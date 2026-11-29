@@ -243,6 +243,13 @@ pub enum Product {
         after: ArrayDescriptor,
         views: ArrayDescriptor,
     },
+    /// A binned copy's plane before and after alignment, and what the fit found: `center`
+    /// in input detector pixels from the middle, the largest `shift` and `rotation`.
+    AlignPreview {
+        before: ArrayDescriptor,
+        after: ArrayDescriptor,
+        fitted: BTreeMap<String, f64>,
+    },
     Region {
         handle: String,
         grid: Grid,
@@ -304,6 +311,7 @@ impl Product {
             Self::Volume { .. } => "volume",
             Self::Sweep { .. } => "sweep",
             Self::CorrectionPreview { .. } => "correction_preview",
+            Self::AlignPreview { .. } => "align_preview",
             Self::Region { .. } => "region",
             Self::Files { .. } => "files",
             Self::Inspection { .. } => "inspection",
@@ -386,7 +394,7 @@ impl Product {
             Self::Feature { mask, .. } => Some(mask),
             Self::Plane { plane } => Some(plane),
             Self::Sweep { planes } => Some(planes),
-            Self::CorrectionPreview { after, .. } => Some(after),
+            Self::CorrectionPreview { after, .. } | Self::AlignPreview { after, .. } => Some(after),
             _ => None,
         }
     }
@@ -401,6 +409,7 @@ impl Product {
                 after,
                 views,
             } => vec![before, after, views],
+            Self::AlignPreview { before, after, .. } => vec![before, after],
             Self::Region { arrays, .. } => arrays.values().collect(),
             _ => self.primary_array().into_iter().collect(),
         }

@@ -1,15 +1,19 @@
 //! Image-led exploration. The compositor owns all scientific pixels and GPU work.
 mod drag;
+mod empty;
 pub(super) mod fit;
 mod footer;
 mod labels;
 mod marks;
+mod segments;
 pub(super) mod wheel;
+use empty::empty_project;
 use fit::{Fit, drawn};
 use footer::image_footer;
 use labels::{axes_label, plane_title};
 use marks::{cursor_lines, curtain, measurements};
 use rune::{El, PointerButton, Shape, canvas, col, el, row};
+use segments::{Segment, canvas_segments};
 
 use super::{controls::*, model::*, tokens::*};
 use crate::AppState;
@@ -76,6 +80,17 @@ pub fn workspace(state: &AppState) -> El {
         return center;
     }
     center = center.child(main);
+    // A recipe step switches its own views; elsewhere the linked views sit under the image.
+    if !super::steps::shows_recipe(state)
+        && let Some(strip) = linked_views(state, kind)
+    {
+        center = center.child(strip);
+    }
+    center
+}
+
+/// Thumbnails of the other views of the item, when it has more than one.
+fn linked_views(state: &AppState, kind: PlaneKind) -> Option<El> {
     let candidates = if state
         .model
         .planes
@@ -148,10 +163,7 @@ pub fn workspace(state: &AppState) -> El {
                 ),
         );
     }
-    if count > 1 && !super::steps::shows_recipe(state) {
-        center = center.child(strip);
-    }
-    center
+    (count > 1).then_some(strip)
 }
 
 fn heading(state: &AppState) -> El {
@@ -347,72 +359,6 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
             |s, tx| s.dispatch(UiAction::Redo, tx),
         ))
         .child(zoom_controls(state))
-}
-
-/// One option of a segmented control drawn on the dark canvas.
-struct Segment {
-    key: String,
-    title: String,
-    selected: bool,
-    enabled: bool,
-    action: UiAction,
-}
-
-impl Segment {
-    fn new(
-        key: impl Into<String>,
-        title: impl Into<String>,
-        selected: bool,
-        action: UiAction,
-    ) -> Self {
-        Self {
-            key: key.into(),
-            title: title.into(),
-            selected,
-            enabled: true,
-            action,
-        }
-    }
-    fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-}
-
-fn canvas_segments(segments: Vec<Segment>) -> El {
-    let mut group = row().gap(2.).role("radiogroup");
-    for segment in segments {
-        let Segment {
-            key,
-            title,
-            selected,
-            enabled,
-            action,
-        } = segment;
-        group = group.child(
-            el().key(key)
-                .role("radio")
-                .label(&title)
-                .checked(selected)
-                .focusable(enabled)
-                .disabled(!enabled)
-                .focus_ring(1.5, 0., canvas_muted())
-                .h(28.)
-                .px(8.)
-                .center()
-                .radius(4.)
-                .fill(if selected { forest() } else { canvas_bg() })
-                .hover(canvas_ink().alpha(0.06))
-                .opacity(if enabled { 1. } else { 0.4 })
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    if enabled {
-                        s.dispatch(action.clone(), tx)
-                    }
-                })
-                .child(strong(title, 11., canvas_ink())),
-        );
-    }
-    group
 }
 
 fn zoom_controls(state: &AppState) -> El {
@@ -819,49 +765,4 @@ fn compare(state: &AppState) -> El {
             .child(body)
             .child(image_footer(state, plane)),
     )
-}
-
-fn empty_project(state: &AppState) -> El {
-    el().key("empty-project")
-        .grow(1.)
-        .min_h(0.)
-        .min_w(0.)
-        .center()
-        .padding(36.)
-        .child(
-            col()
-                .max_w(480.)
-                .gap(18.)
-                .child(icon(Icon::Folder, 36., forest()))
-                .child(strong("No scans in this project", 27., ink()))
-                .child(
-                    row()
-                        .gap(10.)
-                        .child(action_button(
-                            "empty-add-scans",
-                            "Add scans",
-                            true,
-                            true,
-                            UiAction::ImportFiles,
-                        ))
-                        .child(action_button(
-                            "empty-add-folder",
-                            "Add folder",
-                            false,
-                            true,
-                            UiAction::ImportFolder,
-                        )),
-                )
-                .child(separator().mt(10.))
-                .child(
-                    action_button(
-                        "empty-simulate",
-                        "Simulate a scan",
-                        false,
-                        state.model.backend.ready,
-                        UiAction::Simulate,
-                    )
-                    .max_w(190.),
-                ),
-        )
 }

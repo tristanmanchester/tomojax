@@ -113,6 +113,9 @@
                           "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview"
                         },
                         {
+                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview"
+                        },
+                        {
                           "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
                         }
                       ],
@@ -123,6 +126,7 @@
                           "slice": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Slice",
                           "center_sweep": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CenterSweep",
                           "correction_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview",
+                          "align_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview",
                           "region_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
                         }
                       }

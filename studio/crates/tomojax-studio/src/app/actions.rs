@@ -1,5 +1,4 @@
 use super::*;
-use crate::project::{Recipe, new_id};
 use rune::{FileDialogOptions, Tx};
 
 impl AppState {
@@ -253,6 +252,12 @@ impl AppState {
                 if !center.is_finite() {
                     return Err("Enter a number for the center offset".into());
                 }
+                // A recipe's Align step previews its own trial centre.
+                if self.current_step() == Some(studio_core::recipe::Step::Align) {
+                    self.ui.align_center = center;
+                    self.poll_interactive();
+                    return Ok(());
+                }
                 self.ui
                     .parameter_edits
                     .get_mut("centers")
@@ -260,44 +265,18 @@ impl AppState {
                     .replace_text(json!([center]).to_string());
                 self.poll_interactive();
             }
-            UiAction::SaveRecipe => {
-                let parameters = forms::parameters(&self.ui, &self.catalog)?;
-                let name = self.ui.recipe_name.text.trim();
-                if name.is_empty() {
-                    return Err("Give this recipe a name".into());
-                }
-                let project = self
-                    .project
-                    .as_mut()
-                    .ok_or("Create or open a project first")?;
-                project.document.recipes.push(Recipe {
-                    id: new_id("recipe"),
-                    name: name.into(),
-                    operation: self.ui.operation.clone(),
-                    parameters,
-                });
-                self.mark_dirty();
-            }
-            UiAction::ShowStep(step) => self.show_step(step),
-            UiAction::RunRecipe => self.run_recipe()?,
-            UiAction::RevertRecipe => self.revert_recipe()?,
-            UiAction::SaveRecipeAs => {
-                let name = self.ui.recipe_name.text.clone();
-                self.save_recipe_as(&name)?;
-                self.ui.recipe_name = rune::TextEdit::default();
-            }
-            UiAction::UpdateRecipe => self.update_recipe()?,
-            UiAction::UseRecipe(id) => self.use_recipe(id)?,
-            UiAction::ApplyRecipe(id) => {
-                let recipe = self
-                    .project
-                    .as_ref()
-                    .and_then(|p| p.document.recipes.iter().find(|r| r.id == id))
-                    .cloned()
-                    .ok_or("Recipe not found")?;
-                self.set_operation(&recipe.operation, Some(&recipe.parameters));
-                self.set_workspace(Workspace::for_operation(&recipe.operation));
-            }
+            action @ (UiAction::SaveRecipe
+            | UiAction::ApplyRecipe(_)
+            | UiAction::ShowStep(_)
+            | UiAction::RunRecipe
+            | UiAction::RevertRecipe
+            | UiAction::SaveRecipeAs
+            | UiAction::UpdateRecipe
+            | UiAction::UseRecipe(_)
+            | UiAction::SetAlignFit(_)
+            | UiAction::PinCentre
+            | UiAction::PreviewBinned
+            | UiAction::SetGeometryKind(_)) => self.recipe_action(action)?,
             UiAction::PauseJob(id) => self.control_job(&id, "pause")?,
             UiAction::ResumeJob(id) => self.control_job(&id, "resume")?,
             UiAction::CancelJob(id) => self.control_job(&id, "cancel")?,

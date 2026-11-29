@@ -1422,3 +1422,22 @@ volume = tj.Reconstruction(np.ones((7,7,7), np.float32), first.geometry, "fbp", 
             else:
                 err = reply["error"]
                 assert err["kind"] == "invalid_parameter" and reason in err["message"], err
+
+
+def test_align_preview_fits_a_binned_copy_and_shows_a_plane_before_and_after(worker, tmp_path):
+    scan = tj.simulate("shepp", size=32, n_views=24, seed=1).scan
+    path = tmp_path / "scan.nxs"
+    tj.save(path, scan)
+    source = dict(type="path", path=str(path))
+    value = output(
+        worker("align_preview", source=source, fit=["center", "translations"], binning=2)
+    )["value"]
+    assert value["type"] == "align_preview"
+    before, after = value["before"], value["after"]
+    assert before["shape"] == after["shape"]
+    assert max(before["shape"]) <= 16
+    assert before["fixed"] == after["fixed"]
+    assert before["fixed"][0]["name"] == "z"
+    assert np.isfinite(np.load(after["storage"]["path"])).all()
+    assert set(value["fitted"]) == {"center", "shift", "rotation"}
+    assert np.isfinite(list(value["fitted"].values())).all()

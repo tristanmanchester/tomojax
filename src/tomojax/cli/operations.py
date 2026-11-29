@@ -404,6 +404,18 @@ class CorrectionPreview(Correct, tag="correction_preview", kw_only=True):
     rows: tuple[int, int]
 
 
+class AlignPreview(AlignSettings, tag="align_preview", kw_only=True):
+    """Align a copy binned ``binning`` times; one plane of it before and after the fit.
+
+    ``index`` is on the binned copy's grid; None takes the middle plane.
+    """
+
+    source: Source
+    binning: Positive = 1
+    axis: Literal["z", "y", "x"] = "z"
+    index: Count | None = None
+
+
 class RegionPreview(Record, tag="region_preview"):
     """Estimate physical bounds and registered overlays."""
 
@@ -428,7 +440,7 @@ type Workflow = (
     | Combine
     | Feature
 )
-type Interactive = Plane | Slice | CenterSweep | CorrectionPreview | RegionPreview
+type Interactive = Plane | Slice | CenterSweep | CorrectionPreview | AlignPreview | RegionPreview
 
 
 class Run(Record, tag="run"):
