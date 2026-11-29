@@ -1160,3 +1160,22 @@ fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     click(&mut rt, "step-reconstruct");
     assert!(rt.state.edited_steps().is_empty());
 }
+
+#[test]
+fn check_view_keeps_the_angle_plot_and_actions_visible_while_loading() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Explore;
+    state.ui.volume_mode = VolumeMode::Check;
+    let rt = runtime(state, (1440., 900.));
+    for key in [
+        "volume-check",
+        "check-angle-plot",
+        "check-worst",
+        "check-flag",
+        "check-variant",
+        "check-score",
+    ] {
+        let rect = find(&rt, key).visible;
+        assert!(rect[2] > 0. && rect[3] > 0., "{key} is hidden");
+    }
+}

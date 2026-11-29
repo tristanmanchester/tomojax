@@ -8,6 +8,9 @@ use rune::{El, ScrollSpec, Shape, Side, TextEdit, canvas, col, el, row};
 pub fn view(state: &AppState) -> El {
     let title = match state.current_step() {
         Some(step) => step.title(),
+        None if super::viewer::shows_volume(state) && state.ui.volume_mode == VolumeMode::Check => {
+            "Check against data"
+        }
         None => state.ui.workspace.title(),
     };
     let mut body = col().w_full().gap(18.);
@@ -28,6 +31,11 @@ pub fn view(state: &AppState) -> El {
     }
     body = body.child(match state.ui.workspace {
         Workspace::Prepare | Workspace::Reconstruct => processing(state),
+        Workspace::Explore
+            if super::viewer::shows_volume(state) && state.ui.volume_mode == VolumeMode::Check =>
+        {
+            super::viewer::check::inspector(state)
+        }
         Workspace::Explore => explore(state),
         Workspace::Compare => comparison(state),
         Workspace::Jobs => el(),

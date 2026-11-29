@@ -24,6 +24,11 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(c * 12.92, 1.055 * pow(max(c, vec3(0.)), vec3(1. / 2.4)) - 0.055, c > vec3(0.0031308));
 }
 fn palette(t: f32, kind: u32) -> vec3<f32> {
+    if kind == 4u {
+        let signed = t * 2. - 1.;
+        let end = select(vec3(1., 0.41, 0.17), vec3(0.25, 0.55, 1.), signed < 0.);
+        return mix(vec3(0.067, 0.102, 0.09), end, abs(signed));
+    }
     if kind == 0u { return vec3(t); }
     var stops = array<vec3<f32>, 5>(vec3(0.267,0.005,0.329), vec3(0.231,0.322,0.545), vec3(0.129,0.569,0.549), vec3(0.369,0.788,0.384), vec3(0.993,0.906,0.144));
     if kind == 2u {

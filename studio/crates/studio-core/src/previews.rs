@@ -29,6 +29,9 @@ pub enum PreviewKind {
     Centers,
     Corrections,
     Align,
+    Omitted,
+    Score,
+    Check,
     Region,
 }
 
@@ -39,6 +42,9 @@ impl PreviewKind {
             Self::Centers => "center_sweep",
             Self::Corrections => "correction_preview",
             Self::Align => "align_preview",
+            Self::Omitted => "score_omitted",
+            Self::Score => "evaluate",
+            Self::Check => "check_volume",
             Self::Region => "region_preview",
         }
     }
@@ -48,8 +54,43 @@ impl PreviewKind {
             Self::Centers => "preview.centers",
             Self::Corrections => "preview.corrections",
             Self::Align => "preview.align",
+            Self::Omitted => "preview.omitted",
+            Self::Score => "preview.score",
+            Self::Check => "preview.check",
             Self::Region => "preview.region",
         }
+    }
+    fn reference(
+        self,
+        sources: &Sources,
+        input: &CapturedInput,
+    ) -> Result<Option<Storage>, String> {
+        if self == PreviewKind::Check {
+            sources.product(input).map(|p| {
+                p.and_then(Product::handle).map(|handle| Storage::Member {
+                    handle: handle.into(),
+                    member: "self".into(),
+                })
+            })
+        } else {
+            sources.source_ref(input)
+        }
+    }
+    fn command(self, parameters: Map<String, Value>, source: Value) -> Value {
+        let mut command = parameters;
+        command.insert("type".into(), json!(self.operation()));
+        if self == Self::Omitted
+            && let Some(correct) = command.get_mut("correct")
+        {
+            correct["type"] = json!("correct");
+            correct["source"] = source.clone();
+        }
+        command.insert("source".into(), source);
+        let mut command = Value::Object(command);
+        if self == PreviewKind::Score {
+            command = json!({"type":"run","operation":command});
+        }
+        command
     }
     fn accepts(self, product: &Product) -> bool {
         matches!(
@@ -58,6 +99,9 @@ impl PreviewKind {
                 | (Self::Centers, Product::Sweep { .. })
                 | (Self::Corrections, Product::CorrectionPreview { .. })
                 | (Self::Align, Product::AlignPreview { .. })
+                | (Self::Omitted, Product::OmittedScore { .. })
+                | (Self::Score, Product::Evaluation { .. })
+                | (Self::Check, Product::VolumeCheck { .. })
                 | (Self::Region, Product::Region { .. })
         )
     }
@@ -336,7 +380,7 @@ impl Previews {
             {
                 continue;
             }
-            let source = match self.sources.source_ref(&intent.input) {
+            let source = match kind.reference(&self.sources, &intent.input) {
                 Ok(Some(source)) => source,
                 Ok(None) => {
                     slot.status.phase = PreviewPhase::Opening;
@@ -362,10 +406,8 @@ impl Previews {
                     continue;
                 }
             };
-            let mut command = intent.parameters.clone();
-            command.insert("type".into(), json!(kind.operation()));
-            command.insert("source".into(), source);
-            match engine.request(Value::Object(command), Some(kind.channel())) {
+            let command = kind.command(intent.parameters.clone(), source);
+            match engine.request(command, Some(kind.channel())) {
                 Ok(id) => {
                     intent.request = Some(id.clone());
                     slot.status.phase = PreviewPhase::Queued;
@@ -500,6 +542,9 @@ impl Previews {
             PreviewKind::Slice,
             PreviewKind::Centers,
             PreviewKind::Corrections,
+            PreviewKind::Omitted,
+            PreviewKind::Score,
+            PreviewKind::Check,
             PreviewKind::Region,
         ] {
             self.clear(kind);

@@ -208,23 +208,12 @@ impl AppState {
             }
             UiAction::SetWorkspace(workspace) => self.set_workspace(workspace),
             UiAction::SetMainView(plane) => self.show_view(plane, self.ui.volume_mode),
+            UiAction::CheckView(index) => self.check.index = index,
+            UiAction::FlagView => self.check.toggle_flag(),
+            UiAction::CheckVariant => self.check_variant()?,
+            UiAction::ScoreVolume => self.score_volume()?,
             UiAction::SetVolumeMode(mode) => self.show_view(self.ui.main_view, mode),
-            UiAction::SetPreviewArray(key) => {
-                if !self
-                    .model
-                    .preview_choices
-                    .iter()
-                    .any(|(value, _)| value == &key)
-                {
-                    return Err("Choose an available preview array".into());
-                }
-                self.ui.preview_array = key;
-                self.ui.main_view = PlaneKind::Projection;
-                self.ui.display.projection_index = 0;
-                self.ui.display.sinogram_row = 0;
-                self.center_sinogram = true;
-                self.window.restore(None);
-            }
+            UiAction::SetPreviewArray(key) => self.set_preview_array(key)?,
             UiAction::Simulate => self.open_operation("simulate"),
             UiAction::SetOperation(operation) => self.set_operation(&operation, None),
             UiAction::QueueOperation(operation) => self.queue_operation(&operation)?,
@@ -657,6 +646,24 @@ impl AppState {
     }
 
     /// Show `plane` large, in a volume's `mode`: 3D alone shows the volume, the others a plane.
+    fn set_preview_array(&mut self, key: String) -> Result<(), String> {
+        if !self
+            .model
+            .preview_choices
+            .iter()
+            .any(|(value, _)| value == &key)
+        {
+            return Err("Choose an available preview array".into());
+        }
+        self.ui.preview_array = key;
+        self.ui.main_view = PlaneKind::Projection;
+        self.ui.display.projection_index = 0;
+        self.ui.display.sinogram_row = 0;
+        self.center_sinogram = true;
+        self.window.restore(None);
+        Ok(())
+    }
+
     fn show_view(&mut self, plane: PlaneKind, mode: VolumeMode) {
         self.remember_view();
         self.ui.volume_mode = mode;

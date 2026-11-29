@@ -1,5 +1,6 @@
 //! Application ownership: persistent project, one official worker, independent viewer.
 mod actions;
+mod checking;
 mod closing;
 mod conditions;
 #[cfg(test)]
@@ -65,6 +66,7 @@ pub(crate) enum Demo {
 }
 
 pub struct AppState {
+    pub(crate) check: checking::Check,
     pub ui: UiState,
     pub model: UiModel,
     pub project: Option<Project>,
@@ -141,6 +143,7 @@ impl AppState {
         let window_wake = std::sync::Arc::new(std::sync::OnceLock::<rune::Waker>::new());
         let event_wake = window_wake.clone();
         let mut state = Self {
+            check: Default::default(),
             ui: UiState::default(),
             model: UiModel::default(),
             project: None,
@@ -340,6 +343,7 @@ impl AppState {
         }
         changed |= self.live.poll();
         changed |= self.poll_form_context();
+        changed |= self.poll_check();
         changed |= self.poll_interactive();
         changed |= self.poll_validation();
         if let Some(engine) = self.engine.as_mut() {

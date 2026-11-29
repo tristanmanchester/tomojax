@@ -82,6 +82,12 @@
                   "$ref": "#/$defs/CorrectionResult"
                 },
                 {
+                  "$ref": "#/$defs/OmittedScore"
+                },
+                {
+                  "$ref": "#/$defs/VolumeCheck"
+                },
+                {
                   "$ref": "#/$defs/AlignPreviewResult"
                 },
                 {
@@ -124,6 +130,8 @@
                   "volume": "#/$defs/Volume",
                   "sweep": "#/$defs/Sweep",
                   "correction_preview": "#/$defs/CorrectionResult",
+                  "omitted_score": "#/$defs/OmittedScore",
+                  "volume_check": "#/$defs/VolumeCheck",
                   "align_preview": "#/$defs/AlignPreviewResult",
                   "files": "#/$defs/Files",
                   "python": "#/$defs/PythonResult",
@@ -700,6 +708,83 @@
         "before",
         "after",
         "views"
+      ],
+      "additionalProperties": false
+    },
+    "OmittedScore": {
+      "title": "OmittedScore",
+      "description": "Prediction errors on views excluded from this reconstruction.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "omitted_score"
+          ]
+        },
+        "views": {
+          "type": "integer"
+        },
+        "rms": {
+          "type": "number"
+        },
+        "relative_l2": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "views",
+        "rms",
+        "relative_l2"
+      ],
+      "additionalProperties": false
+    },
+    "VolumeCheck": {
+      "title": "VolumeCheck",
+      "description": "Detector images and full-resolution root mean square differences by view.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "volume_check"
+          ]
+        },
+        "measured": {
+          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+        },
+        "predicted": {
+          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+        },
+        "difference": {
+          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+        },
+        "angles": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "rms": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "measured",
+        "predicted",
+        "difference",
+        "angles",
+        "rms"
       ],
       "additionalProperties": false
     },
