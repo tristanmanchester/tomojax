@@ -3,6 +3,17 @@ description: Reuse Cargo dependencies across commits and rebuild the workspace f
 runs:
   using: composite
   steps:
+    - name: Identify the native build environment
+      id: platform
+      shell: bash
+      working-directory: studio
+      run: |
+        rustc -Vv > "$RUNNER_TEMP/cargo-platform"
+        cc --version >> "$RUNNER_TEMP/cargo-platform"
+        if [[ -f /etc/os-release ]]; then cat /etc/os-release >> "$RUNNER_TEMP/cargo-platform"; fi
+        if command -v sw_vers >/dev/null; then sw_vers >> "$RUNNER_TEMP/cargo-platform"; fi
+        echo "hash=$(git hash-object "$RUNNER_TEMP/cargo-platform")" >> "$GITHUB_OUTPUT"
+
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       with:
@@ -12,7 +23,7 @@ runs:
           studio/target/*/.fingerprint
           studio/target/*/build
           studio/target/*/deps
-        key: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ hashFiles('studio/Cargo.lock', 'studio/**/Cargo.toml', 'studio/rust-toolchain.toml', '.github/actions/cargo-cache/action.yml') }}
+        key: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.platform.outputs.hash }}-${{ hashFiles('studio/Cargo.lock', 'studio/**/Cargo.toml', 'studio/rust-toolchain.toml', '.github/actions/cargo-cache/action.yml') }}
 
     # An archive can come from a newer checkout than the one being tested. A
     # workspace crate may include files outside studio/, so discard all of its
@@ -20,4 +31,6 @@ runs:
     - if: steps.cache.outputs.cache-hit == 'true'
       shell: bash
       working-directory: studio
-      run: cargo clean --workspace --locked
+      run: |
+        cargo clean --workspace --locked
+        cargo clean --workspace --locked --release
