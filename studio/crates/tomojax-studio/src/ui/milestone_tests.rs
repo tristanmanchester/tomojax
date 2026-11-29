@@ -89,3 +89,92 @@ fn keyboard_selects_steps_and_rows_and_runs_the_selected_recipe() {
     let doc = &rt.state.project.as_ref().unwrap().document;
     assert_eq!(doc.jobs.last().unwrap().inputs[0].asset, id);
 }
+
+#[test]
+fn keyboard_edits_project_settings_and_closes_the_saved_project() {
+    let (temp, state) = viewing_state();
+    let folder = temp.path().join("results");
+    let mut rt = runtime(state, (1540., 980.));
+    rt.on_key = Some(crate::key);
+    let press = |rt: &mut rune::Runtime<crate::AppState>, key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        rt.frame(0.5);
+    };
+    rt.update(|_, tx| tx.focus("project-button", true));
+    rt.frame(0.5);
+    assert!(find(&rt, "project-button").focused);
+    press(&mut rt, Key::Enter);
+    let item = find(&rt, "menu-project-settings");
+    assert!(item.focusable);
+    assert_eq!(
+        (item.role, item.label.as_deref()),
+        ("menuitem", Some("Project settings…"))
+    );
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.ui.choice_menu.is_none());
+    click(&mut rt, "project-button");
+    rt.frame(0.5);
+    click(&mut rt, "menu-project-settings");
+    assert_eq!(
+        find(&rt, "new-project-dialog").label.as_deref(),
+        Some("Project settings")
+    );
+    rt.state.files.project_name = TextEdit::new("Revised project");
+    rt.state.files.results_path = TextEdit::new(folder.display().to_string());
+    rt.invalidate();
+    rt.frame(0.5);
+    click(&mut rt, "create-project");
+    click(&mut rt, "project-button");
+    rt.frame(0.5);
+    click(&mut rt, "menu-close-project");
+    assert!(rt.state.project.is_none(), "{:?}", rt.state.model.error);
+    let project = crate::project::Project::open(temp.path(), false).unwrap();
+    assert_eq!(project.document.name, "Revised project");
+    assert_eq!(project.data_root(), folder);
+}
+
+#[test]
+fn correction_switch_and_fit_checkbox_report_their_keyboard_changes() {
+    let (_temp, mut state) = viewing_state();
+    let mut tx = rune::Tx::default();
+    state.dispatch(super::model::UiAction::ShowStep(Step::Correct), &mut tx);
+    let mut rt = runtime(state, (1540., 980.));
+    for (key, title, role) in [
+        ("correction-rings", "Suppress rings", "switch"),
+        ("fit-roll", "Detector roll", "checkbox"),
+    ] {
+        if role == "checkbox" {
+            rt.update(|s, tx| {
+                s.dispatch(super::model::UiAction::ShowStep(Step::Align), tx);
+                s.ui.customise_open = true;
+            });
+            rt.frame(0.5);
+        }
+        let control = find(&rt, key);
+        assert!(control.focusable);
+        assert_eq!(
+            (control.role, control.label.as_deref()),
+            (role, Some(title))
+        );
+        let toggled = |rt: &rune::Runtime<crate::AppState>| {
+            rt.accessibility_tree()
+                .nodes
+                .into_iter()
+                .find(|(_, n)| n.label() == Some(title) && n.toggled().is_some())
+                .unwrap()
+                .1
+                .toggled()
+        };
+        let before = toggled(&rt);
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.key(KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Default::default(),
+        });
+        rt.frame(0.5);
+        assert_ne!(toggled(&rt), before);
+    }
+}

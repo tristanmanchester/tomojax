@@ -127,6 +127,8 @@ fn legend(reach: Option<f32>) -> El {
 }
 
 fn plot(angles: &[f64], rms: &[f64], index: usize) -> El {
+    let current = index;
+    let last = angles.len().saturating_sub(1);
     let low = angles.iter().copied().reduce(f64::min).unwrap_or(0.);
     let high = angles.iter().copied().reduce(f64::max).unwrap_or(0.);
     let peak = rms.iter().copied().fold(0., f64::max).max(f64::EPSILON);
@@ -159,6 +161,19 @@ fn plot(angles: &[f64], rms: &[f64], index: usize) -> El {
                 .h(90.)
                 .role("slider")
                 .label("Select a measured view by angle")
+                .focusable(!angles.is_empty())
+                .disabled(angles.is_empty())
+                .focus_ring(1.5, 0., forest())
+                .range_value(index as f64, 0., last as f64)
+                .range_step(1.)
+                .on_step(move |s: &mut AppState, steps, tx| {
+                    let i = current.saturating_add_signed(steps as isize).min(last);
+                    s.dispatch(UiAction::CheckView(i), tx)
+                })
+                .on_step_limit(move |s: &mut AppState, end, tx| {
+                    let i = if end { last } else { 0 };
+                    s.dispatch(UiAction::CheckView(i), tx)
+                })
                 .on_drag(move |s: &mut AppState, d, tx| {
                     if matches!(d.phase, Phase::Down | Phase::Move)
                         && let Some(i) = nearest(&xs, d.x / d.w.max(1.))

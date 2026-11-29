@@ -41,9 +41,18 @@ pub(super) fn attach(
     interactive: bool,
 ) -> El {
     if interactive {
-        self::interactive(surface, (kind, mark, fit), comparison)
+        self::interactive(
+            keyboard::surface(surface, kind, mark, comparison),
+            (kind, mark, fit),
+            comparison,
+        )
     } else if kind.axis().is_some() && super::shows_volume(state) {
-        pointing(surface, kind, mark, fit)
+        pointing(
+            keyboard::surface(surface, kind, mark, comparison),
+            kind,
+            mark,
+            fit,
+        )
     } else {
         surface
     }

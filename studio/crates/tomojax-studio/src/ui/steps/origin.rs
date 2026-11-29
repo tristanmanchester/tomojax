@@ -163,6 +163,8 @@ mod tests {
         );
         let variant_id = rt.state.recipe_scan().unwrap().id.clone();
         click(&mut rt, "align-preset-centre-only");
+        // The inspector slides in when the volume opens as a variant.
+        rt.frame(0.5);
         click(&mut rt, "run-recipe");
         let doc = &rt.state.project.as_ref().unwrap().document;
         let new_job = doc.jobs.last().unwrap();

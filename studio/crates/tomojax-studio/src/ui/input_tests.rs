@@ -656,3 +656,16 @@ fn typing_in_a_field_never_moves_the_view() {
         assert_eq!(view(&runtime), before, "{name} moved the view");
     }
 }
+
+#[test]
+fn focused_image_reads_a_pixel_and_pans_with_the_keyboard() {
+    let mut rt = numbered_runtime(40, 48);
+    rt.update(|_, tx| tx.focus("scientific-canvas-9", true));
+    rt.frame(0.1);
+    press(&mut rt, Key::Text("I".into()), true);
+    assert!(rt.state.ui.display.pan[1] < 0.);
+    press(&mut rt, Key::Text("l".into()), false);
+    let (mark, uv) = rt.state.ui.probe.unwrap();
+    assert_eq!(mark, 9);
+    assert!(uv[0] > 0.5);
+}

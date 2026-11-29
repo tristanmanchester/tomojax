@@ -150,6 +150,9 @@ fn escape(state: &mut AppState, tx: &mut Tx) -> bool {
         state.ui.choice_menu = None;
         return true;
     }
+    if state.ui.compare_menu.take().is_some() {
+        return true;
+    }
     if state.ui.rename_asset.take().is_some() {
         return true;
     }

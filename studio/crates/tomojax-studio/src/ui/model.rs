@@ -628,6 +628,8 @@ pub enum UiAction {
     Files(crate::app::files::Action),
     NewProject,
     OpenProject,
+    CloseProject,
+    ProjectSettings,
     OpenDemo,
     OpenRecent(String),
     ImportFiles,

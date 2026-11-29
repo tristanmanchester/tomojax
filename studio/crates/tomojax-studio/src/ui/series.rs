@@ -288,10 +288,25 @@ fn plot(
         );
     }
     let count = values.len();
+    let current = state.series.anchor;
+    let last = count.saturating_sub(1);
     let plot = canvas(shape)
         .key("series-chart")
         .role("slider")
         .label("Choose a scan by its value")
+        .focusable(count > 0)
+        .disabled(count == 0)
+        .focus_ring(1.5, 0., forest())
+        .range_value(state.series.anchor as f64, 0., last as f64)
+        .range_step(1.)
+        .on_step(move |s: &mut AppState, steps, tx| {
+            let i = current.saturating_add_signed(steps as isize).min(last);
+            s.choose_series_scan(i, tx.mods().shift)
+        })
+        .on_step_limit(move |s: &mut AppState, end, tx| {
+            let i = if end { last } else { 0 };
+            s.choose_series_scan(i, tx.mods().shift)
+        })
         .w_full()
         .h(h)
         .on_drag(move |s: &mut AppState, d, tx| {

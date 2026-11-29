@@ -351,7 +351,7 @@ pub fn view(state: &AppState) -> El {
             let enabled = steps.iter().any(|step| step["type"] == preset.name);
             let name = preset.name;
             let mut item = col().w_full().gap(9.).child(
-                toggle(
+                switch(
                     &format!("correction-{}", name.to_lowercase()),
                     preset.title,
                     enabled,

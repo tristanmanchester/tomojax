@@ -23,6 +23,9 @@ pub const SCENES: &[Scene] = &[
     ("project-menu", |s| {
         s.ui.choice_menu = Some(crate::ui::topbar::PROJECT_MENU.into())
     }),
+    ("project-settings", |s| {
+        s.dispatch(UiAction::ProjectSettings, &mut Tx::default())
+    }),
     ("location-menu", |s| {
         s.ui.choice_menu = Some(crate::ui::topbar::LOCATION_MENU.into())
     }),

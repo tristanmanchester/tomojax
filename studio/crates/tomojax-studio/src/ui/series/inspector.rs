@@ -21,7 +21,7 @@ pub(in crate::ui) fn inspector(state: &AppState, series: &Series) -> El {
             col()
                 .gap(6.)
                 .w_full()
-                .child(toggle(
+                .child(switch(
                     "series-watch",
                     "Watch the folder",
                     series.watch,

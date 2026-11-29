@@ -40,6 +40,7 @@ use tokens::*;
 pub(crate) use viewer::{fit::keep_in_view, wheel::ZOOM_STEP};
 
 pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    cx.web_focus();
     let narrow = cx
         .layout_with("studio-root", |r| r[2] < 1320.)
         .unwrap_or(false);

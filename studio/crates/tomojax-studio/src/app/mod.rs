@@ -630,19 +630,7 @@ impl AppState {
         }
         // Save the current project, including its latest workspace, before leaving
         // it; a project that cannot be saved stays open.
-        let workspace = self.capture_workspace();
-        if let Some(current) = &mut self.project {
-            current.document.workspace = workspace;
-            current
-                .changed()
-                .and_then(|()| current.flush())
-                .map_err(|error| {
-                    format!(
-                        "{} could not be saved, so it stays open: {error}",
-                        current.document.name
-                    )
-                })?;
-        }
+        self.flush_workspace()?;
         let connection = self.files.new_connection.take().filter(|_| create);
         let project = Project::open_on(path, create, connection)?;
         // View undo belongs to the project it was recorded in.
