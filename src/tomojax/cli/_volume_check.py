@@ -6,10 +6,10 @@ import msgspec
 import numpy as np
 
 import tomojax as tj
-from tomojax._data import views_of
 from tomojax._loading.registration import unit_of
 from tomojax._scan.model import source_of
 from tomojax._typed_arrays import numpy_float64_array, object_mapping, sum_float64
+from tomojax._workflow.evaluation import held_out_scan, project_views
 from tomojax.cli import execution as ex, operations as op
 from tomojax.cli._handles import stage_array
 from tomojax.cli.products import OmittedScore, VolumeCheck
@@ -52,9 +52,8 @@ def volume_check(
     for start in range(0, count, batch):
         context.control.boundary()
         views = slice(start, min(start + batch, count))
-        geometry = views_of(volume.geometry, np.arange(start, views.stop))
         measured = np.asarray(scan.projections[views])
-        predicted = np.asarray(tj.project(geometry, volume.volume, grid=volume.grid)).reshape(
+        predicted = project_views(volume.geometry, volume, start, views.stop).reshape(
             measured.shape
         )
         difference = measured - predicted
@@ -88,8 +87,6 @@ def score_omitted(
     operation: op.ScoreOmitted, scan: tj.Scan, context: ex.ExecutionContext, *, local: bool
 ) -> OmittedScore:
     """Transfer a frozen fit to unseen views and project the saved volume onto them."""
-    from tomojax._workflow.smooth_alignment import transfer_alignment
-    from tomojax.alignment._integration import acquisition_segments
     from tomojax.core.validation import view_indices
 
     volume = tj.load_reconstruction(operation.volume.path)
@@ -124,15 +121,7 @@ def score_omitted(
                 )
             shift = (fitted.detector.center[0] - scan.detector.center[0]) / scan.detector.du
             info = {"calibration": {"center": {"change": shift}}}
-        segments = acquisition_segments(scan.geometry, scan.view_positions)
-        held = transfer_alignment(
-            scan.selected(kept),
-            held,
-            tj.Alignment(fitted, info),
-            training_segments=segments[kept],
-            held_segments=segments[omitted],
-            local=local,
-        )
+        held = held_out_scan(scan, fitted, kept, omitted, info, local=local)
     count, rows, cols = held.projections.shape
     batch = max(1, (16 << 20) // (rows * cols * 4))
     error = energy = 0.0
@@ -140,11 +129,7 @@ def score_omitted(
         context.control.boundary()
         stop = min(start + batch, count)
         measured = numpy_float64_array(held.projections[start:stop])
-        predicted = np.asarray(
-            tj.project(
-                views_of(held.geometry, np.arange(start, stop)), volume.volume, grid=volume.grid
-            )
-        )
+        predicted = project_views(held.geometry, volume, start, stop)
         difference = measured - predicted.reshape(measured.shape)
         error += sum_float64(difference * difference)
         energy += sum_float64(measured * measured)

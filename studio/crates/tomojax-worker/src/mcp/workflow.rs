@@ -330,6 +330,8 @@ fn choices(name: &str) -> Vec<&str> {
             "center_sweep",
             "correction_preview",
             "align_preview",
+            "check_volume",
+            "score_omitted",
             "region_preview",
         ],
         other => vec![other],

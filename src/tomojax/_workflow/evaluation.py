@@ -28,9 +28,10 @@ from tomojax.recon import api
 from tomojax.recon.planning import prediction_block_views
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from typing import Literal
 
+    from tomojax.core.geometry.base import ScanGeometry
     from tomojax.corrections import Step
     from tomojax.recon.api import MethodConfig
 
@@ -349,4 +350,33 @@ def score_candidate(
         mse=score.mse,
         relative_l2=score.relative_l2,
         diagnostic=diagnostics,
+    )
+
+
+def project_views(
+    geometry: ScanGeometry, reconstruction: tj.Reconstruction, start: int, stop: int
+) -> np.ndarray:
+    """``reconstruction`` projected onto views ``start`` to ``stop`` of ``geometry``."""
+    block = views_of(geometry, np.arange(start, stop))
+    return np.asarray(tj.project(block, reconstruction.volume, grid=reconstruction.grid))
+
+
+def held_out_scan(
+    scan: tj.Scan,
+    fitted: tj.Scan,
+    kept: np.ndarray,
+    omitted: np.ndarray,
+    info: Mapping[str, object],
+    *,
+    local: bool,
+) -> tj.Scan:
+    """The ``omitted`` views of ``scan``, carrying the fit ``fitted`` made on the ``kept`` ones."""
+    segments = acquisition_segments(scan.geometry, scan.view_positions)
+    return transfer_alignment(
+        scan.selected(kept),
+        scan.selected(omitted),
+        tj.Alignment(fitted, info),
+        training_segments=segments[kept],
+        held_segments=segments[omitted],
+        local=local,
     )
