@@ -413,15 +413,15 @@ pub fn project_menu(state: &AppState) -> El {
         }
     }
     if let Some(project) = &state.model.project {
-        menu = menu.child(menu_item(
-            "menu-project-settings",
-            "Project settings…",
-            Some("Name, location and results folder"),
-            |s, tx| s.dispatch(UiAction::ProjectSettings, tx),
-        ));
         let path = project.path.clone();
         menu = menu
             .child(separator().my(4.))
+            .child(menu_item(
+                "menu-project-settings",
+                "Project settings…",
+                Some("Name, location, results folder"),
+                |s, tx| s.dispatch(UiAction::ProjectSettings, tx),
+            ))
             .child(
                 menu_item(
                     "menu-show-project-folder",

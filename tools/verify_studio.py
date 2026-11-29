@@ -103,6 +103,7 @@ VIEWS = ("start", *(workspace.lower() for workspace in PROJECT_VIEWS))
 MENU_VIEWS = {
     "project-menu": "prepare",
     "project-settings": "prepare",
+    "run-timed": "prepare",
     "location-menu": "prepare",
     "activity": "prepare",
     "new-project": "prepare",
@@ -124,6 +125,8 @@ MENU_VIEWS = {
     "tiff": "prepare",
     "series": "prepare",
     "series-review": "prepare",
+    # Closing saves the workspace as a real close does, so it goes last.
+    "project-closed": "prepare",
 }
 
 

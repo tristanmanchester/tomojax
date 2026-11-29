@@ -2,12 +2,13 @@ use super::*;
 
 pub(in crate::ui) fn dialog(state: &AppState) -> El {
     let panel = &state.files;
-    let editing = panel.editing_project;
-    let title = if editing {
-        "Project settings"
-    } else {
-        "New project"
-    };
+    let Words {
+        title,
+        intro,
+        hint,
+        note,
+        submit,
+    } = words(panel.editing_project);
     let machine = panel.new_connection.as_deref().unwrap_or("this computer");
     let locations = locations(panel);
     let mut form = col()
@@ -25,10 +26,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
         .radius(12.)
         .fill(paper())
         .child(strong(title, 22., ink()))
-        .child(help(
-            "A project keeps your scans, recipes and results together. Its data stays where \
-             it lives; this computer keeps the list.",
-        ))
+        .child(help(intro))
         .child(field_hint(
             "project-name",
             &panel.project_name,
@@ -49,10 +47,10 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             &panel.results_path,
             &format!("Results folder on {machine}"),
             "",
-            "Full path to a new results folder",
+            hint,
             |s| &mut s.files.results_path,
         ))
-        .child(if editing { help("Changing the location points Studio at the files you have placed there. Use the folder containing this project’s scans and jobs.") } else { stays_note() });
+        .child(info_note(note));
     if let Some(error) = panel
         .connection_error
         .as_ref()
@@ -82,18 +80,46 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
                     ))
                     .child(action(
                         "create-project",
-                        if editing {
-                            "Save settings"
-                        } else {
-                            "Create project"
-                        },
+                        submit,
                         true,
                         !panel.project_name.text.trim().is_empty()
-                            && (editing || !panel.results_path.text.trim().is_empty()),
+                            && !panel.results_path.text.trim().is_empty(),
                         Action::CreateProject,
                     )),
             ),
         )
+}
+
+/// The dialog's words for making a project, or for changing the open one.
+struct Words {
+    title: &'static str,
+    intro: &'static str,
+    hint: &'static str,
+    note: &'static str,
+    submit: &'static str,
+}
+
+fn words(editing: bool) -> Words {
+    if editing {
+        Words {
+            title: "Project settings",
+            intro: "Rename the project, or tell Studio where its results folder is now.",
+            hint: "Full path to the results folder",
+            note: "Studio does not move or copy files. If you moved the results folder, enter \
+                   where it is now.",
+            submit: "Save settings",
+        }
+    } else {
+        Words {
+            title: "New project",
+            intro: "A project keeps your scans, recipes and results together. Its data stays \
+                    where it lives; this computer keeps the list.",
+            hint: "Full path to a new results folder",
+            note: "Scans and jobs use paths on the machine you pick. This computer keeps the \
+                   project file.",
+            submit: "Create project",
+        }
+    }
 }
 
 /// This computer, each saved connection, and a way to add one.
@@ -152,21 +178,12 @@ fn locations(panel: &crate::app::files::FilePanel) -> El {
     )
 }
 
-/// Why the choice of machine is for good.
-fn stays_note() -> El {
+/// What the machine and folder choice means for the project's files.
+fn info_note(text: &str) -> El {
     row()
         .gap(8.)
         .items_start()
         .w_full()
         .child(icon(Icon::Info, 13., muted()))
-        .child(
-            label(
-                "Scans and jobs use paths on the machine you pick. This computer keeps the project file.",
-                11.5,
-                muted(),
-            )
-            .wrap()
-            .grow(1.)
-            .min_w(0.),
-        )
+        .child(label(text, 11.5, muted()).wrap().grow(1.).min_w(0.))
 }

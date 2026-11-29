@@ -2,8 +2,9 @@
 //!
 //! `tools/verify_studio.py` opens a saved verification project and applies one of these
 //! before frame zero. Scenes only set view state or add in-memory records; nothing here is
-//! saved back to the project.
+//! saved back to the project except by `project-closed`, which closes it as a person would.
 use rune::Tx;
+use studio_core::project::script::Script;
 use studio_core::project::{Asset, CapturedInput, Job, JobStatus};
 use studio_core::recipe::{RUN, Step, default_settings, run_parameters, steps_to_run};
 use studio_core::series::{Member, Series};
@@ -64,6 +65,13 @@ pub const SCENES: &[Scene] = &[
         s.ui.binned_preview = Some((scan, serde_json::json!({"fit":"center"})));
         s.set_align_fit(&["center".into(), "translations".into()]);
     }),
+    ("run-timed", |s| {
+        step(s, Step::Reconstruct);
+        timed_run(s);
+    }),
+    ("project-closed", |s| {
+        s.dispatch(UiAction::CloseProject, &mut Tx::default())
+    }),
     ("volume-planes", |s| volume(s, VolumeMode::Planes)),
     ("volume-3d", |s| volume(s, VolumeMode::ThreeD)),
     ("volume-both", |s| volume(s, VolumeMode::Both)),
@@ -119,6 +127,30 @@ fn step(s: &mut AppState, step: Step) {
 fn correct(s: &mut AppState, view: PlaneKind) {
     step(s, Step::Correct);
     s.ui.main_view = view;
+}
+
+/// A finished twelve-minute run of the scan's current recipe, so the run summary can say
+/// how long the next one takes.
+fn timed_run(s: &mut AppState) {
+    let Some(scan) = s.recipe_scan().cloned() else {
+        return;
+    };
+    let steps = steps_to_run(&scan.kind, |step| s.step_settings(&scan, step));
+    let resources = s.job_resources(RUN).ok().flatten();
+    let Some(project) = s.project.as_mut() else {
+        return;
+    };
+    let input = CapturedInput::from_asset(&scan, project.data_root());
+    let mut job = Job::new(RUN, run_parameters(&steps), vec![input]);
+    job.inputs[0].open_parameters = crate::app::recipe::effective_open(&scan);
+    if let Ok(mut script) = Script::build(&job, false, String::new(), None) {
+        script.resources = resources;
+        job.script = Some(script);
+    }
+    job.status = JobStatus::Completed;
+    job.started = Some(1_764_400_000_000);
+    job.finished = Some(1_764_400_720_000);
+    project.document.jobs.push(job);
 }
 
 /// The project's first volume, made by a recorded recipe run so its provenance shows.

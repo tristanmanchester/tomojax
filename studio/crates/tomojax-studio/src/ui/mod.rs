@@ -22,6 +22,7 @@ mod preview;
 mod progress;
 mod resources;
 mod series;
+mod shortcuts;
 mod stack;
 pub mod steps;
 #[cfg(test)]
@@ -106,7 +107,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         result = result.child(overlays::command_palette(state));
     }
     if state.ui.shortcuts_open {
-        result = result.child(overlays::shortcuts(state));
+        result = result.child(shortcuts::shortcuts(state));
     }
     if let Some(panel) = closing::panel(state) {
         result = result.child(panel);

@@ -2,13 +2,12 @@ use super::*;
 use rune::{Key, Tx};
 
 /// I/J/K/L move one source pixel while the existing arrow shortcuts change slice or angle.
+/// The keyboard shortcuts panel lists them; a tooltip here would cover the image under a
+/// resting pointer.
 pub(super) fn surface(surface: El, kind: PlaneKind, mark: u32, comparison: bool) -> El {
     surface
         .focusable(true)
         .focus_ring(1.5, -2., forest())
-        .help(
-            "I, J, K and L move the cursor. Hold Shift to pan. Enter sets a measurement endpoint.",
-        )
         .on_key(move |s: &mut AppState, event, tx| {
             if event.mods.cmd || event.mods.ctrl || event.mods.alt || event.mods.logo {
                 return false;

@@ -1,8 +1,15 @@
+//! The run summary's Size and Takes: a value worked out from what TomoJAX has checked or
+//! from a finished run, or plain words saying what would make it known.
 use super::*;
 use crate::project::{Asset, JobStatus};
 use studio_core::resources::Resources;
 
-pub(super) fn size(state: &AppState, steps: &[(Step, Value)]) -> String {
+/// A known value, or why it is not known yet.
+pub(super) type Estimate = Result<String, &'static str>;
+
+/// The volume a run writes: its 32-bit bytes, and its grid in the order the Reconstruct
+/// plan shows it (x × y × z).
+pub(super) fn size(state: &AppState, steps: &[(Step, Value)]) -> Estimate {
     let dimensions = state.planned_run_grid().or_else(|| {
         let (_, params) = steps.iter().find(|(s, _)| *s == Step::Reconstruct)?;
         let grid = &params["grid"];
@@ -12,12 +19,11 @@ pub(super) fn size(state: &AppState, steps: &[(Step, Value)]) -> String {
             grid["nz"].as_u64()?,
         ])
     });
-    dimensions
-        .and_then(|dims| dims.into_iter().try_fold(4u64, u64::checked_mul))
-        .map_or_else(
-            || "No reconstruction grid yet".into(),
-            |bytes| format!("{} of volume data", crate::ui::files::file_size(bytes)),
-        )
+    let [nx, ny, nz] = dimensions.ok_or("Known once the run is planned")?;
+    Ok(format!(
+        "{} · {nx} × {ny} × {nz}",
+        crate::ui::files::file_size(4 * nx * ny * nz)
+    ))
 }
 
 pub(super) fn takes(
@@ -25,7 +31,7 @@ pub(super) fn takes(
     scan: &Asset,
     steps: &[(Step, Value)],
     resources: &Result<Option<Resources>, String>,
-) -> String {
+) -> Estimate {
     let params = studio_core::recipe::run_parameters(steps);
     let opened = crate::app::recipe::effective_open(scan);
     let duration = state
@@ -45,15 +51,14 @@ pub(super) fn takes(
             }
             job.finished?.checked_sub(job.started?).filter(|ms| *ms > 0)
         });
-    duration.map_or_else(
-        || "No timing from a matching run yet".into(),
-        |ms| {
+    duration
+        .map(|ms| {
             format!(
-                "About {} (last matching run)",
+                "About {}, as last time",
                 crate::ui::format::time_left(ms as f64 / 1000.)
             )
-        },
-    )
+        })
+        .ok_or("Known after a run like this")
 }
 
 #[cfg(test)]
@@ -67,7 +72,7 @@ mod tests {
         let grid = json!({"grid":{"nx":2,"ny":3,"nz":7}});
         assert_eq!(
             size(&state, &[(Step::Reconstruct, grid)]),
-            "168 bytes of volume data"
+            Ok("168 bytes · 2 × 3 × 7".into())
         );
         let project = state.project.as_mut().unwrap();
         let scan = project.document.assets[0].clone();
@@ -86,11 +91,11 @@ mod tests {
         project.document.jobs.push(job);
         assert_eq!(
             takes(&state, &scan, &steps, &Ok(None)),
-            "About 2 min (last matching run)"
+            Ok("About 2 min, as last time".into())
         );
         assert_eq!(
             takes(&state, &scan, &[], &Ok(None)),
-            "No timing from a matching run yet"
+            Err("Known after a run like this")
         );
     }
 }
