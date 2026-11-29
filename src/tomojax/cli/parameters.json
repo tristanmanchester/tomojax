@@ -5006,7 +5006,7 @@
     },
     "Slice": {
       "title": "Slice",
-      "description": "Select a plane from the specified full method.",
+      "description": "Select a plane from the specified full method.\n\n    Raw detector frames are corrected first with ``corrections``, ``epsilon`` and\n    ``flat_weights``, as Correct does; an axial plane of an unposed parallel-beam\n    scan corrects only the detector rows around it.",
       "type": "object",
       "properties": {
         "type": {
@@ -5247,6 +5247,54 @@
         "index": {
           "type": "integer",
           "minimum": 0
+        },
+        "corrections": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BeamHardening"
+              },
+              {
+                "$ref": "#/$defs/Paganin"
+              },
+              {
+                "$ref": "#/$defs/RadialDistortion"
+              },
+              {
+                "$ref": "#/$defs/RejectViews"
+              },
+              {
+                "$ref": "#/$defs/Rings"
+              },
+              {
+                "$ref": "#/$defs/Zingers"
+              }
+            ],
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "BeamHardening": "#/$defs/BeamHardening",
+                "Paganin": "#/$defs/Paganin",
+                "RadialDistortion": "#/$defs/RadialDistortion",
+                "RejectViews": "#/$defs/RejectViews",
+                "Rings": "#/$defs/Rings",
+                "Zingers": "#/$defs/Zingers"
+              }
+            }
+          },
+          "default": []
+        },
+        "epsilon": {
+          "type": "number",
+          "default": 1e-06
+        },
+        "flat_weights": {
+          "enum": [
+            "position",
+            "views"
+          ],
+          "default": "views"
         }
       },
       "required": [
@@ -5500,6 +5548,54 @@
         "index": {
           "type": "integer",
           "minimum": 0
+        },
+        "corrections": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BeamHardening"
+              },
+              {
+                "$ref": "#/$defs/Paganin"
+              },
+              {
+                "$ref": "#/$defs/RadialDistortion"
+              },
+              {
+                "$ref": "#/$defs/RejectViews"
+              },
+              {
+                "$ref": "#/$defs/Rings"
+              },
+              {
+                "$ref": "#/$defs/Zingers"
+              }
+            ],
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "BeamHardening": "#/$defs/BeamHardening",
+                "Paganin": "#/$defs/Paganin",
+                "RadialDistortion": "#/$defs/RadialDistortion",
+                "RejectViews": "#/$defs/RejectViews",
+                "Rings": "#/$defs/Rings",
+                "Zingers": "#/$defs/Zingers"
+              }
+            }
+          },
+          "default": []
+        },
+        "epsilon": {
+          "type": "number",
+          "default": 1e-06
+        },
+        "flat_weights": {
+          "enum": [
+            "position",
+            "views"
+          ],
+          "default": "views"
         },
         "centers": {
           "type": "array",

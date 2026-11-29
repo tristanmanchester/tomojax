@@ -298,11 +298,14 @@ def test_reconstructing_raw_frames_says_how_to_get_a_scan(worker, tmp_path):
         )
     )["value"]
     source = dict(type="member", handle=opened["handle"], member="self")
-    for command in ("validate", "run"):
-        reply = worker(command, operation=dict(type="reconstruct", method="fbp", source=source))
-        assert reply["error"]["path"] == "source", reply
-        assert "raw detector frames" in reply["error"]["message"]
-        assert "open the file as a scan" in reply["error"]["message"]
+    operation = dict(type="reconstruct", method="fbp", source=source)
+    # Checking the settings uses the layout the frames correct to, as a recipe's
+    # Reconstruct step after Correct does; running them needs the correction first.
+    assert output(worker("validate", operation=operation))["value"]["type"] == "validated"
+    reply = worker("run", operation=operation)
+    assert reply["error"]["path"] == "source", reply
+    assert "raw detector frames" in reply["error"]["message"]
+    assert "open the file as a scan" in reply["error"]["message"]
 
 
 def test_combined_scan_keeps_repeated_parents_and_alignment_exposes_scan(worker):

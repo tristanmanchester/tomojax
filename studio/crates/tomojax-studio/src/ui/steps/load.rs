@@ -33,7 +33,9 @@ fn file_facts(scan: &crate::project::Asset) -> El {
     let report = &scan.inspection;
     let count = |pointer: &str| report.pointer(pointer).and_then(Value::as_u64);
     let mut facts = col().key("load-facts").gap(7.).w_full();
-    if let Some(views) = count("/projection/n_views") {
+    // A raw stack's image key separates its sample frames from its flats and darks.
+    if let Some(views) = count("/flats_darks/sample_count").or_else(|| count("/projection/n_views"))
+    {
         facts = facts.child(property("Projections", views.to_string()));
     }
     if let (Some(low), Some(high)) = (

@@ -458,13 +458,31 @@ class Admission:
     @prepare.register
     def fit(self, operation: op.Reconstruct | op.Slice | op.Align | op.AlignPreview) -> Work:
         layout_only = self.validating or self.plan
-        scan = scan_source(operation.source, self.context, layout_only=layout_only)
+        registered = None
         options = arguments(
             operation,
             self.context,
             omit=("source", "axis", "index", "centers", "checkpoint", "binning"),
             layout_only=layout_only,
         )
+        steps = options.pop("corrections", ())
+        correction = {
+            key: options.pop(key) for key in ("epsilon", "flat_weights") if key in options
+        }
+        item = source(
+            operation.source, self.context, kinds=(tj.Scan, tj.Frames), layout_only=layout_only
+        )
+        if isinstance(item, tj.Scan):
+            scan = item
+        elif layout_only:
+            # Checking settings or planning needs only the corrected scan's layout.
+            scan = scan_layout(item, raw=True)
+        elif isinstance(operation, op.Slice):
+            registered = operation.index
+            scan, operation = preview_scan(item, operation, steps, correction, options)
+        else:
+            # Raises the error that names the missing correction.
+            scan = scan_source(operation.source, self.context)
         checkpoint = (
             operation.checkpoint if isinstance(operation, op.Reconstruct | op.Align) else None
         )
@@ -500,7 +518,7 @@ class Admission:
                         scan, plane=(operation.axis, operation.index), **options
                     ),
                 )
-            compute = partial(slice_product, operation, plans, self.context)
+            compute = partial(slice_product, operation, plans, self.context, registered=registered)
             work = plans[0]
         else:
             work = resolve_reconstruction(scan, **options)
@@ -794,3 +812,44 @@ def provenance(
         command if isinstance(command, op.Validate | op.Plan) else operation
     )
     return p.Provenance(parameters.pop("type"), parameters, context.lineage(command))
+
+
+# Detector rows corrected around an axial preview plane: enough for row-wise steps and
+# the reconstruction's interpolation, or for the neighbours a 2-D step reads.
+_PREVIEW_ROWS = 8
+_PREVIEW_ROWS_2D = 64
+
+
+def preview_scan(
+    frames: tj.Frames,
+    operation: op.Slice,
+    steps: tuple[Any, ...],
+    correction: dict[str, Any],
+    options: Mapping[str, Any],
+) -> tuple[tj.Scan, op.Slice]:
+    """Correct raw frames for a slice or centre-sweep preview, and the plane's index on them.
+
+    An axial plane of an unposed parallel-beam scan on its own grid needs only the
+    detector rows around it, so only those are read and corrected, and the plane is
+    reconstructed on the band's grid. Otherwise every frame is corrected.
+    """
+    geometry = frames.geometry
+    rows = frames.counts.shape[1]
+    band = (
+        operation.axis == "z"
+        and type(geometry) is tj.ParallelGeometry
+        and options.get("grid") is None
+        and options.get("region") is None
+        and geometry.grid.nz == rows
+        and operation.index < rows
+    )
+    if not band:
+        return frames.corrected(*steps, **correction), operation
+    half = _PREVIEW_ROWS if all(step.whole_rows for step in steps) else _PREVIEW_ROWS_2D
+    first = max(0, operation.index - half)
+    stop = min(rows, operation.index + half + 1)
+    window = frames.cropped(slice(first, stop), slice(None))
+    return (
+        window.corrected(*steps, **correction),
+        msgspec.structs.replace(operation, index=operation.index - first),
+    )

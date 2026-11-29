@@ -84,3 +84,78 @@ def test_raw_slice_before_correction_uses_flat_and_dark_fields(worker, tmp_path)
     expected = tj.reconstruct(reference, grid=reference.grid).volume[2]
     for side in ["before", "after"]:
         np.testing.assert_allclose(np.load(result[side]["storage"]["path"]), expected, atol=1e-5)
+
+
+def _raw_band_file(tmp_path):
+    """A raw NXtomo stack whose slices differ, with flats and darks in the same stack."""
+    import h5py
+
+    views, rows, cols = 36, 20, 24
+    angles = np.arange(views) * 5.0
+    grid = tj.Grid(cols, cols, rows, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, tj.Detector(cols, rows, 1, 1), angles)
+    volume = np.zeros(grid.shape, np.float32)
+    for z in range(rows):
+        volume[z, 4 + z // 3 : 12 + z // 3, 6:16] = 0.02 * (1 + z)
+    counts = (1000 * np.exp(-np.asarray(tj.project(geometry, volume)))).astype(np.uint16)
+    counts[:, :, 7] = counts[:, :, 7] * 0.9  # a column that rings
+    flat = np.full((3, rows, cols), 1000, np.uint16)
+    dark = np.full((3, rows, cols), 10, np.uint16)
+    path = tmp_path / "raw-band.nxs"
+    with h5py.File(path, "w") as file:
+        file["entry/definition"] = "NXtomo"
+        detector = file.create_group("entry/instrument/detector")
+        detector["data"] = np.concatenate([dark, flat, counts])
+        detector["image_key"] = np.r_[[2] * 3, [1] * 3, [0] * views]
+        angle = file.create_dataset("entry/sample/rotation_angle", data=np.r_[np.zeros(6), angles])
+        angle.attrs["units"] = "degree"
+    return path
+
+
+@pytest.mark.parametrize("index", [0, 9, 19])
+def test_previews_of_raw_frames_correct_only_the_rows_they_need(worker, tmp_path, index):
+    from tomojax.corrections import Rings
+
+    path = _raw_band_file(tmp_path)
+    handle = output(worker("open", kind="frames", path=str(path)))["value"]["handle"]
+    frames_ref = dict(type="member", handle=handle, member="self")
+    # Checking a reconstruction of raw frames needs only their layout.
+    assert (
+        output(worker("validate", operation=dict(type="reconstruct", source=frames_ref)))["value"][
+            "type"
+        ]
+        == "validated"
+    )
+    expected = tj.reconstruct(tj.load_frames(path).corrected(Rings()), method="fbp")
+    plane = output(
+        worker(
+            "slice",
+            source=frames_ref,
+            axis="z",
+            index=index,
+            method="fbp",
+            corrections=[dict(type="Rings")],
+        )
+    )["value"]
+    # The plane keeps its place in the scan's grid.
+    fixed = plane["plane"]["fixed"][0]
+    assert fixed["index"] == index
+    assert fixed["coordinate"] == pytest.approx(index - (expected.grid.nz - 1) / 2)
+    np.testing.assert_allclose(
+        np.load(plane["plane"]["storage"]["path"]), expected.volume[index], atol=1e-4
+    )
+    sweep = output(
+        worker(
+            "center_sweep",
+            source=frames_ref,
+            axis="z",
+            index=index,
+            centers=[0.0, 1.5],
+            method="fbp",
+            corrections=[dict(type="Rings")],
+        )
+    )["value"]
+    assert sweep["planes"]["fixed"][0]["index"] == index
+    planes = np.load(sweep["planes"]["storage"]["path"])
+    assert planes.shape[0] == 2
+    np.testing.assert_allclose(planes[0], expected.volume[index], atol=1e-4)

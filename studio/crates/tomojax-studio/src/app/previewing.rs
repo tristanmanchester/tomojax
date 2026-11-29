@@ -73,7 +73,7 @@ impl AppState {
     /// The preview a recipe step shows as its settings change: Correct a detector band
     /// or a reconstructed slice, Reconstruct the middle slice, and Align with only the centre to fit a sweep
     /// of trial centres reconstructed with the scan's Reconstruct settings.
-    fn step_preview(&self) -> Option<(PreviewKind, Result<Value, String>)> {
+    pub(crate) fn step_preview(&self) -> Option<(PreviewKind, Result<Value, String>)> {
         let step = self.current_step()?;
         let scan = self.recipe_scan()?;
         let rows = self
@@ -83,10 +83,21 @@ impl AppState {
             .filter(|&r| r > 0)
             .unwrap_or(2);
         let middle = rows / 2;
+        // Raw frames are corrected as the run will correct them before a plane of them is
+        // reconstructed: the worker corrects only the detector rows around the plane.
+        let correct = (scan.kind == "frames")
+            .then(|| self.step_settings(scan, studio_core::recipe::Step::Correct));
         let plane = |mut settings: Value| {
             if settings.is_object() {
                 settings["axis"] = json!("z");
                 settings["index"] = json!(middle);
+                if let Some(Value::Object(correct)) = &correct {
+                    for key in ["corrections", "epsilon", "flat_weights"] {
+                        if let Some(value) = correct.get(key) {
+                            settings[key] = value.clone();
+                        }
+                    }
+                }
             }
             settings
         };

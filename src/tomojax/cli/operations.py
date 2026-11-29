@@ -385,11 +385,19 @@ class Plane(Record, tag="plane"):
 
 
 class Slice(ReconstructSettings, tag="slice", kw_only=True):
-    """Select a plane from the specified full method."""
+    """Select a plane from the specified full method.
+
+    Raw detector frames are corrected first with ``corrections``, ``epsilon`` and
+    ``flat_weights``, as Correct does; an axial plane of an unposed parallel-beam
+    scan corrects only the detector rows around it.
+    """
 
     source: Source
     axis: Literal["z", "y", "x"]
     index: Count
+    corrections: tuple[Step, ...] = ()
+    epsilon: float = 1e-6
+    flat_weights: FlatWeighting = FLAT_WEIGHTS
 
 
 class CenterSweep(Slice, tag="center_sweep", kw_only=True):

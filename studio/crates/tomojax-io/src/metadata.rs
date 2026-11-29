@@ -113,34 +113,50 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
             .map(Some)
             .map_err(|error| error.to_string())
     };
-    let (sample_count, first_sample) = if let Some(path) = &image_key {
+    // Frames of each image key (sample 0, flat 1, dark 2), leaving out those the
+    // control marks as return or alignment images.
+    let (counts, first_sample) = if let Some(path) = &image_key {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let control = read_keys(&format!("{folder}/image_key_control"))?;
         let keys = file
             .dataset(path)
             .and_then(|d| d.read_raw::<i64>())
             .map_err(|e| e.to_string())?;
-        let samples = keys.iter().enumerate().filter_map(|(i, key)| {
-            (*key == 0
-                && control
-                    .as_ref()
-                    .is_none_or(|values| values.get(i) != Some(&-1)))
-            .then_some(i)
-        });
-        let mut samples = samples.peekable();
-        let first = samples.peek().copied();
-        (Some(samples.count()), first)
+        let kept = |i: usize| {
+            control
+                .as_ref()
+                .is_none_or(|values| values.get(i) != Some(&-1))
+        };
+        let mut counts = [0usize; 3];
+        let mut first = None;
+        for (i, key) in keys.iter().enumerate() {
+            if let Ok(kind @ 0..=2) = usize::try_from(*key)
+                && kept(i)
+            {
+                counts[kind] += 1;
+                if kind == 0 && first.is_none() {
+                    first = Some(i);
+                }
+            }
+        }
+        (Some(counts), first)
     } else {
         (None, None)
     };
-    let flat_found = file.link_exists(&at("instrument/detector/data_white"));
-    let dark_found = file.link_exists(&at("instrument/detector/data_dark"));
+    let sample_count = counts.map(|c| c[0]);
+    let flat_count = counts.map(|c| c[1]);
+    let dark_count = counts.map(|c| c[2]);
+    let flat_found = file.link_exists(&at("instrument/detector/data_white"))
+        || flat_count.is_some_and(|n| n > 0);
+    let dark_found =
+        file.link_exists(&at("instrument/detector/data_dark")) || dark_count.is_some_and(|n| n > 0);
     let report = json!({"source":"header_only","input_path":path,
         "projection":projection,"angles":angles,"volume":volume,
         "geometry":{"found":geometry_type.is_some(),"type":geometry_type,"meta_found":false,"meta_keys":[]},
         "detector_metadata":{"found":false},
         "flats_darks":{"image_key_found":key_found,"image_key_path":image_key,
             "sample_count":sample_count,"first_sample":first_sample,
+            "flat_count":flat_count,"dark_count":dark_count,
             "flats_present":if flat_found{Some(true)}else{None},"darks_present":if dark_found{Some(true)}else{None}},
         "alignment":{"found":false,"params_found":false}});
     let mut arrays = projection_arrays(&report, path)?;
@@ -817,6 +833,10 @@ mod tests {
         let (kind, arrays, report) = quick_metadata(&path).unwrap().unwrap();
         assert_eq!(kind, "frames");
         assert_eq!(report["flats_darks"]["sample_count"], 1);
+        // The return image is neither a sample nor a calibration frame.
+        assert_eq!(report["flats_darks"]["flat_count"], 1);
+        assert_eq!(report["flats_darks"]["dark_count"], 1);
+        assert_eq!(report["flats_darks"]["flats_present"], true);
         assert!(!arrays.contains_key("projections"));
         assert_eq!(arrays["counts"].axes[0].name, "frame");
         assert_eq!(arrays["counts"].domain, "counts");
@@ -839,6 +859,9 @@ mod tests {
         assert_eq!(kind, "frames");
         assert_eq!(report["flats_darks"]["sample_count"], 2);
         assert_eq!(report["flats_darks"]["first_sample"], 1);
+        assert_eq!(report["flats_darks"]["flat_count"], 1);
+        assert_eq!(report["flats_darks"]["dark_count"], 1);
+        assert_eq!(report["flats_darks"]["darks_present"], true);
         assert!(!arrays.contains_key("projections"));
         assert_eq!(arrays["counts"].axes[0].name, "frame");
         assert_eq!(arrays["counts"].domain, "counts");

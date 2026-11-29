@@ -159,8 +159,15 @@ fn summary(state: &AppState, step: Step) -> String {
                 _ => "Needs the tilt".into(),
             }
         }
-        Step::Load => match state.model.active().map(|a| a.shape.clone()) {
-            Some(shape) if !shape.is_empty() => format!("{} views read", shape[0]),
+        Step::Load => match (
+            scan.inspection
+                .pointer("/flats_darks/sample_count")
+                .and_then(Value::as_u64),
+            state.model.active().map(|a| a.shape.clone()),
+        ) {
+            // A raw stack's flats and darks are not views.
+            (Some(views), _) => format!("{views} views read"),
+            (None, Some(shape)) if !shape.is_empty() => format!("{} views read", shape[0]),
             _ => "Reading the file".into(),
         },
         Step::Correct => correction_words(&scan.kind, &settings),

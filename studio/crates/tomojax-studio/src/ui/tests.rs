@@ -1166,6 +1166,93 @@ fn an_unset_geometry_is_left_to_the_file() {
 }
 
 #[test]
+fn previews_of_raw_frames_carry_the_correct_steps_corrections() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    let id = state.model.active_asset.clone().unwrap();
+    let asset = state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap();
+    asset.kind = "frames".into();
+    asset.recipe.edits.insert(
+        "correct".into(),
+        serde_json::json!({"corrections": [{"type": "Rings"}], "epsilon": 1e-5}),
+    );
+    let mut rt = runtime(state, (1540., 1100.));
+    for step in ["step-reconstruct", "step-align"] {
+        click(&mut rt, step);
+        let (_, settings) = rt.state.step_preview().expect(step);
+        let settings = settings.unwrap();
+        assert_eq!(
+            settings["corrections"],
+            serde_json::json!([{"type": "Rings"}]),
+            "{step}: {settings}"
+        );
+        assert_eq!(settings["epsilon"], 1e-5, "{step}: {settings}");
+        assert_eq!(settings["axis"], "z", "{step}: {settings}");
+    }
+    // A corrected scan's preview takes no corrections.
+    let id = rt.state.model.active_asset.clone().unwrap();
+    rt.state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap()
+        .kind = "scan".into();
+    let (_, settings) = rt.state.step_preview().unwrap();
+    assert!(settings.unwrap().get("corrections").is_none());
+}
+
+#[test]
+fn load_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    // What the header reader reports for a DIAD stack: 1400 stored frames, of which
+    // the image key marks 1000 sample views, 200 flats and 200 darks.
+    let id = state.model.active_asset.clone().unwrap();
+    state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap()
+        .inspection = serde_json::json!({
+        "source": "header_only",
+        "projection": {"found": true, "n_views": 1400},
+        "flats_darks": {"image_key_found": true, "sample_count": 1000, "first_sample": 200,
+            "flat_count": 200, "dark_count": 200, "flats_present": true, "darks_present": true},
+    });
+    let mut rt = runtime(state, (1540., 1100.));
+    click(&mut rt, "step-open");
+    let texts: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    let after = |label: &str| {
+        texts
+            .iter()
+            .position(|t| t == label)
+            .and_then(|i| texts.get(i + 1))
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(after("Projections"), "1000", "{texts:?}");
+    assert_eq!(after("Flat fields"), "200", "{texts:?}");
+    assert_eq!(after("Dark fields"), "200", "{texts:?}");
+    assert!(texts.iter().any(|t| t == "1000 views read"), "{texts:?}");
+}
+
+#[test]
 fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     use studio_core::recipe::Step;
     let (_dir, mut state) = viewing_state();

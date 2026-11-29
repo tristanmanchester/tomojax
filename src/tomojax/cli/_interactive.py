@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -30,9 +31,17 @@ if TYPE_CHECKING:
 
 
 def slice_product(
-    command: op.Slice, plans: tuple[ResolvedReconstruction, ...], context: ex.ExecutionContext
+    command: op.Slice,
+    plans: tuple[ResolvedReconstruction, ...],
+    context: ex.ExecutionContext,
+    *,
+    registered: int | None = None,
 ) -> p.PlaneResult | p.Sweep:
-    """Stage one spatial registration, optionally with signed detector coordinates."""
+    """Stage one spatial registration, optionally with signed detector coordinates.
+
+    ``registered`` is the plane's index in the scan's own grid when the plans
+    reconstruct it on a band of detector rows around it.
+    """
     plan = plans[0]
     axis, index = command.axis, command.index
     write = partial(stage_array, context)
@@ -55,6 +64,11 @@ def slice_product(
         unit,
         leading_axes=leading,
     )
+    if registered is not None:
+        sample = replace(
+            sample,
+            fixed=tuple(msgspec.structs.replace(f, index=registered) for f in sample.fixed),
+        )
     return product(sample.store(write))
 
 
