@@ -79,7 +79,17 @@ pub async fn call(connections: &Connections, name: &str, args: Value) -> Result<
         (data, session, Vec::new())
     };
     if name == "jobs" && data["type"] == "job" {
-        match super::images::job_slices(&session, &data).await {
+        let mut slices = super::images::job_slices(&session, &data).await;
+        // A finishing job frees its GPU, which restarts the interactive session and
+        // retires this call's references. The job's result is on disk: read it again.
+        if slices
+            .as_ref()
+            .is_err_and(|e| e.downcast_ref::<super::namespace::Lost>().is_some())
+        {
+            let (fresh, _) = connections.open(false).await?;
+            slices = super::images::job_slices(&fresh, &data).await;
+        }
+        match slices {
             Ok((panels, images)) if !panels.is_empty() => {
                 data["panels"] = json!(panels);
                 content = images;
