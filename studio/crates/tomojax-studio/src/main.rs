@@ -47,29 +47,7 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if event.key == Key::Escape {
-        if !matches!(state.files.panel, app::files::Panel::Closed) {
-            state.close_file_panel(tx);
-            return true;
-        }
-        // The topmost layer closes first: dialogs, then open menus, then Activity.
-        if state.ui.palette_open || state.ui.shortcuts_open {
-            state.ui.palette_open = false;
-            state.ui.shortcuts_open = false;
-            return true;
-        }
-        if state.ui.operation_menu || state.ui.choice_menu.is_some() {
-            state.ui.operation_menu = false;
-            state.ui.choice_menu = None;
-            return true;
-        }
-        if state.ui.rename_asset.take().is_some() {
-            return true;
-        }
-        if state.ui.activity.is_open() {
-            state.ui.activity.close();
-            return true;
-        }
-        return false;
+        return escape(state, tx);
     }
     if state.ui.palette_open {
         let query = state.ui.command_query.text.to_lowercase();
@@ -134,6 +112,38 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     false
 }
+/// Escape closes the topmost layer: the resource choices, a file panel, dialogs, open
+/// menus, then Activity.
+fn escape(state: &mut AppState, tx: &mut Tx) -> bool {
+    // The resource choices cover the whole workspace, a file panel included.
+    if state.resources.editor.target.is_some() {
+        state.resources.editor.target = None;
+        return true;
+    }
+    if !matches!(state.files.panel, app::files::Panel::Closed) {
+        state.close_file_panel(tx);
+        return true;
+    }
+    if state.ui.palette_open || state.ui.shortcuts_open {
+        state.ui.palette_open = false;
+        state.ui.shortcuts_open = false;
+        return true;
+    }
+    if state.ui.operation_menu || state.ui.choice_menu.is_some() {
+        state.ui.operation_menu = false;
+        state.ui.choice_menu = None;
+        return true;
+    }
+    if state.ui.rename_asset.take().is_some() {
+        return true;
+    }
+    if state.ui.activity.is_open() {
+        state.ui.activity.close();
+        return true;
+    }
+    false
+}
+
 fn app_spec() -> AppSpec<AppState> {
     AppSpec {
         min_size: Some((1180., 780.)),
@@ -194,4 +204,18 @@ fn main() {
 #[test]
 fn native_window_uses_the_product_name() {
     assert_eq!(app_spec().title, "TomoJAX Studio");
+}
+
+#[test]
+fn escape_closes_the_resource_choices_before_the_panel_under_them() {
+    let mut state = AppState::init();
+    state.files.panel = app::files::Panel::Connections;
+    state.resources.editor.target = Some(app::resources::Target::Session);
+    let escape = KeyEvent {
+        key: Key::Escape,
+        mods: Default::default(),
+    };
+    assert!(key(&mut state, &escape, &mut Tx::default()));
+    assert!(state.resources.editor.target.is_none());
+    assert!(matches!(state.files.panel, app::files::Panel::Connections));
 }
