@@ -308,12 +308,18 @@ pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
             _ => Account::Allocated,
         };
         let reason = fields.next().unwrap_or("");
-        let _start = fields.next();
+        let start = fields.next().unwrap_or("");
         let node = fields.next().unwrap_or("");
+        let mut detail = describe(phase, reason, node);
+        if phase == "PENDING"
+            && let Some(minutes) = minutes_until(start, &now())
+        {
+            detail.push_str(&expected_start(minutes));
+        }
         return Ok(Report {
             account,
             id: Some(id),
-            detail: describe(phase, reason, node),
+            detail,
         });
     }
     let history = history?;
@@ -362,7 +368,9 @@ fn describe(phase: &str, reason: &str, node: &str) -> String {
         }
     };
     match phase {
-        "PENDING" if known(reason) => format!("Waiting in the Slurm queue ({reason})"),
+        "PENDING" if known(reason.trim_matches(['(', ')'])) => {
+            format!("Waiting in the Slurm queue: {}", waiting_for(reason))
+        }
         "PENDING" => "Waiting in the Slurm queue".into(),
         "CONFIGURING" => on("Slurm is starting the allocation"),
         "RUNNING" => on("Running"),
@@ -384,6 +392,61 @@ fn describe(phase: &str, reason: &str, node: &str) -> String {
     }
 }
 
+/// Slurm's reason a job waits (`squeue %R`, in parentheses), as words.
+fn waiting_for(reason: &str) -> String {
+    let reason = reason.trim_matches(['(', ')']);
+    match reason {
+        "Priority" => "other jobs are ahead of it".into(),
+        "Resources" => "waiting for free nodes".into(),
+        "Dependency" => "waiting for another job".into(),
+        "BeginTime" => "waiting for its start time".into(),
+        "JobHeldUser" | "JobHeldAdmin" => "held".into(),
+        "PartitionTimeLimit" => "its time limit is longer than the partition allows".into(),
+        "ReqNodeNotAvail" | "PartitionDown" | "PartitionInactive" | "NodeDown" => {
+            "the nodes it needs are not available".into()
+        }
+        _ if reason.contains("Limit") => "your account is at one of its job limits".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// " · likely to start in about N minutes", from Slurm's estimate.
+fn expected_start(minutes: i64) -> String {
+    match minutes {
+        ..=1 => " · likely to start in a minute".into(),
+        2..=90 => format!(" · likely to start in about {minutes} minutes"),
+        _ => format!(" · likely to start in about {} hours", (minutes + 30) / 60),
+    }
+}
+
+/// Minutes from `now` to Slurm's expected start (`squeue %S`), both the cluster's
+/// local `YYYY-MM-DDTHH:MM:SS`, so no time zone is needed.
+fn minutes_until(start: &str, now: &str) -> Option<i64> {
+    fn seconds(text: &str) -> Option<i64> {
+        let (date, time) = text.trim().split_once('T')?;
+        let mut d = date.split('-').map(|s| s.parse::<i64>().ok());
+        let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+        let mut t = time.split(':').map(|s| s.parse::<i64>().ok());
+        let (h, min, s) = (t.next()??, t.next()??, t.next()??);
+        // Days from 1970-01-01 for a proleptic Gregorian date.
+        let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+        let era = y.div_euclid(400);
+        let year = y - era * 400;
+        let day_of_year = (153 * m + 2) / 5 + day - 1;
+        let days = era * 146_097 + year * 365 + year / 4 - year / 100 + day_of_year - 719_468;
+        Some(days * 86_400 + h * 3600 + min * 60 + s)
+    }
+    let minutes = (seconds(start)? - seconds(now)?).div_euclid(60);
+    (minutes >= 0).then_some(minutes)
+}
+
+/// This host's local time in Slurm's format.
+fn now() -> String {
+    output(Command::new("date").arg("+%Y-%m-%dT%H:%M:%S"))
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
 pub fn withdraw(claim: &Claim, id: u64) -> io::Result<()> {
     output(
         scheduler("scancel", claim).arg("--ctld").arg(
@@ -393,4 +456,36 @@ pub fn withdraw(claim: &Claim, id: u64) -> io::Result<()> {
         ),
     )
     .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_job_says_why_and_when_it_may_start() {
+        assert_eq!(
+            describe("PENDING", "(Priority)", ""),
+            "Waiting in the Slurm queue: other jobs are ahead of it"
+        );
+        assert_eq!(
+            describe("PENDING", "(QOSMaxJobsPerUserLimit)", ""),
+            "Waiting in the Slurm queue: your account is at one of its job limits"
+        );
+        assert_eq!(
+            describe("PENDING", "(None)", ""),
+            "Waiting in the Slurm queue"
+        );
+        assert_eq!(
+            minutes_until("2026-11-30T00:05:00", "2026-11-29T23:50:30"),
+            Some(14)
+        );
+        assert_eq!(minutes_until("N/A", "2026-11-29T23:50:30"), None);
+        assert_eq!(
+            minutes_until("2026-11-29T23:00:00", "2026-11-29T23:50:30"),
+            None
+        );
+        assert_eq!(expected_start(14), " · likely to start in about 14 minutes");
+        assert_eq!(expected_start(200), " · likely to start in about 3 hours");
+    }
 }
