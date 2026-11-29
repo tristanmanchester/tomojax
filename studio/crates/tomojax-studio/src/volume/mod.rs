@@ -3,6 +3,8 @@ mod compositor;
 mod gpu;
 mod ray;
 mod timer;
+mod transfer;
+pub use transfer::{OPACITY_POSITIONS, opacity_at};
 
 use crate::imaging::{ColorMap, DisplaySettings, PlaneData, VolumeData};
 use std::sync::Arc;
@@ -100,6 +102,8 @@ pub struct VolumeSettings {
     /// material stays visible.
     pub invert: bool,
     pub threshold: f32,
+    pub opacity_curve: Option<[f32; 3]>,
+    pub brightest: bool,
     pub opacity: f32,
     /// An empty list selects the colormap/threshold ramp; sorted points define a custom LUT.
     pub transfer: Vec<TransferPoint>,
@@ -126,6 +130,8 @@ impl Default for VolumeSettings {
             colormap: ColorMap::Bone,
             invert: false,
             threshold: 0.08,
+            opacity_curve: None,
+            brightest: false,
             opacity: 1.,
             transfer: vec![],
             lighting: true,

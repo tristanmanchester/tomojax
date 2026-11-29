@@ -381,40 +381,9 @@ impl AppState {
             .unwrap_or(0);
         self.model.comparison_index = requested;
         if let Some(volume) = self.imaging.volume(8) {
-            let statistics = &volume.statistics;
-            let bins = statistics.histogram.len().max(1);
-            self.model.planes.insert(
-                PlaneKind::Volume,
-                PlaneView {
-                    available: true,
-                    pixel_shape: [volume.shape[1], volume.shape[2]],
-                    spacing: [volume.spacing[1], volume.spacing[0]],
-                    axes: ["y".into(), "x".into()],
-                    units: volume.value_unit.clone(),
-                    index: 0,
-                    count: 1,
-                    quality: if volume.stride == 1 {
-                        "full resolution".into()
-                    } else {
-                        format!("preview showing 1 in {} pixels", volume.stride)
-                    },
-                    range: [statistics.min as f64, statistics.max as f64],
-                    histogram: statistics.histogram.clone(),
-                    histogram_edges: (0..=bins)
-                        .map(|i| {
-                            statistics.min as f64
-                                + (statistics.max - statistics.min) as f64 * i as f64 / bins as f64
-                        })
-                        .collect(),
-                    statistics: Some(Statistics {
-                        min: statistics.min as f64,
-                        max: statistics.max as f64,
-                        mean: statistics.mean,
-                        std: statistics.std,
-                        sampled_pixels: statistics.finite_count,
-                    }),
-                },
-            );
+            self.model
+                .planes
+                .insert(PlaneKind::Volume, super::pixels::volume_view(volume));
         }
         self.model.render_loading = [1, 2, 3, 4, 5, 6, 7, 8].iter().any(|slot| {
             matches!(
@@ -797,7 +766,9 @@ impl AppState {
             colormap: self.ui.display.colormap.clone(),
             invert: self.ui.display.invert,
             camera: [self.ui.display.azimuth, self.ui.display.elevation],
-            clip: self.ui.display.clip,
+            opacity_curve: self.ui.display.opacity_curve,
+            brightest: self.ui.display.brightest,
+            only_box: self.ui.display.only_box,
             density: self.ui.display.density,
             threshold: self.ui.display.threshold,
             lighting: self.ui.display.lighting,
@@ -847,7 +818,9 @@ impl AppState {
             self.keep_image_in_view();
             self.ui.display.azimuth = context.camera[0];
             self.ui.display.elevation = context.camera[1];
-            self.ui.display.clip = context.clip;
+            self.ui.display.opacity_curve = context.opacity_curve;
+            self.ui.display.brightest = context.brightest;
+            self.ui.display.only_box = context.only_box;
             self.ui.display.density = context.density;
             self.ui.display.lighting = context.lighting;
             self.ui.display.threshold = context.threshold;

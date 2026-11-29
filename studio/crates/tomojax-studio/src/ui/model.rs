@@ -282,8 +282,9 @@ pub struct DisplayState {
     pub pan: [f32; 2],
     pub azimuth: f32,
     pub elevation: f32,
-    /// Normalized clipping positions in physical x, y, z order.
-    pub clip: [f32; 3],
+    pub opacity_curve: Option<[f32; 3]>,
+    pub brightest: bool,
+    pub only_box: bool,
     pub density: f32,
     /// Opacity cutoff within the display window, normalized to 0–1.
     pub threshold: f32,
@@ -302,7 +303,9 @@ impl Default for DisplayState {
             pan: [0.0; 2],
             azimuth: 35.0,
             elevation: 25.0,
-            clip: [1.0; 3],
+            opacity_curve: None,
+            brightest: false,
+            only_box: false,
             density: 1.0,
             threshold: 0.08,
             lighting: 0.7,
@@ -530,6 +533,7 @@ impl From<crate::protocol::Ready> for BackendView {
 
 #[derive(Clone, Debug, Default)]
 pub struct PlaneView {
+    pub reversed: [bool; 2],
     pub available: bool,
     pub pixel_shape: [usize; 2],
     pub spacing: [f64; 2],
@@ -731,12 +735,10 @@ pub enum UiAction {
         travel: [f32; 2],
         view: [f32; 2],
     },
-    SetClip {
-        axis: usize,
-        value: f32,
-    },
+    SetOpacityCurve(Option<[f32; 3]>),
+    SetBrightest(bool),
+    SetOnlyBox(bool),
     SetDensity(f32),
-    SetThreshold(f32),
     SetLighting(f32),
     SwapComparison,
     ComparePlane(PlaneKind),

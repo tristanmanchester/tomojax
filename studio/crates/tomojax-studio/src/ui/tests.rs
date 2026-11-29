@@ -597,7 +597,7 @@ fn navigator_rename_survives_reopen_without_changing_the_job_or_provenance() {
 #[test]
 fn contextual_tools_and_named_toolbar_controls_fit_the_workspace() {
     for (kind, control) in [
-        (PlaneKind::Volume, "clip-2"),
+        (PlaneKind::Volume, "render-brightest"),
         (PlaneKind::Axial, "tool-distance"),
     ] {
         let (_dir, mut state) = viewing_state();
