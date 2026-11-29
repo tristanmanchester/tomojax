@@ -18,6 +18,105 @@ Methods that miss the fixed quality gate retain seven warm attempts at their
 last tested budget. These report attempted latency and quality; their time to
 an accepted result remains undefined and they cannot count as speed wins.
 
+## Pipeline speed on synthetic raw scans
+
+`synthetic_scan.py` writes a raw scan with known motion, and `pipeline_speed.py`
+times each stage of processing it and scores every answer against the truth.
+Use them to measure loading, correction, center finding, each `fit=` setting of
+`tj.align`, reconstruction and saving at any size up to a full DIAD scan.
+
+### Generate a dataset
+
+```bash
+python bench/synthetic_scan.py DATA/beads-full --size full --scene beads+rig \
+  --motion mixed --detector typical --seed 1
+```
+
+The output directory holds `beads-full.nxs`, the counts in
+`beads-full/beads-full-imaging.h5`, and `truth.json` and `truth.npz`. The files
+are laid out as K11 writes a scan: uint16 counts with 100 flats and 100 darks
+before and after the views, one HDF5 chunk per frame, linked from a NeXus file
+that `tj.load_frames` reads without options. The truth files hold the settings,
+the true center, tilt and roll, and the true pose of every view. The same
+settings and seed always give the same files.
+
+| Option | Values |
+| --- | --- |
+| `--size` | `xs` 160 × 135 × 500, `s` 320 × 270 × 1,000, `m` 640 × 540 × 2,000, `l` 1,280 × 1,080 × 4,000, `full` 2,560 × 2,160 × 8,000 (columns × rows × views). `--detector-size NU NV` and `--views` override it. |
+| `--geometry` | `parallel` (a half turn), `lamino` (30° tilt, full turn) or `cone` (source 4 and detector 6 detector widths from the axis, full turn). `--turn` sets the angular range. |
+| `--scene` | Parts joined by `+`, listed below. |
+| `--motion` | Presets joined by `+`, or a JSON mapping of axis to terms. |
+| `--detector` | `clean` (Poisson noise only), `typical` or `harsh`. |
+
+Each scene is a set of analytic objects whose line integrals are evaluated in
+closed form along the true ray of every pixel, so the data never pass through
+TomoJAX's projector. Densities scale with the detector width, so every size
+sees the same transmission.
+
+| Scene | What it tests |
+| --- | --- |
+| `beads` | About 2,000 sharp glass beads packed in a tube: dense, high contrast |
+| `blobs` | Sparse low-contrast Gaussians with no sharp edge |
+| `foam` | A solid wider than the field of view full of sharp pores: truncated, low contrast |
+| `fibres` | Thin dense fibres at random angles in a weak matrix |
+| `particles` | A few small dense particles in a smooth weak matrix |
+| `haze` | Broad faint Gaussians reaching past the field of view, the weakest signal |
+| `rig` | Two dense poles on the stage, far off axis, crossing the beam near 80° and 100° as on `k11-52544` |
+| `passing` | A dense sphere fixed in the lab that crosses the beam once during the scan |
+
+The motion is motion of the object. Per-view axes are lab translations `x`, `z`
+(and `y` for cone beams) in pixels, and the rotation-axis wobble `alpha` and
+`beta` in degrees. Global axes are `center_u`, `center_v` (pixels), `tilt` and
+`roll` (degrees). Each axis takes any number of terms: `sine` (amplitude,
+cycles per scan, phase in degrees; the same phase on several axes gives
+synchronous motion), `drift`, `jump`, `slips` (seeded random jumps), `jitter`
+and, for the global axes, `offset`. Pixel amounts are given for a 2,560-column
+detector and scale with the detector. Per-view tracks have zero mean, since a
+constant translation is a center offset. The presets are `none`, `jumps`,
+`drift`, `sync-sine`, `async-sine`, `jitter`, `setup` (a 12.5-pixel center
+offset, 0.3° tilt and 0.25° roll) and `mixed` (all of them together):
+
+```bash
+python bench/synthetic_scan.py DATA/sine --size s \
+  --motion '{"x": [{"type": "sine", "amplitude": 8, "cycles": 2, "phase": 0}],
+             "z": [{"type": "sine", "amplitude": 4, "cycles": 2, "phase": 90}]}'
+```
+
+The detector presets add, beyond Poisson noise, columns whose gain changes
+after the flats are taken (rings), dead and hot pixels, beam intensity
+fluctuation, and drift of the beam's intensity and vertical profile between
+the opening and closing flats.
+
+Every visible GPU renders a share of the views, and the counts are written
+straight into preallocated HDF5 chunks while the next block renders.
+
+### Time the stages
+
+```bash
+python bench/pipeline_speed.py DATA/beads-full --gpus 1 2 4 --path python job \
+  --scratch SCRATCH --output rows.jsonl
+```
+
+For each GPU count and path the driver starts a fresh process that runs the
+stages in order: `load` (`tj.load_frames`), `correct` (`Frames.corrected()`),
+`center` (`tj.align(scan, fit="center")`), `align` (each further `--fit`
+setting; the default fits `translations`, `translations+rotations` and
+`center+tilt+roll`), `reconstruct` (the last fit on `--rows` central detector
+rows) and `save` (`tj.save` of the last fit). `--repeats 2` (the default) runs
+the stages twice in the same process: the first run is cold and includes
+compilation, the second is warm and finds the file in the page cache. `--path
+job` runs the same stages through `tomojax serve`, the executor behind Studio
+and MCP jobs, and saves each fit to score it.
+
+Each row gives the stage time, the process's peak host memory and the largest
+device allocator peak so far. Rows of stages that return a geometry also give
+`pose_rms_px` and `worst_view_px`: the error of 27 landmarks over the central
+60% of the sample box, projected through the fitted and the true rays, in
+detector pixels after the one rigid motion no scan can observe. This error
+includes the center and roll. A `declared` row scores the geometry before any
+fit. Center, tilt and roll fits also report their error against the truth. The
+driver prints a Markdown table of the rows at the end.
+
 ## Alignment fit settings
 
 `fit_alignment.py` checks the public `fit=` settings against independent continuous Gaussian

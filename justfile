@@ -1,11 +1,7 @@
 set dotenv-load := false
 
-# Keep temporary builds and test files off /tmp unless the caller chose a location.
-export TMPDIR := if env("TMPDIR", "") == "" {
-    `mkdir -p -- "$HOME/.cache/tomojax-tmp" && printf '%s' "$HOME/.cache/tomojax-tmp"`
-} else {
-    env("TMPDIR")
-}
+# Keep large test files on scratch when available. Respect an explicit TMPDIR.
+export TMPDIR := if env("TMPDIR", "") == "" { `./tools/worktree_tmpdir.sh` } else { env("TMPDIR") }
 
 benchmark_scripts := "bench"
 studio_toolchain := "1.99.1"
@@ -16,7 +12,7 @@ parallel := "-n " + `echo $(( ($(nproc) + 1) / 2 ))` + " --maxschedchunk 1"
 
 # Each GPU worker needs a CPU and about 1.3 GiB on the first card.
 # tests/conftest.py pins each worker and caps its JAX pool.
-gpu_parallel := "-n " + `(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null || echo 0) | awk -v cpus="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)" 'NR == 1 { by_mem = int($1 / 1300); print (by_mem < cpus ? by_mem : cpus) }'` + " --maxschedchunk 1"
+gpu_parallel := "-n " + `(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null || echo 0) | awk -v cpus="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)" 'NR == 1 { by_mem = int($1 / 1300); print (by_mem < cpus ? by_mem : cpus) }'` + " --dist worksteal"
 
 setup *flags:
     ./tools/worktree_setup.sh {{flags}}
@@ -140,23 +136,23 @@ fast-typecheck:
 architecture-check:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_architecture.py
 
-ci:
-    uv lock --check
-    uv run --no-sync ruff format --check src tests tools examples {{benchmark_scripts}}
-    uv run --no-sync ruff check src tests tools examples {{benchmark_scripts}}
-    uv run --no-sync basedpyright
-    JAX_PLATFORMS=cpu uv run --no-sync python tools/check_docstrings.py
-    uv run --no-sync lint-imports --config .importlinter
-    uv run --no-sync python tools/check_public_imports.py
-    rm -rf dist
-    uv build
-    uv run --no-sync twine check --strict dist/*
-    uv run --no-sync python tools/smoke_installed_wheel.py
-    uv run --no-sync python tools/smoke_cli_workflow.py
-    uv run --no-sync python examples/simulate_and_reconstruct.py
-    uv run --no-sync python tools/smoke_accelerator.py
+# The installed wheel runs in a temporary CPU environment. The checkout smoke
+# tests share the selected accelerator and run in sequence.
+[private]
+[parallel]
+ci-preflight: lock-check format-check lint typecheck docstrings imports package
+
+ci: ci-preflight smoke examples accelerator-smoke
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu and not slow" {{parallel}}
     just benchmark-smoke
+
+# Full local merge gate on a CUDA machine. ci includes the architecture
+# ratchets, formatting, types, imports, and docstrings.
+merge-gate:
+    uv sync --locked --extra cuda12 --dev
+    uv run --no-sync python tools/build_wire_options.py --check
+    uv run --no-sync python tools/build_wire_schemas.py --check
+    just docs studio-check ci test-cuda studio-verify
 
 surface-check:
     uv lock --check

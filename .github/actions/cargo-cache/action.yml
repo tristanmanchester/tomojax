@@ -11,7 +11,16 @@ runs:
         rustc -Vv > "$RUNNER_TEMP/cargo-platform"
         cc --version >> "$RUNNER_TEMP/cargo-platform"
         if [[ -f /etc/os-release ]]; then cat /etc/os-release >> "$RUNNER_TEMP/cargo-platform"; fi
-        if command -v sw_vers >/dev/null; then sw_vers >> "$RUNNER_TEMP/cargo-platform"; fi
+        # Native dependencies can change while the Rust compiler and OS release stay fixed.
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          sw_vers >> "$RUNNER_TEMP/cargo-platform"
+          xcrun --sdk macosx --show-sdk-build-version >> "$RUNNER_TEMP/cargo-platform"
+          brew list --versions >> "$RUNNER_TEMP/cargo-platform"
+        elif [[ -f /etc/debian_version ]]; then
+          dpkg-query -W >> "$RUNNER_TEMP/cargo-platform"
+        else
+          rpm -qa | LC_ALL=C sort >> "$RUNNER_TEMP/cargo-platform"
+        fi
         echo "hash=$(git hash-object "$RUNNER_TEMP/cargo-platform")" >> "$GITHUB_OUTPUT"
 
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -37,16 +37,16 @@ def test_a_strided_worker_read_reaches_a_delegated_lazy_stack(tmp_path: Path) ->
     np.testing.assert_array_equal(pixels(Delegating(stack), ranges), expected)
 
 
-def test_a_delegated_shape_keeps_the_bounded_copy(monkeypatch) -> None:
+def test_a_delegated_shape_keeps_the_bounded_copy() -> None:
     values = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
-    filled = []
+    read: list[object] = []
 
-    def fill(out, source, *, depth):
-        filled.append(depth)
-        out[:] = np.asarray(source[:])
-        return out
+    class Recording(Delegating):
+        def __getitem__(self, key: object) -> object:
+            read.append(key)
+            return super().__getitem__(key)
 
-    monkeypatch.setattr("tomojax.core.host_volume.fill", fill)
-    copied = _batches.copy_projections(Delegating(values), [])
+    copied = _batches.copy_projections(Recording(values), [])
     np.testing.assert_array_equal(copied, values)
-    assert filled  # sliced into a host-owned output, not read whole by np.array
+    # Copied by ranges of views into a host-owned output, not read whole by np.array.
+    assert read and all(isinstance(key, slice) for key in read)

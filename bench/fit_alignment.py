@@ -1,27 +1,34 @@
 """Small independent recovery checks for the named alignment parameters.
 
-Projections are closed-form line integrals of an asymmetric Gaussian mixture,
-not output from TomoJAX's projector. Each invocation runs exactly one alignment.
-The default is 60 views of a 48-square detector and a 24-cubed working image.
-Truth is used only to render observations and to score the completed fit.
+Projections are closed-form line integrals of an asymmetric Gaussian mixture
+(rendered by ``synthetic_scan.py``), not output from TomoJAX's projector. Each
+invocation runs exactly one alignment. The default is 60 views of a 48-square
+detector and a 24-cubed working image. Truth is used only to render
+observations and to score the completed fit.
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 import json
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
+from synthetic_scan import (
+    Primitives,
+    Rays,
+    Renderer,
+    lab_rays,
+    pose_table,
+    scan_rays,
+    score as landmark_score,
+)
 
 import tomojax as tj
 from tomojax.geometry import grid_volume_origin
-from tomojax.geometry.api import is_cone_beam, view_frames
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -30,139 +37,51 @@ if TYPE_CHECKING:
 CASES = ("clean", "center", "translations", "background", "tilt", "roll", "rotations", "setup")
 
 
-def phantom() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return centers, precision matrices and amplitudes of fixed smooth ellipsoids."""
+def phantom() -> Primitives:
+    """Fixed smooth asymmetric Gaussians, each the peak attenuation of its own covariance."""
     rng = np.random.default_rng(9361)
     centers = rng.uniform(-12, 12, (12, 3))
     radii = rng.uniform(2.0, 4.0, (12, 3))
     orientation = Rotation.random(12, random_state=rng).as_matrix()
-    precision = np.einsum("nij,nj,nkj->nik", orientation, radii**-2, orientation)
-    return centers, precision, rng.uniform(0.02, 0.06, 12)
+    amplitudes = rng.uniform(0.02, 0.06, 12)
+    return Primitives.of("gaussian", centers, orientation * radii[:, None, :], amplitudes)
 
 
 def density(points: np.ndarray) -> np.ndarray:
     """Evaluate the continuous phantom in physical xyz coordinates."""
-    centers, precision, amplitudes = phantom()
+    gaussians = phantom()
     output = np.zeros(points.shape[:-1], np.float64)
-    for center, matrix, amplitude in zip(centers, precision, amplitudes, strict=True):
-        offset = points - center
-        exponent = np.einsum("...i,ij,...j->...", offset, matrix, offset)
-        output += amplitude * np.exp(-0.5 * exponent)
+    for center, axes, amplitude in zip(
+        gaussians.center, gaussians.axes, gaussians.density, strict=True
+    ):
+        local = (points - center) @ np.linalg.inv(axes).T
+        output += amplitude * np.exp(-0.5 * (local * local).sum(-1))
     return output
 
 
-def line_integrals(origins: np.ndarray, directions: np.ndarray) -> np.ndarray:
-    """Integrate the continuous phantom along unit-direction infinite rays."""
-    centers, precision, amplitudes = phantom()
-    output = np.zeros(origins.shape[:-1], np.float64)
-    for center, matrix, amplitude in zip(centers, precision, amplitudes, strict=True):
-        offset = origins - center
-        a = np.einsum("...i,ij,...j->...", directions, matrix, directions)
-        b = np.einsum("...i,ij,...j->...", directions, matrix, offset)
-        c = np.einsum("...i,ij,...j->...", offset, matrix, offset)
-        output += amplitude * np.sqrt(2 * np.pi / a) * np.exp(-0.5 * (c - b * b / a))
-    return output
-
-
-def solid_phantom() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return centers, shape matrices and densities of sharp-edged uniform ellipsoids.
-
-    A point p lies inside ellipsoid k when (p - c_k)' M_k (p - c_k) <= 1.
-    """
+def solid_phantom() -> Primitives:
+    """Sharp-edged uniform ellipsoids."""
     rng = np.random.default_rng(4417)
     centers = rng.uniform(-11, 11, (10, 3))
     radii = rng.uniform(2.0, 4.5, (10, 3))
     orientation = Rotation.random(10, random_state=rng).as_matrix()
-    shape = np.einsum("nij,nj,nkj->nik", orientation, radii**-2, orientation)
-    return centers, shape, rng.uniform(0.02, 0.06, 10)
-
-
-def solid_line_integrals(origins: np.ndarray, directions: np.ndarray) -> np.ndarray:
-    """Exact chord lengths times density through the solid phantom along unit-direction rays."""
-    centers, shape, densities = solid_phantom()
-    output = np.zeros(origins.shape[:-1], np.float64)
-    for center, matrix, value in zip(centers, shape, densities, strict=True):
-        offset = origins - center
-        a = np.einsum("...i,ij,...j->...", directions, matrix, directions)
-        b = np.einsum("...i,ij,...j->...", directions, matrix, offset)
-        c = np.einsum("...i,ij,...j->...", offset, matrix, offset) - 1
-        output += value * 2 * np.sqrt(np.maximum(b * b - a * c, 0)) / a
-    return output
-
-
-@dataclass(frozen=True)
-class Rays:
-    """Object-frame detector center, pixel steps and beam direction or source."""
-
-    center: np.ndarray
-    u: np.ndarray
-    v: np.ndarray
-    beam: np.ndarray
-    cone: bool
-
-    def pixels(self, points: np.ndarray) -> np.ndarray:
-        """Project object landmarks onto detector coordinates, including its center."""
-        points = np.broadcast_to(points, (len(self.center), *points.shape))
-        if self.cone:
-            normal = np.cross(self.u, self.v)
-            direction = points - self.beam[:, None]
-            distance = np.einsum("ni,ni->n", normal, self.center - self.beam)
-            scale = distance[:, None] / np.einsum("ni,nki->nk", normal, direction)
-            points = self.beam[:, None] + scale[..., None] * direction
-        difference = points - self.center[:, None]
-        return np.stack(
-            [
-                np.einsum("nki,ni->nk", difference, step) / (step * step).sum(1)[:, None]
-                for step in (self.u, self.v)
-            ],
-            axis=-1,
-        )
-
-    def render(self, size: int, *, solid: bool = False) -> np.ndarray:
-        """Render pixel-center line integrals without a voxel projector."""
-        integrate = solid_line_integrals if solid else line_integrals
-        u, v = np.meshgrid(np.arange(size) - (size - 1) / 2, np.arange(size) - (size - 1) / 2)
-        output = []
-        for center, us, vs, beam in zip(self.center, self.u, self.v, self.beam, strict=True):
-            origins = center + u[..., None] * us + v[..., None] * vs
-            if self.cone:
-                directions = origins - beam
-                directions /= np.linalg.norm(directions, axis=-1, keepdims=True)
-                origins = np.broadcast_to(beam, origins.shape)
-            else:
-                directions = np.broadcast_to(beam, origins.shape)
-            output.append(integrate(origins, directions))
-        return np.asarray(output, np.float32)
+    values = rng.uniform(0.02, 0.06, 10)
+    return Primitives.of("ellipsoid", centers, orientation * radii[:, None, :], values)
 
 
 def physical_rays(
     poses: np.ndarray, detector: tj.Detector, *, roll: float = 0, cone: bool = False
 ) -> Rays:
-    """Build rays directly from physical lab transforms, independently of fit columns."""
-    radians = np.deg2rad(roll)
-    u = detector.du * np.array([np.cos(radians), 0, np.sin(radians)])
-    v = detector.dv * np.array([-np.sin(radians), 0, np.cos(radians)])
-    center = np.array([detector.center[0], 96 if cone else 0, detector.center[1]])
-    rotation, shift = poses[:, :3, :3], poses[:, :3, 3]
-    inverse = np.swapaxes(rotation, 1, 2)
-    centers = np.einsum("nij,nj->ni", inverse, center - shift)
-    us, vs = (np.einsum("nij,j->ni", inverse, step) for step in (u, v))
-    beam = (
-        np.einsum("nij,nj->ni", inverse, np.array([0, -192, 0]) - shift)
-        if cone
-        else inverse[:, :, 1]
-    )
-    return Rays(centers, us, vs, beam, cone)
+    """Build rays directly from physical lab transforms, independently of fit columns.
 
-
-def scan_rays(scan: tj.Scan) -> Rays:
-    """Read a fitted scan's physical geometry without invoking its projector."""
-    if is_cone_beam(scan.geometry):
-        frames = view_frames(scan.geometry).reshape(-1, 4, 3)
-        return Rays(frames[:, 1], frames[:, 2], frames[:, 3], frames[:, 0], True)
-    poses = np.asarray([scan.geometry.pose_matrix(i) for i in range(len(scan.angles))])
-    return physical_rays(
-        poses, scan.detector, roll=float(getattr(scan.geometry, "detector_roll", 0))
+    A cone's source is 192 upstream of the axis and its detector 96 downstream.
+    """
+    return lab_rays(
+        poses,
+        detector.center,
+        (detector.du, detector.dv),
+        roll=roll,
+        cone=(192.0, 288.0) if cone else None,
     )
 
 
@@ -258,7 +177,8 @@ def make_case(
         "rotations": ("translations", "rotations"),
         "setup": ("translations", "tilt", "roll"),
     }[case]
-    projections = truth.render(size, solid=solid)
+    scene = solid_phantom() if solid else phantom()
+    projections = Renderer(scene, {0: truth}, size, size).integrals(np.arange(views))
     background = np.zeros((views, 2))
     if case == "background":
         # A per-view offset and row ramp (flux, flat drift) the line integrals do not
@@ -281,10 +201,7 @@ def make_case(
         )
     true_scan = tj.Scan(projections, exact, name=f"analytic {case}, true geometry")
     start = np.asarray([true_scan.geometry.pose_matrix(i) for i in range(views)])
-    local = np.einsum("nji,njk->nik", start[:, :3, :3], poses[:, :3, :3])
-    table = np.zeros((views, 6))
-    table[:, [1, 0, 2]] = Rotation.from_matrix(local).as_euler("YXZ", degrees=True)
-    table[:, [3, 5, 4]] = poses[:, :3, 3] - start[:, :3, 3]
+    table = pose_table(start, poses)
     metadata = {
         "center_physical": center,
         "tilt_correction_deg": extra_tilt,
@@ -298,17 +215,7 @@ def make_case(
 def score(estimated: Rays, truth: Rays) -> tuple[float, float, np.ndarray]:
     """Score 27 physical landmarks after one rigid gauge, retaining center offsets."""
     points = np.stack(np.meshgrid(*[np.linspace(-14.4, 14.4, 3)] * 3, indexing="ij"), -1)
-    points = points.reshape(-1, 3)
-    target = truth.pixels(points)
-
-    def residual(parameters: np.ndarray) -> np.ndarray:
-        moved = points @ Rotation.from_rotvec(parameters[:3]).as_matrix().T + parameters[3:]
-        return (estimated.pixels(moved) - target).ravel()
-
-    gauge = least_squares(residual, np.zeros(6), xtol=1e-11, ftol=1e-11, gtol=1e-11).x
-    errors = residual(gauge).reshape(-1, len(points), 2)
-    per_view = np.sqrt((errors * errors).sum(-1).mean(1))
-    return float(np.sqrt((per_view * per_view).mean())), float(per_view.max()), gauge
+    return landmark_score(estimated, truth, points.reshape(-1, 3))
 
 
 def run_case(

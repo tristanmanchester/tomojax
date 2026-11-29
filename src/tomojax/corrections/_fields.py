@@ -225,3 +225,41 @@ def set_moments(
         )
         scale = 1.0 if flat_scales is None else np.mean(flat_scales[where == position])
         yield light, variance, scale
+
+
+def linear_limit_edge(limit: float, fields: Fields, view_scales: np.ndarray) -> float:
+    """The median line integral of a count at ``limit``: -log((limit - dark) x scale / flat)."""
+    values = host_array((len(fields.flats), int(fields.usable.sum())), dtype=np.float64)
+    numerator = (limit - fields.dark[fields.usable]) * float(np.median(view_scales))
+    for row, flat in zip(values, fields.flats, strict=True):
+        ratio = numerator / flat[fields.usable].astype(np.float64)
+        row[:] = -np.log(np.maximum(ratio, np.finfo(np.float64).tiny))
+    return float(np.median(values.reshape(-1), overwrite_input=True))
+
+
+def report_linear_limit(
+    record: Correction,
+    linear_limit: tuple[float, str],
+    fields: Fields,
+    view_scales: np.ndarray,
+    fraction: float,
+) -> None:
+    """Record the camera's stated linear range and what lies above it; warn when anything does.
+
+    The line integral where the range ends is the median over measured pixels of
+    -log((limit - dark) x exposure scale / flat): smaller line integrals come from counts
+    above the range, so they are unreliable, and saturated air reads as absorbing.
+    """
+    limit, source = linear_limit
+    edge = linear_limit_edge(limit, fields, view_scales)
+    record.settings["linear_limit"] = float(limit)
+    record.settings["linear_limit_source"] = source
+    record.found["counts_above_linear_limit"] = fraction
+    record.found["linear_limit_line_integral"] = edge
+    if fraction > 0:
+        LOG.warning(
+            "%.1f%% of the recorded counts lie above the detector's stated linear range "
+            "(%g counts, %s): line integrals below about %.3f are unreliable, and saturated "
+            "air reads as absorbing.",
+            100 * fraction, limit, source, edge,
+        )  # fmt: skip

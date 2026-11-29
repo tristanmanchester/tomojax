@@ -14,7 +14,7 @@ The script installs the locked development dependencies with `cuda12` when `nvid
 
 In T3 Code, add a project script with `./tools/worktree_setup.sh` as its command and enable `runOnWorktreeCreate` to run it when T3 creates a worktree.
 
-The script uses `$HOME/.cache/tomojax-tmp` as `TMPDIR` for the sync unless you supply a non-empty `TMPDIR`. Cargo builds into this checkout's `studio/target/` by default. The justfile sets the same `TMPDIR` default for its recipes.
+The setup script and just recipes honor `TMPDIR`. By default, they use a per-user directory on `$SCRATCH` or a mounted Linux filesystem labeled `scratch` for large build and test files. Without writable scratch they use `$HOME/.cache/tomojax-tmp`. Cargo builds into this checkout's `studio/target/` by default.
 
 To install optional groups, run `uv sync --locked --extra cpu --dev --group examples` for figures or use `--group benchmark` for comparison libraries. Use `--extra cuda12` for a CUDA environment. See [bench/README.md](bench/README.md).
 
@@ -25,6 +25,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | Command | Purpose |
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
+| `just merge-gate` | Complete local CUDA release gate, including wire drift, docs, both test suites and Studio screenshots |
 | `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
 | `just surface-check` | Read-only format, lint, and import checks, CLI and accelerator smoke checks, and surface tests (excluding numerical and GPU markers) |
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
@@ -37,7 +38,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just examples` | Run the public projection and reconstruction example |
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
 | `just ci` | CPU gate: static checks, package build and smoke test, example, the CPU tests except those marked `slow`, and small analytic benchmarks |
-| `just test-cuda` | Require CUDA, then run every test with the GPU visible, the `slow` ones included: first the tests that need the GPU to themselves, then the rest on workers that share it, up to one per available CPU and one per 1,300 MiB of GPU memory. Failed parallel tests run again in one process. A per-user lock makes a second run wait for the first |
+| `just test-cuda` | Require CUDA, then run every test with the GPU visible, the `slow` ones included: first the tests that need the GPU to themselves, then the rest on workers that share it, up to one per available CPU and one per 1,300 MiB of GPU memory. Each GPU worker starts with a share of the slow cases, then takes contiguous batches to reuse module fixtures. Failed parallel tests run again in one process. A per-user lock makes a second run wait for the first |
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
 | `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, and `cargo test` on Rust 1.99.1 |
 | `just studio-verify` | Build Studio and capture each workspace headless into `.artifacts/studio-snap/`, failing on a missing or blank image |

@@ -31,6 +31,7 @@ import jax
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
+from synthetic_scan import pose_table
 
 import tomojax as tj
 from tomojax.alignment._joint import _solver  # check-public-imports: allow-private
@@ -105,15 +106,6 @@ def score_bands(
         power[-1] /= 2
     share = [power[lo : None if hi is None else hi + 1].sum() / power.sum() for lo, hi in BANDS]
     return total, float(per_view.max()), [total * float(np.sqrt(s)) for s in share]
-
-
-def _table(nominal: np.ndarray, true: np.ndarray) -> np.ndarray:
-    """Return per-view corrections (alpha, beta, phi, dx, dz, dy) taking nominal to true poses."""
-    local = np.einsum("nji,njk->nik", nominal[:, :3, :3], true[:, :3, :3])
-    table = np.zeros((len(true), 6))
-    table[:, [1, 0, 2]] = Rotation.from_matrix(local).as_euler("YXZ", degrees=True)
-    table[:, [3, 5, 4]] = true[:, :3, 3] - nominal[:, :3, 3]
-    return table
 
 
 def _compose(start: np.ndarray, table: np.ndarray) -> np.ndarray:
@@ -200,7 +192,7 @@ def watch_row(case: str) -> Row:
     true = np.asarray(data["true_poses"], np.float64)
     return Row(
         scan,
-        scan.with_poses(_table(nominal, true)),
+        scan.with_poses(pose_table(nominal, true)),
         analytic.physical_rays(true, detector),
         ("translations", "rotations"),
         landmarks(grid),
@@ -231,7 +223,7 @@ def plug_row(name: str, fit: tuple[str, ...], center_px: float = 0.0) -> Row:
     truth = analytic.physical_rays(true, true_detector)
     return Row(
         scan,
-        exact.with_poses(_table(nominal, true)),
+        exact.with_poses(pose_table(nominal, true)),
         truth,
         fit,
         landmarks(grid),

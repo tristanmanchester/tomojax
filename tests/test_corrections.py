@@ -796,7 +796,19 @@ def test_row_slabs_match_view_batches_and_optional_binning(
     actual = frames.corrected(*steps, binning=factor)
 
     np.testing.assert_allclose(actual.projections, expected.projections, rtol=1e-5, atol=1e-6)
-    assert actual.detector == expected.detector and actual.corrections == expected.corrections
+    assert actual.detector == expected.detector
+    # The two paths sum a statistic in different orders: its float32 value agrees to rounding.
+    assert [(c.name, c.settings) for c in actual.corrections] == [
+        (c.name, c.settings) for c in expected.corrections
+    ]
+    for ours, theirs in zip(actual.corrections, expected.corrections, strict=True):
+        assert ours.found.keys() == theirs.found.keys()
+        for key, value in ours.found.items():
+            assert value == (
+                pytest.approx(theirs.found[key], rel=1e-4)
+                if isinstance(value, float)
+                else theirs.found[key]
+            )
     np.testing.assert_array_equal(actual.angles, expected.angles)
     assert fused == ([1] if steps == (Rings(),) else [])
 

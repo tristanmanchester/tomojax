@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
 import weakref
 
 import numpy as np
@@ -219,17 +219,28 @@ class HostOutputs:
     """File-backed arrays owned by a producer until it returns them."""
 
     def __init__(self) -> None:
-        self.files: list[weakref.ReferenceType[np.memmap]] = []
+        self.files: list[weakref.ReferenceType[np.memmap | WorkArray]] = []
 
     def own(self, array: object) -> None:
         """Register a file-backed output made by this producer."""
-        if isinstance(array, np.memmap) and id(array) in _DESCRIPTORS:
+        if isinstance(array, WorkArray) or (
+            isinstance(array, np.memmap) and id(array) in _DESCRIPTORS
+        ):
             self.files.append(weakref.ref(array))
 
     def allocate(self, shape: tuple[int, ...], *, workspace: int | None = None) -> np.ndarray:
         """Allocate and register an output before filling it."""
         progress.check_canceled()
         array = host_array(shape, workspace=workspace)
+        self.own(array)
+        return array
+
+    def stack(
+        self, shape: tuple[int, ...], *, workspace: int | None = None
+    ) -> np.ndarray | WorkArray:
+        """Allocate and register an output to fill with :func:`store`; :func:`mapped` returns it."""
+        progress.check_canceled()
+        array = host_array(shape, workspace=workspace, mapped=False)
         self.own(array)
         return array
 
@@ -246,20 +257,44 @@ def discard_failed_outputs() -> Iterator[HostOutputs]:
         raise
 
 
+@overload
+def host_array(
+    shape: tuple[int, ...],
+    *,
+    dtype: DTypeLike = ...,
+    copies: float = ...,
+    workspace: int | None = ...,
+    mapped: Literal[True] = ...,
+) -> np.ndarray: ...
+
+
+@overload
+def host_array(
+    shape: tuple[int, ...],
+    *,
+    dtype: DTypeLike = ...,
+    copies: float = ...,
+    workspace: int | None = ...,
+    mapped: Literal[False],
+) -> np.ndarray | WorkArray: ...
+
+
 def host_array(
     shape: tuple[int, ...],
     *,
     dtype: DTypeLike = np.float32,
     copies: float = 1,
     workspace: int | None = None,
-) -> np.ndarray:
+    mapped: bool = True,
+) -> np.ndarray | WorkArray:
     """A zeroed C-ordered array: in memory, or a temporary file when it is large.
 
     The default reserves half the available host or job memory. A producer
     with bounded batches can supply its estimated workspace in bytes instead.
     At least one eighth stays free for runtime and subsequent work. If the
     allocation would exceed that budget, it uses an unlinked file in the
-    standard temporary directory (``TMPDIR``).
+    standard temporary directory (``TMPDIR``): a mapped ``np.memmap``, or with
+    ``mapped=False`` a :class:`WorkArray` to fill before mapping it.
     """
     available = host_available_memory_bytes()
     need = copies * math.prod(shape) * np.dtype(dtype).itemsize
@@ -268,7 +303,18 @@ def host_array(
     if available is not None:
         reserve = available // 2 if workspace is None else max(available // 8, workspace)
         large |= need > available - reserve
+    if large and not mapped:
+        return WorkArray.create(shape, Path(tempfile.gettempdir()), dtype)
     return host_volume(shape, Path(tempfile.gettempdir()) if large else None, dtype=dtype)
+
+
+# A host stack being filled: in memory, or a temporary file not yet mapped.
+type HostStack = np.ndarray | WorkArray
+
+
+def mapped(array: HostStack) -> np.ndarray:
+    """``array`` as a NumPy array: a work array is mapped from its file."""
+    return array.mapped() if isinstance(array, WorkArray) else array
 
 
 def selected_stack(
@@ -324,6 +370,96 @@ def host_volume(
     return array
 
 
+class _WorkFile:
+    """An unlinked temporary file of an array's ``shape``, kept open until its last user goes."""
+
+    def __init__(self, directory: Path, shape: tuple[int, ...], size: int) -> None:
+        self.descriptor, self.path = tempfile.mkstemp(dir=directory, prefix="tomojax-")
+        Path(self.path).unlink()
+        self.shape = shape
+        os.ftruncate(self.descriptor, max(1, size))
+        self.close = weakref.finalize(self, os.close, self.descriptor)
+
+
+class WorkArray:
+    """A zeroed C-ordered array in a temporary file, or a window of it, used by position.
+
+    A process writing to a file that it also maps writes at less than half the
+    speed on a parallel file system, so a producer fills the file with
+    :func:`store`, reads it with :func:`fetch`, and maps it with :meth:`mapped`
+    when it hands the array on. Indexing with integers and slices gives a window
+    of the same file; nothing is read.
+    """
+
+    def __init__(self, file: _WorkFile, layout: np.ndarray, origin: int) -> None:
+        self.file, self.layout, self.origin = file, layout, origin
+
+    @classmethod
+    def create(cls, shape: tuple[int, ...], directory: Path, dtype: DTypeLike) -> WorkArray:
+        """A zeroed array of ``shape`` in a new unlinked file in ``directory``, which has room."""
+        dtype = np.dtype(dtype)
+        _require_room(shape, directory, dtype)
+        file = _WorkFile(directory, shape, math.prod(shape) * dtype.itemsize)
+        # Byte offsets without storage: a strided view of one element, never read.
+        # C-order strides; the view of one element is never read.
+        strides = tuple(dtype.itemsize * math.prod(shape[i + 1 :]) for i in range(len(shape)))
+        layout = np.lib.stride_tricks.as_strided(
+            np.zeros(1, dtype), shape, strides, writeable=False
+        )
+        return cls(file, layout, layout.ctypes.data)
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The window's shape."""
+        return self.layout.shape
+
+    @property
+    def dtype(self) -> np.dtype:
+        """The element type."""
+        return self.layout.dtype
+
+    @property
+    def size(self) -> int:
+        """The number of elements in the window."""
+        return int(self.layout.size)
+
+    @property
+    def nbytes(self) -> int:
+        """The bytes in the window."""
+        return int(self.layout.nbytes)
+
+    def __len__(self) -> int:
+        return len(self.layout)
+
+    def __getitem__(self, key: int | slice | tuple[int | slice, ...]) -> WorkArray:
+        window = self.layout[key]
+        if not isinstance(window, np.ndarray) or not window.ndim:
+            raise TypeError("a window of a work array keeps at least one axis")
+        return WorkArray(self.file, window, self.origin)
+
+    @property
+    def offset(self) -> int:
+        """The file byte of the window's first element."""
+        return self.layout.ctypes.data - self.origin
+
+    def mapped(self) -> np.memmap:
+        """The whole array, mapped from its file, which stays open while the mapping lives.
+
+        Raises
+        ------
+        ValueError
+            If this is a window rather than the whole array.
+        """
+        if self.offset or self.shape != self.file.shape:
+            raise ValueError("only a whole work array is mapped")
+        with os.fdopen(os.dup(self.file.descriptor), "r+b") as handle:
+            array = np.memmap(handle, self.dtype, "r+", shape=self.shape, order="C")
+        array.filename = self.file.path
+        _DESCRIPTORS[id(array)] = os.dup(self.file.descriptor)
+        _ = weakref.finalize(array, _close_descriptor, id(array))
+        return array
+
+
 def _close_descriptor(key: int) -> None:
     descriptor = _DESCRIPTORS.pop(key, None)
     if descriptor is not None:
@@ -332,6 +468,9 @@ def _close_descriptor(key: int) -> None:
 
 def close_work_file(array: object) -> None:
     """Close a discarded private mapped volume even if an exception retains its frame."""
+    if isinstance(array, WorkArray):
+        _ = array.file.close()
+        return
     if isinstance(array, np.memmap) and id(array) in _DESCRIPTORS:
         _close_descriptor(id(array))
         mapping = array.base
@@ -548,37 +687,47 @@ def _runs(array: np.ndarray) -> tuple[int, list[int]]:
     return size, starts
 
 
-def store(target: np.ndarray, values: np.ndarray) -> None:
+def store(target: np.ndarray | WorkArray, values: np.ndarray) -> None:
     """``target[...] = values``; a work volume's file is written directly, not through its mapping.
 
     Writing through a shared mapping faults every page in and leaves the kernel to
     write it back, which on a parallel file system is many times slower than
     writing the file. Readers of the mapping see the written values.
     """
-    found = _work_file(target) if target.size else None
+    if isinstance(target, WorkArray):
+        found = (target.file.descriptor, target.offset) if target.size else None
+        layout = target.layout
+    else:
+        found, layout = _work_file(target) if target.size else None, target
     if found is None:
+        assert isinstance(target, np.ndarray)
         target[...] = values
         return
     descriptor, first = found
-    size, starts = _runs(target)
+    size, starts = _runs(layout)
     flat = np.ascontiguousarray(values, target.dtype).reshape(len(starts), -1)
     for run, start in zip(flat, starts, strict=True):
         write_at(descriptor, run, first + start)
     assert flat.nbytes == size * len(starts)
 
 
-def fetch(source: np.ndarray, out: np.ndarray) -> np.ndarray:
+def fetch(source: np.ndarray | WorkArray, out: np.ndarray) -> np.ndarray:
     """Copy ``source`` into the C-ordered ``out``; a work volume's file is read directly.
 
     Values written through the work volume's mapping are handed to the file
     first. Returns ``out``.
     """
-    found = _work_file(source) if source.size else None
+    if isinstance(source, WorkArray):
+        found = (source.file.descriptor, source.offset) if source.size else None
+        layout = source.layout
+    else:
+        found, layout = _work_file(source) if source.size else None, source
     if found is None:
+        assert isinstance(source, np.ndarray)
         np.copyto(out, source)
         return out
     descriptor, first = found
-    size, starts = _runs(source)
+    size, starts = _runs(layout)
     mapping = getattr(mapped_storage(source), "_mmap", None)
     if mapping is not None:
         low = first + min(starts)

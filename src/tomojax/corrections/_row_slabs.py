@@ -1,11 +1,12 @@
-"""Every view of a band of detector rows, corrected in device slabs on all of the run's devices.
+"""Correction batches spread over the run's devices, and whole-row fits on slabs of rows.
 
-A step that needs every view of a row at once (``Rings``) works on row slabs, but
-a stack is stored view by view: a slab of rows is one short run in each view.
-Blocks of rows are read with a megabyte or more per view, one read at a time
-while the previous block is corrected; each block is cut into slabs a device holds
-comfortably, and the slabs run on every device of the run, two at a time on each
-so that one transfers while the other computes.
+:func:`spread` runs batches on every GPU of the run, four at a time on each so
+that transfers and file writes overlap the computation. A step that needs every view of a
+row at once (``Rings``) is fitted on slabs of rows, but a stack is stored view
+by view: a slab of rows is one short run in each view. :func:`fit_row_slabs`
+reads blocks of rows a megabyte or more of each view at a time, one block
+ahead, and cuts them into slabs a device holds comfortably;
+:func:`correct_host_views` then corrects a host stack whole views at a time.
 """
 
 from __future__ import annotations
@@ -21,8 +22,12 @@ import jax
 import numpy as np
 
 from tomojax import progress
-from tomojax.core.devices import local_devices, pool_stats, shared_devices
-from tomojax.core.host_volume import fetch, host_available_memory_bytes, release_planes
+from tomojax.core.devices import current_device, local_devices, pool_stats, shared_devices
+from tomojax.core.host_transfer import upload_host
+from tomojax.core.host_volume import fetch, host_array, host_available_memory_bytes, store
+
+if TYPE_CHECKING:
+    from tomojax.core.host_volume import HostStack
 
 from ._batches import HOST_THREADS, HostCopies, bands, correction_group
 
@@ -59,8 +64,13 @@ def block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
 
 
 def run_devices() -> tuple[Device, ...]:
-    """The devices a run shares (:func:`tomojax.core.devices.sharing`), else its local devices."""
-    return shared_devices() or local_devices()
+    """The devices a run shares (:func:`tomojax.core.devices.sharing`), else its local devices.
+
+    CPU devices share the host's cores, and XLA runs each CPU program on all of
+    them: one is used.
+    """
+    devices = shared_devices() or local_devices()
+    return devices[:1] if devices[0].platform == "cpu" else devices
 
 
 def slab_rows(views: int, rows: int, cols: int, factor: int) -> int:
@@ -73,13 +83,21 @@ def slab_rows(views: int, rows: int, cols: int, factor: int) -> int:
     return max(factor, slab)
 
 
-def host_rows(stack: np.ndarray, first: int, stop: int) -> np.ndarray:
+def host_rows(stack: HostStack, first: int, stop: int) -> np.ndarray:
     """Rows ``first:stop`` of every view of ``stack``, copied in bands on several threads."""
-    views = stack.shape[0]
-    block = np.empty((views, stop - first, *stack.shape[2:]), stack.dtype)
-    parts = bands(views, min(HOST_THREADS, max(1, block.nbytes >> 22)))
-    with ThreadPoolExecutor(len(parts), thread_name_prefix="tomojax-rows-read") as pool:
-        for done in [pool.submit(fetch, stack[part, first:stop], block[part]) for part in parts]:
+    return host_block(stack, slice(None), slice(first, stop))
+
+
+def host_block(stack: HostStack, views: slice, rows: slice) -> np.ndarray:
+    """``stack[views, rows]`` as a new array, read in bands of views on several threads.
+
+    A stack in a file is read by position, a band a thread.
+    """
+    window = stack[views, rows]
+    block = np.empty(window.shape, window.dtype)
+    parts = bands(len(block), min(HOST_THREADS, max(1, block.nbytes >> 22)))
+    with ThreadPoolExecutor(len(parts), thread_name_prefix="tomojax-read") as pool:
+        for done in [pool.submit(fetch, window[part], block[part]) for part in parts]:
             _ = done.result()
     return block
 
@@ -105,9 +123,23 @@ def read_ahead(
             _ = ahead.cancel()
 
 
+def host_batches(stack: HostStack, batch: int) -> Generator[tuple[int, int, np.ndarray]]:
+    """``(first, stop, views)`` for batches of a host stack, read 256 MiB or more ahead."""
+    per_view = max(1, stack[0].nbytes)
+    block = max(1, (256 << 20) // (per_view * batch)) * batch
+
+    def read(first: int, stop: int) -> np.ndarray:
+        return host_block(stack, slice(first, stop), slice(None))
+
+    with closing(read_ahead(read, stack.shape[0], block)) as blocks:
+        for first, stop, values in blocks:
+            for at in range(first, stop, batch):
+                yield at, min(at + batch, stop), values[at - first : at - first + batch]
+
+
 def correct_host_views(
-    stack: np.ndarray,
-    target: np.ndarray,
+    stack: HostStack,
+    target: HostStack,
     batch: int,
     run: Callable[[np.ndarray], tuple[jax.Array, ...]],
     *,
@@ -120,33 +152,63 @@ def correct_host_views(
     calling thread's default device and returns the result followed by ``found``
     device scalars, whose sums are returned.
     """
-    views = stack.shape[0]
-    # Read in blocks of whole batches of at least 256 MiB, one block ahead.
-    per_view = max(1, stack[0].nbytes)
-    block = max(1, (256 << 20) // (per_view * batch)) * batch
-
-    def read(first: int, stop: int) -> np.ndarray:
-        return fetch(stack[first:stop], np.empty((stop - first, *stack.shape[1:]), stack.dtype))
-
-    def batches() -> Generator[tuple[int, int, np.ndarray]]:
-        with closing(read_ahead(read, views, block)) as blocks:
-            for first, stop, values in blocks:
-                for at in range(first, stop, batch):
-                    yield at, min(at + batch, stop), values[at - first : at - first + batch]
 
     def work(first: int, stop: int, values: np.ndarray) -> list[int]:
         done = run(values)
         sums = [int(value) for value in done[1:]]
         copies.into(target[first:stop], done[0])
-        release_planes(target, first, stop)
         return sums
 
+    views = stack.shape[0]
     with (
         correction_group(parts, range(0, views, batch), "view batches", run_devices()),
         HostCopies() as copies,
-        closing(batches()) as each,
+        closing(host_batches(stack, batch)) as each,
     ):
         return spread(each, work, found=found, unit="view batches", preparing="correct view batch")
+
+
+def view_statistics(stack: HostStack, batch: int, step: Step) -> np.ndarray:
+    """``step``'s statistic of every view of a host stack, from batches on the run's devices."""
+    found: dict[int, np.ndarray] = {}
+
+    def work(first: int, _stop: int, values: np.ndarray) -> list[int]:
+        found[first] = np.asarray(step.statistic(upload_host(values, current_device())))
+        return []
+
+    with (
+        correction_group((step,), range(0, stack.shape[0], batch), "view batches", run_devices()),
+        closing(host_batches(stack, batch)) as each,
+    ):
+        _ = spread(each, work, found=0, unit="view batches", preparing="view statistics")
+    return np.concatenate([found[first] for first in sorted(found)])
+
+
+def kept_views(out: HostStack, keep: np.ndarray) -> HostStack:
+    """The views of ``out`` that ``keep`` marks, in a new stack, copied on several threads."""
+    selected = host_array((int(keep.sum()), *out.shape[1:]), mapped=False)
+    # Runs of consecutive kept views, cut to about 64 MiB: each piece one read and one write.
+    step = max(1, (64 << 20) // max(1, out[0].nbytes))
+    kept = np.flatnonzero(keep)
+    pieces: list[tuple[int, int, int]] = []
+    at = 0
+    for run in np.split(kept, np.flatnonzero(np.diff(kept) > 1) + 1):
+        for k in range(0, len(run), step):
+            count = min(step, len(run) - k)
+            pieces.append((at, int(run[k]), count))
+            at += count
+
+    def copy(at: int, first: int, count: int) -> None:
+        store(selected[at : at + count], host_block(out, slice(first, first + count), slice(None)))
+
+    with (
+        progress.task("correction", "kept views", len(pieces), "view batches"),
+        ThreadPoolExecutor(HOST_THREADS, thread_name_prefix="tomojax-copy") as pool,
+    ):
+        for done in [pool.submit(copy, *piece) for piece in pieces]:
+            done.result()
+            progress.step("view batches")
+    return selected
 
 
 def spread(
@@ -157,7 +219,7 @@ def spread(
     unit: str,
     preparing: str,
 ) -> np.ndarray:
-    """Run ``work`` on each batch on the run's devices, two at a time on each; sum what it found.
+    """Run ``work`` on each batch on the run's devices, four at a time on a GPU; sum its counts.
 
     ``batches`` is consumed on the caller and ``work(first, stop, batch)`` runs on
     a worker thread whose default device is one of :func:`run_devices`, returning
@@ -166,7 +228,12 @@ def spread(
     reported as ``preparing``.
     """
     devices = run_devices()
-    workers = 2 * len(devices)
+    # Four batches on each accelerator: a batch's upload, download and file write
+    # take longer than its computation, so several overlap on each device.
+    # On the CPU, one at a time: an FFT in XLA's CPU runtime waits for parallel
+    # work from the thread pool that runs the programs, so as many concurrent FFT
+    # programs as the pool has threads (Paganin batches) wait on each other forever.
+    workers = 1 if devices[0].platform == "cpu" else 4 * len(devices)
     tally = np.zeros(found, np.int64)
     place = threading.local()
     order = count()
@@ -213,6 +280,7 @@ def fit_row_slabs[F: Fit](
     fit: Callable[[int, int, np.ndarray], F],
     *,
     parts: Sequence[str | Step],
+    reach: int = 0,
     progressed: Callable[[int], None] | None = None,
 ) -> F:
     """Fit every slab of rows of a stack on the run's devices; the fits joined along rows.
@@ -221,9 +289,10 @@ def fit_row_slabs[F: Fit](
     itemsize. ``read(first, stop)`` returns rows ``first:stop`` of every view as
     a host array; it is called on one thread, one block at a time. ``fit(first,
     stop, raw)`` fits that slab on the calling thread's default device and
-    returns arrays with the slab's rows first. ``progressed(stop)`` is called on
-    the caller once rows up to ``stop`` have been read. ``parts`` name the fits
-    for progress. The joined fits are host arrays.
+    returns arrays with the slab's rows first; ``raw`` also holds the ``reach``
+    rows on each side of the slab that the detector has. ``progressed(stop)`` is
+    called on the caller once rows up to ``stop`` have been read. ``parts`` name
+    the fits for progress. The joined fits are host arrays.
     """
     views, rows, cols, itemsize = source
     slab = slab_rows(views, rows, cols, 1)
@@ -234,14 +303,22 @@ def fit_row_slabs[F: Fit](
         fitted[first] = jax.device_get(fit(first, stop, raw))
         return []
 
+    def around(first: int, stop: int) -> np.ndarray:
+        return read(max(0, first - reach), min(rows, stop + reach))
+
     def slabs() -> Generator[tuple[int, int, np.ndarray]]:
-        with closing(read_ahead(read, rows, block)) as blocks:
+        with closing(read_ahead(around, rows, block)) as blocks:
             for first, stop, raw in blocks:
                 if progressed is not None:
                     progressed(stop)
+                start = max(0, first - reach)  # the block's first row read
                 for at in range(first, stop, slab):
                     end = min(at + slab, stop)
-                    yield at, end, raw[:, at - first : end - first]
+                    yield (
+                        at,
+                        end,
+                        raw[:, max(0, at - reach) - start : min(rows, end + reach) - start],
+                    )
 
     with (
         correction_group(parts, range(0, rows, slab), "row batches", run_devices()),
