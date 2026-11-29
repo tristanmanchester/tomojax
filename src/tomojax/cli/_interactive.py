@@ -10,7 +10,7 @@ import numpy as np
 
 from tomojax import interactive
 from tomojax._loading.registration import unit_of
-from tomojax._scan.model import detector_window
+from tomojax._scan.model import Scan, detector_window
 from tomojax._workflow.operations import align_resolved, alignment_task
 from tomojax._workflow.planning import plane_dimension, resolve_reconstruction
 from tomojax.cli import execution as ex, operations as op, products as p
@@ -65,10 +65,41 @@ def correction_product(
     settings: dict[str, Any],
     context: ex.ExecutionContext,
 ) -> p.CorrectionResult:
-    """Publish native and binned rows in their own detector and acquisition coordinates.
+    """Publish a pair of registered detector bands or reconstructed middle slices.
 
     A scan's input rows are line integrals; raw frames' are counts.
     """
+    if command.reconstruct_slice:
+
+        def prepare(*pipeline: Step) -> Scan:
+            if isinstance(frames, Scan):
+                scan = (
+                    frames.corrected(*pipeline, views_per_batch=command.views_per_batch)
+                    if pipeline
+                    else frames
+                )
+                return scan.binned(command.binning)
+            return frames.corrected(
+                *pipeline,
+                epsilon=command.epsilon,
+                flat_weights=command.flat_weights,
+                binning=command.binning,
+                views_per_batch=command.views_per_batch,
+            )
+
+        corrected = prepare(*steps)
+        grid = corrected.grid
+        index = grid.nz // 2
+        plan = resolve_reconstruction(corrected, grid=grid, plane=("z", index))
+        method = plan.method
+        after_plane = _plane(plan, "z", index, context)
+        del plan, corrected
+        if steps:
+            plan = resolve_reconstruction(prepare(), method, grid=grid, plane=("z", index))
+            before_plane = _plane(plan, "z", index, context)
+        else:
+            before_plane = after_plane
+        return p.CorrectionResult(before_plane, after_plane)
     band = interactive.correction_preview(frames, command.rows, *steps, **settings)
     write = partial(stage_array, context)
     angles = np.asarray(frames.geometry.angles)
@@ -114,6 +145,21 @@ def correction_product(
     )
 
 
+def _plane(
+    plan: ResolvedReconstruction, axis: interactive.Axis, index: int, context: ex.ExecutionContext
+) -> Array:
+    grid = plan.scan.grid
+    unit = unit_of(plan.scan)
+    sample = registered_plane(
+        np.asarray(interactive.resolved_slice(plan, axis, index)),
+        volume_axes(grid, unit),
+        plane_dimension(grid, axis, index),
+        index,
+        unit,
+    )
+    return sample.store(partial(stage_array, context))
+
+
 def align_preview_product(
     command: op.AlignPreview,
     scan: tj.Scan,
@@ -128,31 +174,17 @@ def align_preview_product(
     grid = alignment.grid or scan.grid
     size = {"z": grid.nz, "y": grid.ny, "x": grid.nx}[axis]
     index = size // 2 if command.index is None else command.index
-    unit = unit_of(scan)
-    write = partial(stage_array, context)
-
-    def plane(item: tj.Scan) -> Array:
-        pixels = np.asarray(
-            interactive.resolved_slice(
-                resolve_reconstruction(item, grid=grid, plane=(axis, index)), axis, index
-            )
-        )
-        sample = registered_plane(
-            pixels,
-            volume_axes(grid, unit),
-            plane_dimension(grid, axis, index),
-            index,
-            unit,
-        )
-        return sample.store(write)
-
     poses: NDArray[np.float64] = np.abs(np.asarray(alignment.poses, dtype=np.float64))
     fitted = {
         "center": float(alignment.scan.detector.center[0]) / scan.detector.du * command.binning,
         "shift": float(np.max(poses[:, 3:], initial=0.0)),
         "rotation": float(np.max(poses[:, :3], initial=0.0)),
     }
-    return p.AlignPreviewResult(plane(scan), plane(alignment.scan), fitted)
+    before, after = (
+        _plane(resolve_reconstruction(item, grid=grid, plane=(axis, index)), axis, index, context)
+        for item in (scan, alignment.scan)
+    )
+    return p.AlignPreviewResult(before, after, fitted)
 
 
 def region_product(scan: tj.Scan, context: ex.ExecutionContext) -> ex.NewHandle:

@@ -34,7 +34,6 @@ impl AppState {
             };
             spatial && registered_plane_kind(array) == Some(plane)
         };
-        // Before and after planes: the one chosen.
         arrays
             .get(if self.preview_curtain() {
                 "after"
@@ -88,7 +87,8 @@ impl AppState {
                     "after"
                 } else {
                     &self.ui.preview_array
-                });
+                })
+                .filter(|a| a.axes.first().is_some_and(|axis| axis.name == "view"));
         }
         let project = self.project.as_ref()?;
         let asset = project.document.asset(self.model.active_asset.as_ref()?)?;

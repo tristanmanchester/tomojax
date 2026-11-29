@@ -64,6 +64,14 @@ impl Reader<'_> {
                     );
                 }
             }
+            Some("correction_preview") if product["views"].is_null() => {
+                for (key, title) in [
+                    ("before", "Slice before correction"),
+                    ("after", "Slice after correction"),
+                ] {
+                    out.push(self.product_panel(&product[key], title, None, roi).await?);
+                }
+            }
             Some("correction_preview") => {
                 let views = &product["views"];
                 let n = views["shape"][0].as_u64().context("Missing view count")? as usize;

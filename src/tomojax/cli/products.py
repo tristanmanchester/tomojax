@@ -124,11 +124,11 @@ class Sweep(Record, tag="sweep"):
 
 
 class CorrectionResult(Record, tag="correction_preview"):
-    """Registered measurements and retained original acquisition IDs."""
+    """Before and after correction, with retained view IDs for detector bands."""
 
     before: Array
     after: Array
-    views: Array
+    views: Array | None = None
 
 
 class AlignPreviewResult(Record, tag="align_preview"):

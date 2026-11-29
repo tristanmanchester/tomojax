@@ -685,7 +685,7 @@
     },
     "CorrectionResult": {
       "title": "CorrectionResult",
-      "description": "Registered measurements and retained original acquisition IDs.",
+      "description": "Before and after correction, with retained view IDs for detector bands.",
       "type": "object",
       "properties": {
         "type": {
@@ -700,14 +700,21 @@
           "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
         },
         "views": {
-          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+          "anyOf": [
+            {
+              "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "type",
         "before",
-        "after",
-        "views"
+        "after"
       ],
       "additionalProperties": false
     },

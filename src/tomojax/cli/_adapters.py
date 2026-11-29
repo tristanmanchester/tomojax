@@ -662,7 +662,9 @@ class Admission:
             raw=None,
             layout_only=self.validating,
         )
-        settings = arguments(operation, self.context, omit=("source", "rows", "paired"))
+        settings = arguments(
+            operation, self.context, omit=("source", "rows", "paired", "reconstruct_slice")
+        )
         steps = settings.pop("corrections")
         validated_views_per_batch(operation.views_per_batch)
         if isinstance(item, tj.Scan) and isinstance(operation, op.CorrectionPreview):

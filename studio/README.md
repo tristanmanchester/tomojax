@@ -92,7 +92,7 @@ Four interactive previews update automatically as you adjust settings, without a
 
 - **Slice preview:** reconstructs a single plane at its physical orientation.
 - **Center sweep:** evaluates one offset with the center slider, or an ordered list of signed detector offsets in pixels in **Centers**, so you can step through candidates and pick the sharpest rotation center.
-- **Correction preview:** switches between **Before correction** and **After correction** sinograms on a row band, keeping native count and corrected line-integral registrations separate.
+- **Correction preview:** in the Correct step, choose **Slice**, **Sinogram** or **Frames** and drag the line to compare corrections. Slice reconstructs the middle plane on both sides. For raw frames, the before slice uses flat- and dark-field calibration to convert counts to line integrals.
 - **Estimate support:** runs TomoJAX's calibrated laminography region estimator and displays its three orthogonal overlays and physical bounds.
 
 Changing a control supersedes any in-flight preview request while keeping the last image on screen until the new one arrives. Use **Stop** to cancel a preview, **Update preview** to rerun it, or **Keep result** to promote a preview into a durable project asset with its parameters and provenance.

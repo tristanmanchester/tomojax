@@ -241,7 +241,7 @@ pub enum Product {
     CorrectionPreview {
         before: ArrayDescriptor,
         after: ArrayDescriptor,
-        views: ArrayDescriptor,
+        views: Option<ArrayDescriptor>,
     },
     /// A binned copy's plane before and after alignment, and what the fit found: `center`
     /// in input detector pixels from the middle, the largest `shift` and `rotation`.
@@ -411,7 +411,7 @@ impl Product {
                 before,
                 after,
                 views,
-            } => vec![before, after, views],
+            } => [before, after].into_iter().chain(views).collect(),
             Self::VolumeCheck {
                 measured,
                 predicted,

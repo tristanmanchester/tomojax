@@ -60,24 +60,45 @@ fn planes_show_registered_scales_and_read_the_selected_box() {
 
 #[test]
 fn dragging_the_recipe_curtain_moves_the_split_in_correct_and_align() {
-    for align in [false, true] {
+    for (operation, view) in [
+        ("correct", PlaneKind::Sinogram),
+        ("correct", PlaneKind::Axial),
+        ("align", PlaneKind::Axial),
+    ] {
         let (directory, mut state) = registered_projection_fixture();
         let mut descriptor = state.active_projections().unwrap().clone();
         state.ui.workspace = Workspace::Prepare;
-        if align {
-            descriptor.axes[0].name = "center".into();
+        state.ui.operation = operation.into();
+        state.ui.main_view = view;
+        if view == PlaneKind::Axial {
+            use npyz::WriterBuilder;
+            let path = directory.path().join("slice.npy");
+            let mut writer = npyz::WriteOptions::new()
+                .default_dtype()
+                .shape(&[5, 8])
+                .writer(std::fs::File::create(&path).unwrap())
+                .begin_nd()
+                .unwrap();
+            for i in 0..40 {
+                writer.push(&(i as f32)).unwrap();
+            }
+            writer.finish().unwrap();
+            descriptor.storage =
+                serde_json::from_value(json!({"type":"npy", "path":path})).unwrap();
+            descriptor.shape.remove(0);
+            descriptor.axes.remove(0);
+            descriptor.axes[0].name = "y".into();
+            descriptor.axes[1].name = "x".into();
             descriptor.fixed = serde_json::from_value(
                 json!([{"name":"z","frame":"sample","unit":"mm","coordinate":1.0,"index":1}]),
             )
             .unwrap();
-            state.ui.main_view = PlaneKind::Axial;
-            state.ui.operation = "align".into();
-            state.preview_context.active = Some(crate::previews::PreviewKind::Align);
-        } else {
-            state.ui.operation = "correct".into();
-            state.preview_context.active = Some(crate::previews::PreviewKind::Corrections);
-            state.ui.main_view = PlaneKind::Sinogram;
         }
+        state.preview_context.active = Some(if operation == "align" {
+            crate::previews::PreviewKind::Align
+        } else {
+            crate::previews::PreviewKind::Corrections
+        });
         let mut before = descriptor.clone();
         let crate::protocol::Storage::Npy { path, .. } = &mut before.storage else {
             unreachable!()
@@ -99,6 +120,11 @@ fn dragging_the_recipe_curtain_moves_the_split_in_correct_and_align() {
         };
         let mut rt = window(state);
         let [x, y, w, h] = rect(&rt, "scientific-canvas-12");
+        if operation == "correct" {
+            for tab in ["view-slice", "view-sinogram", "view-frames"] {
+                assert!(rect(&rt, tab)[2] > 0.);
+            }
+        }
         let original = rt.state.split.as_ref().unwrap().1.values.clone();
         let at = [x + w / 2., y + h / 2.];
         rt.pointer_move(at[0], at[1]);
@@ -108,5 +134,13 @@ fn dragging_the_recipe_curtain_moves_the_split_in_correct_and_align() {
         rt.frame(1. / 60.);
         assert!(rt.state.ui.compare_split > 0.65);
         assert_ne!(rt.state.split.as_ref().unwrap().1.values, original);
+        if operation == "correct" && view == PlaneKind::Sinogram {
+            rt.state.ui.volume_mode = VolumeMode::ThreeD;
+            let [x, y, w, h] = rect(&rt, "view-slice");
+            rt.pointer_down(x + w / 2., y + h / 2.);
+            rt.pointer_up(x + w / 2., y + h / 2.);
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.ui.main_view, PlaneKind::Axial);
+        }
     }
 }

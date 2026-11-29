@@ -399,11 +399,12 @@ class CenterSweep(Slice, tag="center_sweep", kw_only=True):
 
 
 class CorrectionPreview(Correct, tag="correction_preview", kw_only=True):
-    """Inspect original view IDs and corrected rows in a binned half-open interval."""
+    """Compare corrections on detector rows or on a reconstructed middle slice."""
 
     rows: tuple[int, int]
     # Compare the retained input views on the same detector grid as the corrected rows.
     paired: bool = False
+    reconstruct_slice: bool = False
 
 
 class AlignPreview(AlignSettings, tag="align_preview", kw_only=True):
