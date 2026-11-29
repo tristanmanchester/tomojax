@@ -742,13 +742,13 @@ impl Session {
                     {
                         self.cancel(id, "canceled", "Session change canceled");
                     } else {
-                        if self.opts.session != session {
-                            self.opts.session = session;
-                            self.restart(
-                                resources.gpus == Some(0),
-                                "Updating the interactive allocation",
-                            );
-                        }
+                        // Restarting is what was asked for, even with the same resources: a
+                        // stuck allocation or a changed environment needs a new session.
+                        self.opts.session = session;
+                        self.restart(
+                            resources.gpus == Some(0),
+                            "Restarting the interactive session",
+                        );
                         self.finish(&reply,json!({"type":"session_allocation","resources":resources,"session":self.opts.session}));
                     }
                 }

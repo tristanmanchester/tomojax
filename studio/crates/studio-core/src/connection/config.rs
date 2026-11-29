@@ -26,6 +26,25 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Whether a running connection made from `self` already runs as `other` says: the
+    /// same hosts, interpreter, session launcher, job launcher and job options. The
+    /// remembered site resources and the default results folder do not change it.
+    pub fn same_session(&self, other: &Self) -> bool {
+        (
+            &self.ssh,
+            &self.session,
+            &self.python,
+            &self.jobs,
+            &self.sbatch,
+        ) == (
+            &other.ssh,
+            &other.session,
+            &other.python,
+            &other.jobs,
+            &other.sbatch,
+        )
+    }
+
     pub fn load(name: &str) -> Result<Self, Failure> {
         if name == "local" {
             return Ok(Self {
@@ -222,5 +241,39 @@ impl Profile {
             }
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::Profile;
+
+    #[test]
+    fn a_new_interpreter_changes_the_running_session_and_a_results_folder_does_not() {
+        let base: Profile = serde_json::from_value(serde_json::json!({
+            "ssh": ["gateway", "host"],
+            "python": "/env/rc12/bin/python",
+            "jobs": "slurm",
+            "session": "srun -p k11 -u",
+            "results": "/visit/processing",
+        }))
+        .unwrap();
+        let mut moved = base.clone();
+        moved.results = Some("/visit/other".into());
+        assert!(base.same_session(&moved));
+        for change in [
+            serde_json::json!({"python": "/env/rc13/bin/python"}),
+            serde_json::json!({"session": "srun -p k11 --gres=gpu:1 -u"}),
+            serde_json::json!({"sbatch": "-p k11 -t 1:00:00"}),
+            serde_json::json!({"jobs": "process"}),
+        ] {
+            let mut value = serde_json::to_value(&base).unwrap();
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            let changed: Profile = serde_json::from_value(value).unwrap();
+            assert!(!base.same_session(&changed), "{change}");
+        }
     }
 }

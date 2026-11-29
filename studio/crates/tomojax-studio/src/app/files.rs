@@ -404,8 +404,16 @@ impl AppState {
             }
             Action::Save => {
                 let (name, profile) = self.connection_draft()?;
+                let before = Profile::load(&name).ok();
                 Profile::save(&name, self.files.original.as_ref(), &profile)
                     .map_err(|e| e.to_string())?;
+                // The project's own connection runs with what was saved: reconnect it, so a
+                // new interpreter or launcher is what the session and its jobs use.
+                if self.remote_project() == Some(name.as_str())
+                    && before.is_none_or(|before| !before.same_session(&profile))
+                {
+                    self.select_project_source();
+                }
                 self.file_action(Action::Connections(self.files.creating), tx)?;
             }
             Action::Retry => {
