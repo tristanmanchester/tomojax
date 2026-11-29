@@ -945,7 +945,7 @@ fn export_options_with_known_values_are_picked_by_name() {
         assert_eq!(find(&rt, &menu).label.as_deref(), Some("Automatic"));
         click(&mut rt, &menu);
         click(&mut rt, &format!("{menu}-{value}"));
-        rt.frame(2. / 60.);
+        rt.frame(1.);
         assert_eq!(find(&rt, &menu).label.as_deref(), Some(name));
         assert_eq!(rt.state.ui.export_edits[key].text, value);
     }
