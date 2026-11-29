@@ -1121,6 +1121,51 @@ fn align_presets_set_what_the_step_fits_and_keep_it_on_the_scan() {
 }
 
 #[test]
+fn the_load_step_asks_for_nothing_the_scan_already_answers() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    let mut rt = runtime(state, (1540., 1100.));
+    click(&mut rt, "step-open");
+    // What the file contains is the scan's own kind: Load has no control for it.
+    assert_eq!(
+        crate::forms::parameters(&rt.state.ui, &rt.state.catalog).err(),
+        None
+    );
+}
+
+#[test]
+fn an_unset_geometry_is_left_to_the_file() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    let mut rt = runtime(state, (1540., 1100.));
+    click(&mut rt, "step-open");
+    // The inspector before it has read this scan's geometry.
+    rt.state.ui.geometry = Default::default();
+    click(&mut rt, "step-reconstruct");
+    let scan = rt.state.recipe_scan().unwrap();
+    assert!(crate::app::recipe::load_settings(scan)["geometry"].is_null());
+    assert!(rt.state.edited_steps().is_empty());
+    // A project saved with an empty geometry opens the scan as the file records it.
+    let id = scan.id.clone();
+    let asset = rt
+        .state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap();
+    asset
+        .recipe
+        .edits
+        .insert("open".into(), serde_json::json!({"geometry": {"kind": ""}}));
+    let scan = rt.state.recipe_scan().unwrap();
+    assert!(crate::app::recipe::effective_open(scan)["geometry"].is_null());
+}
+
+#[test]
 fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     use studio_core::recipe::Step;
     let (_dir, mut state) = viewing_state();

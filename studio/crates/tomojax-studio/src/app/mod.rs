@@ -305,8 +305,9 @@ impl AppState {
             _ => self.ui.prepare_operation = operation.into(),
         }
         self.model.parameters = forms::initialize(&mut self.ui, &self.catalog, operation, values);
+        // What the file contains is the item's own kind unless the settings say otherwise.
         if operation == "open"
-            && values.is_none()
+            && values.is_none_or(|v| v.get("kind").is_none())
             && let Some(asset) = self
                 .model
                 .active_asset

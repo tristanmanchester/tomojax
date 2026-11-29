@@ -593,7 +593,8 @@ impl AppState {
         for key in ["kind", "tilt", "source_to_axis", "source_to_detector"] {
             fields.remove(key);
         }
-        if edit.kind != recorded_geometry(scan) {
+        // An inspector that has not read this scan yet has no geometry to give.
+        if !edit.kind.is_empty() && edit.kind != recorded_geometry(scan) {
             fields.insert("kind".into(), edit.kind.clone().into());
         }
         let number = |text: &rune::TextEdit| text.text.trim().parse::<f64>().ok();
@@ -692,12 +693,25 @@ pub(crate) fn effective_open(scan: &Asset) -> Value {
 
 /// What Load changes when opening the scan: its geometry and pixel size, over the file's.
 pub(crate) fn load_settings(scan: &Asset) -> Value {
-    scan.recipe
+    let mut load = scan
+        .recipe
         .edits
         .get(Step::Load.operation())
         .cloned()
         .filter(Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}))
+        .unwrap_or_else(|| serde_json::json!({}));
+    // An empty geometry type, as 1.0.0rc12 could save, is no choice: the file's stands.
+    if load.pointer("/geometry/kind").and_then(Value::as_str) == Some("")
+        && let Some(geometry) = load["geometry"].as_object_mut()
+    {
+        geometry.remove("kind");
+        if geometry.is_empty()
+            && let Some(load) = load.as_object_mut()
+        {
+            load.remove("geometry");
+        }
+    }
+    load
 }
 
 /// How many detector pixels a side the binned alignment preview combines: enough that its
