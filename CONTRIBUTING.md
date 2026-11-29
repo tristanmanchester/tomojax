@@ -50,8 +50,8 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 
 1. Update the version in `pyproject.toml` and add a `## <version> (<date>)` heading to `CHANGELOG.md`.
 2. Run `just ci` and `just test-cuda` on that commit, then push to `main`.
-3. Optionally run `gh workflow run Release` to publish `main` to TestPyPI after the same checks.
-4. Tag and push: `git tag v<version> && git push origin v<version>`. The release workflow runs the CPU gate and installed-package matrix, builds the `tomojax` wheel and sdist and the x86-64 and Arm64 Studio wheels and tarballs (bundling `tomojax-studio` and `tomojax-worker`, manylinux 2.28 with HDF5 statically linked), publishes to PyPI through the `pypi` environment (which only `v*` tags may deploy to), and creates the GitHub release with both sets of artifacts from the changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
+3. The push starts CI. Optionally run `gh workflow run Release --ref main` for TestPyPI. Release waits for CI on that commit and stages its tested distributions. If the artifacts have expired, rerun CI on that commit first.
+4. Tag the same commit with `git tag v<version> <commit> && git push origin v<version>`. Release checks the package version and requires a successful full CI run on that commit on `main`. It publishes the tested wheel and sdist and the Linux x86-64, Linux Arm64 and macOS Arm64 Studio wheels through the tag-restricted `pypi` environment. The GitHub release includes the Studio tarballs and the version's changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
 
 PyPI accepts each version once; fix a failed release with a new version number.
 
