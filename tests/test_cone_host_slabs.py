@@ -3,6 +3,7 @@
 from dataclasses import replace
 from importlib import import_module
 import os
+import threading
 import weakref
 
 import numpy as np
@@ -293,30 +294,35 @@ def test_row_reader_reads_each_row_once_per_sweep(host):
     assert len(reads) <= 4 * 4 + 1
 
 
-def test_cgls_lazy_rows_preserve_views_and_close_on_failure(monkeypatch, tmp_path):
-    host = import_module("tomojax.recon._cgls_host")
+def test_cgls_lazy_rows_preserve_views_and_close_on_failure(tmp_path):
     geometry = _geometry("cone")
     data = _data(geometry)
     cfg = CGLSConfig(iterations=2, backend="jax")
     output = np.memmap(tmp_path / "out", np.float32, "w+", shape=(9, 4, 5))
     expected, _ = cgls(geometry, GRID, DETECTOR, data, config=cfg, out=output)
     expected = expected.copy()
-    rows = _cone_slabs.RowReader(lambda first, stop: data[:, first:stop], data.shape)
+    workers = set(threading.enumerate())
+    descriptors = len(os.listdir("/dev/fd"))
+    fail = False
+
+    def read(first, stop):
+        if fail:
+            raise OSError("unreadable detector band")
+        return data[:, first:stop]
+
+    rows = _cone_slabs.RowReader(read, data.shape)
     result, _ = cgls(geometry, GRID, DETECTOR, rows, config=cfg, out=output)
     np.testing.assert_allclose(result, expected, atol=1e-6)
-    assert rows._worker is None
-    closed = []
-    original = _cone_slabs.HostVolume.close
+    assert set(threading.enumerate()) <= workers
+    assert len(os.listdir("/dev/fd")) <= descriptors
 
-    def close(volume):
-        original(volume)
-        closed.append(volume._file)
-
-    monkeypatch.setattr(_cone_slabs.HostVolume, "close", close)
-    monkeypatch.setattr(host._HostCGLS, "gradient", lambda _: (_ for _ in ()).throw(RuntimeError()))
-    with pytest.raises(RuntimeError):
+    fail = True
+    with pytest.raises(OSError, match="unreadable detector band") as caught:
         cgls(geometry, GRID, DETECTOR, rows, config=cfg, out=output)
-    assert closed == [None] * 4
+    # Keeping the traceback alive must not keep workers or scratch files open.
+    assert caught.value.__traceback__ is not None
+    assert set(threading.enumerate()) <= workers
+    assert len(os.listdir("/dev/fd")) <= descriptors
 
 
 @pytest.mark.parametrize("depth", [2, 9])
