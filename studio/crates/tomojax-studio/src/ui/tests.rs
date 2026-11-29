@@ -1062,3 +1062,33 @@ fn a_step_edit_stays_on_the_scan_and_the_run_carries_every_step() {
     assert_eq!(last["method"], "sirt");
     assert!(job.script.is_some(), "the run is captured as one script");
 }
+
+#[test]
+fn a_recipe_step_switches_views_in_place_of_thumbnails_and_keeps_its_run() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Reconstruct;
+    state.ui.main_view = PlaneKind::Axial;
+    state.model.backend.ready = true;
+    state.model.preview = Some(PreviewView {
+        operation: "slice".into(),
+        phase: crate::previews::PreviewPhase::Ready,
+        has_image: true,
+        ..Default::default()
+    });
+    let mut rt = runtime(state, (1540., 980.));
+    let keys: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+    assert!(
+        !keys.iter().any(|k| k == "linked-views"),
+        "no thumbnail strip"
+    );
+    assert!(keys.iter().any(|k| k == "view-slice"));
+    assert!(
+        keys.iter().any(|k| k == "run-recipe"),
+        "a preview keeps the run"
+    );
+    assert!(!keys.iter().any(|k| k == "keep-preview"));
+    click(&mut rt, "view-sinogram");
+    assert_eq!(rt.state.ui.main_view, PlaneKind::Sinogram);
+    click(&mut rt, "display-toggle");
+    assert!(rt.state.ui.display_open);
+}

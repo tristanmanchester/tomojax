@@ -118,6 +118,8 @@ pub struct UiState {
     pub palette_open: bool,
     pub shortcuts_open: bool,
     pub advanced_open: bool,
+    /// The Display section above a recipe step's settings is open.
+    pub display_open: bool,
     pub import_copy: bool,
     pub compare_linked: bool,
     pub compare_plane: PlaneKind,
@@ -177,6 +179,7 @@ impl Default for UiState {
             palette_open: false,
             shortcuts_open: false,
             advanced_open: false,
+            display_open: false,
             import_copy: false,
             compare_linked: true,
             compare_plane: PlaneKind::Axial,

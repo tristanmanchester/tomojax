@@ -754,3 +754,71 @@ fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
         crate::app::recipe::StepState::Done
     );
 }
+
+#[test]
+#[ignore = "real step previews: each recipe step previews from its own settings"]
+fn each_recipe_step_previews_its_settings() {
+    use studio_core::recipe::Step;
+    let python = std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON");
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(directory.path(), true).unwrap());
+    state.demo = crate::app::Demo::Off;
+    state.startup_input = None;
+    state.engine = crate::app::session::Session::local(
+        Engine::spawn_through(PathBuf::from(python), &[], std::sync::Arc::new(|| {})).unwrap(),
+    );
+    let drive = |state: &mut AppState, what: &str, done: &dyn Fn(&AppState) -> bool| {
+        let until = Instant::now() + Duration::from_secs(180);
+        while !done(state) {
+            state.poll();
+            assert!(
+                Instant::now() < until,
+                "{what} timed out: {:?}; {:?}",
+                state.model.error,
+                state.model.preview
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    drive(&mut state, "start", &|state| state.model.backend.ready);
+    state.set_operation(
+        "simulate",
+        Some(&json!({"phantom":"shepp","size":16,"n_views":32,"seed":3})),
+    );
+    state.queue_operation("simulate").unwrap();
+    drive(&mut state, "simulation", &|state| {
+        state
+            .project
+            .as_ref()
+            .unwrap()
+            .document
+            .jobs
+            .iter()
+            .all(|job| !job.status.active())
+            && state.metadata_pending == 0
+    });
+    let scan = state.project.as_ref().unwrap().document.jobs[0]
+        .result
+        .clone()
+        .unwrap();
+    state.model.selected_assets = [scan.clone()].into();
+    state.model.active_asset = Some(scan);
+    state.refresh_model();
+    state.set_workspace(Workspace::Prepare);
+    for (step, operation) in [
+        (Step::Correct, "correction_preview"),
+        (Step::Align, "center_sweep"),
+        (Step::Reconstruct, "slice"),
+    ] {
+        state.show_step(step);
+        drive(&mut state, operation, &|state| {
+            state
+                .model
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.operation == operation && p.has_image)
+        });
+        assert!(state.model.error.is_none(), "{:?}", state.model.error);
+    }
+}

@@ -33,7 +33,11 @@ pub fn workspace(state: &AppState) -> El {
     if super::steps::shows_recipe(state) {
         center = center.child(super::steps::strip(state));
     }
-    if state.model.preview.is_some() {
+    // A recipe step's preview speaks up only while it works or when it fails.
+    if let Some(preview) = &state.model.preview
+        && (!super::steps::shows_recipe(state)
+            || preview.phase != crate::previews::PreviewPhase::Ready)
+    {
         center = center.child(super::preview::status_bar(state));
     }
     let kind = state.ui.main_view;
@@ -51,6 +55,26 @@ pub fn workspace(state: &AppState) -> El {
         true,
     ));
     main = main.child(image_footer(state, kind));
+    // While the scan's run is going, its live preview takes the image's place.
+    let running = super::steps::shows_recipe(state)
+        && studio_core::recipe::Step::ALL
+            .into_iter()
+            .any(|s| state.step_state(s) == crate::app::recipe::StepState::Running);
+    if running && (state.live.frame().is_some() || state.live.loading()) {
+        center = center.child(
+            col()
+                .key("live-run")
+                .grow(1.)
+                .min_h(180.)
+                .w_full()
+                .padding(16.)
+                .radius(10.)
+                .fill(paper())
+                .border(1., line())
+                .child(super::progress::live(state, false)),
+        );
+        return center;
+    }
     center = center.child(main);
     let candidates = if state
         .model
@@ -124,7 +148,7 @@ pub fn workspace(state: &AppState) -> El {
                 ),
         );
     }
-    if count > 1 {
+    if count > 1 && !super::steps::shows_recipe(state) {
         center = center.child(strip);
     }
     center
@@ -247,6 +271,47 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
         .planes
         .get(&PlaneKind::Volume)
         .is_some_and(|p| p.available);
+    if super::steps::shows_recipe(state) {
+        // A recipe step switches between the views it is judged in, in place of thumbnails.
+        let views: Vec<_> = [
+            (PlaneKind::Axial, "Slice"),
+            (PlaneKind::Projection, "Frames"),
+            (PlaneKind::Sinogram, "Sinogram"),
+        ]
+        .into_iter()
+        .filter(|(plane, _)| state.model.planes.get(plane).is_some_and(|p| p.available))
+        .map(|(plane, title)| {
+            Segment::new(
+                format!("view-{}", title.to_lowercase()),
+                title,
+                plane == kind,
+                UiAction::SetMainView(plane),
+            )
+        })
+        .collect();
+        if views.len() > 1 {
+            toolbar = toolbar.child(canvas_segments(views));
+        }
+        // Correct compares the frames before and after its corrections.
+        if !state.model.preview_choices.is_empty() {
+            toolbar = toolbar.child(canvas_segments(
+                state
+                    .model
+                    .preview_choices
+                    .iter()
+                    .map(|(value, title)| {
+                        let title = title.split_whitespace().next().unwrap_or(title).to_owned();
+                        Segment::new(
+                            format!("preview-array-{value}"),
+                            title,
+                            state.ui.preview_array == *value,
+                            UiAction::SetPreviewArray(value.clone()),
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+    }
     if volume_available {
         let volume = kind == PlaneKind::Volume;
         toolbar = toolbar.child(canvas_segments(vec![

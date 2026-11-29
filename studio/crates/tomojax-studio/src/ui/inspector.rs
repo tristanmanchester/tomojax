@@ -65,6 +65,8 @@ fn processing(state: &AppState) -> El {
     let mut body = col().gap(18.).w_full();
     if state.current_step().is_none() {
         body = body.child(operation_selector(state));
+    } else {
+        body = body.child(display_section(state));
     }
     if state.ui.operation == "open" {
         body = body
@@ -533,6 +535,51 @@ fn explore(state: &AppState) -> El {
         content = content.child(section);
     }
     content
+}
+
+/// The display window above a recipe step's settings, folded to one line until opened.
+fn display_section(state: &AppState) -> El {
+    let open = state.ui.display_open;
+    let (low, high) = (state.window.field(0), state.window.field(1));
+    let unit = state
+        .model
+        .planes
+        .get(&state.ui.main_view)
+        .map(|p| unit_name(&p.units).to_owned())
+        .unwrap_or_default();
+    let mut colormap = state.ui.display.colormap.clone();
+    if let Some(first) = colormap.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let summary = if low.text.is_empty() {
+        colormap
+    } else {
+        format!("{colormap} · {} to {} {unit}", low.text, high.text)
+    };
+    let mut section = col().key("display-section").w_full().gap(10.).child(
+        row()
+            .key("display-toggle")
+            .role("button")
+            .label("Display")
+            .focusable(true)
+            .expanded(open)
+            .w_full()
+            .h(30.)
+            .gap(8.)
+            .items_center()
+            .radius(6.)
+            .hover(forest().alpha(0.05))
+            .focus_ring(2., 0., forest())
+            .on_press(|s: &mut AppState| s.ui.display_open = !s.ui.display_open)
+            .child(strong("Display", 12., muted()))
+            .child(spacer())
+            .child(number(summary, 11.5, ink()).min_w(0.).truncate())
+            .child(icon(if open { Icon::Up } else { Icon::Down }, 13., muted())),
+    );
+    if open {
+        section = section.child(display(state));
+    }
+    section.child(separator())
 }
 
 fn display(state: &AppState) -> El {

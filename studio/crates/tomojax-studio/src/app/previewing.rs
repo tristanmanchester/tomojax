@@ -69,6 +69,72 @@ pub(crate) fn kind(operation: &str) -> Option<PreviewKind> {
 }
 
 impl AppState {
+    /// The preview a recipe step shows as its settings change: Correct a row of corrected
+    /// projections, Reconstruct the middle slice, and Align with only the centre to fit a sweep
+    /// of trial centres reconstructed with the scan's Reconstruct settings.
+    fn step_preview(&self) -> Option<(PreviewKind, Result<Value, String>)> {
+        let step = self.current_step()?;
+        let scan = self.recipe_scan()?;
+        let rows = self
+            .model
+            .active()
+            .and_then(|a| a.shape.get(1).copied())
+            .filter(|&r| r > 0)
+            .unwrap_or(2);
+        let middle = rows / 2;
+        let plane = |mut settings: Value| {
+            if settings.is_object() {
+                settings["axis"] = json!("z");
+                settings["index"] = json!(middle);
+            }
+            settings
+        };
+        let preview = |kind: PreviewKind, settings: Result<Value, String>| {
+            // A preview accepts its step's settings less those only a job takes.
+            let schema = self
+                .catalog
+                .definition(&forms::definition(kind.operation()))
+                .map(|d| d["properties"].clone());
+            let settings = settings.map(|mut settings| {
+                if let (Some(map), Some(Value::Object(known))) = (settings.as_object_mut(), schema)
+                {
+                    map.retain(|key, _| known.contains_key(key));
+                }
+                settings
+            });
+            (kind, settings)
+        };
+        let (kind, settings) = match step {
+            studio_core::recipe::Step::Correct => (
+                PreviewKind::Corrections,
+                forms::parameters(&self.ui, &self.catalog).map(|mut settings| {
+                    // A band of rows around the middle: enough to see a frame's corrected
+                    // detector and each row's sinogram, cheap at any scan size.
+                    let half = (rows / 8).clamp(1, 16);
+                    settings["rows"] =
+                        json!([middle.saturating_sub(half), (middle + half).min(rows)]);
+                    settings
+                }),
+            ),
+            studio_core::recipe::Step::Reconstruct => (
+                PreviewKind::Slice,
+                forms::parameters(&self.ui, &self.catalog).map(plane),
+            ),
+            studio_core::recipe::Step::Align => {
+                let fit = forms::parameters(&self.ui, &self.catalog).ok()?["fit"].clone();
+                if fit != json!("center") {
+                    return None;
+                }
+                let mut settings =
+                    plane(self.step_settings(scan, studio_core::recipe::Step::Reconstruct));
+                settings["centers"] = json!([-8., -4., 0., 4., 8.]);
+                (PreviewKind::Centers, Ok(settings))
+            }
+            _ => return None,
+        };
+        Some(preview(kind, settings))
+    }
+
     pub(crate) fn pending_preview_plane(
         &self,
     ) -> Option<&std::sync::Arc<crate::imaging::PlaneData>> {
@@ -130,7 +196,10 @@ impl AppState {
             self.ui.workspace,
             Workspace::Prepare | Workspace::Reconstruct
         );
-        let active = processing.then(|| kind(&self.ui.operation)).flatten();
+        let step_preview = processing.then(|| self.step_preview()).flatten();
+        let active = processing
+            .then(|| kind(&self.ui.operation).or(step_preview.as_ref().map(|(k, _)| *k)))
+            .flatten();
         let mut changed = false;
         if self.preview_context.active != active {
             // Leaving a preview's form stops its request, which would otherwise
@@ -185,7 +254,10 @@ impl AppState {
 
         if let Some(kind) = active {
             let input = self.current_form_input();
-            let parameters = forms::parameters(&self.ui, &self.catalog);
+            let parameters = match step_preview {
+                Some((_, parameters)) => parameters,
+                None => forms::parameters(&self.ui, &self.catalog),
+            };
             let mut message = None;
             if input.is_none() {
                 message = Some("Select a scan to preview".to_owned());
@@ -211,7 +283,12 @@ impl AppState {
                     self.preview_context.signature = signature.clone();
                     // The pending image has no pixels from a previous parameter value.
                     self.ui.main_view = if kind == PreviewKind::Corrections {
-                        PlaneKind::Projection
+                        // Rings and stripes show plainest in the sinogram.
+                        if self.current_step().is_some() {
+                            PlaneKind::Sinogram
+                        } else {
+                            PlaneKind::Projection
+                        }
                     } else {
                         match parameters["axis"].as_str().unwrap_or("z") {
                             "x" => PlaneKind::Sagittal,

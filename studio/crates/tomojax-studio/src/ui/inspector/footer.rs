@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) fn footer(state: &AppState) -> El {
-    if state.model.preview.is_some() {
+    // A recipe step previews as you edit, and runs from its own panel.
+    if state.model.preview.is_some() && state.current_step().is_none() {
         return crate::ui::preview::footer(state);
     }
     let mut content = col().px(22.).py(18.).gap(8.).fill(paper());
