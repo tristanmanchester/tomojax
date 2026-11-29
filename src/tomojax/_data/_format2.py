@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from enum import StrEnum
 import json
@@ -18,7 +20,7 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core.geometry.base import Detector, Grid
-from tomojax.core.host_volume import InputMapping, release_planes
+from tomojax.core.host_volume import InputMapping, fetch, release_planes, write_at
 from tomojax.core.input_files import input_hdf5
 from tomojax.core.registration import (
     pose_columns,
@@ -42,6 +44,8 @@ if TYPE_CHECKING:
 
 
 _TILE_BYTES = 32 << 20
+# Threads writing tiles of a contiguous dataset at their offsets.
+_WRITERS = 8
 
 
 class Member(StrEnum):
@@ -92,16 +96,58 @@ def same_signal(file: h5py.File, selected: h5py.Dataset, recorded: str | None) -
 
 
 def copy_pixels(target: h5py.Dataset, source: np.ndarray | jax.Array) -> None:
+    """Copy ``source`` into the new dataset ``target`` a tile of planes at a time.
+
+    A contiguous dataset in a file without HDF5's raw-data sieve is written at
+    its byte offset by several threads at once, and a source held in a work file
+    is read from it by position: one HDF5 writer reading through a memory map
+    took five minutes for a 177 GB scan on GPFS.
+    """
     plane = math.prod(target.shape[1:]) * target.dtype.itemsize
     depth = max(1, _TILE_BYTES // max(1, plane))
-    with progress.task("write", str(target.name), math.ceil(target.shape[0] / depth), "slabs"):
-        for first in range(0, target.shape[0], depth):
-            stop = min(first + depth, target.shape[0])
-            target[first:stop] = np.asarray(source[first:stop])
-            if isinstance(source, np.ndarray):
-                release_planes(source, first, stop)
-            progress.step("slabs")
-            progress.check_canceled()
+    starts = range(0, target.shape[0], depth)
+    offset: int | None = target.id.get_offset()
+    file = target.file
+    direct = (
+        hasattr(os, "pwrite")
+        and file.driver == "sec2"
+        and file.id.get_access_plist().get_sieve_buf_size() == 0
+        and not target.id.get_create_plist().get_external_count()
+    )
+    with progress.task("write", str(target.name), len(starts), "slabs"):
+        if not (direct and isinstance(source, np.ndarray) and offset is not None):
+            for first in starts:
+                stop = min(first + depth, target.shape[0])
+                target[first:stop] = np.asarray(source[first:stop])
+                if isinstance(source, np.ndarray):
+                    release_planes(source, first, stop)
+                progress.step("slabs")
+                progress.check_canceled()
+            return
+        file.flush()
+        descriptor: int = file.id.get_vfd_handle()
+
+        def write(first: int) -> None:
+            part = source[first : first + depth]
+            values = fetch(part, np.empty(part.shape, target.dtype))
+            write_at(descriptor, values, offset + first * plane)
+            release_planes(source, first, first + len(part))
+
+        with ThreadPoolExecutor(_WRITERS, thread_name_prefix="tomojax-write") as pool:
+            pending: deque[Future[None]] = deque()
+            try:
+                for first in starts:
+                    pending.append(pool.submit(write, first))
+                    if len(pending) >= 2 * _WRITERS:
+                        pending.popleft().result()
+                        progress.step("slabs")
+                        progress.check_canceled()
+                while pending:
+                    pending.popleft().result()
+                    progress.step("slabs")
+            finally:
+                for waiting in pending:
+                    _ = waiting.cancel()
 
 
 def nxdata(
