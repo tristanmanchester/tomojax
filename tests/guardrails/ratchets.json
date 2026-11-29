@@ -60,7 +60,7 @@
     "reportAny": 5278,
     "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
-    "reportUnknownArgumentType": 879,
+    "reportUnknownArgumentType": 878,
     "reportUnknownMemberType": 1697,
     "reportUnknownVariableType": 989,
     "reportUnusedCallResult": 119

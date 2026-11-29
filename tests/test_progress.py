@@ -965,7 +965,7 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
     assert set(threading.enumerate()) <= workers
 
 
-def test_canceling_a_correction_drains_the_already_submitted_host_copy(monkeypatch):
+def test_canceling_a_correction_downloads_every_batch_already_corrected(monkeypatch):
     import importlib
 
     from tomojax.corrections import correct_frames
@@ -977,10 +977,7 @@ def test_canceling_a_correction_drains_the_already_submitted_host_copy(monkeypat
     class Download:
         def __init__(self, data):
             self.data = data
-
-        def copy_to_host_async(self):
             submitted.append(self)
-            self.data.copy_to_host_async()
 
         def __array__(self, dtype=None, copy=None):
             received.append(self)
@@ -1010,7 +1007,8 @@ def test_canceling_a_correction_drains_the_already_submitted_host_copy(monkeypat
             views_per_batch=1,
         )
     validate_tree(events)
-    assert received == submitted
+    # Batches run on several workers: none left on a device, in whatever order.
+    assert sorted(map(id, received)) == sorted(map(id, submitted))
     assert events[-1].status == "canceled"
 
 

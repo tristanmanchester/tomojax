@@ -136,7 +136,6 @@ def correct_host_views(
 
     def work(first: int, stop: int, values: np.ndarray) -> list[int]:
         done = run(values)
-        copies.start(done[0])
         sums = [int(value) for value in done[1:]]
         copies.into(target[first:stop], done[0])
         release_planes(target, first, stop)

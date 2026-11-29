@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from contextlib import AbstractContextManager, contextmanager
 import math
 from typing import TYPE_CHECKING, Protocol, TypeGuard
 
@@ -49,26 +49,22 @@ def _shaped(value: object) -> TypeGuard[_Shaped]:
 
 
 class HostCopies(AbstractContextManager["HostCopies"]):
-    """Join every submitted download before its producer releases its buffers.
+    """Copy device batches into host targets in bands on several threads.
 
-    Downloads land in their host targets in bands on several threads: filling a
-    new host stack is bound by first-touch page faults, which one core takes in
-    turn. Bands are of whole views where there are enough views, so that each
-    band of a stack in a file is one write.
+    Filling a new host stack is bound by first-touch page faults, which one core
+    takes in turn. Bands are of whole views where there are enough views, so
+    that each band of a stack in a file is one write. The download itself runs
+    on the calling thread without holding Python's interpreter lock, so callers
+    copy from several threads; an asynchronous start held the lock for the whole
+    transfer and stalled every other reader and writer.
     """
 
     def __init__(self) -> None:
-        self.pending: dict[int, jax.Array] = {}
         self.pool = ThreadPoolExecutor(HOST_THREADS, thread_name_prefix="tomojax-copy")
 
-    def start(self, batch: jax.Array) -> None:
-        self.pending[id(batch)] = batch
-        batch.copy_to_host_async()
-
     def into(self, target: np.ndarray, batch: jax.Array) -> None:
-        """Copy the submitted ``batch`` into ``target``, a host array of its shape."""
+        """Copy ``batch`` into ``target``, a host array of its shape."""
         host: np.ndarray = np.asarray(batch)
-        del self.pending[id(batch)]
         parts = min(HOST_THREADS, host.nbytes // _COPY_BYTES)
         axis = int(len(target) < min(parts, len(target[0])))
 
@@ -86,11 +82,6 @@ class HostCopies(AbstractContextManager["HostCopies"]):
         traceback: TracebackType | None,
     ) -> None:
         self.pool.shutdown()
-        for batch in self.pending.values():
-            # A failed device operation must not mask a handler's exception.
-            with suppress(Exception) if error is not None else nullcontext():
-                _ = np.asarray(batch)
-        self.pending.clear()
 
 
 def bands(extent: int, parts: int) -> list[slice[int, int, None]]:

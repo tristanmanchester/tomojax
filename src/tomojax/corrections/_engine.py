@@ -637,7 +637,6 @@ def correct_view_batches(
             held.flats, held.dark, held.usable, weights=held.weights, fill_gaps=fill_gaps,
             fits=held.fits, **settings,
         )  # fmt: skip
-        copies.start(done[0])
         found = [int(b) for b in done[1:]]
         copies.into(out[start:stop], done[0])
         release_planes(out, start, stop)
