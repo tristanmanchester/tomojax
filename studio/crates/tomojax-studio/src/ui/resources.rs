@@ -5,19 +5,22 @@ use crate::app::resources::{ResourceForm, Target};
 use studio_core::resources::{Partition, Resources, duration, slurm_gb};
 
 pub(super) fn queue_label(label: &str, action: &UiAction, r: Option<&Resources>) -> String {
-    if matches!(action, UiAction::QueueOperation(_) | UiAction::QueueExport)
-        && let Some(r) = r
-    {
+    let verb = match action {
+        UiAction::QueueOperation(_) | UiAction::QueueExport => "Queue",
+        UiAction::RunRecipe => "Run",
+        _ => return label.into(),
+    };
+    if let Some(r) = r {
         if let Some(partition) = &r.partition {
             return match r.gpus {
-                Some(0) => format!("Queue on {partition} · CPU"),
-                Some(1) => format!("Queue on {partition} · 1 GPU"),
-                Some(n) => format!("Queue on {partition} · {n} GPUs"),
-                None => format!("Queue on {partition}"),
+                Some(0) => format!("{verb} on {partition} · CPU"),
+                Some(1) => format!("{verb} on {partition} · 1 GPU"),
+                Some(n) => format!("{verb} on {partition} · {n} GPUs"),
+                None => format!("{verb} on {partition}"),
             };
         }
         if let Some(device) = &r.device {
-            return format!("Queue on {}", device.split(':').next().unwrap_or(device));
+            return format!("{verb} on {}", device.split(':').next().unwrap_or(device));
         }
     }
     label.into()

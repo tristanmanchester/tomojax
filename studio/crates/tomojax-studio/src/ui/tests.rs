@@ -1211,6 +1211,28 @@ fn previews_of_raw_frames_carry_the_correct_steps_corrections() {
 }
 
 #[test]
+fn the_run_panels_resources_run_the_whole_recipe() {
+    let (_dir, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Prepare;
+    state.model.backend.ready = true;
+    let mut rt = runtime(state, (1540., 1100.));
+    // Changing the run's resources from Load runs the recipe, not Load's own form.
+    click(&mut rt, "step-open");
+    let (base, ready, action) = rt.state.queue_action(studio_core::recipe::RUN);
+    assert!(matches!(action, UiAction::RunRecipe), "{action:?}");
+    assert!(ready);
+    let r = studio_core::resources::Resources {
+        partition: Some("k11".into()),
+        gpus: Some(4),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::resources::queue_label(base, &action, Some(&r)),
+        "Run on k11 · 4 GPUs"
+    );
+}
+
+#[test]
 fn load_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
     let (_dir, mut state) = viewing_state();
     state.ui.workspace = Workspace::Prepare;

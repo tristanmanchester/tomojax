@@ -65,6 +65,16 @@ impl AppState {
             };
             return (label, ready, UiAction::Export(format.into()));
         }
+        if operation == studio_core::recipe::RUN {
+            // The Run panel's resources run the scan's whole recipe, as its Run button does.
+            let ready = !self.data_offline()
+                && (self.model.backend.ready || self.detached_jobs())
+                && self.model.active().is_none_or(|a| !a.missing)
+                && self
+                    .recipe_scan()
+                    .is_some_and(|scan| self.geometry_missing(scan).is_none());
+            return ("Run", ready, UiAction::RunRecipe);
+        }
         let label = match operation {
             "open" => "Open selected scans",
             "reconstruct" => "Queue reconstruction",
