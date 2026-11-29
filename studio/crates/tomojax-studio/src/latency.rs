@@ -34,6 +34,8 @@ struct Frame {
     started: Option<Instant>,
     encoded: Instant,
     returned: Option<Instant>,
+    /// The 3D picture's framebuffer size, and whether it was a moving one.
+    picture: Option<((u32, u32), bool)>,
 }
 
 #[cfg(test)]
@@ -43,12 +45,15 @@ impl Frame {
             started: None,
             encoded,
             returned: None,
+            picture: None,
         }
     }
 }
 
 struct Recorder {
     file: std::fs::File,
+    /// When recording began: each line gives its input's time since.
+    began: Instant,
     waiting: Vec<Input>,
     /// The frame last encoded, by sequence number.
     encoded: Option<(u64, Frame)>,
@@ -62,6 +67,7 @@ thread_local! {
             let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
             Some(Recorder {
                 file,
+                began: Instant::now(),
                 waiting: Vec::new(),
                 encoded: None,
                 in_flight: HashMap::new(),
@@ -107,10 +113,9 @@ pub(crate) fn image(state: &AppState, view: PlaneKind) -> Shows {
 
 /// Adds the frame hooks that record latency, when it is being recorded.
 pub(crate) fn install(app: rune::App<AppState>) -> rune::App<AppState> {
-    if !recording() {
-        return app;
-    }
-    app.on_frame_encoded(|frame| {
+    // The 3D view keeps its frames within the display's refresh, whether or not this records.
+    let app = app.on_frame_encoded(|frame| {
+        tomojax_studio::volume::set_refresh(frame.refresh_hz());
         if frame.outcome() == rune::FrameOutcome::Drawn {
             RECORDER.with_borrow_mut(|r| {
                 if let Some(r) = r {
@@ -118,13 +123,17 @@ pub(crate) fn install(app: rune::App<AppState>) -> rune::App<AppState> {
                         started: frame.started(),
                         encoded: frame.at(),
                         returned: frame.present_returned(),
+                        picture: None,
                     };
                     r.encoded = Some((frame.seq(), times));
                 }
             });
         }
-    })
-    .on_frame_drawn(|runtime| {
+    });
+    if !recording() {
+        return app;
+    }
+    app.on_frame_drawn(|runtime| {
         let imaging = &runtime.state.imaging;
         let shown = |shows: Shows| match shows {
             Shows::Change => true,
@@ -132,7 +141,7 @@ pub(crate) fn install(app: rune::App<AppState>) -> rune::App<AppState> {
         };
         RECORDER.with_borrow_mut(|r| {
             if let Some(r) = r {
-                drawn(r, &shown);
+                drawn(r, &shown, tomojax_studio::volume::drawn_picture());
             }
         });
     })
@@ -146,7 +155,11 @@ pub(crate) fn install(app: rune::App<AppState>) -> rune::App<AppState> {
 }
 
 /// Moves the inputs this frame answers, by what it `shown`, onto it.
-fn drawn(recorder: &mut Recorder, shown: &dyn Fn(Shows) -> bool) {
+fn drawn(
+    recorder: &mut Recorder,
+    shown: &dyn Fn(Shows) -> bool,
+    picture: Option<((u32, u32), bool)>,
+) {
     let Some((seq, encoded)) = recorder.encoded else {
         return;
     };
@@ -168,7 +181,7 @@ fn drawn(recorder: &mut Recorder, shown: &dyn Fn(Shows) -> bool) {
         recorder
             .in_flight
             .entry(seq)
-            .or_insert((encoded, Vec::new()))
+            .or_insert((Frame { picture, ..encoded }, Vec::new()))
             .1
             .extend(answered);
     }
@@ -188,9 +201,13 @@ fn presented(recorder: &mut Recorder, seq: u64, at: Option<Instant>) {
         let present = at.map(|at| ms(input.at, at));
         let line = serde_json::json!({
             "input": input.kind,
+            "t": ms(recorder.began, input.at) / 1e3,
             "start_ms": frame.started.map(|t| ms(input.at, t)),
             "encode_ms": ms(input.at, frame.encoded),
             "submit_ms": frame.returned.map(|t| ms(input.at, t)),
+            "picture": frame.picture.map(|((w, h), moving)| serde_json::json!({
+                "size": [w, h], "moving": moving
+            })),
             "present_ms": present,
         });
         let _ = writeln!(recorder.file, "{line}");
@@ -207,6 +224,7 @@ mod tests {
         let log = tempfile::NamedTempFile::new().unwrap();
         let mut recorder = Recorder {
             file: log.reopen().unwrap(),
+            began: Instant::now(),
             waiting: Vec::new(),
             encoded: None,
             in_flight: HashMap::new(),
@@ -223,9 +241,9 @@ mod tests {
         }
         // The next frame shows the turn at once; the new slice is still being read.
         recorder.encoded = Some((1, Frame::at(after(5))));
-        drawn(&mut recorder, &|shows| shows == Shows::Change);
+        drawn(&mut recorder, &|shows| shows == Shows::Change, None);
         recorder.encoded = Some((2, Frame::at(after(21))));
-        drawn(&mut recorder, &|_| true);
+        drawn(&mut recorder, &|_| true, None);
         presented(&mut recorder, 2, Some(after(40)));
         presented(&mut recorder, 1, Some(after(24)));
         let lines: Vec<serde_json::Value> = std::fs::read_to_string(log.path())

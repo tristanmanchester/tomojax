@@ -58,7 +58,12 @@ pub(super) fn handle(
     let delta = [drag.dx - s.ui.drag_last[0], drag.dy - s.ui.drag_last[1]];
     s.ui.drag_last = [drag.dx, drag.dy];
     if delta != [0.; 2] {
-        crate::latency::input("drag", tx.input_time(), || crate::latency::Shows::Change);
+        let kind = match (pan, kind) {
+            (true, _) => "pan",
+            (false, PlaneKind::Volume) => "turn",
+            _ => "drag",
+        };
+        crate::latency::input(kind, tx.input_time(), || crate::latency::Shows::Change);
     }
     if !comparison && kind.axis().is_some() && s.ui.inspect_tool != InspectTool::Navigate && !pan {
         if drag.phase == Phase::Up && drag.cancelled() {

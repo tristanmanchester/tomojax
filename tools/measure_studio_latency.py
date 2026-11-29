@@ -41,7 +41,16 @@ hl.config({
 """
 
 # The main pane of each view: the 2D image or the 3D volume.
-PANES = {"Axial": "scientific-canvas-9", "Volume": "scientific-canvas-8"}
+# Each scene: the view its project opens on, and the controls its script points at.
+SCENES: dict[str, tuple[str, tuple[str, ...]]] = {
+    # Slice steps, then a crosshair drag.
+    "Axial": ("Axial", ("scientific-canvas-9",)),
+    # A turn of the 3D view, a pan, then zoom notches.
+    "Volume": ("Volume", ("scientific-canvas-8",)),
+    # Opens in 3D, so the volume refines at the 3D pane's size, then switches to the axial
+    # slice at once and steps through it while the refinement goes on behind.
+    "Refining": ("Volume", ("scientific-canvas-8", "thumbnail-Axial")),
+}
 
 
 def hyprctl(instance: str, *args: str) -> object:
@@ -190,22 +199,29 @@ def pane_centre(trace: Path, key: str) -> tuple[int, int] | None:
     return next((centre[i] for i, name in names.items() if name == key and i in centre), None)
 
 
-def script(view: str, at: tuple[int, int]) -> list[dict[str, object]]:
-    """Inputs for `view`, starting a second after the pointer arrives."""
-    x, y = at
+def script(scene: str, at: dict[str, tuple[int, int]]) -> list[dict[str, object]]:
+    """Inputs for `scene` at the controls' centres, starting a second after the pointer arrives."""
+    x, y = at["scientific-canvas-9" if scene == "Axial" else "scientific-canvas-8"]
     events: list[dict[str, object]] = [{"t": 0.0, "type": "move", "x": x, "y": y}]
-    if view == "Axial":
-        # Notches a quarter second apart step slices; then a drag moves the crosshair.
-        events += [
-            {"t": 1.0 + 0.25 * i, "type": "wheel", "x": x, "y": y, "dy": 120 * (-1) ** (i // 6)}
-            for i in range(24)
+
+    def notches(start: float, gap: float, count: int) -> list[dict[str, object]]:
+        return [
+            {"t": start + gap * i, "type": "wheel", "x": x, "y": y, "dy": 120 * (-1) ** (i // 6)}
+            for i in range(count)
         ]
-        events.append({"t": 8.0, "type": "drag", "x": x, "y": y, "dx": 200, "dy": 60, "dur": 1.5})
+
+    def drag(t: float, **extra: object) -> dict[str, object]:
+        return {"t": t, "type": "drag", "x": x, "y": y, "dx": 300, "dy": 80, "dur": 1.5, **extra}
+
+    if scene == "Axial":
+        events += [*notches(1.0, 0.25, 24), drag(8.0)]
+    elif scene == "Volume":
+        events += [drag(1.0), drag(3.0, button="middle"), *notches(5.0, 0.25, 24)]
     else:
-        events.append({"t": 1.0, "type": "drag", "x": x, "y": y, "dx": 300, "dy": 80, "dur": 1.5})
+        tx, ty = at["thumbnail-Axial"]
         events += [
-            {"t": 3.5 + 0.25 * i, "type": "wheel", "x": x, "y": y, "dy": 120 * (-1) ** (i // 6)}
-            for i in range(24)
+            {"t": 0.2, "type": "drag", "x": tx, "y": ty, "dx": 0, "dy": 0, "dur": 0.02},
+            *notches(1.0, 0.4, 40),
         ]
     return events
 
@@ -272,29 +288,34 @@ def measure(
     try:
         settings = {"TOMOJAX_STUDIO_SETTINGS": str(root / "settings")}
         # Where the pane is, from a traced launch.
-        located = copy_project(template, root / "located", size, view)
+        opens, keys = SCENES[view]
+        located = copy_project(template, root / "located", size, opens)
         trace = root / "trace.jsonl"
         app = studio(binary, display, located, settings, "--native", "--trace", str(trace))
         try:
-            at = cast(
-                "tuple[int, int]",
-                wait_for("the pane", lambda: pane_centre(trace, PANES[view])),
-            )
+
+            def found() -> dict[str, tuple[int, int]] | None:
+                centres = {key: pane_centre(trace, key) for key in keys}
+                return {k: c for k, c in centres.items() if c} if all(centres.values()) else None
+
+            _ = wait_for("the controls", found)
             time.sleep(1)
-            at = pane_centre(trace, PANES[view]) or at
+            at = cast("dict[str, tuple[int, int]]", found())
         finally:
             stop(app)
         # The measured launch, untraced.
-        project = copy_project(template, root / "measured", size, view)
+        project = copy_project(template, root / "measured", size, opens)
         log = root / "latency.jsonl"
         output = root / "studio.log"
         extra = {**settings, "TOMOJAX_STUDIO_LATENCY": str(log)}
         app = studio(binary, display, project, extra, log=output)
         try:
             origin = display.origin(app.pid)
-            time.sleep(8 if template is None else 20)
+            # The refinement scene starts while the volume still loads; the others once settled.
+            time.sleep(3 if view == "Refining" else 8 if template is None else 20)
             moves = root / "script.json"
-            _ = moves.write_text(json.dumps(script(view, (origin[0] + at[0], origin[1] + at[1]))))
+            placed = {k: (origin[0] + x, origin[1] + y) for k, (x, y) in at.items()}
+            _ = moves.write_text(json.dumps(script(view, placed)))
             env = dict(os.environ, WAYLAND_DISPLAY=display.socket)
             _ = subprocess.run(
                 [str(driver), str(moves), f"{display.size[0]}x{display.size[1]}"],
@@ -349,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument("--binary", type=Path)
     _ = parser.add_argument("--size", type=int, default=128, help="Simulated volume edge")
     _ = parser.add_argument("--mode", default="1600x1000@120", help="Nested output mode")
-    _ = parser.add_argument("--view", choices=sorted(PANES), action="append")
+    _ = parser.add_argument("--view", choices=sorted(SCENES), action="append")
     _ = parser.add_argument(
         "--live",
         action="store_true",
@@ -371,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"no {driver}; run cargo build --release --example wayland_input")
     out = cast("Path", args.out)
     results: list[dict[str, object]] = []
-    for view in cast("list[str] | None", args.view) or sorted(PANES):
+    for view in cast("list[str] | None", args.view) or sorted(SCENES):
         root = out / view
         shutil.rmtree(root, ignore_errors=True)
         root.mkdir(parents=True)

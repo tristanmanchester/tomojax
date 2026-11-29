@@ -6,6 +6,42 @@ mod timer;
 
 use crate::imaging::{ColorMap, DisplaySettings, PlaneData, VolumeData};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// The display's refresh rate in millihertz, as the window last reported it; zero while unknown.
+static REFRESH_MHZ: AtomicU32 = AtomicU32::new(0);
+/// The last 3D picture drawn: its framebuffer's width and height, and whether it was moving.
+static DRAWN: AtomicU64 = AtomicU64::new(0);
+
+/// Notes the refresh rate of the display the window is on, which paces its frames.
+pub fn set_refresh(hz: Option<f64>) {
+    let mhz = hz
+        .filter(|hz| hz.is_finite() && *hz > 0.)
+        .map_or(0, |hz| (hz * 1e3) as u32);
+    REFRESH_MHZ.store(mhz, Ordering::Relaxed);
+}
+
+/// Milliseconds between the display's refreshes, 60 Hz while unknown.
+fn refresh_period_ms() -> f32 {
+    match REFRESH_MHZ.load(Ordering::Relaxed) {
+        0 => 1000. / 60.,
+        mhz => 1e6 / mhz as f32,
+    }
+}
+
+fn note_drawn((width, height): (u32, u32), moving: bool) {
+    let packed = (u64::from(width) << 33) | (u64::from(height) << 1) | u64::from(moving);
+    DRAWN.store(packed, Ordering::Relaxed);
+}
+
+/// The size of the last 3D picture drawn and whether it was moving, once one has been.
+pub fn drawn_picture() -> Option<((u32, u32), bool)> {
+    let packed = DRAWN.load(Ordering::Relaxed);
+    (packed != 0).then(|| {
+        let size = ((packed >> 33) as u32, ((packed >> 1) & 0xffff_ffff) as u32);
+        (size, packed & 1 == 1)
+    })
+}
 
 pub use compositor::ScientificCompositor;
 

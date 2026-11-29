@@ -18,6 +18,64 @@ struct Resources {
 }
 
 impl Resources {
+    /// Readies each item's GPU resources for this frame and drops those no longer drawn;
+    /// true while a volume still needs frames.
+    fn prepare_items<S>(
+        &mut self,
+        frame: &mut Frame<'_, S>,
+        items: &[RenderItem],
+        sites: &HashMap<u32, [f32; 4]>,
+        rest_ms: Option<f32>,
+    ) -> bool {
+        let mut uploading = false;
+        let (mut planes, mut volumes) = (HashSet::new(), HashSet::new());
+        for item in items {
+            match item {
+                RenderItem::Plane {
+                    mark,
+                    data,
+                    display,
+                } => {
+                    if !sites.contains_key(mark) {
+                        continue;
+                    }
+                    self.prepare_plane(frame, *mark, data, display, &mut planes);
+                }
+                RenderItem::Volume {
+                    mark,
+                    data,
+                    settings,
+                } => {
+                    let Some(&rect) = sites.get(mark) else {
+                        continue;
+                    };
+                    volumes.insert(*mark);
+                    let volume = self
+                        .volumes
+                        .entry(*mark)
+                        .or_insert_with(|| VolumeGpu::new(frame.device));
+                    uploading |= volume.prepare(
+                        GpuFrame {
+                            device: frame.device,
+                            queue: frame.queue,
+                            encoder: frame.encoder,
+                            dt: frame.dt,
+                            rest_ms,
+                        },
+                        &self.pipes,
+                        data.clone(),
+                        settings,
+                        rect,
+                    );
+                }
+            }
+        }
+        // Offscreen datasets do not keep VRAM. Scalar arrays remain in the bounded CPU cache.
+        self.planes.retain(|mark, _| planes.contains(mark));
+        self.volumes.retain(|mark, _| volumes.contains(mark));
+        uploading
+    }
+
     fn prepare_plane<S>(
         &mut self,
         frame: &Frame<'_, S>,
@@ -47,6 +105,8 @@ pub struct ScientificCompositor<S: 'static> {
     uploading: bool,
     frame_count: u64,
     cpu_ms: f64,
+    /// Times the rest of the frame: the interface and the images drawn in it.
+    rest: super::timer::RestTimer,
 }
 
 impl<S: 'static> ScientificCompositor<S> {
@@ -57,11 +117,16 @@ impl<S: 'static> ScientificCompositor<S> {
             uploading: false,
             frame_count: 0,
             cpu_ms: 0.,
+            rest: Default::default(),
         }
     }
 }
 
 impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
+    fn features(&self) -> wgpu::Features {
+        wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+    }
+
     fn release_gpu(&mut self) {
         self.resources = None;
     }
@@ -89,51 +154,8 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
             volumes: HashMap::new(),
         });
         resources.pipes.add_format(frame.device, frame.format);
-        let (mut planes, mut volumes) = (HashSet::new(), HashSet::new());
-        self.uploading = false;
-        for item in &items {
-            match item {
-                RenderItem::Plane {
-                    mark,
-                    data,
-                    display,
-                } => {
-                    if !sites.contains_key(mark) {
-                        continue;
-                    }
-                    resources.prepare_plane(frame, *mark, data, display, &mut planes);
-                }
-                RenderItem::Volume {
-                    mark,
-                    data,
-                    settings,
-                } => {
-                    let Some(&rect) = sites.get(mark) else {
-                        continue;
-                    };
-                    volumes.insert(*mark);
-                    let volume = resources
-                        .volumes
-                        .entry(*mark)
-                        .or_insert_with(|| VolumeGpu::new(frame.device));
-                    self.uploading |= volume.prepare(
-                        GpuFrame {
-                            device: frame.device,
-                            queue: frame.queue,
-                            encoder: frame.encoder,
-                            dt: frame.dt,
-                        },
-                        &resources.pipes,
-                        data.clone(),
-                        settings,
-                        rect,
-                    );
-                }
-            }
-        }
-        // Offscreen datasets do not keep VRAM. Scalar arrays remain in the bounded CPU cache.
-        resources.planes.retain(|mark, _| planes.contains(mark));
-        resources.volumes.retain(|mark, _| volumes.contains(mark));
+        self.rest.poll(frame.device, frame.queue);
+        self.uploading = resources.prepare_items(frame, &items, &sites, self.rest.ms);
         frame.ui.prepare(
             frame.device,
             frame.queue,
@@ -141,6 +163,7 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
             &frame.rt.instances,
             frame.size,
         );
+        let timed = self.rest.start(frame.encoder);
         frame.ui.draw_with(
             frame.encoder,
             frame.target,
@@ -176,6 +199,9 @@ impl<S: 'static> Compositor<S> for ScientificCompositor<S> {
                 }
             },
         );
+        if timed {
+            self.rest.end(frame.encoder);
+        }
         self.frame_count += 1;
         self.cpu_ms += started.elapsed().as_secs_f64() * 1000.;
     }

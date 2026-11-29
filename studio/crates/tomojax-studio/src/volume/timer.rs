@@ -1,5 +1,6 @@
-//! GPU time of the volume's ray pass, read back without waiting, where the device has
-//! timestamp queries (Vulkan, Metal and D3D12 adapters usually do).
+//! GPU time of a stretch of a frame, read back without waiting, where the device has
+//! timestamp queries (Vulkan, Metal and D3D12 adapters usually do): the volume's ray pass,
+//! or the rest of the window's frame between two commands.
 use std::sync::{Arc, Mutex};
 
 pub(super) struct GpuTimer {
@@ -59,6 +60,22 @@ impl GpuTimer {
         })
     }
 
+    /// Marks the start of a stretch of commands; false while the last reading is on its way
+    /// back, when the stretch is not timed. Needs `TIMESTAMP_QUERY_INSIDE_ENCODERS`.
+    pub fn start(&self, encoder: &mut wgpu::CommandEncoder) -> bool {
+        let free = self.state == State::Idle;
+        if free {
+            encoder.write_timestamp(&self.queries, 0);
+        }
+        free
+    }
+
+    /// Marks the end of a stretch [`Self::start`] began, and copies it out for reading.
+    pub fn end(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.write_timestamp(&self.queries, 1);
+        self.resolve(encoder);
+    }
+
     /// After a timed pass: copies its timestamps out for reading.
     pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
         encoder.resolve_query_set(&self.queries, 0..2, &self.resolve, 0);
@@ -102,5 +119,43 @@ impl GpuTimer {
                     *slot = Some(ms);
                 }
             });
+    }
+}
+
+/// The GPU time of the rest of the window's frame (its interface and images), where the device
+/// can time commands inside an encoder.
+#[derive(Default)]
+pub(super) struct RestTimer {
+    timer: Option<GpuTimer>,
+    /// Milliseconds the rest of the frame took lately.
+    pub ms: Option<f32>,
+}
+
+impl RestTimer {
+    /// Takes in a reading that has come back: a slower frame counts at once, a faster one half
+    /// way, as the ray pass's cost does.
+    pub fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let inside = wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        if self.timer.is_none() && device.features().contains(inside) {
+            self.timer = GpuTimer::new(device, queue);
+        }
+        if let Some(ms) = self.timer.as_mut().and_then(|t| t.poll(device)) {
+            self.ms = Some(match self.ms {
+                Some(known) if ms < known => (known + ms) / 2.,
+                _ => ms,
+            });
+        }
+    }
+
+    /// Starts timing the rest of this frame; false when it is not timed.
+    pub fn start(&self, encoder: &mut wgpu::CommandEncoder) -> bool {
+        self.timer.as_ref().is_some_and(|t| t.start(encoder))
+    }
+
+    /// Ends a stretch [`Self::start`] began.
+    pub fn end(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(timer) = self.timer.as_mut() {
+            timer.end(encoder);
+        }
     }
 }
