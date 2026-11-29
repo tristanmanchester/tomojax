@@ -11,6 +11,7 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core.devices import announce
+from tomojax.core.host_volume import store
 
 from ._steps import step_name
 
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
     from tomojax._data import FrameStack
+    from tomojax._typed_arrays import Device
 
     from ._fields import CalibrationFrames
     from ._steps import Step
@@ -68,7 +70,7 @@ class HostCopies(AbstractContextManager["HostCopies"]):
 
         def copy(band: slice) -> None:
             key = (slice(None),) * axis + (band,)
-            target[key] = host[key]
+            store(target[key], host[key])
 
         for done in [self.pool.submit(copy, b) for b in bands(target.shape[axis], parts)]:
             done.result()
@@ -98,7 +100,7 @@ def correction_group(
     parts: Sequence[str | Step],
     batches: range,
     unit: str,
-    devices: Sequence[jax.Device] | None = None,
+    devices: Sequence[Device] | None = None,
 ) -> Generator[None]:
     """Count one write or statistic per batch in a fused correction group on ``devices``.
 

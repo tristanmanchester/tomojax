@@ -22,12 +22,12 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core.devices import local_devices, pool_stats, shared_devices
-from tomojax.core.host_volume import host_available_memory_bytes
+from tomojax.core.host_volume import fetch, host_available_memory_bytes, release_planes
 
 from ._batches import HOST_THREADS, HostCopies, bands, correction_group
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterable, Sequence
 
     from tomojax._typed_arrays import Device
 
@@ -74,19 +74,80 @@ def slab_rows(views: int, rows: int, cols: int, factor: int) -> int:
 
 
 def host_rows(stack: np.ndarray, first: int, stop: int) -> np.ndarray:
-    """Rows ``first:stop`` of every view of ``stack``, copied in bands on several threads.
-
-    A stack mapped from a file is paged in by every thread at once.
-    """
+    """Rows ``first:stop`` of every view of ``stack``, copied in bands on several threads."""
     views = stack.shape[0]
     block = np.empty((views, stop - first, *stack.shape[2:]), stack.dtype)
     parts = bands(views, min(HOST_THREADS, max(1, block.nbytes >> 22)))
     with ThreadPoolExecutor(len(parts), thread_name_prefix="tomojax-rows-read") as pool:
-        for done in [
-            pool.submit(np.copyto, block[part], stack[part, first:stop]) for part in parts
-        ]:
+        for done in [pool.submit(fetch, stack[part, first:stop], block[part]) for part in parts]:
             done.result()
     return block
+
+
+def read_ahead(
+    read: Callable[[int, int], np.ndarray], extent: int, block: int
+) -> Generator[tuple[int, int, np.ndarray]]:
+    """``(first, stop, read(first, stop))`` for blocks covering ``range(extent)``, one read ahead.
+
+    Reads run one at a time on a thread of their own while the caller uses the last block.
+    """
+    with ThreadPoolExecutor(1, thread_name_prefix="tomojax-read") as reader:
+        ahead = reader.submit(read, 0, min(block, extent))
+        try:
+            for first in range(0, extent, block):
+                stop = min(first + block, extent)
+                done = ahead.result()
+                if stop < extent:
+                    ahead = reader.submit(read, stop, min(stop + block, extent))
+                yield first, stop, done
+                del done
+        finally:
+            ahead.cancel()
+
+
+def correct_host_views(
+    stack: np.ndarray,
+    target: np.ndarray,
+    batch: int,
+    run: Callable[[np.ndarray], tuple[jax.Array, ...]],
+    *,
+    parts: Sequence[str | Step],
+    found: int = 0,
+) -> np.ndarray:
+    """Correct a host ``stack`` a batch of views at a time on the run's devices into ``target``.
+
+    ``target`` may be ``stack`` itself. ``run(batch)`` corrects a host batch on the
+    calling thread's default device and returns the result followed by ``found``
+    device scalars, whose sums are returned.
+    """
+    views = stack.shape[0]
+    # Read in blocks of whole batches of at least 256 MiB, one block ahead.
+    per_view = max(1, stack[0].nbytes)
+    block = max(1, (256 << 20) // (per_view * batch)) * batch
+
+    def read(first: int, stop: int) -> np.ndarray:
+        return fetch(stack[first:stop], np.empty((stop - first, *stack.shape[1:]), stack.dtype))
+
+    def batches() -> Generator[tuple[int, int, np.ndarray]]:
+        with closing(read_ahead(read, views, block)) as blocks:
+            for first, stop, values in blocks:
+                for at in range(first, stop, batch):
+                    yield at, min(at + batch, stop), values[at - first : at - first + batch]
+
+    def work(first: int, stop: int, values: np.ndarray) -> list[int]:
+        done = run(values)
+        copies.start(done[0])
+        sums = [int(value) for value in done[1:]]
+        copies.into(target[first:stop], done[0])
+        release_planes(target, first, stop)
+        return sums
+
+    with (
+        correction_group(parts, range(0, views, batch), "view batches", run_devices()),
+        HostCopies() as copies,
+        closing(batches()) as each,
+    ):
+        return spread(each, work, found=found, unit="view batches", preparing="correct view batch")
 
 
 def spread(
@@ -181,23 +242,14 @@ def correct_row_slabs(
         copies.into(out[:, first // factor : stop // factor], done[0])
         return sums
 
-    def slabs() -> Iterator[tuple[int, int, np.ndarray]]:
-        with ThreadPoolExecutor(1, thread_name_prefix="tomojax-rows-read") as reader:
-            ahead = reader.submit(read, 0, min(block, rows))
-            try:
-                for first in range(0, rows, block):
-                    stop = min(first + block, rows)
-                    raw = ahead.result()
-                    if stop < rows:  # the next block is read while this one is corrected
-                        ahead = reader.submit(read, stop, min(stop + block, rows))
-                    if progressed is not None:
-                        progressed(stop)
-                    for at in range(first, stop, slab):
-                        end = min(at + slab, stop)
-                        yield at, end, raw[:, at - first : end - first]
-                    del raw
-            finally:
-                ahead.cancel()
+    def slabs() -> Generator[tuple[int, int, np.ndarray]]:
+        with closing(read_ahead(read, rows, block)) as blocks:
+            for first, stop, raw in blocks:
+                if progressed is not None:
+                    progressed(stop)
+                for at in range(first, stop, slab):
+                    end = min(at + slab, stop)
+                    yield at, end, raw[:, at - first : end - first]
 
     with (
         correction_group(parts, range(0, rows, slab), "row batches", run_devices()),

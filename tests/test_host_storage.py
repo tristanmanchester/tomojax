@@ -90,3 +90,29 @@ def test_a_temporary_file_is_refused_with_a_plain_error_when_its_directory_has_n
         tj.load(path)
     with pytest.raises(MemoryError, match=str(tmp_path)):
         host_volume.host_volume((4, 4, 4), tmp_path)
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        (slice(2, 5), slice(None), slice(None)),  # views: one run
+        (slice(None), slice(1, 4), slice(None)),  # rows of every view: a run per view
+        (slice(None), slice(1, 4), slice(2, 7)),  # a detector block: a run per row
+        (slice(None), slice(3, 3), slice(None)),  # nothing
+    ],
+)
+def test_work_files_are_written_and_read_directly_and_seen_through_their_mapping(tmp_path, window):
+    rng = np.random.default_rng(5)
+    work = host_volume.host_volume((6, 5, 8), tmp_path)
+    work[...] = rng.random(work.shape, np.float32)  # some pages already mapped and dirty
+    expected = np.array(work)
+    values = rng.random(expected[window].shape, np.float32)
+    host_volume.store(work[window], values)
+    expected[window] = values
+    np.testing.assert_array_equal(np.asarray(work), expected)
+    got = host_volume.fetch(work[window], np.empty(expected[window].shape, np.float32))
+    np.testing.assert_array_equal(got, expected[window])
+    # Values written through the mapping reach the file before a direct read.
+    work[window] = 7.0
+    got = host_volume.fetch(work[window], np.empty(expected[window].shape, np.float32))
+    np.testing.assert_array_equal(got, 7.0)

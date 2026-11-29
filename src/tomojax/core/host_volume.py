@@ -522,6 +522,73 @@ def write_at(descriptor: int, block: np.ndarray, position: int, *, drop: bool = 
         os.posix_fadvise(descriptor, position, len(view), os.POSIX_FADV_DONTNEED)
 
 
+def _work_file(array: np.ndarray) -> tuple[int, int] | None:
+    """The descriptor of the work file under ``array``, and the file byte of its first element."""
+    current: object = array
+    while isinstance(current, np.ndarray):
+        descriptor = _DESCRIPTORS.get(id(current))
+        if descriptor is not None:  # a work volume maps its whole file from byte 0
+            return descriptor, array.ctypes.data - current.ctypes.data
+        current = current.base
+    return None
+
+
+def _runs(array: np.ndarray) -> tuple[int, list[int]]:
+    """The bytes of each contiguous run of ``array`` and where each run starts, relative to it."""
+    shape, strides, size = array.shape, array.strides, array.itemsize
+    lead = len(shape)
+    # An axis of one element has no stride to keep.
+    while lead and (strides[lead - 1] == size or shape[lead - 1] == 1):
+        size *= shape[lead - 1]
+        lead -= 1
+    starts = [
+        sum(i * stride for i, stride in zip(index, strides[:lead], strict=True))
+        for index in np.ndindex(*shape[:lead])
+    ]
+    return size, starts
+
+
+def store(target: np.ndarray, values: np.ndarray) -> None:
+    """``target[...] = values``; a work volume's file is written directly, not through its mapping.
+
+    Writing through a shared mapping faults every page in and leaves the kernel to
+    write it back, which on a parallel file system is many times slower than
+    writing the file. Readers of the mapping see the written values.
+    """
+    found = _work_file(target) if target.size else None
+    if found is None:
+        target[...] = values
+        return
+    descriptor, first = found
+    size, starts = _runs(target)
+    flat = np.ascontiguousarray(values, target.dtype).reshape(len(starts), -1)
+    for run, start in zip(flat, starts, strict=True):
+        write_at(descriptor, run, first + start)
+    assert flat.nbytes == size * len(starts)
+
+
+def fetch(source: np.ndarray, out: np.ndarray) -> np.ndarray:
+    """Copy ``source`` into the C-ordered ``out``; a work volume's file is read directly.
+
+    Values written through the work volume's mapping are handed to the file
+    first. Returns ``out``.
+    """
+    found = _work_file(source) if source.size else None
+    if found is None:
+        np.copyto(out, source)
+        return out
+    descriptor, first = found
+    size, starts = _runs(source)
+    mapping = getattr(mapped_storage(source), "_mmap", None)
+    if mapping is not None:
+        low = first + min(starts)
+        low -= low % mmap.PAGESIZE
+        mapping.flush(low, first + max(starts) + size - low)
+    for run, start in zip(out.reshape(len(starts), -1), starts, strict=True):
+        read_at(descriptor, run, first + start)
+    return out
+
+
 def release(array: np.ndarray, start: int = 0, stop: int | None = None) -> None:
     """Unmap the pages of bytes ``[start, stop)`` of a memmap's mapping from this process.
 

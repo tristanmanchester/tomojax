@@ -27,7 +27,7 @@ from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.devices import current_device
 from tomojax.core.host_transfer import upload_host
-from tomojax.core.host_volume import discard_failed_outputs, release_planes
+from tomojax.core.host_volume import discard_failed_outputs, fetch, release_planes, store
 from tomojax.core.registration import correction_images
 
 from ._batches import (
@@ -40,12 +40,19 @@ from ._batches import (
 from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields
 from ._flat_weights import view_weights
 from ._records import Correction, Json
-from ._row_slabs import block_rows, correct_row_slabs, host_rows, run_devices, spread
+from ._row_slabs import (
+    block_rows,
+    correct_host_views,
+    correct_row_slabs,
+    host_rows,
+    run_devices,
+    spread,
+)
 from ._steps import DOMAINS, Step
 from ._validation import check_scan_steps, positive_finite, validated_views_per_batch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from tomojax._data import FrameStack
     from tomojax._typed_arrays import Device
@@ -618,7 +625,7 @@ def correct_view_batches(
     views = counts.shape[0]
     load = progress.for_unit("views")
 
-    def read() -> Iterator[tuple[int, int, np.ndarray]]:
+    def read() -> Generator[tuple[int, int, np.ndarray]]:
         with closing(view_batches(counts, views, batch)) as batches:
             for start, stop, raw in batches:
                 if load is not None:
@@ -692,18 +699,14 @@ def log_batches(
     """Replace a host transmission stack by line integrals, counting log findings."""
     views, rows, cols = out.shape
     batch = views_per_batch or frame_batch_size(views, rows, cols, steps)
-    tally = np.zeros(2, np.int64)
-    starts = range(0, views, batch)
-    with correction_group(("log", *steps), starts, "view batches"):
-        for first in starts:
-            progress.check_canceled()
-            done, nonpositive, bad = _log_transmission(
-                jnp.asarray(out[first : first + batch]), epsilon=epsilon, line_steps=steps
-            )
-            out[first : first + batch] = np.asarray(done)
-            tally += (int(nonpositive), int(bad))
-            reject_nonfinite(int(bad), first, min(first + batch, views))
-            progress.step("view batches")
+
+    def run(values: np.ndarray) -> tuple[jax.Array, ...]:
+        return _log_transmission(
+            upload_host(values, current_device()), epsilon=epsilon, line_steps=steps
+        )
+
+    tally = correct_host_views(out, out, batch, run, parts=("log", *steps), found=2)
+    reject_nonfinite(int(tally[1]), 0, views)
     return out, tally
 
 
@@ -808,7 +811,8 @@ def _binned(
         progress.placed(("cpu:0",))
         for start in starts:
             progress.check_canceled()
-            binned[start : start + batch] = mean_detector_pixels(out[start : start + batch], factor)
+            values = fetch(out[start : start + batch], np.empty_like(out[start : start + batch]))
+            store(binned[start : start + batch], mean_detector_pixels(values, factor))
             progress.step("view batches")
     return binned
 
@@ -846,7 +850,8 @@ def apply_steps(
                 stats = []
                 for v0 in starts:
                     progress.check_canceled()
-                    stats.append(np.asarray(_statistic(step, jnp.asarray(out[v0 : v0 + batch]))))
+                    values = fetch(out[v0 : v0 + batch], np.empty_like(out[v0 : v0 + batch]))
+                    stats.append(np.asarray(_statistic(step, jnp.asarray(values))))
                     progress.step("view batches")
                 keep, found = step.select(np.concatenate(stats), kept)
                 if not keep.any():
@@ -864,18 +869,14 @@ def apply_steps(
                 j += 1
             run = tuple(steps[i:j])
             batch = views_per_batch or frame_batch_size(views, rows, cols, run)
-            starts = range(0, views, batch)
-            with correction_group(run, starts, "view batches"):
-                for v0 in starts:
-                    progress.check_canceled()
-                    out[v0 : v0 + batch] = np.asarray(
-                        _apply(run, jnp.asarray(out[v0 : v0 + batch]))
-                    )
-                    release_planes(out, v0, v0 + batch)
-                    progress.step("view batches")
+            correct_host_views(out, out, batch, partial(_apply_host, run), parts=run)
             records.extend(s.record() for s in run)
             i = j
     return out, kept, tuple(records)
+
+
+def _apply_host(steps: tuple[Step, ...], values: np.ndarray) -> tuple[jax.Array]:
+    return (_apply(steps, upload_host(values, current_device())),)
 
 
 def _whole_rows(out: np.ndarray, step: Step) -> None:
