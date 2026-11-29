@@ -281,6 +281,7 @@ impl Reading {
         for record in &self.records {
             match record["type"].as_str() {
                 Some("attempt") => {
+                    job.found = Default::default();
                     job.telemetry = Default::default();
                     paused = false;
                     script.devices.clear();
@@ -292,6 +293,15 @@ impl Reading {
                         .flatten()
                         .filter_map(|d| d["name"].as_str().map(str::to_owned))
                         .collect();
+                }
+                Some("result") => {
+                    if let Some(found) = crate::series::Measurements::from_result(&record["result"])
+                    {
+                        job.found.column = found.column.or(job.found.column);
+                        job.found.coverage = found.coverage.or(job.found.coverage);
+                        job.found.views = found.views.or(job.found.views);
+                        job.found.partial |= found.partial;
+                    }
                 }
                 Some("progress") => {
                     if let (Some(request), Ok(progress)) = (

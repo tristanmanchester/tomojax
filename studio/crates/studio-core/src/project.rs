@@ -327,6 +327,8 @@ impl JobStatus {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
+    #[serde(default)]
+    pub found: crate::series::Measurements,
     pub id: String,
     pub name: String,
     pub operation: String,
@@ -404,6 +406,7 @@ impl Job {
     }
     pub fn new(operation: &str, parameters: Value, inputs: Vec<CapturedInput>) -> Self {
         Self {
+            found: Default::default(),
             id: new_id("job"),
             name: crate::operations::title(operation).into(),
             operation: operation.into(),
@@ -479,6 +482,8 @@ pub struct Document {
     pub name: String,
     pub created: u64,
     pub modified: u64,
+    #[serde(default)]
+    pub series: Vec<crate::series::Series>,
     pub assets: Vec<Asset>,
     pub jobs: Vec<Job>,
     pub recipes: Vec<Recipe>,
@@ -499,6 +504,7 @@ impl Document {
                 .into(),
             created: now_ms(),
             modified: now_ms(),
+            series: vec![],
             assets: Vec::new(),
             jobs: Vec::new(),
             recipes: Vec::new(),
