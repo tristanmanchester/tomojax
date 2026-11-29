@@ -438,7 +438,7 @@ impl AppState {
             .checkpoint
             .as_ref()
             .filter(|c| c.usable)
-            .ok_or("No usable checkpoint")?;
+            .ok_or("This job has no checkpoint to resume from")?;
         if p.document.jobs.iter().any(|j| {
             j.status.active() && j.parameters["checkpoint"].as_str() == Some(&checkpoint.path)
         }) {

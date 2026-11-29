@@ -53,7 +53,7 @@ const PRESETS: &[Preset] = &[
     Preset {
         name: "Rings",
         title: "Suppress rings",
-        help: "Fit detector response over angular bins, then correct every view. Enter null to fit every view.",
+        help: "Fits each detector column's response over groups of views (angular bins), then corrects every view. Enter null to fit each view on its own.",
         fields: &[Field {
             name: "views",
             title: "Angular bins",
@@ -389,7 +389,7 @@ pub fn view(state: &AppState) -> El {
     body.child(button("corrections-mode",if json_mode{"Use guided controls"}else{"Edit corrections as JSON"},false,true,move|s,_|{
         if json_mode {
             match draft(&s.ui) {
-                Ok(_)=>{let definitions=s.ui.corrections.definitions.clone();reset_definitions(&mut s.ui,definitions);if s.ui.corrections.json_mode{s.model.error=Some("Repeated correction steps require JSON mode to preserve their individual settings".into());}},
+                Ok(_)=>{let definitions=s.ui.corrections.definitions.clone();reset_definitions(&mut s.ui,definitions);if s.ui.corrections.json_mode{s.model.error=Some("To keep each repeated step's own settings, edit the corrections as JSON".into());}},
                 Err(error)=>s.model.error=Some(error),
             }
         }else{

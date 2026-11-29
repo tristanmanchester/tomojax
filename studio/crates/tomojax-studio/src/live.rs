@@ -302,7 +302,7 @@ fn read(preview: &SolverPreview) -> Result<LiveFrame, String> {
     let files = preview
         .files
         .as_ref()
-        .ok_or("The file worker is disconnected")?;
+        .ok_or("Lost the connection to the files. Reconnect, then try again.")?;
     let mut planes = BTreeMap::new();
     for key in ["z", "y", "x"] {
         if let Some(array) = preview.arrays.get(key) {
@@ -322,7 +322,7 @@ fn read(preview: &SolverPreview) -> Result<LiveFrame, String> {
         .transpose()?;
     if planes.is_empty() && poses.is_none() {
         return Err(
-            "The worker preview contains no supported registered slices or pose table.".into(),
+            "This job's preview has no slices or pose table to show.".into(),
         );
     }
     Ok(LiveFrame {

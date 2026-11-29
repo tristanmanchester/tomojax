@@ -188,7 +188,7 @@ impl AppState {
 
     pub(super) fn queue_current_export(&mut self) -> Result<(), String> {
         if !self.export_plan_current() {
-            return Err("Wait for the current export plan".into());
+            return Err("Wait while Studio checks the export".into());
         }
         let id = self
             .model

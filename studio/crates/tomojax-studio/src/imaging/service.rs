@@ -622,7 +622,7 @@ fn load(shared: &Shared, request: &Request, key: &Key) -> Result<(Asset, bool), 
         .files
         .locked()
         .clone()
-        .ok_or("The file worker is disconnected")?;
+        .ok_or("Lost the connection to the files. Reconnect, then try again.")?;
     let proceed = || {
         let inbox = shared.inbox.locked();
         let waiting = |inbox: &mut Inbox| {

@@ -534,7 +534,7 @@ impl Document {
             if job.status.active() && job.script.is_none() {
                 job.status = JobStatus::Interrupted;
                 job.stage = "Review before resuming".into();
-                job.error=Some("The previous session ended before this job was committed. Retry explicitly after reviewing its output destination.".into());
+                job.error=Some("Studio closed before this job was handed over. Check its output folder, then retry it.".into());
                 count += 1;
             }
         }

@@ -151,8 +151,8 @@ fn heading(state: &AppState) -> El {
     {
         // Projection stacks are (view, v, u), as `tomojax inspect` reports them.
         let frames = match (state.shows_stored_frames(), views == 1) {
-            (true, true) => "stored frame",
-            (true, false) => "stored frames",
+            (true, true) => "frame",
+            (true, false) => "frames",
             (false, true) => "view",
             (false, false) => "views",
         };
@@ -547,7 +547,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
 fn freshness(state: &AppState, mut area: El, interactive: bool) -> El {
     if state.data_offline() {
         return area.child(
-            label("Not live", 12., canvas_ink())
+            label("Not connected", 12., canvas_ink())
                 .padding(7.)
                 .fill(canvas_bg())
                 .pin(Some(12.), Some(10.), None, None),
@@ -630,7 +630,7 @@ fn compare(state: &AppState) -> El {
                     .child(icon(Icon::Compare, 36., forest()))
                     .child(strong("Choose two results", 20., ink()))
                     .child(help(
-                        "Select two volumes in the navigator or the inspector.",
+                        "Select two volumes in the list on the left.",
                     ))
                     .child(action_button(
                         "compare-selection",

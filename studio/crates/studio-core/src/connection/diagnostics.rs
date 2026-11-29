@@ -89,7 +89,7 @@ impl Diagnostics {
                 self.stage = Stage::Remote;
                 self.deadline = Some(Instant::now() + self.timeout);
                 if self.forward {
-                    eprintln!("SSH connected. Waiting for the worker to send ready…");
+                    eprintln!("SSH connected. Starting TomoJAX on the computer…");
                 }
                 return Ok(());
             }

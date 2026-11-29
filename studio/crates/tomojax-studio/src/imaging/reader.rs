@@ -22,7 +22,7 @@ pub(super) fn validate(descriptor: &ArrayDescriptor) -> Result<(), String> {
         return Err("A registered image must have two or three nonempty axes.".into());
     }
     if matches!(descriptor.storage, Storage::Member { .. }) {
-        return Err("This result still belongs to the numerical worker. Save it into the project before independent viewing.".into());
+        return Err("Keep this result in the project to view it on its own.".into());
     }
     for axis in &descriptor.axes {
         if let Coordinates::Uniform { origin, spacing } = axis.coordinates
@@ -251,7 +251,7 @@ pub(super) fn volume(
 ) -> Result<VolumeData, String> {
     validate(descriptor)?;
     let &[depth, height, width] = descriptor.shape.as_slice() else {
-        return Err("Volume rendering needs a registered 3D array.".into());
+        return Err("The 3D view needs a volume.".into());
     };
     let mut axis_order = [0; 3];
     for (i, name) in ["z", "y", "x"].into_iter().enumerate() {
@@ -259,7 +259,7 @@ pub(super) fn volume(
             .axes
             .iter()
             .position(|a| a.name == name)
-            .ok_or("Volume rendering needs explicit x, y and z spatial axes.")?;
+            .ok_or("The 3D view needs a volume with x, y and z axes.")?;
     }
     let stride = volume_stride([depth, height, width], max_edge);
     let count: Vec<_> = descriptor
@@ -271,7 +271,7 @@ pub(super) fn volume(
     let values = volume_samples(files, descriptor, read, encoding, proceed)?;
     let statistics = statistics(&values);
     if statistics.finite_count == 0 {
-        return Err("The selected volume contains no finite scalar samples.".into());
+        return Err("The selected volume has no valid values.".into());
     }
     let range = [statistics.min, statistics.max];
     let span = (range[1] - range[0]).max(f32::EPSILON);
@@ -286,7 +286,7 @@ pub(super) fn volume(
         .any(|a| a.coordinates.is_some() || a.frame != scales[0].frame || a.unit != scales[0].unit)
     {
         return Err(
-            "Volume rendering needs a uniform spatial grid in one coordinate frame and unit."
+            "The 3D view needs a volume on an evenly spaced grid."
                 .into(),
         );
     }

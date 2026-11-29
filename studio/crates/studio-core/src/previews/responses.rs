@@ -212,7 +212,7 @@ impl Previews {
                 }
                 Progress::Paused { .. } => {
                     slot.status.phase = PreviewPhase::Paused;
-                    slot.status.message = "Paused · the numerical queue is blocked".into();
+                    slot.status.message = "Paused · other work waits until you resume".into();
                 }
                 Progress::Resumed { .. } => {
                     slot.status.phase = PreviewPhase::Running;
@@ -279,18 +279,18 @@ impl Previews {
                     slot.status.message = if paused {
                         "Waiting behind paused work · resume or cancel it to continue"
                     } else {
-                        "Waiting behind other numerical work"
+                        "Waiting for other work to finish"
                     }
                     .into();
                 }
                 Some("paused") => {
                     slot.status.phase = PreviewPhase::Paused;
                     slot.status.blocked_by_paused = true;
-                    slot.status.message = "Paused · this request holds the numerical queue".into();
+                    slot.status.message = "Paused · other work waits until you resume".into();
                 }
                 Some("pause-requested") => {
                     slot.status.phase = PreviewPhase::Running;
-                    slot.status.message = "Pause requested; waiting for a safe point".into();
+                    slot.status.message = "Pausing at the next safe point…".into();
                 }
                 Some("running") => {
                     slot.status.phase = PreviewPhase::Running;

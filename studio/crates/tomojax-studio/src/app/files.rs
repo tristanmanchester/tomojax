@@ -395,7 +395,7 @@ impl AppState {
                 if self.data_offline() && !matches!(purpose, Purpose::Results | Purpose::FirstScan)
                 {
                     return Err(
-                        "Connect and select the project's results folder before browsing its data."
+                        "Choose this project's results folder first: click the connection in the status bar, then Choose results folder…"
                             .into(),
                     );
                 }

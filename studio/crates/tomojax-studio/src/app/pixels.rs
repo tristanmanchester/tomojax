@@ -420,7 +420,7 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
                 if visible.stride == 1 {
                     "full resolution".into()
                 } else {
-                    format!("preview at 1:{} sampling", visible.stride)
+                    format!("preview showing 1 in {} pixels", visible.stride)
                 },
             ])
             .collect::<Vec<_>>()
@@ -446,7 +446,7 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
         view.histogram_edges.clear();
         view.statistics = None;
         if !visible.lossless {
-            view.quality.push_str(" · moving preview");
+            view.quality.push_str(" · moving");
         }
     }
     view
@@ -467,7 +467,7 @@ fn probe_label(
         crate::ui::unit_name(&data.value_unit)
     );
     if stride > 1 {
-        text.push_str(&format!("   1 in {stride} pixels shown, zoom in for each"));
+        text.push_str(&format!("   showing 1 in {stride} pixels, zoom in to see each"));
     }
     text
 }

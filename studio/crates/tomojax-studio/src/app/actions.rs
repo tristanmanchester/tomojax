@@ -102,7 +102,7 @@ impl AppState {
                     .and_then(|p| p.document.asset(&id))
                     .is_none()
                 {
-                    return Err("This project no longer contains that asset".into());
+                    return Err("This scan or result is no longer in the project".into());
                 }
                 if !extend {
                     self.model.selected_assets.clear();
@@ -152,7 +152,7 @@ impl AppState {
                     job.status.active() && job.inputs.iter().any(|input| input.asset == id)
                 }) {
                     return Err(
-                        "A queued or running job uses this asset. Cancel the job first.".into(),
+                        "A queued or running job uses this. Cancel the job first.".into(),
                     );
                 }
                 // Only the project's reference goes; files on disk stay where they are.
@@ -242,7 +242,7 @@ impl AppState {
             }
             UiAction::SetPreviewCenter(center) => {
                 if !center.is_finite() {
-                    return Err("Enter a finite center offset".into());
+                    return Err("Enter a number for the center offset".into());
                 }
                 self.ui
                     .parameter_edits
@@ -506,7 +506,7 @@ impl AppState {
             UiAction::SetCompareLinked(linked) => self.ui.compare_linked = linked,
             UiAction::SetInspectTool(tool) => {
                 if self.model.preview.is_some() && tool != InspectTool::Navigate {
-                    return Err("Keep the preview as a project result before measuring it".into());
+                    return Err("Keep the preview first, then measure it".into());
                 }
                 self.ui.inspect_tool = tool;
             }
@@ -517,7 +517,7 @@ impl AppState {
                 finished,
             } => {
                 if self.model.preview.is_some() {
-                    return Err("Keep the preview as a project result before measuring it".into());
+                    return Err("Keep the preview first, then measure it".into());
                 }
                 self.measure(plane, start, end, finished)?;
             }

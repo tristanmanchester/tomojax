@@ -89,7 +89,7 @@ fn processing(state: &AppState) -> El {
             )
             .child(toggle(
                 "copy-imports",
-                "Copy sources into the project",
+                "Copy the scan files into the project",
                 state.ui.import_copy,
                 true,
                 |s, _| s.ui.import_copy = !s.ui.import_copy,
@@ -199,7 +199,7 @@ fn validation_summary(state: &AppState) -> El {
             content = content.child(
                 button(
                     &format!("review-error-{}", issue.path),
-                    &format!("Review {}", issue.path),
+                    &format!("Show {}", setting_name(state, issue)),
                     false,
                     true,
                     move |state, tx| {
@@ -219,6 +219,25 @@ fn validation_summary(state: &AppState) -> El {
         }
     }
     content
+}
+
+/// The setting's own label, for a button that leads to it.
+fn setting_name(state: &AppState, issue: &crate::forms::FieldIssue) -> String {
+    if issue.parameter.is_empty() {
+        return issue.path.clone();
+    }
+    crate::wording::label(&crate::forms::definition(&state.ui.operation), &issue.parameter)
+        .to_lowercase()
+}
+
+/// Under its field, a message needs no name; a value inside a structured field
+/// (`config.interpolation`, `corrections[1].threshold`) still says where it is.
+fn issue_text(issue: &crate::forms::FieldIssue) -> String {
+    if issue.path.is_empty() || issue.path == issue.parameter {
+        issue.message.clone()
+    } else {
+        format!("{}: {}", issue.path, issue.message)
+    }
 }
 
 pub(super) fn field_errors(state: &AppState, control: &str, field: El) -> El {
@@ -243,7 +262,7 @@ pub(super) fn field_errors(state: &AppState, control: &str, field: El) -> El {
         .child(field);
     for issue in issues {
         content = content.child(
-            label(format!("{}: {}", issue.path, issue.message), 11., error())
+            label(issue_text(issue), 11., error())
                 .key(format!("validation-message-{}", issue.path))
                 .role("alert")
                 .wrap(),
@@ -510,8 +529,8 @@ fn explore(state: &AppState) -> El {
             .child(help(if state.model.preview.is_some() { "Keep the preview to measure it." } else { match state.ui.inspect_tool{
                 InspectTool::Navigate if state.model.active().is_some_and(|a|a.kind==AssetKind::Volume)&&[PlaneKind::Axial,PlaneKind::Coronal,PlaneKind::Sagittal].iter().all(|p|state.model.planes.get(p).is_some_and(|p|p.available))=>"Drag to place the linked crosshair. Middle-drag pans; the wheel moves through slices.",
                 InspectTool::Navigate=>"Middle-drag pans; the wheel moves through the available planes.",
-                InspectTool::Distance=>"Drag between two points in the slice to measure their calibrated distance.",
-                InspectTool::Region=>"Drag a rectangular region to inspect its sampled values."}}));
+                InspectTool::Distance=>"Drag between two points in the slice to measure the distance between them.",
+                InspectTool::Region=>"Drag a box to see the statistics of its values."}}));
         for measurement in state
             .model
             .measurements
@@ -575,7 +594,7 @@ fn explore(state: &AppState) -> El {
                     UiAction::ClearMeasurements,
                 )
                 .w_full()
-                .help("Remove measurements from this asset."),
+                .help("Remove the measurements on this image."),
             );
         }
         sections.push(section("Measure", measure));
@@ -585,14 +604,14 @@ fn explore(state: &AppState) -> El {
         && let Some(stats) = &plane.statistics
     {
         sections.push(section(
-            "Sampled image values",
+            "Values in the box",
             col()
                 .gap(10.)
                 .child(property("Minimum", compact_number(stats.min)))
                 .child(property("Maximum", compact_number(stats.max)))
                 .child(property("Mean", compact_number(stats.mean)))
                 .child(property("Standard deviation", compact_number(stats.std)))
-                .child(help(format!("{} sampled pixels", stats.sampled_pixels))),
+                .child(help(format!("{} pixels", stats.sampled_pixels))),
         ));
     }
     if !state.active_export_format().is_empty() {
@@ -748,7 +767,7 @@ fn histogram(plane: &PlaneView) -> El {
                 .h(74.)
                 .w_full()
                 .role("image")
-                .label("Sampled intensity distribution"),
+                .label("Histogram"),
         )
         .child(
             row()

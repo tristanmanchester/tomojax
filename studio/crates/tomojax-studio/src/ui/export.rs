@@ -8,7 +8,7 @@ pub(super) fn form(state: &AppState) -> El {
     let selected = state.active_export_format();
     let name = match selected {
         "nxs" => "TomoJAX result (.nxs)",
-        "array" => "NPY array bundle",
+        "array" => "NumPy arrays (.npy)",
         name => name,
     };
     let mut body = format_picker(state, selected, name);
@@ -79,12 +79,15 @@ pub(super) fn form(state: &AppState) -> El {
                 .filter(|v| !v.is_null())
                 .map_or_else(|| "Automatic".into(), ToString::to_string),
         };
-        let editor = input_hint(&format!("export-{key}"), edit, &key, "", &hint, {
+        let name = crate::wording::label("Export", &key);
+        let help = crate::wording::field("Export", &key)
+            .map_or(field.description.as_str(), |field| field.help);
+        let editor = input_hint(&format!("export-{key}"), edit, &name, "", &hint, {
             let key = key.clone();
             move |s| s.ui.export_edits.entry(key.clone()).or_default()
         })
-        .help(&field.description);
-        body = body.child(col().gap(4.).child(label(&key, 11., muted())).child(editor));
+        .help(help);
+        body = body.child(col().gap(4.).child(label(&name, 11., muted())).child(editor));
     }
     section("Output", body)
 }
@@ -139,7 +142,7 @@ pub(super) fn submit(state: &AppState) -> El {
         "Queue export"
     } else {
         match format {
-            "array" => "Export NPY bundle",
+            "array" => "Export NumPy arrays",
             "nxs" => "Save TomoJAX result",
             _ => "Choose destination…",
         }

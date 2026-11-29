@@ -7,7 +7,7 @@ use rune::{El, GrowthSpec, ScrollSpec, Shape, canvas, col, el, row};
 pub fn live(state: &AppState, compact: bool) -> El {
     let Some(frame) = state.live.frame() else {
         return if state.live.loading() {
-            help("Reading the current solver preview…")
+            help("Loading the latest preview…")
         } else if let Some(message) = state.live.error() {
             label(format!("Preview unavailable: {message}"), 11., error()).wrap()
         } else {
@@ -18,9 +18,9 @@ pub fn live(state: &AppState, compact: bool) -> El {
     let running =
         job.is_some_and(|job| matches!(job.status, JobStatus::Running | JobStatus::Paused));
     let title = if running {
-        "Live solver preview"
+        "Live preview"
     } else {
-        "Last solver preview"
+        "Last preview"
     };
     let mut section = col()
         .key(if compact {
@@ -113,7 +113,7 @@ pub fn live(state: &AppState, compact: bool) -> El {
                                 if compact { "-compact" } else { "" }
                             ))
                             .role("image")
-                            .label(format!("{title} current iterate; {coordinate}"))
+                            .label(format!("{title}, current estimate; {coordinate}"))
                             .effect(mark)
                             .aspect_fit(plane.aspect())
                             .fill(canvas_bg()),
@@ -134,7 +134,7 @@ pub fn live(state: &AppState, compact: bool) -> El {
     if let Some(poses) = &frame.poses {
         if compact {
             section = section.child(help(format!(
-                "{} registered pose rows · open Jobs for the table",
+                "{} pose rows · open Jobs to see the table",
                 poses.shape[0]
             )));
         } else {
@@ -161,7 +161,7 @@ pub fn live(state: &AppState, compact: bool) -> El {
                 .gap(8.)
                 .grow(1.)
                 .min_w(460.)
-                .child(strong("Per-view pose increments", 12., ink()))
+                .child(strong("Change in each view's pose", 12., ink()))
                 .child(
                     col()
                         .key("pose-table")
@@ -285,9 +285,9 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
             quiet_button(
                 &format!("worker-trace-{}", job.id),
                 if trace_open {
-                    "Hide worker trace"
+                    "Hide log"
                 } else {
-                    "Show worker trace"
+                    "Show log"
                 },
                 trace_open,
                 move |s, _| {
@@ -337,7 +337,7 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
             {
                 line_view = line_view.child(label(
                     format!(
-                        "ETA {:.1} s of active work{}",
+                        "About {:.0} s left{}",
                         eta,
                         if task.state == TaskState::Paused {
                             " · paused"
@@ -369,7 +369,7 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
                             .child(number(
                                 format!(
                                     "{value} {}",
-                                    metric.unit.as_deref().unwrap_or("unit not declared")
+                                    metric.unit.as_deref().unwrap_or("no unit")
                                 ),
                                 11.,
                                 ink(),
@@ -392,8 +392,8 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
                     .w_full();
                 let mut count = 0;
                 for (name, title) in [
-                    ("objective", "Alignment objective"),
-                    ("pose_step_rms", "Accepted pose step"),
+                    ("objective", "Fit error"),
+                    ("pose_step_rms", "Pose change"),
                 ] {
                     if let Some(metric) = task.metrics.get(name) {
                         plots = plots.child(metric_plot(metric, title).grow(1.).min_w(0.));
@@ -559,7 +559,7 @@ fn plot_paths(samples: &[MetricSample], point_budget: usize) -> Vec<Vec<(u64, f6
 
 fn metric_plot(metric: &MetricHistory, title: &str) -> El {
     let mut plot = col().gap(5.).child(strong(title, 11., ink())).child(label(
-        metric.unit.as_deref().unwrap_or("unit not declared"),
+        metric.unit.as_deref().unwrap_or("no unit"),
         11.,
         muted(),
     ));
@@ -576,7 +576,7 @@ fn metric_plot(metric: &MetricHistory, title: &str) -> El {
         }
     }
     if !low.is_finite() {
-        return plot.child(help("No measured samples yet"));
+        return plot.child(help("No measurements yet"));
     }
     let range = (high - low).max(high.abs() * 0.01).max(1e-15);
     let mut shape =
@@ -609,7 +609,7 @@ fn metric_plot(metric: &MetricHistory, title: &str) -> El {
                 .role("image")
                 .label(format!(
                     "{title} against step number, {}",
-                    metric.unit.as_deref().unwrap_or("unit not declared")
+                    metric.unit.as_deref().unwrap_or("no unit")
                 )),
         )
         .child(

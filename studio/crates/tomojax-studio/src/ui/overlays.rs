@@ -49,7 +49,7 @@ pub fn jobs_workspace(state: &AppState) -> El {
         content = content.child(super::progress::live(state, false));
     }
     let mut list = col().gap(0.).w_full();
-    for (title, category) in [("In progress", 0), ("Queued", 1), ("Processing record", 2)] {
+    for (title, category) in [("In progress", 0), ("Queued", 1), ("History", 2)] {
         let jobs: Vec<_> = state
             .model
             .jobs
@@ -244,7 +244,7 @@ fn job_row(state: &AppState, job: &JobView, compact: bool) -> El {
                     el().role("button")
                         .key(format!("job-details-{}", job.id))
                         .label(format!(
-                            "{}: {}. {} progress history, metrics and captured settings",
+                            "{}: {}. {} progress, measurements and settings used",
                             job.name,
                             job.state_label,
                             if expanded { "Hide" } else { "Show" }
@@ -329,7 +329,7 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
             col()
                 .gap(8.)
                 .child(separator())
-                .child(strong("Captured settings", 11., muted()));
+                .child(strong("Settings used", 11., muted()));
         if !job.inputs.is_empty() {
             details = details.child(property("Inputs", &job.inputs));
         }

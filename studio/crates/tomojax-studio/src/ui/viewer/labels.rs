@@ -2,7 +2,7 @@ use super::{AppState, PlaneKind};
 
 pub(super) fn plane_title(state: &AppState, kind: PlaneKind) -> &'static str {
     if kind == PlaneKind::Projection && state.shows_stored_frames() {
-        "Stored detector frame"
+        "Detector frame"
     } else {
         kind.title()
     }
@@ -22,7 +22,7 @@ pub(super) fn axes_label(state: &AppState, kind: PlaneKind) -> String {
                 "u" => "detector column".into(),
                 "v" => "detector row".into(),
                 "view" => "view".into(),
-                "frame" => "stored frame".into(),
+                "frame" => "frame".into(),
                 _ => s.to_uppercase(),
             };
             format!("{} × {}", axis(&p.axes[1]), axis(&p.axes[0]))

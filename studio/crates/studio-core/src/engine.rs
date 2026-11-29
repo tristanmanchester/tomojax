@@ -631,7 +631,7 @@ impl Engine {
                         Lifecycle::Failed(message) => message.clone(),
                         _ if normal => "TomoJAX shut down cleanly".into(),
                         _ => format!(
-                            "TomoJAX disconnected ({description}); check durable outputs before retrying"
+                            "TomoJAX disconnected ({description}); check which results were saved before you retry"
                         ),
                     };
                     self.lifecycle = if normal {
