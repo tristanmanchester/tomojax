@@ -87,7 +87,6 @@
     "studio/crates/tomojax-studio/src/forms.rs::initialize": 163,
     "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 173,
     "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 112,
-    "studio/crates/tomojax-studio/src/ui/overlays.rs::shortcuts": 182,
     "studio/crates/tomojax-studio/src/ui/preview.rs::footer": 104,
     "studio/crates/tomojax-studio/src/ui/progress.rs::live": 255,
     "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 189,

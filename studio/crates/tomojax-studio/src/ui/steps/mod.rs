@@ -303,9 +303,9 @@ pub fn run_panel(state: &AppState) -> El {
     };
     let resources = state.job_resources(RUN);
     let rows = [
-        ("Changed", changed),
-        ("Align", align),
-        ("Writes", writes),
+        ("Changed", Ok(changed)),
+        ("Align", Ok(align)),
+        ("Writes", Ok(writes)),
         ("Size", estimates::size(state, &steps)),
         ("Takes", estimates::takes(state, scan, &steps, &resources)),
     ];
@@ -319,7 +319,13 @@ pub fn run_panel(state: &AppState) -> El {
     };
     let mut summary = col().key("run-summary").gap(3.).w_full();
     for (k, v) in rows {
-        summary = summary.child(line(k, label(v, 11.5, ink()).wrap()));
+        // Size reads as data; a value not known yet says what would make it known, quieter.
+        let v = match v {
+            Ok(v) if k == "Size" => number(v, 11.5, ink()),
+            Ok(v) => label(v, 11.5, ink()),
+            Err(unknown) => label(unknown, 11.5, muted()),
+        };
+        summary = summary.child(line(k, v.wrap()));
     }
     summary = summary.child(line("Runs on", runs_on(state, &resources, place)));
     let missing = state.geometry_missing(scan);
