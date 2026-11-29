@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from tomojax._typed_arrays import Device
 
-    from ._steps import Step
+    from ._steps import Fit, Step
 
 # Each view's rows of a block are one read. File systems serve reads of a megabyte two
 # to five times faster than the 130 KiB reads of 1 GiB blocks of an 8,000-view scan
@@ -80,7 +80,7 @@ def host_rows(stack: np.ndarray, first: int, stop: int) -> np.ndarray:
     parts = bands(views, min(HOST_THREADS, max(1, block.nbytes >> 22)))
     with ThreadPoolExecutor(len(parts), thread_name_prefix="tomojax-rows-read") as pool:
         for done in [pool.submit(fetch, stack[part, first:stop], block[part]) for part in parts]:
-            done.result()
+            _ = done.result()
     return block
 
 
@@ -102,7 +102,7 @@ def read_ahead(
                 yield first, stop, done
                 del done
         finally:
-            ahead.cancel()
+            _ = ahead.cancel()
 
 
 def correct_host_views(
@@ -204,43 +204,36 @@ def spread(
                 collected += 1
         finally:
             for waiting in pending:
-                waiting.cancel()
+                _ = waiting.cancel()
     return tally
 
 
-def correct_row_slabs(
-    out: np.ndarray,
+def fit_row_slabs[F: Fit](
     source: tuple[int, int, int, int],
     read: Callable[[int, int], np.ndarray],
-    run: Callable[[int, int, np.ndarray], tuple[jax.Array, ...]],
+    fit: Callable[[int, int, np.ndarray], F],
     *,
     parts: Sequence[str | Step],
-    factor: int = 1,
-    found: int = 0,
     progressed: Callable[[int], None] | None = None,
-) -> np.ndarray:
-    """Correct a stack slab by slab on the run's devices into ``out``; sum what the slabs found.
+) -> F:
+    """Fit every slab of rows of a stack on the run's devices; the fits joined along rows.
 
     ``source`` is the views, rows and columns that ``read`` returns and their
-    itemsize; rows up to the last multiple of ``factor`` are corrected.
-    ``read(first, stop)`` returns rows ``first:stop`` of every view as a host
-    array; it is called on one thread, one block at a time. ``run(first, stop,
-    raw)`` corrects that slab on the calling thread's default device and returns
-    the corrected slab, binned by ``factor``, followed by ``found`` device scalars
-    to sum. ``progressed(stop)`` is called on the caller once rows up to ``stop``
-    have been read. ``parts`` name the corrections for progress.
+    itemsize. ``read(first, stop)`` returns rows ``first:stop`` of every view as
+    a host array; it is called on one thread, one block at a time. ``fit(first,
+    stop, raw)`` fits that slab on the calling thread's default device and
+    returns arrays with the slab's rows first. ``progressed(stop)`` is called on
+    the caller once rows up to ``stop`` have been read. ``parts`` name the fits
+    for progress. The joined fits are host arrays.
     """
     views, rows, cols, itemsize = source
-    rows -= rows % factor
-    slab = slab_rows(views, rows, cols, factor)
+    slab = slab_rows(views, rows, cols, 1)
     block = max(slab, block_rows((views, rows, cols), itemsize) // slab * slab)
+    fitted: dict[int, F] = {}
 
     def work(first: int, stop: int, raw: np.ndarray) -> list[int]:
-        done = run(first, stop, raw)
-        copies.start(done[0])
-        sums = [int(value) for value in done[1:]]
-        copies.into(out[:, first // factor : stop // factor], done[0])
-        return sums
+        fitted[first] = jax.device_get(fit(first, stop, raw))
+        return []
 
     def slabs() -> Generator[tuple[int, int, np.ndarray]]:
         with closing(read_ahead(read, rows, block)) as blocks:
@@ -253,9 +246,8 @@ def correct_row_slabs(
 
     with (
         correction_group(parts, range(0, rows, slab), "row batches", run_devices()),
-        HostCopies() as copies,
         closing(slabs()) as batches,
     ):
-        return spread(
-            batches, work, found=found, unit="row batches", preparing="correct detector rows"
-        )
+        _ = spread(batches, work, found=0, unit="row batches", preparing="fit detector rows")
+    joined = [fitted[first] for first in sorted(fitted)]
+    return jax.tree.map(lambda *each: np.concatenate(each, axis=0), *joined)

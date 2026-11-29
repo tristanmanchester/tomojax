@@ -40,15 +40,8 @@ from ._batches import (
 from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields
 from ._flat_weights import view_weights
 from ._records import Correction, Json
-from ._row_slabs import (
-    block_rows,
-    correct_host_views,
-    correct_row_slabs,
-    host_rows,
-    run_devices,
-    spread,
-)
-from ._steps import DOMAINS, Step
+from ._row_slabs import correct_host_views, fit_row_slabs, host_rows, run_devices, spread
+from ._steps import DOMAINS, Fit, Step, step_name
 from ._validation import check_scan_steps, positive_finite, validated_views_per_batch
 
 if TYPE_CHECKING:
@@ -204,14 +197,15 @@ def correct_frames(
     transmission_head, transmission_tail = _split_at_break(list(transmission_steps))
     limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
     with discard_failed_outputs() as outputs:
-        if _fuses_rows(counts, ordered, views_per_batch):
-            out, tally = _correct_row_slabs(
+        fused = _fused_steps(counts, ordered, views_per_batch)
+        if fused is not None:
+            out, tally = _correct_fitted_rows(
                 counts,
                 fields,
                 interpolation,
-                tuple(line),
+                fused[1],
                 outputs=outputs,
-                transmission_steps=transmission_steps,
+                transmission_steps=fused[0],
                 epsilon=float(epsilon),
                 factor=binning,
                 limit=limit,
@@ -493,7 +487,17 @@ def first_pass(
     fill_gaps: bool = True,
     take_log: bool = True,
     limit: jax.Array | np.float32 | float = jnp.inf,
+    fits: tuple[Fit | None, ...] | None = None,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+    """Calibrate raw counts and run the steps after it, and the log; the result and its tallies.
+
+    ``fits`` holds, for each transmission then line-integral step, what
+    :meth:`Step.fit` found for these rows, or None for a step that needs no fit.
+    The tallies count non-positive transmissions, non-finite results and counts
+    above ``limit``.
+    """
+    fits = (None,) * (len(transmission_steps) + len(line_steps)) if fits is None else fits
+    transmission_fits, line_fits = fits[: len(transmission_steps)], fits[len(transmission_steps) :]
     x = raw.astype(jnp.float32)
     # Recorded counts above the camera's stated linear range: counted, never changed.
     above = jnp.sum(x > limit)
@@ -513,14 +517,22 @@ def first_pass(
     transmission = jnp.where(usable, transmission, 1.0)
     if fill_gaps:
         transmission = _interpolate_unmeasured(transmission, usable)
-    for step in transmission_steps:
-        transmission = step.apply(transmission)
+    transmission = run_steps(transmission, transmission_steps, transmission_fits)
     if not take_log:
         return transmission, jnp.asarray(0), jnp.asarray(0), above
     return (
-        *_log_transmission(transmission, epsilon=epsilon, line_steps=line_steps, factor=factor),
+        *_log_transmission(
+            transmission, epsilon=epsilon, line_steps=line_steps, factor=factor, fits=line_fits
+        ),
         above,
     )
+
+
+def run_steps(batch: jax.Array, steps: Sequence[Step], fits: Sequence[Fit | None]) -> jax.Array:
+    """``steps`` in order on ``batch``; a whole-row step with a fit applies that fit."""
+    for step, fit in zip(steps, fits, strict=True):
+        batch = step.apply(batch) if fit is None else step.apply_fit(batch, fit)
+    return batch
 
 
 @partial(jax.jit, static_argnames=("epsilon", "line_steps", "factor"))
@@ -530,6 +542,7 @@ def _log_transmission(
     epsilon: float,
     line_steps: tuple[Step, ...] = (),
     factor: int = 1,
+    fits: tuple[Fit | None, ...] | None = None,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Floor and log transmission, then run the phase prefix and bin its result.
 
@@ -538,8 +551,7 @@ def _log_transmission(
     """
     nonpositive = jnp.sum(transmission <= 0)
     p = -jnp.log(jnp.maximum(transmission, epsilon))
-    for step in line_steps:
-        p = step.apply(p)
+    p = run_steps(p, line_steps, (None,) * len(line_steps) if fits is None else fits)
     bad = jnp.sum(~jnp.isfinite(p))
     return (mean_detector_pixels(p, factor) if factor > 1 else p), nonpositive, bad
 
@@ -582,12 +594,18 @@ def correct_view_batches(
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
     batch: int,
+    *,
+    fits: tuple[Fit | None, ...] | None = None,
+    progressed: Callable[[int], None] | None = None,
     **settings: Unpack[_ViewPassSettings],
 ) -> np.ndarray:
     """Run ``first_pass`` over batches of views into ``out`` on the run's devices; the tally.
 
-    The tally counts non-positive transmissions, non-finite results and counts
-    above the linear limit.
+    ``fits`` are the host fits of the whole-row steps among the transmission and
+    line-integral steps (:func:`first_pass`). ``progressed(stop)`` is called once
+    views up to ``stop`` have been read; by default the active load task counts
+    them. The tally counts non-positive transmissions, non-finite results and
+    counts above the linear limit.
     """
     lo, hi, t, exposure_scale = interpolation
     between = fields.weights
@@ -603,6 +621,7 @@ def correct_view_batches(
             held.dark, held.usable = (
                 jax.device_put(f, device) for f in (fields.dark, fields.usable)
             )
+            held.fits = None if fits is None else jax.device_put(fits, device)
         sets, a, b = bracketing_sets(lo[start:stop], hi[start:stop])
         if held.sets is None or not np.array_equal(held.sets, sets):
             held.sets, held.flats = sets, jax.device_put(fields.flats[sets], device)
@@ -613,7 +632,7 @@ def correct_view_batches(
         done = first_pass(
             upload_host(raw, device), a, b, t[start:stop], exposure_scale[start:stop],
             held.flats, held.dark, held.usable, weights=held.weights, fill_gaps=fill_gaps,
-            **settings,
+            fits=held.fits, **settings,
         )  # fmt: skip
         copies.start(done[0])
         found = [int(b) for b in done[1:]]
@@ -623,13 +642,15 @@ def correct_view_batches(
         return found
 
     views = counts.shape[0]
-    load = progress.for_unit("views")
+    if progressed is None:
+        load = progress.for_unit("views")
+        progressed = None if load is None else lambda stop: load.advance(stop, {})
 
     def read() -> Generator[tuple[int, int, np.ndarray]]:
         with closing(view_batches(counts, views, batch)) as batches:
             for start, stop, raw in batches:
-                if load is not None:
-                    load.advance(stop, {})
+                if progressed is not None:
+                    progressed(stop)
                 yield start, stop, raw
 
     parts = (
@@ -719,22 +740,25 @@ def reject_nonfinite(count: int, start: int, stop: int) -> None:
         )
 
 
-def _fuses_rows(
+def _fused_steps(
     counts: CalibrationFrames, ordered: Sequence[tuple[str, Step]], views_per_batch: int | None
-) -> bool:
-    """Whether calibration, log and whole-row steps run together on row slabs of ``counts``.
+) -> tuple[tuple[Step, ...], tuple[Step, ...]] | None:
+    """The transmission and line-integral steps, when they can be fitted on rows of ``counts``.
 
-    No step may look across rows or select views, and the source must read a
-    window of rows without decoding whole frames.
+    Every step must need whole rows without selecting views, and the source must
+    read a window of rows without decoding whole frames; otherwise None.
     """
     if views_per_batch is not None or not ordered:
-        return False
+        return None
     if any(d == "counts" or not s.whole_rows or s.selects_views for d, s in ordered):
-        return False
-    return isinstance(counts, np.ndarray) or getattr(counts, "_efficient_row_windows", False)
+        return None
+    if not isinstance(counts, np.ndarray) and not getattr(counts, "_efficient_row_windows", False):
+        return None
+    line = tuple(s for d, s in ordered if d == "line integrals")
+    return tuple(s for d, s in ordered if d == "transmission"), line
 
 
-def _correct_row_slabs(
+def _correct_fitted_rows(
     counts: np.ndarray | FrameStack,
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
@@ -746,14 +770,16 @@ def _correct_row_slabs(
     factor: int,
     limit: np.float32,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Correct and optionally bin row slabs read straight from the counts: the stack and tally."""
+    """Fit the whole-row steps on row slabs of the counts, then correct them view by view.
+
+    Every step after calibration needs whole rows. The fit reads blocks of rows
+    and writes nothing; the correction reads and writes whole views, which is how
+    the stack is stored. Returns the corrected, optionally binned stack and its tally.
+    """
     views, rows, cols = counts.shape
     itemsize = np.dtype(counts.dtype).itemsize
-    out = outputs.allocate(
-        (views, rows // factor, cols // factor),
-        workspace=3 * views * block_rows((views, rows, cols), itemsize) * cols * itemsize,
-    )
     between = fields.weights
+    load = progress.for_unit("views")
 
     @cache
     def constants(device: Device) -> tuple[jax.Array, ...]:
@@ -767,33 +793,76 @@ def _correct_row_slabs(
         )
         return np.asarray(frames).astype(frames.dtype.newbyteorder("="), copy=False)
 
-    def run(first: int, stop: int, raw: np.ndarray) -> tuple[jax.Array, ...]:
+    def fit(first: int, stop: int, raw: np.ndarray) -> tuple[Fit, ...]:
         device = current_device()
         window = slice(first, stop)
-        return first_pass(
+        return _fit_rows(
             upload_host(raw, device), *constants(device),
             jnp.asarray(fields.flats[:, window]), jnp.asarray(fields.dark[window]),
-            jnp.asarray(fields.usable[window]), line_steps=steps,
+            jnp.asarray(fields.usable[window]),
             weights=None if between is None else between.at(window),
-            fill_gaps=not bool(fields.usable[window].all()),
-            transmission_steps=transmission_steps, epsilon=epsilon, factor=factor, limit=limit,
+            fill_gaps=not bool(fields.usable[window].all()), epsilon=epsilon,
+            transmission_steps=transmission_steps, line_steps=steps,
         )  # fmt: skip
 
-    load = progress.for_unit("views")
-    corrected_rows = rows - rows % factor
-
-    def progressed(stop: int) -> None:
-        # Every block holds rows of every view: the reading is done in proportion to its rows.
+    # The counts are read twice, by rows and then by views; the load counts the reading.
+    def fitted_rows(stop: int) -> None:
         if load is not None:
-            load.advance(views * stop // corrected_rows, {})
+            load.advance(views * stop // (2 * rows), {})
 
-    parts = ("flat_dark", *transmission_steps, "log", *steps, *(("binned",) if factor > 1 else ()))
-    tally = correct_row_slabs(
-        out, (views, rows, cols, itemsize), read, run,
-        parts=parts, factor=factor, found=3, progressed=progressed,
+    def corrected_views(stop: int) -> None:
+        if load is not None:
+            load.advance(views // 2 + stop - stop // 2, {})
+
+    fits = fit_row_slabs(
+        (views, rows, cols, itemsize), read, fit,
+        parts=[f"fit_{step_name(s)}" for s in (*transmission_steps, *steps)],
+        progressed=fitted_rows,
     )  # fmt: skip
-    reject_nonfinite(int(tally[1]), 0, views)
+    batch = frame_batch_size(views, rows, cols, (*transmission_steps, *steps))
+    out = outputs.allocate(
+        (views, rows // factor, cols // factor),
+        workspace=view_workspace_bytes(counts, batch, (*transmission_steps, *steps)),
+    )
+    tally = correct_view_batches(
+        counts, out, fields, interpolation, batch, fits=fits, progressed=corrected_views,
+        transmission_steps=transmission_steps, line_steps=steps, epsilon=epsilon, factor=factor,
+        take_log=True, limit=limit,
+    )  # fmt: skip
     return out, tally
+
+
+@partial(jax.jit, static_argnames=("epsilon", "transmission_steps", "line_steps", "fill_gaps"))
+def _fit_rows(
+    raw: jax.Array,
+    lo: jax.Array,
+    hi: jax.Array,
+    t: jax.Array,
+    exposure_scale: jax.Array,
+    flats: jax.Array,
+    dark: jax.Array,
+    usable: jax.Array,
+    *,
+    epsilon: float,
+    weights: jax.Array | np.ndarray | None,
+    transmission_steps: tuple[Step, ...],
+    line_steps: tuple[Step, ...],
+    fill_gaps: bool,
+) -> tuple[Fit, ...]:
+    """Each whole-row step's fit on every view of a slab of rows, each on what it would see."""
+    x = first_pass(
+        raw, lo, hi, t, exposure_scale, flats, dark, usable, epsilon=epsilon, weights=weights,
+        fill_gaps=fill_gaps, take_log=False,
+    )[0]  # fmt: skip
+    fits: list[Fit] = []
+    for step in transmission_steps:
+        fits.append(step.fit(x))
+        x = step.apply_fit(x, fits[-1])
+    x = -jnp.log(jnp.maximum(x, epsilon))
+    for step in line_steps:
+        fits.append(step.fit(x))
+        x = step.apply_fit(x, fits[-1])
+    return tuple(fits)
 
 
 def _binned(
@@ -840,7 +909,7 @@ def apply_steps(
         step = steps[i]
         views, rows, cols = out.shape
         if step.whole_rows:
-            _whole_rows(out, step)
+            _whole_rows(out, step, views_per_batch)
             records.append(step.record())
             i += 1
         elif step.selects_views:
@@ -869,26 +938,35 @@ def apply_steps(
                 j += 1
             run = tuple(steps[i:j])
             batch = views_per_batch or frame_batch_size(views, rows, cols, run)
-            correct_host_views(out, out, batch, partial(_apply_host, run), parts=run)
+
+            def apply(values: np.ndarray, run: tuple[Step, ...] = run) -> tuple[jax.Array]:
+                return (_apply(run, upload_host(values, current_device())),)
+
+            _ = correct_host_views(out, out, batch, apply, parts=run)
             records.extend(s.record() for s in run)
             i = j
     return out, kept, tuple(records)
 
 
-def _apply_host(steps: tuple[Step, ...], values: np.ndarray) -> tuple[jax.Array]:
-    return (_apply(steps, upload_host(values, current_device())),)
-
-
-def _whole_rows(out: np.ndarray, step: Step) -> None:
-    """Correct every view of ``out`` in place, in row slabs on the run's devices."""
+def _whole_rows(out: np.ndarray, step: Step, views_per_batch: int | None) -> None:
+    """Fit ``step`` on row slabs of ``out``, then correct ``out`` in place view by view."""
     views, rows, cols = out.shape
 
-    def run(_first: int, _stop: int, slab: np.ndarray) -> tuple[jax.Array, ...]:
-        return (_apply((step,), upload_host(slab, current_device())),)
+    def fit(_first: int, _stop: int, slab: np.ndarray) -> Fit:
+        return step.fit(upload_host(slab, current_device()))
 
-    correct_row_slabs(
-        out, (views, rows, cols, out.dtype.itemsize), partial(host_rows, out), run, parts=(step,)
-    )
+    fits = fit_row_slabs(
+        (views, rows, cols, out.dtype.itemsize), partial(host_rows, out), fit,
+        parts=(f"fit_{step_name(step)}",),
+    )  # fmt: skip
+    on_device = cache(partial(jax.device_put, fits))
+
+    def apply(values: np.ndarray) -> tuple[jax.Array]:
+        device = current_device()
+        return (step.apply_fit(upload_host(values, device), on_device(device)),)
+
+    batch = views_per_batch or frame_batch_size(views, rows, cols, (step,))
+    _ = correct_host_views(out, out, batch, apply, parts=(step,))
 
 
 @partial(jax.jit, static_argnames=("step",))

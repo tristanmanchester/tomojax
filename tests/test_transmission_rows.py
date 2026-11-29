@@ -12,19 +12,28 @@ from tomojax.corrections import Step, correct_frames
 from tomojax.corrections.api import corrected_row_source
 
 
-def test_whole_row_workers_preserve_cpu_placement_and_tail(monkeypatch):
+def test_whole_row_fits_cover_every_row_and_keep_cpu_placement(monkeypatch):
     from tomojax.corrections import _engine, _row_slabs  # check-public-imports: allow-private
 
-    def apply(steps, batch):
-        assert batch.device.platform == "cpu"
-        return batch + 1
+    @dataclass(frozen=True)
+    class Centered(Step):
+        domain: ClassVar = "line integrals"
+        whole_rows: ClassVar = True
 
-    monkeypatch.setattr(_engine, "_apply", apply)
+        def fit(self, rows):
+            assert rows.device.platform == "cpu"
+            return rows.mean(0)
+
+        def apply_fit(self, batch, fit):
+            assert batch.device.platform == "cpu"
+            return batch - fit
+
     monkeypatch.setattr(_row_slabs, "SLAB_BYTES", 4 * 3 * 4 * 2)  # two of the five rows
-    out = np.zeros((3, 5, 4), np.float32)
+    out = np.random.default_rng(3).random((3, 5, 4), dtype=np.float32)
+    expected = out - out.mean(0)
     with jax.default_device(jax.devices("cpu")[0]):
-        _engine._whole_rows(out, PhaseRows())
-    np.testing.assert_array_equal(out, 1)
+        _engine._whole_rows(out, Centered(), views_per_batch=2)
+    np.testing.assert_allclose(out, expected, atol=1e-6)
 
 
 def test_fused_row_reads_one_block_at_a_time_and_preserve_tail(monkeypatch):
@@ -57,8 +66,11 @@ class NormalizeRows(Step):
     domain: ClassVar = "transmission"
     whole_rows: ClassVar = True
 
-    def apply(self, batch):
-        return batch / jnp.mean(batch, axis=0, keepdims=True)
+    def fit(self, rows):
+        return jnp.mean(rows, axis=0)
+
+    def apply_fit(self, batch, fit):
+        return batch / fit
 
 
 @dataclass(frozen=True)
@@ -80,8 +92,11 @@ class PhaseRows(Step):
     domain: ClassVar = "line integrals"
     whole_rows: ClassVar = True
 
-    def apply(self, batch):
-        return 2 * batch
+    def fit(self, rows):
+        return jnp.full(rows.shape[1], 2.0)
+
+    def apply_fit(self, batch, fit):
+        return fit[:, None] * batch
 
 
 def inputs():

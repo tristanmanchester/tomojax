@@ -491,7 +491,7 @@ def _bins(
 
 
 @partial(jax.jit, static_argnames=("axis", "groups", "closing", "views", "order"))
-def correct_rings(
+def fit_rings(
     batch: jax.Array,
     axis: float | None = None,
     neighbors: jax.Array | None = None,
@@ -501,10 +501,12 @@ def correct_rings(
     closing: bool = False,
     views: int | None = None,
     order: tuple[int, ...] | None = None,
-) -> jax.Array:
-    """Correct every detector row of a ``(views, rows, columns)`` batch of line integrals.
+) -> tuple[jax.Array, jax.Array]:
+    """Fit each column's responses on every view of a ``(views, rows, columns)`` batch.
 
-    ``views`` fits the responses on about that many angular bin means.
+    ``views`` fits them on about that many angular bin means. Returns the
+    offsets and response coefficients of each pass, each ``(rows, passes, columns)``,
+    for :func:`invert_rings`.
     """
     if neighbors is None or weights is None:
         size = batch.shape[0]
@@ -515,8 +517,7 @@ def correct_rings(
         neighbors = jnp.asarray(np.stack([lo, hi], axis=1), jnp.int32)
         weights = jnp.full((size, 2), 0.5, batch.dtype)
         groups = (size,)
-    # Only the fitting samples need angular order. Apply the column responses
-    # to the original batch rather than materializing and undoing a full-view gather.
+    # Only the fitting samples need angular order.
     fitted = batch if order is None else batch[jnp.asarray(order, jnp.int32)]
     passes = 2
     if closing:
@@ -538,13 +539,15 @@ def correct_rings(
         # bin means are quiet enough for one fit to remove what two do on every view
         passes = 1 if axis is None else 2
     rows = (jnp.swapaxes(fitted, 0, 1), batch.min(0))
-    alpha, beta, corrected = jax.lax.map(
+    alpha, beta, _ = jax.lax.map(
         lambda row: _row_response(row[0], neighbors, weights, groups, row[1], passes, axis), rows
     )
-    if corrected.shape[1] == batch.shape[0]:
-        # every view was fitted on its own, so the fits have already corrected them
-        out = jnp.swapaxes(corrected, 0, 1)
-        return out if order is None else out[jnp.asarray(np.argsort(order), jnp.int32)]
+    return alpha, beta
+
+
+@jax.jit
+def invert_rings(batch: jax.Array, alpha: jax.Array, beta: jax.Array) -> jax.Array:
+    """Correct any views of the rows that :func:`fit_rings` fitted ``alpha`` and ``beta`` on."""
     for k in range(alpha.shape[1]):
         batch = _invert(batch, alpha[None, :, k], beta[None, :, k])
     return batch
@@ -720,19 +723,20 @@ class Rings(Step):
         return Correction("rings", {"mirror_axis": self.mirror_axis, "views": self.views})
 
     @partial(jax.jit, static_argnums=0)
-    def apply(self, batch: jax.Array) -> jax.Array:
-        """Correct the rings of a batch of detector rows.
+    def fit(self, rows: jax.Array) -> tuple[jax.Array, jax.Array]:
+        """Fit every column's response on every view of a slab of detector rows.
 
         Parameters
         ----------
-        batch : jax.Array
+        rows : jax.Array
             Float32 line integrals of shape ``(views, rows, columns)``, every
             view of each row.
 
         Returns
         -------
-        jax.Array
-            Corrected line integrals of the same shape.
+        tuple of jax.Array
+            Each pass's column offsets and transmission responses, each of shape
+            ``(rows, passes, columns)``.
 
         Raises
         ------
@@ -740,24 +744,42 @@ class Rings(Step):
             If the geometry's detector is not as wide as the data, the view
             count differs, or fewer than two views are supplied.
         """
-        if self._columns is not None and self._columns != batch.shape[2]:
+        if self._columns is not None and self._columns != rows.shape[2]:
             raise ValueError(
-                f"Rings geometry has {self._columns} detector columns, the data {batch.shape[2]}"
+                f"Rings geometry has {self._columns} detector columns, the data {rows.shape[2]}"
             )
         if self._plan is None:
-            return correct_rings(batch, self._axis, views=self.views)
+            return fit_rings(rows, self._axis, views=self.views)
         plan = self._plan
-        if len(plan.order) != batch.shape[0]:
+        if len(plan.order) != rows.shape[0]:
             raise ValueError(
-                f"Rings geometry has {len(plan.order)} views, the data {batch.shape[0]}"
+                f"Rings geometry has {len(plan.order)} views, the data {rows.shape[0]}"
             )
-        return correct_rings(
-            batch,
+        return fit_rings(
+            rows,
             order=plan.order,
             axis=self._axis,
             neighbors=jnp.asarray(plan.neighbors, jnp.int32),
-            weights=jnp.asarray(plan.weights, batch.dtype),
+            weights=jnp.asarray(plan.weights, rows.dtype),
             groups=plan.groups,
             closing=plan.closing,
             views=self.views,
         )
+
+    def apply_fit(self, batch: jax.Array, fit: tuple[jax.Array, jax.Array]) -> jax.Array:
+        """Invert each column's fitted response in a batch of views.
+
+        Parameters
+        ----------
+        batch : jax.Array
+            Float32 line integrals of shape ``(views, rows, columns)``: any views
+            of the rows :meth:`fit` saw.
+        fit : tuple of jax.Array
+            The column offsets and responses :meth:`fit` returned for these rows.
+
+        Returns
+        -------
+        jax.Array
+            Corrected line integrals of the same shape.
+        """
+        return invert_rings(batch, *fit)

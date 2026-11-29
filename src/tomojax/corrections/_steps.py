@@ -3,10 +3,10 @@
 A step acts on ``counts`` (as recorded, before the flat and dark fields),
 ``transmission`` (after them, before the log) or ``line integrals`` (after it),
 which :meth:`tomojax.Frames.corrected` runs in that order. A step that needs
-every view of a detector row at once (``whole_rows``) runs on slabs of rows
-after the steps before it; one that ``selects_views`` keeps some views (the
-scan's geometry keeps the same views); the others run on batches of views on
-the device.
+every view of a detector row at once (``whole_rows``) fits what it needs on
+slabs of rows after the steps before it, then corrects batches of views with
+that fit; one that ``selects_views`` keeps some views (the scan's geometry keeps
+the same views); the others run on batches of views on the device.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from tomojax.errors import InvalidParameter
 from ._records import Correction, Json
 
 type Domain = Literal["counts", "transmission", "line integrals"]
+# What a whole-row step fits on a slab of rows: arrays with the rows first, or tuples of them.
+type Fit = jax.Array | np.ndarray | tuple[Fit, ...]
 DOMAINS: tuple[Domain, ...] = ("counts", "transmission", "line integrals")
 
 
@@ -33,9 +35,11 @@ class Step:
 
     Subclasses are frozen dataclasses of their settings with a ``domain`` and an
     :meth:`apply` taking and returning a ``(views, rows, columns)`` float32 JAX
-    array (every view of a slab of rows when ``whole_rows``). A step that
-    ``selects_views`` has instead a :meth:`statistic` of each view in a batch
-    and a :meth:`select` of the views to keep from every view's statistic.
+    array. A ``whole_rows`` step has instead a :meth:`fit` of every view of a
+    slab of rows and an :meth:`apply_fit` correcting any views of those rows
+    with it, so a stack stored view by view is corrected view by view. A step
+    that ``selects_views`` has instead a :meth:`statistic` of each view in a
+    batch and a :meth:`select` of the views to keep from every view's statistic.
     """
 
     domain: ClassVar[Domain]
@@ -60,6 +64,53 @@ class Step:
         ------
         NotImplementedError
             If the subclass does not implement a batch correction.
+        """
+        if self.whole_rows:
+            return self.apply_fit(batch, self.fit(batch))
+        raise NotImplementedError
+
+    def fit(self, rows: jax.Array) -> Fit:
+        """Find what a whole-row step needs to correct each view of a slab of rows.
+
+        Parameters
+        ----------
+        rows : jax.Array
+            Float32 data of shape ``(views, rows, columns)`` in this step's domain:
+            every view of a slab of detector rows.
+
+        Returns
+        -------
+        Fit
+            A JAX array (or a tuple of them), each with the slab's rows on its first
+            axis, so that fits of consecutive slabs join along it.
+
+        Raises
+        ------
+        NotImplementedError
+            If the subclass does not fit whole rows.
+        """
+        raise NotImplementedError
+
+    def apply_fit(self, batch: jax.Array, fit: Fit) -> jax.Array:
+        """Correct a batch of views of the rows that ``fit`` describes.
+
+        Parameters
+        ----------
+        batch : jax.Array
+            Float32 data of shape ``(views, rows, columns)``: any views, of the
+            rows that ``fit`` came from.
+        fit : Fit
+            What :meth:`fit` found for these rows.
+
+        Returns
+        -------
+        jax.Array
+            Corrected data with the same shape and domain.
+
+        Raises
+        ------
+        NotImplementedError
+            If the subclass does not fit whole rows.
         """
         raise NotImplementedError
 

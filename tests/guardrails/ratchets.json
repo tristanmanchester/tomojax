@@ -51,18 +51,18 @@
     "src/tomojax/alignment/_joint/_fit.py::fit_poses": 168,
     "src/tomojax/cli/simulate.py::_build_parser": 111,
     "src/tomojax/core/_cuda_axial.py::transpose_axial_vu_cuda": 110,
-    "src/tomojax/corrections/_engine.py::correct_frames": 119,
+    "src/tomojax/corrections/_engine.py::correct_frames": 118,
     "src/tomojax/recon/_cgls_jax.py::_solve": 125,
     "src/tomojax/recon/_projection.py::subset_operators": 104,
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5282,
+    "reportAny": 5278,
     "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
-    "reportUnknownArgumentType": 893,
-    "reportUnknownMemberType": 1703,
-    "reportUnknownVariableType": 990,
+    "reportUnknownArgumentType": 879,
+    "reportUnknownMemberType": 1697,
+    "reportUnknownVariableType": 989,
     "reportUnusedCallResult": 119
   },
   "explicit_any": 407,

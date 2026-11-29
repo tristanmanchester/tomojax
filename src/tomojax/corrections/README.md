@@ -15,9 +15,13 @@ HDF5 and TIFF sample and calibration frames stay lazy until correction, so
 frames (chunked or contiguous, including external links) are read at their stored
 byte offsets with up to 32 parallel positional reads in blocks of at least 256 MiB,
 with chunk offsets cached while the file size and modification time stay unchanged.
-Flat and dark means accumulate in float64 across row bands on up to 8 CPU threads,
-corrected view batches copy into the host output across up to 8 threads, and the
-active bracketing flat sets stay on the device while consecutive batches share them.
+Flat and dark means accumulate in float64 across row bands on up to 8 CPU threads.
+Batches of views and slabs of rows run two at a time on every device of the run
+(each local GPU, or the devices `tomojax.core.devices.sharing` names), and each
+device keeps the bracketing flat sets while consecutive batches share them.
+A corrected stack larger than the host's memory is kept in a temporary file,
+written and read with positional file I/O: writing through the file's mapping
+is ten times slower on a parallel file system.
 A pixel whose flat does
 not exceed the dark by `epsilon` and three standard errors of their means (or
 whose calibration is not finite) is unmeasured. Interior gaps are interpolated
@@ -30,8 +34,8 @@ narrower than the missing span.
 integrals on the device, so no unbinned stack reaches the host. When only
 whole-row steps (`Rings`) follow the `-log` and the source reads row windows
 cheaply (NumPy, uncompressed TIFF, unfiltered HDF5), it corrects slabs of rows
-read straight from the source; otherwise the steps that need full frames run
-unbinned first.
+read straight from the source, in blocks of a megabyte or more of each view;
+otherwise the steps that need full frames run unbinned first.
 
 `tomojax correct` is a thin layer over these: its options build the same
 steps.

@@ -779,7 +779,8 @@ def test_corrections_report_each_executed_group_on_the_caller(monkeypatch):
     groups = [e for e in work_events(events) if isinstance(e, progress.Started)]
     assert [(e.label, e.unit) for e in groups] == [
         ("flat dark, log", "view batches"),
-        ("rings", "row batches"),
+        ("fit rings", "row batches"),
+        ("rings", "view batches"),
         ("reject views", "view batches"),
         ("beam hardening, beam hardening", "view batches"),
     ]
@@ -952,13 +953,14 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
             result = frames.corrected(Rings())
             np.testing.assert_allclose(result.projections, np.log(2), rtol=1e-6)
     validate_tree(events)
-    assert len([e for e in work_events(events) if isinstance(e, progress.Started)]) == 1
-    assert (events[0].label, events[0].unit, events[0].total) == (
-        "flat dark, log, rings",
-        "row batches",
-        4,
-    )
-    assert [e.done for e in events if isinstance(e, progress.Advanced)] == list(range(1, at + 1))
+    groups = [e for e in work_events(events) if isinstance(e, progress.Started)]
+    # The rows are fitted slab by slab, then every view is corrected in one batch.
+    assert [(e.label, e.unit, e.total) for e in groups] == [
+        ("fit rings", "row batches", 4),
+        ("flat dark, log, rings", "view batches", 1),
+    ][: 1 if at == 1 else 2]
+    done = [e.done for e in events if isinstance(e, progress.Advanced)]
+    assert done == ([1] if at == 1 else [1, 2, 3, 4, 1])
     assert events[-1].status == ("canceled" if at == 1 else "done")
     assert set(threading.enumerate()) <= workers
 
