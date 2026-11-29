@@ -119,36 +119,34 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked --extra cpu --dev
 
-      # Compiling every program from nothing takes three times as long as the tests do
-      # with JAX's persistent cache. Each run saves the cache it ends with. An entry is
-      # reused only on the CPU model that compiled it, which the log names.
+      # XLA executables are specific to a CPU model. Refresh each shard weekly
+      # so repeated runs do not evict the native build caches with identical files.
+      - name: Identify the CPU and cache week
+        id: cache
+        run: |
+          model=$(LC_ALL=C lscpu | sed -n 's/^Model name: *//p')
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: JAX compilation cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/tomojax/jax_cache
-          key: jax-cache-${{ matrix.shard }}-${{ hashFiles('uv.lock') }}-${{ github.run_id }}
+          key: jax-${{ steps.cache.outputs.model }}-${{ matrix.shard }}-${{ hashFiles('uv.lock') }}-${{ steps.cache.outputs.week }}
           restore-keys: |
-            jax-cache-${{ matrix.shard }}-${{ hashFiles('uv.lock') }}-
+            jax-${{ steps.cache.outputs.model }}-${{ matrix.shard }}-${{ hashFiles('uv.lock') }}-
 
-      # The worker tests start the Rust worker, which tests/worker_process.py builds with
-      # cargo into CARGO_TARGET_DIR. Building it here keeps that build out of the test times.
-      - name: Worker build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            studio/target
-          key: worker-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('studio/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            worker-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('studio/Cargo.lock') }}-
-
-      - name: Build the worker
+      - name: Install worker build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libhdf5-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          cargo build --locked --manifest-path studio/Cargo.toml -p tomojax-worker
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: studio
+
+      - name: Build test worker
+        run: cargo build --locked --manifest-path studio/Cargo.toml -p tomojax-worker
 
       - name: Tests
         env:
@@ -179,6 +177,11 @@ jobs:
           dnf install -y cmake fontconfig-devel libxkbcommon-devel
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: studio
 
       - name: Build Studio and its static-HDF5 worker
         run: |
@@ -228,6 +231,11 @@ jobs:
 
       - name: Install Rust 1.99.1
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: studio
 
       - name: Build Studio and its static-HDF5 worker
         run: |
@@ -382,6 +390,11 @@ jobs:
       - name: Sync locked CPU environment
         run: uv sync --locked --extra cpu --dev
 
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: studio
+
       - name: Native format and lint
         run: |
           cargo fmt --all --manifest-path studio/Cargo.toml --check
@@ -436,6 +449,11 @@ jobs:
         run: uv sync --locked --extra cpu --dev
 
       # HDF5 builds from source, as in the wheel, so the job needs no Homebrew library.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: studio
+
       - name: Native lint
         run: cargo clippy --locked --manifest-path studio/Cargo.toml --workspace --all-targets --features tomojax-io/static-hdf5 -- -D warnings
 
