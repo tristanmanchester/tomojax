@@ -78,7 +78,7 @@
     "studio/crates/studio-core/src/progress.rs::apply": 105,
     "studio/crates/tomojax-io/src/metadata.rs::projection_arrays": 136,
     "studio/crates/tomojax-io/src/metadata.rs::quick_metadata": 119,
-    "studio/crates/tomojax-studio/src/app/actions.rs::action": 491,
+    "studio/crates/tomojax-studio/src/app/actions.rs::action": 489,
     "studio/crates/tomojax-studio/src/app/jobs.rs::copy_kept_preview": 129,
     "studio/crates/tomojax-studio/src/app/mod.rs::open_project": 101,
     "studio/crates/tomojax-studio/src/app/previewing.rs::poll_interactive": 218,
@@ -98,7 +98,7 @@
     "studio/crates/tomojax-studio/src/ui/progress.rs::live": 255,
     "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 189,
     "studio/crates/tomojax-studio/src/ui/viewer.rs::compare": 149,
-    "studio/crates/tomojax-studio/src/ui/viewer.rs::image": 145,
+    "studio/crates/tomojax-studio/src/ui/viewer.rs::image": 143,
     "studio/crates/tomojax-worker/src/executor.rs::start": 107
   },
   "cuda_kernels": 48,

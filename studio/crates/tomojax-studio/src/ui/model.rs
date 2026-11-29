@@ -101,6 +101,27 @@ impl PlaneKind {
     }
 }
 
+/// How a volume is shown: three planes, the 3D view, both, or checked against its data.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum VolumeMode {
+    #[default]
+    Planes,
+    ThreeD,
+    Both,
+    Check,
+}
+
+impl VolumeMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Planes => "planes",
+            Self::ThreeD => "3d",
+            Self::Both => "both",
+            Self::Check => "check",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum CompareMode {
     #[default]
@@ -143,6 +164,7 @@ pub struct UiState {
     pub binned_preview: Option<(String, serde_json::Value)>,
     /// The Load step's geometry: parallel, cone or lamino, and the values it needs.
     pub geometry: GeometryEdit,
+    pub volume_mode: VolumeMode,
     pub import_copy: bool,
     pub compare_linked: bool,
     pub compare_plane: PlaneKind,
@@ -207,6 +229,7 @@ impl Default for UiState {
             align_center: 0.,
             binned_preview: None,
             geometry: GeometryEdit::default(),
+            volume_mode: VolumeMode::Planes,
             import_copy: false,
             compare_linked: true,
             compare_plane: PlaneKind::Axial,
@@ -650,6 +673,8 @@ pub enum UiAction {
     PinCentre,
     /// Align a binned copy of the scan with the Align step's settings and show it.
     PreviewBinned,
+    /// Show the volume as planes, in 3D, both, or checked against its data.
+    SetVolumeMode(VolumeMode),
     /// Load the scan as parallel beam, cone beam or laminography.
     SetGeometryKind(String),
     PauseJob(String),

@@ -140,11 +140,13 @@ fn long_processing_forms_scroll_without_shrinking_the_queue_action() {
 }
 
 #[test]
-fn selecting_a_linked_view_promotes_it_through_the_application_action() {
-    let (_directory, state) = viewing_state();
+fn enlarging_a_side_plane_makes_it_the_large_one() {
+    let (_directory, mut state) = viewing_state();
+    state.ui.workspace = Workspace::Explore;
+    state.ui.main_view = PlaneKind::Axial;
     let mut runtime = runtime(state, (1540., 980.));
-    click(&mut runtime, "thumbnail-Axial");
-    assert_eq!(runtime.state.ui.main_view, PlaneKind::Axial);
+    click(&mut runtime, "enlarge-coronal");
+    assert_eq!(runtime.state.ui.main_view, PlaneKind::Coronal);
     assert!(runtime.state.model.error.is_none());
 }
 

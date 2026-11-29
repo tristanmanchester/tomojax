@@ -351,9 +351,15 @@ fn a_zoomed_image_reaches_the_edges_of_its_pane() {
     let drawn = |runtime: &Runtime<AppState>| {
         crate::imaging::image_rect(pane, aspect, &runtime.state.display_settings())
     };
-    // At 100% the image fits; the wide pane leaves bands either side of it.
+    // At 100% the image fits, leaving bands beside it on the pane's longer side.
     let fitted = drawn(&runtime);
-    assert!(fitted[0] > pane[0] + 50., "{fitted:?} in {pane:?}");
+    let wide = pane[2] > pane[3];
+    let band = if wide {
+        fitted[0] - pane[0]
+    } else {
+        fitted[1] - pane[1]
+    };
+    assert!(band > 20., "{fitted:?} in {pane:?}");
     for _ in 0..4 {
         wheel_at(
             &mut runtime,
@@ -370,10 +376,10 @@ fn a_zoomed_image_reaches_the_edges_of_its_pane() {
         zoomed[0] <= pane[0] && zoomed[0] + zoomed[2] >= pane[0] + pane[2],
         "the zoomed image covers the pane: {zoomed:?} in {pane:?}"
     );
-    // A point near the pane's left edge, outside the square the image fitted, now shows
-    // the image, and the pointer there reads it.
-    let edge = under(&runtime, [0.03, 0.5]);
-    assert!((0. ..=1.).contains(&edge[0]), "{edge:?}");
+    // A point near the pane's edge, outside the square the image fitted, now shows the
+    // image, and the pointer there reads it.
+    let edge = under(&runtime, if wide { [0.03, 0.5] } else { [0.5, 0.03] });
+    assert!(edge.iter().all(|e| (0. ..=1.).contains(e)), "{edge:?}");
 }
 
 #[test]

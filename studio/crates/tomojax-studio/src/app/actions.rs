@@ -207,10 +207,8 @@ impl AppState {
                 )?;
             }
             UiAction::SetWorkspace(workspace) => self.set_workspace(workspace),
-            UiAction::SetMainView(plane) => {
-                self.remember_view();
-                self.ui.main_view = plane;
-            }
+            UiAction::SetMainView(plane) => self.show_view(plane, self.ui.volume_mode),
+            UiAction::SetVolumeMode(mode) => self.show_view(self.ui.main_view, mode),
             UiAction::SetPreviewArray(key) => {
                 if !self
                     .model
@@ -656,6 +654,17 @@ impl AppState {
             }
         };
         self.action(action, tx)
+    }
+
+    /// Show `plane` large, in a volume's `mode`: 3D alone shows the volume, the others a plane.
+    fn show_view(&mut self, plane: PlaneKind, mode: VolumeMode) {
+        self.remember_view();
+        self.ui.volume_mode = mode;
+        self.ui.main_view = match (mode, plane) {
+            (VolumeMode::ThreeD, _) => PlaneKind::Volume,
+            (VolumeMode::Planes | VolumeMode::Both, PlaneKind::Volume) => PlaneKind::Axial,
+            (_, plane) => plane,
+        };
     }
 
     fn remember_view(&mut self) {

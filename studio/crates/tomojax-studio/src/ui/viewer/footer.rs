@@ -1,7 +1,8 @@
 //! The line under an image: its slider, or the 3D view's controls.
 use super::*;
 
-pub(super) fn image_footer(state: &AppState, kind: PlaneKind) -> El {
+/// `main` is the large, zoomable pane; others name their slider after their plane.
+pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El {
     let info = state.model.planes.get(&kind);
     if kind == PlaneKind::Volume {
         return row()
@@ -40,7 +41,11 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind) -> El {
         info.map_or("", |p| p.quality.as_str())
     };
     col().px(15.).py(7.).fill(canvas_bg()).child(canvas_slider(
-        "image-index",
+        &if main {
+            "image-index".to_owned()
+        } else {
+            format!("image-index-{}", kind.title().to_lowercase())
+        },
         kind.title(),
         caption,
         (value, 1. / count.saturating_sub(1).max(1) as f32),

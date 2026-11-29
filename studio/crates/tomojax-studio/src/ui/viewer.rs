@@ -1,4 +1,5 @@
 //! Image-led exploration. The compositor owns all scientific pixels and GPU work.
+mod check;
 mod drag;
 mod empty;
 pub(super) mod fit;
@@ -6,6 +7,8 @@ mod footer;
 mod labels;
 mod marks;
 mod segments;
+mod volume;
+pub(crate) use volume::shows_volume;
 pub(super) mod wheel;
 use empty::empty_project;
 use fit::{Fit, drawn};
@@ -34,6 +37,9 @@ pub fn workspace(state: &AppState) -> El {
         .padding(20.)
         .gap(14.);
     center = center.child(heading(state));
+    if shows_volume(state) {
+        return center.child(volume::body(state));
+    }
     if super::steps::shows_recipe(state) {
         center = center.child(super::steps::strip(state));
     }
@@ -58,7 +64,7 @@ pub fn workspace(state: &AppState) -> El {
         if kind == PlaneKind::Volume { 8 } else { 9 },
         true,
     ));
-    main = main.child(image_footer(state, kind));
+    main = main.child(image_footer(state, kind, true));
     // While the scan's run is going, its live preview takes the image's place.
     let running = super::steps::shows_recipe(state)
         && studio_core::recipe::Step::ALL
@@ -166,12 +172,8 @@ fn linked_views(state: &AppState, kind: PlaneKind) -> Option<El> {
     (count > 1).then_some(strip)
 }
 
-fn heading(state: &AppState) -> El {
-    let Some(asset) = state.model.active() else {
-        return col()
-            .min_h(60.)
-            .child(strong("Select a scan or result", 23., ink()));
-    };
+/// What the heading says under an item's name: its method, size, voxel pitch.
+fn details(state: &AppState, asset: &AssetView) -> Vec<String> {
     let mut details = Vec::new();
     if let Some(method) = asset.method.as_deref().map(crate::operations::method_name)
         && !asset.name.split(" · ").any(|part| part == method)
@@ -229,6 +231,16 @@ fn heading(state: &AppState) -> El {
     if asset.simulated {
         details.push("simulated".into());
     }
+    details
+}
+
+fn heading(state: &AppState) -> El {
+    let Some(asset) = state.model.active() else {
+        return col()
+            .min_h(60.)
+            .child(strong("Select a scan or result", 23., ink()));
+    };
+    let details = details(state, asset);
     let mut title = row().w_full().gap(14.).items_center().child(
         col()
             .gap(6.)
@@ -243,6 +255,9 @@ fn heading(state: &AppState) -> El {
     );
     if super::steps::shows_recipe(state) {
         title = title.child(super::steps::recipe_chip(state));
+    }
+    if shows_volume(state) {
+        title = title.child(volume::modes(state));
     }
     if asset.missing {
         title = title.child(
@@ -324,7 +339,8 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
             ));
         }
     }
-    if volume_available {
+    // A volume's modes sit beside its name.
+    if volume_available && !shows_volume(state) {
         let volume = kind == PlaneKind::Volume;
         toolbar = toolbar.child(canvas_segments(vec![
             Segment::new(
@@ -545,9 +561,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
     if !comparison && kind.axis().is_some() && state.model.preview.is_none() {
         surface = surface.child(measurements(state, fit, kind, interactive));
     }
-    if interactive {
-        surface = drag::interactive(surface, (kind, mark, fit), comparison);
-    }
+    surface = drag::attach(state, surface, (kind, mark, fit), comparison, interactive);
     area = area.child(surface);
     if interactive && let Some(readout) = state.probe_text(mark, kind) {
         area = area.child(
@@ -763,6 +777,6 @@ fn compare(state: &AppState) -> El {
             .fill(canvas_bg())
             .child(toolbar)
             .child(body)
-            .child(image_footer(state, plane)),
+            .child(image_footer(state, plane, true)),
     )
 }

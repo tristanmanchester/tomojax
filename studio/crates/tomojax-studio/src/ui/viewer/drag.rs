@@ -3,11 +3,7 @@ use rune::{Drag, Phase, Tx};
 
 /// What an interactive pane answers: drags, the wheel, a pinch, a double press, and the pointer
 /// resting over a 2D image, which reads the pixel under it whatever tool is chosen.
-pub(super) fn interactive(
-    surface: El,
-    (kind, mark, fit): (PlaneKind, u32, Fit),
-    comparison: bool,
-) -> El {
+fn interactive(surface: El, (kind, mark, fit): (PlaneKind, u32, Fit), comparison: bool) -> El {
     let surface = surface
         .focusable(true)
         .focus_ring(1.5, -2., axis(kind.axis().unwrap_or(0)))
@@ -27,6 +23,55 @@ pub(super) fn interactive(
                 let at = [p.x / p.w.max(1.), p.y / p.h.max(1.)];
                 s.ui.probe = Some((mark, fit.to_frame(at)));
                 crate::latency::input("hover", tx.input_time(), || crate::latency::Shows::Change);
+            }
+        })
+        .on_hover_change(move |s: &mut AppState, over, _| {
+            if !over && s.ui.probe.is_some_and(|(shown, _)| shown == mark) {
+                s.ui.probe = None;
+            }
+        })
+}
+
+/// What a pane answers: the large pane everything, a volume's side planes the crosshair.
+pub(super) fn attach(
+    state: &AppState,
+    surface: El,
+    (kind, mark, fit): (PlaneKind, u32, Fit),
+    comparison: bool,
+    interactive: bool,
+) -> El {
+    if interactive {
+        self::interactive(surface, (kind, mark, fit), comparison)
+    } else if kind.axis().is_some() && super::shows_volume(state) {
+        pointing(surface, kind, mark, fit)
+    } else {
+        surface
+    }
+}
+
+/// A plane beside the large one: pressing or dragging moves the crosshair, and the pointer
+/// resting on it reads the voxel under it.
+fn pointing(surface: El, kind: PlaneKind, mark: u32, fit: Fit) -> El {
+    surface
+        .on_drag(move |s: &mut AppState, drag, tx| {
+            if matches!(drag.phase, Phase::Down | Phase::Move) {
+                let position = fit.to_frame([
+                    (drag.x / drag.w.max(1.)).clamp(0., 1.),
+                    (drag.y / drag.h.max(1.)).clamp(0., 1.),
+                ]);
+                s.dispatch(
+                    UiAction::SetCrosshair {
+                        plane: kind,
+                        position,
+                    },
+                    tx,
+                );
+                tx.instant();
+            }
+        })
+        .on_pointer_move_local(move |s: &mut AppState, p, _| {
+            if !p.pressing {
+                s.ui.probe = Some((mark, fit.to_frame([p.x / p.w.max(1.), p.y / p.h.max(1.)])));
             }
         })
         .on_hover_change(move |s: &mut AppState, over, _| {
