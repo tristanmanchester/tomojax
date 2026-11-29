@@ -40,26 +40,33 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
     } else {
         info.map_or("", |p| p.quality.as_str())
     };
-    col().px(15.).py(7.).fill(canvas_bg()).child(canvas_slider(
-        &if main {
-            "image-index".to_owned()
-        } else {
-            format!("image-index-{}", kind.title().to_lowercase())
-        },
-        kind.title(),
-        caption,
-        (value, 1. / count.saturating_sub(1).max(1) as f32),
-        &format!("{} / {}", if count > 0 { index + 1 } else { 0 }, count),
-        count > 1,
-        move |f| {
-            let index = (f * count.saturating_sub(1) as f32).round() as usize;
-            if let Some(axis) = kind.axis() {
-                UiAction::SetSlice { axis, index }
-            } else if kind == PlaneKind::Projection {
-                UiAction::SetProjectionIndex(index)
+    // With no image yet the slider keeps its place but shows nothing to read.
+    let shown = if count > 0 { 1. } else { 0. };
+    col()
+        .px(15.)
+        .py(7.)
+        .fill(canvas_bg())
+        .opacity(shown)
+        .child(canvas_slider(
+            &if main {
+                "image-index".to_owned()
             } else {
-                UiAction::SetSinogramRow(index)
-            }
-        },
-    ))
+                format!("image-index-{}", kind.title().to_lowercase())
+            },
+            kind.title(),
+            caption,
+            (value, 1. / count.saturating_sub(1).max(1) as f32),
+            &format!("{} / {}", if count > 0 { index + 1 } else { 0 }, count),
+            count > 1,
+            move |f| {
+                let index = (f * count.saturating_sub(1) as f32).round() as usize;
+                if let Some(axis) = kind.axis() {
+                    UiAction::SetSlice { axis, index }
+                } else if kind == PlaneKind::Projection {
+                    UiAction::SetProjectionIndex(index)
+                } else {
+                    UiAction::SetSinogramRow(index)
+                }
+            },
+        ))
 }

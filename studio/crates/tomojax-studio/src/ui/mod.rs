@@ -50,8 +50,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             .child(el().w(1.).h_full().fill(line()));
     }
     body = body.child(main_area(state).grow(1.).min_w(0.).min_h(0.));
+    // The New project dialog floats over the workspace, which keeps its inspector.
+    let creating =
+        state.files.creating && matches!(state.files.panel, crate::app::files::Panel::Connections);
     if state.model.project.is_some()
-        && matches!(state.files.panel, crate::app::files::Panel::Closed)
+        && (creating || matches!(state.files.panel, crate::app::files::Panel::Closed))
         && state.resources.editor.target.is_none()
         && state.ui.inspector_open
         && state.ui.workspace != Workspace::Jobs
@@ -389,9 +392,18 @@ fn expand_toggle(state: &AppState, asset: &AssetView) -> El {
     .size(18., 24.)
 }
 
+/// Whether a scan's row is the active one and whether it is selected. While a series fills
+/// the workspace, its folder is the one selected row.
+fn tree_selection(state: &AppState, id: &str) -> (bool, bool) {
+    let scans = state.series.active.is_none();
+    (
+        scans && state.model.active_asset.as_deref() == Some(id),
+        scans && state.model.selected_assets.contains(id),
+    )
+}
+
 fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bool) -> El {
-    let active = state.model.active_asset.as_deref() == Some(&asset.id);
-    let selected = state.model.selected_assets.contains(&asset.id);
+    let (active, selected) = tree_selection(state, &asset.id);
     let id = asset.id.clone();
     let mut name = row().gap(7.).items_center().w_full();
     if has_children {

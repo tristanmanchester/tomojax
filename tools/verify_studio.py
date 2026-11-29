@@ -98,12 +98,31 @@ CONNECTION_VIEWS = (
 READY_VIEWS = ("prepare", "reconstruct")
 ACTIVITY_STATES = ("queued", "running", "finished", "failed", "interrupted", "unknown", "cancelled")
 VIEWS = ("start", *(workspace.lower() for workspace in PROJECT_VIEWS))
-# Top-bar menus, opened over a project by the named scene of the same name.
+# Named scenes (studio/crates/tomojax-studio/src/scenes.rs), each over the saved project
+# it starts from: menus, recipe steps, volume modes, series and the questions Studio asks.
 MENU_VIEWS = {
     "project-menu": "prepare",
     "location-menu": "prepare",
+    "activity": "prepare",
+    "new-project": "prepare",
+    "shortcuts": "prepare",
     "load-step": "prepare",
+    "load-cone": "prepare",
+    "correct-slice": "prepare",
+    "correct-frames": "prepare",
+    "correct-sinogram": "prepare",
+    "recipe-menu": "prepare",
     "align-step": "prepare",
+    "align-customise": "prepare",
+    "align-stale": "prepare",
+    "volume-planes": "jobs",
+    "volume-3d": "jobs",
+    "volume-both": "jobs",
+    "volume-check": "jobs",
+    "volume-variant": "jobs",
+    "tiff": "prepare",
+    "series": "prepare",
+    "series-review": "prepare",
 }
 
 
@@ -572,7 +591,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"verify_studio: {error}", file=sys.stderr)
         return 1
     live = 1 + len(READY_VIEWS) + len(CONNECTION_VIEWS) + len(ACTIVITY_STATES)
-    count = len(VIEWS) + live * int(args.build)
+    count = len(VIEWS) + len(MENU_VIEWS) + live * int(args.build)
     print(f"Verified {count} Studio screenshots. See {manifest}")
     return 0
 

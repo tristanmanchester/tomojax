@@ -303,35 +303,34 @@ fn heading(state: &AppState) -> El {
     title.min_h(58.)
 }
 
-fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
-    let mut toolbar = row()
-        .h(42.)
-        .w_full()
-        .px(14.)
-        .gap(10.)
-        .items_center()
-        .fill(canvas_bg())
-        .child(strong(plane_title(state, kind), 12., canvas_ink()))
-        .child(label(axes_label(state, kind), 11., canvas_muted()))
-        .child(spacer());
-    let volume_available = state
-        .model
-        .planes
-        .get(&PlaneKind::Volume)
-        .is_some_and(|p| p.available);
-    if super::steps::shows_recipe(state) {
-        // A recipe step switches between the views it is judged in, in place of thumbnails.
-        let views: Vec<_> = [
+/// The views a recipe step is judged in, in place of thumbnails. Correct always offers all
+/// three; other steps offer what exists, and the one shown.
+fn step_views(state: &AppState, step: studio_core::recipe::Step, kind: PlaneKind) -> Option<El> {
+    use studio_core::recipe::Step;
+    let views: &[(PlaneKind, &str)] = match step {
+        Step::Load => &[
+            (PlaneKind::Projection, "Frames"),
+            (PlaneKind::Sinogram, "Sinogram"),
+        ],
+        Step::Align => &[
+            (PlaneKind::Axial, "Result"),
+            (PlaneKind::Sinogram, "Sinogram"),
+            (PlaneKind::Projection, "Frames"),
+        ],
+        _ => &[
             (PlaneKind::Axial, "Slice"),
             (PlaneKind::Sinogram, "Sinogram"),
             (PlaneKind::Projection, "Frames"),
-        ]
-        .into_iter()
+        ],
+    };
+    let views: Vec<_> = views
+        .iter()
         .filter(|(plane, _)| {
-            state.current_step() == Some(studio_core::recipe::Step::Correct)
+            step == Step::Correct
+                || *plane == kind
                 || state.model.planes.get(plane).is_some_and(|p| p.available)
         })
-        .map(|(plane, title)| {
+        .map(|&(plane, title)| {
             Segment::new(
                 format!("view-{}", title.to_lowercase()),
                 title,
@@ -340,12 +339,42 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
             )
         })
         .collect();
-        if views.len() > 1 {
-            toolbar = toolbar.child(canvas_segments(views));
-        }
-        if state.preview_curtain() {
-            toolbar = toolbar.child(label("Drag the line to compare", 11., canvas_muted()));
-        }
+    (views.len() > 1).then(|| canvas_segments(views))
+}
+
+fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
+    let step = super::steps::shows_recipe(state)
+        .then(|| state.current_step())
+        .flatten();
+    // While the curtain is up, the hint takes the place of the axis names.
+    let caption = if state.preview_curtain() {
+        "drag the line to compare".to_owned()
+    } else {
+        axes_label(state, kind)
+    };
+    let mut toolbar = row()
+        .h(42.)
+        .w_full()
+        .px(14.)
+        .gap(10.)
+        .items_center()
+        .fill(canvas_bg())
+        .child(strong(plane_title(state, kind), 12., canvas_ink()))
+        .child(
+            label(caption, 11., canvas_muted())
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        );
+    let volume_available = state
+        .model
+        .planes
+        .get(&PlaneKind::Volume)
+        .is_some_and(|p| p.available);
+    if let Some(step) = step
+        && let Some(views) = step_views(state, step, kind)
+    {
+        toolbar = toolbar.child(views);
     }
     // A volume's modes sit beside its name.
     if volume_available && !shows_volume(state) {

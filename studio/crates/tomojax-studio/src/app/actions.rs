@@ -575,6 +575,10 @@ impl AppState {
             self.open_operation(operation);
             return Ok(());
         }
+        // One page of the documentation, such as `help:align-a-scan`.
+        if let Some(page) = id.strip_prefix("help:") {
+            return open_docs(&format!("{page}/"), tx);
+        }
         if let Some(step) = ["step-1", "step-2", "step-3", "step-4", "step-5"]
             .iter()
             .position(|&key| key == id)
@@ -594,11 +598,7 @@ impl AppState {
             "folder" => UiAction::ImportFolder,
             "palette" => UiAction::ShowPalette,
             "shortcuts" => UiAction::ShowShortcuts,
-            "documentation" => {
-                return tx
-                    .open_url("https://tomojax.dev/")
-                    .map_err(|_| "Could not open the browser. Visit tomojax.dev.".into());
-            }
+            "documentation" => return open_docs("", tx),
             "prepare" => UiAction::SetWorkspace(Workspace::Prepare),
             "reconstruct" => UiAction::SetWorkspace(Workspace::Reconstruct),
             "explore" => UiAction::SetWorkspace(Workspace::Explore),
@@ -719,4 +719,10 @@ impl AppState {
         }
         self.view_future.clear();
     }
+}
+
+fn open_docs(page: &str, tx: &mut Tx) -> Result<(), String> {
+    let url = format!("https://tomojax.dev/{page}");
+    tx.open_url(&url)
+        .map_err(|_| format!("Could not open the browser. Visit {url}"))
 }

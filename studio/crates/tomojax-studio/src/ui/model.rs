@@ -70,16 +70,6 @@ impl PlaneKind {
             Self::Volume => "3D volume",
         }
     }
-    pub fn axes(self) -> &'static str {
-        match self {
-            Self::Axial => "XY",
-            Self::Coronal => "XZ",
-            Self::Sagittal => "YZ",
-            Self::Projection => "u · v",
-            Self::Sinogram => "u · view",
-            Self::Volume => "x · y · z",
-        }
-    }
     pub fn axis(self) -> Option<usize> {
         match self {
             Self::Axial => Some(0),
