@@ -15,10 +15,18 @@ pub(super) fn view(state: &AppState) -> El {
     let (angles, rms) = series(state);
     let index = state.check.index;
     let mut panels = row().grow(1.).min_h(120.).gap(8.);
-    for (mark, title) in [
-        (50, "Measured"),
-        (51, "Predicted"),
-        (52, "Measured − predicted"),
+    for (mark, title, empty) in [
+        (50, "Measured", "The measured view shows here."),
+        (
+            51,
+            "Predicted",
+            "The volume projected onto the detector shows here.",
+        ),
+        (
+            52,
+            "Measured − predicted",
+            "Where the two differ shows here.",
+        ),
     ] {
         let mut pane = col()
             .grow(1.)
@@ -40,7 +48,9 @@ pub(super) fn view(state: &AppState) -> El {
                     .label(title),
             );
         } else if let crate::imaging::ImagingStatus::Error(error) = state.imaging.status(mark) {
-            area = area.child(label(error.clone(), 12., canvas_ink()));
+            area = area.child(label(error.clone(), 12., canvas_ink()).wrap().max_w(260.));
+        } else {
+            area = area.child(label(empty, 11.5, canvas_muted()).wrap().max_w(220.));
         }
         pane = pane.child(area);
         if mark == 52 {
@@ -50,31 +60,49 @@ pub(super) fn view(state: &AppState) -> El {
         }
         panels = panels.child(pane);
     }
-    let status = angles.get(index).zip(rms.get(index)).map_or_else(
-        || {
-            let status = state.previews.status(PreviewKind::Check).message;
-            if status.is_empty() {
-                "Waiting for the measurements…".into()
-            } else {
-                status
-            }
-        },
-        |(angle, rms)| {
-            format!(
-                "View {} of {}   ·   {angle:.2}°   ·   RMS difference {rms:.4}",
+    let status = match angles.get(index).zip(rms.get(index)) {
+        Some((angle, rms)) => {
+            let text = format!(
+                "View {} of {} · {angle:.2}° · difference {rms:.4}",
                 index + 1,
                 angles.len()
+            );
+            let spans = vec![rune::Span::new(5, text.len()).mono()];
+            rune::rich(text, spans)
+                .font(type_style(12., 400.))
+                .color(ink())
+        }
+        None => {
+            let message = state.previews.status(PreviewKind::Check).message;
+            label(
+                if message.is_empty() {
+                    "Waiting for the measurements…".to_owned()
+                } else {
+                    message
+                },
+                12.,
+                muted(),
             )
-        },
-    );
+        }
+    };
     col()
         .key("volume-check")
         .grow(1.)
         .w_full()
         .gap(10.)
-        .child(number(status, 13., ink()).wrap().w_full())
+        .child(status.wrap().w_full())
         .child(panels)
-        .child(strong("Root mean square difference by angle", 14., ink()))
+        .child(
+            row()
+                .gap(8.)
+                .items_center()
+                .child(strong("Difference by view", 13., ink()))
+                .child(label(
+                    "by angle · click a view to show it above",
+                    11.5,
+                    muted(),
+                )),
+        )
         .child(plot(angles, rms, index))
 }
 
@@ -85,15 +113,16 @@ fn legend(reach: Option<f32>) -> El {
             crate::imaging::residual_color(i as f32 / 31.).map(|c| (255. * c).round() as u8),
         )));
     }
-    let end = reach
-        .map(|r| format!("{r:.3}"))
-        .unwrap_or_else(|| "…".into());
+    // The ends are labelled once the comparison has measured how far they reach.
+    let (low, high) = reach.map_or_else(Default::default, |r| {
+        (format!("−{r:.3}"), format!("{r:.3}"))
+    });
     col().gap(3.).child(bar).child(
         row()
             .justify_between()
-            .child(number(format!("−{end}"), 10., canvas_muted()))
+            .child(number(low, 10., canvas_muted()))
             .child(number("0", 10., canvas_muted()))
-            .child(number(end, 10., canvas_muted())),
+            .child(number(high, 10., canvas_muted())),
     )
 }
 
@@ -138,12 +167,18 @@ fn plot(angles: &[f64], rms: &[f64], index: usize) -> El {
                     }
                 }),
         )
-        .child(
+        .child(if angles.is_empty() {
+            label(
+                "One point per compared view, once they are compared.",
+                11.,
+                canvas_muted(),
+            )
+        } else {
             row()
                 .justify_between()
                 .child(number(format!("{low:.1}°"), 11., canvas_muted()))
-                .child(number(format!("{high:.1}°"), 11., canvas_muted())),
-        )
+                .child(number(format!("{high:.1}°"), 11., canvas_muted()))
+        })
 }
 
 fn nearest(xs: &[f32], target: f32) -> Option<usize> {
@@ -186,6 +221,52 @@ fn score_text(state: &AppState, omitted: bool) -> String {
 
 pub(crate) fn inspector(state: &AppState) -> El {
     let (_, rms) = series(state);
+    let omitted = state.volume_has_omissions();
+    let score_text = score_text(state, omitted);
+    let recipe = state.has_volume_recipe();
+    let explanation = if !recipe {
+        "The project needs the recorded recipe to rerun or score this volume."
+    } else if omitted {
+        "Score this volume on the views left out of its recipe."
+    } else {
+        "Refit the recorded recipe with every fifth view held back, then score its predictions on those views."
+    };
+    let mut overall = col().gap(7.).w_full();
+    if rms.is_empty() {
+        overall = overall.child(help("Scores appear once the views are compared."));
+    } else {
+        let mean = rms.iter().sum::<f64>() / rms.len() as f64;
+        overall = overall
+            .child(property("Mean difference", format!("{mean:.4}")))
+            .child(property("Views compared", rms.len().to_string()));
+    }
+    col()
+        .w_full()
+        .gap(18.)
+        .child(section("Overall", overall))
+        .child(separator())
+        .child(disagreements(state, rms))
+        .child(separator())
+        .child(section(
+            "Held-out views",
+            col()
+                .gap(8.)
+                .w_full()
+                .child(help(explanation))
+                .child(action_button(
+                    "check-score",
+                    "Score on held-out views",
+                    false,
+                    recipe && !rms.is_empty(),
+                    UiAction::ScoreVolume,
+                ))
+                .child(number(score_text, 11.5, ink()).wrap().w_full()),
+        ))
+}
+
+/// The worst view, stepping through views, flagging them and leaving them out.
+fn disagreements(state: &AppState, rms: &[f64]) -> El {
+    let recipe = state.has_volume_recipe();
     let worst = rms
         .iter()
         .enumerate()
@@ -193,8 +274,6 @@ pub(crate) fn inspector(state: &AppState) -> El {
         .map(|(i, _)| i);
     let i = state.check.index;
     let n = state.check.flags.len();
-    let omitted = state.volume_has_omissions();
-    let score_text = score_text(state, omitted);
     let worst_label = worst.map_or_else(
         || "Show the worst view".into(),
         |view| format!("Show the worst view, {}", view + 1),
@@ -204,70 +283,63 @@ pub(crate) fn inspector(state: &AppState) -> El {
     } else {
         "Flag this view"
     };
-    let recipe = state.has_volume_recipe();
-    let explanation = if !recipe {
-        "The project needs the recorded recipe to rerun or score this volume."
-    } else if omitted {
-        "Score this volume on the views left out of its recipe."
-    } else {
-        "Refit the recorded recipe with every fifth view held back, then score its predictions on those views."
-    };
     let nav = row()
         .gap(6.)
-        .child(action_button(
-            "check-back",
-            "Previous",
-            false,
-            i > 0,
-            UiAction::CheckView(i.saturating_sub(1)),
-        ))
-        .child(action_button(
-            "check-next",
-            "Next",
-            false,
-            i + 1 < rms.len(),
-            UiAction::CheckView(i + 1),
-        ));
-    col()
-        .w_full()
-        .gap(12.)
-        .child(help(
-            "Compare the measured detector signal with what this volume predicts.",
-        ))
-        .child(strong("Where it disagrees", 15., ink()))
-        .child(action_button(
-            "check-worst",
-            &worst_label,
-            false,
-            worst.is_some(),
-            UiAction::CheckView(worst.unwrap_or(0)),
-        ))
-        .child(nav)
-        .child(action_button(
-            "check-flag",
-            flag,
-            false,
-            i < rms.len(),
-            UiAction::FlagView,
-        ))
-        .child(action_button(
-            "check-variant",
-            &format!("Leave out flagged views ({n})"),
-            false,
-            recipe && n > 0 && n < rms.len(),
-            UiAction::CheckVariant,
-        ))
-        .child(separator())
-        .child(strong("Held-out views", 15., ink()))
-        .child(help(explanation))
-        .child(action_button(
-            "check-score",
-            "Score on held-out views",
-            false,
-            recipe && !rms.is_empty(),
-            UiAction::ScoreVolume,
-        ))
-        .child(number(score_text, 12., ink()).wrap().w_full())
+        .child(
+            action_button(
+                "check-back",
+                "Previous",
+                false,
+                i > 0,
+                UiAction::CheckView(i.saturating_sub(1)),
+            )
+            .grow(1.),
+        )
+        .child(
+            action_button(
+                "check-next",
+                "Next",
+                false,
+                i + 1 < rms.len(),
+                UiAction::CheckView(i + 1),
+            )
+            .grow(1.),
+        );
+    section(
+        "Where it disagrees",
+        col()
+            .gap(8.)
+            .w_full()
+            .child(action_button(
+                "check-worst",
+                &worst_label,
+                false,
+                worst.is_some(),
+                UiAction::CheckView(worst.unwrap_or(0)),
+            ))
+            .child(nav)
+            .child(action_button(
+                "check-flag",
+                flag,
+                false,
+                i < rms.len(),
+                UiAction::FlagView,
+            ))
+            .child(action_button(
+                "check-variant",
+                &if n == 0 {
+                    "Leave flagged views out, as a new variant".to_owned()
+                } else {
+                    format!(
+                        "Leave {n} flagged {} out, as a new variant",
+                        if n == 1 { "view" } else { "views" }
+                    )
+                },
+                false,
+                recipe && n > 0 && n < rms.len(),
+                UiAction::CheckVariant,
+            )),
+    )
 }
 
 #[cfg(test)]

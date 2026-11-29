@@ -184,7 +184,7 @@ images rectangular inside their fitted viewport. The outer workspace can clip
 its corners without cropping the scientific image itself.
 
 Icons come from IBM's Carbon set, filled paths in a 32-unit view box
-(`ui/carbon.rs`). Use the same set for the tree, toolbar, jobs and dialogs. Every icon-only
+([carbon.rs](crates/tomojax-studio/src/ui/carbon.rs)). Use the same set for the tree, toolbar, jobs and dialogs. Every icon-only
 action has a visible focus state, an accessible name and native help.
 
 ## Components
@@ -200,6 +200,20 @@ Fields have persistent labels, optional unit suffixes and a focus-within outline
 Common numeric values remain directly editable. Structured operation parameters
 retain an explicit JSON form; guided correction controls use the engine schema
 and preserve correction order when the user switches editing modes.
+
+### Inspector
+
+Every inspector is 304 points wide and has the same frame
+([heading.rs](crates/tomojax-studio/src/ui/inspector/heading.rs)): a title naming
+what the panel sets, one or two sentences on what it does, and a "How … works"
+link to the matching documentation page. The settings scroll under it; the
+footer, with the run summary and the primary action, stays in place.
+
+A choice between a few options that each need a sentence, such as the Align
+presets, a TIFF stack's role or a new project's location, is a radio card: a
+radio dot, a title with an optional note at its right, and the sentence under
+it. Short exclusive options, such as Parallel, Cone and Laminography, are
+segments. Options change values, never add or remove sections.
 
 ### Navigation and lists
 

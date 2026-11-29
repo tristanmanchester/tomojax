@@ -10,6 +10,7 @@ mod app;
 mod forms;
 mod latency;
 mod preferences;
+mod scenes;
 mod ui;
 mod wording;
 
@@ -17,7 +18,7 @@ pub use app::AppState;
 use rune::{AppSpec, Key, KeyEvent, Tx};
 use studio_core::{engine, operations, previews, progress, project, protocol};
 use tomojax_studio::{imaging, live, volume};
-use ui::model::{PlaneKind, UiAction, Workspace};
+use ui::model::UiAction;
 
 fn setup(state: &mut AppState, wake: rune::Waker) {
     state.setup(wake);
@@ -165,46 +166,7 @@ fn app_spec() -> AppSpec<AppState> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(key),
-        scenes: &[
-            ("prepare", |s| s.set_workspace(Workspace::Prepare)),
-            ("reconstruct", |s| s.set_workspace(Workspace::Reconstruct)),
-            ("explore", |s| s.ui.workspace = Workspace::Explore),
-            ("compare", |s| s.ui.workspace = Workspace::Compare),
-            ("jobs", |s| s.ui.workspace = Workspace::Jobs),
-            ("palette", |s| s.ui.palette_open = true),
-            ("project-menu", |s| {
-                s.ui.choice_menu = Some(ui::topbar::PROJECT_MENU.into())
-            }),
-            ("location-menu", |s| {
-                s.ui.choice_menu = Some(ui::topbar::LOCATION_MENU.into())
-            }),
-            ("load-step", |s| {
-                s.set_workspace(Workspace::Prepare);
-                s.show_step(studio_core::recipe::Step::Load);
-                s.ui.geometry.kind = "lamino".into();
-            }),
-            ("align-step", |s| {
-                s.set_workspace(Workspace::Prepare);
-                s.show_step(studio_core::recipe::Step::Align);
-                s.set_align_fit(&["center".into(), "translations".into()]);
-            }),
-            ("shortcuts", |s| s.ui.shortcuts_open = true),
-            ("closing", |s| {
-                s.model.closing = Some(ui::model::ClosingView {
-                    jobs: vec!["Reconstruct · SIRT".into()],
-                    saving: true,
-                    seconds: 12,
-                })
-            }),
-            ("axial", |s| {
-                s.ui.workspace = Workspace::Explore;
-                s.ui.main_view = PlaneKind::Axial;
-            }),
-            ("projection", |s| {
-                s.ui.workspace = Workspace::Explore;
-                s.ui.main_view = PlaneKind::Projection;
-            }),
-        ],
+        scenes: scenes::SCENES,
         fonts: ui::tokens::FONTS,
         families: ui::tokens::FAMILIES,
         ..AppSpec::new("TomoJAX Studio", (1540., 980.), AppState::init, ui::view)

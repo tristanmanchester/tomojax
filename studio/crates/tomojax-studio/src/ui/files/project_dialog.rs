@@ -3,19 +3,7 @@ use super::*;
 pub(in crate::ui) fn dialog(state: &AppState) -> El {
     let panel = &state.files;
     let machine = panel.new_connection.as_deref().unwrap_or("this computer");
-    let mut locations = col().gap(5.);
-    for (i, name) in std::iter::once(None)
-        .chain(panel.names.iter().map(Some))
-        .enumerate()
-    {
-        locations = locations.child(choice(
-            &format!("project-location-{i}"),
-            name.map_or("This computer", String::as_str),
-            name == panel.new_connection.as_ref(),
-            true,
-            UiAction::Files(Action::Choose(name.cloned())),
-        ));
-    }
+    let locations = locations(panel);
     let mut form = col()
         .key("new-project-dialog")
         .role("dialog")
@@ -32,7 +20,8 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
         .fill(paper())
         .child(strong("New project", 22., ink()))
         .child(help(
-            "A project keeps your scans, recipes and results together.",
+            "A project keeps your scans, recipes and results together. Its data stays where \
+             it lives; this computer keeps the list.",
         ))
         .child(field_hint(
             "project-name",
@@ -42,15 +31,13 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             "Project name",
             |s| &mut s.files.project_name,
         ))
-        .child(strong("Where the data lives and jobs run", 13., ink()))
-        .child(locations)
-        .child(action(
-            "add-project-connection",
-            "Add a connection…",
-            false,
-            true,
-            Action::Edit(None),
-        ))
+        .child(
+            col()
+                .gap(7.)
+                .w_full()
+                .child(label("Where the data lives and jobs run", 11., muted()))
+                .child(locations),
+        )
         .child(field_hint(
             "project-results",
             &panel.results_path,
@@ -58,7 +45,8 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             "",
             "Full path to a new results folder",
             |s| &mut s.files.results_path,
-        ));
+        ))
+        .child(stays_note());
     if let Some(error) = panel
         .connection_error
         .as_ref()
@@ -77,6 +65,8 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             form.child(
                 row()
                     .gap(8.)
+                    .w_full()
+                    .child(spacer())
                     .child(action(
                         "cancel-project",
                         "Cancel",
@@ -93,5 +83,81 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
                         Action::CreateProject,
                     )),
             ),
+        )
+}
+
+/// This computer, each saved connection, and a way to add one.
+fn locations(panel: &crate::app::files::FilePanel) -> El {
+    let mut locations = col()
+        .role("radiogroup")
+        .label("Where the data lives and jobs run")
+        .gap(6.)
+        .w_full();
+    for (i, name) in std::iter::once(None)
+        .chain(panel.names.iter().map(Some))
+        .enumerate()
+    {
+        let chosen = name.cloned();
+        locations = locations.child(radio_card(
+            &format!("project-location-{i}"),
+            name.map_or("This computer", String::as_str),
+            "",
+            &name.map_or_else(
+                || "For scans on this computer or its drives. Jobs run here.".to_owned(),
+                |n| format!("Saved connection. Scans stay on {n} and jobs run there."),
+            ),
+            name == panel.new_connection.as_ref(),
+            move |s, tx| s.dispatch(UiAction::Files(Action::Choose(chosen.clone())), tx),
+        ));
+    }
+    locations.child(
+        row()
+            .key("add-project-connection")
+            .role("button")
+            .label("Add a connection…")
+            .focusable(true)
+            .w_full()
+            .px(12.)
+            .py(10.)
+            .gap(10.)
+            .items_center()
+            .radius(8.)
+            .border(1., line())
+            .hover(forest().alpha(0.05))
+            .focus_ring(2., 0., forest())
+            .on_press_tx(|s: &mut AppState, tx| s.dispatch(UiAction::Files(Action::Edit(None)), tx))
+            .child(icon(Icon::Add, 14., forest()))
+            .child(
+                col()
+                    .gap(3.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .child(strong("Add a connection…", 12.5, ink()))
+                    .child(label(
+                        "Another workstation or cluster you reach over SSH.",
+                        11.5,
+                        muted(),
+                    )),
+            ),
+    )
+}
+
+/// Why the choice of machine is for good.
+fn stays_note() -> El {
+    row()
+        .gap(8.)
+        .items_start()
+        .w_full()
+        .child(icon(Icon::Info, 13., muted()))
+        .child(
+            label(
+                "Scan paths only exist on the machine you pick, so a project stays \
+                 there. To work on another machine, make a project there.",
+                11.5,
+                muted(),
+            )
+            .wrap()
+            .grow(1.)
+            .min_w(0.),
         )
 }

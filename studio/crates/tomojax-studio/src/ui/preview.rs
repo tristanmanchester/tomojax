@@ -8,12 +8,7 @@ pub fn controls(state: &AppState) -> El {
     let Some(preview) = &state.model.preview else {
         return el();
     };
-    let mut body = col()
-        .key("interactive-preview-controls")
-        .gap(12.)
-        .w_full()
-        .child(separator())
-        .child(strong("Interactive preview", 13., ink()));
+    let mut body = heading(state);
     if matches!(preview.operation.as_str(), "slice" | "center_sweep") {
         let count = preview.count.unwrap_or(1);
         body = body.child(slider(
@@ -252,4 +247,20 @@ pub fn status_bar(state: &AppState) -> El {
             11.,
             muted(),
         ))
+}
+
+/// The preview's heading. A recipe step already divides its display from its settings, and
+/// names what the preview shows there.
+fn heading(state: &AppState) -> El {
+    let step = state.current_step();
+    let title = match step {
+        Some(studio_core::recipe::Step::Correct) => "Steps",
+        Some(_) => "Preview",
+        None => "Interactive preview",
+    };
+    let mut body = col().key("interactive-preview-controls").gap(12.).w_full();
+    if step.is_none() {
+        body = body.child(separator());
+    }
+    body.child(strong(title, 13., ink()))
 }

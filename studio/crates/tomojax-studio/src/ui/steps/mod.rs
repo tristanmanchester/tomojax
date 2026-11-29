@@ -106,7 +106,7 @@ fn step_card(
         .px(9.)
         .py(8.)
         .gap(9.)
-        .items_center()
+        .items_start()
         .radius(7.)
         .fill(if selected { sage() } else { Color::TRANSPARENT })
         .border(if selected { 1. } else { 0. }, color([0xBC, 0xCD, 0xB7]))
@@ -129,10 +129,12 @@ fn step_card(
                     12.5,
                     if selected { forest() } else { ink() },
                 ))
+                // Two lines, always reserved, so a longer summary never moves the viewer.
                 .child(
                     label(&subtitle, 11., if edited { forest() } else { muted() })
                         .min_w(0.)
-                        .truncate()
+                        .max_lines(2)
+                        .min_h(30.)
                         .help(&subtitle),
                 ),
         )
@@ -166,7 +168,7 @@ fn summary(state: &AppState, step: Step) -> String {
         Step::Reconstruct => {
             crate::operations::method_name(settings["method"].as_str().unwrap_or("auto"))
         }
-        Step::Export => "NeXus, in the results folder".into(),
+        Step::Export => "NeXus file".into(),
     }
 }
 
@@ -293,28 +295,31 @@ pub fn run_panel(state: &AppState) -> El {
         .iter()
         .find(|(s, _)| *s == Step::Align)
         .map_or_else(|| "Off".to_owned(), |(_, v)| fit_words(&v["fit"]));
-    let writes = match state.remote_project() {
-        Some(name) => format!("A new volume under this scan, in the results folder on {name}"),
-        None => "A new volume under this scan, in the project's results folder".to_owned(),
+    let place = state.remote_project();
+    let writes = match place {
+        Some(name) => format!("A new volume in the results folder on {name}"),
+        None => "A new volume in the results folder".to_owned(),
     };
+    let resources = state.job_resources(RUN);
     let rows = [
         ("Runs", ran.join(", then ")),
         ("Changed", changed),
         ("Align", align),
         ("Writes", writes),
     ];
+    let line = |k: &str, v: El| {
+        row()
+            .gap(10.)
+            .w_full()
+            .items_start()
+            .child(label(k, 11.5, muted()).w(60.))
+            .child(v.grow(1.).min_w(0.))
+    };
     let mut summary = col().key("run-summary").gap(5.).w_full();
     for (k, v) in rows {
-        summary = summary.child(
-            row()
-                .gap(10.)
-                .w_full()
-                .items_start()
-                .child(label(k, 11.5, muted()).w(60.))
-                .child(label(v, 11.5, ink()).wrap().grow(1.).min_w(0.)),
-        );
+        summary = summary.child(line(k, label(v, 11.5, ink()).wrap()));
     }
-    let resources = state.job_resources(RUN);
+    summary = summary.child(line("Runs on", runs_on(state, &resources, place)));
     let missing = state.geometry_missing(scan);
     let ready = !state.data_offline()
         && (state.model.backend.ready || state.detached_jobs())
@@ -330,11 +335,7 @@ pub fn run_panel(state: &AppState) -> El {
         ),
         _ => format!("Run {}", scan.name),
     };
-    let mut panel = col()
-        .gap(9.)
-        .w_full()
-        .child(summary)
-        .child(crate::ui::resources::queue(state, RUN));
+    let mut panel = col().gap(9.).w_full().child(summary);
     if !ready {
         // What the person can fix leads: a missing value before waiting for TomoJAX.
         let reason = if let Some(missing) = missing {
@@ -362,6 +363,36 @@ pub fn run_panel(state: &AppState) -> El {
         .w_full()
         .h(40.),
     )
+}
+
+/// Where the run goes, and a link to change it where there is a choice.
+fn runs_on(
+    state: &AppState,
+    resources: &Result<Option<studio_core::resources::Resources>, String>,
+    place: Option<&str>,
+) -> El {
+    // Requested resources read as data; a place or a problem reads as words.
+    let value = match resources {
+        Ok(Some(r)) if !r.summary().is_empty() => number(r.summary(), 11.5, ink()),
+        Ok(_) => label(place.unwrap_or("This computer"), 11.5, ink()),
+        Err(problem) => label(problem, 11.5, warning()),
+    };
+    let mut on = row()
+        .gap(8.)
+        .items_start()
+        .child(value.wrap().grow(1.).min_w(0.));
+    if state.resources.site.is_some() {
+        on = on.child(
+            strong("Change", 11.5, forest())
+                .key("job-resources")
+                .role("button")
+                .label("Choose where and how the run runs")
+                .focusable(true)
+                .focus_ring(2., 2., forest())
+                .on_press(|s: &mut AppState| s.edit_job_resources(RUN)),
+        );
+    }
+    on
 }
 
 /// A warning that explains what is missing and where to find it.

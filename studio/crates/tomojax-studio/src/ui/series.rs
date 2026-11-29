@@ -1,10 +1,16 @@
+//! A series: one recipe over a folder of scans, its progress, the values found per scan and a
+//! contact sheet of the results, with the scans that need a look reviewed worst first.
 use super::*;
 use crate::app::series::PAGE;
+use rune::{Phase, Shape, canvas};
 use std::collections::BTreeSet;
 use studio_core::{
     project::{Job, JobStatus},
-    series::{Series, median},
+    series::{Concern, Series, median},
 };
+
+mod inspector;
+pub(super) use inspector::inspector;
 
 pub(super) fn grouped(state: &AppState) -> BTreeSet<&str> {
     state
@@ -16,57 +22,131 @@ pub(super) fn grouped(state: &AppState) -> BTreeSet<&str> {
         .collect()
 }
 
+/// How far a series has got: finished, running and waiting runs, and the scans to look at.
+struct Progress {
+    total: usize,
+    done: usize,
+    running: usize,
+    queued: usize,
+    concerns: usize,
+}
+
+impl Progress {
+    fn of(series: &Series, runs: &[Option<&Job>]) -> Self {
+        let count =
+            |status: JobStatus| runs.iter().flatten().filter(|j| j.status == status).count();
+        Self {
+            total: series.members.len(),
+            done: count(JobStatus::Completed),
+            running: count(JobStatus::Running),
+            queued: count(JobStatus::Queued),
+            concerns: series.review(runs).len(),
+        }
+    }
+    fn fraction(&self, n: usize) -> f32 {
+        n as f32 / self.total.max(1) as f32
+    }
+    /// The bar under the counts: finished, then running.
+    fn bar(&self, height: f32) -> El {
+        row()
+            .h(height)
+            .w_full()
+            .radius(height / 2.)
+            .clip_rounded(height / 2.)
+            .fill(line())
+            .child(
+                el().h_full()
+                    .w_frac(self.fraction(self.done))
+                    .fill(forest()),
+            )
+            .child(
+                el().h_full()
+                    .w_frac(self.fraction(self.running))
+                    .fill(color([0x9C, 0xB8, 0xA2])),
+            )
+    }
+}
+
+/// Each series as a folder in the project tree, its scans listed under it when open.
 pub(super) fn folders(state: &AppState, mut list: El) -> El {
     let Some(p) = &state.project else { return list };
     for series in &p.document.series {
+        let progress = Progress::of(series, &series.runs(&p.document));
         let id = series.id.clone();
-        let done = series
-            .runs(&p.document)
-            .into_iter()
-            .flatten()
-            .filter(|j| j.status == JobStatus::Completed)
-            .count();
+        let active = state.series.active.as_ref() == Some(&id);
         let expanded = state.series.expanded.contains(&id);
         let folder = id.clone();
-        let title = format!("{}   {done}/{}", series.folder.name(), series.members.len());
-        list = list
-            .child(
-                row()
-                    .items_center()
-                    .gap(3.)
-                    .child(icon_button(
-                        &format!("expand-{id}"),
-                        if expanded {
-                            "Collapse series"
-                        } else {
-                            "Expand series"
-                        },
-                        Icon::Folder,
-                        true,
-                        move |s, _| {
-                            if !s.series.expanded.remove(&folder) {
-                                s.series.expanded.insert(folder.clone());
-                            }
-                        },
-                    ))
-                    .child(
-                        button(
-                            &series.id,
-                            &title,
-                            state.series.active.as_ref() == Some(&id),
-                            true,
-                            move |s, _| s.show_series(&id),
-                        )
-                        .grow(1.),
-                    ),
+        let (subtitle, tone) = if progress.concerns > 0 {
+            (
+                format!("Series · {} need a look", progress.concerns),
+                warning(),
             )
+        } else if progress.running > 0 {
+            (format!("Series · {} running", progress.running), muted())
+        } else {
+            ("Series".to_owned(), muted())
+        };
+        let name = row()
+            .gap(7.)
+            .items_center()
+            .w_full()
             .child(
-                el().h(2.).w_full().fill(line()).child(
-                    el().h_full()
-                        .w_frac(done as f32 / series.members.len().max(1) as f32)
-                        .fill(forest()),
-                ),
-            );
+                icon_button(
+                    &format!("expand-{id}"),
+                    if expanded {
+                        "Hide the series' scans"
+                    } else {
+                        "Show the series' scans"
+                    },
+                    if expanded { Icon::Down } else { Icon::Right },
+                    true,
+                    move |s, _| {
+                        if !s.series.expanded.remove(&folder) {
+                            s.series.expanded.insert(folder.clone());
+                        }
+                    },
+                )
+                .size(18., 24.),
+            )
+            .child(icon(
+                Icon::Folder,
+                15.,
+                if active { forest() } else { muted() },
+            ))
+            .child(
+                strong(series.folder.name(), 12.5, ink())
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate(),
+            )
+            .child(number(
+                format!("{}/{}", progress.done, progress.total),
+                11.,
+                muted(),
+            ));
+        list = list.child(
+            col()
+                .key(&series.id)
+                .role("treeitem")
+                .label(series.folder.name())
+                .focus_selected(active)
+                .focusable(true)
+                .w_full()
+                .min_w(0.)
+                .pl(8.)
+                .pr(8.)
+                .py(9.)
+                .gap(5.)
+                .radius(6.)
+                .fill(if active { sage() } else { paper() })
+                .hover(forest().alpha(0.045))
+                .focus_ring(1.5, 0., forest())
+                .help(series.folder.to_string())
+                .on_press_tx(move |s: &mut AppState, _| s.show_series(&id))
+                .child(name)
+                .child(label(subtitle, 11., tone).min_w(0.).truncate().pl(47.))
+                .child(col().pl(47.).w_full().child(progress.bar(3.))),
+        );
         if expanded {
             for member in &series.members {
                 if let Some(asset) = state.model.assets.iter().find(|a| a.id == member.scan) {
@@ -86,23 +166,36 @@ fn metric(job: &Job, index: usize) -> Option<f64> {
     }
 }
 
-fn chart(state: &AppState, series: &Series, runs: &[Option<&Job>]) -> El {
-    let mut picker = row().gap(6.);
-    for (i, name) in ["Centre per scan", "Angular coverage", "View count"]
-        .into_iter()
-        .enumerate()
-    {
-        picker = picker.child(button(
-            &format!("series-metric-{i}"),
-            name,
-            state.series.metric == i,
-            true,
-            move |s, _| s.series.metric = i,
-        ));
+/// A short tag for a scan that needs a look, shown on its tile.
+fn concern_tag(reason: &str) -> &'static str {
+    match reason {
+        "Run did not finish" => "Run failed",
+        "Acquisition stopped early" => "Partial scan",
+        "Centre differs from nearby scans" => "Centre off",
+        _ => "Fewer views",
     }
+}
+
+/// The value the picker shows for each scan, as a dot above or below the series median.
+fn chart(state: &AppState, series: &Series, runs: &[Option<&Job>], review: &[Concern]) -> El {
+    let which = state.series.metric;
+    let picker = segmented(
+        "Value per scan",
+        ["Centre", "Angular coverage", "Views"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                segment(
+                    &format!("series-metric-{i}"),
+                    name,
+                    which == i,
+                    move |s, _| s.series.metric = i,
+                )
+            }),
+    );
     let values: Vec<_> = runs
         .iter()
-        .map(|j| j.and_then(|j| metric(j, state.series.metric)))
+        .map(|j| j.and_then(|j| metric(j, which)))
         .collect();
     let mid = median(
         &mut values
@@ -113,118 +206,364 @@ fn chart(state: &AppState, series: &Series, runs: &[Option<&Job>]) -> El {
             .collect::<Vec<_>>(),
     );
     let centre = mid.unwrap_or_default();
-    let range = values
+    let reach = values
         .iter()
         .flatten()
         .map(|v| (v - centre).abs())
         .fold(1., f64::max);
-    let unit = ["px", "°", "views"][state.series.metric];
-    let mut bars = row().h(84.).w_full().items_center().fill(panel());
-    for (i, value) in values.iter().enumerate() {
-        let height = value.map_or(0., |v| ((v - centre).abs() / range * 38.) as f32);
-        let below = value.is_some_and(|v| v < centre);
-        let bar =
-            el().h(height.max(1.))
-                .w_full()
-                .fill(if value.is_some() { forest() } else { line() });
-        let above = col().h(40.).w_full().justify_end();
-        let below_row = col().h(40.).w_full();
-        bars = bars.child(
-            col()
-                .grow(1.)
-                .min_w(0.)
-                .help(value.map_or_else(
-                    || "Not measured".into(),
-                    |v| format!("{v:.2} {unit} · {:+.2} from median", v - centre),
-                ))
-                .on_press_tx(move |s: &mut AppState, tx| s.choose_series_scan(i, tx.mods().shift))
-                .child(if below {
-                    above
-                } else {
-                    above.child(bar.clone())
-                })
-                .child(if below {
-                    below_row.child(bar)
-                } else {
-                    below_row
-                }),
-        );
-    }
+    let unit = ["px", "°", "views"][which];
+    let plot = plot(state, series, &values, centre, reach, review);
     col()
-        .gap(7.)
+        .key("series-values")
+        .grow(1.)
+        .min_w(0.)
+        .padding(14.)
+        .gap(10.)
+        .radius(10.)
+        .fill(paper())
+        .border(1., line())
         .child(picker)
-        .child(number(
-            mid.map_or_else(
-                || "Waiting for measurements".into(),
-                |v| format!("Difference from series median · {v:.2} {unit}"),
-            ),
-            12.,
-            muted(),
-        ))
-        .child(bars)
+        .child(
+            label(
+                mid.map_or_else(
+                    || "Values appear as scans finish.".into(),
+                    |v| {
+                        format!(
+                            "{unit} from the series median, {}",
+                            compact_number((v * 100.).round() / 100.)
+                        )
+                    },
+                ),
+                11.,
+                muted(),
+            )
+            .truncate(),
+        )
+        .child(plot)
 }
 
-fn card(state: &AppState, series: &Series, index: usize, job: Option<&Job>) -> El {
+/// One dot per scan, at its distance from the median; flagged scans in the warning colour.
+fn plot(
+    state: &AppState,
+    series: &Series,
+    values: &[Option<f64>],
+    centre: f64,
+    reach: f64,
+    review: &[Concern],
+) -> El {
+    let (w, h) = (400_f32, 84_f32);
+    let x = |i: usize| (i as f32 + 0.5) / values.len().max(1) as f32 * w;
+    let y = |v: f64| h / 2. - ((v - centre) / reach) as f32 * (h / 2. - 6.);
+    let mut shape = Shape::new()
+        .view_box(w, h)
+        .stroke(vec![[0., h / 2.], [w, h / 2.]], 1., line());
+    let measured: Vec<_> = values
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| v.map(|v| [x(i), y(v)]))
+        .collect();
+    if measured.len() > 1 {
+        shape = shape.stroke(measured, 1.2, forest().alpha(0.55));
+    }
+    for (i, value) in values.iter().enumerate() {
+        let Some(v) = value else { continue };
+        let flagged = review.iter().any(|c| c.index == i);
+        let excluded = series.members[i].excluded;
+        let size = if state.series.selected.contains(&i) {
+            7.
+        } else {
+            5.
+        };
+        let tone = if excluded {
+            muted()
+        } else if flagged {
+            warning()
+        } else {
+            forest()
+        };
+        shape = shape.rounded_rect(
+            [x(i) - size / 2., y(*v) - size / 2., size, size],
+            size / 2.,
+            tone,
+        );
+    }
+    let count = values.len();
+    let plot = canvas(shape)
+        .key("series-chart")
+        .role("slider")
+        .label("Choose a scan by its value")
+        .w_full()
+        .h(h)
+        .on_drag(move |s: &mut AppState, d, tx| {
+            if matches!(d.phase, Phase::Down) && count > 0 {
+                let i = ((d.x / d.w.max(1.)) * count as f32).floor() as usize;
+                s.choose_series_scan(i.min(count - 1), tx.mods().shift);
+            }
+        });
+    let scale = col()
+        .w(34.)
+        .h(h)
+        .justify_between()
+        .child(number(format!("+{}", compact_number(reach)), 10., muted()))
+        .child(number("0", 10., muted()))
+        .child(number(format!("−{}", compact_number(reach)), 10., muted()));
+    row()
+        .gap(6.)
+        .w_full()
+        .child(scale)
+        .child(plot.grow(1.).min_w(0.))
+}
+
+/// Finished, running, waiting and flagged scans over one bar.
+fn status_card(state: &AppState, series: &Series, progress: &Progress) -> El {
+    let mut counts = row().gap(16.).items_end();
+    for (n, title, tone) in [
+        (progress.done, "Done", forest()),
+        (progress.running, "Running", color([0x9C, 0xB8, 0xA2])),
+        (progress.queued, "Queued", line()),
+        (progress.concerns, "Need a look", warning()),
+    ] {
+        counts = counts.child(
+            col()
+                .gap(4.)
+                .child(number(n.to_string(), 22., ink()))
+                .child(
+                    row()
+                        .gap(5.)
+                        .items_center()
+                        .child(el().size(7., 7.).radius(2.).fill(tone))
+                        .child(label(title, 11.5, muted())),
+                ),
+        );
+    }
+    let at_once = if state.launcher() == Some("slurm") {
+        series.concurrency.get()
+    } else {
+        1
+    };
+    let note = format!(
+        "{} {} at a time{}",
+        at_once,
+        if at_once == 1 { "scan" } else { "scans" },
+        if series.paused { " · paused" } else { "" }
+    );
+    col()
+        .key("series-progress")
+        .grow(1.)
+        .min_w(0.)
+        .padding(14.)
+        .gap(12.)
+        .radius(10.)
+        .fill(paper())
+        .border(1., line())
+        .child(counts)
+        .child(progress.bar(5.))
+        .child(spacer())
+        .child(label(note, 11., muted()))
+}
+
+/// The scan's middle slice or sinogram, with the reason it needs a look over it.
+fn thumbnail(
+    state: &AppState,
+    member: &studio_core::series::Member,
+    job: Option<&Job>,
+    concern: Option<&Concern>,
+) -> El {
+    let thumb = format!(
+        "{}/{}",
+        state.series.thumbnail_id(member, job),
+        state.series.sinogram
+    );
+    let mut image = el()
+        .w_full()
+        .h(104.)
+        .radius(5.)
+        .clip_rounded(5.)
+        .fill(color([0x1B, 0x26, 0x22]));
+    image = match state.series.thumbs.get(&thumb) {
+        Some(p) => image.pixels_fit(p, rune::SurfaceFit::Fit),
+        None => image.center().child(label(
+            if job.is_some_and(|j| j.status == JobStatus::Completed) {
+                "Reading…"
+            } else {
+                "No image yet"
+            },
+            10.5,
+            canvas_muted(),
+        )),
+    };
+    if let Some(concern) = concern {
+        image = image.child(
+            label(concern_tag(concern.reason), 10.5, canvas_ink())
+                .px(6.)
+                .py(2.)
+                .radius(4.)
+                .fill(color([0x5A, 0x42, 0x22]))
+                .pin(Some(6.), None, None, Some(6.)),
+        );
+    }
+    image
+}
+
+fn tile(
+    state: &AppState,
+    series: &Series,
+    index: usize,
+    job: Option<&Job>,
+    concern: Option<&Concern>,
+) -> El {
     let member = &series.members[index];
     let Some(asset) = state
         .project
         .as_ref()
         .and_then(|p| p.document.asset(&member.scan))
     else {
-        return el();
+        return el().grow(1.);
     };
-    let thumb = format!(
-        "{}/{}",
-        state.series.thumbnail_id(member, job),
-        state.series.sinogram
-    );
-    let image = el().w_full().h(76.).fill(canvas_bg());
-    let image = if let Some(p) = state.series.thumbs.get(&thumb) {
-        image.pixels_fit(p, rune::SurfaceFit::Fit)
-    } else {
-        image
-    };
+    let image = thumbnail(state, member, job, concern);
+    // A finished scan needs no word; anything else says how it stands.
     let status = if member.excluded {
         "Left out"
     } else {
-        job.map_or("Not run", |j| j.status.title())
+        job.map_or("Not run", |j| match j.status {
+            JobStatus::Completed => "",
+            _ => j.status.title(),
+        })
     };
     let date =
         jiff::Timestamp::from_millisecond(member.modified_ms.unwrap_or(asset.created) as i64)
-            .map(|t| t.strftime("%d %b %Y · %H:%M UTC").to_string())
+            .map(|t| t.strftime("%-d %b %H:%M").to_string())
             .unwrap_or_default();
+    let selected = state.series.selected.contains(&index);
     col()
         .key(format!("series-card-{index}"))
         .role("button")
         .label(&asset.name)
+        .checked(selected)
+        .focusable(true)
         .grow(1.)
         .min_w(0.)
         .padding(5.)
         .gap(3.)
-        .fill(if state.series.selected.contains(&index) {
-            sage()
-        } else {
-            paper()
-        })
+        .radius(7.)
+        .border(
+            if selected { 2. } else { 1. },
+            if selected {
+                color([0x8F, 0xB9, 0x9A])
+            } else if concern.is_some() {
+                warning()
+            } else {
+                canvas_bg()
+            },
+        )
+        .opacity(if member.excluded { 0.5 } else { 1. })
+        .hover(canvas_ink().alpha(0.05))
+        .focus_ring(1.5, 0., canvas_muted())
         .on_press_tx(move |s: &mut AppState, tx| s.choose_series_scan(index, tx.mods().shift))
         .child(image)
-        .child(mono_strong(&asset.name, 12., ink()).truncate())
-        .child(number(date, 10., muted()).truncate())
-        .child(label(status, 11., muted()))
+        .child(
+            mono_strong(&asset.name, 11.5, canvas_ink())
+                .truncate()
+                .pt(3.),
+        )
+        .child(
+            row()
+                .gap(6.)
+                .w_full()
+                .child(
+                    number(date, 10., canvas_muted())
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate(),
+                )
+                .child(label(status, 10.5, canvas_muted())),
+        )
 }
 
-fn sheet_tools(state: &AppState) -> El {
-    let mut tools = row().items_center().gap(7.);
-    tools = tools.child(
-        help(if state.series.reviewing {
-            "Reviewing scans · worst first"
-        } else {
-            "Shift-click to select several"
-        })
-        .grow(1.),
-    );
-    if state.series.reviewing {
-        tools = tools.child(button(
+/// What the contact sheet shows, and the review banner while reviewing.
+fn sheet_tools(state: &AppState, pages: usize) -> El {
+    let page = state.series.page;
+    let mut tools = row()
+        .items_center()
+        .gap(10.)
+        .w_full()
+        .child(strong("Scans", 14., ink()))
+        .child(
+            label(
+                if state.series.reviewing {
+                    "Worst first"
+                } else {
+                    "Shift-click to select several"
+                },
+                11.5,
+                muted(),
+            )
+            .grow(1.)
+            .min_w(0.)
+            .truncate(),
+        );
+    if pages > 1 {
+        tools = tools
+            .child(icon_button(
+                "series-prev",
+                "Previous page",
+                Icon::Undo,
+                page > 0,
+                |s, _| s.series.page = s.series.page.saturating_sub(1),
+            ))
+            .child(number(format!("{} / {pages}", page + 1), 11., muted()))
+            .child(icon_button(
+                "series-next",
+                "Next page",
+                Icon::Right,
+                page + 1 < pages,
+                |s, _| s.series.page += 1,
+            ));
+    }
+    tools.child(segmented(
+        "Image shown",
+        [(false, "Middle slice"), (true, "Sinogram")].map(|(sinogram, title)| {
+            segment(
+                &format!(
+                    "series-show-{}",
+                    if sinogram { "sinogram" } else { "slice" }
+                ),
+                title,
+                state.series.sinogram == sinogram,
+                move |s, _| s.series.sinogram = sinogram,
+            )
+        }),
+    ))
+}
+
+fn review_banner(concerns: usize) -> El {
+    row()
+        .key("series-review-banner")
+        .role("status")
+        .w_full()
+        .px(14.)
+        .py(10.)
+        .gap(10.)
+        .items_center()
+        .radius(8.)
+        .fill(color([0xFB, 0xF4, 0xE8]))
+        .border(1., color([0xE8, 0xD3, 0xB0]))
+        .child(icon(Icon::Alert, 14., warning()))
+        .child(
+            label(
+                format!(
+                    "Reviewing {concerns} {} that {} a look. Pin a centre, leave a scan out, or accept it.",
+                    if concerns == 1 { "scan" } else { "scans" },
+                    if concerns == 1 { "needs" } else { "need" },
+                ),
+                12.,
+                ink(),
+            )
+            .wrap()
+            .grow(1.)
+            .min_w(0.),
+        )
+        .child(button(
             "series-end-review",
             "Done reviewing",
             false,
@@ -233,309 +572,98 @@ fn sheet_tools(state: &AppState) -> El {
                 s.series.reviewing = false;
                 s.series.page = 0;
             },
-        ));
-    }
-    for (sinogram, title) in [(false, "Middle image"), (true, "Sinogram")] {
-        tools = tools.child(button(
-            title,
-            title,
-            state.series.sinogram == sinogram,
-            true,
-            move |s, _| s.series.sinogram = sinogram,
-        ));
-    }
-    tools
+        ))
 }
 
 pub(super) fn view(state: &AppState, series: &Series) -> El {
     let Some(p) = &state.project else { return el() };
     let runs = series.runs(&p.document);
-    let done = runs
-        .iter()
-        .flatten()
-        .filter(|j| j.status == JobStatus::Completed)
-        .count();
-    let running = runs
-        .iter()
-        .flatten()
-        .filter(|j| j.status == JobStatus::Running)
-        .count();
-    let queued = runs
-        .iter()
-        .flatten()
-        .filter(|j| j.status == JobStatus::Queued)
-        .count();
-    let concerns = series.review(&runs).len();
-    let total = series.members.len();
+    let review = series.review(&runs);
+    let progress = Progress::of(series, &runs);
     let visible = state.series.visible(series, &runs);
-    let mut body = col()
-        .padding(18.)
-        .gap(12.)
-        .child(strong(series.folder.name(), 24., ink()))
-        .child(number(
-            format!("{total} scans   ·   {done} done   ·   {running} running   ·   {queued} queued   ·   {concerns} need a look"),
-            13.,
-            muted(),
-        ))
-        .child(
-            el().w_full().h(4.).fill(line()).child(
-                el().h_full()
-                    .w_frac(done as f32 / total.max(1) as f32)
-                    .fill(forest()),
-            ),
-        )
-        .child(chart(state, series, &runs));
-    let page = state.series.page;
     let pages = visible.len().div_ceil(PAGE).max(1);
-    body = body.child(
-        row()
-            .gap(8.)
-            .items_center()
-            .child(strong("Scans", 16., ink()).grow(1.))
-            .child(button(
-                "series-prev",
-                "Previous",
-                false,
-                page > 0,
-                |s, _| s.series.page = s.series.page.saturating_sub(1),
-            ))
-            .child(number(format!("{} / {pages}", page + 1), 12., muted()))
-            .child(button(
-                "series-next",
-                "Next",
-                false,
-                page + 1 < pages,
-                |s, _| s.series.page += 1,
-            )),
-    );
-    body = body.child(sheet_tools(state));
-    for indices in visible.chunks(PAGE).nth(page).unwrap_or_default().chunks(4) {
-        let mut tiles = row().gap(6.).w_full();
+    let mut body = col()
+        .key("series-view")
+        .w_full()
+        .padding(20.)
+        .gap(14.)
+        .child(
+            col()
+                .gap(5.)
+                .w_full()
+                .child(strong(series.folder.name(), 24., ink()))
+                .child(
+                    row()
+                        .gap(6.)
+                        .w_full()
+                        .child(label(
+                            format!(
+                                "{} {} in",
+                                progress.total,
+                                if progress.total == 1 { "scan" } else { "scans" }
+                            ),
+                            12.,
+                            muted(),
+                        ))
+                        .child(
+                            number(series.folder.to_string(), 12., muted())
+                                .min_w(0.)
+                                .truncate_middle(),
+                        ),
+                ),
+        )
+        .child(
+            row()
+                .gap(12.)
+                .w_full()
+                .items_stretch()
+                .child(status_card(state, series, &progress))
+                .child(chart(state, series, &runs, &review)),
+        );
+    if state.series.reviewing {
+        body = body.child(review_banner(review.len()));
+    }
+    body = body.child(sheet_tools(state, pages));
+    let mut sheet = col()
+        .key("series-sheet")
+        .w_full()
+        .padding(12.)
+        .gap(10.)
+        .radius(10.)
+        .fill(canvas_bg());
+    let shown = visible
+        .chunks(PAGE)
+        .nth(state.series.page)
+        .unwrap_or_default();
+    if shown.is_empty() {
+        sheet = sheet.child(
+            label(
+                if state.series.reviewing {
+                    "Nothing left to review."
+                } else {
+                    "No scans in this folder yet."
+                },
+                12.,
+                canvas_muted(),
+            )
+            .py(30.)
+            .w_full(),
+        );
+    }
+    for indices in shown.chunks(4) {
+        let mut tiles = row().gap(10.).w_full();
         for &i in indices {
-            tiles = tiles.child(card(state, series, i, runs[i]));
+            let concern = review.iter().find(|c| c.index == i);
+            tiles = tiles.child(tile(state, series, i, runs[i], concern));
         }
         for _ in indices.len()..4 {
             tiles = tiles.child(el().grow(1.));
         }
-        body = body.child(tiles);
+        sheet = sheet.child(tiles);
     }
-    body.scroll(ScrollSpec {
+    body.child(sheet).scroll(ScrollSpec {
         stick_bottom: false,
     })
-}
-
-pub(super) fn inspector(state: &AppState, series: &Series) -> El {
-    let Some(p) = &state.project else { return el() };
-    let doc = &p.document;
-    let runs = series.runs(doc);
-    let review = series.review(&runs);
-    let changed = state.changed_scans();
-    let mut body = selection(state, series, doc, &runs, &review);
-    body = body
-        .child(separator())
-        .child(strong("Recipe", 14., ink()))
-        .child(button(
-            "series-default",
-            "Standard recipe",
-            series.recipe.is_none(),
-            true,
-            |s, _| s.change_series_recipe(None),
-        ));
-    for recipe in doc
-        .recipes
-        .iter()
-        .filter(|r| r.operation == studio_core::recipe::RUN)
-    {
-        let id = recipe.id.clone();
-        body = body.child(button(
-            &format!("series-recipe-{id}"),
-            &recipe.name,
-            series.recipe.as_ref() == Some(&id),
-            true,
-            move |s, _| s.change_series_recipe(Some(id.clone())),
-        ));
-    }
-    body.child(concurrency(state, series))
-        .child(button(
-            "series-resources",
-            "Resources per scan…",
-            false,
-            state.resources.site.is_some(),
-            |s, _| s.edit_job_resources(studio_core::recipe::RUN),
-        ))
-        .child(separator())
-        .child(toggle(
-            "series-watch",
-            "Watch the folder",
-            series.watch,
-            true,
-            |s, _| s.toggle_watch(),
-        ))
-        .child(help(format!(
-            "Process new scans in {} while this project is open.",
-            series.folder
-        )))
-        .child(button(
-            "series-review",
-            &format!("Review the {} that need a look", review.len()),
-            false,
-            !review.is_empty(),
-            |s, _| s.review_next(),
-        ))
-        .child(button(
-            "series-run",
-            &format!(
-                "{} {} scans",
-                if runs.iter().any(Option::is_some) {
-                    "Rerun changed"
-                } else {
-                    "Run"
-                },
-                changed.len()
-            ),
-            true,
-            !series.paused && !changed.is_empty(),
-            |s, _| {
-                if let Some(limit) = s.active_series().map(|series| series.concurrency)
-                    && let Some(id) = s.series.active.clone()
-                    && let Err(e) = s.queue_series(&id, &s.changed_scans(), limit)
-                {
-                    s.model.error = Some(e)
-                }
-            },
-        ))
-        .child(button(
-            "series-pause",
-            if series.paused {
-                "Resume series"
-            } else {
-                "Pause series"
-            },
-            false,
-            state.launcher().is_some(),
-            |s, _| {
-                if let Err(e) = s.pause_series() {
-                    s.model.error = Some(e)
-                }
-            },
-        ))
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-}
-
-fn concurrency(state: &AppState, series: &Series) -> El {
-    let enabled = state.launcher() == Some("slurm");
-    row()
-        .gap(6.)
-        .items_center()
-        .child(
-            number(
-                format!(
-                    "{} scans at a time",
-                    if enabled { series.concurrency.get() } else { 1 }
-                ),
-                12.,
-                ink(),
-            )
-            .grow(1.),
-        )
-        .child(button(
-            "series-fewer",
-            "−",
-            false,
-            enabled && series.concurrency.get() > 1,
-            |s, _| s.adjust_series_concurrency(false),
-        ))
-        .child(button("series-more", "+", false, enabled, |s, _| {
-            s.adjust_series_concurrency(true)
-        }))
-}
-fn selection(
-    state: &AppState,
-    series: &Series,
-    doc: &studio_core::project::Document,
-    runs: &[Option<&Job>],
-    review: &[studio_core::series::Concern],
-) -> El {
-    let i = state.series.anchor;
-    let member = series.members.get(i);
-    let selected = member.and_then(|m| doc.asset(&m.scan));
-    let concern = review.iter().find(|c| c.index == i);
-    let count = state.series.selected.len();
-
-    let mut body = col()
-        .w(300.)
-        .padding(16.)
-        .gap(9.)
-        .fill(paper())
-        .child(strong("Series", 20., ink()))
-        .child(help("One recipe runs on every included scan."))
-        .child(strong(
-            if count > 1 {
-                format!("{count} scans selected")
-            } else {
-                "Selected scan".into()
-            },
-            14.,
-            ink(),
-        ))
-        .child(number(
-            selected.map_or("Choose a scan", |a| &a.name),
-            14.,
-            ink(),
-        ))
-        .child(number(
-            runs.get(i)
-                .copied()
-                .flatten()
-                .and_then(|j| j.found.column)
-                .map_or_else(
-                    || "Centre not measured".into(),
-                    |v| format!("Column {v:.2}"),
-                ),
-            13.,
-            muted(),
-        ))
-        .child(help(concern.map_or("No review pending", |c| c.reason)));
-    for (key, title, enabled) in [
-        (
-            "series-pin",
-            "Pin to nearby centre",
-            count == 1
-                && runs
-                    .get(i)
-                    .copied()
-                    .flatten()
-                    .is_some_and(|j| j.found.detector.is_some())
-                && concern.is_some_and(|c| c.target.is_some()),
-        ),
-        if member.is_some_and(|m| m.excluded) {
-            ("include", "Include in series", true)
-        } else {
-            ("exclude", "Leave out of series", member.is_some())
-        },
-        ("accept", "Accept as it is", concern.is_some()),
-    ] {
-        body = body.child(button(key, title, false, enabled, move |s, _| {
-            if let Err(e) = s.review_decision(if key == "series-pin" { "pin" } else { key }) {
-                s.model.error = Some(e)
-            }
-        }));
-    }
-    if let Some(asset) = selected {
-        body = body.child(action_button(
-            "series-open",
-            "Open scan",
-            false,
-            true,
-            UiAction::SelectAsset {
-                id: asset.id.clone(),
-                extend: false,
-            },
-        ));
-    }
-    body
 }
 
 #[cfg(test)]

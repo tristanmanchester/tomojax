@@ -9,13 +9,6 @@ pub fn view(state: &AppState) -> El {
     if state.stack_question() {
         return super::stack::question(state);
     }
-    let title = match state.current_step() {
-        Some(step) => step.title(),
-        None if super::viewer::shows_volume(state) && state.ui.volume_mode == VolumeMode::Check => {
-            "Check against data"
-        }
-        None => state.ui.workspace.title(),
-    };
     let mut body = col().w_full().gap(18.);
     if let Some(asset) = state.model.active().filter(|a| a.missing) {
         body = body
@@ -43,33 +36,7 @@ pub fn view(state: &AppState) -> El {
         Workspace::Compare => comparison(state),
         Workspace::Jobs => el(),
     });
-    col()
-        .key("inspector")
-        .w(304.)
-        .h_full()
-        .min_h(0.)
-        .fill(paper())
-        .child(
-            col()
-                .px(22.)
-                .pt(25.)
-                .pb(21.)
-                .gap(7.)
-                .child(strong(title, 22., ink())),
-        )
-        .child(separator())
-        .child(
-            col()
-                .key("inspector-scroll")
-                .grow(1.)
-                .min_h(0.)
-                .w_full()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(body.padding(22.)),
-        )
-        .child(footer(state))
+    frame("inspector", heading(state), body, footer(state))
 }
 
 fn processing(state: &AppState) -> El {
@@ -77,7 +44,7 @@ fn processing(state: &AppState) -> El {
     if state.current_step().is_none() {
         body = body.child(operation_selector(state));
     } else {
-        body = body.child(display_section(state));
+        body = body.child(display_section(state)).child(separator());
     }
     let step = state.current_step();
     if step == Some(studio_core::recipe::Step::Load) {
@@ -86,7 +53,11 @@ fn processing(state: &AppState) -> El {
     if state.ui.operation == "open" {
         body = body.child(import_controls(state));
     }
-    body = body.child(validation_summary(state));
+    // A recipe step's run panel already says when TomoJAX is busy or away; the step speaks
+    // up here only about a setting to fix.
+    if step.is_none() || state.model.validation.phase == Phase::Invalid {
+        body = body.child(validation_summary(state));
+    }
     let aligning = state.current_step() == Some(studio_core::recipe::Step::Align);
     if aligning {
         body = body.child(super::steps::align_presets(state));
@@ -423,86 +394,7 @@ fn explore(state: &AppState) -> El {
     if volume::visible(state) {
         sections.extend(volume::sections(state));
     } else if kind.axis().is_some() {
-        let enabled = state.model.preview.is_none()
-            && state.model.planes.get(&kind).is_some_and(|p| p.available);
-        let mut measure = col().gap(12.);
-        measure = measure
-            .child(row().gap(4.)
-                .child(choice("tool-navigate","Navigate",state.ui.inspect_tool==InspectTool::Navigate,enabled,UiAction::SetInspectTool(InspectTool::Navigate)))
-                .child(choice("tool-distance","Distance",state.ui.inspect_tool==InspectTool::Distance,enabled,UiAction::SetInspectTool(InspectTool::Distance)))
-                .child(choice("tool-region","Region",state.ui.inspect_tool==InspectTool::Region,enabled,UiAction::SetInspectTool(InspectTool::Region))))
-            .child(help(if state.model.preview.is_some() { "Keep the preview to measure it." } else { match state.ui.inspect_tool{
-                InspectTool::Navigate if state.model.active().is_some_and(|a|a.kind==AssetKind::Volume)&&[PlaneKind::Axial,PlaneKind::Coronal,PlaneKind::Sagittal].iter().all(|p|state.model.planes.get(p).is_some_and(|p|p.available))=>"Drag to place the linked crosshair. Middle-drag pans; the wheel moves through slices.",
-                InspectTool::Navigate=>"Middle-drag pans; the wheel moves through the available planes.",
-                InspectTool::Distance=>"Drag between two points in the slice to measure the distance between them.",
-                InspectTool::Region=>"Drag a box to see the statistics of its values."}}));
-        for measurement in state
-            .model
-            .measurements
-            .iter()
-            .filter(|m| state.model.active_asset.as_ref() == Some(&m.asset))
-        {
-            measure = measure.child(
-                col()
-                    .gap(5.)
-                    .child(
-                        row()
-                            .justify_between()
-                            .gap(8.)
-                            .child(strong(&measurement.name, 11., ink()))
-                            .child(
-                                number(&measurement.value, 11., forest())
-                                    .shrink()
-                                    .min_w(0.)
-                                    .truncate(),
-                            )
-                            .child({
-                                let id = measurement.id.clone();
-                                icon_button(
-                                    &format!("remove-measurement-{id}"),
-                                    "Remove measurement",
-                                    Icon::Close,
-                                    true,
-                                    move |s, tx| {
-                                        s.dispatch(UiAction::RemoveMeasurement(id.clone()), tx)
-                                    },
-                                )
-                            }),
-                    )
-                    .child(
-                        label(
-                            format!(
-                                "{} · slice {}. {}",
-                                measurement.plane.title(),
-                                measurement.index + 1,
-                                measurement.detail
-                            ),
-                            11.,
-                            muted(),
-                        )
-                        .wrap(),
-                    ),
-            );
-        }
-        if state
-            .model
-            .measurements
-            .iter()
-            .any(|m| Some(&m.asset) == state.model.active_asset.as_ref())
-        {
-            measure = measure.child(
-                action_button(
-                    "clear-measurements",
-                    "Clear measurements",
-                    false,
-                    true,
-                    UiAction::ClearMeasurements,
-                )
-                .w_full()
-                .help("Remove the measurements on this image."),
-            );
-        }
-        sections.push(section("Measure", measure));
+        sections.push(measure_section(state, kind));
     }
     // The planes of a volume fold the display to one line above the tools, as recipe steps
     // do, so the tools stay in reach; their readouts follow them.
@@ -530,6 +422,90 @@ fn explore(state: &AppState) -> El {
         content = content.child(section);
     }
     content
+}
+
+/// Navigate, measure a distance or a box, and the measurements on this image.
+fn measure_section(state: &AppState, kind: PlaneKind) -> El {
+    let enabled =
+        state.model.preview.is_none() && state.model.planes.get(&kind).is_some_and(|p| p.available);
+    let mut measure = col().gap(12.);
+    measure = measure
+        .child(row().gap(4.)
+            .child(choice("tool-navigate","Navigate",state.ui.inspect_tool==InspectTool::Navigate,enabled,UiAction::SetInspectTool(InspectTool::Navigate)))
+            .child(choice("tool-distance","Distance",state.ui.inspect_tool==InspectTool::Distance,enabled,UiAction::SetInspectTool(InspectTool::Distance)))
+            .child(choice("tool-region","Region",state.ui.inspect_tool==InspectTool::Region,enabled,UiAction::SetInspectTool(InspectTool::Region))))
+        .child(help(if state.model.preview.is_some() { "Keep the preview to measure it." } else { match state.ui.inspect_tool{
+            InspectTool::Navigate if state.model.active().is_some_and(|a|a.kind==AssetKind::Volume)&&[PlaneKind::Axial,PlaneKind::Coronal,PlaneKind::Sagittal].iter().all(|p|state.model.planes.get(p).is_some_and(|p|p.available))=>"Drag to place the linked crosshair. Middle-drag pans; the wheel moves through slices.",
+            InspectTool::Navigate=>"Middle-drag pans; the wheel moves through the available planes.",
+            InspectTool::Distance=>"Drag between two points in the slice to measure the distance between them.",
+            InspectTool::Region=>"Drag a box to see the statistics of its values."}}));
+    for measurement in state
+        .model
+        .measurements
+        .iter()
+        .filter(|m| state.model.active_asset.as_ref() == Some(&m.asset))
+    {
+        measure = measure.child(
+            col()
+                .gap(5.)
+                .child(
+                    row()
+                        .justify_between()
+                        .gap(8.)
+                        .child(strong(&measurement.name, 11., ink()))
+                        .child(
+                            number(&measurement.value, 11., forest())
+                                .shrink()
+                                .min_w(0.)
+                                .truncate(),
+                        )
+                        .child({
+                            let id = measurement.id.clone();
+                            icon_button(
+                                &format!("remove-measurement-{id}"),
+                                "Remove measurement",
+                                Icon::Close,
+                                true,
+                                move |s, tx| {
+                                    s.dispatch(UiAction::RemoveMeasurement(id.clone()), tx)
+                                },
+                            )
+                        }),
+                )
+                .child(
+                    label(
+                        format!(
+                            "{} · slice {}. {}",
+                            measurement.plane.title(),
+                            measurement.index + 1,
+                            measurement.detail
+                        ),
+                        11.,
+                        muted(),
+                    )
+                    .wrap(),
+                ),
+        );
+    }
+    if state
+        .model
+        .measurements
+        .iter()
+        .any(|m| Some(&m.asset) == state.model.active_asset.as_ref())
+    {
+        measure = measure.child(
+            action_button(
+                "clear-measurements",
+                "Clear measurements",
+                false,
+                true,
+                UiAction::ClearMeasurements,
+            )
+            .w_full()
+            .help("Remove the measurements on this image."),
+        );
+    }
+    section("Measure", measure)
 }
 
 fn display(state: &AppState) -> El {
@@ -718,6 +694,8 @@ mod plan;
 use plan::plan_details;
 mod footer;
 use footer::footer;
+pub(crate) mod heading;
+use heading::{frame, heading};
 mod validation;
 pub(super) use validation::field_errors;
 use validation::validation_summary;

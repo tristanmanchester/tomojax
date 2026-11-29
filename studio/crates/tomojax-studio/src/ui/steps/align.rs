@@ -38,45 +38,14 @@ pub fn align_presets(state: &AppState) -> El {
     for (title, time, detail, parts) in presets {
         let selected = fit.len() == parts.len() && parts.iter().all(|p| has(p));
         let parts: Vec<String> = parts.iter().map(|p| (*p).to_owned()).collect();
-        cards = cards.child(
-            col()
-                .key(format!(
-                    "align-preset-{}",
-                    title.to_lowercase().replace(' ', "-")
-                ))
-                .role("radio")
-                .label(title)
-                .checked(selected)
-                .focusable(true)
-                .w_full()
-                .px(12.)
-                .py(10.)
-                .gap(3.)
-                .radius(8.)
-                .fill(if selected {
-                    color([0xF3, 0xF7, 0xF1])
-                } else {
-                    paper()
-                })
-                .border(
-                    if selected { 1.5 } else { 1. },
-                    if selected { forest() } else { line() },
-                )
-                .hover(forest().alpha(0.05))
-                .focus_ring(2., 0., forest())
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    s.dispatch(UiAction::SetAlignFit(parts.clone()), tx)
-                })
-                .child(
-                    row()
-                        .gap(8.)
-                        .items_center()
-                        .child(strong(title, 12.5, ink()))
-                        .child(spacer())
-                        .child(label(time, 11.5, muted())),
-                )
-                .child(label(detail, 11.5, muted()).wrap().w_full()),
-        );
+        cards = cards.child(radio_card(
+            &format!("align-preset-{}", title.to_lowercase().replace(' ', "-")),
+            title,
+            time,
+            detail,
+            selected,
+            move |s, tx| s.dispatch(UiAction::SetAlignFit(parts.clone()), tx),
+        ));
     }
     let custom = customise(state, &fit);
     let mut column = col().gap(14.).w_full().child(cards).child(custom);

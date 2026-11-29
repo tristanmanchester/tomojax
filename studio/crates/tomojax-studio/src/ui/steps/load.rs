@@ -11,16 +11,10 @@ pub fn load_section(state: &AppState) -> El {
     let Some(scan) = state.recipe_scan() else {
         return el();
     };
-    let intro = if state.geometry_missing(scan).is_some() {
-        "TomoJAX read the frames from the file. One geometry value is missing; everything else came from the file."
-    } else {
-        "TomoJAX read the frames and geometry from the file. Check these before correcting."
-    };
     col()
         .key("load-section")
         .gap(18.)
         .w_full()
-        .child(help(intro))
         .child(section("From the file", file_facts(scan)))
         .child(section("Geometry", geometry_editor(state, scan)))
         .child(separator())

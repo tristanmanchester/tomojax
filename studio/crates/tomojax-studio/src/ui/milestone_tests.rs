@@ -42,7 +42,7 @@ fn stack_question_changes_from_rotation_angles_to_slice_settings() {
     click(&mut rt, "stack-volume");
     find(&rt, "stack-pitch");
     find(&rt, "stack-unit");
-    click(&mut rt, "slice-order");
+    click(&mut rt, "slice-order-top");
     assert!(rt.state.ui.stack.reverse);
     click(&mut rt, "stack-projections");
     find(&rt, "stack-flats");

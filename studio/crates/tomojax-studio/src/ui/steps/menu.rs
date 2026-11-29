@@ -104,6 +104,9 @@ pub fn recipe_menu(state: &AppState) -> El {
             .pt(6.)
             .pb(2.),
     );
+    if recipes.is_empty() && followed.is_none() {
+        menu = menu.child(no_recipes());
+    }
     for (id, title) in recipes {
         let users = state.recipe_users(&id);
         menu = menu.child(menu_action(
@@ -166,4 +169,15 @@ fn save_as(state: &AppState) -> El {
                     .h(36.),
                 ),
         )
+}
+
+fn no_recipes() -> El {
+    label(
+        "None saved in this project yet. Save this scan's settings above to reuse them.",
+        11.5,
+        muted(),
+    )
+    .wrap()
+    .px(10.)
+    .pb(6.)
 }

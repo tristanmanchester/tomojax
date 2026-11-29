@@ -37,6 +37,7 @@ pub enum Icon {
     Time,
     Recipe,
     Keyboard,
+    Info,
 }
 
 /// A Carbon icon filled in `color`, `size` points square.
@@ -477,7 +478,82 @@ pub fn property_wrap(title: &str, value: impl Into<String>) -> El {
         )
 }
 
+/// One of a few exclusive choices that each need a sentence: a radio dot, a title with an
+/// optional note at its right (a time, a count), and the sentence under it.
+pub fn radio_card(
+    key: &str,
+    title: &str,
+    aside: &str,
+    detail: &str,
+    selected: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let mut dot = el()
+        .size(14., 14.)
+        .radius(7.)
+        .center()
+        .fill(paper())
+        .border(1.5, if selected { forest() } else { muted() });
+    if selected {
+        dot = dot.child(el().size(7., 7.).radius(3.5).fill(forest()));
+    }
+    let mut heading = row()
+        .gap(8.)
+        .items_center()
+        .w_full()
+        .child(strong(title, 12.5, ink()).grow(1.).min_w(0.));
+    if !aside.is_empty() {
+        heading = heading.child(label(aside, 11., muted()));
+    }
+    row()
+        .key(key)
+        .role("radio")
+        .label(title)
+        .checked(selected)
+        .focusable(true)
+        .w_full()
+        .px(12.)
+        .py(10.)
+        .gap(10.)
+        .items_start()
+        .radius(8.)
+        .fill(if selected {
+            color([0xF3, 0xF7, 0xF1])
+        } else {
+            paper()
+        })
+        .border(
+            if selected { 1.5 } else { 1. },
+            if selected { forest() } else { line() },
+        )
+        .hover(forest().alpha(0.05))
+        .focus_ring(2., 0., forest())
+        .on_press_tx(f)
+        .child(dot.mt(2.))
+        .child(
+            col()
+                .gap(3.)
+                .grow(1.)
+                .min_w(0.)
+                .child(heading)
+                .child(label(detail, 11.5, muted()).wrap().w_full()),
+        )
+}
+
 pub fn choice(key: &str, title: &str, selected: bool, enabled: bool, action: UiAction) -> El {
+    choice_with(key, title, selected, enabled, move |s, tx| {
+        s.dispatch(action.clone(), tx)
+    })
+}
+
+/// One segment of a short exclusive choice, such as Parallel, Cone or Laminography.
+pub fn choice_with(
+    key: &str,
+    title: &str,
+    selected: bool,
+    enabled: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
     el().key(key)
         .role("radio")
         .label(title)
@@ -496,7 +572,7 @@ pub fn choice(key: &str, title: &str, selected: bool, enabled: bool, action: UiA
         .opacity(if enabled { 1. } else { 0.4 })
         .on_press_tx(move |s: &mut AppState, tx| {
             if enabled {
-                s.dispatch(action.clone(), tx)
+                f(s, tx)
             }
         })
         .child(strong(
@@ -504,6 +580,43 @@ pub fn choice(key: &str, title: &str, selected: bool, enabled: bool, action: UiA
             11.,
             if selected { forest() } else { muted() },
         ))
+}
+
+/// A row of exclusive options on a light surface, such as Planes, 3D and Both.
+pub fn segmented(name: &str, segments: impl IntoIterator<Item = El>) -> El {
+    segments.into_iter().fold(
+        row()
+            .role("radiogroup")
+            .label(name)
+            .gap(2.)
+            .padding(2.)
+            .radius(7.)
+            .fill(panel()),
+        El::child,
+    )
+}
+
+/// One option of [`segmented`].
+pub fn segment(
+    key: &str,
+    title: &str,
+    selected: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    el().key(key)
+        .role("radio")
+        .label(title)
+        .checked(selected)
+        .focusable(true)
+        .h(28.)
+        .px(10.)
+        .center()
+        .radius(5.)
+        .fill(if selected { paper() } else { panel() })
+        .hover(forest().alpha(0.06))
+        .focus_ring(1.5, 1., forest())
+        .on_press_tx(f)
+        .child(strong(title, 11.5, if selected { ink() } else { muted() }))
 }
 
 pub fn slider(

@@ -43,7 +43,7 @@ pub(super) fn display_section(state: &AppState) -> El {
     if open {
         section = section.child(display(state));
     }
-    section.child(separator())
+    section
 }
 
 pub(super) fn histogram(plane: &PlaneView) -> El {
