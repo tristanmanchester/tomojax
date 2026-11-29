@@ -15,6 +15,7 @@ from __future__ import annotations
 from contextlib import closing
 from functools import cache, partial
 import logging
+import threading
 from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, Unpack
 
 import jax
@@ -39,12 +40,12 @@ from ._batches import (
 from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields
 from ._flat_weights import view_weights
 from ._records import Correction, Json
-from ._row_slabs import block_rows, correct_row_slabs, host_rows
+from ._row_slabs import block_rows, correct_row_slabs, host_rows, run_devices, spread
 from ._steps import DOMAINS, Step
 from ._validation import check_scan_steps, positive_finite, validated_views_per_batch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from tomojax._data import FrameStack
     from tomojax._typed_arrays import Device
@@ -576,24 +577,54 @@ def correct_view_batches(
     batch: int,
     **settings: Unpack[_ViewPassSettings],
 ) -> np.ndarray:
-    """Run ``first_pass`` over batches of views into ``out``; the tally of what it found."""
-    dark, usable = jax.device_put(fields.dark), jax.device_put(fields.usable)
-    lo, hi, t, exposure_scale = interpolation
-    # Which flat sets are on the device, the sets and their weights from the views.
-    loaded: tuple[np.ndarray, jax.Array, jax.Array | None] | None = None
-    tally = np.zeros(3, np.int64)  # non-positive transmission, non-finite, above linear limit
-    fill_gaps = not bool(fields.usable.all())
+    """Run ``first_pass`` over batches of views into ``out`` on the run's devices; the tally.
 
-    def collect(start: int, stop: int, result: jax.Array, *bad: jax.Array) -> None:
-        progress.check_canceled()
-        copies.into(out[start:stop], result)
+    The tally counts non-positive transmissions, non-finite results and counts
+    above the linear limit.
+    """
+    lo, hi, t, exposure_scale = interpolation
+    between = fields.weights
+    fill_gaps = not bool(fields.usable.all())
+    # Each worker's device fields, and the flat sets (with their weights) it holds:
+    # consecutive batches mostly lie between the same sets, so they are uploaded once.
+    held = threading.local()
+
+    def work(start: int, stop: int, raw: np.ndarray) -> list[int]:
+        device = current_device()
+        if getattr(held, "device", None) != device:
+            held.device, held.sets = device, None
+            held.dark, held.usable = (
+                jax.device_put(f, device) for f in (fields.dark, fields.usable)
+            )
+        sets, a, b = bracketing_sets(lo[start:stop], hi[start:stop])
+        if held.sets is None or not np.array_equal(held.sets, sets):
+            held.sets, held.flats = sets, jax.device_put(fields.flats[sets], device)
+            # The batch's sets are consecutive: all but the last start an interval.
+            held.weights = (
+                None if between is None else jax.device_put(between.at(slice(None), sets[:-1]))
+            )
+        done = first_pass(
+            upload_host(raw, device), a, b, t[start:stop], exposure_scale[start:stop],
+            held.flats, held.dark, held.usable, weights=held.weights, fill_gaps=fill_gaps,
+            **settings,
+        )  # fmt: skip
+        copies.start(done[0])
+        found = [int(b) for b in done[1:]]
+        copies.into(out[start:stop], done[0])
         release_planes(out, start, stop)
-        tally[:] += [int(b) for b in bad]
-        reject_nonfinite(int(bad[1]) if bad else 0, start, stop)
-        progress.step("view batches")
+        reject_nonfinite(found[1], start, stop)
+        return found
 
     views = counts.shape[0]
     load = progress.for_unit("views")
+
+    def read() -> Iterator[tuple[int, int, np.ndarray]]:
+        with closing(view_batches(counts, views, batch)) as batches:
+            for start, stop, raw in batches:
+                if load is not None:
+                    load.advance(stop, {})
+                yield start, stop, raw
+
     parts = (
         *settings.get("counts_steps", ()),
         "flat_dark",
@@ -603,41 +634,11 @@ def correct_view_batches(
         *(("binned",) if settings.get("factor", 1) > 1 else ()),
     )
     with (
-        correction_group(parts, range(0, views, batch), "view batches"),
+        correction_group(parts, range(0, views, batch), "view batches", run_devices()),
         HostCopies() as copies,
-        closing(view_batches(counts, views, batch)) as batches,
+        closing(read()) as batches,
     ):
-        pending = None
-        for start, stop, raw in batches:
-            if load is not None:
-                load.advance(stop, {})
-            progress.check_canceled()
-            with progress.preparing("correct view batch", start):
-                sets, a, b = bracketing_sets(lo[start:stop], hi[start:stop])
-                # Consecutive batches mostly lie between the same sets: upload them once.
-                if loaded is None or not np.array_equal(loaded[0], sets):
-                    between = fields.weights
-                    loaded = (
-                        sets,
-                        jax.device_put(fields.flats[sets]),
-                        # The batch's sets are consecutive: all but the last start an interval.
-                        None
-                        if between is None
-                        else jax.device_put(between.at(slice(None), sets[:-1])),
-                    )
-                done = first_pass(
-                    jnp.asarray(raw), a, b, t[start:stop],
-                    exposure_scale[start:stop], loaded[1], dark, usable,
-                    weights=loaded[2], fill_gaps=fill_gaps,
-                    **settings,
-                )  # fmt: skip
-            copies.start(done[0])
-            if pending is not None:  # the last batch comes back while this one runs
-                collect(*pending)
-            pending = (start, stop, *done)
-        if pending is not None:
-            collect(*pending)
-    return tally
+        return spread(batches, work, found=3, unit="view batches", preparing="correct view batch")
 
 
 def counts_size(counts: CalibrationFrames) -> int:

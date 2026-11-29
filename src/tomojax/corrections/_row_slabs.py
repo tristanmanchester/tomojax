@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from itertools import count
 import threading
 from typing import TYPE_CHECKING
@@ -20,14 +21,13 @@ import jax
 import numpy as np
 
 from tomojax import progress
-from tomojax.core.devices import announce, local_devices, pool_stats, shared_devices
+from tomojax.core.devices import local_devices, pool_stats, shared_devices
 from tomojax.core.host_volume import host_available_memory_bytes
 
-from ._batches import HOST_THREADS, HostCopies, bands
-from ._steps import step_name
+from ._batches import HOST_THREADS, HostCopies, bands, correction_group
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from tomojax._typed_arrays import Device
 
@@ -89,6 +89,64 @@ def host_rows(stack: np.ndarray, first: int, stop: int) -> np.ndarray:
     return block
 
 
+def spread(
+    batches: Iterable[tuple[int, int, np.ndarray]],
+    work: Callable[[int, int, np.ndarray], Sequence[int]],
+    *,
+    found: int,
+    unit: str,
+    preparing: str,
+) -> np.ndarray:
+    """Run ``work`` on each batch on the run's devices, two at a time on each; sum what it found.
+
+    ``batches`` is consumed on the caller and ``work(first, stop, batch)`` runs on
+    a worker thread whose default device is one of :func:`run_devices`, returning
+    ``found`` counts. The caller counts each finished batch as a ``unit`` of the
+    active progress task, in order; the wait for the first, which compiles, is
+    reported as ``preparing``.
+    """
+    devices = run_devices()
+    workers = 2 * len(devices)
+    tally = np.zeros(found, np.int64)
+    place = threading.local()
+    order = count()
+
+    def bind() -> None:
+        place.device = devices[next(order) % len(devices)]
+
+    def placed(first: int, stop: int, batch: np.ndarray) -> Sequence[int]:
+        # JAX's placement context is thread-local; each worker keeps to its device.
+        with jax.default_device(place.device):
+            return work(first, stop, batch)
+
+    def collect(done: Future[Sequence[int]], *, first: bool) -> None:
+        with progress.preparing(preparing) if first else nullcontext():
+            found = done.result()
+        tally[:] += np.asarray(found, np.int64)
+        progress.check_canceled()
+        progress.step(unit)
+
+    pending: deque[Future[Sequence[int]]] = deque()
+    collected = 0
+    with ThreadPoolExecutor(
+        workers, initializer=bind, thread_name_prefix="tomojax-correct"
+    ) as pool:
+        try:
+            for first, stop, batch in batches:
+                progress.check_canceled()
+                pending.append(pool.submit(placed, first, stop, batch))
+                if len(pending) >= workers:
+                    collect(pending.popleft(), first=not collected)
+                    collected += 1
+            while pending:
+                collect(pending.popleft(), first=not collected)
+                collected += 1
+        finally:
+            for waiting in pending:
+                waiting.cancel()
+    return tally
+
+
 def correct_row_slabs(
     out: np.ndarray,
     source: tuple[int, int, int, int],
@@ -115,59 +173,37 @@ def correct_row_slabs(
     rows -= rows % factor
     slab = slab_rows(views, rows, cols, factor)
     block = max(slab, block_rows((views, rows, cols), itemsize) // slab * slab)
-    devices = run_devices()
-    workers = 2 * len(devices)
-    starts = range(0, rows, slab)
-    tally = np.zeros(found, np.int64)
-    place = threading.local()
-    order = count()
-
-    def bind() -> None:
-        place.device = devices[next(order) % len(devices)]
 
     def work(first: int, stop: int, raw: np.ndarray) -> list[int]:
-        # JAX's placement context is thread-local; each worker keeps to its device.
-        with jax.default_device(place.device):
-            done = run(first, stop, raw)
+        done = run(first, stop, raw)
         copies.start(done[0])
         sums = [int(value) for value in done[1:]]
         copies.into(out[:, first // factor : stop // factor], done[0])
         return sums
 
-    def collect(done: Future[list[int]]) -> None:
-        tally[:] += np.asarray(done.result(), np.int64)
-        progress.check_canceled()
-        progress.step("row batches")
-
-    label = ", ".join(p if isinstance(p, str) else step_name(p) for p in parts)
-    with (
-        progress.task("correction", label, len(starts), "row batches"),
-        HostCopies() as copies,
-        ThreadPoolExecutor(1, thread_name_prefix="tomojax-rows-read") as reader,
-        ThreadPoolExecutor(workers, initializer=bind, thread_name_prefix="tomojax-rows") as pool,
-    ):
-        announce(devices)
-        pending: deque[Future[list[int]]] = deque()
-        try:
+    def slabs() -> Iterator[tuple[int, int, np.ndarray]]:
+        with ThreadPoolExecutor(1, thread_name_prefix="tomojax-rows-read") as reader:
             ahead = reader.submit(read, 0, min(block, rows))
-            for first in range(0, rows, block):
-                stop = min(first + block, rows)
-                raw = ahead.result()
-                if stop < rows:  # the next block is read while this one is corrected
-                    ahead = reader.submit(read, stop, min(stop + block, rows))
-                if progressed is not None:
-                    progressed(stop)
-                for at in range(first, stop, slab):
-                    progress.check_canceled()
-                    end = min(at + slab, stop)
-                    pending.append(pool.submit(work, at, end, raw[:, at - first : end - first]))
-                    if len(pending) >= workers:
-                        collect(pending.popleft())
-                del raw
-            while pending:
-                collect(pending.popleft())
-        finally:
-            for waiting in pending:
-                waiting.cancel()
-            ahead.cancel()
-    return tally
+            try:
+                for first in range(0, rows, block):
+                    stop = min(first + block, rows)
+                    raw = ahead.result()
+                    if stop < rows:  # the next block is read while this one is corrected
+                        ahead = reader.submit(read, stop, min(stop + block, rows))
+                    if progressed is not None:
+                        progressed(stop)
+                    for at in range(first, stop, slab):
+                        end = min(at + slab, stop)
+                        yield at, end, raw[:, at - first : end - first]
+                    del raw
+            finally:
+                ahead.cancel()
+
+    with (
+        correction_group(parts, range(0, rows, slab), "row batches", run_devices()),
+        HostCopies() as copies,
+        closing(slabs()) as batches,
+    ):
+        return spread(
+            batches, work, found=found, unit="row batches", preparing="correct detector rows"
+        )

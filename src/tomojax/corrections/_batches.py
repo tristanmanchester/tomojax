@@ -94,11 +94,19 @@ def bands(extent: int, parts: int) -> list[slice[int, int, None]]:
 
 
 @contextmanager
-def correction_group(parts: Sequence[str | Step], batches: range, unit: str) -> Generator[None]:
-    """Count one write or statistic per batch in a fused correction group."""
+def correction_group(
+    parts: Sequence[str | Step],
+    batches: range,
+    unit: str,
+    devices: Sequence[jax.Device] | None = None,
+) -> Generator[None]:
+    """Count one write or statistic per batch in a fused correction group on ``devices``.
+
+    ``devices`` defaults to the current device.
+    """
     label = ", ".join(p if isinstance(p, str) else step_name(p) for p in parts)
     with progress.task("correction", label, len(batches), unit):
-        announce()
+        announce(devices)
         yield
 
 
