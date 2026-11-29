@@ -198,6 +198,8 @@ def python_stages(
     accuracy = Accuracy(truth)
     geometry = python_geometry(truth)
     for repeat in range(args.repeats):
+        # Release the last repeat's scan first: two full-size scans exceed a node's memory.
+        frames = scan = None
         result: tj.Alignment | None = None
         yield Begin("load", repeat)
         t = time.perf_counter()
