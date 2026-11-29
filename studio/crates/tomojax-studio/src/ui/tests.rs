@@ -484,7 +484,10 @@ fn job_controls_stay_visible_above_a_long_expanded_history() {
 
 #[test]
 fn processing_menu_routes_each_operation_to_one_workspace() {
-    let (_dir, state) = project_state();
+    let (_dir, mut state) = project_state();
+    // An empty project's Process asks for a scan; another operation, chosen from the
+    // commands, shows the operation menu.
+    state.set_operation("correct", None);
     let mut rt = runtime(state, (1540., 980.));
     let mut seen = std::collections::BTreeSet::new();
     for (tab, mandatory, excluded) in [("process", ["correct", "slice"], "explore")] {
@@ -1230,6 +1233,38 @@ fn the_run_panels_resources_run_the_whole_recipe() {
         super::resources::queue_label(base, &action, Some(&r)),
         "Run on k11 · 4 GPUs"
     );
+}
+
+#[test]
+fn process_without_a_scan_asks_for_one_and_a_result_opens_in_explore() {
+    let (_dir, mut state) = viewing_state();
+    let id = state.model.active_asset.clone().unwrap();
+    let asset = state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap();
+    asset.kind = "reconstruction".into();
+    state.model.active_asset = None;
+    state.model.selected_assets.clear();
+    state.ui.workspace = Workspace::Prepare;
+    state.set_operation("open", None);
+    let mut rt = runtime(state, (1540., 1100.));
+    rt.frame(1.);
+    // No scan selected: no form to open files with, and no queue button.
+    find(&rt, "process-empty");
+    find(&rt, "inspector-add-scans");
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("queue-operation")),
+        "the old open form's queue button is shown"
+    );
+    // The fixture's asset is a volume: selecting it opens Explore.
+    rt.update(move |s, tx| s.dispatch(UiAction::SelectAsset { id, extend: false }, tx));
+    assert_eq!(rt.state.ui.workspace, Workspace::Explore);
 }
 
 #[test]

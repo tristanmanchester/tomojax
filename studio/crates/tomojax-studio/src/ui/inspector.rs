@@ -40,6 +40,25 @@ pub fn view(state: &AppState) -> El {
 }
 
 fn processing(state: &AppState) -> El {
+    if waiting_for_a_scan(state) {
+        return col()
+            .key("process-empty")
+            .gap(12.)
+            .w_full()
+            .child(help(
+                "Add a scan to start. Its recipe appears here: Load, Correct, Align, Reconstruct and Export, each with a preview.",
+            ))
+            .child(
+                action_button(
+                    "inspector-add-scans",
+                    "Add scans",
+                    true,
+                    state.project.is_some(),
+                    UiAction::ImportFiles,
+                )
+                .w_full(),
+            );
+    }
     let mut body = col().gap(18.).w_full();
     if state.current_step().is_none() {
         body = body.child(operation_selector(state));
@@ -691,6 +710,11 @@ mod display;
 use display::{display_section, histogram};
 mod plan;
 use plan::plan_details;
+/// Process with no scan to show: the old open form has nothing to open.
+pub(super) fn waiting_for_a_scan(state: &AppState) -> bool {
+    state.current_step().is_none() && state.recipe_scan().is_none() && state.ui.operation == "open"
+}
+
 mod footer;
 use footer::footer;
 pub(crate) mod heading;

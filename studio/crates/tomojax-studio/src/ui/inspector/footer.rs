@@ -5,6 +5,13 @@ pub(super) fn footer(state: &AppState) -> El {
     if state.model.preview.is_some() && state.current_step().is_none() {
         return crate::ui::preview::footer(state);
     }
+    if matches!(
+        state.ui.workspace,
+        Workspace::Prepare | Workspace::Reconstruct
+    ) && super::waiting_for_a_scan(state)
+    {
+        return el();
+    }
     let mut content = col().px(22.).py(18.).gap(8.).fill(paper());
     match state.ui.workspace {
         Workspace::Prepare | Workspace::Reconstruct if state.current_step().is_some() => {

@@ -25,6 +25,17 @@ impl AppState {
             self.model.selected_assets.insert(id.clone());
             self.activate(id);
         }
+        // A scan opens on its recipe in Process, and a result in Explore.
+        if !extend {
+            let scan = self.recipe_scan().is_some();
+            match self.ui.workspace {
+                Workspace::Explore if scan => self.set_workspace(Workspace::Prepare),
+                Workspace::Prepare | Workspace::Reconstruct if !scan => {
+                    self.set_workspace(Workspace::Explore);
+                }
+                _ => {}
+            }
+        }
         if let Some(step) = studio_core::recipe::Step::of_operation(&self.ui.operation)
             && self.recipe_scan().is_some()
         {

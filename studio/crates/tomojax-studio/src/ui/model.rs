@@ -32,7 +32,7 @@ impl Workspace {
     ];
     pub fn title(self) -> &'static str {
         match self {
-            Self::Prepare => "Prepare",
+            Self::Prepare => "Process",
             Self::Reconstruct => "Reconstruct",
             Self::Explore => "Explore",
             Self::Compare => "Compare",
