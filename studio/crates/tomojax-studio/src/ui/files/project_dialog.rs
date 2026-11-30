@@ -8,7 +8,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
         hint,
         note,
         submit,
-    } = words(panel.editing_project);
+    } = words(panel.editing_project, panel.new_connection.is_some());
     let machine = panel.new_connection.as_deref().unwrap_or("this computer");
     let locations = locations(panel);
     let mut form = col()
@@ -99,7 +99,7 @@ struct Words {
     submit: &'static str,
 }
 
-fn words(editing: bool) -> Words {
+fn words(editing: bool, remote: bool) -> Words {
     if editing {
         Words {
             title: "Project settings",
@@ -114,9 +114,17 @@ fn words(editing: bool) -> Words {
             title: "New project",
             intro: "A project keeps your scans, recipes and results together. Its data stays \
                     where it lives; this computer keeps the list.",
-            hint: "Full path to a new results folder",
-            note: "Scans and jobs use paths on the machine you pick. This computer keeps the \
-                   project file.",
+            hint: if remote {
+                "Full path to an existing folder"
+            } else {
+                "Full path to a new results folder"
+            },
+            note: if remote {
+                "Studio creates a folder with the project name inside the folder you choose."
+            } else {
+                "Scans and jobs use paths on the machine you pick. This computer keeps the \
+                   project file."
+            },
             submit: "Create project",
         }
     }

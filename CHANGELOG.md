@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When creating a remote project, typing a results folder creates the project subfolder there, just like choosing it in the browser. A folder error clears once Studio accepts the folder.
+
 - Banded reconstructions report completed slabs, the expected total and estimated time left as each slab finishes.
 
 - The worker can fit the axial centre from sampled detector rows and stream a corrected reconstruction directly into its final NeXus volume (`reconstruct_slabs` writes checkpoint bands into `volume.nxs` and hard-links the finished file on the same filesystem). The saved file records its ordered corrections, including ring suppression. Single-frame, sinogram, and axial-slice previews reuse the opened acquisition's flat and dark calibration, and volume checks and omitted-view scoring work on volumes saved without projections by reopening and re-correcting the recorded acquisition.

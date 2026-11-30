@@ -17,7 +17,7 @@ fn a_project_waits_for_its_results_folder_instead_of_refusing() {
         let scene = std::env::var("TOMOJAX_CONNECTION_SCENE").unwrap_or_default();
         return exercise(Path::new(&root), &scene);
     }
-    for scene in SCENES {
+    for scene in SCENES.into_iter().chain(["typed-results"]) {
         isolated_scene(
             "app::connection_tests::results::a_project_waits_for_its_results_folder_instead_of_refusing",
             scene,
@@ -66,7 +66,13 @@ pub(super) fn exercise(root: &Path, scene: &str) {
     let mut state = AppState::init();
     let mut tx = Tx::default();
     state.files.new_connection = Some("Beamline".into());
-    state.open_project(&local, true).unwrap();
+    if scene == "typed-results" {
+        state.files.project_name = rune::TextEdit::new("Mount review");
+        state.files.results_path = rune::TextEdit::new(fallback.display().to_string());
+        state.file_action(Action::CreateProject, &mut tx).unwrap();
+    } else {
+        state.open_project(&local, true).unwrap();
+    }
     let held = root.join("check-held");
     match scene {
         // A folder chosen before, still to be checked; or one this project can't use.
@@ -96,6 +102,15 @@ pub(super) fn exercise(root: &Path, scene: &str) {
     };
     state.poll();
     match scene {
+        "typed-results" => {
+            wait(&mut state, "the typed results parent", |s| {
+                !s.data_offline()
+            });
+            let folder = fallback.join("Mount review");
+            assert!(folder.join("jobs").is_dir());
+            assert_eq!(state.project.as_ref().unwrap().data_root(), folder);
+            assert_eq!(state.model.error, None);
+        }
         "results-unanswered" | "prepare-empty" => unanswered(state, &mut tx, scene),
         "results-checking" => checking(state, &mut tx, root, &held, scene),
         "results-unusable" => unusable(state, &mut tx, scene),
@@ -158,7 +173,9 @@ fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
         matches!(&s.files.panel, Panel::Browser(Purpose::Import))
     });
     assert_eq!(state.model.error, None);
-    assert_eq!(state.connection_status(), "Connected to Beamline");
+    wait(&mut state, "the session to start", |s| {
+        s.connection_status() == "Connected to Beamline"
+    });
 }
 
 /// A check held in flight: Add scans waits for it, without an error, and opens when it passes.
@@ -209,6 +226,15 @@ fn unusable(mut state: AppState, tx: &mut Tx, scene: &str) {
     if capturing() {
         return snap(state, scene);
     }
+    // A failed claim in the folder picker also belongs to this condition.
+    state.file_reply(super::super::files::FileReply::Claimed(
+        "/missing".into(),
+        Err("The chosen folder is missing".into()),
+    ));
+    assert_eq!(
+        state.model.error.as_deref(),
+        Some("The chosen folder is missing")
+    );
     // Once a folder passes, the message about the folder goes with the problem.
     state.choose_results().unwrap();
     wait(&mut state, "a writable suggestion", |s| {
@@ -218,5 +244,7 @@ fn unusable(mut state: AppState, tx: &mut Tx, scene: &str) {
     wait(&mut state, "the folder to pass", |s| !s.data_offline());
     state.poll();
     assert_eq!(state.model.error, None);
-    assert_eq!(state.connection_status(), "Connected to Beamline");
+    wait(&mut state, "the session to start", |s| {
+        s.connection_status() == "Connected to Beamline"
+    });
 }

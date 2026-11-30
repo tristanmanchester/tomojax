@@ -22,21 +22,21 @@ impl AppState {
     }
 
     pub(crate) fn default_results_folder(&self) -> String {
+        if let Some(connection) = &self.files.new_connection {
+            return Profile::load(connection)
+                .ok()
+                .and_then(|p| p.results)
+                .unwrap_or_default();
+        }
         let name = self.files.project_name.text.trim();
         if name.is_empty() || Path::new(name).file_name().and_then(|s| s.to_str()) != Some(name) {
             return String::new();
         }
-        let parent = if let Some(name) = &self.files.new_connection {
-            Profile::load(name)
-                .ok()
-                .and_then(|p| p.results)
-                .map(PathBuf::from)
-        } else {
-            Some(crate::preferences::Preferences::data_dir().join("projects"))
-        };
-        parent
-            .map(|p| p.join(name).display().to_string())
-            .unwrap_or_default()
+        crate::preferences::Preferences::data_dir()
+            .join("projects")
+            .join(name)
+            .display()
+            .to_string()
     }
 
     pub(in crate::app) fn project_dialog(
@@ -65,7 +65,7 @@ impl AppState {
             .document
             .requested_results
             .as_ref()
-            .map_or(project.data_root(), WorkerPath::lexical);
+            .map_or(project.data_root(), project::ResultsDestination::path);
         self.files.results_path = TextEdit::new(folder.display().to_string());
         Ok(())
     }
@@ -82,7 +82,7 @@ impl AppState {
             .document
             .requested_results
             .as_ref()
-            .map_or(project.data_root(), WorkerPath::lexical);
+            .map_or(project.data_root(), project::ResultsDestination::path);
         let moved = connection != project.document.connection || folder != old;
         if moved {
             self.can_switch_project()?;
@@ -122,7 +122,8 @@ impl AppState {
             project.document.connection = connection;
             if project.document.connection.is_some() && empty {
                 project.document.results = None;
-                project.document.requested_results = Some(folder.into());
+                project.document.requested_results =
+                    Some(project::ResultsDestination::Exact(folder.into()));
             } else {
                 project.document.results = Some(
                     if folder == project.root && project.document.connection.is_none() {
@@ -160,10 +161,11 @@ impl AppState {
             return Err("Enter a project name".into());
         }
         let destination = PathBuf::from(self.files.results_path.text.trim());
-        if !destination.is_absolute() || destination.file_name().is_none() {
+        let connection = self.files.new_connection.clone();
+        if !destination.is_absolute() || (connection.is_none() && destination.file_name().is_none())
+        {
             return Err("Enter the full path of the results folder".into());
         }
-        let connection = self.files.new_connection.clone();
         let root = if connection.is_some() {
             crate::preferences::Preferences::data_dir()
                 .join("projects")
@@ -181,7 +183,9 @@ impl AppState {
             .as_mut()
             .ok_or("The new project could not be opened")?;
         project.document.name = name;
-        project.document.requested_results = connection.map(|_| destination.into());
+        project.document.requested_results = connection.map(|_| project::ResultsDestination::In {
+            parent: destination.into(),
+        });
         project.changed()?;
         project.flush()?;
 

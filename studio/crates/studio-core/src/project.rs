@@ -457,13 +457,28 @@ pub struct Workspace {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ResultsDestination {
+    Exact(WorkerPath),
+    In { parent: WorkerPath },
+}
+
+impl ResultsDestination {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Exact(path) | Self::In { parent: path } => path.lexical(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
     #[serde(default)]
     pub results: Option<WorkerPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_results: Option<WorkerPath>,
+    pub requested_results: Option<ResultsDestination>,
     pub version: u32,
     pub id: String,
     pub name: String,

@@ -315,6 +315,11 @@ impl AppState {
             FileReply::Listed(..) => return,
             FileReply::Claimed(parent, result) => {
                 self.files.loading = false;
+                if let Err(error) = result {
+                    self.results_problem = Some(error.clone());
+                    self.report(conditions::Condition::ResultsFolder, error);
+                    return;
+                }
                 result.and_then(|path| {
                     let project = self.project.as_mut().ok_or("No project")?;
                     project.document.results = Some(path);
