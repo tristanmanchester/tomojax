@@ -561,7 +561,7 @@
     },
     "Correct": {
       "title": "Correct",
-      "description": "Correct a scan or raw frames.",
+      "description": "Apply the correction settings to an acquisition.",
       "type": "object",
       "properties": {
         "type": {
@@ -2977,13 +2977,196 @@
     },
     "ReconstructSlabs": {
       "title": "ReconstructSlabs",
-      "description": "Consume each yielded slab into one staged disk-backed volume.",
+      "description": "Write the raw reconstruction in row bands, optionally fitting its center first.",
       "type": "object",
       "properties": {
         "type": {
           "enum": [
             "reconstruct_slabs"
           ]
+        },
+        "method": {
+          "enum": [
+            "auto",
+            "cgls",
+            "fbp",
+            "fista",
+            "fourier",
+            "mlem",
+            "sirt",
+            "spdhg"
+          ],
+          "default": "auto",
+          "description": "Slab reconstruction method.",
+          "x-choices": [
+            "fbp",
+            "fourier",
+            "sirt",
+            "mlem"
+          ]
+        },
+        "grid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Grid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Output grid; None uses the frames' grid."
+        },
+        "region": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "enum": [
+                    "auto",
+                    "bbox",
+                    "cube",
+                    "cyl"
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/Member"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "config": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FBPConfig"
+                },
+                {
+                  "$ref": "#/$defs/FourierConfig"
+                },
+                {
+                  "$ref": "#/$defs/CGLSConfig"
+                },
+                {
+                  "$ref": "#/$defs/FISTAConfig"
+                },
+                {
+                  "$ref": "#/$defs/SPDHGConfig"
+                },
+                {
+                  "$ref": "#/$defs/SIRTConfig"
+                },
+                {
+                  "$ref": "#/$defs/MLEMConfig"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "FBPConfig": "#/$defs/FBPConfig",
+                  "FourierConfig": "#/$defs/FourierConfig",
+                  "CGLSConfig": "#/$defs/CGLSConfig",
+                  "FISTAConfig": "#/$defs/FISTAConfig",
+                  "SPDHGConfig": "#/$defs/SPDHGConfig",
+                  "SIRTConfig": "#/$defs/SIRTConfig",
+                  "MLEMConfig": "#/$defs/MLEMConfig"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Method-specific settings, as for reconstruct."
+        },
+        "filter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "iterations": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tv_weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nonnegative": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warm_start": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Start SIRT/OSEM from FBP; None uses the method's default."
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "devices": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "source": {
           "anyOf": [
@@ -3007,70 +3190,9 @@
           "type": "string",
           "minLength": 1
         },
-        "method": {
-          "enum": [
-            "fbp",
-            "fourier",
-            "mlem",
-            "sirt"
-          ],
-          "description": "Slab reconstruction method.",
-          "x-choices": [
-            "fbp",
-            "fourier",
-            "sirt",
-            "mlem"
-          ]
-        },
         "force": {
           "type": "boolean",
           "default": false
-        },
-        "grid": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Grid"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Output grid; None uses the frames' grid."
-        },
-        "config": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/FBPConfig"
-                },
-                {
-                  "$ref": "#/$defs/FourierConfig"
-                },
-                {
-                  "$ref": "#/$defs/SIRTConfig"
-                },
-                {
-                  "$ref": "#/$defs/MLEMConfig"
-                }
-              ],
-              "discriminator": {
-                "propertyName": "type",
-                "mapping": {
-                  "FBPConfig": "#/$defs/FBPConfig",
-                  "FourierConfig": "#/$defs/FourierConfig",
-                  "SIRTConfig": "#/$defs/SIRTConfig",
-                  "MLEMConfig": "#/$defs/MLEMConfig"
-                }
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Method-specific settings, as for reconstruct."
         },
         "corrections": {
           "type": "array",
@@ -3110,18 +3232,6 @@
           "default": [],
           "description": "Whole-row line-integral corrections applied before reconstruction."
         },
-        "warm_start": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Start SIRT/OSEM from FBP; None uses the method's default."
-        },
         "epsilon": {
           "type": "number",
           "default": 1e-06,
@@ -3139,6 +3249,17 @@
             "position"
           ]
         },
+        "alignment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AlignSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "checkpoint": {
           "anyOf": [
             {
@@ -3155,8 +3276,7 @@
       "required": [
         "type",
         "source",
-        "path",
-        "method"
+        "path"
       ],
       "additionalProperties": false,
       "x-python": {
@@ -5733,6 +5853,18 @@
         "reconstruct_slice": {
           "type": "boolean",
           "default": false
+        },
+        "view": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -6054,6 +6186,32 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Open"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "correct": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CorrectionSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kept": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
             },
             {
               "type": "null"
@@ -6538,6 +6696,85 @@
         }
       },
       "required": [],
+      "additionalProperties": false
+    },
+    "CorrectionSettings": {
+      "title": "CorrectionSettings",
+      "description": "Correct a scan or raw frames.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "correct"
+          ]
+        },
+        "corrections": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BeamHardening"
+              },
+              {
+                "$ref": "#/$defs/Paganin"
+              },
+              {
+                "$ref": "#/$defs/RadialDistortion"
+              },
+              {
+                "$ref": "#/$defs/RejectViews"
+              },
+              {
+                "$ref": "#/$defs/Rings"
+              },
+              {
+                "$ref": "#/$defs/Zingers"
+              }
+            ],
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "BeamHardening": "#/$defs/BeamHardening",
+                "Paganin": "#/$defs/Paganin",
+                "RadialDistortion": "#/$defs/RadialDistortion",
+                "RejectViews": "#/$defs/RejectViews",
+                "Rings": "#/$defs/Rings",
+                "Zingers": "#/$defs/Zingers"
+              }
+            }
+          },
+          "default": []
+        },
+        "epsilon": {
+          "type": "number",
+          "default": 1e-06
+        },
+        "flat_weights": {
+          "enum": [
+            "position",
+            "views"
+          ],
+          "default": "views"
+        },
+        "views_per_batch": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "binning": {
+          "type": "integer",
+          "default": 1
+        }
+      },
+      "required": [
+        "type"
+      ],
       "additionalProperties": false
     },
     "ScoreOmitted": {

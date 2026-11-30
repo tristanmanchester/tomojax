@@ -138,6 +138,13 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
                 check_output(path, field="target", identity=identity)
         devices = shared_devices() or ()
         durable = checkpoint.active()
+        flush = (
+            mapped.flush
+            if mapped is not None
+            else target.file.flush
+            if isinstance(target, h5py.Dataset)
+            else None
+        )
         pending: deque[Future[None]] = deque()
         with ExitStack() as stack:
             put = target.__setitem__
@@ -152,8 +159,8 @@ class ReconstructionSlabs(Iterator[tuple[slice, "Reconstruction"]]):
                 volume = np.asarray(slab.volume)
                 if pool is None:
                     put(region, volume)
-                    if durable and mapped is not None:
-                        mapped.flush()
+                    if durable and flush is not None:
+                        flush()
                 else:
                     if len(pending) == len(devices):
                         pending.popleft().result()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import msgspec
 import numpy as np
@@ -16,15 +16,18 @@ from tomojax._workflow.operations import align_resolved, alignment_task
 from tomojax._workflow.planning import plane_dimension, resolve_reconstruction
 from tomojax.cli import execution as ex, operations as op, products as p
 from tomojax.cli._handles import stage_array
+from tomojax.cli._preview_rows import DetectorPreview
 from tomojax.cli.wire_options import Grid
 from tomojax.core.array_ops import mean_detector_pixels
 from tomojax.core.registration import registered_plane, scan_axes, volume_axes
+from tomojax.geometry import ParallelGeometry
 from tomojax.wire.arrays import Array, Axis, Coordinates
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     import tomojax as tj
+    from tomojax._parameters import Method
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
     from tomojax.corrections import Step
@@ -75,45 +78,36 @@ def correction_product(
     command: op.CorrectionPreview,
     frames: tj.Frames | tj.Scan,
     steps: tuple[Step, ...],
-    settings: dict[str, Any],
     context: ex.ExecutionContext,
 ) -> p.CorrectionResult:
     """Publish a pair of registered detector bands or reconstructed middle slices.
 
     A scan's input rows are line integrals; raw frames' are counts.
     """
+    if command.reconstruct_slice and (
+        type(frames.geometry) is not ParallelGeometry or frames.geometry.detector_roll != 0
+    ):
+        return _full_correction_slice(command, frames, steps, context)
+    pixels = DetectorPreview(frames, command, steps, context)
     if command.reconstruct_slice:
+        index = pixels.geometry.grid.nz // 2
 
-        def prepare(*pipeline: Step) -> Scan:
-            if isinstance(frames, Scan):
-                scan = (
-                    frames.corrected(*pipeline, views_per_batch=command.views_per_batch)
-                    if pipeline
-                    else frames
-                )
-                return scan.binned(command.binning)
-            return frames.corrected(
-                *pipeline,
-                epsilon=command.epsilon,
-                flat_weights=command.flat_weights,
-                binning=command.binning,
-                views_per_batch=command.views_per_batch,
-            )
+        def middle(
+            reader: DetectorPreview, pipeline: tuple[Step, ...], method: Method
+        ) -> tuple[Array, Method]:
+            scan = reader.plane(index, pipeline)
+            plan = resolve_reconstruction(scan, method, grid=scan.grid, plane=("z", 0))
+            plane = _plane(plan, "z", 0, context)
+            return msgspec.structs.replace(
+                plane, fixed=tuple(msgspec.structs.replace(f, index=index) for f in plane.fixed)
+            ), plan.method
 
-        corrected = prepare(*steps)
-        grid = corrected.grid
-        index = grid.nz // 2
-        plan = resolve_reconstruction(corrected, grid=grid, plane=("z", index))
-        method = plan.method
-        after_plane = _plane(plan, "z", index, context)
-        del plan, corrected
-        if steps:
-            plan = resolve_reconstruction(prepare(), method, grid=grid, plane=("z", index))
-            before_plane = _plane(plan, "z", index, context)
-        else:
-            before_plane = after_plane
-        return p.CorrectionResult(before_plane, after_plane)
-    band = interactive.correction_preview(frames, command.rows, *steps, **settings)
+        after, method = middle(pixels, pixels.steps, "auto")
+        if any(s.domain == "counts" for s in steps):
+            pixels = DetectorPreview(frames, command, (), context)
+        before = middle(pixels, (), method)[0] if steps else after
+        return p.CorrectionResult(before, after)
+    band = pixels.band(command.rows, pixels.steps, command.view)
     write = partial(stage_array, context)
     angles = np.asarray(frames.geometry.angles)
     unit = unit_of(frames)
@@ -124,11 +118,18 @@ def correction_product(
     before = detector_window(slice(lower * factor, upper * factor), slice(None), detector)(detector)
     after = detector_window(slice(lower, upper), slice(None), band.detector)(band.detector)
     if command.paired:
-        input_rows = mean_detector_pixels(band.before[band.views], factor)
+        input_rows = mean_detector_pixels(
+            band.before if command.view is not None else band.before[band.views], factor
+        )
         before_axes = scan_axes(after, kept, unit)
     else:
         input_rows = band.before
-        native = Axis("view", "acquisition", "degree", Coordinates(write(angles)))
+        native = Axis(
+            "view",
+            "acquisition",
+            "degree",
+            Coordinates(write(angles if command.view is None else angles[band.views])),
+        )
         before_axes = scan_axes(before, native, unit)
     return p.CorrectionResult(
         Array(
@@ -156,6 +157,45 @@ def correction_product(
             "view_indices",
         ),
     )
+
+
+def _full_correction_slice(
+    command: op.CorrectionPreview,
+    frames: tj.Frames | tj.Scan,
+    steps: tuple[Step, ...],
+    context: ex.ExecutionContext,
+) -> p.CorrectionResult:
+    """Reconstruct both middle slices when rays couple different detector rows."""
+
+    def prepare(*pipeline: Step) -> Scan:
+        if isinstance(frames, Scan):
+            scan = (
+                frames.corrected(*pipeline, views_per_batch=command.views_per_batch)
+                if pipeline
+                else frames
+            )
+            return scan.binned(command.binning)
+        return frames.corrected(
+            *pipeline,
+            epsilon=command.epsilon,
+            flat_weights=command.flat_weights,
+            binning=command.binning,
+            views_per_batch=command.views_per_batch,
+        )
+
+    corrected = prepare(*steps)
+    grid = corrected.grid
+    index = grid.nz // 2
+    plan = resolve_reconstruction(corrected, grid=grid, plane=("z", index))
+    method = plan.method
+    after_plane = _plane(plan, "z", index, context)
+    del plan, corrected
+    if steps:
+        plan = resolve_reconstruction(prepare(), method, grid=grid, plane=("z", index))
+        before_plane = _plane(plan, "z", index, context)
+    else:
+        before_plane = after_plane
+    return p.CorrectionResult(before_plane, after_plane)
 
 
 def _plane(

@@ -24,18 +24,22 @@ def volume_check(
     """Score native detector pixels and store sampled detector images in seekable files."""
     if scan is None:
         raise InvalidParameter("source", "This volume has no saved measurements to check.")
-    if volume.scan is None:
-        recorded = object_mapping(volume.info.get("source")).get("views_sha256")
-        if recorded and object_mapping(source_of(scan)).get("views_sha256") != recorded:
-            raise InvalidParameter(
-                "acquisition",
-                "The linked scan differs from the measurements recorded for this volume.",
-            )
+    recorded = object_mapping(volume.info.get("source")).get("views_sha256")
+    if volume.scan is None and recorded and source_of(scan).get("views_sha256") != recorded:
+        raise InvalidParameter(
+            "acquisition",
+            "The linked scan differs from the measurements recorded for this volume.",
+        )
     count, rows, cols = scan.projections.shape
-    if (rows, cols) != (
-        volume.geometry.detector.nv,
-        volume.geometry.detector.nu,
-    ) or not np.array_equal(scan.angles, volume.geometry.angles):
+    if (
+        (rows, cols)
+        != (
+            volume.geometry.detector.nv,
+            volume.geometry.detector.nu,
+        )
+        or count != len(volume.geometry.angles)
+        or (not recorded and not np.array_equal(scan.angles, volume.geometry.angles))
+    ):
         raise InvalidParameter(
             "acquisition", "These measurements do not match the saved detector and view angles."
         )
@@ -62,9 +66,11 @@ def volume_check(
             rms.append(math.sqrt(sum_float64(residual * residual) / residual.size))
         for image, data in zip(images, (measured, predicted, difference), strict=True):
             image[views] = data[:, ::stride, ::stride]
-    view = Axis("view", "acquisition", "degree", Coordinates(stage_array(context, scan.angles)))
+    view = Axis(
+        "view", "acquisition", "degree", Coordinates(stage_array(context, volume.geometry.angles))
+    )
     axes: list[Axis] = []
-    for native_axis in scan_axes(scan.detector, view, unit_of(scan)):
+    for native_axis in scan_axes(volume.geometry.detector, view, unit_of(scan)):
         axis = native_axis
         coordinates = axis.coordinates
         if isinstance(coordinates, Uniform):
@@ -79,7 +85,7 @@ def volume_check(
         )
     )
     return VolumeCheck(
-        measured_image, prediction, residual, tuple(map(float, scan.angles)), tuple(rms)
+        measured_image, prediction, residual, tuple(map(float, volume.geometry.angles)), tuple(rms)
     )
 
 
@@ -93,7 +99,22 @@ def score_omitted(
     kept = view_indices(operation.kept, len(scan.angles))
     fitted = volume.scan
     if fitted is None:
-        raise InvalidParameter("volume", "The saved volume has no training scan.")
+        from tomojax._scan.model import scan_from_record
+        from tomojax.io.api import replace_dataset
+
+        if volume.source_record is None:
+            raise InvalidParameter("volume", "The volume has no training geometry.")
+        training = scan.selected(kept)
+        fitted = scan_from_record(
+            replace_dataset(volume.source_record, projections=training.projections),
+            apply_poses=True,
+        )
+        recorded = object_mapping(volume.info.get("source")).get("views_sha256")
+        if recorded and source_of(training).get("views_sha256") != recorded:
+            raise InvalidParameter(
+                "source", "The training measurements differ from the saved volume."
+            )
+
     selection = next(
         (
             step.settings.get("views")

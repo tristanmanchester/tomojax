@@ -19,6 +19,7 @@ from .center_parity import parity_scores
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
+    from tomojax._typed_arrays import ProjectionSamples
     from tomojax.geometry import ScanGeometry
 
 
@@ -56,12 +57,17 @@ class AngularFocus:
     angles: NDArray[np.float64]
     binning: int
 
+    @staticmethod
+    def rows(height: int) -> NDArray[np.intp]:
+        """Native detector rows entering the angular score."""
+        return np.linspace(0, height - 1, min(16, height)).round().astype(np.intp)
+
     def scores(
-        self, projections: np.ndarray | jax.Array, positions: np.ndarray | None
+        self, projections: np.ndarray | jax.Array | ProjectionSamples, positions: np.ndarray | None
     ) -> FocusScores:
         """Score detector centers in native pixels by angular parity and edge sparsity."""
-        nv, nu = map(int, np.shape(projections)[1:])
-        rows = np.linspace(0, nv - 1, min(16, nv)).round().astype(int)
+        nv, nu = map(int, projections.shape[1:])
+        rows = self.rows(nv)
         profiles: list[NDArray[np.float64]] = []
         means: list[NDArray[np.float64]] = []
         for ids in np.array_split(self.views, math.ceil(len(self.views) / 16)):

@@ -5,8 +5,6 @@ from __future__ import annotations
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
-import numpy as np
-
 from tomojax._scan.records import saved_info
 
 if TYPE_CHECKING:
@@ -39,25 +37,21 @@ def write_raw_volume(
         record.geometry_metadata["view_positions"] = frames.view_positions.tolist()
     metadata = record.to_nxtomo_metadata()
     info["source"] = frames.source.source_path if frames.source else None
-    with ExitStack() as record_scope, slab_volume(path, metadata, grid.shape) as volume:
-        # Resumed slabs begin after the checkpoint prefix. Keep their predecessors
-        # until the outer command has published the complete volume.
-        kept = work_file("volume.npy")
-        with slabs as finished:
-            target = (
-                volume
-                if kept is None
-                else np.lib.format.open_memmap(
-                    kept, mode="r+" if kept.exists() else "w+", dtype=np.float32, shape=volume.shape
-                )
-            )
-            finished.write_to(target)
-        if isinstance(target, np.memmap):
-            for start in range(0, len(target), 16):
-                volume[start : start + 16] = target[start : start + 16]
-            del target
+    with (
+        ExitStack() as record_scope,
+        slabs as finished,
+        slab_volume(
+            path,
+            metadata,
+            grid.shape,
+            checkpoint_file=work_file("volume.nxs", require_on_resume=True),
+        ) as volume,
+    ):
+        finished.write_to(volume)
         assert metadata.geometry_meta is not None
         resolved = saved_info(info)
+        metadata.geometry_meta["corrections"] = resolved.pop("corrections", [])
+        _ = info.pop("corrections", None)
         metadata.geometry_meta["reconstruction_info"] = resolved
         info.update(resolved)
         # The file writes its processing record on close, after all devices report.

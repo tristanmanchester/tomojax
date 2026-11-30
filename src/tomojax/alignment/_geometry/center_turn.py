@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     import jax
     from numpy.typing import NDArray
 
-    from tomojax._typed_arrays import Float64Array
+    from tomojax._typed_arrays import Float64Array, ProjectionSamples
 
 
 def _angular_samples(
@@ -50,7 +50,7 @@ def _covariance(a: Float64Array, b: Float64Array, lags: NDArray[np.intp]) -> Flo
 
 
 def turn_center(
-    projections: np.ndarray | jax.Array, angles: np.ndarray, pair_count: int
+    projections: np.ndarray | jax.Array | ProjectionSamples, angles: np.ndarray, pair_count: int
 ) -> tuple[float, dict[str, object]] | None:
     """Match angular contrast across a full turn, marginalizing fixed gain and linear drift.
 

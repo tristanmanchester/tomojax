@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     import jax
     from numpy.typing import NDArray
 
+    from tomojax._typed_arrays import ProjectionSamples
+
     from .center_focus import FocusScores
     from .detector_center import CenterSelection
 
@@ -21,7 +23,7 @@ type Profile = np.ndarray[tuple[int, int], np.dtype[np.float64]]
 
 
 def _detector_gradients(
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSamples,
     rows: NDArray[np.intp],
     positions: NDArray[np.float64],
     needed: set[int],
@@ -150,14 +152,14 @@ def _shape_score(a: Profile, b: Profile, lags: NDArray[np.float64]) -> NDArray[n
 
 def paired_center(
     selection: CenterSelection,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSamples,
     positions: np.ndarray | None,
     *,
     focus: FocusScores | None = None,
 ) -> float:
     """Combine opposing-ray registration and the optional angular score over every lag."""
     d = selection.geometry.detector
-    rows = np.linspace(0, d.nv - 1, min(64, d.nv)).round().astype(int)
+    rows = selection.registration_rows
     at = (
         np.arange(len(selection.geometry.angles), dtype=float)
         if positions is None

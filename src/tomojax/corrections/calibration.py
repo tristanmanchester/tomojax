@@ -1,10 +1,24 @@
-"""Metadata checks for raw-frame workflow preflight."""
+"""Validate and resolve flat-field illumination on the complete acquisition."""
 
-from typing import Any
+from __future__ import annotations
 
-from ._engine import exposure_scales
-from ._fields import check_stack
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+import numpy as np
+
+from tomojax._data import FrameStack
+from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
+
+from ._fields import CalibrationFrames, Fields, check_stack, flat_fields
+from ._flat_weights import view_weights
 from ._validation import positive_finite
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from ._engine import Corrected
+    from ._records import Correction
+    from ._steps import Step
 
 
 def check_calibration_layout(frames: Any) -> None:
@@ -17,3 +31,136 @@ def check_calibration_layout(frames: Any) -> None:
     _ = exposure_scales(
         frames.exposure_times, frames.flat_exposure_times, frames.views, frames.flats
     )
+
+
+def row_window(stack: CalibrationFrames, rows: slice) -> CalibrationFrames:
+    """Read a detector interval lazily when the acquisition supports windows."""
+    if isinstance(stack, FrameStack):
+        return stack.window(rows, slice(None))
+    window = getattr(stack, "window", None)
+    if window is not None:
+        read: Callable[[slice, slice], CalibrationFrames] = window
+        return read(rows, slice(None))
+    return stack[:, rows]
+
+
+class Calibration(NamedTuple):
+    """An acquisition's flat and dark fields, their record and each view's flat weights."""
+
+    fields: Fields
+    records: tuple[Correction, ...]
+    interpolation: tuple[np.ndarray, ...]
+    view_scales: np.ndarray
+
+    def correct(
+        self,
+        counts: CalibrationFrames,
+        steps: Sequence[Step],
+        *,
+        epsilon: float,
+        binning: int = 1,
+        views_per_batch: int | None = None,
+        linear_limit: tuple[float, str] | None = None,
+    ) -> Corrected:
+        """Correct counts using the fields and weights selected for this window."""
+        from ._engine import correct_calibrated
+
+        return correct_calibrated(
+            counts,
+            self,
+            steps,
+            epsilon=epsilon,
+            binning=binning,
+            views_per_batch=views_per_batch,
+            linear_limit=linear_limit,
+        )
+
+
+def calibration(
+    views: int,
+    shape: tuple[int, int],
+    *,
+    flats: CalibrationFrames | None,
+    flat_positions: np.ndarray | None,
+    darks: CalibrationFrames | None,
+    white_level: float | None,
+    epsilon: float,
+    view_positions: np.ndarray | None,
+    exposure_times: np.ndarray | float | None,
+    flat_exposure_times: np.ndarray | float | None,
+    dark_source: str | None,
+    counts: CalibrationFrames,
+    counts_steps: tuple[Step, ...] = (),
+    flat_weights: FlatWeighting = FLAT_WEIGHTS,
+) -> Calibration:
+    """Flat and dark fields of a whole ``shape`` detector, and each view's weights of them.
+
+    Arguments mean what they do for :func:`correct_frames`. With ``flat_weights``
+    ``"views"`` the ``counts`` themselves weight the sets (:mod:`._flat_weights`).
+    """
+    flat_weights = flat_weighting(flat_weights)
+    at = (
+        np.arange(views) + 0.5 if view_positions is None else np.asarray(view_positions, np.float64)
+    )
+    if at.shape != (views,) or not np.isfinite(at).all():
+        raise ValueError(f"view_positions needs one finite position for each of the {views} views")
+    view_scales, flat_scales = exposure_scales(exposure_times, flat_exposure_times, views, flats)
+    fields, records = flat_fields(
+        flats, flat_positions, darks, white_level, shape, epsilon, flat_scales=flat_scales,
+        dark_source=dark_source,
+    )  # fmt: skip
+    if flat_scales is not None and exposure_times is not None:
+        records[0].settings["sample_exposure_range_s"] = [
+            float(np.min(exposure_times)),
+            float(np.max(exposure_times)),
+        ]
+    interpolation = position_weights(at, fields.positions, exposure_scales=view_scales)
+    if len(fields.positions) > 1:
+        records[0].settings["flat_weights"] = flat_weights
+        if flat_weights == "views":
+            fields.weights, found = view_weights(counts, fields, interpolation, counts_steps)
+            records[0].found.update(found)
+    return Calibration(fields, records, interpolation, view_scales)
+
+
+def exposure_scales(
+    sample: np.ndarray | float | None,
+    flat: np.ndarray | float | None,
+    views: int,
+    flats: CalibrationFrames | None,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Convert measured durations to count-rate factors; white levels stay in counts."""
+    if flats is None or (sample is None and flat is None):
+        return np.ones(views, np.float32), None
+    if sample is None or flat is None:
+        raise ValueError(
+            "Exposure correction needs both exposure_times=... and flat_exposure_times=..."
+        )
+    rates = []
+    for name, value, count in (
+        ("exposure_times", sample, views),
+        ("flat_exposure_times", flat, len(flats)),
+    ):
+        times = np.broadcast_to(np.asarray(value, np.float64), (count,))
+        if not np.all(np.isfinite(times) & (times > 0)):
+            raise ValueError(f"{name} must contain positive finite durations in seconds")
+        rates.append(1 / times)
+    return rates[0].astype(np.float32), rates[1]
+
+
+def position_weights(
+    q: np.ndarray, positions: np.ndarray, *, exposure_scales: np.ndarray | None = None
+) -> tuple[np.ndarray, ...]:
+    """For each view at ``q``, the flat sets either side of it and the weight of the later one.
+
+    ``positions`` are the views recorded before each set; views before the
+    first set or after the last lie at the near end of the nearest interval.
+    """
+    last = len(positions) - 1
+    hi = np.clip(np.searchsorted(positions, q, side="right"), min(1, last), last)
+    lo = np.clip(hi - 1, 0, last)
+    span = positions[hi] - positions[lo]
+    t = np.where(span > 0, (q - positions[lo]) / np.where(span > 0, span, 1), 0.0)
+    t = np.where(q >= positions[-1], 1.0, np.clip(t, 0.0, 1.0)) if len(positions) > 1 else t
+    scales = np.ones(len(q), np.float32) if exposure_scales is None else exposure_scales
+    return lo.astype(np.int32), hi.astype(np.int32), t.astype(np.float32), scales

@@ -20,6 +20,15 @@ type Float32Array = NDArray[np.float32]
 type Float64Array = NDArray[np.float64]
 
 
+class ProjectionSamples(Protocol):
+    """Detector pixels accessible by acquisition view and detector row."""
+
+    @property
+    def shape(self) -> tuple[int, ...]: ...
+
+    def __getitem__(self, key: tuple[np.ndarray, np.ndarray | int, slice], /) -> np.ndarray: ...
+
+
 class Device(Protocol):
     """A ``jax.Device``, as TomoJAX uses one (jaxlib's class has no type stubs)."""
 

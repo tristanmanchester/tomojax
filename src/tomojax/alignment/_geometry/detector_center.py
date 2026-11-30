@@ -21,7 +21,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
     import jax
+    from numpy.typing import NDArray
 
+    from tomojax._typed_arrays import ProjectionSamples
     from tomojax.geometry import Geometry
 
     from .center_focus import AngularFocus
@@ -379,6 +381,12 @@ class CenterSelection:
         return "sinogram-focus" if self.focus is not None else "opposite-views"
 
     @cached_property
+    def registration_rows(self) -> NDArray[np.intp]:
+        """Native detector rows shared by opposing-ray registration and its diagnostics."""
+        height = self.geometry.detector.nv
+        return np.linspace(0, height - 1, min(64, height)).round().astype(np.intp)
+
+    @cached_property
     def turn_pairs(self) -> int:
         """Number of angular pairs sampled on a complete turn for the direct fit."""
         from tomojax.geometry.coverage import full_rotation
@@ -400,7 +408,7 @@ class CenterSelection:
         )
 
     def focused(
-        self, projections: np.ndarray | jax.Array, positions: np.ndarray | None
+        self, projections: np.ndarray | jax.Array | ProjectionSamples, positions: np.ndarray | None
     ) -> tuple[float, dict[str, object]]:
         """Score angular focus and native opposing rays over the full detector width."""
         from .center_registration import paired_center
@@ -421,7 +429,7 @@ class CenterSelection:
         }
 
     def images(
-        self, projections: np.ndarray | jax.Array, rows: np.ndarray
+        self, projections: np.ndarray | jax.Array | ProjectionSamples, rows: np.ndarray
     ) -> Iterator[tuple[AngularSample, np.ndarray, np.ndarray]]:
         if not self.samples:
             return
@@ -434,7 +442,7 @@ class CenterSelection:
             b = np.asarray(sum(w * data[np.searchsorted(views, i)] for i, w in second))
             yield sample, a, b
 
-    def measure(self, projections: np.ndarray | jax.Array) -> CenterEstimate:
+    def measure(self, projections: np.ndarray | jax.Array | ProjectionSamples) -> CenterEstimate:
         """Measure the sampled opposing pairs of the resolved selection."""
         geometry, samples = self.geometry, self.samples
         detector = geometry.detector
@@ -443,7 +451,7 @@ class CenterSelection:
         )
         with progress.task("opposite-views", "opposite view pairs", len(samples), "pairs"):
             progress.placed(("cpu:0",))
-            rows = np.linspace(0, detector.nv - 1, min(64, detector.nv)).round().astype(int)
+            rows = self.registration_rows
             groups = np.array_split(np.arange(len(rows)), min(8, len(rows)))
             row_positions = np.asarray([np.mean(rows[group]) for group in groups])
             pairs, row_offsets = [], []

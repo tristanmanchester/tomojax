@@ -21,7 +21,6 @@ from tomojax.core.host_volume import mapped
 from ._engine import (
     Corrected,
     apply_steps,
-    calibration,
     correct_view_batches,
     first_pass,
     frame_batch_size,
@@ -34,6 +33,7 @@ from ._records import Correction
 from ._row_slabs import block_rows
 from ._steps import RadialDistortion, Step, apply_radial_window, radial_coordinates
 from ._validation import positive_finite
+from .calibration import calibration
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -146,9 +146,7 @@ class CorrectedRows:
         log = Correction(
             "log", {"epsilon": self.epsilon}, {"nonpositive_transmission": int(self.counts[0])}
         )
-        before = [step.record() for step in self.steps if step.domain == "transmission"]
-        after = [step.record() for step in self.steps if step.domain == "line integrals"]
-        return (self.flat, *before, log, *after)
+        return _applied((self.flat,), self.steps, log)
 
 
 def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
@@ -179,7 +177,7 @@ class _RowReader:
     The first block is read from the start, while the calibration is computed.
     """
 
-    def __init__(self, counts: Any) -> None:
+    def __init__(self, counts: np.ndarray | FrameStack) -> None:
         self.counts = counts
         views, rows, cols = counts.shape
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tomojax-raw-rows")
@@ -190,10 +188,13 @@ class _RowReader:
         if isinstance(counts, np.ndarray):  # already in memory: one block, never read
             self.blocks[0] = counts
         else:
-            self.batch = block_rows((views, rows, cols), counts.dtype.itemsize)
+            self.batch = block_rows((views, rows, cols), np.dtype(counts.dtype).itemsize)
             self.future = self.pool.submit(self._read, 0)
 
     def _read(self, first: int) -> np.ndarray:
+        assert not isinstance(
+            self.counts, np.ndarray
+        )  # resident counts occupy a single cached block
         stop = min(first + self.batch, self.counts.shape[1])
         return self.counts.window(slice(first, stop), slice(None))[:]
 
@@ -258,7 +259,7 @@ def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
 
 @contextmanager
 def corrected_row_source(
-    counts: Any,
+    counts: np.ndarray | FrameStack,
     *,
     flats: Any,
     flat_positions: np.ndarray | None,
@@ -273,6 +274,7 @@ def corrected_row_source(
     dark_source: str | None = None,
     linear_limit: tuple[float, str] | None = None,
     flat_weights: FlatWeighting = FLAT_WEIGHTS,
+    applied: list[Correction] | None = None,
 ) -> Iterator[Callable[[int, int], CorrectedRows | Corrected]]:
     """Read corrected detector-row intervals without a materialized projection stack.
 
@@ -321,6 +323,9 @@ def corrected_row_source(
         How a view between two flat sets blends them, as for
         :func:`tomojax.corrections.correct_frames`.
 
+    applied : list of Correction or None, optional
+        Receives the acquisition-wide settings once calibration is complete.
+
     Yields
     ------
     callable
@@ -350,20 +355,22 @@ def corrected_row_source(
             dark_source=dark_source, counts=counts, flat_weights=flat_weights,
         )  # fmt: skip
         limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
-        edge = None
-        if linear_limit is not None:  # each band's record reports its counts above it
-            edge = linear_limit_edge(linear_limit[0], fields, view_scales)
-            records[0].settings["linear_limit"] = float(linear_limit[0])
-            records[0].settings["linear_limit_source"] = linear_limit[1]
+        edge = (
+            None
+            if linear_limit is None
+            else linear_limit_edge(records[0], linear_limit, fields, view_scales)
+        )
         read_lock = Lock()
 
         @cache
         def device_interpolation(device: Device) -> tuple[jax.Array, ...]:
             return tuple(jax.device_put(v, device) for v in interpolation)
 
-        steps = tuple(s for _, s in ordered)
         line_steps = tuple(s for domain, s in ordered if domain == "line integrals")
         transmission_steps = tuple(s for domain, s in ordered if domain == "transmission")
+
+        if applied is not None:
+            applied.extend(_applied(records, steps, Correction("log", {"epsilon": epsilon})))
 
         def correct(first: int, stop: int) -> CorrectedRows | Corrected:
             if host:
@@ -374,7 +381,7 @@ def corrected_row_source(
                     records[0],
                     first,
                     stop,
-                    steps,
+                    tuple(steps),
                     epsilon,
                     limit,
                     edge,
@@ -403,21 +410,25 @@ def corrected_row_source(
             )
             nonpositive.copy_to_host_async()
             nonfinite.copy_to_host_async()
-            flat = Correction(
-                "flat_dark",
-                records[0].settings,
-                {
-                    **records[0].found,
-                    "pixels_without_light": int(np.count_nonzero(~selected[2])),
-                    **_above(above, raw.size, edge),
-                },
+            flat = _band_calibration(records[0], selected[2], above, raw.size, edge)
+            return CorrectedRows(
+                projections, flat, tuple(steps), epsilon, (nonpositive, nonfinite), raw
             )
-            return CorrectedRows(projections, flat, steps, epsilon, (nonpositive, nonfinite), raw)
 
         yield correct
     finally:
         if reader is not None:
             reader.close()
+
+
+def _applied(
+    records: tuple[Correction, ...],
+    steps: Sequence[Step],
+    log: Correction,
+) -> tuple[Correction, ...]:
+    before = (s.record() for s in steps if s.domain == "transmission")
+    after = (s.record() for s in steps if s.domain == "line integrals")
+    return (*records, *before, log, *after)
 
 
 def _correct_host_rows(
@@ -449,22 +460,23 @@ def _correct_host_rows(
         output, _, _ = apply_steps(output, transmission, None)
         output, tally = log_batches(output, (), epsilon, None)
     output, kept, rest = apply_steps(output, line, None)
-    flat = Correction(
-        "flat_dark",
-        flat_record.settings,
-        {
-            **flat_record.found,
-            "pixels_without_light": int(np.count_nonzero(~selected.usable)),
-            **_above(above, int(np.prod(raw.shape)), edge),
-        },
-    )
+    flat = _band_calibration(flat_record, selected.usable, above, int(np.prod(raw.shape)), edge)
     log = Correction("log", {"epsilon": epsilon}, {"nonpositive_transmission": int(tally[0])})
     corrected = mapped(output)
     return Corrected(corrected, (flat, *(s.record() for s in transmission), log, *rest), kept)
 
 
-def _above(count: int | jax.Array, size: int, edge: float | None) -> dict[str, float]:
-    """A band's counts above the stated linear range, when the camera states one."""
-    if edge is None:
-        return {}
-    return {"counts_above_linear_limit": int(count) / size, "linear_limit_line_integral": edge}
+def _band_calibration(
+    record: Correction,
+    usable: np.ndarray,
+    above: int | jax.Array,
+    size: int,
+    edge: float | None,
+) -> Correction:
+    """Keep the global illumination settings and report what this detector band measured."""
+    found = dict(record.found)
+    found["pixels_without_light"] = int(np.count_nonzero(~usable))
+    if edge is not None:
+        found["counts_above_linear_limit"] = int(above) / size
+        found["linear_limit_line_integral"] = edge
+    return Correction("flat_dark", record.settings, found)

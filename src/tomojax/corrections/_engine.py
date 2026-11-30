@@ -23,7 +23,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax import progress
-from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
+from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.compilation_cache import enable_persistent_compilation_cache
 from tomojax.core.devices import current_device
@@ -44,9 +44,8 @@ from ._batches import (
     view_batches,
     view_workspace_bytes,
 )
-from ._fields import CalibrationFrames, Fields, bracketing_sets, flat_fields, report_linear_limit
-from ._flat_weights import view_weights
-from ._records import Correction, Json
+from ._fields import CalibrationFrames, Fields, bracketing_sets, report_linear_limit
+from ._records import Correction
 from ._row_slabs import (
     correct_host_views,
     fit_row_slabs,
@@ -58,11 +57,11 @@ from ._row_slabs import (
 )
 from ._steps import DOMAINS, Fit, Step, step_name
 from ._validation import check_scan_steps, positive_finite, validated_views_per_batch
+from .calibration import Calibration, calibration, row_window
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
-    from tomojax._data import FrameStack
     from tomojax._typed_arrays import Device
     from tomojax.core.host_volume import HostOutputs
 
@@ -75,11 +74,11 @@ _BATCH_BYTES = 256 * 2**20
 
 
 def correct_frames(
-    counts: Any,
+    counts: CalibrationFrames,
     *,
-    flats: Any,
+    flats: CalibrationFrames | None,
     flat_positions: np.ndarray | None,
-    darks: Any,
+    darks: CalibrationFrames | None,
     white_level: float | None,
     steps: Sequence[Step],
     epsilon: float,
@@ -185,6 +184,44 @@ def correct_frames(
     views, rows, cols = (int(s) for s in counts.shape)
     check_binning(binning, rows, cols)
     binning = int(binning)
+    prepared = calibration(
+        views, (rows, cols), flats=flats, flat_positions=flat_positions, darks=darks, counts=counts,
+        white_level=white_level, epsilon=epsilon, view_positions=view_positions,
+        exposure_times=exposure_times, flat_exposure_times=flat_exposure_times,
+        dark_source=dark_source, counts_steps=tuple(s for s in steps if s.domain == "counts"),
+        flat_weights=flat_weights,
+    )  # fmt: skip
+    result = correct_calibrated(
+        counts,
+        prepared,
+        steps,
+        epsilon=epsilon,
+        binning=binning,
+        output_rows=output_rows,
+        views_per_batch=views_per_batch,
+        linear_limit=linear_limit,
+    )
+    first = 0 if output_rows is None else output_rows[0]
+    _preview_sinograms(counts, result.projections, result.kept, binning, "counts", first)
+    return result
+
+
+def correct_calibrated(
+    counts: CalibrationFrames,
+    prepared: Calibration,
+    steps: Sequence[Step],
+    *,
+    epsilon: float,
+    binning: int = 1,
+    output_rows: tuple[int, int] | None = None,
+    views_per_batch: int | None = None,
+    linear_limit: tuple[float, str] | None = None,
+) -> Corrected:
+    """Correct a stack or a row interval with its acquisition's resolved illumination."""
+    views, rows, cols = counts.shape
+    fields, field_record, interpolation, view_scales = prepared
+    # The saturation finding is specific to this request; calibration may be reused.
+    field_record = tuple(Correction(r.name, dict(r.settings), dict(r.found)) for r in field_record)
     band, selected = slice(0, rows), slice(None)
     if output_rows is not None:
         from ._rows import preview_window
@@ -194,17 +231,8 @@ def correct_frames(
         selected = slice(lower - band.start // binning, upper - band.start // binning)
     ordered = ordered_steps(steps)
     counts_steps = tuple(s for d, s in ordered if d == "counts")
-    fields, field_record, interpolation, view_scales = calibration(
-        views, (rows, cols), flats=flats, flat_positions=flat_positions, darks=darks, counts=counts,
-        white_level=white_level, epsilon=epsilon, view_positions=view_positions,
-        exposure_times=exposure_times, flat_exposure_times=flat_exposure_times,
-        dark_source=dark_source, counts_steps=counts_steps, flat_weights=flat_weights,
-    )  # fmt: skip
-    acquisition_fields, acquisition_counts = fields, counts
     if band != slice(0, rows):
-        counts = (
-            counts.window(band, slice(None)) if hasattr(counts, "window") else counts[:, band, :]
-        )
+        counts = row_window(counts, band)
         fields = fields.window(band)
         rows = counts.shape[1]
     line = [s for d, s in ordered if d == "line integrals"]
@@ -250,88 +278,22 @@ def correct_frames(
             report_linear_limit(
                 field_record[0],
                 linear_limit,
-                acquisition_fields,
+                prepared.fields,
                 view_scales,
                 float(tally[2]) / counts_size(counts),
             )
-        found: dict[str, Json] = {"nonpositive_transmission": int(tally[0])}
-        log = Correction("log", {"epsilon": float(epsilon)}, found)
-        records = tuple(
-            [s.record() for s in counts_steps] + list(field_record)
-            + [s.record() for s in transmission_steps] + [log]
-            + [s.record() for s in head] + list(tail_records)
-        )  # fmt: skip
+        records = (
+            *[s.record() for s in counts_steps],
+            *field_record,
+            *[s.record() for s in transmission_steps],
+            Correction(
+                "log", {"epsilon": float(epsilon)}, {"nonpositive_transmission": int(tally[0])}
+            ),
+            *[s.record() for s in head],
+            *tail_records,
+        )
         out = mapped(out) if output_rows is None else np.array(mapped(out)[:, selected])
-        if progress.previewing():
-            with progress.task("correction", "central sinograms", None, ""):
-                progress.preview(
-                    lambda: correction_images(
-                        acquisition_counts,
-                        out,
-                        kept,
-                        binning,
-                        "counts",
-                        first_output_row=0 if output_rows is None else output_rows[0],
-                    ),
-                    final=True,
-                )
         return Corrected(out, records, kept)
-
-
-class Calibration(NamedTuple):
-    """An acquisition's flat and dark fields, their record and each view's flat weights."""
-
-    fields: Fields
-    records: tuple[Correction, ...]
-    interpolation: tuple[np.ndarray, ...]
-    view_scales: np.ndarray
-
-
-def calibration(
-    views: int,
-    shape: tuple[int, int],
-    *,
-    flats: CalibrationFrames | None,
-    flat_positions: np.ndarray | None,
-    darks: CalibrationFrames | None,
-    white_level: float | None,
-    epsilon: float,
-    view_positions: np.ndarray | None,
-    exposure_times: np.ndarray | float | None,
-    flat_exposure_times: np.ndarray | float | None,
-    dark_source: str | None,
-    counts: CalibrationFrames,
-    counts_steps: tuple[Step, ...] = (),
-    flat_weights: FlatWeighting = FLAT_WEIGHTS,
-) -> Calibration:
-    """Flat and dark fields of a whole ``shape`` detector, and each view's weights of them.
-
-    Arguments mean what they do for :func:`correct_frames`. With ``flat_weights``
-    ``"views"`` the ``counts`` themselves weight the sets (:mod:`._flat_weights`).
-    """
-    flat_weights = flat_weighting(flat_weights)
-    at = (
-        np.arange(views) + 0.5 if view_positions is None else np.asarray(view_positions, np.float64)
-    )
-    if at.shape != (views,) or not np.isfinite(at).all():
-        raise ValueError(f"view_positions needs one finite position for each of the {views} views")
-    view_scales, flat_scales = exposure_scales(exposure_times, flat_exposure_times, views, flats)
-    fields, records = flat_fields(
-        flats, flat_positions, darks, white_level, shape, epsilon, flat_scales=flat_scales,
-        dark_source=dark_source,
-    )  # fmt: skip
-    if flat_scales is not None and exposure_times is not None:
-        records[0].settings["sample_exposure_range_s"] = [
-            float(np.min(exposure_times)),
-            float(np.max(exposure_times)),
-        ]
-    interpolation = position_weights(at, fields.positions, exposure_scales=view_scales)
-    if len(fields.positions) > 1:
-        records[0].settings["flat_weights"] = flat_weights
-        if flat_weights == "views":
-            fields.weights, found = view_weights(counts, fields, interpolation, counts_steps)
-            records[0].found.update(found)
-    return Calibration(fields, records, interpolation, view_scales)
 
 
 class Corrected(NamedTuple):
@@ -394,12 +356,27 @@ def correct_projections(
         copy_projections(projections, steps), [s for _, s in ordered], views_per_batch
     )
     out = mapped(out)
-    if steps and progress.previewing():
+    if steps:
+        _preview_sinograms(projections, out, kept, 1, "line_integrals", 0)
+    return Corrected(out, records, kept)
+
+
+def _preview_sinograms(
+    before: CalibrationFrames,
+    after: np.ndarray,
+    kept: np.ndarray,
+    factor: int,
+    domain: str,
+    first: int,
+) -> None:
+    if progress.previewing():
         with progress.task("correction", "central sinograms", None, ""):
             progress.preview(
-                lambda: correction_images(projections, out, kept, 1, "line_integrals"), final=True
+                partial(
+                    correction_images, before, after, kept, factor, domain, first_output_row=first
+                ),
+                final=True,
             )
-    return Corrected(out, records, kept)
 
 
 def frame_batch_size(views: int, rows: int, cols: int, steps: Sequence[Step]) -> int:
@@ -428,49 +405,6 @@ def ordered_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
         if step.whole_rows and step.domain == "counts":
             raise ValueError("whole-row corrections act on transmission or line integrals")
     return [(d, s) for d in DOMAINS for s in steps if s.domain == d]
-
-
-def exposure_scales(
-    sample: np.ndarray | float | None,
-    flat: np.ndarray | float | None,
-    views: int,
-    flats: CalibrationFrames | None,
-) -> tuple[np.ndarray, np.ndarray | None]:
-    """Convert measured durations to count-rate factors; white levels stay in counts."""
-    if flats is None or (sample is None and flat is None):
-        return np.ones(views, np.float32), None
-    if sample is None or flat is None:
-        raise ValueError(
-            "Exposure correction needs both exposure_times=... and flat_exposure_times=..."
-        )
-    rates = []
-    for name, value, count in (
-        ("exposure_times", sample, views),
-        ("flat_exposure_times", flat, len(flats)),
-    ):
-        times = np.broadcast_to(np.asarray(value, np.float64), (count,))
-        if not np.all(np.isfinite(times) & (times > 0)):
-            raise ValueError(f"{name} must contain positive finite durations in seconds")
-        rates.append(1 / times)
-    return rates[0].astype(np.float32), rates[1]
-
-
-def position_weights(
-    q: np.ndarray, positions: np.ndarray, *, exposure_scales: np.ndarray | None = None
-) -> tuple[np.ndarray, ...]:
-    """For each view at ``q``, the flat sets either side of it and the weight of the later one.
-
-    ``positions`` are the views recorded before each set; views before the
-    first set or after the last lie at the near end of the nearest interval.
-    """
-    last = len(positions) - 1
-    hi = np.clip(np.searchsorted(positions, q, side="right"), min(1, last), last)
-    lo = np.clip(hi - 1, 0, last)
-    span = positions[hi] - positions[lo]
-    t = np.where(span > 0, (q - positions[lo]) / np.where(span > 0, span, 1), 0.0)
-    t = np.where(q >= positions[-1], 1.0, np.clip(t, 0.0, 1.0)) if len(positions) > 1 else t
-    scales = np.ones(len(q), np.float32) if exposure_scales is None else exposure_scales
-    return lo.astype(np.int32), hi.astype(np.int32), t.astype(np.float32), scales
 
 
 def _first_pass(
@@ -752,7 +686,7 @@ def _fused_steps(
 
 
 def _correct_fitted_rows(
-    counts: np.ndarray | FrameStack,
+    counts: CalibrationFrames,
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
     fused: _Fused,
@@ -782,12 +716,8 @@ def _correct_fitted_rows(
         return tuple(jax.device_put(q, device) for q in interpolation)
 
     def read(first: int, stop: int) -> np.ndarray:
-        frames = (
-            counts[:, first:stop]
-            if isinstance(counts, np.ndarray)
-            else counts.window(slice(first, stop), slice(None))[:]
-        )
-        return np.asarray(frames).astype(frames.dtype.newbyteorder("="), copy=False)
+        frames = np.asarray(row_window(counts, slice(first, stop))[:])
+        return frames.astype(frames.dtype.newbyteorder("="), copy=False)
 
     def fit(first: int, stop: int, raw: np.ndarray) -> tuple[Fit, ...]:
         device = current_device()

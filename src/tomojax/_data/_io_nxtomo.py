@@ -224,7 +224,11 @@ def _unsieved() -> h5py.h5p.PropFAID:
 
 @contextmanager
 def slab_volume(
-    path: Path, meta: NXTomoMetadata, shape: tuple[int, int, int]
+    path: Path,
+    meta: NXTomoMetadata,
+    shape: tuple[int, int, int],
+    *,
+    checkpoint_file: Path | None = None,
 ) -> Iterator[h5py.Dataset]:
     """Open a NeXus reconstruction for single-pass slab writes.
 
@@ -237,21 +241,59 @@ def slab_volume(
     shape : tuple of int
         Full volume dimensions in (z, y, x) order.
 
+    checkpoint_file : Path or None, optional
+        Private working file retained by the checkpoint across interrupted writes.
+
     Yields
     ------
     h5py.Dataset
         Registered float32 attenuation dataset, writable until context exit.
     """
     # Direct positional slab writes and HDF5 readers share the file.
-    with (
-        replaced_when_complete(path, f"volume {math.prod(shape) * 4 / 2**30:.1f} GiB") as temporary,
-        h5py.File(h5py.h5f.create(os.fsencode(temporary), fapl=_unsieved())) as f,
-    ):
-        entry = ensure_group(f, "entry", "NXentry")
-        group = ensure_group(entry, "volume", "NXdata")
-        volume = contiguous(group, "data", shape, np.dtype("<f4"))
-        yield volume
-        write_record(f, path, meta, None, volume)
+    with replaced_when_complete(
+        path, f"volume {math.prod(shape) * 4 / 2**30:.1f} GiB"
+    ) as temporary:
+        target = checkpoint_file or temporary
+        reopened = checkpoint_file is not None and checkpoint_file.exists()
+        output = (
+            h5py.File(target, "r+")
+            if reopened
+            else h5py.File(h5py.h5f.create(os.fsencode(target), fapl=_unsieved()))
+        )
+        with output as f:
+            entry = ensure_group(f, "entry", "NXentry")
+            group = ensure_group(entry, "volume", "NXdata")
+            if reopened:
+                volume = group["data"]
+                if (
+                    not isinstance(volume, h5py.Dataset)
+                    or volume.shape != shape
+                    or volume.dtype != np.dtype("<f4")
+                ):
+                    raise ValueError(f"{target} does not hold the checkpointed volume")
+            else:
+                volume = contiguous(group, "data", shape, np.dtype("<f4"))
+            f.flush()
+            yield volume
+            # Re-finalization after an interruption preserves the voxel allocation.
+            for key in list(entry) if reopened else ():
+                if key != "volume":
+                    del entry[key]
+            for key in list(group) if reopened else ():
+                if key != "data":
+                    del group[key]
+            write_record(f, path, meta, None, volume)
+        if checkpoint_file is not None:
+            from errno import EXDEV
+            from shutil import copyfile
+
+            temporary.unlink()
+            try:
+                os.link(target, temporary)
+            except OSError as error:
+                if error.errno != EXDEV:
+                    raise
+                _ = copyfile(target, temporary)
 
 
 _TILE_BYTES = 64 << 20

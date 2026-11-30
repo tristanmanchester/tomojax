@@ -86,11 +86,11 @@ def test_raw_slice_before_correction_uses_flat_and_dark_fields(worker, tmp_path)
         np.testing.assert_allclose(np.load(result[side]["storage"]["path"]), expected, atol=1e-5)
 
 
-def _raw_band_file(tmp_path):
+def _raw_band_file(tmp_path, *, views=36):
     """A raw NXtomo stack whose slices differ, with flats and darks in the same stack."""
     import h5py
 
-    views, rows, cols = 36, 20, 24
+    rows, cols = 20, 24
     angles = np.arange(views) * 5.0
     grid = tj.Grid(cols, cols, rows, 1, 1, 1)
     geometry = tj.ParallelGeometry(grid, tj.Detector(cols, rows, 1, 1), angles)
@@ -188,3 +188,82 @@ def test_align_preview_of_raw_frames_aligns_the_corrected_binned_copy(worker, tm
         }
     for side in ("before", "after"):
         np.testing.assert_allclose(planes["raw"][side], planes["corrected"][side], atol=1e-4)
+
+
+def test_frame_preview_keeps_native_view_and_per_frame_steps(worker, tmp_path):
+    from tomojax.corrections import Zingers
+
+    path = _raw_band_file(tmp_path)
+    frames = tj.load_frames(path)
+    handle = output(worker("open", kind="frames", path=str(path)))["value"]["handle"]
+    value = output(
+        worker(
+            "correction_preview",
+            source=dict(type="member", handle=handle, member="self"),
+            rows=[0, 20],
+            view=7,
+            paired=True,
+            corrections=[dict(type="Zingers"), dict(type="Rings")],
+        )
+    )["value"]
+    expected = frames.corrected(Zingers())
+    np.testing.assert_array_equal(np.load(value["views"]["storage"]["path"]), [7])
+    np.testing.assert_array_equal(np.load(value["before"]["storage"]["path"]), frames.counts[7:8])
+    np.testing.assert_allclose(
+        np.load(value["after"]["storage"]["path"]), expected.projections[7:8], atol=1e-5
+    )
+
+
+def test_banded_recipe_checks_the_recorded_raw_measurements(worker, tmp_path):
+    import json
+
+    import h5py
+
+    from tomojax.corrections import Rings
+
+    raw = _raw_band_file(tmp_path, views=72)
+    opening = dict(type="open", kind="frames", path=str(raw))
+    handle = output(worker("open", kind="frames", path=str(raw)))["value"]["handle"]
+    source = dict(type="member", handle=handle, member="self")
+    volume = tmp_path / "volume.nxs"
+    corrections = [dict(type="Rings")]
+    run = dict(
+        type="reconstruct_slabs",
+        method="fourier",
+        alignment=dict(type="align", method="opposite-views", fit=["center"]),
+        path=str(volume),
+        source=source,
+        corrections=corrections,
+    )
+    output(worker("validate", operation=run))
+    output(worker("run", operation=run))
+    scan = tj.load_frames(raw).corrected(Rings())
+    aligned = tj.align(scan, fit="center", method="opposite-views").scan
+    expected = tj.reconstruct(aligned, method="fourier")
+    saved = tj.load_reconstruction(volume)
+    assert saved.scan is None
+    np.testing.assert_allclose(saved.geometry.detector.center, aligned.detector.center, atol=0.01)
+    np.testing.assert_allclose(saved.volume, expected.volume, atol=0.001 * np.ptp(expected.volume))
+    with h5py.File(volume) as f:
+        record = json.loads(f["entry/record"][()])
+        assert [c["name"] for c in record["geometry"]["meta"]["corrections"]] == [
+            c.name for c in scan.corrections
+        ]
+    handle = output(worker("open", kind="reconstruction", path=str(volume)))["value"]["handle"]
+    checked = output(
+        worker(
+            "check_volume",
+            source=dict(type="member", handle=handle, member="self"),
+            acquisition=opening,
+            correct=dict(type="correct", corrections=corrections),
+        )
+    )["value"]
+    np.testing.assert_allclose(
+        np.load(checked["measured"]["storage"]["path"]), scan.projections, atol=1e-5
+    )
+    predicted = tj.project(aligned.geometry, saved.volume, grid=saved.grid)
+    np.testing.assert_allclose(
+        np.load(checked["predicted"]["storage"]["path"]),
+        predicted.reshape(scan.projections.shape),
+        atol=1e-5,
+    )

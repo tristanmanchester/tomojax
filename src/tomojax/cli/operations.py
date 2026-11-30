@@ -78,15 +78,20 @@ class Inspect(Record, tag="inspect", omit_defaults=True):
     previews: bool = False
 
 
-class Correct(Record, tag="correct"):
+class CorrectionSettings(Record, tag="correct", kw_only=True):
     """Correct a scan or raw frames."""
 
-    source: Source
     corrections: tuple[Step, ...] = ()
     epsilon: float = 1e-6
     flat_weights: FlatWeighting = FLAT_WEIGHTS
     views_per_batch: int | None = None
     binning: int = 1
+
+
+class Correct(CorrectionSettings, tag="correct"):
+    """Apply the correction settings to an acquisition."""
+
+    source: Source
 
 
 class ReconstructSettings(Record, tag="reconstruct", kw_only=True):
@@ -112,22 +117,6 @@ class Reconstruct(ReconstructSettings, tag="reconstruct"):
     checkpoint: str | None = None
 
 
-class ReconstructSlabs(Record, tag="reconstruct_slabs"):
-    """Consume each yielded slab into one staged disk-backed volume."""
-
-    source: Source
-    path: Id
-    method: Literal["fbp", "fourier", "sirt", "mlem"]
-    force: bool = False
-    grid: w.Grid | None = None
-    config: w.FBPConfig | w.FourierConfig | w.SIRTConfig | w.MLEMConfig | None = None
-    corrections: tuple[Step, ...] = ()
-    warm_start: bool | None = None
-    epsilon: float = 1e-6
-    flat_weights: FlatWeighting = FLAT_WEIGHTS
-    checkpoint: str | None = None
-
-
 class AlignSettings(Record, tag="align", kw_only=True):
     """Return geometry-corrected scan and fitted pose table."""
 
@@ -142,6 +131,19 @@ class AlignSettings(Record, tag="align", kw_only=True):
     interpolation: Literal["linear", "cubic"] | None = None
     resolution: int | None = None
     config: w.AlignConfig | None = None
+
+
+class ReconstructSlabs(ReconstructSettings, tag="reconstruct_slabs", kw_only=True):
+    """Write the raw reconstruction in row bands, optionally fitting its center first."""
+
+    source: Source
+    path: Id
+    force: bool = False
+    corrections: tuple[Step, ...] = ()
+    epsilon: float = 1e-6
+    flat_weights: FlatWeighting = FLAT_WEIGHTS
+    alignment: AlignSettings | None = None
+    checkpoint: str | None = None
 
 
 class Align(AlignSettings, tag="align"):
@@ -413,6 +415,7 @@ class CorrectionPreview(Correct, tag="correction_preview", kw_only=True):
     # Compare the retained input views on the same detector grid as the corrected rows.
     paired: bool = False
     reconstruct_slice: bool = False
+    view: Count | None = None
 
 
 class AlignPreview(AlignSettings, tag="align_preview", kw_only=True):
@@ -437,6 +440,8 @@ class CheckVolume(Record, tag="check_volume"):
 
     source: Member
     acquisition: Open | None = None
+    correct: CorrectionSettings | None = None
+    kept: tuple[Count, ...] | None = None
 
 
 class ScoreOmitted(Record, tag="score_omitted"):

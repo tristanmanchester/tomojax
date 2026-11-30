@@ -635,11 +635,11 @@ class tomojax.corrections.Zingers(threshold: 'float' = 0.1, size: 'int' = 3) -> 
     .apply(self, batch: 'jax.Array') -> 'jax.Array'
     .row_reach(self) -> 'int'
 def tomojax.corrections.correct_frames(
-        counts: 'Any',
+        counts: 'CalibrationFrames',
         *,
-        flats: 'Any',
+        flats: 'CalibrationFrames | None',
         flat_positions: 'np.ndarray | None',
-        darks: 'Any',
+        darks: 'CalibrationFrames | None',
         white_level: 'float | None',
         steps: 'Sequence[Step]',
         epsilon: 'float',

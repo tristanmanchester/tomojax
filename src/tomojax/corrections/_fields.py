@@ -227,8 +227,12 @@ def set_moments(
         yield light, variance, scale
 
 
-def linear_limit_edge(limit: float, fields: Fields, view_scales: np.ndarray) -> float:
+def linear_limit_edge(
+    record: Correction, linear_limit: tuple[float, str], fields: Fields, view_scales: np.ndarray
+) -> float:
     """The median line integral of a count at ``limit``: -log((limit - dark) x scale / flat)."""
+    limit, source = linear_limit
+    record.settings.update(linear_limit=float(limit), linear_limit_source=source)
     values = host_array((len(fields.flats), int(fields.usable.sum())), dtype=np.float64)
     numerator = (limit - fields.dark[fields.usable]) * float(np.median(view_scales))
     for row, flat in zip(values, fields.flats, strict=True):
@@ -251,9 +255,7 @@ def report_linear_limit(
     above the range, so they are unreliable, and saturated air reads as absorbing.
     """
     limit, source = linear_limit
-    edge = linear_limit_edge(limit, fields, view_scales)
-    record.settings["linear_limit"] = float(limit)
-    record.settings["linear_limit_source"] = source
+    edge = linear_limit_edge(record, linear_limit, fields, view_scales)
     record.found["counts_above_linear_limit"] = fraction
     record.found["linear_limit_line_integral"] = edge
     if fraction > 0:

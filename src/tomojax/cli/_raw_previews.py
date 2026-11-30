@@ -9,6 +9,7 @@ import msgspec
 import tomojax as tj
 from tomojax.cli import operations as op
 from tomojax.cli._arguments import arguments, scan_layout, scan_source, source
+from tomojax.cli._preview_rows import DetectorPreview
 from tomojax.core.array_ops import check_binning
 from tomojax.corrections import Step
 
@@ -32,11 +33,6 @@ NOT_OPTIONS = (
     "epsilon",
     "flat_weights",
 )
-
-# Detector rows corrected around an axial preview plane: enough for row-wise steps and
-# the reconstruction's interpolation, or for the neighbours a 2-D step reads.
-_ROWS = 8
-_ROWS_2D = 64
 
 
 def fit_scan(
@@ -73,53 +69,64 @@ def fit_scan(
                 return scan, operation, None
             if not isinstance(operation, op.Slice):
                 return scan_source(operation.source, context), operation, None
-            scan, plane = preview_scan(
-                frames, operation, correction_steps(operation, context), options
-            )
-            return scan, plane, operation.index
+            return preview_plane(frames, operation, context, options)
     raise TypeError("expected a scan or frames")
 
 
-def correction_steps(
-    operation: op.Slice | op.AlignPreview, context: ex.ExecutionContext
-) -> tuple[Step, ...]:
-    """The preview's corrections as library steps, decoded as Correct decodes them."""
-    names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")
-    steps: tuple[Step, ...] = arguments(operation, context, omit=names)["corrections"]
-    return steps
-
-
-def preview_scan(
+def preview_plane(
     frames: tj.Frames,
     operation: op.Slice,
-    steps: tuple[Step, ...],
+    context: ex.ExecutionContext,
     options: Mapping[str, object],
-) -> tuple[tj.Scan, op.Slice]:
-    """Correct raw frames for a slice or centre-sweep preview, and the plane's index on them.
-
-    An axial plane of an unposed parallel-beam scan on its own grid needs only the
-    detector rows around it, so only those are read and corrected, and the plane is
-    reconstructed on the band's grid. Otherwise every frame is corrected.
-    """
+) -> tuple[tj.Scan, op.Slice, int]:
+    """Correct the detector rows used by the requested reconstruction plane."""
+    steps = correction_steps(operation, context)
+    if (
+        operation.axis == "z"
+        and type(frames.geometry) is tj.ParallelGeometry
+        and frames.geometry.detector_roll == 0
+        and options.get("method") in (None, "auto", "fbp", "fourier")
+        and options.get("grid") is None
+        and options.get("region") is None
+        and (
+            operation.config is None
+            or operation.config.__struct_config__.tag in ("FBPConfig", "FourierConfig")
+        )
+    ):
+        pixels = DetectorPreview(frames, operation, steps, context)
+        if 0 <= operation.index < pixels.geometry.grid.nz:
+            return (
+                pixels.plane(operation.index, pixels.steps),
+                msgspec.structs.replace(operation, index=0),
+                operation.index,
+            )
     geometry = frames.geometry
     rows = geometry.detector.nv
-    band = (
+    if (
         operation.axis == "z"
         and type(geometry) is tj.ParallelGeometry
         and options.get("grid") is None
         and options.get("region") is None
         and geometry.grid.nz == rows
-        and operation.index < rows
-    )
-    if not band:
-        return frames.corrected(
-            *steps, epsilon=operation.epsilon, flat_weights=operation.flat_weights
-        ), operation
-    half = _ROWS if all(step.whole_rows for step in steps) else _ROWS_2D
-    first = max(0, operation.index - half)
-    stop = min(rows, operation.index + half + 1)
-    window = frames.cropped(slice(first, stop), slice(None))
+        and 0 <= operation.index < rows
+    ):
+        half = 8 if all(step.whole_rows for step in steps) else 64
+        first = max(0, operation.index - half)
+        frames = frames.cropped(slice(first, operation.index + half + 1), slice(None))
+        plane = msgspec.structs.replace(operation, index=operation.index - first)
+    else:
+        plane = operation
     return (
-        window.corrected(*steps, epsilon=operation.epsilon, flat_weights=operation.flat_weights),
-        msgspec.structs.replace(operation, index=operation.index - first),
+        frames.corrected(*steps, epsilon=operation.epsilon, flat_weights=operation.flat_weights),
+        plane,
+        operation.index,
     )
+
+
+def correction_steps(
+    operation: op.Slice | op.AlignPreview | op.ReconstructSlabs, context: ex.ExecutionContext
+) -> tuple[Step, ...]:
+    """The preview's corrections as library steps, decoded as Correct decodes them."""
+    names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")
+    steps: tuple[Step, ...] = arguments(operation, context, omit=names)["corrections"]
+    return steps

@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     import jax
 
     from tomojax import corrections
+    from tomojax._typed_arrays import ProjectionSamples
     from tomojax._workflow import region as _region
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
@@ -918,7 +919,11 @@ def slab_settings(
     corrections: Sequence[corrections.Step],
     epsilon: float,
     flat_weights: FlatWeighting,
-) -> tuple[Grid, MethodConfig, tuple[corrections.Step, ...]]:
+) -> tuple[
+    Grid,
+    recon.FBPConfig | recon.FourierConfig | recon.SIRTConfig | recon.MLEMConfig,
+    tuple[corrections.Step, ...],
+]:
     """Resolve method, geometry and supported corrections before opening a raw row source."""
     from tomojax.corrections.api import positive_finite, slab_steps
     from tomojax.errors import InvalidParameter
@@ -928,9 +933,9 @@ def slab_settings(
 
     cone = is_cone_beam(frames.geometry)
     cfg = method_config(method, config=config, warm_start=warm_start)
-    if cfg.method not in {"fbp", "fourier", "sirt", "mlem"} or not (
-        type(frames.geometry) is ParallelGeometry or (cone and cfg.method == "fbp")
-    ):
+    if not isinstance(
+        cfg, recon.FBPConfig | recon.FourierConfig | recon.SIRTConfig | recon.MLEMConfig
+    ) or not (type(frames.geometry) is ParallelGeometry or (cone and cfg.method == "fbp")):
         raise InvalidParameter(
             "method", "reconstruct_slabs requires cone FBP or unposed axial FBP/Fourier/SIRT/MLEM"
         )
@@ -978,6 +983,7 @@ def _reconstruct_slabs_context(
             epsilon=epsilon,
             flat_weights=flat_weights,
         )
+        applied = list(frames.corrections)
         raw = (frames.flats, frames.darks, frames.flat_positions, frames.white_level)
         timing = (frames.view_positions, frames.exposure_times, frames.flat_exposure_times)
         with (
@@ -1009,8 +1015,11 @@ def _reconstruct_slabs_context(
                 dark_source=frames.dark_source,
                 linear_limit=frames.linear_limit,
                 flat_weights=flat_weights,
+                applied=applied,
             ) as source,
         ):
+            if info is not None:
+                info["corrections"] = [step.to_dict() for step in applied]
 
             def read(
                 first: int, stop: int
@@ -1098,10 +1107,12 @@ def _slab_results(
             del slab, scan  # Do not retain device rows while preparing the next slab.
 
 
-def _estimate_center(scan: Scan, selection: CenterSelection) -> tuple[Scan, dict[str, object]]:
+def estimate_center(
+    scan: Scan, selection: CenterSelection, projections: np.ndarray | jax.Array | ProjectionSamples
+) -> tuple[Scan, dict[str, object]]:
     """Update the detector center and record the selected estimator's diagnostics."""
     if selection.focus is None:
-        report = selection.measure(scan.projections)
+        report = selection.measure(projections)
         geometry, diagnostics = report.geometry, report.to_dict()
         method = "opposite_view_correlation"
     else:
@@ -1110,7 +1121,7 @@ def _estimate_center(scan: Scan, selection: CenterSelection) -> tuple[Scan, dict
 
         # The half-turn focus score runs on JAX's default device, the rest on the CPU.
         progress.placed(tuple(dict.fromkeys(("cpu:0", device_id(current_device())))))
-        value, diagnostics = selection.focused(scan.projections, scan.view_positions)
+        value, diagnostics = selection.focused(projections, scan.view_positions)
         d = selection.geometry.detector
         geometry = replace(
             selection.geometry, detector=replace(d, center=(value * d.du, d.center[1]))
@@ -1375,7 +1386,7 @@ def align_resolved(
 
 def _align_center(scan: Scan, selection: CenterSelection) -> Alignment:
     """Return the calibrated scan and its center correction in native detector pixels."""
-    centered, record = _estimate_center(scan, selection)
+    centered, record = estimate_center(scan, selection, scan.projections)
     before, after = scan.detector.center[0], centered.detector.center[0]
     center = {"value": float(after), "change": float((after - before) / scan.detector.du)}
     info = {

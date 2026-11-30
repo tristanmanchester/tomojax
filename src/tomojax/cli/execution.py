@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
     from tomojax._typed_arrays import Device
+    from tomojax.corrections.calibration import Calibration
     from tomojax.io.api import ExportPlan
 
 
@@ -149,6 +150,7 @@ class Lease:
     provenance: Provenance
     metadata: Array | None = None
     owner: HandleValue | None = None
+    calibration: dict[tuple[object, ...], Calibration] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

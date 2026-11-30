@@ -52,7 +52,7 @@ from tomojax.cli._raw_previews import NOT_OPTIONS, fit_scan
 from tomojax.cli._results import scan_product_info
 from tomojax.core.array_grid import Grid
 from tomojax.core.array_ops import check_binning
-from tomojax.core.input_files import check_checkpoint, check_output, reading
+from tomojax.core.input_files import check_checkpoint, reading
 from tomojax.errors import InvalidParameter
 from tomojax.wire.arrays import Array, Axis, Hdf5, Record, Uniform
 from tomojax.wire.progress import Event, Preview
@@ -523,10 +523,18 @@ class Admission:
         scan = volume.scan
         if scan is None and operation.acquisition:
             acquired = self.open(operation.acquisition)()
-            if isinstance(acquired, tj.Alignment | tj.Simulation):
-                scan = acquired.scan
-            elif isinstance(acquired, tj.Scan):
-                scan = acquired
+            scan = acquired.scan if isinstance(acquired, tj.Alignment | tj.Simulation) else acquired
+            if operation.correct is not None and isinstance(scan, tj.Frames | tj.Scan):
+                settings = arguments(operation.correct, self.context)
+                steps = settings.pop("corrections")
+                if isinstance(scan, tj.Frames):
+                    scan = scan.corrected(*steps, **settings)
+                else:
+                    scan = scan.corrected(*steps, views_per_batch=operation.correct.views_per_batch)
+            if not isinstance(scan, tj.Scan):
+                raise InvalidParameter("acquisition", "The volume needs corrected measurements.")
+            if operation.kept is not None:
+                scan = scan.selected(operation.kept)
         return partial(volume_check, volume, scan, self.context)
 
     @prepare.register
@@ -594,50 +602,9 @@ class Admission:
 
     @prepare.register
     def slabs(self, operation: op.ReconstructSlabs) -> Work:
-        from tomojax._workflow.operations import slab_settings
-        from tomojax.cli._slab_output import write_raw_volume
-        from tomojax.io.api import provenance as file_provenance
-        from tomojax.io.dataset_paths import check_native_destination
-        from tomojax.recon.api import validate_slab_grid
+        from tomojax.cli._raw_run import raw_run
 
-        item: tj.Frames = source(
-            operation.source,
-            self.context,
-            kinds=(tj.Frames,),
-            raw=True,
-            layout_only=self.validating,
-        )
-        settings = arguments(
-            operation,
-            self.context,
-            omit=("source", "path", "force", "checkpoint"),
-            layout_only=self.validating,
-        )
-        grid, cfg, _ = slab_settings(item, **settings)
-        self.check_support(operation.config, grid, unit_of(item))
-        validate_slab_grid(cfg, item.geometry, grid, item.geometry.detector)
-        path = Path(operation.path)
-        check_output(path)
-        check_native_destination(path)
-        check_checkpoint(operation.checkpoint)
-        check_destinations((path,), force=operation.force)
-
-        def fill() -> p.Files:
-            stage = self.context.staging.output(path, force=operation.force)
-            write_raw_volume(
-                stage,
-                item,
-                grid,
-                operation.method,
-                tj.reconstruct_slabs(
-                    item, checkpoint=operation.checkpoint, info=self.details, **settings
-                ),
-                info=self.details,
-                processing_record=file_provenance({"resolved_config": self.details}),
-            )
-            return p.Files((str(path),))
-
-        return partial(checkpointed, operation.checkpoint, fill, request=self.request())
+        return raw_run(operation, self)
 
     @prepare.register
     def correct(self, operation: op.Correct) -> Work:
@@ -656,10 +623,16 @@ class Admission:
             layout_only=self.validating,
         )
         settings = arguments(
-            operation, self.context, omit=("source", "rows", "paired", "reconstruct_slice")
+            operation, self.context, omit=("source", "rows", "paired", "reconstruct_slice", "view")
         )
         steps = settings.pop("corrections")
         validated_views_per_batch(operation.views_per_batch)
+        if (
+            isinstance(operation, op.CorrectionPreview)
+            and operation.view is not None
+            and (operation.view >= len(item.geometry.angles) or operation.reconstruct_slice)
+        ):
+            raise InvalidParameter("view", "Choose a detector frame within the acquisition.")
         if isinstance(item, tj.Scan) and isinstance(operation, op.CorrectionPreview):
             # A scan's band bins after its line-integral steps, as Scan.binned does.
             check_scan_steps(steps)
@@ -668,7 +641,7 @@ class Admission:
             check_rows(operation.rows, item.projections.shape[1], operation.binning)
             settings.pop("epsilon", None)
             settings.pop("flat_weights", None)
-            return partial(correction_product, operation, item, steps, settings, self.context)
+            return partial(correction_product, operation, item, steps, self.context)
         if isinstance(item, tj.Scan):
             check_scan_steps(steps)
             check_scan_calibration(operation.epsilon, operation.flat_weights)
@@ -679,7 +652,7 @@ class Admission:
         check_binning(operation.binning, *item.counts.shape[1:])
         if isinstance(operation, op.CorrectionPreview):
             check_rows(operation.rows, item.counts.shape[1], operation.binning)
-            return partial(correction_product, operation, item, steps, settings, self.context)
+            return partial(correction_product, operation, item, steps, self.context)
         return partial(item.corrected, *steps, **settings)
 
     @prepare.register

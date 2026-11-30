@@ -346,12 +346,16 @@ def active() -> bool:
     return _place.get() is not None
 
 
-def work_file(name: str) -> Path | None:
+def work_file(name: str, *, require_on_resume: bool = False) -> Path | None:
     """A file owned by the active checkpoint until its output is published."""
     place = _place.get()
     if place is None:
         return None
     path = place.session.path / name
+    if require_on_resume and not path.is_file() and place.session.keys(""):
+        raise InvalidParameter(
+            "checkpoint", f"{path} is missing from the saved run; start a new checkpoint."
+        )
     place.session.work_files.add(path)
     return path
 

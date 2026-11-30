@@ -10,6 +10,7 @@ from functools import partial
 import logging
 from pathlib import Path
 from threading import Condition
+from typing import TYPE_CHECKING
 
 import msgspec
 
@@ -20,6 +21,9 @@ from tomojax.core.input_files import InputFiles, reading
 from tomojax.errors import Canceled, classify
 from tomojax.wire import progress as w
 from tomojax.wire.arrays import Array, Coordinates, Member, Npy, Record
+
+if TYPE_CHECKING:
+    from tomojax.corrections.calibration import Calibration
 
 
 @dataclass
@@ -59,6 +63,7 @@ class Handle:
     resource: Resource
     artifacts: set[str]
     inputs: InputFiles
+    calibration: dict[tuple[object, ...], Calibration] = field(default_factory=dict)
 
 
 @dataclass(eq=False)
@@ -181,6 +186,7 @@ class Session:
                         handle.bound.members[ref.member],
                         handle.manifest,
                         owner=handle.bound.members.get("self"),
+                        calibration=handle.calibration,
                     )
                     member = leases[ref].value
                     if isinstance(member, ex.RegisteredArray):

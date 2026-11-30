@@ -179,7 +179,7 @@ def test_slabs_from_raw_frames_resume_into_their_output(tmp_path: Path) -> None:
         assert stopped["type"] == "error", stopped
         assert stopped["error"]["checkpoint"] == str(run)
         assert not (tmp_path / "part.nxs").exists()
-        assert (run / "volume.npy").is_file()
+        assert (run / "volume.nxs").is_file()
         assert worker.run("r", slabs("part.nxs", run))["type"] == "result"
     finally:
         worker.close()
