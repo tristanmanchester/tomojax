@@ -5744,7 +5744,7 @@
     },
     "AlignPreview": {
       "title": "AlignPreview",
-      "description": "Align a copy binned ``binning`` times; one plane of it before and after the fit.\n\n    ``index`` is on the binned copy's grid; None takes the middle plane.",
+      "description": "Align a copy binned ``binning`` times; one plane of it before and after the fit.\n\n    ``index`` is on the binned copy's grid; None takes the middle plane. Raw detector\n    frames are corrected and binned first with ``corrections``, ``epsilon`` and\n    ``flat_weights``, as Correct does.",
       "type": "object",
       "properties": {
         "type": {
@@ -5941,6 +5941,54 @@
             }
           ],
           "default": null
+        },
+        "corrections": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BeamHardening"
+              },
+              {
+                "$ref": "#/$defs/Paganin"
+              },
+              {
+                "$ref": "#/$defs/RadialDistortion"
+              },
+              {
+                "$ref": "#/$defs/RejectViews"
+              },
+              {
+                "$ref": "#/$defs/Rings"
+              },
+              {
+                "$ref": "#/$defs/Zingers"
+              }
+            ],
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "BeamHardening": "#/$defs/BeamHardening",
+                "Paganin": "#/$defs/Paganin",
+                "RadialDistortion": "#/$defs/RadialDistortion",
+                "RejectViews": "#/$defs/RejectViews",
+                "Rings": "#/$defs/Rings",
+                "Zingers": "#/$defs/Zingers"
+              }
+            }
+          },
+          "default": []
+        },
+        "epsilon": {
+          "type": "number",
+          "default": 1e-06
+        },
+        "flat_weights": {
+          "enum": [
+            "position",
+            "views"
+          ],
+          "default": "views"
         }
       },
       "required": [

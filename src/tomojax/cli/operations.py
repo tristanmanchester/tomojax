@@ -418,13 +418,18 @@ class CorrectionPreview(Correct, tag="correction_preview", kw_only=True):
 class AlignPreview(AlignSettings, tag="align_preview", kw_only=True):
     """Align a copy binned ``binning`` times; one plane of it before and after the fit.
 
-    ``index`` is on the binned copy's grid; None takes the middle plane.
+    ``index`` is on the binned copy's grid; None takes the middle plane. Raw detector
+    frames are corrected and binned first with ``corrections``, ``epsilon`` and
+    ``flat_weights``, as Correct does.
     """
 
     source: Source
     binning: Positive = 1
     axis: Literal["z", "y", "x"] = "z"
     index: Count | None = None
+    corrections: tuple[Step, ...] = ()
+    epsilon: float = 1e-6
+    flat_weights: FlatWeighting = FLAT_WEIGHTS
 
 
 class CheckVolume(Record, tag="check_volume"):

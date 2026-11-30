@@ -9,6 +9,7 @@ import msgspec
 import tomojax as tj
 from tomojax.cli import operations as op
 from tomojax.cli._arguments import arguments, scan_layout, scan_source, source
+from tomojax.core.array_ops import check_binning
 from tomojax.corrections import Step
 
 if TYPE_CHECKING:
@@ -49,15 +50,27 @@ def fit_scan(
 
     Checking settings or planning on raw frames reads the corrected scan's layout. A slice
     or centre-sweep preview of raw frames corrects them first, as Correct would; its plane
-    keeps the returned index in the scan's grid. Reconstructing or aligning raw frames
-    asks for the correction.
+    keeps the returned index in the scan's grid. An alignment preview reads its binned
+    copy, from raw frames corrected and binned together. Reconstructing or aligning raw
+    frames asks for the correction.
     """
+    binning = operation.binning if isinstance(operation, op.AlignPreview) else 1
     match source(operation.source, context, kinds=(tj.Scan, tj.Frames), layout_only=layout_only):
         case tj.Scan() as scan:
-            return scan, operation, None
+            check_binning(binning, scan.detector.nv, scan.detector.nu)
+            # A layout has no pixels to bin; the binned copy has the same settings.
+            return scan if layout_only else scan.binned(binning), operation, None
         case tj.Frames() as frames:
             if layout_only:
                 return scan_layout(frames, raw=True), operation, None
+            if isinstance(operation, op.AlignPreview):
+                scan = frames.corrected(
+                    *correction_steps(operation, context),
+                    epsilon=operation.epsilon,
+                    flat_weights=operation.flat_weights,
+                    binning=binning,
+                )
+                return scan, operation, None
             if not isinstance(operation, op.Slice):
                 return scan_source(operation.source, context), operation, None
             scan, plane = preview_scan(
@@ -67,7 +80,9 @@ def fit_scan(
     raise TypeError("expected a scan or frames")
 
 
-def correction_steps(operation: op.Slice, context: ex.ExecutionContext) -> tuple[Step, ...]:
+def correction_steps(
+    operation: op.Slice | op.AlignPreview, context: ex.ExecutionContext
+) -> tuple[Step, ...]:
     """The preview's corrections as library steps, decoded as Correct decodes them."""
     names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")
     steps: tuple[Step, ...] = arguments(operation, context, omit=names)["corrections"]

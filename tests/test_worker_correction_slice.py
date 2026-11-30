@@ -159,3 +159,32 @@ def test_previews_of_raw_frames_correct_only_the_rows_they_need(worker, tmp_path
     planes = np.load(sweep["planes"]["storage"]["path"])
     assert planes.shape[0] == 2
     np.testing.assert_allclose(planes[0], expected.volume[index], atol=1e-4)
+
+
+def test_align_preview_of_raw_frames_aligns_the_corrected_binned_copy(worker, tmp_path):
+    from tomojax.corrections import Rings
+
+    path = _raw_band_file(tmp_path)
+    corrected = tmp_path / "corrected.nxs"
+    tj.save(corrected, tj.load_frames(path).corrected(Rings()))
+    handle = output(worker("open", kind="frames", path=str(path)))["value"]["handle"]
+    planes = {}
+    for name, source, corrections in [
+        ("raw", dict(type="member", handle=handle, member="self"), [dict(type="Rings")]),
+        ("corrected", dict(type="path", path=str(corrected)), []),
+    ]:
+        value = output(
+            worker(
+                "align_preview",
+                source=source,
+                fit=["center"],
+                binning=2,
+                corrections=corrections,
+            )
+        )["value"]
+        assert value["before"]["shape"] == [12, 12]
+        planes[name] = {
+            side: np.load(value[side]["storage"]["path"]) for side in ("before", "after")
+        }
+    for side in ("before", "after"):
+        np.testing.assert_allclose(planes["raw"][side], planes["corrected"][side], atol=1e-4)

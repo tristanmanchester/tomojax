@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A scan whose corrected data is held in a temporary file, as a run does when the scan is larger than half the job's memory, now reconstructs without stalling on a parallel file system such as Diamond's GPFS. Fourier and FBP read the file in many parallel pieces, and Fourier serves several slabs from each band of detector rows. With 120 GB, `k11-52567` (8,000 views, 177 GB corrected) now runs load, **Correct**, the centre fit and a Fourier reconstruction in about 15 minutes, giving the same values as with the scan held in memory. Before, the reconstruction's input check alone ran for more than 20 minutes without finishing.
+- **Preview on a binned copy** in the **Align** step works on a raw scan: the worker corrects and bins the frames with the **Correct** step's settings before the fit, where it stopped with "This needs a corrected scan". The worker's `align_preview` takes `corrections`, `epsilon` and `flat_weights` as `slice` does.
 
 ## 1.0.0rc13 (2026-11-30)
 

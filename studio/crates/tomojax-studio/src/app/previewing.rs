@@ -87,17 +87,20 @@ impl AppState {
         // reconstructed: the worker corrects only the detector rows around the plane.
         let correct = (scan.kind == "frames")
             .then(|| self.step_settings(scan, studio_core::recipe::Step::Correct));
+        let corrected = |settings: &mut Value| {
+            if let Some(Value::Object(correct)) = &correct {
+                for key in ["corrections", "epsilon", "flat_weights"] {
+                    if let Some(value) = correct.get(key) {
+                        settings[key] = value.clone();
+                    }
+                }
+            }
+        };
         let plane = |mut settings: Value| {
             if settings.is_object() {
                 settings["axis"] = json!("z");
                 settings["index"] = json!(middle);
-                if let Some(Value::Object(correct)) = &correct {
-                    for key in ["corrections", "epsilon", "flat_weights"] {
-                        if let Some(value) = correct.get(key) {
-                            settings[key] = value.clone();
-                        }
-                    }
-                }
+                corrected(&mut settings);
             }
             settings
         };
@@ -147,6 +150,7 @@ impl AppState {
                 let mut settings = settings.clone();
                 settings["binning"] = json!(super::recipe::preview_binning(scan));
                 settings["axis"] = json!("z");
+                corrected(&mut settings);
                 (PreviewKind::Align, Ok(settings))
             }
             studio_core::recipe::Step::Align => {

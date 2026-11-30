@@ -469,11 +469,6 @@ class Admission:
         check_checkpoint(checkpoint)
         if not isinstance(operation, op.Align | op.AlignPreview):
             options["metadata_only"] = layout_only
-        if isinstance(operation, op.AlignPreview):
-            check_binning(operation.binning, scan.detector.nv, scan.detector.nu)
-            # A layout has no pixels to bin; the binned copy has the same settings.
-            if not layout_only:
-                scan = scan.binned(operation.binning)
         if isinstance(operation, op.Align | op.AlignPreview):
             alignment = resolve_alignment(scan, **options)
 
