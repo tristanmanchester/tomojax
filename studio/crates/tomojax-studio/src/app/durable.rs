@@ -388,8 +388,9 @@ impl AppState {
         let selected = self.selected_inputs();
         let Some(p) = &mut self.project else { return };
         let job = p.document.jobs.iter().find(|j| j.id == id);
+        let recipe = job.is_some_and(|j| j.operation == studio_core::recipe::RUN);
         let activate = job.is_some_and(|j| j.inputs.iter().map(|i| &i.asset).eq(selected.iter()))
-            && self.preview_context.active.is_none();
+            && (recipe || self.preview_context.active.is_none());
         let focus = self.ui.selected_job.as_ref().or_else(|| {
             p.document
                 .jobs
@@ -462,27 +463,43 @@ impl AppState {
             self.refresh_images();
         }
         if let Some(asset) = adoption.asset {
-            if activate {
-                self.model.selected_assets = [asset.clone()].into();
-                self.activate(asset.clone());
-            }
-            if matches!(
-                row.receipt.as_ref().map(|r| &r.output),
-                Some(Published::Dataset { .. })
-            ) {
-                self.start_metadata(&asset, false);
-            }
+            self.published_asset(asset, &row, activate, recipe);
         }
         if adoption.changed {
             self.mark_dirty();
         }
     }
 
+    fn published_asset(&mut self, asset: String, row: &Reading, activate: bool, recipe: bool) {
+        if activate {
+            self.model.selected_assets = [asset.clone()].into();
+            self.activate(asset.clone());
+            if recipe
+                && matches!(
+                    self.ui.workspace,
+                    Workspace::Prepare | Workspace::Reconstruct
+                )
+            {
+                self.set_workspace(Workspace::Explore);
+            }
+        }
+        if matches!(
+            row.receipt.as_ref().map(|r| &r.output),
+            Some(Published::Dataset { .. })
+        ) {
+            self.start_metadata(&asset, false);
+        }
+    }
+
     fn read_error(&mut self, id: String, error: String) {
+        self.jobs.observed.remove(&id);
         self.jobs
             .reads
-            .insert(id, Instant::now() + Duration::from_secs(2));
-        self.model.error = Some(error);
+            .insert(id.clone(), Instant::now() + Duration::from_secs(2));
+        self.report(
+            conditions::Condition::JobRead(id),
+            format!("Could not read the job’s progress. Trying again. {error}"),
+        );
     }
 
     pub(super) fn job_request_failed(&mut self, pending: Pending, error: String) {

@@ -747,6 +747,9 @@ fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
         .asset(run.result.as_deref().expect("the run made a volume"))
         .unwrap();
     assert!(volume.volume().is_some(), "the run's product is a volume");
+    assert_eq!(state.ui.workspace, Workspace::Explore);
+    assert_eq!(state.model.active_asset.as_ref(), Some(&volume.id));
+    assert_eq!(state.model.error, None);
     let volume_id = volume.id.clone();
     state.set_workspace(Workspace::Explore);
     state.activate(volume_id);
@@ -803,7 +806,7 @@ fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
             .current(kind)
             .is_some_and(|p| matches!(&p.output.value, Product::OmittedScore { views: 1, .. }))
     });
-    // A finished run shows its volume; the scan's strip then says the step ran.
+    // Returning to the scan shows that the step ran.
     state.model.active_asset = Some(scan.clone());
     assert_eq!(
         state.step_state(studio_core::recipe::Step::Reconstruct),

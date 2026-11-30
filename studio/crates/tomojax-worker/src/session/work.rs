@@ -188,13 +188,25 @@ impl Work {
                 let command = session.command(&allocation);
                 Output::Allocation(allocation, command)
             }
-            Work::Job(command, service) => Output::Result(command.execute(&service, |path| {
-                files::resolve(
-                    path.to_str()
-                        .ok_or_else(|| std::io::Error::other("expected a UTF-8 path"))?,
-                )
-                .map_err(std::io::Error::other)
-            })?),
+            Work::Job(command, service) => {
+                use tomojax_jobs::commands::Command;
+                let execute = |cmd: Command| -> Result<_> {
+                    Ok(cmd.execute(&service, |path| {
+                        files::resolve(
+                            path.to_str()
+                                .ok_or_else(|| std::io::Error::other("expected a UTF-8 path"))?,
+                        )
+                        .map_err(std::io::Error::other)
+                    })?)
+                };
+                let result = match command {
+                    Command::Job { .. } | Command::Jobs { .. } => {
+                        after_stale(|| execute(command.clone()))?
+                    }
+                    command => execute(command)?,
+                };
+                Output::Result(result)
+            }
             Work::Fetch(request, cache) => {
                 let (result, bytes) = after_stale(|| pixels::fetch(&request, &cache))?;
                 Output::Stream(Payload::Frame {

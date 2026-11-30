@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A finished recipe opens its volume when its input is still selected. Activity lists completed jobs under **Finished**. The worker retries stale file handles when reading job status, and a temporary progress error clears after the next successful poll. The worker reads recovery checkpoints only for stopped jobs.
+
 - When creating a remote project, typing a results folder creates the project subfolder there, just like choosing it in the browser. A folder error clears once Studio accepts the folder.
 
 - Banded reconstructions report completed slabs, the expected total and estimated time left as each slab finishes.

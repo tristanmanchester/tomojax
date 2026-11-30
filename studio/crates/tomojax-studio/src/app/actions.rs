@@ -2,7 +2,7 @@ use super::*;
 use rune::Tx;
 
 impl AppState {
-    fn select_asset(&mut self, id: String, extend: bool) -> Result<(), String> {
+    pub(super) fn select_asset(&mut self, id: String, extend: bool) -> Result<(), String> {
         self.series.active = None;
         if self
             .project

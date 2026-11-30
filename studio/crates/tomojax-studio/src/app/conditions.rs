@@ -4,7 +4,7 @@
 use super::*;
 
 /// A state of things a message can be about.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Condition {
     /// No project is open.
     NoProject,
@@ -12,6 +12,8 @@ pub(super) enum Condition {
     WorkerStopped,
     /// The connection project's results folder cannot be used yet.
     ResultsFolder,
+    /// The most recent poll of this job failed.
+    JobRead(String),
 }
 
 impl AppState {
@@ -36,7 +38,7 @@ impl AppState {
         self.condition_message = Some((condition, message));
     }
 
-    fn holds(&self, condition: Condition) -> bool {
+    fn holds(&self, condition: &Condition) -> bool {
         match condition {
             Condition::NoProject => self.project.is_none(),
             Condition::WorkerStopped => match &self.engine {
@@ -46,6 +48,12 @@ impl AppState {
                 _ => false,
             },
             Condition::ResultsFolder => self.data_offline(),
+            Condition::JobRead(id) => {
+                self.project
+                    .as_ref()
+                    .is_some_and(|p| p.document.jobs.iter().any(|job| &job.id == id))
+                    && !self.job_seen(id)
+            }
         }
     }
 
@@ -59,7 +67,7 @@ impl AppState {
             self.condition_message = None;
             return false;
         }
-        if self.holds(*condition) {
+        if self.holds(condition) {
             return false;
         }
         self.model.error = None;

@@ -380,24 +380,33 @@ fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) ->
     body
 }
 
+fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 3] {
+    let (mut running, mut stopped, mut finished) = (Vec::new(), Vec::new(), Vec::new());
+    for job in &state.model.jobs {
+        match job.status {
+            JobStatus::Running | JobStatus::Paused | JobStatus::Queued | JobStatus::Unknown => {
+                running.push(job)
+            }
+            _ if !state.ui.activity.tracks(&job.id) => continue,
+            JobStatus::Completed => finished.push(job),
+            _ => stopped.push(job),
+        }
+    }
+    [
+        ("Running now", running),
+        ("Need attention", stopped),
+        ("Finished", finished),
+    ]
+}
+
 pub fn jobs_drawer(state: &AppState) -> El {
-    let jobs: Vec<_> = state
-        .model
-        .jobs
-        .iter()
-        .filter(|j| {
-            matches!(
-                j.status,
-                JobStatus::Running | JobStatus::Paused | JobStatus::Queued | JobStatus::Unknown
-            ) || state.ui.activity.tracks(&j.id)
-        })
-        .collect();
+    let groups = activity_groups(state);
     let mut rows = col().gap(8.);
     if state.live.frame().is_some() || state.live.loading() {
         rows = rows.child(super::progress::live(state, true));
     }
     let transient = super::status::transient_rows(state);
-    if jobs.is_empty() && transient.is_empty() {
+    if groups.iter().all(|(_, jobs)| jobs.is_empty()) && transient.is_empty() {
         rows = rows.child(help(
             "Nothing is running. Queued jobs and their progress show here.",
         ));
@@ -405,14 +414,7 @@ pub fn jobs_drawer(state: &AppState) -> El {
     for line in transient {
         rows = rows.child(line);
     }
-    // Work still going first, then what stopped and needs a decision.
-    let (going, stopped): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|j| {
-        matches!(
-            j.status,
-            JobStatus::Running | JobStatus::Paused | JobStatus::Queued | JobStatus::Unknown
-        )
-    });
-    for (title, group) in [("Running now", going), ("Need attention", stopped)] {
+    for (title, group) in groups {
         if group.is_empty() {
             continue;
         }

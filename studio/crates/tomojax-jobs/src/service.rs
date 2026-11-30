@@ -421,6 +421,7 @@ pub fn status(dir: &Path) -> io::Result<Value> {
         };
         let checkpoint = claim
             .as_ref()
+            .filter(|_| matches!(state, State::Failed | State::Canceled | State::Interrupted))
             .map(|c| checkpoint_status(dir, c.launcher))
             .transpose()?;
         let detail = if after.launch == Launch::Rejected {

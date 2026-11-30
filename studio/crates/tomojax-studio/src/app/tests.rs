@@ -1833,6 +1833,17 @@ fn activity_lists_every_failure_it_opened_for() {
         ids.push(job.id.clone());
         state.project.as_mut().unwrap().document.jobs.push(job);
     }
+    let mut completed = project::Job::new("simulate", serde_json::json!({}), vec![]);
+    completed.status = JobStatus::Completed;
+    let completed_key = format!("job-{}", completed.id);
+    ids.push(completed.id.clone());
+    state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .jobs
+        .push(completed);
     state.ui.activity.follow(ids);
     state.refresh_model();
     let mut runtime = rune::Runtime::new(
@@ -1844,6 +1855,15 @@ fn activity_lists_every_failure_it_opened_for() {
     runtime.frame(0.);
     runtime.frame(1. / 60.);
     let elements = runtime.elements();
+    let finished = elements
+        .iter()
+        .position(|e| e.text.as_deref() == Some("Finished"))
+        .unwrap();
+    assert!(
+        elements[finished..]
+            .iter()
+            .any(|e| e.key.as_deref() == Some(&completed_key))
+    );
     for n in 0..6 {
         let error = format!("Failure {n}");
         assert!(
