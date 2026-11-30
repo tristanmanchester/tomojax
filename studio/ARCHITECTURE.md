@@ -85,7 +85,7 @@ the interpreter selected by `tomojax studio` and forwards numerical requests to 
 write bounded messages without blocking Rune's event loop. Stderr is diagnostic
 output, never a protocol source.
 
-Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. For an eligible raw recipe (correction followed by reconstruction, with an optional center-only alignment and no binning, batch-size override, region, or alignment checkpoint), `project/script.rs` attaches a candidate `reconstruct_slabs` operation (`slabs`) to the correction line. Before running the sequential steps, `tomojax-jobs` validates that candidate against the opened acquisition; if accepted, it streams the volume straight into `result.nxs` and skips the remaining lines, otherwise it strips `slabs` and executes the script in order. When saving a reconstruction dataset, `tomojax-jobs` passes `include_scan: false` so `result.nxs` holds only the volume, geometry, and record without the corrected projections. The worker opens the captured inputs, executes the script, publishes the final product and releases its handles. Studio polls each job from its saved byte offset. Receipt adoption updates the asset, job and cursor in one manifest write. Inspection and frame calibration also check the source asset's intent number.
+Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. For an eligible raw recipe (correction followed by reconstruction, with an optional center-only alignment and no binning, batch-size override, region, or alignment checkpoint), `project/script.rs` attaches a candidate `reconstruct_slabs` operation (`slabs`) to the correction line. Before running the sequential steps, `tomojax-jobs` validates that candidate against the opened acquisition; if accepted, it streams the volume straight into `result.nxs` (reporting completed slabs, the expected total, and estimated time left as each slab finishes) and skips the remaining lines, otherwise it strips `slabs` and executes the script in order. When saving a reconstruction dataset, `tomojax-jobs` passes `include_scan: false` so `result.nxs` holds only the volume, geometry, and record without the corrected projections. The worker opens the captured inputs, executes the script, publishes the final product and releases its handles. Studio polls each job from its saved byte offset; `tomojax-worker` retries stale file handles when reading job status, `tomojax-jobs` reads recovery checkpoint state only for stopped jobs (failed, canceled, or interrupted), and Studio clears a temporary progress read error on the next successful poll. Receipt adoption updates the asset, job and cursor in one manifest write. When a recipe finishes while its input scan is still selected, Studio opens the new volume in **Explore**, and **Activity** lists completed jobs under **Finished**. Inspection and frame calibration also check the source asset's intent number.
 
 The native `session_startup` command lets Studio cancel a pending interactive session launcher and suspend retries (or re-enable startup later) while keeping file operations and detached jobs available.
 
@@ -99,7 +99,7 @@ Controls name a job directory. Studio reads scheduler state from the worker and 
 
 ### Interactive requests
 
-`slice`, `center_sweep`, `correction_preview` (single whole frame via `view` with per-frame corrections, single detector row for sinograms, or reconstructed middle slice), `align_preview`, and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. On raw acquisitions, the executor caches flat- and dark-field calibration on the open handle lease across preview edits and reads only the detector rows needed for axial slice, sinogram, and center-sweep previews. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
+`slice`, `center_sweep`, `correction_preview` (single whole frame via `view` with per-frame corrections, single detector row for sinograms, or reconstructed middle slice), `align_preview`, and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. On raw acquisitions, the executor caches flat- and dark-field calibration on the open handle lease across preview edits, reads only the detector rows needed for axial slice, sinogram, and center-sweep previews, and reuses the native detector rows read for the before slice when reconstructing the after slice. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
 
 `previews.rs` tracks active `TaskProgress` for both source opens and in-flight previews, and `tomojax-worker` emits v2 byte-count and ETA progress events for file copy work. `ui/status.rs` merges active previews, file tasks, image reads, session startup, and running jobs into one status line with counts, time left, cancellation, and a `+N more` button that opens **Activity**.
 
@@ -145,7 +145,7 @@ across a null sample. Pose rows are virtualized.
 
 ## Storage and recovery
 
-A version 3 manifest binds the local project folder to its connection and remote results directory. On opening the project, the worker verifies the project marker before Studio uses the saved paths or adopts a job receipt. Older projects open on this computer. The version 2 manifest stores a result's editable name on its asset record.
+A version 3 manifest binds the local project folder to its connection and remote results directory. When creating a remote project, typing a results folder records it as the parent directory so the worker creates a project subfolder inside it, matching the folder browser; **Project settings** records an exact results directory. Any results-folder error clears once the worker accepts the folder. On opening the project, the worker verifies the project marker before Studio uses the saved paths or adopts a job receipt. Older projects open on this computer. The version 2 manifest stores a result's editable name on its asset record.
 Opening a version 1 project translates generated result names using the submitted
 operation and input. Job inputs and worker provenance retain their original values.
 Studio restores the active asset and view on reopen. Without a valid active asset
@@ -174,7 +174,7 @@ Reopening restores each scripted job's last observation and reads its directory 
 ## Registered scientific viewing
 
 Array descriptors carry storage, shape, dtype, named axes, coordinate frames,
-units and fixed coordinates. The worker reads bounded hyperslabs from HDF5 and numeric NPY arrays. Stored axis permutations, signed spacing and irregular view
+units and fixed coordinates. The worker reads bounded hyperslabs from HDF5 and numeric NPY arrays, reading sampled rows from NPY files in parallel. Stored axis permutations, signed spacing and irregular view
 coordinates remain explicit. The application maps physical z/y/x controls onto
 the stored axis names.
 
@@ -183,7 +183,10 @@ assets. Local projects connect to a sibling worker over pipes. `Imaging`
 requests a windowed JPEG up to 512 pixels across while moving. Each pane keeps
 its newest wanted index while a JPEG is in flight. Once the index settles, the
 pane requests float32 samples at its displayed size. Moving again supersedes
-that lossless request immediately. When zoom makes a finer sampling stride
+that lossless request immediately. Before/after curtain previews in **Correct**
+and **Align** dispatch both halves together as float32 on their displayed grid
+without a separate JPEG pass, and reuse shared coordinate vectors when both
+sides have the same shape and axes. When zoom makes a finer sampling stride
 visible, the pane requests the visible row and column bounds on the same
 channel. Its whole-plane texture stays available for the background and
 thumbnails. The detail texture and the probe share those source bounds.
@@ -230,7 +233,9 @@ planes and physical bounds without being relabeled as a volume. Correction
 previews retain independently registered before/after arrays and their different
 units and domains; selecting the other array resets the display window.
 During a temporary preview, the source asset remains selected. Completion of an
-unrelated durable job appends its result without retargeting the active controls.
+unrelated durable job appends its result without retargeting the active controls;
+a finished recipe whose input scan is still selected opens the resulting volume
+in **Explore**.
 Measurements require a durable result identity and are disabled on temporary data.
 
 Volume uploads and ray-cast resolution are bounded. An unchanged camera and

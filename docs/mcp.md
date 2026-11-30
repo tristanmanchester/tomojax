@@ -106,7 +106,7 @@ tomojax skill -o ~/.codex/skills     # Codex
 | `describe` | Expert settings for an operation or solver, with defaults and units |
 | `correct` | Flat/dark correction (default `flat_weights="views"`, or `"position"`), zingers, phase retrieval, rings, beam hardening and binning |
 | `reconstruct` | Reconstruct with an automatic or named method; returns central planes |
-| `reconstruct_slabs` | Reconstruct raw frames slab by slab into a NeXus file (with `method="auto"` or a named slab method and optional center-only `alignment`); records applied corrections and saves and returns whole-scan truncation and iterative stopping diagnostics |
+| `reconstruct_slabs` | Reconstruct raw frames slab by slab into a NeXus file (with `method="auto"` or a named slab method, optional ring suppression, and optional center-only `alignment`); reports completed slabs and estimated time left as it runs, and saves and returns whole-scan truncation and iterative stopping diagnostics |
 | `align` | Fit the rotation center, setup angles or per-view motion; returns slices, a pose plot when per-view motion is fitted, and `disturbed_views` screening for joint fits |
 | `simulate` | Simulate a scan of a phantom, with optional detector artifacts |
 | `project`, `backproject` | Apply the forward projector or its exact transpose |

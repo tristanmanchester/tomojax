@@ -2,16 +2,11 @@
 
 ## Unreleased
 
-- Correct and Align fetch the two sides of a preview together at the displayed resolution. The worker reads sampled rows from NumPy files in parallel and reuses native detector rows when reconstructing the before and after slices.
-
-- Removed **Check against data** from Explore, including its flagged-view variants and omitted-view scoring. The corresponding worker and MCP preview operations are removed. Held-out evaluation remains available through Python, the CLI and MCP.
-
-- A finished recipe opens its volume when its input is still selected. Activity lists completed jobs under **Finished**. The worker retries stale file handles when reading job status, and a temporary progress error clears after the next successful poll. The worker reads recovery checkpoints only for stopped jobs.
-
-- When creating a remote project, typing a results folder creates the project subfolder there, just like choosing it in the browser. A folder error clears once Studio accepts the folder.
-
-- Banded reconstructions report completed slabs, the expected total and estimated time left as each slab finishes.
-
+- **Correct** and **Align** fetch both sides of a before/after preview together at the displayed resolution. The worker reads sampled rows from NumPy files in parallel and reuses native detector rows when reconstructing the before and after slices.
+- Removed **Check against data** from **Explore**, including view flagging, flagged-view exclusion variants, and omitted-view scoring, along with the corresponding worker and MCP preview operations. Held-out evaluation stays available through Python (`tomojax.evaluation`), the worker, and MCP.
+- A finished recipe run opens its volume in **Explore** when its input scan is still selected, and **Activity** lists completed jobs under **Finished**. The worker retries stale file handles when reading job status, reads recovery checkpoints only for stopped jobs, and Studio clears a temporary job progress error after the next successful poll.
+- When creating a remote project, typing a results folder treats it as the parent of a new project subfolder, like choosing a folder in the browser. A folder error clears once Studio accepts the folder.
+- Banded reconstructions report completed slabs, the expected total, and estimated time left as each slab finishes.
 - The worker can fit the axial centre from sampled detector rows and stream a corrected reconstruction directly into its final NeXus volume (`reconstruct_slabs` writes checkpoint bands into `volume.nxs` and hard-links the finished file on the same filesystem). The saved file records its ordered corrections, including ring suppression. Single-frame, sinogram, and axial-slice previews reuse the opened acquisition's flat and dark calibration.
 - Studio runs supported raw-scan recipes in detector bands without writing a full intermediate corrected stack. Every reconstruction run saves its volume once, without the corrected projections.
 - In **Correct**, **Frames** shows the whole detector for one sample frame with per-frame corrections applied (noting when ring suppression or view rejection is omitted), while **Sinogram** and **Slice** read only the rows they need. In **Align**, the centre slider reads only the rows needed for one preview plane. The status bar shows the active request with its progress count, time left, and **Cancel** (including canceling pending interactive session startup while keeping file operations and detached jobs available), with **+N more** opening the other active requests in **Activity**.

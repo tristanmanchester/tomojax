@@ -73,3 +73,5 @@ The same gap appears across other solvers and selection criteria tested on these
 - **Fine-grid FDK/FBP validation proxy (`||x||² - 2<x, z_test>`):** matched the best CGLS iteration on four 2DeteCT slices (1.00–1.02× error ratio), but failed to transfer to Diamond I13 (selecting 8 updates with 4.13× the incremental error of 128 updates and 20% worse projection MSE than 50 updates) and showed 3.6–15.9% proxy bias on analytic sharp-disc and truncated-object controls.
 
 For these reasons, TomoJAX provides `Split` and `Score` as evaluation tools and does not use held-out projection scores for automatic stopping or regularization selection. Pair held-out scores with slice inspection or known-truth checks when tuning a workflow.
+
+The [worker protocol](protocol.md) (`run.evaluate`) and [MCP server](mcp.md) (`evaluate`) expose the same held-out scoring for candidate reconstruction and alignment settings.

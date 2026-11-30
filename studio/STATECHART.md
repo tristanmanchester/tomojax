@@ -76,10 +76,14 @@ stateDiagram-v2
 ```
 
 The worker holds the queue and the job directory. Studio lists jobs on connection and reads
-each recorded directory, including completed jobs. A poll supplies the scheduler state,
+each recorded directory, including completed jobs. Job status reads retry stale file handles,
+and the worker reads recovery checkpoint state only for stopped jobs (failed, canceled, or
+interrupted). A poll supplies the scheduler state,
 progress since the saved offset, and the latest preview generation. A new attempt starts a
 new task tree. A result asset takes its ID from the job. Re-reading the same receipt keeps
-one asset even if Studio stopped during adoption.
+one asset even if Studio stopped during adoption. When a recipe finishes while its input scan
+is still selected, Studio opens the resulting volume in Explore and lists completed jobs under
+Finished in Activity.
 
 An inline job holds the session executor until it finishes, including while paused.
 Cancel and Abandon name the job directory. An unknown scheduler state stays visible until

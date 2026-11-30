@@ -791,8 +791,10 @@ def reconstruct_slabs(
 
     This supports cone-beam FDK, unposed axial parallel beams and corrections that
     work on whole detector rows, which is Rings (geometry-dependent steps bind to
-    ``frames.geometry`` automatically), not Zingers, BeamHardening, Paganin or
-    RejectViews. SIRT/OSEM
+    ``frames.geometry`` automatically), not Zingers, BeamHardening, Paganin,
+    RadialDistortion or RejectViews. As each slab finishes, progress updates
+    report the completed slab count, the expected total, and the estimated time
+    left. SIRT/OSEM
     also require matching detector and voxel planes; ``warm_start=True`` uses FBP.
     Method configurations retain the same meaning as in ``reconstruct``.
     Pass ``FourierConfig(filter="ramp")`` (or ``"hann"`` or ``"shepp-logan"``)
