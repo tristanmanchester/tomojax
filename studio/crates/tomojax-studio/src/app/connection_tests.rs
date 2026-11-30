@@ -1362,7 +1362,8 @@ esac"#,
     state.files.editor[1] = rune::TextEdit::new("scientist@beamline");
     state.files.gateway = rune::TextEdit::new("gateway");
     let finish = |s: &mut AppState, tx: &mut Tx| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // Only a guard against a hang: a loaded hosted Mac runner has taken over 10 s.
+        let deadline = Instant::now() + Duration::from_secs(60);
         while s.files.setup.is_some() {
             s.poll_connection_form(tx);
             assert!(Instant::now() < deadline, "setup timed out");
