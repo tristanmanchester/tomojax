@@ -1102,7 +1102,8 @@ def _slab_results(
                 previews.add(slab.start, slab.stop, slab.volume)
                 if last:
                     progress.preview(previews.images, final=True)
-            progress.step("slabs", remaining=0 if last else None)
+            depth = slab.stop - slab.start
+            progress.step("slabs", remaining=-((slab.stop - target.nz) // depth))
             yield result
             del result
             if not last:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Banded reconstructions report completed slabs, the expected total and estimated time left as each slab finishes.
+
 - The worker can fit the axial centre from sampled detector rows and stream a corrected reconstruction directly into its final NeXus volume (`reconstruct_slabs` writes checkpoint bands into `volume.nxs` and hard-links the finished file on the same filesystem). The saved file records its ordered corrections, including ring suppression. Single-frame, sinogram, and axial-slice previews reuse the opened acquisition's flat and dark calibration, and volume checks and omitted-view scoring work on volumes saved without projections by reopening and re-correcting the recorded acquisition.
 - Studio runs supported raw-scan recipes in detector bands without writing a full intermediate corrected stack. Every reconstruction run saves its volume once, without the corrected projections. **Check against data** (and omitted-view scoring) reopens the captured acquisition and reapplies the recipe's corrections and view selection.
 - In **Correct**, **Frames** shows the whole detector for one sample frame with per-frame corrections applied (noting when ring suppression or view rejection is omitted), while **Sinogram** and **Slice** read only the rows they need. In **Align**, the centre slider reads only the rows needed for one preview plane. The status bar shows the active request with its progress count, time left, and **Cancel** (including canceling pending interactive session startup while keeping file operations and detached jobs available), with **+N more** opening the other active requests in **Activity**.

@@ -823,6 +823,9 @@ def test_slab_task_spans_the_open_iterator(end):
             else:
                 first, _ = next(slabs)
                 assert first == slice(0, 8)
+                update = next(e for e in events if isinstance(e, progress.Advanced))
+                assert (update.done, update.total) == (1, 2)
+                assert update.eta is not None
                 if end == "cancel":
                     with pytest.raises(progress.Canceled):
                         next(slabs)
