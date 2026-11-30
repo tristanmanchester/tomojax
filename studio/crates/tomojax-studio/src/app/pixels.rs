@@ -307,6 +307,25 @@ impl AppState {
     }
 
     pub(super) fn refresh_projection_views(&mut self) {
+        if self.correction_cursor(self.ui.main_view).is_some() {
+            let kind = self.ui.main_view;
+            let axis = usize::from(kind == PlaneKind::Sinogram);
+            self.imaging.clear(if axis == 1 { 4 } else { 5 });
+            if let Some(array) = self.active_projections() {
+                if let Err(error) = self.view_plane(
+                    kind.mark(),
+                    self.resolved(array),
+                    axis,
+                    0,
+                    self.pane_edges[kind.mark() as usize],
+                ) {
+                    self.model.error = Some(error);
+                }
+            } else {
+                self.imaging.clear(kind.mark());
+            }
+            return;
+        }
         if let Some(projections) = self.active_projections().cloned() {
             let projections = self.resolved(&projections);
             self.initialize_projection_view(&projections);

@@ -123,7 +123,11 @@ fn relative(name: &str) -> Result<&Path> {
     Ok(path)
 }
 
-pub fn copy(request: &Copy, canceled: &AtomicBool, mut progress: impl FnMut(u64)) -> Result<Value> {
+pub fn copy(
+    request: &Copy,
+    canceled: &AtomicBool,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Value> {
     ensure!(
         !request.sources.is_empty() || !request.documents.is_empty(),
         "copy requires a source or document"
@@ -135,9 +139,15 @@ pub fn copy(request: &Copy, canceled: &AtomicBool, mut progress: impl FnMut(u64)
         .canonicalize()?;
     let destination = parent.join(dest.file_name().context("missing destination name")?);
     ensure!(!destination.try_exists()?, "destination already exists");
+    let mut total = Some(0_u64);
     for source in &request.sources {
+        let path = resolve(&source.path)?.canonicalize()?;
+        let meta = path.metadata()?;
+        total = total
+            .filter(|_| meta.is_file())
+            .and_then(|n| n.checked_add(meta.len()));
         ensure!(
-            !destination.starts_with(resolve(&source.path)?.canonicalize()?),
+            !destination.starts_with(&path),
             "choose a destination outside the source"
         );
     }
@@ -145,6 +155,7 @@ pub fn copy(request: &Copy, canceled: &AtomicBool, mut progress: impl FnMut(u64)
         .prefix(".tomojax-copy-")
         .tempdir_in(&parent)?;
     let mut bytes = 0;
+    progress(0, total);
     let check = || {
         ensure!(!canceled.load(Ordering::Acquire), "canceled");
         Ok(())
@@ -184,7 +195,7 @@ pub fn copy(request: &Copy, canceled: &AtomicBool, mut progress: impl FnMut(u64)
                     }
                     output.write_all(&buffer[..n])?;
                     bytes += n as u64;
-                    progress(bytes);
+                    progress(bytes, total);
                 }
                 output.sync_all()?;
             } else {

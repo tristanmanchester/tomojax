@@ -41,6 +41,7 @@ pub const CAPABILITIES: &[&str] = &[
     "submit_array",
     "site_resources",
     "set_session_resources",
+    "session_startup",
     "jobs",
     "job",
     "job_control",
@@ -97,6 +98,7 @@ pub struct Session {
     root: Option<PathBuf>,
     detail: Value,
     retry: Instant,
+    startup_enabled: bool,
     delay: Duration,
     up: Option<Instant>,
     active: HashMap<String, Active>,
@@ -140,6 +142,7 @@ impl Session {
             root: None,
             detail: Value::Null,
             retry: Instant::now(),
+            startup_enabled: true,
             delay: Duration::from_secs(1),
             up: None,
             active: HashMap::new(),
@@ -183,6 +186,7 @@ impl Session {
             }
         }
         if self.shutdown_deadline.is_none()
+            && self.startup_enabled
             && self.executor.is_none()
             && Instant::now() >= self.retry
         {
@@ -646,6 +650,14 @@ impl Session {
 
     fn fast(&mut self, kind: &str, cmd: &Value, reply: &Reply) -> Result<()> {
         match kind {
+            "session_startup" => {
+                self.configure_startup(
+                    cmd["enabled"]
+                        .as_bool()
+                        .context("Choose whether to start the session")?,
+                );
+                self.finish(reply, json!({"type":"ack"}));
+            }
             "shutdown" => {
                 self.active.remove(&reply.id);
                 self.shutdown = Some(reply.clone());
@@ -721,14 +733,6 @@ impl Session {
         self.uploads.remove(id);
     }
 
-    pub fn progress(&mut self, id: &str, sequence: u64, bytes: u64) {
-        if let Some(a) = self.active.get(id)
-            && a.sequence == sequence
-        {
-            self.out.send(json!({"type":"progress","request":id,"channel":a.reply.channel,"record":{"schema":2,"event":"advanced","task":1,"time":0.0,"done":bytes,"total":null,"eta":null,"metrics":{}}}));
-        }
-    }
-
     pub fn done(&mut self, id: &str, sequence: u64, result: Result<Output>) {
         if let Some(a) = self.active.get(id)
             && a.sequence == sequence
@@ -744,6 +748,7 @@ impl Session {
                     } else {
                         // Restarting is what was asked for, even with the same resources: a
                         // stuck allocation or a changed environment needs a new session.
+                        self.startup_enabled = true;
                         self.opts.session = session;
                         self.restart(
                             resources.gpus == Some(0),

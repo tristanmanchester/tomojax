@@ -122,19 +122,7 @@ impl AppState {
         let (kind, settings) = match step {
             studio_core::recipe::Step::Correct => (
                 PreviewKind::Corrections,
-                forms::parameters(&self.ui, &self.catalog).map(|mut settings| {
-                    // A band of rows around the middle: enough to see a frame's corrected
-                    // detector and each row's sinogram, cheap at any scan size.
-                    let bin = settings["binning"].as_u64().unwrap_or(1).max(1) as usize;
-                    let rows = rows / bin;
-                    let middle = rows / 2;
-                    let half = (rows / 8).clamp(1, 16);
-                    settings["paired"] = json!(true);
-                    settings["reconstruct_slice"] = json!(self.ui.main_view == PlaneKind::Axial);
-                    settings["rows"] =
-                        json!([middle.saturating_sub(half), (middle + half).min(rows)]);
-                    settings
-                }),
+                self.correction_preview_settings(rows),
             ),
             studio_core::recipe::Step::Reconstruct => (
                 PreviewKind::Slice,
@@ -162,6 +150,93 @@ impl AppState {
             _ => return None,
         };
         Some(preview(kind, settings))
+    }
+
+    fn initialize_preview_cursor(&mut self, kind: PreviewKind, parameters: &Value) {
+        if kind == PreviewKind::Corrections {
+            if self.ui.main_view == PlaneKind::Sinogram
+                && let Some(row) = parameters["rows"][0].as_u64()
+            {
+                self.ui.display.sinogram_row = row as usize;
+                self.center_sinogram = false;
+            }
+        } else {
+            self.center_sinogram = true;
+        }
+    }
+
+    fn correction_preview_settings(&self, rows: usize) -> Result<Value, String> {
+        forms::parameters(&self.ui, &self.catalog).map(|mut settings| {
+            let bin = settings["binning"].as_u64().unwrap_or(1).max(1) as usize;
+            let height = (rows / bin).max(1);
+            settings["paired"] = json!(true);
+            settings["reconstruct_slice"] = json!(self.ui.main_view == PlaneKind::Axial);
+            if self.ui.main_view == PlaneKind::Sinogram {
+                let row = if self.center_sinogram {
+                    height / 2
+                } else {
+                    self.ui.display.sinogram_row.min(height - 1)
+                };
+                settings["rows"] = json!([row, row + 1]);
+            } else {
+                settings["rows"] = json!([0, height]);
+                if self.ui.main_view != PlaneKind::Axial {
+                    let count = self
+                        .model
+                        .active()
+                        .and_then(|a| a.shape.first())
+                        .copied()
+                        .unwrap_or(1);
+                    settings["view"] = json!(
+                        self.ui
+                            .display
+                            .projection_index
+                            .min(self.sample_views(count).saturating_sub(1))
+                    );
+                }
+            }
+            settings
+        })
+    }
+
+    /// The requested frame or sinogram indexes the acquisition; the reply contains one.
+    pub(crate) fn correction_cursor(&self, kind: PlaneKind) -> Option<(usize, usize)> {
+        if self.current_step() != Some(studio_core::recipe::Step::Correct)
+            || kind != self.ui.main_view
+        {
+            return None;
+        }
+        let shape = &self.model.active()?.shape;
+        let (index, count) = match kind {
+            PlaneKind::Projection => (
+                self.ui.display.projection_index,
+                self.sample_views(*shape.first()?),
+            ),
+            PlaneKind::Sinogram => {
+                let settings = forms::parameters(&self.ui, &self.catalog).ok()?;
+                (
+                    self.ui.display.sinogram_row,
+                    shape.get(1)? / settings["binning"].as_u64().unwrap_or(1).max(1) as usize,
+                )
+            }
+            _ => return None,
+        };
+        Some((index.min(count.saturating_sub(1)), count))
+    }
+
+    pub(crate) fn frame_omissions(&self) -> Option<&'static str> {
+        self.correction_cursor(PlaneKind::Projection)?;
+        let settings = forms::parameters(&self.ui, &self.catalog).ok()?;
+        let steps = settings["corrections"].as_array()?;
+        let has = |name| steps.iter().any(|step| step["type"] == name);
+        match (has("Rings"), has("RejectViews")) {
+            (true, true) => {
+                Some("Ring removal and view rejection are shown in Sinogram and Slice.")
+            }
+            (true, false) => Some("Ring removal is shown in Sinogram and Slice."),
+            (false, true) => Some("View rejection is shown in Sinogram and Slice."),
+            _ => None,
+        }
     }
 
     /// Align a binned copy of the active scan with the Align step's settings as they are now.
@@ -399,7 +474,7 @@ impl AppState {
                         arrays,
                     };
                     self.ui.display.indices = [0; 3];
-                    self.center_sinogram = true;
+                    self.initialize_preview_cursor(kind, &parameters);
                     self.refresh_images();
                     changed = true;
                 }
@@ -494,6 +569,15 @@ impl AppState {
         self.refresh_images();
         let id = self.keep_preview(preview)?;
         self.ui.selected_job = Some(id);
+        Ok(())
+    }
+
+    pub(super) fn stop_preview(&mut self, kind: PreviewKind) -> Result<(), String> {
+        if self.preview_context.active == Some(kind) {
+            self.cancel_interactive();
+        } else if let Some(engine) = self.engine.as_mut() {
+            self.previews.control(kind, "cancel", engine)?;
+        }
         Ok(())
     }
 

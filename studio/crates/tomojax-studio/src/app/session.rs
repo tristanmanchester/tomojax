@@ -157,6 +157,19 @@ impl AppState {
         })
     }
 
+    pub(super) fn session_startup(&mut self, enabled: bool) -> Result<(), String> {
+        let engine = self.engine.as_mut().ok_or("The session is disconnected")?;
+        engine.request(json!({"type":"session_startup","enabled":enabled}), None)?;
+        Ok(())
+    }
+
+    pub(crate) fn can_control_startup(&self) -> bool {
+        self.engine
+            .as_ref()
+            .and_then(Engine::ready)
+            .is_some_and(|r| r.capabilities.iter().any(|c| c == "session_startup"))
+    }
+
     pub(crate) fn connection_status(&self) -> String {
         let name = self.remote_project().unwrap_or("the connection");
         match self.session_waiting() {
@@ -320,8 +333,11 @@ impl AppState {
                     .executor_said
                     .take()
                     .or_else(|| detail.as_str().map(str::to_owned));
-                self.model.backend.status =
-                    format!("{STOPPED}: {}", reason.as_deref().unwrap_or("restarting"));
+                self.model.backend.status = if detail.as_str() == Some("Session startup canceled") {
+                    format!("{STOPPED} · startup canceled")
+                } else {
+                    format!("{STOPPED}: {}", reason.as_deref().unwrap_or("restarting"))
+                };
                 // The worker still reads stored planes, so the panes keep their pictures and
                 // navigation goes on. Only what the executor made (previews, live frames) goes.
                 self.live.disconnected();

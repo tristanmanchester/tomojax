@@ -51,6 +51,11 @@ impl AppState {
             PlaneKind::Sinogram => (1, self.ui.display.sinogram_row),
             _ => (0, 0),
         };
+        let index = if self.correction_cursor(self.ui.main_view).is_some() {
+            0
+        } else {
+            index
+        };
         if let Err(error) = self.view_plane(
             6,
             self.resolved(array),

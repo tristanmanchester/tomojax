@@ -182,10 +182,16 @@ struct Slot {
 }
 
 enum Pending {
-    Source(String),
+    Source(String, JobProgress),
     Preview(Box<Submission>),
     Status,
     Cleanup,
+}
+
+impl Pending {
+    fn reports_progress(&self) -> bool {
+        matches!(self, Self::Source(..) | Self::Preview(_))
+    }
 }
 
 struct Submission {
@@ -305,6 +311,37 @@ impl Previews {
             .map(|slot| slot.status.clone())
             .unwrap_or_default()
     }
+    /// Pending intents and the current task of their own read or computation.
+    pub fn activity(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            PreviewKind,
+            PreviewPhase,
+            Option<&crate::progress::TaskProgress>,
+        ),
+    > {
+        self.slots
+            .iter()
+            .filter(|(_, slot)| slot.status.phase.pending())
+            .map(|(&kind, slot)| {
+                let intent = slot.intent.as_ref();
+                let request = intent.and_then(|i| i.request.as_ref()).or_else(|| {
+                    let source = self.sources.entries.get(&intent?.source)?;
+                    if let SourceState::Opening(id) = &source.state {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                });
+                let task = match request.and_then(|id| self.pending.get(id)) {
+                    Some(Pending::Preview(s)) => s.telemetry.current(),
+                    Some(Pending::Source(_, progress)) => progress.current(),
+                    _ => None,
+                };
+                (kind, slot.status.phase, task)
+            })
+    }
     pub fn has_priority_work(&self) -> bool {
         self.slots.values().any(|slot| slot.status.phase.pending())
     }
@@ -365,7 +402,8 @@ impl Previews {
             ) {
                 Ok(id) => {
                     source.state = SourceState::Opening(id.clone());
-                    self.pending.insert(id, Pending::Source(key.clone()));
+                    self.pending
+                        .insert(id, Pending::Source(key.clone(), Default::default()));
                 }
                 Err(error) => source.state = SourceState::Failed(error),
             }
@@ -431,10 +469,7 @@ impl Previews {
                 }
             }
         }
-        let needs_status = self
-            .pending
-            .values()
-            .any(|pending| matches!(pending, Pending::Source(_) | Pending::Preview(_)));
+        let needs_status = self.pending.values().any(Pending::reports_progress);
         if needs_status
             && Instant::now() >= self.next_status
             && !self

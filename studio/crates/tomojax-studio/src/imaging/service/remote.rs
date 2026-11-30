@@ -170,7 +170,10 @@ impl Remote {
             let Some((axis, index)) = request.key.plane else {
                 continue;
             };
-            if matches!(slot.status, ImagingStatus::Error(_) | ImagingStatus::Ready) {
+            if !matches!(
+                slot.status,
+                ImagingStatus::Loading | ImagingStatus::Refining
+            ) {
                 continue;
             }
             let pane = self.panes.entry(id).or_default();
@@ -230,6 +233,9 @@ impl Remote {
     }
 
     pub(super) fn receive(&mut self, response: Response, stale: bool) -> Option<Response> {
+        if !response.terminal() {
+            return Some(response);
+        }
         let Some(flight) = response.request().and_then(|id| self.flights.remove(id)) else {
             return Some(response);
         };
@@ -283,6 +289,17 @@ impl Remote {
                 .artifacts()
                 .any(|a| artifacts.contains(a))
         })
+    }
+
+    pub(super) fn cancel(&mut self, slot: u32, engine: Option<&mut Engine>) {
+        self.clear(slot);
+        if let Some(engine) = engine {
+            for (id, flight) in &self.flights {
+                if flight.request.slot == slot {
+                    let _ = engine.control(id, "cancel");
+                }
+            }
+        }
     }
 
     pub(super) fn clear(&mut self, slot: u32) {

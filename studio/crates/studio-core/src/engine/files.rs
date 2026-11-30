@@ -10,13 +10,14 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc};
 
 #[derive(Default)]
 struct Routes {
     next: u64,
     pending: HashMap<String, mpsc::Sender<Response>>,
     downloads: HashMap<String, Result<Upload, String>>,
+    progress: HashMap<String, (Arc<AtomicBool>, crate::progress::JobProgress)>,
     closed: bool,
 }
 
@@ -35,13 +36,14 @@ impl FileReads {
     }
 
     fn send(&self, command: Value) -> Result<(String, mpsc::Receiver<Response>), String> {
-        self.start(command, None)
+        self.start(command, None, None)
     }
 
     fn start(
         &self,
         command: Value,
         download: Option<Upload>,
+        owner: Option<&Arc<AtomicBool>>,
     ) -> Result<(String, mpsc::Receiver<Response>), String> {
         let (send, receive) = mpsc::channel();
         let mut routes = self.routes.locked();
@@ -58,6 +60,11 @@ impl FileReads {
             .map_err(|e| e.to_string())?;
         if let Some(stage) = download {
             routes.downloads.insert(id.clone(), Ok(stage));
+        }
+        if let Some(owner) = owner {
+            routes
+                .progress
+                .insert(id.clone(), (owner.clone(), Default::default()));
         }
         routes.pending.insert(id.clone(), send);
         Ok((id, receive))
@@ -91,7 +98,8 @@ impl FileReads {
         destination: &Path,
     ) -> Result<(), String> {
         let stage = Upload::download(destination.into(), size).map_err(|e| e.to_string())?;
-        let (id, receive) = self.start(json!({"type":"download","path":source}), Some(stage))?;
+        let (id, receive) =
+            self.start(json!({"type":"download","path":source}), Some(stage), None)?;
         let terminal = receive.recv();
         let stage = self.routes.locked().downloads.remove(&id);
         let result = Self::result(terminal.map_err(|_| "The file connection closed")?)?;
@@ -164,16 +172,16 @@ impl FileReads {
         result
     }
 
-    pub fn copy(
+    pub fn request_cancelable(
         &self,
         command: Value,
-        canceled: &std::sync::atomic::AtomicBool,
-    ) -> Result<(), String> {
-        let (id, receive) = self.send(command)?;
+        canceled: &Arc<AtomicBool>,
+    ) -> Result<ResultValue, String> {
+        let (id, receive) = self.start(command, None, Some(canceled))?;
         let mut stopping = false;
         loop {
             match receive.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(response) => return Self::result(response).map(|_| ()),
+                Ok(response) => return Self::result(response),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(
                         "Lost the connection to the files. Reconnect, then try again.".into(),
@@ -198,14 +206,32 @@ impl FileReads {
         }
     }
 
+    pub fn current_progress(
+        &self,
+        owner: &Arc<AtomicBool>,
+    ) -> Option<crate::progress::TaskProgress> {
+        self.routes
+            .locked()
+            .progress
+            .values()
+            .find(|(token, _)| Arc::ptr_eq(token, owner))
+            .and_then(|(_, p)| p.current().cloned())
+    }
+
     pub(super) fn route(&self, response: Response) -> Option<Response> {
         if let Some(id) = response.request()
             && id.starts_with("file-")
         {
-            if response.terminal()
-                && let Some(send) = self.routes.locked().pending.remove(id)
-            {
-                let _ = send.send(response);
+            let mut routes = self.routes.locked();
+            if let Response::Progress { record, .. } = &response {
+                if let Some((_, progress)) = routes.progress.get_mut(id) {
+                    progress.apply(id, record);
+                }
+            } else if response.terminal() {
+                routes.progress.remove(id);
+                if let Some(send) = routes.pending.remove(id) {
+                    let _ = send.send(response);
+                }
             }
             return None;
         }
@@ -216,5 +242,39 @@ impl FileReads {
         let mut routes = self.routes.locked();
         routes.closed = true;
         routes.pending.clear();
+        routes.progress.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_file_reads_keep_their_own_progress_until_the_terminal() {
+        let (writer, _reader) = mpsc::sync_channel(4);
+        let files = FileReads::new(writer);
+        let first = Arc::new(AtomicBool::new(false));
+        let second = Arc::new(AtomicBool::new(false));
+        let (id, _one) = files
+            .start(json!({"type":"copy"}), None, Some(&first))
+            .unwrap();
+        let (_other, _two) = files
+            .start(json!({"type":"copy"}), None, Some(&second))
+            .unwrap();
+        let started = json!({"type":"progress","request":id,"record":{
+            "schema":2,"event":"started","task":1,"time":0.0,"name":"copy",
+            "label":"Copying scan files","total":4096,"unit":"bytes"
+        }});
+        assert!(
+            files
+                .route(serde_json::from_value(started).unwrap())
+                .is_none()
+        );
+        assert_eq!(files.current_progress(&first).unwrap().total, Some(4096));
+        assert!(files.current_progress(&second).is_none());
+        let end = json!({"type":"result","request":id,"result":{"type":"ack"}});
+        assert!(files.route(serde_json::from_value(end).unwrap()).is_none());
+        assert!(files.current_progress(&first).is_none());
     }
 }

@@ -299,7 +299,21 @@ def test_queued_launcher_serves_files_and_is_reaped_on_eof(tmp_path):
         client.send("status", "status")
         assert client.terminal("status")["result"]["executor"]["state"] == "starting"
         check_files(client, path, "starting")
+        first = int(launcher.with_suffix(".pid").read_text())
+        client.send("cancel-start", "session_startup", enabled=False)
+        assert client.terminal("cancel-start")["result"]["type"] == "ack"
+        client.send("stopped", "status")
+        assert (
+            client.terminal("stopped")["result"]["executor"]["detail"] == "Session startup canceled"
+        )
+        assert not os.path.exists(f"/proc/{first}")
+        check_files(client, path, "canceled")
+        client.send("restart", "session_startup", enabled=True)
+        assert client.terminal("restart")["result"]["type"] == "ack"
+        while client.read().get("detail") != "waiting for resources":
+            pass
         pid = int(launcher.with_suffix(".pid").read_text())
+        assert pid != first
     assert not os.path.exists(f"/proc/{pid}")
 
 

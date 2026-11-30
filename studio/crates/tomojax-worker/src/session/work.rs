@@ -31,11 +31,36 @@ impl Session {
                 let _ = send.send(Event::Done(id, sequence, Err(anyhow::anyhow!("canceled"))));
                 return;
             }
-            let result = work.run(&cancel, |n| {
-                let _ = send.send(Event::Progress(id.clone(), sequence, n));
+            let start = std::time::Instant::now();
+            let mut last = start;
+            let result = work.run(&cancel, |done, total| {
+                let time = start.elapsed().as_secs_f64();
+                let record = if done == 0 {
+                    json!({"schema":2,"event":"started","task":1,"time":time,"parent":null,
+                           "name":"copy","label":"Copying scan files","unit":"bytes","total":total})
+                } else {
+                    if last.elapsed().as_millis() < 100 && total != Some(done) {
+                        return;
+                    }
+                    last = std::time::Instant::now();
+                    let eta = total.map(|n| n.saturating_sub(done) as f64 * time / done as f64);
+                    json!({"schema":2,"event":"advanced","task":1,"time":time,"done":done,
+                           "total":total,"eta":eta,"metrics":{}})
+                };
+                let _ = send.send(Event::Progress(id.clone(), sequence, record));
             });
             let _ = send.send(Event::Done(id, sequence, result));
         })
+    }
+
+    pub fn progress(&mut self, id: &str, sequence: u64, record: Value) {
+        if let Some(a) = self.active.get(id)
+            && a.sequence == sequence
+        {
+            self.out.send(
+                json!({"type":"progress","request":id,"channel":a.reply.channel,"record":record}),
+            );
+        }
     }
 
     pub(super) fn prepare(
@@ -130,7 +155,7 @@ pub enum Output {
     Stream(Payload),
 }
 impl Work {
-    fn run(self, cancel: &AtomicBool, progress: impl FnMut(u64)) -> Result<Output> {
+    fn run(self, cancel: &AtomicBool, progress: impl FnMut(u64, Option<u64>)) -> Result<Output> {
         Ok(match self {
             Work::Site(service, command) => {
                 let site = service.site()?;

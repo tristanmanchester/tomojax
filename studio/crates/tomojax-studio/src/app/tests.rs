@@ -2018,9 +2018,10 @@ fn ready_workspace_capture() {
     state.refresh_images();
     drive(&mut state, |s| {
         s.model.validation.phase == validation::Phase::Valid
-            && [PlaneKind::Projection, PlaneKind::Sinogram]
-                .iter()
-                .all(|kind| s.model.planes.get(kind).is_some_and(|p| p.available))
+            && s.model
+                .planes
+                .get(&s.ui.main_view)
+                .is_some_and(|p| p.available)
     });
     capture_native_viewport(state, &path, &size, &scale);
 }

@@ -534,6 +534,37 @@ impl Imaging {
         }
     }
 
+    pub fn pending_reads(&self) -> impl Iterator<Item = u32> + '_ {
+        self.slots
+            .iter()
+            .filter(|(_, slot)| {
+                matches!(
+                    slot.status,
+                    ImagingStatus::Loading | ImagingStatus::Refining
+                )
+            })
+            .map(|(&id, _)| id)
+    }
+
+    pub fn cancel_read(&mut self, id: u32, engine: Option<&mut Engine>) {
+        if let Some(remote) = &mut self.remote {
+            remote.cancel(id, engine);
+        }
+        let mut inbox = self.shared.inbox.locked();
+        inbox.desired.remove(&id);
+        inbox.pending.remove(&id);
+        if let Some(slot) = self.slots.get_mut(&id) {
+            self.next_generation += 1;
+            slot.request.generation = self.next_generation;
+            slot.request.lineage = self.next_generation;
+            slot.status = if slot.asset.is_some() {
+                ImagingStatus::Ready
+            } else {
+                ImagingStatus::Idle
+            };
+        }
+    }
+
     pub fn clear(&mut self, slot: u32) {
         if let Some(remote) = &mut self.remote {
             remote.clear(slot);

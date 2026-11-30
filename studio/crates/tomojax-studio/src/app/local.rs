@@ -6,11 +6,12 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
-pub(super) const CANCELED: &str = "Canceled while copying files";
+pub(super) const CANCELED: &str = "Canceled";
 pub(super) type Cancellation = Arc<AtomicBool>;
 
 pub(super) struct LocalTask {
     pub job: Option<String>,
+    label: Option<String>,
     pub canceled: Cancellation,
     pub thread: JoinHandle<()>,
 }
@@ -54,6 +55,29 @@ pub(super) struct LocalMessage {
 }
 
 impl AppState {
+    pub(crate) fn file_activity(&self) -> Vec<(&str, &str, Option<crate::progress::TaskProgress>)> {
+        let files = self.engine.as_ref().map(Engine::files);
+        let mut rows: Vec<_> = self
+            .local_tasks
+            .iter()
+            .filter_map(|(id, task)| {
+                let label = task.label.as_deref()?;
+                let progress = files
+                    .as_ref()
+                    .and_then(|f| f.current_progress(&task.canceled));
+                Some((id.as_str(), label, progress))
+            })
+            .collect();
+        rows.sort_unstable_by(|a, b| (a.1, a.0).cmp(&(b.1, b.0)));
+        rows
+    }
+
+    pub(super) fn cancel_file_task(&self, id: &str) {
+        if let Some(task) = self.local_tasks.get(id) {
+            task.canceled.store(true, Ordering::Release);
+        }
+    }
+
     pub(super) fn file_reads(&mut self) -> Option<studio_core::engine::FileReads> {
         if self.engine.is_none() {
             self.start_engine();
@@ -64,6 +88,15 @@ impl AppState {
     pub(super) fn spawn_local(
         &mut self,
         job: Option<String>,
+        work: impl FnOnce(Cancellation) -> LocalEvent + Send + 'static,
+    ) {
+        self.start_local(job, None, work);
+    }
+
+    pub(super) fn start_local(
+        &mut self,
+        job: Option<String>,
+        label: Option<String>,
         work: impl FnOnce(Cancellation) -> LocalEvent + Send + 'static,
     ) {
         let task = project::new_id("io");
@@ -86,6 +119,7 @@ impl AppState {
             task,
             LocalTask {
                 job,
+                label,
                 canceled,
                 thread,
             },
@@ -140,14 +174,14 @@ pub(super) fn copy(
     destination: &Path,
     sources: Vec<Value>,
     documents: Value,
-    canceled: &AtomicBool,
+    canceled: &Cancellation,
 ) -> Result<(), String> {
     check_cancel(canceled)?;
-    let result = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?.copy(
+    let result = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?.request_cancelable(
         json!({"type":"copy","destination":destination,"sources":sources,"documents":documents}),
         canceled,
     );
-    result.map_err(|error| {
+    result.map(|_| ()).map_err(|error| {
         if canceled.load(Ordering::Acquire) {
             CANCELED.into()
         } else {
@@ -167,18 +201,27 @@ pub(super) fn stored(
     path: &Path,
     sample_cache: Option<&Path>,
     inspection: Option<&Value>,
+    canceled: &Cancellation,
 ) -> Result<Option<HeaderMetadata>, String> {
     let files = files.ok_or("Lost the connection to the files. Reconnect, then try again.")?;
     let mut command = json!({"type":"stored","path":path});
     if let Some(report) = inspection {
         command["inspection"] = report.clone();
     }
-    let mut reply = files.request(command)?;
+    let read = |command| {
+        check_cancel(canceled)?;
+        let result = files.request_cancelable(command, canceled);
+        check_cancel(canceled)?;
+        result
+    };
+    let mut reply = read(command)?;
     // An image stack shows a sample while its question is answered.
     if let Some(sample_cache) = sample_cache
         && matches!(&reply, ResultValue::Stored {kind:Some(kind),..} if kind == "image_stack")
     {
-        reply = files.request(json!({"type":"read_image_stack","path":path,"cache":sample_cache,"settings":{"sample":true}}))?;
+        reply = read(
+            json!({"type":"read_image_stack","path":path,"cache":sample_cache,"settings":{"sample":true}}),
+        )?;
     }
     let ResultValue::Stored {
         kind,
@@ -199,7 +242,7 @@ pub(super) fn copy_acquisition(
     path: &Path,
     folder: bool,
     inputs: &Path,
-    canceled: &std::sync::atomic::AtomicBool,
+    canceled: &Cancellation,
 ) -> Result<PathBuf, String> {
     let name = path.file_name().ok_or("Missing acquisition name")?;
     let source = if !folder && !project::holds_whole_acquisition(path) {

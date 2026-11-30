@@ -50,7 +50,6 @@ use durable::{JobSession, Pending};
 use local::{CANCELED, LocalEvent, LocalMessage, LocalTask, check_cancel};
 
 /// The local-task key of copies into a project, which **Cancel copy** stops.
-const IMPORT_COPY: &str = "import-copy";
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -476,33 +475,7 @@ impl AppState {
                 intent,
                 result,
             } => {
-                self.metadata_pending = self.metadata_pending.saturating_sub(1);
-                if !self
-                    .project
-                    .as_ref()
-                    .and_then(|p| p.document.asset(&id))
-                    .is_some_and(|a| a.intent == intent)
-                {
-                    return;
-                }
-                match result {
-                    Ok(Some((kind, arrays, report))) => {
-                        self.record_read(&id, Ok((kind, arrays)), report);
-                    }
-                    Ok(None) if inspect_if_unknown => self.imports.push_back((id, intent)),
-                    Ok(None) => {}
-                    Err(error) => {
-                        if let Some(asset) = self
-                            .project
-                            .as_mut()
-                            .and_then(|p| p.document.asset_mut(&id))
-                        {
-                            asset.issue = Some(error.clone());
-                        }
-                        self.model.error = Some(error);
-                        self.mark_dirty();
-                    }
-                }
+                self.metadata_read(&id, intent, inspect_if_unknown, result);
             }
         }
     }

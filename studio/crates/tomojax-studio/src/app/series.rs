@@ -547,7 +547,7 @@ fn discover_files(
     folder: &WorkerPath,
     known: &BTreeSet<WorkerPath>,
     previous: Option<&BTreeMap<WorkerPath, (u64, Option<u64>)>>,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &local::Cancellation,
 ) -> Result<Discovery, String> {
     let mut discovery = Discovery::default();
     let mut after = None;
@@ -579,7 +579,7 @@ fn discover_files(
             if previous.is_some_and(|seen| seen.get(&path) != Some(&stamp)) {
                 continue;
             }
-            match scan_header(&files, &path) {
+            match scan_header(&files, &path, cancel) {
                 Ok(Some(header)) => discovery.scans.push(Discovered {
                     path,
                     modified_ms,
@@ -601,12 +601,13 @@ fn discover_files(
 fn scan_header(
     files: &FileReads,
     path: &WorkerPath,
+    cancel: &local::Cancellation,
 ) -> Result<Option<local::HeaderMetadata>, String> {
-    let header = match local::stored(Some(files.clone()), path.lexical(), None, None)? {
+    let header = match local::stored(Some(files.clone()), path.lexical(), None, None, cancel)? {
         Some(header) => Some(header),
         None => {
             let ResultValue::Output(result) =
-                files.request(json!({"type":"inspect","path":path}))?
+                files.request_cancelable(json!({"type":"inspect","path":path}), cancel)?
             else {
                 return Err("Expected a scan inspection".into());
             };
@@ -616,7 +617,13 @@ fn scan_header(
             if report.pointer("/projection/found").and_then(Value::as_bool) != Some(true) {
                 return Ok(None);
             }
-            local::stored(Some(files.clone()), path.lexical(), None, Some(report))?
+            local::stored(
+                Some(files.clone()),
+                path.lexical(),
+                None,
+                Some(report),
+                cancel,
+            )?
         }
     };
     Ok(header.filter(|(kind, _, _)| matches!(kind.as_str(), "scan" | "frames" | "simulation")))

@@ -52,6 +52,7 @@ impl AppState {
                 | UiAction::StackRole(_)
                 | UiAction::AutoWindow
                 | UiAction::SetColormap(_)
+                | UiAction::CancelImageRead(_)
                 | UiAction::SetInvert(_)
                 | UiAction::SetSlice { .. }
                 | UiAction::StepImage { .. }
@@ -111,6 +112,22 @@ impl AppState {
             }
         }
         tx.wake_after(Duration::from_millis(450));
+    }
+
+    fn set_detector_index(&mut self, kind: PlaneKind, index: usize) {
+        let axis = usize::from(kind == PlaneKind::Sinogram);
+        let count = self
+            .correction_cursor(kind)
+            .map(|(_, count)| count)
+            .or_else(|| self.active_projections()?.shape.get(axis).copied())
+            .unwrap_or(1);
+        let index = index.min(count.saturating_sub(1));
+        if kind == PlaneKind::Sinogram {
+            self.center_sinogram = false;
+            self.ui.display.sinogram_row = index;
+        } else {
+            self.ui.display.projection_index = index;
+        }
     }
 
     fn action(&mut self, action: UiAction, tx: &mut Tx) -> Result<(), String> {
@@ -242,6 +259,10 @@ impl AppState {
                 self.request_interactive(&operation)?;
             }
             UiAction::KeepPreview => self.keep_interactive()?,
+            UiAction::CancelFileTask(id) => self.cancel_file_task(&id),
+            UiAction::CancelImageRead(slot) => self.imaging.cancel_read(slot, self.engine.as_mut()),
+            UiAction::SessionStartup(enabled) => self.session_startup(enabled)?,
+            UiAction::StopPreview(kind) => self.stop_preview(kind)?,
             UiAction::CancelPreview => self.cancel_interactive(),
             UiAction::SetPreviewIndex(index) => {
                 self.ui
@@ -422,19 +443,9 @@ impl AppState {
             }
             UiAction::StepImage { view, delta } => self.step_image(view, delta, tx)?,
             UiAction::SetProjectionIndex(index) => {
-                let count = self
-                    .active_projections()
-                    .and_then(|a| a.shape.first().copied())
-                    .unwrap_or(1);
-                self.ui.display.projection_index = index.min(count.saturating_sub(1));
+                self.set_detector_index(PlaneKind::Projection, index)
             }
-            UiAction::SetSinogramRow(index) => {
-                let count = self
-                    .active_projections()
-                    .and_then(|a| a.shape.get(1).copied())
-                    .unwrap_or(1);
-                self.ui.display.sinogram_row = index.min(count.saturating_sub(1));
-            }
+            UiAction::SetSinogramRow(index) => self.set_detector_index(PlaneKind::Sinogram, index),
             UiAction::SetCrosshair { plane, position } => self.crosshair(plane, position),
             UiAction::Pan { delta } => {
                 for (axis, value) in delta.iter().enumerate() {
@@ -520,9 +531,6 @@ impl AppState {
             }
             UiAction::CancelMeasurement => {
                 self.model.measurements.retain(|m| m.id != "draft");
-            }
-            UiAction::CancelCopies => {
-                self.cancel_local(IMPORT_COPY);
             }
             UiAction::ClearMeasurements => {
                 self.model

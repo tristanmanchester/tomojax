@@ -24,6 +24,7 @@ mod resources;
 mod series;
 mod shortcuts;
 mod stack;
+mod status;
 pub mod steps;
 #[cfg(test)]
 mod tests;
@@ -86,7 +87,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     result = result
         .child(body)
         .child(separator())
-        .child(statusbar(state));
+        .child(status::statusbar(state));
     if state.files.creating && matches!(state.files.panel, crate::app::files::Panel::Connections) {
         return result.child(files::new_project(state));
     }
@@ -609,61 +610,4 @@ fn tree_label<'a>(state: &AppState, asset: &'a AssetView) -> &'a str {
         .and_then(|rest| rest.strip_prefix(" · "))
         .filter(|rest| !rest.is_empty())
         .unwrap_or(&asset.name)
-}
-
-fn statusbar(state: &AppState) -> El {
-    let status = if state.model.status.is_empty() {
-        "Create or open a project"
-    } else {
-        &state.model.status
-    };
-    let mut bar = row()
-        .key("statusbar")
-        .role("status")
-        .h(28.)
-        .w_full()
-        .px(16.)
-        .gap(8.)
-        .items_center()
-        .fill(paper())
-        .child(status_dot(if state.model.backend.ready {
-            forest()
-        } else {
-            muted()
-        }))
-        .child(label(status, 11., muted()).shrink().min_w(0.).truncate())
-        .child(spacer());
-    if state.copying > 0 {
-        bar = bar
-            .child(label(
-                format!(
-                    "Copying {} scan file{} into the project",
-                    state.copying,
-                    if state.copying == 1 { "" } else { "s" }
-                ),
-                11.,
-                muted(),
-            ))
-            .child(
-                quiet_button("cancel-copy", "Cancel copy", false, |s, tx| {
-                    s.dispatch(UiAction::CancelCopies, tx)
-                })
-                .h(24.),
-            );
-    }
-    if let Some(project) = &state.model.project {
-        let (text, tone) = if project.save_error.is_some() {
-            ("Autosave failed", error())
-        } else if project.saving {
-            ("Saving project…", muted())
-        } else if project.dirty {
-            ("Changes pending", muted())
-        } else {
-            ("Project saved", muted())
-        };
-        bar = bar.child(
-            label(text, 11., tone).help(project.save_error.as_deref().unwrap_or(&project.path)),
-        );
-    }
-    bar
 }

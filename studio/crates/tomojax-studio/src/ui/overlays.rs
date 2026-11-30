@@ -396,10 +396,14 @@ pub fn jobs_drawer(state: &AppState) -> El {
     if state.live.frame().is_some() || state.live.loading() {
         rows = rows.child(super::progress::live(state, true));
     }
-    if jobs.is_empty() {
+    let transient = super::status::transient_rows(state);
+    if jobs.is_empty() && transient.is_empty() {
         rows = rows.child(help(
             "Nothing is running. Queued jobs and their progress show here.",
         ));
+    }
+    for line in transient {
+        rows = rows.child(line);
     }
     // Work still going first, then what stopped and needs a decision.
     let (going, stopped): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|j| {

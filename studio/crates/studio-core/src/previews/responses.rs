@@ -35,7 +35,12 @@ impl Previews {
                     self.apply_status();
                 }
             }
-            Pending::Source(key) => self.source_response(key, &request, response, stale),
+            Pending::Source(key, telemetry) => {
+                if !stale && let Response::Progress { record, .. } = &response {
+                    telemetry.apply(&request, record);
+                }
+                self.source_response(key, &request, response, stale);
+            }
             Pending::Preview(submission) => {
                 let kind = submission.kind;
                 let current = self.slots.get_mut(&kind).filter(|slot| {

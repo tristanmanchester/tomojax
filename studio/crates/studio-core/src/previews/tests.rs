@@ -218,3 +218,22 @@ fn explicit_form_inputs_remain_warm_while_only_two_idle_sources_are_cached() {
     changed.path = "/data/other-scan.nxs".into();
     assert_ne!(first, previews.ensure_input(changed).unwrap());
 }
+
+#[test]
+fn activity_counts_and_eta_belong_to_the_current_preview() {
+    let mut previews = Previews::default();
+    let kind = PreviewKind::Slice;
+    previews.request(kind, input(), json!({"index":0})).unwrap();
+    admitted(&mut previews, kind, "first");
+    for record in [
+        json!({"event":"started","schema":2,"task":1,"time":0.0,"name":"correct","label":"Calibrating","total":10,"unit":"views"}),
+        json!({"event":"advanced","schema":2,"task":1,"time":2.0,"done":4,"total":10,"eta":3.0,"metrics":{}}),
+    ] {
+        let response = serde_json::from_value(json!({"type":"progress","request":"first","channel":{"name":"preview.slice","revision":1},"record":record})).unwrap();
+        previews.consume(response, false);
+    }
+    let task = previews.activity().next().unwrap().2.unwrap();
+    assert_eq!((task.done, task.total, task.eta), (4, Some(10), Some(3.)));
+    previews.request(kind, input(), json!({"index":1})).unwrap();
+    assert!(previews.activity().next().unwrap().2.is_none());
+}

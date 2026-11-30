@@ -397,6 +397,7 @@ impl Engine {
                 | "fetch"
                 | "describe"
                 | "devices"
+                | "session_startup"
                 | "status"
                 | "control"
                 | "close"

@@ -78,7 +78,7 @@ enum Event {
     Gone(u64, String),
     Diagnostic(u64, String),
     Done(String, u64, Result<session::Output>),
-    Progress(String, u64, u64),
+    Progress(String, u64, serde_json::Value),
     Written(io::Result<()>),
 }
 

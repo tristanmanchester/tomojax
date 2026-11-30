@@ -593,6 +593,9 @@ fn session_section(state: &AppState) -> El {
         );
     if let Some(wait) = state.session_waiting() {
         let text = match wait {
+            SessionWait::Stopped if state.model.backend.status.ends_with("startup canceled") => {
+                "Session startup was canceled."
+            }
             SessionWait::Stopped => "Starting it again. Files and queued jobs stay available.",
             _ => "Files and queued jobs are available meanwhile.",
         };

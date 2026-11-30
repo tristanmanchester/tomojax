@@ -1,6 +1,37 @@
 use super::*;
 
 impl AppState {
+    pub(super) fn metadata_read(
+        &mut self,
+        id: &str,
+        intent: u64,
+        inspect_if_unknown: bool,
+        result: Result<Option<local::HeaderMetadata>, String>,
+    ) {
+        self.metadata_pending = self.metadata_pending.saturating_sub(1);
+        if !self
+            .project
+            .as_ref()
+            .and_then(|p| p.document.asset(id))
+            .is_some_and(|a| a.intent == intent)
+        {
+            return;
+        }
+        match result {
+            Ok(Some((kind, arrays, report))) => self.record_read(id, Ok((kind, arrays)), report),
+            Ok(None) if inspect_if_unknown => self.imports.push_back((id.to_owned(), intent)),
+            Ok(None) => {}
+            Err(error) if error == CANCELED => {}
+            Err(error) => {
+                if let Some(asset) = self.project.as_mut().and_then(|p| p.document.asset_mut(id)) {
+                    asset.issue = Some(error.clone());
+                }
+                self.model.error = Some(error);
+                self.mark_dirty();
+            }
+        }
+    }
+
     /// Records what a read of asset `id`'s file found (the header reader or the
     /// worker's inspection), then brings the view up to date: an Open & calibrate
     /// form still on the old kind follows the new one, and an active asset seen
@@ -94,15 +125,19 @@ impl AppState {
             self.copying += 1;
             let selection = selection.clone();
             let files = self.file_reads();
-            self.spawn_local(Some(IMPORT_COPY.into()), move |canceled| {
-                let result =
-                    local::copy_acquisition(files, &path, asset.folder, &inputs, &canceled);
-                LocalEvent::Copied {
-                    asset,
-                    result,
-                    selection,
-                }
-            });
+            self.start_local(
+                None,
+                Some(format!("Copying {}", asset.name)),
+                move |canceled| {
+                    let result =
+                        local::copy_acquisition(files, &path, asset.folder, &inputs, &canceled);
+                    LocalEvent::Copied {
+                        asset,
+                        result,
+                        selection,
+                    }
+                },
+            );
         }
         self.ui.workspace = Workspace::Prepare;
         if let Some(id) = metadata.last() {
@@ -131,16 +166,25 @@ impl AppState {
         let asset = id.to_owned();
         let files = self.file_reads();
         self.metadata_pending += 1;
-        self.spawn_local(None, move |canceled| {
-            let result = check_cancel(&canceled)
-                .and_then(|()| local::stored(files, path.lexical(), Some(&cache), None));
-            LocalEvent::Metadata {
-                inspect_if_unknown,
-                asset,
-                intent,
-                result,
-            }
-        });
+        self.start_local(
+            None,
+            Some(format!(
+                "Reading scan details for {}",
+                path.lexical()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            )),
+            move |canceled| {
+                let result = local::stored(files, path.lexical(), Some(&cache), None, &canceled);
+                LocalEvent::Metadata {
+                    inspect_if_unknown,
+                    asset,
+                    intent,
+                    result,
+                }
+            },
+        );
     }
 
     pub(super) fn submit_imports(&mut self) {

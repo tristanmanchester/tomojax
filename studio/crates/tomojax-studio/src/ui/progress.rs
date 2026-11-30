@@ -468,7 +468,7 @@ fn format_value(value: &serde_json::Value) -> String {
         })
 }
 
-fn task_count(task: &TaskProgress) -> String {
+pub(super) fn task_count(task: &TaskProgress) -> String {
     let count = task
         .total
         .map(|total| format!("{} / {total} {}", task.done, task.unit))

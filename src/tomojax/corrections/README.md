@@ -233,7 +233,9 @@ an 8,000-view 2160 × 2560 streamed Fourier reconstruction on one V100S, `Rings(
 adds about 10 s on a half turn and 20 s on a full turn, with ~15 MiB extra GPU
 memory ([ring measurements](../../../docs/measurements.md#automatic-corrections)).
 Because it acts on whole detector rows, it runs inside `tj.reconstruct_slabs`
-on bands of rows, and `Frames.corrected` fits it on blocks of rows and then
+on bands of rows. Studio shows its effect in **Sinogram** and **Slice**. **Frames** shows the whole detector with the per-frame corrections.
+
+`Frames.corrected` fits ring suppression on blocks of rows and then
 corrects view by view ([correction timing](../../../docs/measurements.md#correcting-a-raw-scan-on-its-own)).
 
 Built-in angular geometries order views by angle within each trajectory and keep
