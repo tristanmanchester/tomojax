@@ -17,19 +17,21 @@ struct Flight {
 
 #[derive(Default)]
 struct Registration {
-    source: Option<(u64, Arc<str>)>,
+    source: Option<(u64, Arc<ArrayDescriptor>)>,
     axes: reader::CoordinateVectors,
 }
 
 impl Registration {
-    fn axes(&mut self, key: &Key) -> &mut reader::CoordinateVectors {
-        if self
-            .source
-            .as_ref()
-            .is_none_or(|(epoch, source)| *epoch != key.epoch || *source != key.source)
-        {
+    fn axes(
+        &mut self,
+        epoch: u64,
+        descriptor: &Arc<ArrayDescriptor>,
+    ) -> &mut reader::CoordinateVectors {
+        if self.source.as_ref().is_none_or(|(old_epoch, old)| {
+            *old_epoch != epoch || old.axes != descriptor.axes || old.shape != descriptor.shape
+        }) {
             self.axes = Default::default();
-            self.source = Some((key.epoch, key.source.clone()));
+            self.source = Some((epoch, descriptor.clone()));
         }
         &mut self.axes
     }
@@ -50,7 +52,7 @@ impl Flight {
             &self.selection,
             values,
             self.encoding != Encoding::Jpeg,
-            registration.axes(&self.request.key),
+            registration.axes(self.request.key.epoch, &self.request.descriptor),
         )?;
         Ok(Asset::Plane(Arc::new(data)))
     }
@@ -155,7 +157,8 @@ impl Remote {
         engine: &mut Engine,
         slots: &mut HashMap<u32, Slot>,
         windows: &[Option<[f32; 2]>],
-        first: Option<u32>,
+        priority: PlanePriority,
+        waiting: bool,
     ) -> bool {
         if engine.lifecycle() != &Lifecycle::Ready {
             return false;
@@ -163,7 +166,7 @@ impl Remote {
         self.leases.retain(|flight| flight.strong_count() > 0);
         let mut changed = false;
         for (&id, slot) in slots {
-            if first.is_some_and(|first| first != id) {
+            if waiting && !priority.includes(id) {
                 continue;
             }
             let request = &slot.request;
@@ -179,6 +182,14 @@ impl Remote {
             let pane = self.panes.entry(id).or_default();
             let Some(encoding) = pane.stream.next(request.generation) else {
                 continue;
+            };
+            // Both halves of a computed curtain come from fresh artifacts. Read their
+            // common display grid once, without a separate JPEG pass over each file.
+            let encoding = if matches!(priority, PlanePriority::Curtain(pair) if pair.contains(&id))
+            {
+                Encoding::Float32
+            } else {
+                encoding
             };
             let encoding = if encoding == Encoding::Float32
                 && pane.compact
@@ -326,24 +337,34 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn registration_reuses_vectors_only_in_the_same_source_and_epoch() {
-        use super::{Encoding, Key, Registration};
+    fn registration_reuses_shared_coordinates_until_the_grid_or_connection_changes() {
+        use super::{ArrayDescriptor, Registration};
+        use std::sync::Arc;
         let mut reg = Registration::default();
-        let mut key = Key {
-            epoch: 4,
-            source: "a".into(),
-            plane: Some((2, 3)),
-            edge: 1024,
-            encoding: Encoding::Float32,
+        let mut desc = Arc::new(
+            serde_json::from_value::<ArrayDescriptor>(serde_json::json!({
+                "storage":{"type":"npy","path":"before"}, "shape":[2], "dtype":"<f4",
+                "axes":[{"name":"view","frame":"acquisition","unit":"degree",
+                    "coordinates":{"type":"coordinates","values":{"type":"npy","path":"angles"}}}],
+                "unit":"1","domain":"line_integrals"
+            }))
+            .unwrap(),
+        );
+        let window = || Some(super::reader::CoordinateWindow::new(0, 1, [0.0].into()));
+        reg.axes(4, &desc)[0] = window();
+        Arc::make_mut(&mut desc).storage = studio_core::protocol::Storage::Npy {
+            path: "after".into(),
+            artifact: None,
         };
-        reg.axes(&key)[0] = Some(super::reader::CoordinateWindow::new(0, 1, [0.0].into()));
-        key.plane = Some((0, 1));
-        assert!(reg.axes(&key)[0].is_some());
-        key.epoch += 1;
-        assert!(reg.axes(&key)[0].is_none());
-        reg.axes(&key)[0] = Some(super::reader::CoordinateWindow::new(0, 1, [0.0].into()));
-        key.source = "b".into();
-        assert!(reg.axes(&key)[0].is_none());
+        assert!(reg.axes(4, &desc)[0].is_some());
+        assert!(reg.axes(5, &desc)[0].is_none());
+        reg.axes(5, &desc)[0] = window();
+        Arc::make_mut(&mut desc).axes[0].coordinates =
+            studio_core::protocol::Coordinates::Uniform {
+                origin: 0.,
+                spacing: 1.,
+            };
+        assert!(reg.axes(5, &desc)[0].is_none());
     }
 
     #[test]

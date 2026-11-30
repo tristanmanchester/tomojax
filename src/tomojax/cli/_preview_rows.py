@@ -83,7 +83,12 @@ class DetectorPreview:
             self.prepared = cache[key]
 
     def band(
-        self, rows: tuple[int, int], steps: tuple[Step, ...], view: int | None = None
+        self,
+        rows: tuple[int, int],
+        steps: tuple[Step, ...],
+        view: int | None = None,
+        *,
+        slice_rows: dict[slice, CalibrationFrames] | None = None,
     ) -> interactive.CorrectionBand:
         item = self.item
         if view is not None:
@@ -112,12 +117,15 @@ class DetectorPreview:
         )
         windowed = row_window(counts, window)
         # Keep nonlocal correction steps on the bounded, batched path.
-        raw = (
-            windowed[:]
-            if windowed.shape[0] * windowed.shape[1] * windowed.shape[2] * windowed.dtype.itemsize
-            <= 256 << 20
-            else windowed
-        )
+        raw = windowed
+        if math.prod(windowed.shape) * windowed.dtype.itemsize <= 256 << 20:
+            if slice_rows is not None:
+                if window not in slice_rows:
+                    slice_rows.clear()
+                    slice_rows[window] = windowed[:]
+                raw = slice_rows[window]
+            else:
+                raw = windowed[:]
         prepared = prepared._replace(fields=prepared.fields.window(window))
         done = prepared.correct(
             raw,
@@ -138,7 +146,13 @@ class DetectorPreview:
             self.geometry.detector,
         )
 
-    def plane(self, index: int, steps: tuple[Step, ...]) -> tj.Scan:
+    def plane(
+        self,
+        index: int,
+        steps: tuple[Step, ...],
+        *,
+        slice_rows: dict[slice, CalibrationFrames] | None = None,
+    ) -> tj.Scan:
         """One physical z plane and its interpolation neighbours on an axial detector."""
         geometry = self.geometry
         detector, grid = geometry.detector, geometry.grid
@@ -147,7 +161,7 @@ class DetectorPreview:
         row = (z - detector.center[1]) / detector.dv + (detector.nv - 1) / 2
         first = max(0, min(math.floor(row) - 1, detector.nv - 1))
         stop = max(first + 1, min(math.ceil(row) + 2, detector.nv))
-        band = self.band((first, stop), steps)
+        band = self.band((first, stop), steps, slice_rows=slice_rows)
         if len(band.views) != len(geometry.angles):
             assert isinstance(geometry, tj.ParallelGeometry)
             geometry = replace(geometry, angles=np.asarray(geometry.angles)[band.views])

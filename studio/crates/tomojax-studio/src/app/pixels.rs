@@ -416,6 +416,14 @@ impl AppState {
     }
 
     pub(super) fn dispatch_planes(&mut self) -> bool {
+        use crate::imaging::PlanePriority;
+        let priority = if self.preview_curtain() {
+            PlanePriority::Curtain([6, self.split_right()])
+        } else if self.ui.workspace == Workspace::Compare {
+            PlanePriority::All
+        } else {
+            PlanePriority::Main(self.ui.main_view.mark())
+        };
         let Some(engine) = self.engine.as_mut() else {
             return false;
         };
@@ -423,8 +431,7 @@ impl AppState {
         if !self.ui.compare_linked {
             windows[7] = None;
         }
-        let primary = (self.ui.workspace != Workspace::Compare).then_some(self.ui.main_view.mark());
-        self.imaging.dispatch(engine, &windows, primary)
+        self.imaging.dispatch(engine, &windows, priority)
     }
 }
 

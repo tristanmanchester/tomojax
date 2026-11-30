@@ -2,8 +2,6 @@
 //! short, independent file reads. HDF5 supplies the offsets of its allocated chunks.
 use super::{Selection, sec2};
 use std::fs::File;
-use std::os::unix::fs::FileExt;
-use std::thread;
 
 pub(super) fn read<T: Copy + Send + From<u8> + From<u16> + From<f32>>(
     data: &hdf5::Dataset,
@@ -73,43 +71,10 @@ pub(super) fn gather<T: Copy + Send + From<u8>, const N: usize>(
     step: usize,
     convert: fn([u8; N]) -> T,
 ) -> Option<Vec<T>> {
-    let mut data = vec![0u8.into(); offsets.len() * columns];
-    // Overlap NFS round trips while keeping enough reads per lane to amortize a thread.
-    // Single samples, as across a contiguous volume, are all latency: use more lanes.
-    let lanes = if columns == 1 { 128 } else { 32 };
-    let per_thread = offsets.len().div_ceil(lanes).max(64);
-    thread::scope(|scope| {
-        let mut tasks = Vec::new();
-        for (starts, output) in offsets
-            .chunks(per_thread)
-            .zip(data.chunks_mut(per_thread * columns))
-        {
-            tasks.push(
-                thread::Builder::new()
-                    .spawn_scoped(scope, move || {
-                        let mut row = vec![0; ((columns - 1) * step + 1) * N];
-                        for (&offset, samples) in
-                            starts.iter().zip(output.chunks_exact_mut(columns))
-                        {
-                            file.read_exact_at(&mut row, offset).ok()?;
-                            for (dest, bytes) in samples
-                                .iter_mut()
-                                .zip(row.as_chunks::<N>().0.iter().step_by(step))
-                            {
-                                *dest = convert(*bytes);
-                            }
-                        }
-                        Some(())
-                    })
-                    .ok()?,
-            );
-        }
-        for task in tasks {
-            task.join().ok()??;
-        }
-        Some(())
-    })?;
-    Some(data)
+    crate::file_rows::read(file, offsets, columns, step * N, N, 0u8.into(), |bytes| {
+        convert(bytes.try_into().expect("stored scalar width"))
+    })
+    .ok()
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ pub use data::{
 };
 pub use reader::plane as read_preview_plane;
 pub(crate) use reader::table as read_pose_table;
-pub use service::{Imaging, ImagingStatus, LatencySample};
+pub use service::{Imaging, ImagingStatus, LatencySample, PlanePriority};
 
 #[cfg(test)]
 mod tests;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Correct and Align fetch the two sides of a preview together at the displayed resolution. The worker reads sampled rows from NumPy files in parallel and reuses native detector rows when reconstructing the before and after slices.
+
 - Removed **Check against data** from Explore, including its flagged-view variants and omitted-view scoring. The corresponding worker and MCP preview operations are removed. Held-out evaluation remains available through Python, the CLI and MCP.
 
 - A finished recipe opens its volume when its input is still selected. Activity lists completed jobs under **Finished**. The worker retries stale file handles when reading job status, and a temporary progress error clears after the next successful poll. The worker reads recovery checkpoints only for stopped jobs.

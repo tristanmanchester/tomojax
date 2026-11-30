@@ -117,12 +117,12 @@ impl Npy {
         self.gather(start, step, count, |bytes| self.scalar(bytes))
     }
 
-    fn gather<T: Copy + Default>(
+    fn gather<T: Copy + Default + Send>(
         &self,
         start: &[usize],
         step: &[usize],
         count: &[usize],
-        decode: impl Fn(&[u8]) -> T,
+        decode: impl Fn(&[u8]) -> T + Sync,
     ) -> anyhow::Result<Vec<T>> {
         // Visit the file in storage order, including Fortran-order arrays. Each mapping
         // covers at most 32 MiB even when consecutive columns span a multi-GiB volume.
@@ -147,6 +147,30 @@ impl Npy {
         }
         axes.sort_by_key(|a| (a.count > 1, std::cmp::Reverse(a.file_step)));
         let [outer, middle, inner] = axes;
+        // A strided plane in storage order needs only a short span of each selected
+        // row. Overlap these reads on network filesystems instead of faulting in
+        // the skipped rows around them one mapping at a time.
+        #[cfg(unix)]
+        if outer.count == 1 && middle.count >= 64 && inner.output_step == 1 && inner.count > 1 {
+            let span = (inner.count - 1) * inner.file_step + self.bytes;
+            if span <= 256 << 10
+                && span <= 32 * inner.count * self.bytes
+                && middle.file_step >= 2 * span
+            {
+                let offsets = (0..middle.count)
+                    .map(|j| (first + j * middle.file_step) as u64)
+                    .collect::<Vec<_>>();
+                return Ok(crate::file_rows::read(
+                    &self.file,
+                    &offsets,
+                    inner.count,
+                    inner.file_step,
+                    self.bytes,
+                    T::default(),
+                    decode,
+                )?);
+            }
+        }
         let window_at = |at: usize| -> std::io::Result<memmap2::Mmap> {
             // The caller holds the same immutable file for the lifetime of every mapping.
             let window = unsafe {
@@ -215,6 +239,27 @@ impl Npy {
 mod tests {
     use super::*;
     use std::io::{SeekFrom, Write};
+
+    #[test]
+    fn sampled_rows_keep_their_order_and_endianness() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let header = b"{'descr': '>u2', 'fortran_order': False, 'shape': (210, 1, 100),}\n";
+        file.write_all(b"\x93NUMPY\x01\x00").unwrap();
+        file.write_all(&(header.len() as u16).to_le_bytes())
+            .unwrap();
+        file.write_all(header).unwrap();
+        let samples: Vec<u8> = (0..21_000u16).flat_map(u16::to_be_bytes).collect();
+        file.write_all(&samples).unwrap();
+        let array = Npy::open(file.path().to_str().unwrap()).unwrap();
+        let expected: Vec<f32> = (1..210)
+            .step_by(3)
+            .flat_map(|r| (4..100).step_by(4).map(move |c| (r * 100 + c) as f32))
+            .collect();
+        assert_eq!(
+            array.read(&[1, 0, 4], &[3, 1, 4], &[70, 1, 24]).unwrap(),
+            expected
+        );
+    }
 
     #[test]
     fn strided_big_endian_planes_cross_mapping_boundaries_in_both_orders() {

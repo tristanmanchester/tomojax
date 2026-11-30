@@ -1,4 +1,5 @@
 use super::*;
+use crate::imaging::PlanePriority;
 use std::path::{Path, PathBuf};
 use studio_core::engine::{Engine, EngineEvent};
 
@@ -20,7 +21,7 @@ pub(super) fn advance(imaging: &mut Imaging, engine: &mut Engine) -> bool {
             _ => {}
         }
     }
-    imaging.dispatch(engine, &[Some([-2., 2.]); 8], Some(1));
+    imaging.dispatch(engine, &[Some([-2., 2.]); 8], PlanePriority::Main(1));
     imaging.poll();
     true
 }
@@ -123,7 +124,7 @@ fn the_main_pane_gets_its_first_picture_before_transverse_and_volume_reads() {
         )
         .unwrap();
     let before = engine.pending_count();
-    images.dispatch(&mut engine, &[], Some(1));
+    images.dispatch(&mut engine, &[], PlanePriority::Main(1));
     assert_eq!(engine.pending_count(), before + 1);
     while [1, 2, 8]
         .iter()

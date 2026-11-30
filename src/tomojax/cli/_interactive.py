@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
     from tomojax.corrections import Step
+    from tomojax.corrections.calibration import CalibrationFrames
 
 
 def slice_product(
@@ -91,11 +92,12 @@ def correction_product(
     pixels = DetectorPreview(frames, command, steps, context)
     if command.reconstruct_slice:
         index = pixels.geometry.grid.nz // 2
+        slice_rows: dict[slice, CalibrationFrames] = {}
 
         def middle(
             reader: DetectorPreview, pipeline: tuple[Step, ...], method: Method
         ) -> tuple[Array, Method]:
-            scan = reader.plane(index, pipeline)
+            scan = reader.plane(index, pipeline, slice_rows=slice_rows)
             plan = resolve_reconstruction(scan, method, grid=scan.grid, plane=("z", 0))
             plane = _plane(plan, "z", 0, context)
             return msgspec.structs.replace(
@@ -118,9 +120,13 @@ def correction_product(
     before = detector_window(slice(lower * factor, upper * factor), slice(None), detector)(detector)
     after = detector_window(slice(lower, upper), slice(None), band.detector)(band.detector)
     if command.paired:
-        input_rows = mean_detector_pixels(
-            band.before if command.view is not None else band.before[band.views], factor
-        )
+        input_rows = band.before
+        if command.view is None and not np.array_equal(band.views, np.arange(len(input_rows))):
+            input_rows = input_rows[band.views]
+        if factor > 1:
+            input_rows = mean_detector_pixels(input_rows, factor)
+        elif input_rows.dtype.itemsize > 2:
+            input_rows = input_rows.astype(np.float32, copy=False)
         before_axes = scan_axes(after, kept, unit)
     else:
         input_rows = band.before

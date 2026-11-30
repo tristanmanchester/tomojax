@@ -110,6 +110,23 @@ struct Slot {
     displayed: (u64, bool),
 }
 
+#[derive(Clone, Copy)]
+pub enum PlanePriority {
+    All,
+    Main(u32),
+    Curtain([u32; 2]),
+}
+
+impl PlanePriority {
+    fn includes(self, slot: u32) -> bool {
+        match self {
+            Self::All => true,
+            Self::Main(main) => slot == main,
+            Self::Curtain(pair) => pair.contains(&slot),
+        }
+    }
+}
+
 impl Slot {
     fn awaiting_first_plane(&self) -> bool {
         self.request.key.plane.is_some()
@@ -172,21 +189,24 @@ impl Imaging {
         &mut self,
         engine: &mut Engine,
         windows: &[Option<[f32; 2]>],
-        primary: Option<u32>,
+        priority: PlanePriority,
     ) -> bool {
         // Consume completed reads before opening another round of up to MAX_SLOTS fetches.
         let changed = self.poll();
         // A transverse thumbnail or a 3D preview can hold the HDF5 lock for seconds.
-        let first = primary.filter(|id| self.slots.get(id).is_some_and(Slot::awaiting_first_plane));
-        if first.is_none() && std::mem::take(&mut self.shared.inbox.locked().waiting_for_plane) {
+        let waiting = self
+            .slots
+            .iter()
+            .any(|(&id, slot)| priority.includes(id) && slot.awaiting_first_plane());
+        if !waiting && std::mem::take(&mut self.shared.inbox.locked().waiting_for_plane) {
             self.shared.changed.notify_all();
         }
         let dispatched = self
             .remote
             .as_mut()
-            .is_some_and(|r| r.dispatch(engine, &mut self.slots, windows, first));
+            .is_some_and(|r| r.dispatch(engine, &mut self.slots, windows, priority, waiting));
         // A 3D preview reads between plane deliveries, so it never holds back a slice.
-        let busy = first.is_some() || self.remote.as_ref().is_some_and(Remote::busy);
+        let busy = waiting || self.remote.as_ref().is_some_and(Remote::busy);
         let mut inbox = self.shared.inbox.locked();
         if inbox.planes_busy != busy {
             inbox.planes_busy = busy;
