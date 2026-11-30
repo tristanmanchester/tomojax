@@ -5,6 +5,7 @@ use rune::TextEdit;
 #[derive(Default)]
 pub(crate) struct Draft {
     pub editing: bool,
+    pub error: Option<String>,
     pub volume: bool,
     pub reverse: bool,
     pub pitch: TextEdit,
@@ -39,6 +40,7 @@ impl AppState {
         let field = |key: &str| TextEdit::new(settings[key].as_str().unwrap_or(""));
         self.ui.stack = Draft {
             editing: true,
+            error: None,
             volume: settings["volume"] == true,
             reverse: settings["reverse"] == true,
             pitch: TextEdit::new(
@@ -56,7 +58,11 @@ impl AppState {
         self.ui.inspector_open = true;
     }
 
-    pub(super) fn open_stack(&mut self) -> Result<(), String> {
+    pub(super) fn submit_stack(&mut self) {
+        self.ui.stack.error = self.open_stack().err();
+    }
+
+    fn open_stack(&mut self) -> Result<(), String> {
         let files = self
             .file_reads()
             .ok_or("Connect to the data machine first")?;
@@ -145,7 +151,11 @@ impl AppState {
         let (kind, arrays, report) = match result {
             Ok(read) => read,
             Err(error) => {
-                self.model.error = Some(error);
+                if active {
+                    self.ui.stack.error = Some(error);
+                } else {
+                    self.model.error = Some(error);
+                }
                 return;
             }
         };

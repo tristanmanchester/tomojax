@@ -161,6 +161,9 @@ fn footer(
         }
         Err(error) => footer = footer.child(forms::problem("resource-refusal", error)),
     }
+    if let Some(error) = &form.error {
+        footer = footer.child(forms::problem("resource-error", error));
+    }
     if session {
         if changing {
             footer = footer.child(

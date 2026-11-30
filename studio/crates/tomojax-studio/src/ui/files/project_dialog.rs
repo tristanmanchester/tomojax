@@ -51,11 +51,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             |s| &mut s.files.results_path,
         ))
         .child(info_note(note));
-    if let Some(error) = panel
-        .connection_error
-        .as_ref()
-        .or(state.model.error.as_ref())
-    {
+    if let Some(error) = &panel.error {
         form = form.child(problem("project-dialog-error", error));
     }
     col()

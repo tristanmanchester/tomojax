@@ -14,7 +14,7 @@ impl AppState {
         self.files.advanced = false;
         self.files.login_needed = None;
         self.files.review = None;
-        self.files.connection_error = None;
+        self.files.error = None;
         self.files.editor = [
             name.as_deref().unwrap_or(""),
             hops.last().map_or("", String::as_str),
@@ -79,7 +79,7 @@ impl AppState {
             SetupTask::draft(&worker, &profile, &worker, step)
         }
         .map_err(|e| e.to_string())?;
-        self.files.connection_error = None;
+        self.files.error = None;
         self.files.setup = Some(ConnectionAttempt {
             task,
             progress: String::new(),
@@ -187,7 +187,7 @@ impl AppState {
             if self.files.original.is_some() && self.files.review.is_none() && self.files.creating {
                 self.files.panel = Panel::Connections;
             }
-            self.files.connection_error = Some(error);
+            self.files.error = Some(error);
         }
         if self.files.setup.is_some() {
             tx.wake_after(Duration::from_millis(30));

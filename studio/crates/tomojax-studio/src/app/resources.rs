@@ -26,6 +26,7 @@ pub(crate) enum Target {
 
 #[derive(Default)]
 pub(crate) struct ResourceForm {
+    pub error: Option<String>,
     pub target: Option<Target>,
     pub partition: Option<String>,
     pub device: Option<String>,
@@ -37,6 +38,7 @@ impl ResourceForm {
     pub fn new(target: Target, r: &Resources) -> Self {
         let number = |n: Option<u64>| n.map(|v| v.to_string()).unwrap_or_default();
         Self {
+            error: None,
             target: Some(target),
             partition: r.partition.clone(),
             device: r.device.clone(),
@@ -223,7 +225,7 @@ impl AppState {
             Ok(r) => self.resources.editor = ResourceForm::new(Target::Session, &r),
             Err(e) => {
                 self.resources.editor = ResourceForm::new(Target::Session, &Default::default());
-                self.model.error = Some(e.to_string());
+                self.resources.editor.error = Some(e.to_string());
             }
         }
     }
@@ -274,6 +276,9 @@ impl AppState {
                     self.model.error = Some(e);
                 }
             }
+            Err(e) if matches!(self.resources.editor.target, Some(Target::Session)) => {
+                self.resources.editor.error = Some(e);
+            }
             Err(e) => self.model.error = Some(e),
         }
     }
@@ -301,10 +306,11 @@ impl AppState {
         };
         match site.resolve(&[], &r) {
             Ok(plan) => self.resources.editor = ResourceForm::new(op, &plan),
-            Err(e) => self.model.error = Some(e.to_string()),
+            Err(e) => self.resources.editor.error = Some(e.to_string()),
         }
     }
     pub(crate) fn confirm_resources(&mut self, tx: &mut Tx) {
+        self.resources.editor.error = None;
         let form = &self.resources.editor;
         let Some(op) = form.target.clone() else {
             return;
@@ -321,11 +327,11 @@ impl AppState {
                 }
                 Target::Session => {
                     if let Err(e) = self.change_session(r) {
-                        self.model.error = Some(e);
+                        self.resources.editor.error = Some(e);
                     }
                 }
             },
-            Err(e) => self.model.error = Some(e),
+            Err(e) => self.resources.editor.error = Some(e),
         }
     }
 }

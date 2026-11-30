@@ -52,13 +52,13 @@ pub(crate) struct FilePanel {
     pub setup: Option<ConnectionAttempt>,
     pub review: Option<HostReview>,
     pub login_needed: Option<SetupTarget>,
-    pub connection_error: Option<String>,
+    pub error: Option<String>,
     pub prompt: Option<studio_core::connection::SshPrompt>,
     pub answer: TextEdit,
     pub path: TextEdit,
     pub listing: Option<Listing>,
     pub selected: Option<(WorkerPath, u64)>,
-    pub transfer: Option<String>,
+    pub transfer: Option<Result<String, String>>,
     pub loading: bool,
     pub first_scan: Option<(WorkerPath, bool)>,
     /// A browse asked for before the project's results folder was usable: it opens once it is.
@@ -101,7 +101,7 @@ impl Default for FilePanel {
             setup: None,
             review: None,
             login_needed: None,
-            connection_error: None,
+            error: None,
             prompt: None,
             answer: TextEdit::new("").secure(),
             path: Default::default(),
@@ -117,6 +117,7 @@ impl Default for FilePanel {
 }
 impl FilePanel {
     pub fn close_browser(&mut self) {
+        self.error = None;
         self.prompt = None;
         self.answer = TextEdit::new("").secure();
         self.setup = None;
@@ -271,6 +272,7 @@ impl AppState {
         append: bool,
         read: impl FnOnce() -> Result<Listing, String> + Send + 'static,
     ) {
+        self.files.error = None;
         self.files.revision += 1;
         let revision = self.files.revision;
         self.files.loading = true;
@@ -297,20 +299,28 @@ impl AppState {
         let result = match reply {
             FileReply::Listed(rev, append, result) if rev == self.files.revision => {
                 self.files.loading = false;
-                result.map(|mut list| {
-                    self.files.path = TextEdit::new(list.path.to_string());
-                    if append && let Some(old) = &mut self.files.listing {
-                        old.entries.append(&mut list.entries);
-                        old.after = list.after;
-                    } else {
-                        if !list.directory
-                            && let Some(file) = list.entries.first()
-                        {
-                            self.files.selected = Some((list.path.clone(), file.size));
-                        }
-                        self.files.listing = Some(list);
+                let mut list = match result {
+                    Ok(list) => list,
+                    Err(error) => {
+                        self.files.error = Some(format!("Could not open this path. {error}"));
+                        return;
                     }
-                })
+                };
+                self.files.error = None;
+
+                self.files.path = TextEdit::new(list.path.to_string());
+                if append && let Some(old) = &mut self.files.listing {
+                    old.entries.append(&mut list.entries);
+                    old.after = list.after;
+                } else {
+                    if !list.directory
+                        && let Some(file) = list.entries.first()
+                    {
+                        self.files.selected = Some((list.path.clone(), file.size));
+                    }
+                    self.files.listing = Some(list);
+                }
+                Ok(())
             }
             FileReply::Listed(..) => return,
             FileReply::Claimed(parent, result) => {
@@ -337,9 +347,17 @@ impl AppState {
                     self.preferences.save()
                 })
             }
+            FileReply::Transferred(Err(error)) => {
+                if matches!(self.files.panel, Panel::Browser(_)) {
+                    self.files.transfer = Some(Err(error));
+                } else {
+                    self.model.error = Some(error);
+                }
+                return;
+            }
             FileReply::Transferred(result) => result.and_then(|(message, uploaded_to)| {
                 self.model.status = message.clone();
-                self.files.transfer = Some(message);
+                self.files.transfer = Some(Ok(message));
                 if let Some(folder) = uploaded_to
                     && self
                         .files
@@ -361,13 +379,29 @@ impl AppState {
         }
     }
 
+    /// Validation and listing errors belong to the dialog where the path or settings
+    /// can be corrected. A failure returned after the dialog closed is still visible.
+    pub(super) fn file_problem(&mut self, error: String) {
+        if matches!(self.files.panel, Panel::Closed) {
+            self.model.error = Some(error);
+        } else {
+            self.files.error = Some(error);
+        }
+    }
+
+    pub(super) fn dispatch_file_action(&mut self, action: Action, tx: &mut Tx) {
+        if let Err(error) = self.file_action(action, tx) {
+            self.file_problem(error);
+        }
+    }
+
     pub(super) fn file_action(&mut self, action: Action, tx: &mut Tx) -> Result<(), String> {
         match action {
             Action::Connections(creating) => {
                 self.files.setup = None;
                 self.files.login_needed = None;
                 self.files.review = None;
-                self.files.connection_error = None;
+                self.files.error = None;
                 self.files.names = Profile::catalog()
                     .map_err(|e| e.to_string())?
                     .into_keys()
@@ -652,7 +686,7 @@ impl AppState {
                                 }),
                             ))
                         }),
-                        Err(e) => s.model.error = Some(e.to_string()),
+                        Err(e) => s.file_reply(FileReply::Transferred(Err(e.to_string()))),
                         Ok(None) => {}
                     }
                 },
@@ -692,7 +726,7 @@ impl AppState {
                                 });
                             LocalEvent::FilePanel(FileReply::Transferred(result))
                         }),
-                        Err(e) => s.model.error = Some(e.to_string()),
+                        Err(e) => s.file_reply(FileReply::Transferred(Err(e.to_string()))),
                         Ok(None) => {}
                     }
                 },
@@ -736,3 +770,6 @@ fn managed_source(scan: Option<&(WorkerPath, bool)>, managed: bool) -> Option<Wo
 fn outside_source(parent: &WorkerPath, name: &str, source: Option<&WorkerPath>) -> bool {
     source.is_none_or(|source| !parent.join(name).lexical().starts_with(source.lexical()))
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A corrected scan path clears its error in the import browser. Project and connection settings, resource requests, TIFF stack imports, and export destinations also clear their errors when corrected.
+
 - **Explore** reads remote 3D previews in overlapping slabs and shows the size and loading percentage of each sharper view. Switching between **3D** and **Both** reuses a read when the panes need the same sampling grid.
 
 - **Correct** and **Align** fetch both sides of a before/after preview together at the displayed resolution. The worker reads sampled rows from NumPy files in parallel and reuses native detector rows when reconstructing the before and after slices.

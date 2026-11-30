@@ -152,16 +152,20 @@ impl AppState {
             );
         }
         let format = format.to_string();
+        let destination =
+            conditions::Condition::ExportDestination(input.asset.clone(), format.clone());
+        let chosen = destination.clone();
         let choose = move |state: &mut AppState, path: PathBuf| {
             if state.active_export_format() != format
                 || state.model.active_asset.as_ref() != Some(&input.asset)
             {
                 return;
             }
+            state.resolve(&chosen);
             if state.interchange_format().is_some() {
                 state.ui.export_path = Some(path);
             } else if let Err(error) = state.queue_export(input, path, &format) {
-                state.model.error = Some(error);
+                state.report(chosen, error);
             }
         };
         if folder {
@@ -172,7 +176,7 @@ impl AppState {
                 },
                 move |s: &mut AppState, result, _| match result {
                     Ok(Some(parent)) => choose(s, parent.join(&name)),
-                    Err(e) => s.model.error = Some(e.to_string()),
+                    Err(e) => s.report(destination, e.to_string()),
                     Ok(None) => {}
                 },
             );
@@ -185,7 +189,7 @@ impl AppState {
                 },
                 move |s: &mut AppState, result, _| match result {
                     Ok(Some(path)) => choose(s, path),
-                    Err(e) => s.model.error = Some(e.to_string()),
+                    Err(e) => s.report(destination, e.to_string()),
                     Ok(None) => {}
                 },
             );

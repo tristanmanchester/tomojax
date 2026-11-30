@@ -1378,7 +1378,7 @@ esac"#,
         return snap(state, scene);
     }
     finish(&mut state, tx);
-    assert!(state.files.connection_error.is_none());
+    assert!(state.files.error.is_none());
     assert_eq!(state.files.login_needed.as_ref().unwrap().name, "beamline");
     assert!(!Profile::catalog().unwrap().contains_key("beamline"));
     if scene == "ssh-needs-login" {
@@ -1398,7 +1398,7 @@ esac"#,
     }
     finish(&mut state, tx);
     if scene == "ssh-worker-version" {
-        let problem = state.files.connection_error.as_deref().unwrap();
+        let problem = state.files.error.as_deref().unwrap();
         for expected in [
             "version 1.0.0rc8",
             "scientist@beamline",
@@ -1412,7 +1412,7 @@ esac"#,
         return snap(state, scene);
     }
     if matches!(scene, "ssh-platform-error" | "ssh-upload-error") {
-        let problem = state.files.connection_error.as_deref().unwrap();
+        let problem = state.files.error.as_deref().unwrap();
         let expected = if scene == "ssh-platform-error" {
             "running Linux"
         } else {
@@ -1424,7 +1424,7 @@ esac"#,
     if scene == "ssh-workstation" {
         assert!(!root.join("lose-next-probe").exists());
         assert_eq!(state.files.login_needed.as_ref().unwrap().name, "beamline");
-        assert!(state.files.connection_error.is_none());
+        assert!(state.files.error.is_none());
         fs::remove_file(root.join("expire-at-discovery")).unwrap();
         state
             .file_action(Action::Setup(SetupAction::Login), tx)
@@ -1433,7 +1433,7 @@ esac"#,
         assert!(
             matches!(state.files.panel, Panel::Connections),
             "{:?}",
-            state.files.connection_error
+            state.files.error
         );
         assert_eq!(state.files.new_connection.as_deref(), Some("beamline"));
         let saved = Profile::load("beamline").unwrap();
@@ -1475,7 +1475,7 @@ esac"#,
     assert!(
         state
             .files
-            .connection_error
+            .error
             .as_deref()
             .unwrap()
             .contains("package index")
@@ -1501,7 +1501,7 @@ esac"#,
     assert!(
         matches!(state.files.panel, Panel::Connections),
         "{:?}",
-        state.files.connection_error
+        state.files.error
     );
     assert_eq!(state.files.new_connection.as_deref(), Some("beamline"));
     let saved = serde_json::to_value(Profile::load("beamline").unwrap()).unwrap();

@@ -42,6 +42,9 @@ pub(super) fn question(state: &AppState) -> El {
     let settings = settings(edit);
     let ready = !edit.reading && (edit.volume || !edit.angles.text.trim().is_empty());
     let mut footer = col().px(22.).py(18.).gap(8.).w_full().fill(paper());
+    if let Some(error) = &edit.error {
+        footer = footer.child(problem("stack-error", error));
+    }
     if !edit.volume && edit.angles.text.trim().is_empty() {
         footer = footer.child(help(
             "Give the rotation angles to open these as projections.",

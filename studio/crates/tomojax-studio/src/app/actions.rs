@@ -133,8 +133,8 @@ impl AppState {
     fn action(&mut self, action: UiAction, tx: &mut Tx) -> Result<(), String> {
         match action {
             UiAction::StackRole(volume) => self.ui.stack.volume = volume,
-            UiAction::OpenStack => self.open_stack()?,
-            UiAction::Files(action) => self.file_action(action, tx)?,
+            UiAction::OpenStack => self.submit_stack(),
+            UiAction::Files(action) => self.dispatch_file_action(action, tx),
             UiAction::NewProject => self.project_dialog(false, tx)?,
             UiAction::CloseProject => self.close_project()?,
             UiAction::ProjectSettings => self.project_dialog(true, tx)?,
@@ -153,7 +153,7 @@ impl AppState {
                 } else {
                     files::Purpose::Folder
                 };
-                self.file_action(files::Action::Browse(purpose), tx)?;
+                self.dispatch_file_action(files::Action::Browse(purpose), tx);
             }
             UiAction::SelectAsset { id, extend } => self.select_asset(id, extend)?,
             UiAction::SelectAllAssets => {
@@ -234,10 +234,10 @@ impl AppState {
                     .as_ref()
                     .and_then(|project| project.document.asset(&id))
                     .is_some_and(|asset| asset.folder);
-                self.file_action(
+                self.dispatch_file_action(
                     files::Action::Browse(files::Purpose::Relink(id, folder)),
                     tx,
-                )?;
+                );
             }
             UiAction::SetWorkspace(workspace) => self.set_workspace(workspace),
             UiAction::SetMainView(plane) => self.show_view(plane, self.ui.volume_mode),

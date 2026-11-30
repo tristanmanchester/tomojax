@@ -150,7 +150,7 @@ fn catalog(state: &AppState) -> El {
     let mut list = col().gap(0.).max_w(740.).w_full();
     let current = state.remote_project();
     list = list.child(catalog_intro(current));
-    if let Some(error_message) = &panel.connection_error {
+    if let Some(error_message) = &panel.error {
         list = list.child(
             col()
                 .w_full()
@@ -309,9 +309,15 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
             )
             .child(action("list-path", "Go", false, true, Action::EnterPath)),
     );
+    if let Some(error) = &panel.error {
+        content = content.child(problem("browser-error", error));
+    }
     content = folder_links(state, content);
-    if let Some(message) = &panel.transfer {
-        content = content.child(label(message, 12., forest()).role("status").wrap());
+    if let Some(result) = &panel.transfer {
+        content = content.child(match result {
+            Ok(message) => label(message, 12., forest()).role("status").wrap(),
+            Err(error) => problem("transfer-error", error),
+        });
     }
     let Some(list) = &panel.listing else {
         return content.child(help(if panel.loading {

@@ -89,7 +89,7 @@ fn address_form(panel: &FilePanel) -> El {
             )));
         }
     }
-    if let Some(message) = &panel.connection_error {
+    if let Some(message) = &panel.error {
         fields = fields.child(problem("ssh-form-error", message));
     }
     let editing = panel.original.is_some();
@@ -277,7 +277,7 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
     body = body.child(help(
         "Enter its path on the computer. Its compute nodes must see the same path.",
     ));
-    if let Some(message) = &panel.connection_error {
+    if let Some(message) = &panel.error {
         body = body.child(problem("ssh-form-error", message));
     }
     body

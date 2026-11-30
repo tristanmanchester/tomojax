@@ -81,7 +81,7 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
     rt.frame(0.);
     for (step, expected, reply) in questions() {
         let until = Instant::now() + Duration::from_secs(15);
-        while rt.state.files.prompt.is_none() && rt.state.files.connection_error.is_none() {
+        while rt.state.files.prompt.is_none() && rt.state.files.error.is_none() {
             rt.update(|s, tx| {
                 s.poll_connection_form(tx);
                 s.poll_ssh_prompt(tx);
@@ -90,7 +90,7 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
             assert!(Instant::now() < until, "{step} timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        if let Some(reason) = &rt.state.files.connection_error {
+        if let Some(reason) = &rt.state.files.error {
             assert_eq!(scene, "prompt-changed", "{reason}");
             assert!(
                 reason.starts_with(GATEWAY) && reason.contains("host key has changed"),
