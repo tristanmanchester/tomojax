@@ -90,7 +90,7 @@ components:
 
 # Design System: TomoJAX Studio
 
-![TomoJAX Studio in Explore using Planes mode: warm white chrome, Atkinson Hyperlegible Next prose, Azeret Mono data readouts, IBM Carbon icons, recorded recipe provenance strip, linked dark scientific canvases, and a 304-point inspector.](../docs/images/studio-explore-planes.png)
+![TomoJAX Studio in Explore using Planes mode on the aligned watch movement: warm white chrome, Atkinson Hyperlegible Next prose, Azeret Mono data readouts, IBM Carbon icons, the recorded recipe provenance strip, linked dark scientific canvases with the axial plane through the balance wheel, and a 304-point inspector.](../docs/images/studio-explore-planes.webp)
 
 ## Overview
 

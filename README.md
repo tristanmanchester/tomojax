@@ -43,7 +43,7 @@ Numerical commands that write data take `-o OUTPUT` and refuse to overwrite exis
 
 [TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) is a native [Rune](https://github.com/anomalyco/rune) desktop workspace for persistent tomography projects. Each scan moves through a five-step recipe (**Load** → **Correct** → **Align** → **Reconstruct** → **Export**) with live previews at every step, and one run executes the whole recipe locally or over SSH on a workstation or Slurm cluster ([remote sessions](https://tomojax.dev/remote/)). Run folders of scans as a series on a Slurm array, and inspect finished volumes as linked **Planes**, **3D**, **Both**, or **Check against data**, or side by side in **Compare**.
 
-![TomoJAX Studio in Explore using Both mode: linked Axial, Coronal, and Sagittal planes beside the 3D volume render, the recorded Load to Export recipe strip above, and Opacity and colour, Rendering, and Clip controls on the right.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-both.png)
+![TomoJAX Studio's Explore workspace in 3D mode on a simulated scan of a watch movement: a clip box cuts away the bridges to show the balance wheel with its timing screws, the gear train and the mainspring barrel, under the recipe strip with every step done.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-3d.webp)
 
 Install the prebuilt Linux (`x86_64`, `aarch64`) or macOS Apple silicon wheel alongside TomoJAX (while `1.0.0` is in release candidate, include `--prerelease=allow`, or `--pre` with `pip`). The `tomojax-studio` wheel bundles both Studio and `tomojax-worker`, which also serves remote sessions and `tomojax mcp`:
 

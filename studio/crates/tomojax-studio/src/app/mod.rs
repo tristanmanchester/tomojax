@@ -14,6 +14,8 @@ mod durable;
 mod editing;
 mod export;
 pub(crate) mod files;
+#[cfg(test)]
+mod gallery_tests;
 mod imports;
 mod jobs;
 mod local;

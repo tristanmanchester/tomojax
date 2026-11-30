@@ -39,6 +39,10 @@ Because a global rigid shift is unobservable, truth, poses, and center are align
 
 [render_watch.py](render_watch.py) simulates 600 views at 3 × 10⁴ photons per pixel, reconstructs a 768 × 768 × 164 grid (38.5 µm voxels) with 60 FISTA-TV iterations (`tv_weight=1e-5`, 50 s), and renders the reconstructed volume directly in JAX ([_volume_render.py](_volume_render.py)) using an attenuation transfer function (steel white, brass gold, ruby red, titanium blue glass). Total runtime is ~3 minutes.
 
+### Write the raw scan behind the Studio pictures
+
+[studio_watch_scan.py](studio_watch_scan.py) writes the scan that the Studio pictures show: 600 raw views of 800 × 180 pixels (38.5 µm) as uint16 counts with flat and dark fields in one NXtomo file. The rotation axis is 10.6 pixels off the detector centre, the sample wobbles and drifts smoothly between views, 40 detector columns have drifted since the flat fields were taken, and every view carries zingers. `just studio-gallery` writes it, opens it in Studio and captures the pictures (see [Studio verification](../studio/README.md#verification)). The gVXR trace takes ~3 minutes.
+
 ## Prepare and align complex ptychography projections
 
 ```bash

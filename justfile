@@ -68,6 +68,11 @@ studio-check: studio-lint
 studio-verify:
     uv run --no-sync python tools/verify_studio.py --build
 
+# Rebuild the watch-movement Studio project and recapture the README and docs pictures.
+[env("RUSTUP_TOOLCHAIN", studio_toolchain)]
+studio-gallery *args:
+    uv run --no-sync python tools/studio_gallery.py {{args}}
+
 [private]
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
 studio-lint:

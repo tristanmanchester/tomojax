@@ -2,7 +2,7 @@
 
 TomoJAX Studio is a native desktop workspace for tomography. A project on this computer records your scans, recipes, series, and results while its data stays on the machine you choose when creating the project. Each scan moves through a five-step recipe (**Load** → **Correct** → **Align** → **Reconstruct** → **Export**) with previews at every step, and one run executes the whole recipe as a single job.
 
-![TomoJAX Studio in Process showing a scan's five-step recipe strip (Load, Correct, Align, Reconstruct, Export), the Correct step's draggable Before and After split preview, the folded Display line, correction switches, and the Run panel.](../docs/images/studio-process.png)
+![TomoJAX Studio in Process on a simulated scan of a watch movement, with the five-step recipe strip done and the Correct step selected. Its middle slice is split at the dragged line: on the Before side, ring artifacts circle the rotation axis and zinger streaks cross the slice; on the After side, with Remove zingers and Suppress rings switched on, they are gone.](../docs/images/studio-process.webp)
 
 ## Install and run
 
@@ -94,7 +94,7 @@ Select a scan in the sidebar to open it in **Process**. Five cards across the to
 - **Correct:** turns raw detector counts into line integrals and runs ordered correction steps (**Remove zingers**, **Suppress rings**, **Retrieve phase**, and **Edit corrections as JSON** for custom pipelines). Switch between **Slice**, **Sinogram**, and **Frames** in the viewer and drag the vertical line to compare **Before** and **After**. **Slice** reconstructs the middle plane on both sides; for raw frames, the before slice applies flat- and dark-field calibration.
 - **Align:** choose a preset under **What to fix**: **Centre only** (fastest), **Centre and drift** (fits the centre and smooth per-view shifts), or **Everything** (adds axis tilt, detector roll, and per-view wobble). Open **Customise** to toggle individual shared and per-view terms. For centre-only fits, drag the **Centre of rotation, detector column** slider until edges are single and arcs disappear, then click **Use this centre for the scan** to store that column in the scan's **Load** settings so later runs open there. For fits beyond the centre, click **Preview on a binned copy** to test the fit on a downsampled copy first; Studio shows one plane before and after alongside **Centre column**, **Largest shift**, and **Largest wobble**, and displays an **Out of date** notice if you change alignment settings afterwards. Switch between **Result**, **Sinogram**, and **Frames** in the viewer.
 
-![The Align step in Process showing the Centre only, Centre and drift, and Everything presets, the collapsed Customise row, the edited Align card on the step strip, and the Recipe chip marked edited.](../docs/images/studio-align.png)
+![The Align step with Everything selected and its preview on a binned copy of the watch scan: before the fit the balance wheel is smeared into arcs, and after it the wheels and their spokes are sharp.](../docs/images/studio-align.webp)
 
 - **Reconstruct:** previews the middle slice as you change the method or solver settings, validates parameters against the worker, and shows the resolved **Plan** (method and voxel grid). Expand **Show advanced settings** for solver options and checkpoint folders.
 - **Export:** writes the reconstructed volume as a NeXus file in the results folder (and lets you export to interchange formats from **Explore** once the volume finishes).
@@ -116,8 +116,6 @@ Changing a control supersedes any in-flight interactive preview while keeping th
 
 Click the folder icon beside **Add scans** in the sidebar (**Add a folder as a series**) to group a folder of scans that share one recipe. The series appears as a collapsible folder row in the sidebar with a progress bar and a count of finished scans and scans that need a look.
 
-![A scan series in Studio showing completion counts, the per-scan Centre chart plotted relative to the series median, the contact sheet tagging Centre off and Partial scan, and the review inspector.](../docs/images/studio-series.png)
-
 - **Progress and per-scan chart:** the top cards show counts for **Done**, **Running**, **Queued**, and **Need a look**, beside a per-scan chart switching between **Centre**, **Angular coverage**, and **Views** plotted relative to the series median.
 - **Contact sheet:** switch thumbnails between **Middle slice** and **Sinogram**. Shift-click to select multiple scans. Scans that need attention carry a tag (**Run failed**, **Partial scan**, **Centre off**, or **Fewer views**).
 - **Review worst first:** click **Review the N that need a look** to step through flagged scans in priority order. For each scan, choose **Pin to the neighbours' centre**, **Leave out** (or **Include again**), **Accept as it is**, or **Open this scan** to inspect it in detail. Then click **Rerun changed scans** to reprocess only the scans whose decisions changed.
@@ -127,7 +125,7 @@ Click the folder icon beside **Add scans** in the sidebar (**Add a folder as a s
 
 Select a volume in the sidebar to open it in **Explore**. Four modes sit beside the volume's name: **Planes**, **3D**, **Both**, and **Check against data**.
 
-![A reconstructed volume in Explore using Both mode: linked Axial, Coronal, and Sagittal planes with scale bars and sliders beside the 3D volume render, the recorded recipe provenance strip above, and Opacity and colour, Rendering, and Clip controls on the right.](../docs/images/studio-explore-both.png)
+![The aligned watch movement in Explore using Both mode: the Axial plane through the balance wheel and hairspring, Coronal and Sagittal planes through its staff, and the 3D view clipped to the box drawn on the Coronal plane, with Show only the box switched on under Clip.](../docs/images/studio-explore-both.webp)
 
 - **Planes:** shows one large zoomable plane beside the other two orthogonal planes, with axis-colored crosshairs, per-plane sliders, and physical scale bars. Expand **Display** to adjust the grayscale window, histogram, colormap (**Gray**, **Bone**, **Viridis**, **Magma**), or contrast inversion. Under **Measure**, switch between **Navigate**, **Distance**, and **Region** (or click **Draw a box**) to compute **Values in the box** (dimensions, mean, standard deviation, minimum, maximum, and valid samples) while **Cursor** reports **Position (X, Y, Z)** in physical units, **Voxel (X, Y, Z)**, and **Value**.
 - **3D** and **Both:** **3D** fills the viewer with the GPU ray caster; **Both** places **Axial**, **Coronal**, **Sagittal**, and **3D volume** in a two-by-two grid. Under **Opacity and colour**, drag the three opacity handles (**Low values**, **Middle values**, **High values**) over the volume histogram or click **Auto**, choose a colormap, and tune **Overall opacity**. Under **Rendering**, switch between **Full** and **Brightest along the ray** and adjust **Lighting**. Under **Clip**, enable **Show only the box** to restrict the 3D view to the region box drawn on a slice. The 3D view arrives coarse in a fraction of a second and refines up to 64 million voxels while you hold still; while turning, it stays within the display's frame budget.
@@ -165,7 +163,7 @@ Open **Compare** and pick **Left** and **Right** volumes in the inspector (or se
 
 **Split** and **Difference** compare results on matching grids. Enable **Share display window** to lock both sides to one intensity range, or disable it to scale each side independently.
 
-![Compare workspace showing two reconstructed volumes side by side on the same axial plane and shared display window.](../docs/images/studio-compare.png)
+![Compare showing the watch scan reconstructed without alignment and after Everything was fitted, side by side on the same axial slice at 200%: the balance wheel's timing screws are smeared on the left and sharp on the right, with the hairspring's coils inside the rim.](../docs/images/studio-compare.webp)
 
 ## Activity and Jobs
 
@@ -233,6 +231,8 @@ cargo test --release --locked --manifest-path studio/Cargo.toml --workspace
 TOMOJAX_TEST_PYTHON="$PWD/.venv/bin/python" cargo test --release --locked --manifest-path studio/Cargo.toml --workspace -- --ignored
 uv run --no-sync python tools/verify_studio.py --build
 ```
+
+The pictures in this README and the repository README come from a real project on a simulated scan of the [watch movement](../examples/README.md#reproduce-the-readme-figures), and `just studio-gallery` makes them again. [studio_watch_scan.py](../examples/studio_watch_scan.py) traces a raw scan with gVXR: 600 views of 800 × 180 pixels with flat and dark fields, an off-centre rotation axis, a smoothly wobbling and drifting sample, detector columns that drifted after the flats were taken, and zingers. Studio then imports the scan, switches on **Remove zingers** and **Suppress rings**, runs the recipe once without alignment and once fitting **Everything** (FISTA-TV, about 9 minutes on an RTX 4070 Laptop GPU), and captures each picture with a live worker into `docs/images/studio-*.webp`. It needs a CUDA GPU, Blender 4.5 and the gVXR environment of the [benchmark README](../bench/README.md#watch-movement-phantom). The scan and project are kept in `--work` (default `.artifacts/studio-gallery`, about 2 GB) and reused; `--rebuild` makes the project again from the scan. `just studio-verify` keeps its small, fast capture set.
 
 To run the same capture suite through the local worker at 1.2 MB/s and 54 ms round-trip delay, run this from the repository root.
 
