@@ -127,6 +127,27 @@ def _system_available_bytes() -> int | None:
         return None
 
 
+def _process_room_bytes() -> int | None:
+    """Room left under this process's data and address-space limits, when either is set."""
+    import resource
+
+    limits = [
+        (resource.getrlimit(kind)[0], field)
+        for kind, field in ((resource.RLIMIT_DATA, "VmData:"), (resource.RLIMIT_AS, "VmSize:"))
+    ]
+    limits = [(limit, field) for limit, field in limits if limit != resource.RLIM_INFINITY]
+    if not limits:
+        return None
+    try:
+        status = Path("/proc/self/status").read_text().splitlines()
+    except OSError:
+        return None
+    used = {
+        line.split()[0]: int(line.split()[1]) * 1024 for line in status if line.startswith("Vm")
+    }
+    return max(0, min(limit - used.get(field, 0) for limit, field in limits))
+
+
 def host_available_memory_bytes() -> int | None:
     """Return available host bytes, bounded by any Linux cgroup memory limit.
 
@@ -136,7 +157,8 @@ def host_available_memory_bytes() -> int | None:
         Available host memory, including reclaimable page cache, or None when
         neither the operating system nor a cgroup reports capacity.
     """
-    known = [n for n in (_system_available_bytes(), _cgroup_room_bytes()) if n is not None]
+    rooms = (_system_available_bytes(), _cgroup_room_bytes(), _process_room_bytes())
+    known = [n for n in rooms if n is not None]
     return min(known, default=None)
 
 
@@ -746,23 +768,22 @@ _GATHER_IN_FLIGHT = 256 << 20
 def gather_views(
     stack: np.ndarray, views: Sequence[int] | np.ndarray, rows: slice | None = None
 ) -> np.ndarray:
-    """``stack[views, rows]`` (every row when ``rows`` is None) as a new array, on several threads.
+    """``stack[views, rows]`` (every row when ``rows`` is None) as a new array.
 
     Each view is a read of its own, except that runs of consecutive whole views are
     read together, in pieces of about 16 MiB. A stack in a work file is read by
     position (:func:`fetch`): reading it through its mapping a few rows at a time
     stalls on a parallel file system.
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     rows = slice(None) if rows is None else rows
     ids = list(map(int, np.asarray(views, np.int64)))
-    window = stack[:1, rows]
-    out = np.empty((len(ids), *window.shape[1:]), stack.dtype)
+    nv = np.size(stack, 1)
+    window = rows.indices(nv)
+    out = np.empty((len(ids), len(range(*window)), *stack.shape[2:]), stack.dtype)
     if not out.size:
         return out
     # Only whole views follow one another in storage.
-    step = max(1, _GATHER_BYTES // window.nbytes) if window.nbytes == stack[:1].nbytes else 1
+    step = max(1, _GATHER_BYTES * len(ids) // out.nbytes) if window == (0, nv, 1) else 1
     pieces: list[tuple[int, int, int]] = []
     at = 0
     while at < len(ids):
@@ -772,14 +793,33 @@ def gather_views(
         pieces.append((ids[at], at, count))
         at += count
 
-    def copy(view: int, at: int, count: int) -> None:
-        _ = fetch(stack[view : view + count, rows], out[at : at + count])
+    def copy(first: int, at: int, count: int) -> None:
+        _ = fetch(stack[first : first + count, rows], out[at : at + count])
 
     # A parallel file system answers each read after milliseconds, so pieces of a few
     # hundred KiB need a hundred or more reads at once to near its bandwidth: keep
-    # about 256 MiB in flight, with at most four threads per core this process may use.
+    # about 256 MiB in flight. At most a thread per MiB read and four per core, and
+    # no more stacks than the memory this process may still allocate holds.
+    import resource
+    import threading
+
     wanted = -(-_GATHER_IN_FLIGHT * len(pieces) // out.nbytes)
-    threads = max(1, min(len(pieces), 4 * len(os.sched_getaffinity(0)), wanted))
+    room = host_available_memory_bytes()
+    soft = resource.getrlimit(resource.RLIMIT_STACK)[0]
+    stack_bytes = threading.stack_size() or (2 << 20 if soft == resource.RLIM_INFINITY else soft)
+    threads = min(
+        len(pieces),
+        wanted,
+        -(-out.nbytes // (1 << 20)),
+        4 * len(os.sched_getaffinity(0)),
+        len(pieces) if room is None else room // (4 * stack_bytes),
+    )
+    if threads <= 1:
+        for piece in pieces:
+            copy(*piece)
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+
     with ThreadPoolExecutor(threads) as pool:
         for done in [pool.submit(copy, *piece) for piece in pieces]:
             done.result()

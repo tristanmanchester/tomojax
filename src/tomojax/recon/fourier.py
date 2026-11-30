@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import math
 import operator
@@ -214,7 +215,7 @@ def fourier(
     host_bytes = 4 * (grid.nx * grid.ny * grid.nz + nviews * detector.nu * grid.nz)
 
     # Bands of a sixteenth of the free host memory, up to 4 GiB.
-    budget = min(4 << 30, max(256 << 20, (host_available_memory_bytes() or 0) // 16))
+    budget = min(4 << 30, (host_available_memory_bytes() or 0) // 16)
     bands = (
         _RowBands(projections, sampling.order, sampling.detector, budget)
         if isinstance(projections, np.ndarray) and sampling.layout is None
@@ -362,7 +363,7 @@ class _Sampling:
             low, high = map(float, (positions.min(), positions.max()))
             # At least one row, so planes beyond the detector still sample zeros.
             lo = min(max(math.floor(low), 0), nv - 1)
-            hi = min(max(math.floor(high) + 2, lo + 1), nv)
+            hi = min(max(math.ceil(high) + 1, lo + 1), nv)
             projections = (
                 bands(lo, hi)
                 if bands is not None
@@ -404,14 +405,17 @@ def check_fourier_inputs(
         depth = min(planes, grid.nz - z)
         _ = sampling.sample(projections, slice(z, z + depth), views, depth, "numpy")
 
-    with ThreadPoolExecutor(workers) as pool:
+    tasks = [slice(first, first + group) for first in range(0, len(sampling.order), group)]
+    workers = min(workers, len(tasks))
+    with ThreadPoolExecutor(workers) if workers > 1 else nullcontext() as pool:
         for z in range(0, grid.nz, planes):
             progress.check_canceled()
-            for done in [
-                pool.submit(check, z, slice(first, first + group))
-                for first in range(0, len(sampling.order), group)
-            ]:
-                done.result()
+            if pool is None:
+                for views in tasks:
+                    check(z, views)
+            else:
+                for done in [pool.submit(check, z, views) for views in tasks]:
+                    done.result()
 
 
 def _sampling_coordinates(
