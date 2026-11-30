@@ -154,7 +154,12 @@ impl Attempt<'_> {
                         return Err(stopped());
                     }
                     let message = row["error"]["message"].as_str().or(row["message"].as_str());
-                    return Err(io::Error::other(
+                    return Err(io::Error::new(
+                        if row["error"]["kind"] == "invalid_parameter" {
+                            ErrorKind::InvalidInput
+                        } else {
+                            ErrorKind::Other
+                        },
                         message
                             .map(str::to_owned)
                             .unwrap_or_else(|| row.to_string()),
@@ -201,10 +206,30 @@ impl Attempt<'_> {
             }
         }
         let mut output = Value::Null;
+        let last = lines.last().expect("validated nonempty script");
+        let mut command = last["command"].clone();
         for line in lines {
-            output = self.line(line)?;
+            if let Some(mut operation) = line.get("slabs").cloned() {
+                operation["path"] = json!(self.dir.join("work/result/result.nxs"));
+                operation["force"] = json!(false);
+                operation["checkpoint"] = command["operation"]["checkpoint"].clone();
+                let check = self.internal(json!({"type":"validate", "operation": operation}))?;
+                match self.terminal(&json!(check), true) {
+                    Ok(_) => {
+                        command["operation"] = operation;
+                        output = self.line(&json!({"id":last["id"],"command":command}))?;
+                        break;
+                    }
+                    Err(e) if e.kind() == ErrorKind::InvalidInput => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            let mut request = line.clone();
+            if let Some(fields) = request.as_object_mut() {
+                fields.remove("slabs");
+            }
+            output = self.line(&request)?;
         }
-        let command = &lines.last().expect("validated nonempty script")["command"];
         let product = &output["value"];
         if publication::needs_dataset_save(product) {
             if self.stopping() {
@@ -213,13 +238,13 @@ impl Attempt<'_> {
             let handle = product["handle"]
                 .as_str()
                 .ok_or_else(|| io::Error::other("dataset missing handle"))?;
-            let save=self.internal(json!({"type":"run","operation":{"type":"save","source":{"type":"member","handle":handle,"member":"self"},"path":self.dir.join("work/result/result.nxs"),"include_scan":product["type"]!="reconstruction" || !product["scan"].is_null()}}))?;
+            let save=self.internal(json!({"type":"run","operation":{"type":"save","source":{"type":"member","handle":handle,"member":"self"},"path":self.dir.join("work/result/result.nxs"),"include_scan":product["type"]!="reconstruction"}}))?;
             let saved = self.terminal(&json!(save), true)?;
             if saved["value"]["type"] != "files" {
                 return Err(io::Error::other("save did not return files"));
             }
         }
-        let mut receipt = publication::receipt(self.dir, command, output, stored)?;
+        let mut receipt = publication::receipt(self.dir, &command, output, stored)?;
         if self.stopping() {
             return Err(stopped());
         }

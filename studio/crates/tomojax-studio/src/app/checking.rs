@@ -89,10 +89,19 @@ impl AppState {
             .and_then(|asset| asset.parent.as_deref())
             .and_then(|parent| project.capture(parent).ok());
         let scan = match self.volume_recipe() {
-            Ok((scan, steps)) if steps.len() == 1 && steps[0]["operation"] == "reconstruct" => {
+            Ok((scan, steps)) => {
+                for step in steps {
+                    match step["operation"].as_str() {
+                        Some("correct") => {
+                            options["correct"] = step["parameters"].clone();
+                            options["correct"]["type"] = json!("correct");
+                        }
+                        Some("select") => options["kept"] = step["parameters"]["views"].clone(),
+                        _ => {}
+                    }
+                }
                 Some(scan)
             }
-            Ok(_) => None,
             Err(_) => parent,
         };
         if let Some(scan) = scan {

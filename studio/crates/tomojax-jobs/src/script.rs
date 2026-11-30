@@ -113,6 +113,16 @@ pub fn publish_script(dir: &Path, script: &[Value]) -> io::Result<()> {
                 io::Error::other("script request ID must start with the job ID and a dot")
             })?;
         validate_inputs(&line["command"], &ids)?;
+        if let Some(candidate) = line.get("slabs") {
+            if candidate["type"] != "reconstruct_slabs"
+                || line.pointer("/command/operation/type") != Some(&json!("correct"))
+            {
+                return Err(io::Error::other(
+                    "a banded recipe must start with correction",
+                ));
+            }
+            validate_inputs(candidate, &ids)?;
+        }
         if !ids.insert(request) {
             return Err(io::Error::other("duplicate script request ID"));
         }

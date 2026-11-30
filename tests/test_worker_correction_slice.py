@@ -267,3 +267,50 @@ def test_banded_recipe_checks_the_recorded_raw_measurements(worker, tmp_path):
         predicted.reshape(scan.projections.shape),
         atol=1e-5,
     )
+
+
+@pytest.mark.parametrize(("step", "banded"), [("Rings", True), ("Zingers", False)])
+def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_path, step, banded):
+    import json
+    import time
+
+    import h5py
+
+    raw = _raw_band_file(tmp_path)
+    directory = tmp_path / "jobs" / "run"
+    source = dict(type="member", handle="run.open", member="self")
+    settings = dict(corrections=[dict(type=step)])
+    recon = dict(type="reconstruct", method="fourier")
+    script = [
+        dict(id="run.open", command=dict(type="open", path=str(raw), kind="frames")),
+        dict(
+            id="run.correct",
+            command=dict(type="run", operation=dict(type="correct", source=source, **settings)),
+            slabs=dict(type="reconstruct_slabs", source=source, method="fourier", **settings),
+        ),
+        dict(
+            id="run.result",
+            command=dict(
+                type="run", operation=dict(**recon, source={**source, "handle": "run.correct"})
+            ),
+        ),
+    ]
+    output(worker("submit", directory=str(directory), script=script))
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        job = output(worker("job", directory=str(directory), offset=0))
+        if job["state"] not in ("running", "queued", "starting"):
+            break
+        time.sleep(0.1)
+    assert job["state"] == "completed", job
+    receipt = json.loads((directory / "result/receipt.json").read_text())
+    assert receipt["product"] == "reconstruction"
+    assert receipt["method"] == "fourier"
+    assert "volume" in receipt["arrays"]
+    with h5py.File(receipt["path"]) as f:
+        assert "data" not in f["entry/instrument/detector"]
+        record = json.loads(f["entry/record"][()])
+        assert step.lower() in [c["name"] for c in record["geometry"]["meta"]["corrections"]]
+    lines = (directory / "replies.jsonl").read_text().splitlines()
+    ran_correct = any(json.loads(line).get("request") == "run.correct" for line in lines)
+    assert ran_correct != banded

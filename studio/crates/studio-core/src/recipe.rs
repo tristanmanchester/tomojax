@@ -217,6 +217,10 @@ mod tests {
             ]
         );
         let op = |i: usize| &script.lines[i]["command"]["operation"];
+        let candidate = &script.lines[1]["slabs"];
+        assert_eq!(candidate["type"], "reconstruct_slabs");
+        assert_eq!(candidate["alignment"]["fit"], op(2)["fit"]);
+        assert_eq!(candidate["source"], op(1)["source"]);
         assert_eq!(op(1)["type"], "correct");
         assert_eq!(
             op(1)["source"],
