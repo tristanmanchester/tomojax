@@ -7,7 +7,6 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import math
 import operator
-import os
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 import numpy as np
@@ -16,7 +15,7 @@ from tomojax import _parameters, progress
 from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import require_parallel_beam
-from tomojax.core.host_volume import gather_views, host_available_memory_bytes
+from tomojax.core.host_volume import gather_views, host_available_memory_bytes, usable_cores
 from tomojax.core.validation import validate_projection_stack
 from tomojax.errors import InvalidParameter
 from tomojax.geometry import grid_volume_origin
@@ -399,7 +398,7 @@ def check_fourier_inputs(
     planes = 256
     group = max(1, (256 << 20) // (4 * planes * sampling.detector.nu))
     room = (host_available_memory_bytes() or 0) // (2 << 30)
-    workers = max(1, min(8, len(os.sched_getaffinity(0)), room))
+    workers = max(1, min(8, usable_cores(), room))
 
     def check(z: int, views: slice) -> None:
         depth = min(planes, grid.nz - z)

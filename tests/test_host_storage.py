@@ -149,3 +149,12 @@ def test_a_work_array_is_filled_by_position_and_mapped_once_complete(tmp_path):
     array = host_volume.mapped(work)
     np.testing.assert_array_equal(array, expected)
     assert host_volume.scratch_directory(array) == tmp_path
+
+
+def test_usable_cores_counts_every_core_where_the_system_reports_no_affinity(monkeypatch):
+    monkeypatch.setattr(host_volume.os, "sched_getaffinity", lambda _: {0, 1, 2}, raising=False)
+    assert host_volume.usable_cores() == 3
+    # macOS has no affinity call.
+    monkeypatch.delattr(host_volume.os, "sched_getaffinity")
+    monkeypatch.setattr(host_volume.os, "cpu_count", lambda: 5)
+    assert host_volume.usable_cores() == 5

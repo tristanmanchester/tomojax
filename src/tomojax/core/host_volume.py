@@ -162,6 +162,20 @@ def host_available_memory_bytes() -> int | None:
     return min(known, default=None)
 
 
+def usable_cores() -> int:
+    """Count the processor cores this process may run on.
+
+    Returns
+    -------
+    int
+        Cores in the process's affinity set where the system reports one, otherwise
+        every core of the machine.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 class _AnonymousPages(mmap.mmap):
     """Resident host storage with no backing file, on any operating system."""
 
@@ -811,7 +825,7 @@ def gather_views(
         len(pieces),
         wanted,
         -(-out.nbytes // (1 << 20)),
-        4 * len(os.sched_getaffinity(0)),
+        4 * usable_cores(),
         len(pieces) if room is None else room // (4 * stack_bytes),
     )
     if threads <= 1:
