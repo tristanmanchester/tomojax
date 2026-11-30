@@ -162,15 +162,7 @@ def _stage_rows(
     free = device_free_memory_bytes(device=device) or 0
     if size > free // 4:
         return window
-    stop = window.start + window.rows
-    # Regular row windows copy directly; only conversion or zero extension
-    # needs a private packed source. No full-stack staging is retained.
-    host = (
-        window.projections[:, window.start : stop]
-        if window.start >= 0 and stop <= window.projections.shape[1]
-        else window[:]
-    )
-    return upload_host(np.asarray(host, dtype=np.float32), device)
+    return upload_host(window[:], device)
 
 
 class _VolumeWriter:

@@ -111,6 +111,7 @@ def check_host_fbp_samples(
     from tomojax.core.devices import as_devices
     from tomojax.core.geometry.cone import is_cone_beam
     from tomojax.core.geometry.views import stack_view_poses
+    from tomojax.core.host_volume import gather_views
     from tomojax.geometry import ParallelGeometry
 
     from ._axial_slabs import independent_planes
@@ -134,12 +135,21 @@ def check_host_fbp_samples(
         windows = [(row, min(row + local.nv, detector.nv)) for _, row, _ in starts]
     else:
         windows = [(0, detector.nv)]
+    n, _, nu = projections.shape
     checked = 0
     for lower, upper in sorted(windows):
         start = max(lower, checked)
         if start < upper:
-            for view in range(0, projections.shape[0], 16):
-                check_measurements(projections[view : view + 16, start:upper], "fbp")
+            # About 256 MiB of rows a read, so a mapped stack is read by position.
+            group = max(1, (256 << 20) // (4 * (upper - start) * nu))
+            for view in range(0, n, group):
+                views = slice(view, view + group)
+                rows = (
+                    gather_views(projections, range(n)[views], slice(start, upper))
+                    if isinstance(projections, np.ndarray)
+                    else projections[views, start:upper]
+                )
+                check_measurements(rows, "fbp")
             checked = upper
 
 

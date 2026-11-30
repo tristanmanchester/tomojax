@@ -118,6 +118,21 @@ def test_work_files_are_written_and_read_directly_and_seen_through_their_mapping
     np.testing.assert_array_equal(got, 7.0)
 
 
+@pytest.mark.parametrize("piece", [1, 1 << 20])  # a read per view, or runs read together
+def test_views_of_a_work_file_are_gathered_in_any_order(tmp_path, monkeypatch, piece):
+    monkeypatch.setattr(host_volume, "_GATHER_BYTES", piece)
+    rng = np.random.default_rng(7)
+    work = host_volume.host_volume((9, 5, 8), tmp_path)
+    work[...] = rng.random(work.shape, np.float32)  # dirty pages reach the file first
+    expected = np.array(work)
+    views = np.array([7, 2, 3, 4, 4, 0])
+    for stack in (work, expected):
+        np.testing.assert_array_equal(host_volume.gather_views(stack, views), expected[views])
+        for rows in (slice(1, 4), slice(3, 3)):
+            got = host_volume.gather_views(stack, views, rows)
+            np.testing.assert_array_equal(got, expected[views, rows])
+
+
 def test_a_work_array_is_filled_by_position_and_mapped_once_complete(tmp_path):
     rng = np.random.default_rng(6)
     expected = np.zeros((6, 5, 8), np.float32)

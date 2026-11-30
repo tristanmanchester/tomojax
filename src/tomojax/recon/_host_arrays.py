@@ -25,13 +25,21 @@ class ProjectionRows:
         return self.projections.shape[0], self.rows, self.projections.shape[2]
 
     def __getitem__(self, views: slice) -> np.ndarray:
-        batch = self.projections[views]
-        lo, hi = max(0, self.start), min(batch.shape[1], self.start + self.rows)
+        from tomojax.core.host_volume import gather_views
+
+        n, _, nu = self.shape
+        nv: int = self.projections.shape[1]
+        order = range(n)[views]
+        lo, hi = max(0, self.start), min(nv, self.start + self.rows)
         if lo == self.start and hi == self.start + self.rows:
-            return np.ascontiguousarray(batch[:, lo:hi], dtype=np.float32)
-        data = np.zeros((batch.shape[0], self.rows, batch.shape[2]), dtype=np.float32)
+            return gather_views(self.projections, order, slice(lo, hi)).astype(
+                np.float32, copy=False
+            )
+        data = np.zeros((len(order), self.rows, nu), dtype=np.float32)
         if hi > lo:
-            data[:, lo - self.start : hi - self.start] = batch[:, lo:hi]
+            data[:, lo - self.start : hi - self.start] = gather_views(
+                self.projections, order, slice(lo, hi)
+            )
         return data
 
 

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+import math
 import operator
+import os
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 import numpy as np
@@ -13,6 +15,7 @@ from tomojax import _parameters, progress
 from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import require_parallel_beam
+from tomojax.core.host_volume import gather_views, host_available_memory_bytes
 from tomojax.core.validation import validate_projection_stack
 from tomojax.errors import InvalidParameter
 from tomojax.geometry import grid_volume_origin
@@ -210,9 +213,17 @@ def fourier(
     output = validate_host_arrays(projections, out, shape, "fourier_reconstruct")
     host_bytes = 4 * (grid.nx * grid.ny * grid.nz + nviews * detector.nu * grid.nz)
 
+    # Bands of a sixteenth of the free host memory, up to 4 GiB.
+    budget = min(4 << 30, max(256 << 20, (host_available_memory_bytes() or 0) // 16))
+    bands = (
+        _RowBands(projections, sampling.order, sampling.detector, budget)
+        if isinstance(projections, np.ndarray) and sampling.layout is None
+        else None
+    )
+
     def prepare(start: int) -> np.ndarray | ProjectionRows:
         return sampling.sample(
-            projections, slice(start, start + depth), slice(None), depth, backend
+            projections, slice(start, start + depth), slice(None), depth, backend, bands
         )
 
     with checkpoint.slabs(output) as finished:
@@ -274,6 +285,36 @@ def fourier(
             depth = max(1, depth // 2)
 
 
+class _RowBands:
+    """Detector rows of every view, read in bands that serve many slabs.
+
+    A slab samples a few rows of each view, so reading only those costs one small
+    read per view and slab: millions for a large scan in a file. A band of about
+    ``budget`` bytes is read instead, extending up or down the detector the way
+    the slabs move.
+    """
+
+    def __init__(
+        self, projections: np.ndarray, order: np.ndarray, detector: Detector, budget: int
+    ) -> None:
+        self.projections, self.order, self.nv = projections, order, detector.nv
+        self.rows = max(1, budget // (len(order) * detector.nu * projections.itemsize))
+        self.first = 0
+        self.band = np.empty((len(order), 0, detector.nu), projections.dtype)
+
+    def __call__(self, lo: int, hi: int) -> np.ndarray:
+        """Rows ``lo:hi`` of every view, in sampling order."""
+        first = self.first
+        if not first <= lo <= hi <= first + self.band.shape[1]:
+            size = max(hi - lo, self.rows)
+            first = lo if lo >= first else max(0, hi - size)
+            stop = min(self.nv, first + size)
+            self.band = np.empty((0, 0, 0), self.band.dtype)  # free before the next read
+            self.band = gather_views(self.projections, self.order, slice(first, stop))
+            self.first = first
+        return self.band[:, lo - first : hi - first]
+
+
 @dataclass(frozen=True)
 class _Sampling:
     detector: Detector
@@ -294,7 +335,9 @@ class _Sampling:
         views: slice,
         depth: int,
         backend: Literal["numpy", "cupy"],
+        bands: _RowBands | None = None,
     ) -> np.ndarray | ProjectionRows:
+        """Rows of ``views`` for planes ``slabs``; ``bands`` reads rows for every view."""
         positions = self.rows[slabs]
         if self.vertical is not None:
             positions = positions[:, None] + self.vertical[None, views]
@@ -302,14 +345,30 @@ class _Sampling:
         if self.layout is not None:
             first, stop = self.layout.row_range(positions)
             lo, hi = self.layout.band(self.layout.horizontal, first, stop)
+            band = (
+                gather_views(projections, order, slice(lo, hi))
+                if isinstance(projections, np.ndarray)
+                else np.asarray(projections[order, lo:hi])
+            )
             projections = self.layout.parallel_band(
-                np.asarray(projections[order, lo:hi]),
-                first,
-                stop,
-                native=lo,
-                exterior=self.exterior,
+                band, first, stop, native=lo, exterior=self.exterior
             )
             positions = positions - first
+            order = np.arange(len(order))
+        elif isinstance(projections, np.ndarray):
+            # The detector rows this slab samples, for every view in one parallel read:
+            # gathered a few rows at a time, a stack mapped from a file stalls.
+            nv = self.detector.nv
+            low, high = map(float, (positions.min(), positions.max()))
+            # At least one row, so planes beyond the detector still sample zeros.
+            lo = min(max(math.floor(low), 0), nv - 1)
+            hi = min(max(math.floor(high) + 2, lo + 1), nv)
+            projections = (
+                bands(lo, hi)
+                if bands is not None
+                else gather_views(projections, order, slice(lo, hi))
+            )
+            positions = positions - lo
             order = np.arange(len(order))
         return _prepare_slab(projections, order, positions, depth, backend)
 
@@ -332,14 +391,27 @@ def check_fourier_inputs(
         )
     if projections is None or not check_samples:
         return
-    for z in range(0, grid.nz, 8):
-        progress.check_canceled()
-        depth = min(8, grid.nz - z)
-        for first in range(0, len(sampling.order), 32):
-            _ = sampling.sample(
-                projections, slice(z, z + depth), slice(first, first + 32), depth, "numpy"
-            )
-            del _
+    # Blocks of 256 planes and groups of views of about 256 MiB of samples: a stack in
+    # a file is then read in pieces of hundreds of rows a view, not one or two.
+    # Groups are sampled on up to eight threads, each holding about 1 GiB, within half
+    # of the free host memory.
+    planes = 256
+    group = max(1, (256 << 20) // (4 * planes * sampling.detector.nu))
+    room = (host_available_memory_bytes() or 0) // (2 << 30)
+    workers = max(1, min(8, len(os.sched_getaffinity(0)), room))
+
+    def check(z: int, views: slice) -> None:
+        depth = min(planes, grid.nz - z)
+        _ = sampling.sample(projections, slice(z, z + depth), views, depth, "numpy")
+
+    with ThreadPoolExecutor(workers) as pool:
+        for z in range(0, grid.nz, planes):
+            progress.check_canceled()
+            for done in [
+                pool.submit(check, z, slice(first, first + group))
+                for first in range(0, len(sampling.order), group)
+            ]:
+                done.result()
 
 
 def _sampling_coordinates(

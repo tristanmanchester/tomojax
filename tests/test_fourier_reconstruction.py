@@ -669,6 +669,18 @@ def test_memmap_output_and_batch_size_independence(tmp_path, backend):
     np.testing.assert_array_equal(source, data)
 
 
+def test_a_stack_in_a_work_file_reconstructs_as_it_does_in_memory(tmp_path):
+    from tomojax.core import host_volume
+
+    grid, detector, geometry, data, _ = scan()
+    source = host_volume.host_volume(data.shape, tmp_path)
+    source[...] = data  # read back by position, through the pages just written
+    config = FourierConfig(slices_per_batch=3, backend="numpy")
+    actual = fourier(geometry, grid, detector, source, config=config)
+    reference = fourier(geometry, grid, detector, np.array(source), config=config)
+    np.testing.assert_array_equal(actual, reference)
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 def test_overlapping_storage_rejected_before_writing(tmp_path, mapped):
     grid, detector = Grid(5, 4, 3, 1, 1, 1), Detector(3, 4, 1, 1)

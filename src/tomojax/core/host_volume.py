@@ -25,7 +25,7 @@ import numpy as np
 from tomojax import progress
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
     from typing import BinaryIO, Protocol
 
     from numpy.typing import ArrayLike, DTypeLike
@@ -735,6 +735,54 @@ def fetch(source: np.ndarray | WorkArray, out: np.ndarray) -> np.ndarray:
         mapping.flush(low, first + max(starts) + size - low)
     for run, start in zip(out.reshape(len(starts), -1), starts, strict=True):
         read_at(descriptor, run, first + start)
+    return out
+
+
+# Bytes a task, and bytes kept in flight, for gathering views of a host stack.
+_GATHER_BYTES = 16 << 20
+_GATHER_IN_FLIGHT = 256 << 20
+
+
+def gather_views(
+    stack: np.ndarray, views: Sequence[int] | np.ndarray, rows: slice | None = None
+) -> np.ndarray:
+    """``stack[views, rows]`` (every row when ``rows`` is None) as a new array, on several threads.
+
+    Each view is a read of its own, except that runs of consecutive whole views are
+    read together, in pieces of about 16 MiB. A stack in a work file is read by
+    position (:func:`fetch`): reading it through its mapping a few rows at a time
+    stalls on a parallel file system.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    rows = slice(None) if rows is None else rows
+    ids = list(map(int, np.asarray(views, np.int64)))
+    window = stack[:1, rows]
+    out = np.empty((len(ids), *window.shape[1:]), stack.dtype)
+    if not out.size:
+        return out
+    # Only whole views follow one another in storage.
+    step = max(1, _GATHER_BYTES // window.nbytes) if window.nbytes == stack[:1].nbytes else 1
+    pieces: list[tuple[int, int, int]] = []
+    at = 0
+    while at < len(ids):
+        count = 1
+        while count < step and at + count < len(ids) and ids[at + count] == ids[at] + count:
+            count += 1
+        pieces.append((ids[at], at, count))
+        at += count
+
+    def copy(view: int, at: int, count: int) -> None:
+        _ = fetch(stack[view : view + count, rows], out[at : at + count])
+
+    # A parallel file system answers each read after milliseconds, so pieces of a few
+    # hundred KiB need a hundred or more reads at once to near its bandwidth: keep
+    # about 256 MiB in flight, with at most four threads per core this process may use.
+    wanted = -(-_GATHER_IN_FLIGHT * len(pieces) // out.nbytes)
+    threads = max(1, min(len(pieces), 4 * len(os.sched_getaffinity(0)), wanted))
+    with ThreadPoolExecutor(threads) as pool:
+        for done in [pool.submit(copy, *piece) for piece in pieces]:
+            done.result()
     return out
 
 
