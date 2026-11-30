@@ -353,15 +353,11 @@ pub(super) fn color_id(color: ColorMap) -> f32 {
         ColorMap::Viridis => 1.,
         ColorMap::Magma => 2.,
         ColorMap::Bone => 3.,
-        ColorMap::Residual => 4.,
     }
 }
 
 pub(super) fn color_at(map: ColorMap, value: f32) -> [f32; 3] {
     let t = value.clamp(0., 1.);
-    if map == ColorMap::Residual {
-        return crate::imaging::residual_color(t);
-    }
     if map == ColorMap::Gray {
         return [t; 3];
     }

@@ -233,20 +233,8 @@ pub enum Product {
     Sweep {
         planes: ArrayDescriptor,
     },
-    OmittedScore {
-        views: usize,
-        rms: f64,
-        relative_l2: Option<f64>,
-    },
     Evaluation {
         scores: Vec<Value>,
-    },
-    VolumeCheck {
-        measured: ArrayDescriptor,
-        predicted: ArrayDescriptor,
-        difference: ArrayDescriptor,
-        angles: Vec<f64>,
-        rms: Vec<f64>,
     },
     CorrectionPreview {
         before: ArrayDescriptor,
@@ -321,9 +309,7 @@ impl Product {
             Self::Volume { .. } => "volume",
             Self::Sweep { .. } => "sweep",
             Self::CorrectionPreview { .. } => "correction_preview",
-            Self::OmittedScore { .. } => "omitted_score",
             Self::Evaluation { .. } => "evaluation",
-            Self::VolumeCheck { .. } => "volume_check",
             Self::AlignPreview { .. } => "align_preview",
             Self::Region { .. } => "region",
             Self::Files { .. } => "files",
@@ -422,12 +408,6 @@ impl Product {
                 after,
                 views,
             } => [before, after].into_iter().chain(views).collect(),
-            Self::VolumeCheck {
-                measured,
-                predicted,
-                difference,
-                ..
-            } => vec![measured, predicted, difference],
             Self::AlignPreview { before, after, .. } => vec![before, after],
             Self::Region { arrays, .. } => arrays.values().collect(),
             _ => self.primary_array().into_iter().collect(),

@@ -56,7 +56,7 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5217,
+    "reportAny": 5210,
     "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
     "reportUnknownArgumentType": 869,
@@ -77,7 +77,7 @@
     "studio/crates/studio-core/src/progress.rs::apply": 105,
     "studio/crates/tomojax-io/src/metadata.rs::projection_arrays": 136,
     "studio/crates/tomojax-io/src/metadata.rs::quick_metadata": 103,
-    "studio/crates/tomojax-studio/src/app/actions.rs::action": 425,
+    "studio/crates/tomojax-studio/src/app/actions.rs::action": 421,
     "studio/crates/tomojax-studio/src/app/jobs.rs::copy_kept_preview": 125,
     "studio/crates/tomojax-studio/src/app/previewing.rs::poll_interactive": 217,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 125,

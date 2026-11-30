@@ -26,7 +26,7 @@ fn mode_of(state: &AppState) -> VolumeMode {
     }
 }
 
-/// Planes, 3D, Both and Check against data, beside the volume's name.
+/// Planes, 3D and Both, beside the volume's name.
 pub(super) fn modes(state: &AppState) -> El {
     let three_d = state
         .model
@@ -45,7 +45,6 @@ pub(super) fn modes(state: &AppState) -> El {
         (VolumeMode::Planes, "Planes", true),
         (VolumeMode::ThreeD, "3D", three_d),
         (VolumeMode::Both, "Both", three_d),
-        (VolumeMode::Check, "Check against data", true),
     ] {
         let selected = mode_of(state) == mode;
         group = group.child(
@@ -85,7 +84,6 @@ pub(super) fn body(state: &AppState) -> El {
             true,
         ),
         VolumeMode::Both => both(state),
-        VolumeMode::Check => super::check::view(state),
     }
 }
 

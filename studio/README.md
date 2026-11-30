@@ -65,7 +65,7 @@ The top bar keeps project and connection controls alongside four workspaces:
 | Workspace | Purpose |
 | --- | --- |
 | **Process** | Step through a scan's recipe (**Load**, **Correct**, **Align**, **Reconstruct**, **Export**), preview each step, manage shared recipes, and run or review scan series |
-| **Explore** | Inspect reconstructed volumes as **Planes**, **3D**, **Both**, or **Check against data**, take physical box and cursor measurements, fork a recorded recipe as a new variant, and export results |
+| **Explore** | Inspect reconstructed volumes as **Planes**, **3D**, or **Both**, take physical box and cursor measurements, fork a recorded recipe as a new variant, and export results |
 | **Compare** | Compare two volumes **Side by side**, with a draggable **Split** curtain, or as a **Difference** map |
 | **Jobs** | Follow running, queued, and finished jobs with live slice previews, per-view pose tables, convergence plots, and logs |
 
@@ -125,13 +125,12 @@ Click the folder icon beside **Add scans** in the sidebar (**Add a folder as a s
 
 ## Explore, check, and compare volumes
 
-Select a volume in the sidebar to open it in **Explore**. Four modes sit beside the volume's name: **Planes**, **3D**, **Both**, and **Check against data**.
+Select a volume in the sidebar to open it in **Explore**. The volume has three viewing modes.
 
 ![The aligned watch movement in Explore using Both mode: the Axial plane through the balance wheel and hairspring, Coronal and Sagittal planes through its staff, and the 3D view clipped to the box drawn on the Coronal plane, with Show only the box switched on under Clip.](../docs/images/studio-explore-both.webp)
 
 - **Planes:** shows one large zoomable plane beside the other two orthogonal planes, with axis-colored crosshairs, per-plane sliders, and physical scale bars. Expand **Display** to adjust the grayscale window, histogram, colormap (**Gray**, **Bone**, **Viridis**, **Magma**), or contrast inversion. Under **Measure**, switch between **Navigate**, **Distance**, and **Region** (or click **Draw a box**) to compute **Values in the box** (dimensions, mean, standard deviation, minimum, maximum, and valid samples) while **Cursor** reports **Position (X, Y, Z)** in physical units, **Voxel (X, Y, Z)**, and **Value**.
 - **3D** and **Both:** **3D** fills the viewer with the GPU ray caster; **Both** places **Axial**, **Coronal**, **Sagittal**, and **3D volume** in a two-by-two grid. Under **Opacity and colour**, drag the three opacity handles (**Low values**, **Middle values**, **High values**) over the volume histogram or click **Auto**, choose a colormap, and tune **Overall opacity**. Under **Rendering**, switch between **Full** and **Brightest along the ray** and adjust **Lighting**. Under **Clip**, enable **Show only the box** to restrict the 3D view to the region box drawn on a slice. The 3D view arrives coarse in a fraction of a second and refines up to 64 million voxels while you hold still; while turning, it stays within the display's frame budget.
-- **Check against data:** projects the volume back onto its measured views and shows **Measured**, **Predicted**, and **Measured − predicted** with a symmetric residual color bar above the **Difference by view** angle plot. Because a recipe run saves only the volume without the corrected projections, Studio reopens the captured acquisition and reapplies its recorded corrections and view selection to get the measurements (including for omitted-view scoring). Keep the original scan accessible. Click any point on the plot (or use **Show the worst view**, **Previous**, and **Next**) to inspect a view. Use **Flag this view** and **Leave flagged views out, as a new variant** to rebuild without disturbed views, or click **Score on held-out views** to evaluate the volume on omitted views (or refit the recorded recipe with every fifth view held back).
 - **Provenance and variants:** above any volume produced by a recipe run, a read-only step strip shows the recorded settings and the source scan, recipe name, and timestamp (**Made from …**). Click any step on that strip to open the recorded recipe as a separate editable variant; a banner confirms you are editing a new variant, and clicking **Run as a new variant** writes a new volume while keeping the original intact.
 
 | Interaction | Action |

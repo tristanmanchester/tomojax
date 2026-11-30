@@ -91,14 +91,13 @@ impl PlaneKind {
     }
 }
 
-/// How a volume is shown: three planes, the 3D view, both, or checked against its data.
+/// How a volume is shown: three planes, the 3D view, or both.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum VolumeMode {
     #[default]
     Planes,
     ThreeD,
     Both,
-    Check,
 }
 
 impl VolumeMode {
@@ -107,7 +106,6 @@ impl VolumeMode {
             Self::Planes => "planes",
             Self::ThreeD => "3d",
             Self::Both => "both",
-            Self::Check => "check",
         }
     }
 }
@@ -680,10 +678,6 @@ pub enum UiAction {
     PreviewBinned,
     /// Show the volume as planes, in 3D, both, or checked against its data.
     SetVolumeMode(VolumeMode),
-    CheckView(usize),
-    FlagView,
-    CheckVariant,
-    ScoreVolume,
     /// Load the scan as parallel beam, cone beam or laminography.
     SetGeometryKind(String),
     PauseJob(String),

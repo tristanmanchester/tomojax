@@ -40,13 +40,13 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 
 | `tomojax-studio` module | Responsibility |
 | --- | --- |
-| `app/` | Workflow scheduling, recipes, series discovery and review, volume checking, dialogs, project actions, presentation model and view coordination |
+| `app/` | Workflow scheduling, recipes, series discovery and review, dialogs, project actions, presentation model and view coordination |
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
 | `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
 | `ui/status.rs` | Status bar and transient foreground rows in **Activity** (previews, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
 | `ui/steps/` | Recipe step strip, **Load** geometry editor, **Align** presets and binned preview, **Recipe** chip menu, run estimates, and volume provenance/variant strip |
 | `ui/series.rs`, `ui/series/inspector.rs` | Series progress, per-scan value chart, contact sheet, and worst-first review inspector |
-| `ui/viewer/volume.rs`, `ui/viewer/check.rs` | Volume **Planes**, **3D**, **Both**, and **Check against data** views |
+| `ui/viewer/volume.rs` | Volume **Planes**, **3D** and **Both** views |
 | `ui/stack.rs` | One-time TIFF stack role question (**Projections** or **Slices of a volume**) |
 | `ui/files/project_dialog.rs`, `ui/files/login.rs` | **New project** and **Project settings** dialogs, host-key confirmation, and secure SSH challenge fields |
 | `forms.rs`, `app/validation.rs` | Schema-derived drafts, exact field paths, debounced worker validation and plans |
@@ -99,7 +99,7 @@ Controls name a job directory. Studio reads scheduler state from the worker and 
 
 ### Interactive requests
 
-`slice`, `center_sweep`, `correction_preview` (single whole frame via `view` with per-frame corrections, single detector row for sinograms, or reconstructed middle slice), `align_preview`, `check_volume`, `score_omitted`, `evaluate` (held-out scoring), and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. On raw acquisitions, the executor caches flat- and dark-field calibration on the open handle lease across preview edits and reads only the detector rows needed for axial slice, sinogram, and center-sweep previews. For scan-free volumes, `check_volume` passes the captured acquisition open request, recorded `correct` settings, and `kept` view indices so the executor reopens the acquisition and reapplies its corrections. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
+`slice`, `center_sweep`, `correction_preview` (single whole frame via `view` with per-frame corrections, single detector row for sinograms, or reconstructed middle slice), `align_preview`, and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. On raw acquisitions, the executor caches flat- and dark-field calibration on the open handle lease across preview edits and reads only the detector rows needed for axial slice, sinogram, and center-sweep previews. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
 
 `previews.rs` tracks active `TaskProgress` for both source opens and in-flight previews, and `tomojax-worker` emits v2 byte-count and ETA progress events for file copy work. `ui/status.rs` merges active previews, file tasks, image reads, session startup, and running jobs into one status line with counts, time left, cancellation, and a `+N more` button that opens **Activity**.
 

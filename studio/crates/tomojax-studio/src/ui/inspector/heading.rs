@@ -79,10 +79,8 @@ fn help_link(page: &'static str, words: &str) -> El {
         .child(strong(words, 11.5, forest()))
 }
 
-/// The heading over a recipe step, the volume check, or a workspace.
+/// The heading over a recipe step or workspace.
 pub(super) fn heading(state: &AppState) -> Heading {
-    let checking =
-        super::super::viewer::shows_volume(state) && state.ui.volume_mode == VolumeMode::Check;
     match state.current_step() {
         Some(Step::Load) => {
             let missing = state
@@ -122,13 +120,6 @@ pub(super) fn heading(state: &AppState) -> Heading {
             "Writes the volume to a file other programs can open.",
         )
         .help("How exporting works", "export"),
-        None if checking => Heading::new(
-            "Check against data",
-            "Projects the volume back onto the detector and compares it with what was \
-             measured. Where they disagree points to a problem in the data, the alignment or \
-             the method.",
-        )
-        .help("How this check works", "held-out-evaluation"),
         None => Heading::new(state.ui.workspace.title(), ""),
     }
 }

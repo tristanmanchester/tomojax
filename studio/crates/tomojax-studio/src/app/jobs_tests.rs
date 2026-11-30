@@ -750,62 +750,6 @@ fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
     assert_eq!(state.ui.workspace, Workspace::Explore);
     assert_eq!(state.model.active_asset.as_ref(), Some(&volume.id));
     assert_eq!(state.model.error, None);
-    let volume_id = volume.id.clone();
-    state.set_workspace(Workspace::Explore);
-    state.activate(volume_id);
-    state.ui.volume_mode = VolumeMode::Check;
-    drive(&mut state, &|s| {
-        let status = s.previews.status(crate::previews::PreviewKind::Check);
-        assert_ne!(
-            status.phase,
-            crate::previews::PreviewPhase::Failed,
-            "{}",
-            status.message
-        );
-        s.checked_product().is_some() && s.imaging.plane(52).is_some()
-    });
-    state.score_volume().unwrap();
-    drive(&mut state, &|s| {
-        let status = s.previews.status(crate::previews::PreviewKind::Score);
-        assert_ne!(
-            status.phase,
-            crate::previews::PreviewPhase::Failed,
-            "{}",
-            status.message
-        );
-        s.previews
-            .current(crate::previews::PreviewKind::Score)
-            .is_some()
-    });
-    state.check.flags.insert(4);
-    state.check_variant().unwrap();
-    drive(&mut state, &settled);
-    let variant = state
-        .project
-        .as_ref()
-        .unwrap()
-        .document
-        .jobs
-        .last()
-        .unwrap();
-    assert_eq!(variant.status, JobStatus::Completed, "{:?}", variant.error);
-    state.activate(variant.result.clone().unwrap());
-    state.ui.volume_mode = VolumeMode::Check;
-    state.poll_check();
-    state.score_volume().unwrap();
-    drive(&mut state, &|s| {
-        let kind = crate::previews::PreviewKind::Omitted;
-        let status = s.previews.status(kind);
-        assert_ne!(
-            status.phase,
-            crate::previews::PreviewPhase::Failed,
-            "{}",
-            status.message
-        );
-        s.previews
-            .current(kind)
-            .is_some_and(|p| matches!(&p.output.value, Product::OmittedScore { views: 1, .. }))
-    });
     // Returning to the scan shows that the step ran.
     state.model.active_asset = Some(scan.clone());
     assert_eq!(

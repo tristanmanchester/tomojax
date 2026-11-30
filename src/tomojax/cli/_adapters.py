@@ -79,8 +79,6 @@ EXECUTABLE = (
     op.CenterSweep,
     op.CorrectionPreview,
     op.AlignPreview,
-    op.CheckVolume,
-    op.ScoreOmitted,
     op.RegionPreview,
 )
 
@@ -512,45 +510,6 @@ class Admission:
     def request(self) -> JsonValue:
         """How a checkpointed run was requested: the operation and its inputs' provenance."""
         return {"operation": msgspec.to_builtins(self.manifest)}
-
-    @prepare.register
-    def check_volume(self, operation: op.CheckVolume) -> Work:
-        from tomojax.cli._volume_check import volume_check
-
-        volume = self.context.leases[operation.source].value
-        if not isinstance(volume, tj.Reconstruction):
-            raise InvalidParameter("source", "Choose a reconstructed volume.")
-        scan = volume.scan
-        if scan is None and operation.acquisition:
-            acquired = self.open(operation.acquisition)()
-            scan = acquired.scan if isinstance(acquired, tj.Alignment | tj.Simulation) else acquired
-            if operation.correct is not None and isinstance(scan, tj.Frames | tj.Scan):
-                settings = arguments(operation.correct, self.context)
-                steps = settings.pop("corrections")
-                if isinstance(scan, tj.Frames):
-                    scan = scan.corrected(*steps, **settings)
-                else:
-                    scan = scan.corrected(*steps, views_per_batch=operation.correct.views_per_batch)
-            if not isinstance(scan, tj.Scan):
-                raise InvalidParameter("acquisition", "The volume needs corrected measurements.")
-            if operation.kept is not None:
-                scan = scan.selected(operation.kept)
-        return partial(volume_check, volume, scan, self.context)
-
-    @prepare.register
-    def score_omitted(self, operation: op.ScoreOmitted) -> Work:
-        from tomojax._workflow.evaluation import local_motion
-        from tomojax.cli._volume_check import score_omitted
-
-        scan = (
-            self.correct(operation.correct)()
-            if operation.correct
-            else self.context.leases[operation.source].value
-        )
-        if not isinstance(scan, tj.Scan):
-            raise InvalidParameter("source", "The omitted views need calibrated measurements.")
-        local = operation.alignment and local_motion(arguments(operation.alignment, self.context))
-        return partial(score_omitted, operation, scan, self.context, local=bool(local))
 
     @prepare.register
     def region(self, operation: op.RegionPreview) -> Work:

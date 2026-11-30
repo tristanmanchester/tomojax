@@ -120,7 +120,6 @@ MENU_VIEWS = {
     "volume-planes": "jobs",
     "volume-3d": "jobs",
     "volume-both": "jobs",
-    "volume-check": "jobs",
     "volume-variant": "jobs",
     "tiff": "prepare",
     "series": "prepare",

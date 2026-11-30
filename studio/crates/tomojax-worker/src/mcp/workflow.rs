@@ -330,8 +330,6 @@ fn choices(name: &str) -> Vec<&str> {
             "center_sweep",
             "correction_preview",
             "align_preview",
-            "check_volume",
-            "score_omitted",
             "region_preview",
         ],
         other => vec![other],
@@ -368,7 +366,7 @@ pub fn tool(name: &str) -> Value {
     }
     if name == "preview" {
         schema["description"] = json!(
-            "Preview a slice, sweep the rotation center, compare corrections, align a binned copy, check a volume against its data, score it on omitted views or estimate a region."
+            "Preview a slice, sweep the rotation center, compare corrections, align a binned copy or estimate a region."
         );
     }
     schema["properties"]["dry_run"] = json!({"type":"boolean","default":false});

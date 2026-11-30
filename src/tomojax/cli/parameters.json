@@ -19,12 +19,6 @@
         },
         {
           "$ref": "#/$defs/RegionPreview"
-        },
-        {
-          "$ref": "#/$defs/CheckVolume"
-        },
-        {
-          "$ref": "#/$defs/ScoreOmitted"
         }
       ],
       "discriminator": {
@@ -35,9 +29,7 @@
           "center_sweep": "#/$defs/CenterSweep",
           "correction_preview": "#/$defs/CorrectionPreview",
           "align_preview": "#/$defs/AlignPreview",
-          "region_preview": "#/$defs/RegionPreview",
-          "check_volume": "#/$defs/CheckVolume",
-          "score_omitted": "#/$defs/ScoreOmitted"
+          "region_preview": "#/$defs/RegionPreview"
         }
       }
     },
@@ -6169,62 +6161,36 @@
         }
       }
     },
-    "CheckVolume": {
-      "title": "CheckVolume",
-      "description": "Compare a reconstruction with the line integrals used to make it.",
+    "Inspect": {
+      "title": "Inspect",
+      "description": "Read a file's inspection report, optionally publishing its first detector sample.",
       "type": "object",
       "properties": {
         "type": {
           "enum": [
-            "check_volume"
+            "inspect"
           ]
         },
-        "source": {
-          "$ref": "#/$defs/Member"
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "HDF5/NXtomo dataset, saved reconstruction, recognized raw acquisition, or checkpoint directory."
         },
-        "acquisition": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Open"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "correct": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CorrectionSettings"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "kept": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "previews": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
         "type",
-        "source"
+        "path"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-python": {
+        "inspect": {
+          "path": "path"
+        }
+      }
     },
     "Open": {
       "title": "Open",
@@ -6698,170 +6664,6 @@
       "required": [],
       "additionalProperties": false
     },
-    "CorrectionSettings": {
-      "title": "CorrectionSettings",
-      "description": "Correct a scan or raw frames.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "enum": [
-            "correct"
-          ]
-        },
-        "corrections": {
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/BeamHardening"
-              },
-              {
-                "$ref": "#/$defs/Paganin"
-              },
-              {
-                "$ref": "#/$defs/RadialDistortion"
-              },
-              {
-                "$ref": "#/$defs/RejectViews"
-              },
-              {
-                "$ref": "#/$defs/Rings"
-              },
-              {
-                "$ref": "#/$defs/Zingers"
-              }
-            ],
-            "discriminator": {
-              "propertyName": "type",
-              "mapping": {
-                "BeamHardening": "#/$defs/BeamHardening",
-                "Paganin": "#/$defs/Paganin",
-                "RadialDistortion": "#/$defs/RadialDistortion",
-                "RejectViews": "#/$defs/RejectViews",
-                "Rings": "#/$defs/Rings",
-                "Zingers": "#/$defs/Zingers"
-              }
-            }
-          },
-          "default": []
-        },
-        "epsilon": {
-          "type": "number",
-          "default": 1e-06
-        },
-        "flat_weights": {
-          "enum": [
-            "position",
-            "views"
-          ],
-          "default": "views"
-        },
-        "views_per_batch": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "binning": {
-          "type": "integer",
-          "default": 1
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false
-    },
-    "ScoreOmitted": {
-      "title": "ScoreOmitted",
-      "description": "Score saved voxels on the complement of the recipe's recorded selection.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "enum": [
-            "score_omitted"
-          ]
-        },
-        "source": {
-          "$ref": "#/$defs/Member"
-        },
-        "volume": {
-          "$ref": "#/$defs/PathInput"
-        },
-        "kept": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "correct": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Correct"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "alignment": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AlignSettings"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "type",
-        "source",
-        "volume",
-        "kept"
-      ],
-      "additionalProperties": false
-    },
-    "Inspect": {
-      "title": "Inspect",
-      "description": "Read a file's inspection report, optionally publishing its first detector sample.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "enum": [
-            "inspect"
-          ]
-        },
-        "path": {
-          "type": "string",
-          "minLength": 1,
-          "description": "HDF5/NXtomo dataset, saved reconstruction, recognized raw acquisition, or checkpoint directory."
-        },
-        "previews": {
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "required": [
-        "type",
-        "path"
-      ],
-      "additionalProperties": false,
-      "x-python": {
-        "inspect": {
-          "path": "path"
-        }
-      }
-    },
     "Plan": {
       "title": "Plan",
       "description": "Resolve budgets, grids and placement estimates.",
@@ -7000,12 +6802,6 @@
                 },
                 {
                   "$ref": "#/$defs/RegionPreview"
-                },
-                {
-                  "$ref": "#/$defs/CheckVolume"
-                },
-                {
-                  "$ref": "#/$defs/ScoreOmitted"
                 }
               ],
               "discriminator": {
@@ -7016,9 +6812,7 @@
                   "center_sweep": "#/$defs/CenterSweep",
                   "correction_preview": "#/$defs/CorrectionPreview",
                   "align_preview": "#/$defs/AlignPreview",
-                  "region_preview": "#/$defs/RegionPreview",
-                  "check_volume": "#/$defs/CheckVolume",
-                  "score_omitted": "#/$defs/ScoreOmitted"
+                  "region_preview": "#/$defs/RegionPreview"
                 }
               }
             },

@@ -165,10 +165,8 @@ The central composition adapts to the item selected. In **Process**, a scan
 shows its five-step strip (**Load**, **Correct**, **Align**, **Reconstruct**,
 **Export**) above one main image canvas whose toolbar switches views for that
 step (no thumbnail strip). In **Explore**, a volume switches between **Planes**
-(one large plane beside the other two linked planes), **3D**, **Both** (three
-planes and the 3D view in a two-by-two grid), and **Check against data**
-(Measured, Predicted, and Measured − predicted detector panes over the
-difference-by-view angle plot). Fit 2D scientific images according to their
+(one large plane beside the other two linked planes), **3D**, and **Both** (three
+planes and the 3D view in a two-by-two grid). Fit 2D scientific images according to their
 physical aspect ratio. Axis labels follow array metadata, including arrays
 whose storage order differs from the usual `(z, y, x)` convention.
 

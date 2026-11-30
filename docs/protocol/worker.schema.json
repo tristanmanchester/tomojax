@@ -117,12 +117,6 @@
                         },
                         {
                           "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CheckVolume"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/ScoreOmitted"
                         }
                       ],
                       "discriminator": {
@@ -133,9 +127,7 @@
                           "center_sweep": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CenterSweep",
                           "correction_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview",
                           "align_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview",
-                          "region_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview",
-                          "check_volume": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CheckVolume",
-                          "score_omitted": "https://tomojax.dev/protocol/operations.schema.json#/$defs/ScoreOmitted"
+                          "region_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
                         }
                       }
                     },

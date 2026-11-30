@@ -27,11 +27,6 @@ pub fn view(state: &AppState) -> El {
     }
     body = body.child(match state.ui.workspace {
         Workspace::Prepare | Workspace::Reconstruct => processing(state),
-        Workspace::Explore
-            if super::viewer::shows_volume(state) && state.ui.volume_mode == VolumeMode::Check =>
-        {
-            super::viewer::check::inspector(state)
-        }
         Workspace::Explore => explore(state),
         Workspace::Compare => comparison(state),
         Workspace::Jobs => el(),

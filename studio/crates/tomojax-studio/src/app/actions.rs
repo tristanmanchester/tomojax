@@ -2,7 +2,7 @@ use super::*;
 use rune::Tx;
 
 impl AppState {
-    pub(super) fn select_asset(&mut self, id: String, extend: bool) -> Result<(), String> {
+    fn select_asset(&mut self, id: String, extend: bool) -> Result<(), String> {
         self.series.active = None;
         if self
             .project
@@ -241,10 +241,6 @@ impl AppState {
             }
             UiAction::SetWorkspace(workspace) => self.set_workspace(workspace),
             UiAction::SetMainView(plane) => self.show_view(plane, self.ui.volume_mode),
-            UiAction::CheckView(index) => self.check.index = index,
-            UiAction::FlagView => self.check.toggle_flag(),
-            UiAction::CheckVariant => self.check_variant()?,
-            UiAction::ScoreVolume => self.score_volume()?,
             UiAction::SetVolumeMode(mode) => self.show_view(self.ui.main_view, mode),
             UiAction::SetPreviewArray(key) => self.set_preview_array(key)?,
             UiAction::Simulate => self.open_operation("simulate"),

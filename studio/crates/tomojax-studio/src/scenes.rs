@@ -75,7 +75,6 @@ pub const SCENES: &[Scene] = &[
     ("volume-planes", |s| volume(s, VolumeMode::Planes)),
     ("volume-3d", |s| volume(s, VolumeMode::ThreeD)),
     ("volume-both", |s| volume(s, VolumeMode::Both)),
-    ("volume-check", |s| volume(s, VolumeMode::Check)),
     ("volume-variant", |s| {
         volume(s, VolumeMode::Planes);
         s.dispatch(UiAction::EditResultStep(Step::Align), &mut Tx::default());

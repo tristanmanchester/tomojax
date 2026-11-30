@@ -214,7 +214,7 @@ def test_frame_preview_keeps_native_view_and_per_frame_steps(worker, tmp_path):
     )
 
 
-def test_banded_recipe_checks_the_recorded_raw_measurements(worker, tmp_path):
+def test_banded_recipe_records_the_raw_corrections(worker, tmp_path):
     import json
 
     import h5py
@@ -222,7 +222,6 @@ def test_banded_recipe_checks_the_recorded_raw_measurements(worker, tmp_path):
     from tomojax.corrections import Rings
 
     raw = _raw_band_file(tmp_path, views=72)
-    opening = dict(type="open", kind="frames", path=str(raw))
     handle = output(worker("open", kind="frames", path=str(raw)))["value"]["handle"]
     source = dict(type="member", handle=handle, member="self")
     volume = tmp_path / "volume.nxs"
@@ -249,24 +248,6 @@ def test_banded_recipe_checks_the_recorded_raw_measurements(worker, tmp_path):
         assert [c["name"] for c in record["geometry"]["meta"]["corrections"]] == [
             c.name for c in scan.corrections
         ]
-    handle = output(worker("open", kind="reconstruction", path=str(volume)))["value"]["handle"]
-    checked = output(
-        worker(
-            "check_volume",
-            source=dict(type="member", handle=handle, member="self"),
-            acquisition=opening,
-            correct=dict(type="correct", corrections=corrections),
-        )
-    )["value"]
-    np.testing.assert_allclose(
-        np.load(checked["measured"]["storage"]["path"]), scan.projections, atol=1e-5
-    )
-    predicted = tj.project(aligned.geometry, saved.volume, grid=saved.grid)
-    np.testing.assert_allclose(
-        np.load(checked["predicted"]["storage"]["path"]),
-        predicted.reshape(scan.projections.shape),
-        atol=1e-5,
-    )
 
 
 @pytest.mark.parametrize(("step", "banded"), [("Rings", True), ("Zingers", False)])

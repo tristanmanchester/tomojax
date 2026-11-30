@@ -1,5 +1,4 @@
 //! Image-led exploration. The compositor owns all scientific pixels and GPU work.
-pub(super) mod check;
 mod drag;
 mod empty;
 pub(super) mod fit;

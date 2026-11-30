@@ -5,7 +5,6 @@ mod service;
 
 pub use data::{
     AxisScale, ColorMap, DisplaySettings, PlaneData, Statistics, TableData, VolumeData, image_rect,
-    residual_color,
 };
 pub use reader::plane as read_preview_plane;
 pub(crate) use reader::table as read_pose_table;

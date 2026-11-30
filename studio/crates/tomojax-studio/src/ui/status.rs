@@ -64,9 +64,6 @@ fn preview_title(kind: PreviewKind, phase: PreviewPhase) -> &'static str {
         PreviewKind::Centers => "Previewing the centre",
         PreviewKind::Corrections => "Previewing corrections",
         PreviewKind::Align => "Previewing alignment",
-        PreviewKind::Omitted => "Checking omitted views",
-        PreviewKind::Score => "Scoring the reconstruction",
-        PreviewKind::Check => "Checking against data",
         PreviewKind::Region => "Finding the specimen",
     }
 }
@@ -93,8 +90,7 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
         !matches!((state.current_step(), kind),
             (Some(Step::Correct), PreviewKind::Corrections) |
             (Some(Step::Align), PreviewKind::Align | PreviewKind::Centers) |
-            (Some(Step::Reconstruct), PreviewKind::Slice | PreviewKind::Region) |
-            (None, PreviewKind::Check) if state.ui.workspace != Workspace::Jobs)
+            (Some(Step::Reconstruct), PreviewKind::Slice | PreviewKind::Region) if state.ui.workspace != Workspace::Jobs)
     });
     for (kind, phase, task) in previews {
         let title = preview_title(kind, phase);
