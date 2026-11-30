@@ -789,9 +789,10 @@ def reconstruct_slabs(
     arrives: accumulating every yielded :class:`Reconstruction` retains both its
     volume and its corrected source rows in memory.
 
-    This supports cone-beam FDK, unposed axial parallel beams and whole-row line-integral
-    corrections such as Rings (geometry-dependent steps bind to
-    ``frames.geometry`` automatically), not Paganin or view rejection. SIRT/OSEM
+    This supports cone-beam FDK, unposed axial parallel beams, and whole-row
+    transmission or line-integral corrections without view selection (such as
+    Rings and BeamHardening; geometry-dependent steps bind to ``frames.geometry``
+    automatically), not Zingers, Paganin, or RejectViews. SIRT/OSEM
     also require matching detector and voxel planes; ``warm_start=True`` uses FBP.
     Method configurations retain the same meaning as in ``reconstruct``.
     Pass ``FourierConfig(filter="ramp")`` (or ``"hann"`` or ``"shepp-logan"``)
@@ -810,12 +811,14 @@ def reconstruct_slabs(
     record once the iterator finishes: ``info["truncation"]`` matches an
     in-memory reconstruction over the full detector (each sampled detector row
     counted once, including where slabs overlap, with iterative ``outside_grid``
-    weighted by slab attenuation), alongside ``config``, ``host_slabs=True``,
-    the resolved Fourier ``backend``, and iterative stopping diagnostics
-    (``termination``, ``early_stop``, ``effective_iterations``, and per-slab
-    ``slab_stopping`` on independent planes). Bracketing multi-frame flat sets default to
-    ``flat_weights="views"`` (see :meth:`tomojax.Frames.corrected`); pass
-    ``flat_weights="position"`` to blend by position alone.
+    weighted by slab attenuation), alongside ``corrections`` (ordered correction
+    records including flat/dark calibration and ring suppression), ``config``,
+    ``host_slabs=True``, the resolved Fourier ``backend``, and iterative stopping
+    diagnostics (``termination``, ``early_stop``, ``effective_iterations``, and
+    per-slab ``slab_stopping`` on independent planes). Bracketing multi-frame
+    flat sets default to ``flat_weights="views"`` (see
+    :meth:`tomojax.Frames.corrected`); pass ``flat_weights="position"`` to blend
+    by position alone.
     CUDA consumes corrected rows without a corrected-projection host round trip.
     Unfiltered HDF5 stacks use parallel positional reads with cached chunk
     offsets. Raw row blocks target 1 MiB per view (at least 1 GiB per block,

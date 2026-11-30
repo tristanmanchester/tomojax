@@ -322,9 +322,10 @@ def corrected_row_source(
     flat_weights : {'views', 'position'}, optional
         How a view between two flat sets blends them, as for
         :func:`tomojax.corrections.correct_frames`.
-
     applied : list of Correction or None, optional
-        Receives the acquisition-wide settings once calibration is complete.
+        Receives the ordered acquisition-wide correction records (flat/dark
+        calibration, transmission steps, logarithm, and line-integral steps)
+        once calibration finishes.
 
     Yields
     ------

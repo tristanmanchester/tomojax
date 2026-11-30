@@ -35,7 +35,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `project/variants.rs` | Forking a volume's recorded recipe run into an independently editable scan variant |
 | `operations.rs` | Operation names, groups and method titles shared by projects and forms |
 | `previews.rs` | Temporary per-control requests, warm sources and supersession |
-| `project/script.rs`, `project/receipt.rs` | Capture projection roles and requests, then apply progress and the final receipt to the project |
+| `project/script.rs`, `project/receipt.rs` | Capture projection roles, job scripts (with candidate banded raw-slab routes), and receipts, then apply progress and the final receipt to the project |
 | `progress.rs` | Durable task trees, metric histories, registry units and notes |
 
 | `tomojax-studio` module | Responsibility |
@@ -43,6 +43,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `app/` | Workflow scheduling, recipes, series discovery and review, volume checking, dialogs, project actions, presentation model and view coordination |
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
 | `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
+| `ui/status.rs` | Status bar and transient foreground rows in **Activity** (previews, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
 | `ui/steps/` | Recipe step strip, **Load** geometry editor, **Align** presets and binned preview, **Recipe** chip menu, run estimates, and volume provenance/variant strip |
 | `ui/series.rs`, `ui/series/inspector.rs` | Series progress, per-scan value chart, contact sheet, and worst-first review inspector |
 | `ui/viewer/volume.rs`, `ui/viewer/check.rs` | Volume **Planes**, **3D**, **Both**, and **Check against data** views |
@@ -84,7 +85,9 @@ the interpreter selected by `tomojax studio` and forwards numerical requests to 
 write bounded messages without blocking Rune's event loop. Stderr is diagnostic
 output, never a protocol source.
 
-Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. The worker opens the captured inputs, executes the script, publishes the final product and releases its handles. Studio polls each job from its saved byte offset. Receipt adoption updates the asset, job and cursor in one manifest write. Inspection and frame calibration also check the source asset's intent number.
+Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. For an eligible raw recipe (correction followed by reconstruction, with an optional center-only alignment and no binning, batch-size override, region, or alignment checkpoint), `project/script.rs` attaches a candidate `reconstruct_slabs` operation (`slabs`) to the correction line. Before running the sequential steps, `tomojax-jobs` validates that candidate against the opened acquisition; if accepted, it streams the volume straight into `result.nxs` and skips the remaining lines, otherwise it strips `slabs` and executes the script in order. When saving a reconstruction dataset, `tomojax-jobs` passes `include_scan: false` so `result.nxs` holds only the volume, geometry, and record without the corrected projections. The worker opens the captured inputs, executes the script, publishes the final product and releases its handles. Studio polls each job from its saved byte offset. Receipt adoption updates the asset, job and cursor in one manifest write. Inspection and frame calibration also check the source asset's intent number.
+
+The native `session_startup` command lets Studio cancel a pending interactive session launcher and suspend retries (or re-enable startup later) while keeping file operations and detached jobs available.
 
 The bridge tracks observed channel admissions, not speculative revisions. A
 rejected replacement cannot invalidate a prior admitted request. Stale terminals
@@ -96,7 +99,9 @@ Controls name a job directory. Studio reads scheduler state from the worker and 
 
 ### Interactive requests
 
-`slice`, `center_sweep`, `correction_preview` (detector rows or reconstructed middle slice), `align_preview`, `check_volume`, `score_omitted`, `evaluate` (held-out scoring), and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
+`slice`, `center_sweep`, `correction_preview` (single whole frame via `view` with per-frame corrections, single detector row for sinograms, or reconstructed middle slice), `align_preview`, `check_volume`, `score_omitted`, `evaluate` (held-out scoring), and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. On raw acquisitions, the executor caches flat- and dark-field calibration on the open handle lease across preview edits and reads only the detector rows needed for axial slice, sinogram, and center-sweep previews. For scan-free volumes, `check_volume` passes the captured acquisition open request, recorded `correct` settings, and `kept` view indices so the executor reopens the acquisition and reapplies its corrections. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
+
+`previews.rs` tracks active `TaskProgress` for both source opens and in-flight previews, and `tomojax-worker` emits v2 byte-count and ETA progress events for file copy work. `ui/status.rs` merges active previews, file tasks, image reads, session startup, and running jobs into one status line with counts, time left, cancellation, and a `+N more` button that opens **Activity**.
 
 The worker still executes one device request at a time. Replacing a preview
 does not interrupt an unrelated reconstruction. Pausing that reconstruction
