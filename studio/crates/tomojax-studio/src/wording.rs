@@ -14,6 +14,12 @@ pub struct Field {
 const SPECIFIC: &[(&str, &str, &str, &str)] = &[
     (
         "CorrectionPreview",
+        "view",
+        "Sample frame",
+        "Count sample frames from 0. Leave blank to preview the selected rows across all views. A single frame skips ring removal and view rejection.",
+    ),
+    (
+        "CorrectionPreview",
         "reconstruct_slice",
         "Reconstruct a slice",
         "Compare the middle slice before and after correction.",
@@ -101,6 +107,12 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "checkpoint",
         "Checkpoint folder",
         "Progress is saved here so the job can resume after a stop. Leave blank to save none.",
+    ),
+    (
+        "ReconstructSlabs",
+        "alignment",
+        "Rotation center fit",
+        "Settings for fitting the rotation center before reconstruction. Leave blank to use the scan's current center.",
     ),
     (
         "ReconstructSlabs",
