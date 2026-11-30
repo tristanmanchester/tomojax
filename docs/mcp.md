@@ -167,7 +167,7 @@ Use `gpus: 0` for a CPU job. For a reservation or account, add Slurm arguments s
 
 ### Long jobs that must survive a kill
 
-Use `submit` on a `process` or `slurm` connection for work that must keep running after the client disconnects. For `reconstruct`, `reconstruct_slabs` and `align`, the launcher assigns a checkpoint directory inside the job folder by default. Reconnect and read the job with `job`. If the scheduler preempted it, the job reports which checkpoint can be resumed.
+Use `submit` on a `process` or `slurm` connection for work that must keep running after the client disconnects. For `reconstruct`, `reconstruct_slabs` and `align`, the launcher assigns a checkpoint directory inside the job folder by default. Reconnect and read the job with `jobs`. If the scheduler preempted it, the job reports which checkpoint can be resumed.
 
 For an inline solve, pass `checkpoint` to one of those three tools, or `checkpoint=...` to the corresponding TomoJAX function inside `python`. Relative paths are resolved in the worker's directory. On local and named connections, closing MCP input or sending the server `SIGTERM` gives a checkpointed solve up to 120 seconds to reach an iteration, slab or alignment boundary and finish saving. If a scheduler signals only the MCP client, the client must stop its server in time for the save. Canceling a typed call with `control` or MCP task cancellation while connected returns a `canceled` error with the directory in `checkpoint` and instructions in `next`.
 

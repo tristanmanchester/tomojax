@@ -789,10 +789,10 @@ def reconstruct_slabs(
     arrives: accumulating every yielded :class:`Reconstruction` retains both its
     volume and its corrected source rows in memory.
 
-    This supports cone-beam FDK, unposed axial parallel beams, and whole-row
-    transmission or line-integral corrections without view selection (such as
-    Rings and BeamHardening; geometry-dependent steps bind to ``frames.geometry``
-    automatically), not Zingers, Paganin, or RejectViews. SIRT/OSEM
+    This supports cone-beam FDK, unposed axial parallel beams and corrections that
+    work on whole detector rows, which is Rings (geometry-dependent steps bind to
+    ``frames.geometry`` automatically), not Zingers, BeamHardening, Paganin or
+    RejectViews. SIRT/OSEM
     also require matching detector and voxel planes; ``warm_start=True`` uses FBP.
     Method configurations retain the same meaning as in ``reconstruct``.
     Pass ``FourierConfig(filter="ramp")`` (or ``"hann"`` or ``"shepp-logan"``)
