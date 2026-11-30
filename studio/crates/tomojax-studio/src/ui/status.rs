@@ -109,8 +109,12 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
     let mut reads: Vec<_> = state.imaging.pending_reads().collect();
     reads.sort_unstable_by_key(|id| (*id != state.ui.main_view.mark(), *id));
     for slot in reads {
+        let title = state
+            .imaging
+            .volume_progress(slot)
+            .map_or_else(|| "Reading image data".into(), |p| p.caption());
         work.push(Work::new(
-            "Reading image data",
+            title,
             None,
             Some(UiAction::CancelImageRead(slot)),
         ));

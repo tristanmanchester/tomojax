@@ -249,7 +249,7 @@ pub(super) fn volume(
     descriptor: &ArrayDescriptor,
     (max_edge, slab): (usize, usize),
     encoding: Encoding,
-    proceed: &dyn Fn() -> bool,
+    proceed: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<VolumeData, String> {
     validate(descriptor)?;
     let &[depth, height, width] = descriptor.shape.as_slice() else {
@@ -351,37 +351,76 @@ fn volume_samples(
     descriptor: &ArrayDescriptor,
     (count, stride, slab): (&[usize], usize, usize),
     encoding: Encoding,
-    proceed: &dyn Fn() -> bool,
+    proceed: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<Vec<f32>, String> {
-    let mut values = Vec::with_capacity(count.iter().product());
-    // Each read stays within `slab` bytes: whole stored planes when they fit, else rows of one.
-    let sample_bytes = if encoding == Encoding::Float32 { 4 } else { 2 };
-    let row_bytes = sample_bytes * count[2];
-    let plane_bytes = row_bytes * count[1];
-    let (depth_step, row_step) = if plane_bytes <= slab {
-        ((slab / plane_bytes).max(1), count[1])
-    } else {
-        (1, (slab / row_bytes).max(1))
-    };
-    let span = |first: usize, end: usize| [first * stride, (end - 1) * stride + 1];
-    for z in (0..count[0]).step_by(depth_step) {
-        let z_end = (z + depth_step).min(count[0]);
-        for y in (0..count[1]).step_by(row_step) {
-            if !proceed() {
+    use std::sync::{Mutex, atomic::AtomicUsize};
+    use studio_core::sync::Locked;
+
+    let total = count.iter().product();
+    let mut values = vec![0.; total];
+    let row = count[2];
+    let plane = count[1] * row;
+    let capacity = slab / if encoding == Encoding::Float32 { 4 } else { 2 };
+    let planes = (capacity / plane).max(1);
+    // Balance the bands when a plane cannot fit, including the last band.
+    let bands = count[1].div_ceil((capacity / row).max(1));
+    let rows = count[1].div_ceil(bands);
+    let regions = values
+        .chunks_mut(planes * plane)
+        .enumerate()
+        .flat_map(|(i, block)| {
+            let depth = block.len() / plane;
+            block
+                .chunks_mut(depth * rows * row)
+                .enumerate()
+                .map(move |(j, output)| {
+                    let height = output.len() / (depth * row);
+                    let start = [i * planes, j * rows, 0];
+                    (start, [depth, height, row], output)
+                })
+        });
+    let pending = Mutex::new(Some(regions));
+    let done = AtomicUsize::new(0);
+    let read = || -> Result<(), String> {
+        loop {
+            if !proceed(done.load(Ordering::Relaxed), total) {
                 return Err("Volume loading was superseded.".into());
             }
-            let y_end = (y + row_step).min(count[1]);
-            let roi = [span(z, z_end), span(y, y_end), [0, descriptor.shape[2]]];
+            let next = pending.locked().as_mut().and_then(Iterator::next);
+            let Some((start, shape, output)) = next else {
+                return Ok(());
+            };
+            let roi: [_; 3] = std::array::from_fn(|a| {
+                [start[a] * stride, (start[a] + shape[a] - 1) * stride + 1]
+            });
             let command = json!({"type":"fetch","storage":descriptor.storage,"shape":descriptor.shape,
                 "roi":roi,"stride":[stride,stride,stride],"encoding":encoding});
-            let frame = pixels(files, command)?;
-            let shape = [z_end - z, y_end - y, count[2]];
-            values.extend(if encoding == Encoding::Float32 {
-                frame.floats(&shape)?
-            } else {
-                frame.volume(&shape)?
-            });
+            let samples = pixels(files, command)
+                .and_then(|frame| match encoding {
+                    Encoding::Float32 => frame.floats(&shape),
+                    _ => frame.volume(&shape),
+                })
+                .inspect_err(|_| {
+                    pending.locked().take();
+                })?;
+            output.copy_from_slice(&samples);
+            done.fetch_add(output.len(), Ordering::Relaxed);
         }
+    };
+    // Two remote reads overlap file I/O with delivery. Both drain before the request
+    // releases its storage lease, including when a slice or a new volume supersedes it.
+    if encoding == Encoding::Uint16 && total > capacity {
+        std::thread::scope(|scope| {
+            let second = scope.spawn(read);
+            let first = read();
+            first.and(
+                second
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            )
+        })?;
+    } else {
+        read()?;
     }
     Ok(values)
 }

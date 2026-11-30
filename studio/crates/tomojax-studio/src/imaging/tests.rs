@@ -73,6 +73,45 @@ fn npy(path: &std::path::Path, shape: [usize; 3], fortran: bool) {
 }
 
 #[test]
+fn remote_volume_bands_and_multiplane_reads_keep_every_sample_in_storage_order() {
+    use studio_core::pixels::Encoding;
+
+    let worker = file_worker();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("volume.npy");
+    let shape = [13, 19, 23];
+    npy(&path, shape, false);
+    let desc = descriptor(
+        Storage::Npy {
+            path: path.to_string_lossy().into(),
+            artifact: None,
+        },
+        shape,
+    );
+    // Odd bounds with a stride of two, once split across rows and once across planes.
+    for slab in [95, 512] {
+        let volume = reader::volume(
+            &worker.files(),
+            &desc,
+            (12, slab),
+            Encoding::Uint16,
+            &|_, _| true,
+        )
+        .unwrap();
+        assert_eq!(volume.shape, [7, 10, 12]);
+        for (i, &texel) in volume.texels.iter().enumerate() {
+            let expected = (200 * (i / 120) + 20 * (i / 12 % 10) + 2 * (i % 12)) as f32;
+            let [lo, hi] = volume.scalar_range;
+            let value = lo + half::f16::from_bits(texel).to_f32() * (hi - lo);
+            assert!(
+                (value - expected).abs() < 1.,
+                "sample {i} was {value}, expected {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn anisotropic_planes_use_voxel_centers_and_keep_each_disk_axis() {
     let worker = file_worker();
     let directory = tempfile::tempdir().unwrap();
@@ -178,7 +217,7 @@ fn signed_spacings_orient_volumes_without_changing_quantitative_slice_order() {
         &desc,
         (64, 16 << 20),
         studio_core::pixels::Encoding::Float32,
-        &|| true,
+        &|_, _| true,
     )
     .unwrap();
     assert_eq!(volume.extent, [2.5, 8., 9.]);

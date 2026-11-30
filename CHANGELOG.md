@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Explore** reads remote 3D previews in overlapping slabs and shows the size and loading percentage of each sharper view. Switching between **3D** and **Both** reuses a read when the panes need the same sampling grid.
+
 - **Correct** and **Align** fetch both sides of a before/after preview together at the displayed resolution. The worker reads sampled rows from NumPy files in parallel and reuses native detector rows when reconstructing the before and after slices.
 - Removed **Check against data** from **Explore**, including view flagging, flagged-view exclusion variants, and omitted-view scoring, along with the corresponding worker and MCP preview operations. Held-out evaluation stays available through Python (`tomojax.evaluation`), the worker, and MCP.
 - A finished recipe run opens its volume in **Explore** when its input scan is still selected, and **Activity** lists completed jobs under **Finished**. The worker retries stale file handles when reading job status, reads recovery checkpoints only for stopped jobs, and Studio clears a temporary job progress error after the next successful poll.

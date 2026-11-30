@@ -5,6 +5,11 @@ use super::*;
 pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El {
     let info = state.model.planes.get(&kind);
     if kind == PlaneKind::Volume {
+        let progress = state.imaging.volume_progress(8);
+        let caption = progress.map_or_else(
+            || info.map_or("", |p| p.quality.as_str()).to_owned(),
+            |p| p.caption(),
+        );
         return row()
             .h(34.)
             .w_full()
@@ -12,16 +17,16 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
             .items_center()
             .gap(10.)
             .child(label(
-                "Drag to turn · Scroll to zoom · Shift-drag to pan",
+                if main {
+                    "Drag to turn · Scroll to zoom · Shift-drag to pan"
+                } else {
+                    "Drag to turn"
+                },
                 11.,
                 canvas_muted(),
             ))
             .child(spacer())
-            .child(label(
-                info.map_or("", |p| p.quality.as_str()),
-                11.,
-                canvas_muted(),
-            ));
+            .child(label(caption, 11., canvas_muted()));
     }
     let (count, index) = if state.ui.workspace == Workspace::Compare {
         (state.model.comparison_count, state.model.comparison_index)

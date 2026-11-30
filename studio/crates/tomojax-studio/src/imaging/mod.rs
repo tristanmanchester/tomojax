@@ -1,4 +1,7 @@
 //! Asynchronous scalar data access and bounded caching, independent of numerical jobs.
+/// Longest edge of the first 3D view, before the pane asks for its displayed size.
+pub const INITIAL_VOLUME_EDGE: usize = 80;
+
 mod data;
 mod reader;
 mod service;

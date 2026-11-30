@@ -1,6 +1,7 @@
 //! Registered worker-backed plane and volume views.
 mod cache;
 mod remote;
+mod volume;
 use cache::Cache;
 use remote::Remote;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -12,6 +13,7 @@ use studio_core::{
     pixels::Encoding,
     protocol::Response,
 };
+use volume::{canonical_edge, worker};
 
 use super::{PlaneData, VolumeData, reader};
 use studio_core::protocol::ArrayDescriptor;
@@ -73,6 +75,13 @@ struct Request {
     lineage: u64,
     /// Bytes per read of a 3D preview.
     slab: usize,
+    progress: Arc<Mutex<Option<VolumeProgress>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct VolumeProgress {
+    pub shape: [usize; 3],
+    pub percent: usize,
 }
 
 #[derive(Default)]
@@ -108,6 +117,7 @@ struct Slot {
     asset: Option<Asset>,
     status: ImagingStatus,
     displayed: (u64, bool),
+    progress: Option<VolumeProgress>,
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +134,13 @@ impl PlanePriority {
             Self::Main(main) => slot == main,
             Self::Curtain(pair) => pair.contains(&slot),
         }
+    }
+}
+
+impl VolumeProgress {
+    pub fn caption(self) -> String {
+        let [x, y, z] = self.shape;
+        format!("Loading {x} × {y} × {z} view · {}%", self.percent)
     }
 }
 
@@ -337,7 +354,13 @@ impl Imaging {
                 "Volume preview quality must be between 32 and 2048 voxels per edge.".into(),
             );
         }
-        self.request(slot, descriptor, None, (max_edge, slab), encoding)
+        let shape = [
+            descriptor.shape[0],
+            descriptor.shape[1],
+            descriptor.shape[2],
+        ];
+        let edge = canonical_edge(shape, max_edge);
+        self.request(slot, descriptor, None, (edge, slab), encoding)
     }
 
     fn request(
@@ -391,6 +414,7 @@ impl Imaging {
             submitted: Instant::now(),
             lineage,
             slab,
+            progress: Default::default(),
         };
         let (cached, preview) = {
             let mut cache = self.shared.cache.locked();
@@ -410,24 +434,22 @@ impl Imaging {
             inbox.pending.insert(slot, request.clone());
         }
         drop(inbox);
+        let (displayed, status) = match (&cached, &preview) {
+            (Some(_), _) => ((request.generation, true), ImagingStatus::Ready),
+            (_, Some(_)) => ((request.generation, false), ImagingStatus::Refining),
+            _ => (displayed, ImagingStatus::Loading),
+        };
         self.slots.insert(
             slot,
             Slot {
                 request: request.clone(),
+                progress: None,
                 asset: cached
                     .clone()
                     .or_else(|| preview.clone())
                     .or_else(|| previous.and_then(|s| s.asset)),
-                displayed: match (&cached, &preview) {
-                    (Some(_), _) => (request.generation, true),
-                    (None, Some(_)) => (request.generation, false),
-                    (None, None) => displayed,
-                },
-                status: match (&cached, &preview) {
-                    (Some(_), _) => ImagingStatus::Ready,
-                    (None, Some(_)) => ImagingStatus::Refining,
-                    (None, None) => ImagingStatus::Loading,
-                },
+                displayed,
+                status,
             },
         );
         if let Some(asset) = cached {
@@ -451,7 +473,26 @@ impl Imaging {
         {
             changed |= self.install(event);
         }
+        for slot in self
+            .slots
+            .values_mut()
+            .filter(|s| s.request.key.plane.is_none())
+        {
+            let progress = *slot.request.progress.locked();
+            changed |= slot.progress != progress;
+            slot.progress = progress;
+        }
         changed
+    }
+
+    pub fn volume_progress(&self, id: u32) -> Option<VolumeProgress> {
+        let slot = self.slots.get(&id)?;
+        matches!(
+            slot.status,
+            ImagingStatus::Loading | ImagingStatus::Refining
+        )
+        .then_some(slot.progress)
+        .flatten()
     }
 
     fn install(&mut self, event: Completion) -> bool {
@@ -657,143 +698,6 @@ impl Imaging {
 impl Drop for Imaging {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-fn current(shared: &Shared, request: &Request) -> bool {
-    let inbox = shared.inbox.locked();
-    !inbox.stopping && inbox.desired.get(&request.slot) == Some(&request.generation)
-}
-
-fn load(shared: &Shared, request: &Request, key: &Key) -> Result<(Asset, bool), String> {
-    if let Some(asset) = shared.cache.locked().get(key) {
-        return Ok((asset, true));
-    }
-    let files = shared
-        .files
-        .locked()
-        .clone()
-        .ok_or("Lost the connection to the files. Reconnect, then try again.")?;
-    let proceed = || {
-        let inbox = shared.inbox.locked();
-        let waiting = |inbox: &mut Inbox| {
-            inbox.planes_busy
-                && !inbox.stopping
-                && inbox.desired.get(&request.slot) == Some(&request.generation)
-        };
-        let inbox = shared
-            .changed
-            .wait_while(inbox, waiting)
-            .unwrap_or_else(PoisonError::into_inner);
-        !inbox.stopping && inbox.desired.get(&request.slot) == Some(&request.generation)
-    };
-    let asset = Asset::Volume(Arc::new(reader::volume(
-        &files,
-        &request.descriptor,
-        (key.edge, request.slab),
-        key.encoding,
-        &proceed,
-    )?));
-    shared.cache.locked().insert(key.clone(), asset.clone());
-    Ok((asset, false))
-}
-
-fn worker(shared: Arc<Shared>, events: mpsc::SyncSender<Completion>) {
-    loop {
-        let request = {
-            let inbox = shared.inbox.locked();
-            let mut inbox = shared
-                .changed
-                .wait_while(inbox, |inbox| {
-                    (inbox.pending.is_empty() || inbox.waiting_for_plane) && !inbox.stopping
-                })
-                .unwrap_or_else(PoisonError::into_inner);
-            if inbox.stopping {
-                return;
-            }
-            let slot = inbox
-                .pending
-                .values()
-                .max_by_key(|request| request.generation)
-                .map(|request| request.slot);
-            let Some(request) = slot.and_then(|slot| inbox.pending.remove(&slot)) else {
-                continue;
-            };
-            inbox
-                .active
-                .insert(request.generation, request.descriptor.clone());
-            request
-        };
-        let _reading = ActiveRead {
-            shared: &shared,
-            generation: request.generation,
-        };
-        let edges = stages(&request.descriptor.shape, request.key.edge);
-        for (i, edge) in edges.iter().enumerate() {
-            if !current(&shared, &request) {
-                break;
-            }
-            let mut key = request.key.clone();
-            key.edge = *edge;
-            let result = load(&shared, &request, &key);
-            if !current(&shared, &request) {
-                break;
-            }
-            let (asset, cache_hit) = match result {
-                Ok((a, hit)) => (Ok(a), hit),
-                Err(e) => (Err(e), false),
-            };
-            let failed = asset.is_err();
-            if events
-                .send(Completion {
-                    request: request.clone(),
-                    asset,
-                    finished: i + 1 == edges.len(),
-                    cache_hit,
-                })
-                .is_err()
-            {
-                return;
-            }
-            let wake = shared.waker.locked().clone();
-            wake();
-            if failed {
-                break;
-            }
-        }
-    }
-}
-
-/// The edges a 3D preview arrives at: a coarse one that shows something at once, one that
-/// is already usable, then the requested one; steps that would read the same samples are
-/// skipped.
-fn stages(shape: &[usize], edge: usize) -> Vec<usize> {
-    let Ok(shape) = <[usize; 3]>::try_from(shape) else {
-        return vec![edge];
-    };
-    let mut edges: Vec<usize> = vec![];
-    for step in [80, 192, edge] {
-        let step = step.min(edge);
-        let stride = reader::volume_stride(shape, step);
-        if edges
-            .last()
-            .is_none_or(|&last| reader::volume_stride(shape, last) > stride)
-        {
-            edges.push(step);
-        }
-    }
-    edges
-}
-
-struct ActiveRead<'a> {
-    shared: &'a Shared,
-    generation: u64,
-}
-impl Drop for ActiveRead<'_> {
-    fn drop(&mut self) {
-        self.shared.inbox.locked().active.remove(&self.generation);
-        let wake = self.shared.waker.locked().clone();
-        wake();
     }
 }
 

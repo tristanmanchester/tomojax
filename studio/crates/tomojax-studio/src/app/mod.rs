@@ -169,7 +169,7 @@ impl AppState {
             files: Default::default(),
             relay: None,
             pane_edges: [1024; 8],
-            volume_edge: 256,
+            volume_edge: crate::imaging::INITIAL_VOLUME_EDGE,
             catalog,
             pending: HashMap::new(),
             jobs: JobSession::default(),

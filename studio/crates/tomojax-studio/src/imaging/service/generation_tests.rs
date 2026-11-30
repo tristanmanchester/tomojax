@@ -1,3 +1,4 @@
+use super::volume::stages;
 use super::*;
 use proptest::prelude::*;
 use serde_json::json;
@@ -174,21 +175,25 @@ fn delayed_crops_cannot_overwrite_a_pan_fit_slice_rebind_or_reconnect() {
 
 #[test]
 fn a_large_volume_arrives_coarse_then_as_fine_as_the_pane_and_memory_allow() {
-    // 2000 × 2000 × 256 for a 2048-pixel pane: three passes, ending within the voxel budget.
+    // 2000 × 2000 × 256 for a 2048-pixel pane: progressively sharper passes within the voxel budget.
     let shape = [256, 2000, 2000];
     let edges = stages(&shape, 2048);
-    assert_eq!(edges, vec![80, 192, 2048]);
+
     let strides: Vec<_> = edges
         .iter()
         .map(|&e| reader::volume_stride(shape, e))
         .collect();
-    assert_eq!(strides, vec![25, 11, 3]);
+    assert_eq!(strides, vec![25, 16, 11, 8, 3]);
     let voxels: usize = shape.iter().map(|n| n.div_ceil(3)).product();
     assert!(voxels <= reader::VOLUME_VOXELS, "{voxels}");
     // A cube of 2000 is held to the budget whatever the pane.
     assert_eq!(reader::volume_stride([2000; 3], 2048), 5);
     // A small volume is read once, whole.
-    assert_eq!(stages(&[64, 64, 64], 1024), vec![80]);
+    assert_eq!(stages(&[64, 64, 64], 1024), vec![64]);
+    assert_eq!(
+        stages(&[2160, 2560, 2560], 1024),
+        stages(&[2160, 2560, 2560], 512)
+    );
     assert_eq!(reader::volume_stride([64; 3], 80), 1);
 }
 

@@ -307,6 +307,11 @@ impl AppState {
     }
 
     pub(super) fn refresh_projection_views(&mut self) {
+        if crate::ui::shows_volume(self) {
+            self.imaging.clear(4);
+            self.imaging.clear(5);
+            return;
+        }
         if self.correction_cursor(self.ui.main_view).is_some() {
             let kind = self.ui.main_view;
             let axis = usize::from(kind == PlaneKind::Sinogram);
@@ -401,9 +406,16 @@ impl AppState {
             let (encoding, slab) = if self.relay.is_none() && self.remote_project().is_none() {
                 (Encoding::Float32, 16 << 20)
             } else {
-                (Encoding::Uint16, 256 << 10)
+                (Encoding::Uint16, 2 << 20)
             };
-            let edge = self.volume_edge;
+            let visible = self.ui.main_view == PlaneKind::Volume
+                || (self.ui.workspace == Workspace::Explore
+                    && self.ui.volume_mode == VolumeMode::Both);
+            let edge = if visible {
+                self.volume_edge
+            } else {
+                crate::imaging::INITIAL_VOLUME_EDGE
+            };
             if let Err(error) = self
                 .imaging
                 .request_volume(8, volume, (edge, slab), encoding)
@@ -549,7 +561,7 @@ pub(super) fn volume_view(volume: &crate::imaging::VolumeData) -> PlaneView {
         quality: if volume.stride == 1 {
             "full resolution".into()
         } else {
-            format!("preview showing 1 in {} pixels", volume.stride)
+            format!("One sample every {} voxels per axis", volume.stride)
         },
         range: [statistics.min as f64, statistics.max as f64],
         histogram: statistics.histogram.clone(),

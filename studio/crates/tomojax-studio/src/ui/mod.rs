@@ -39,7 +39,7 @@ pub(crate) use format::{compact_number, coordinate, time_left, unit_name};
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
 use tokens::*;
-pub(crate) use viewer::{fit::keep_in_view, wheel::ZOOM_STEP};
+pub(crate) use viewer::{fit::keep_in_view, shows_volume, wheel::ZOOM_STEP};
 
 pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     cx.web_focus();

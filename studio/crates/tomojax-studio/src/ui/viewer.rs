@@ -539,7 +539,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
                 .inert(),
         );
     }
-    freshness(state, area, interactive)
+    freshness(state, area, interactive && kind != PlaneKind::Volume)
 }
 
 fn overlays(
