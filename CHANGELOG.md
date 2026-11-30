@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc14 (2026-11-30)
 
 - A corrected scan path clears its error in the import browser. Project and connection settings, resource requests, TIFF stack imports, and export destinations also clear their errors when corrected.
 
