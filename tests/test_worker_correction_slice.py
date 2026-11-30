@@ -280,7 +280,7 @@ def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_pa
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         job = output(worker("job", directory=str(directory), offset=0))
-        if job["state"] not in ("running", "queued", "starting"):
+        if job["state"] in ("completed", "failed", "canceled", "interrupted"):
             break
         time.sleep(0.1)
     assert job["state"] == "completed", job
