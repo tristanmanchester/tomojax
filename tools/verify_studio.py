@@ -531,7 +531,11 @@ def capture(binary: Path, out_dir: Path, viewport: Viewport, *, live_export: boo
             env["TOMOJAX_STUDIO_SETTINGS"] = str(stage / f"{label}-settings.json")
             project = MENU_VIEWS.get(label, label)
             if project in projects:
-                env["TOMOJAX_STUDIO_INPUT"] = str(projects[project])
+                # Each capture opens its own copy: a scene's changes are autosaved into the
+                # project, and the next capture of a shared folder would start from them.
+                copy = stage / "captures" / label / projects[project].parent.name / project
+                _ = shutil.copytree(projects[project], copy)
+                env["TOMOJAX_STUDIO_INPUT"] = str(copy)
             scene = ["--scene", label] if label in MENU_VIEWS else []
             try:
                 # Studio preloads the saved arrays before frame zero. Capture there

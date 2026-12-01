@@ -1,8 +1,8 @@
 //! Named states for headless captures (`--scene NAME`), so each screen stays checked by eye.
 //!
-//! `tools/verify_studio.py` opens a saved verification project and applies one of these
-//! before frame zero. Scenes only set view state or add in-memory records; nothing here is
-//! saved back to the project except by `project-closed`, which closes it as a person would.
+//! `tools/verify_studio.py` opens a fresh copy of a saved verification project for each
+//! capture and applies one of these before frame zero. A scene changes the open project as a
+//! person would, and Studio autosaves what it changed, so no two captures share a folder.
 use rune::Tx;
 use studio_core::project::{Asset, CapturedInput, Job, JobStatus};
 use studio_core::recipe::run::{Extent, Where};
