@@ -603,6 +603,7 @@ class tomojax.corrections.RejectViews(z: 'float' = 6.0) -> None
 class tomojax.corrections.Rings(geometry: 'object' = None, *, views: 'int | None' = 512) -> None
     .apply_fit(self, batch: 'jax.Array', fit: 'tuple[jax.Array, jax.Array]') -> 'jax.Array'
     .fit(self, rows: 'jax.Array') -> 'tuple[jax.Array, jax.Array]'
+    .fit_settings(self) -> 'object'
     .mirror_axis
     .record(self) -> 'Correction'
     .retained(self, kept: 'np.ndarray') -> 'Rings'
@@ -610,6 +611,7 @@ class tomojax.corrections.Step() -> None
     .apply(self, batch: 'jax.Array') -> 'jax.Array'
     .apply_fit(self, batch: 'jax.Array', fit: 'Fit') -> 'jax.Array'
     .fit(self, rows: 'jax.Array') -> 'Fit'
+    .fit_settings(self) -> 'object'
     .record(self) -> 'Correction'
     .retained(self, kept: 'np.ndarray') -> 'Step'
     .row_reach(self) -> 'int | None'

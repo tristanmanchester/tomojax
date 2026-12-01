@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial, singledispatchmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import h5py
 import msgspec
 import numpy as np
 
@@ -20,9 +19,8 @@ from tomojax._loading.loader import (
     projection_frames,
 )
 from tomojax._loading.registration import unit_of
-from tomojax._scan.model import combined_geometry, describe, selected_rows
+from tomojax._scan.model import combined_geometry, selected_rows
 from tomojax._scan.simulation import build_sim_config, simulate_config
-from tomojax._typed_arrays import object_mapping
 from tomojax._workflow.operations import (
     align_resolved,
     alignment_from_record,
@@ -46,16 +44,25 @@ from tomojax.cli._interactive import (
     region_product,
     slice_product,
 )
+from tomojax.cli._kept_fits import alignment_work, fit_prefix
 from tomojax.cli._options import check_destinations, checkpointed
 from tomojax.cli._plans import plan_product
-from tomojax.cli._raw_previews import NOT_OPTIONS, fit_scan
-from tomojax.cli._results import scan_product_info
+from tomojax.cli._raw_previews import NOT_OPTIONS, alignment_plan, fit_scan, reconstruction_plan
+from tomojax.cli._result_record import (
+    geometry_summary,
+    native_record,
+    record,
+    result_info,
+    saved_storage,
+)
+from tomojax.core import fit_store
 from tomojax.core.array_grid import Grid
 from tomojax.core.array_ops import check_binning
 from tomojax.core.input_files import check_checkpoint, reading
 from tomojax.errors import InvalidParameter
-from tomojax.wire.arrays import Array, Axis, Hdf5, Record, Uniform
+from tomojax.wire.arrays import Array, Axis, Record, Uniform
 from tomojax.wire.progress import Event, Preview
+from tomojax.wire.results import ResultContext
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -83,13 +90,6 @@ EXECUTABLE = (
 )
 
 
-def check_recipe_fields(operation: Record) -> None:
-    """Reject persistent records and fit directories until the fit store lands."""
-    for name in ("result", "fit_directory"):
-        if getattr(operation, name, msgspec.UNSET) is not msgspec.UNSET:
-            raise InvalidParameter(name, f"this executor does not yet support {name}")
-
-
 def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Success:
     """Forward watch events and attach provenance from this command's admission."""
     context.control.boundary()
@@ -98,8 +98,6 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
     operation = (
         command.operation if isinstance(command, op.Run | op.Plan | op.Validate) else command
     )
-
-    check_recipe_fields(operation)
 
     def diagnostic(pointer: str, data: object) -> Array:
         a = np.asarray(data)
@@ -110,6 +108,7 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
         context.snapshot(snapshot)
     with (
         reading(owner="request"),
+        progress.runtime() as runtime,
         progress.watch(
             partial(report_event, context),
             control=cast("progress.Control", context.control),
@@ -126,6 +125,7 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
             except BaseException as err:
                 raise ValueError(str(err)) from err
         manifest = provenance(command, operation, context)
+        parent, fits = fit_prefix(operation, context, running=isinstance(command, op.Open | op.Run))
         if isinstance(operation, op.Plane):
             if not isinstance(command, op.Validate):
                 return ex.browse_plane(operation, context)
@@ -137,6 +137,8 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
                 manifest,
                 isinstance(command, op.Plan),
                 isinstance(command, op.Validate),
+                runtime,
+                fits=fits,
             )
             from tomojax.cli._provenance import runtime_provenance
             from tomojax.io.api import provenance as file_provenance
@@ -145,13 +147,16 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
                 isinstance(operation, op.Save | op.Export)
                 or (isinstance(operation, op.Reconstruct) and operation.path is not msgspec.UNSET)
             )
-            with file_provenance(
-                {
-                    "lineage": msgspec.to_builtins(manifest),
-                    "command": manifest.operation,
-                    "arguments": manifest.parameters,
-                    **(runtime_provenance() if writes_file else {}),
-                }
+            with (
+                fit_store.using(parent),
+                file_provenance(
+                    {
+                        "lineage": msgspec.to_builtins(manifest),
+                        "command": manifest.operation,
+                        "arguments": manifest.parameters,
+                        **(runtime_provenance() if writes_file else {}),
+                    }
+                ),
             ):
                 work = admission.prepare(operation)
                 item = (
@@ -168,7 +173,13 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
             storage = None
             if isinstance(operation, op.Open) and isinstance(item, tj.Reconstruction):
                 storage = saved_storage(operation.path)
-            return ex.Success(handle(item, volume_storage=storage), summary, manifest)
+            return ex.Success(
+                handle(item, volume_storage=storage),
+                summary,
+                manifest,
+                fits=fits,
+                devices=tuple(runtime.devices),
+            )
         return ex.Success(item, summary, manifest)
 
 
@@ -183,77 +194,6 @@ def report_event(context: ex.ExecutionContext, record: progress.Event) -> None:
         context.event(msgspec.convert(progress.to_json(record), type=Event))
 
 
-def result_info(item: Root | p.DataProduct | ex.NewHandle) -> Mapping[str, object]:
-    """Geometric registration and solver diagnostics for the public product."""
-    if not isinstance(item, tj.Scan | tj.Frames | tj.Simulation | tj.Alignment | tj.Reconstruction):
-        return {}
-    info = {} if isinstance(item, tj.Frames) else scan_product_info(item)
-    if isinstance(item, tj.Alignment):
-        poses = np.asarray(item.poses)
-        info["pose_rms"] = np.sqrt(np.mean(np.square(poses), axis=0)).tolist()
-    geometry = geometry_summary(item)
-    info["geometry"] = geometry
-    if calibration := geometry.get("calibration"):
-        info["calibration"] = calibration
-    return info
-
-
-def geometry_summary(item: Root, *, measured_angles: bool = True) -> dict[str, Any]:
-    scan = item if isinstance(item, tj.Scan | tj.Frames) else item.scan
-    geometry = (
-        item.scan.geometry if isinstance(item, tj.Alignment | tj.Simulation) else item.geometry
-    )
-    angles = np.asarray(geometry.angles)
-    summary: dict[str, Any] = {
-        "kind": describe(geometry)[0],
-        "center_uv": list(geometry.detector.center),
-        "center_unit": unit_of(item if isinstance(item, tj.Reconstruction) else scan),
-        "views": len(angles),
-    }
-    if measured_angles:
-        summary["angle_range_degree"] = [float(angles.min()), float(angles.max())]
-    metadata = scan.source.geometry_metadata if scan is not None and scan.source else {}
-    # What the reader found: a center or geometry the file does not record, a cut stack.
-    acquisition = object_mapping(object_mapping(metadata).get("acquisition"))
-    found = {
-        "detector_center_status": object_mapping(metadata).get("detector_center_status"),
-        "geometry_status": acquisition.get("geometry_status"),
-        "frame_records": acquisition.get("frame_records"),
-    }
-    summary.update({key: value for key, value in found.items() if value is not None})
-    info = (
-        item.info
-        if isinstance(item, tj.Alignment | tj.Reconstruction)
-        else metadata.get("alignment_info", {})
-    )
-    calibration = info.get("calibration", {})
-    if isinstance(calibration, dict) and calibration:
-        summary["calibration"] = {
-            key: {
-                **entry,
-                "unit": summary["center_unit"] if key == "center" else "degree",
-                "change_unit": "pixel" if key == "center" else "degree",
-            }
-            for key, entry in calibration.items()
-        }
-    return summary
-
-
-def saved_storage(path: str) -> Hdf5 | None:
-    """Use a saved dataset directly only when it has canonical in-memory axis order."""
-    if not h5py.is_hdf5(path):
-        return None
-    with h5py.File(path, "r") as file:
-        if "tomojax_format" in file.attrs:
-            from tomojax.io.api import registered_members
-
-            for key, array in registered_members(file, Path(path)).items():
-                if key in ("volume", "image"):
-                    assert isinstance(array.storage, Hdf5)
-                    return array.storage
-        return None
-
-
 @dataclass(frozen=True)
 class Admission:
     """Shared inputs to operation preflight. The returned callable performs the numerical work."""
@@ -262,7 +202,10 @@ class Admission:
     manifest: p.Provenance
     plan: bool
     validating: bool
+    runtime: progress.Runtime
+    fits: fit_store.FitStore | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    facts: ex.BranchFacts = field(default_factory=ex.BranchFacts)
 
     @singledispatchmethod
     def prepare(self, operation: Record) -> Work:
@@ -291,7 +234,10 @@ class Admission:
     def open(self, operation: op.Open) -> Work:
         if operation.kind in ("scan", "frames"):
             options = arguments(
-                operation, self.context, omit=("path", "kind"), layout_only=self.validating
+                operation,
+                self.context,
+                omit=("path", "kind", "fit_directory"),
+                layout_only=self.validating,
             )
             declared = options.pop("geometry")
             loader = (
@@ -310,7 +256,7 @@ class Admission:
         else:
             for field in msgspec.structs.fields(operation):
                 if (
-                    field.name not in ("path", "kind")
+                    field.name not in ("path", "kind", "fit_directory")
                     and getattr(operation, field.name) != field.default
                 ):
                     raise InvalidParameter(
@@ -465,6 +411,12 @@ class Admission:
         )
 
     @prepare.register
+    def branches(self, operation: op.Branches) -> Work:
+        from tomojax.cli._branch_plan import branch_plan
+
+        return partial(branch_plan, operation, self.context)
+
+    @prepare.register
     def fit(self, operation: op.Reconstruct | op.Slice | op.Align | op.AlignPreview) -> Work:
         layout_only = self.validating or self.plan
         options = arguments(operation, self.context, omit=NOT_OPTIONS, layout_only=layout_only)
@@ -478,7 +430,7 @@ class Admission:
         if not isinstance(operation, op.Align | op.AlignPreview):
             options["metadata_only"] = layout_only
         if isinstance(operation, op.Align | op.AlignPreview):
-            alignment = resolve_alignment(scan, **options)
+            alignment = alignment_plan(scan, options)
 
             def apply_alignment() -> tj.Alignment:
                 with alignment_task(operation.method, operation.fit):
@@ -487,7 +439,7 @@ class Admission:
             compute = (
                 partial(align_preview_product, operation, scan, alignment, self.context)
                 if isinstance(operation, op.AlignPreview)
-                else apply_alignment
+                else alignment_work(self.fits, scan, apply_alignment)
             )
             work = alignment
         elif isinstance(operation, op.Slice):
@@ -504,9 +456,7 @@ class Admission:
             compute = partial(slice_product, operation, plans, self.context, registered=registered)
             work = plans[0]
         else:
-            work = resolve_reconstruction(
-                scan, slices=partial(slice_extent, operation.slices), **options
-            )
+            work = reconstruction_plan(scan, operation, options)
             compute = self.reconstruct(operation, work)
         if isinstance(work, ResolvedReconstruction):
             self.check_support(operation.config, work.scan.grid, unit_of(scan))
@@ -571,8 +521,28 @@ class Admission:
             raise InvalidParameter("poses", str(err)) from err
         return lambda: posed
 
+    def files(
+        self,
+        labels: ResultContext | msgspec.UnsetType,
+        source_ref: op.Source,
+        paths: tuple[str, ...],
+        *,
+        native: Path | None = None,
+    ) -> p.Files:
+        if labels is msgspec.UNSET:
+            return p.Files(paths)
+        from tomojax.wire.arrays import Member
+
+        lease = self.context.leases.get(source_ref) if isinstance(source_ref, Member) else None
+        made = record(labels, lease.facts if lease else self.facts, self.details, self.runtime)
+        if native is not None:
+            native_record(native, made)
+        return p.Files(paths, made)
+
     def reconstruct(self, operation: op.Reconstruct, work: ResolvedReconstruction) -> Work:
         if operation.path is msgspec.UNSET:
+            if operation.result is not msgspec.UNSET:
+                raise InvalidParameter("result", "a recorded reconstruction needs an output path")
             if operation.force is not msgspec.UNSET:
                 raise InvalidParameter("force", "force requires an output path")
             return partial(reconstruct_resolved, work, checkpoint=operation.checkpoint)
@@ -588,14 +558,15 @@ class Admission:
         self.durable_paths(path, [path], force=force)
 
         def write() -> p.Files:
+            stage = self.context.staging.output(path, force=force)
             write_volume(
-                self.context.staging.output(path, force=force),
+                stage,
                 work,
                 checkpoint=operation.checkpoint,
                 info=self.details,
                 processing_record=provenance({"resolved_config": self.details}),
             )
-            return p.Files((str(path),))
+            return self.files(operation.result, operation.source, (str(path),), native=stage)
 
         return write
 
@@ -688,7 +659,9 @@ class Admission:
                 save_feature(stage, feature)
             else:
                 tj.save(stage, value, include_scan=operation.include_scan)
-            return p.Files(tuple(map(str, paths)))
+            return self.files(
+                operation.result, operation.source, tuple(map(str, paths)), native=stage
+            )
 
         return write
 
@@ -745,6 +718,14 @@ class Admission:
             axis=operation.axis,
             compress=operation.compress,
         )
+        labels = operation.result
+        if labels is not msgspec.UNSET:
+            plan.made = lambda: msgspec.to_builtins(
+                record(labels, lease.facts, self.details, self.runtime)
+            )
+            if plan.resume_request is not None:
+                plan.resume_request["result"] = msgspec.to_builtins(labels)
+
         paths = self.durable_paths(
             plan.path,
             list(plan.format.paths(plan.path)),
@@ -755,7 +736,14 @@ class Admission:
 
         def write() -> p.Files:
             self.details.update(self.context.staging.export(plan, force=operation.force))
-            return p.Files(tuple(map(str, paths)))
+            from tomojax.wire.results import ResultRecord
+
+            made = (
+                msgspec.convert(plan.record["made"], type=ResultRecord)
+                if plan.made
+                else msgspec.UNSET
+            )
+            return p.Files(tuple(map(str, paths)), made)
 
         return write
 

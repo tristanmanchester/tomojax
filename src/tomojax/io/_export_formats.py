@@ -14,9 +14,11 @@ import tempfile
 from typing import IO, Literal, TypedDict
 import xml.etree.ElementTree as ET
 
+import msgspec
 import numpy as np
 import tifffile
 
+from tomojax._typed_arrays import object_mapping
 from tomojax.core.host_volume import read_at, write_at
 from tomojax.core.input_files import publishing
 from tomojax.errors import InvalidParameter
@@ -94,7 +96,7 @@ def _slice_directory(
     path: Path,
     blocks: Blocks,
     stack: Iterator[np.ndarray],
-    record: str,
+    record: Document,
     compression: str | None,
     resolution: tuple[float, float],
     *,
@@ -124,7 +126,9 @@ def _slice_directory(
                 journal.page(i + 1)
     record_path = path / f"{path.name}.json"
     with publishing(record_path) if journal else nullcontext():
-        record_path.write_text(record, encoding="utf-8")
+        _ = record_path.write_text(
+            json.dumps(blocks.finish_record(record), allow_nan=False), encoding="utf-8"
+        )
 
 
 def tiff(
@@ -143,11 +147,11 @@ def tiff(
     assert isinstance(plan, dict)
     compression = "lzw" if plan["compress"] else None
     resolution = (_CM[unit] / spacing[2], _CM[unit] / spacing[1]) if physical else (1.0, 1.0)
-    text = json.dumps(record, ensure_ascii=True, allow_nan=False)
     stack = pages(path, blocks)
     if dialect == "slices":
-        _slice_directory(path, blocks, stack, text, compression, resolution, physical=physical)
+        _slice_directory(path, blocks, stack, record, compression, resolution, physical=physical)
         return
+    text = json.dumps(record, ensure_ascii=True, allow_nan=False)
     metadata: dict[str, object] = {"axes": "ZYX"}
     if dialect == "imagej":
         metadata.update(Info=text, unit="um" if physical else "pixel")
@@ -186,6 +190,8 @@ def tiff(
         maxworkers=1,
         resolutionunit="CENTIMETER" if physical and dialect == "ome" else "NONE",
     )
+    if blocks.made is not None:
+        _finish_tiff(path, blocks.finish_record(record), dialect)
 
 
 def sidecar(path: Path) -> Path:
@@ -235,7 +241,9 @@ def raw(path: Path, blocks: Blocks, record: Document, *, dialect: str) -> None:
             )
     record_path = sidecar(path)
     with publishing(record_path) if blocks.journal else nullcontext():
-        record_path.write_text(json.dumps(record, allow_nan=False), encoding="utf-8")
+        _ = record_path.write_text(
+            json.dumps(blocks.finish_record(record), allow_nan=False), encoding="utf-8"
+        )
 
 
 def tiff_record(path: Path) -> Document | None:
@@ -246,8 +254,32 @@ def tiff_record(path: Path) -> Document | None:
             text = ET.fromstring(f.ome_metadata).findtext("{*}Image/{*}Description")
     if not isinstance(text, str) or not text.lstrip().startswith("{"):
         return None
-    data = json.loads(text)
-    return data if isinstance(data, dict) and data.get("kind") == "export" else None
+    return _export_record(text)
+
+
+def _export_record(text: str) -> Document | None:
+    record = object_mapping(msgspec.json.decode(text, type=object))
+    return record if record.get("kind") == "export" else None
+
+
+def _finish_tiff(path: Path, record: Document, dialect: str) -> None:
+    """Replace the metadata tags after the last plane without rewriting image strips."""
+    text = json.dumps(record, ensure_ascii=True, allow_nan=False)
+    with tifffile.TiffFile(path, mode="r+") as file:
+        page = file.pages[0]
+        assert isinstance(page, tifffile.TiffPage)
+        tags = page.tags
+        if dialect == "imagej":
+            for code, _, _, data, _ in tifffile.imagej_metadata_tag({"Info": text}, file.byteorder):
+                _ = tags[code].overwrite(data)
+        else:
+            xml = file.ome_metadata
+            assert xml is not None
+            root = ET.fromstring(xml)
+            description = root.find("{*}Image/{*}Description")
+            assert description is not None
+            description.text = text
+            _ = tags["ImageDescription"].overwrite(ET.tostring(root, encoding="utf-8"))
 
 
 class FormatDescription(TypedDict):
@@ -303,8 +335,7 @@ class Format:
         marker = path / (self.record_path(original).name) if original else self.record_path(path)
         if not marker.is_file():
             return None
-        value = json.loads(marker.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) and value.get("kind") == "export" else None
+        return _export_record(marker.read_text(encoding="utf-8"))
 
     def describe(self) -> FormatDescription:
         return {

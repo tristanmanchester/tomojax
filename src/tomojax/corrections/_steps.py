@@ -206,6 +206,16 @@ class Step:
         """
         raise NotImplementedError
 
+    def fit_settings(self) -> object:
+        """Identify settings that affect the fitted detector values.
+
+        Returns
+        -------
+        object
+            Serializable settings for a kept fit.
+        """
+        return self.record().to_dict()
+
     def record(self) -> Correction:
         """Build this step's record from its name and settings.
 

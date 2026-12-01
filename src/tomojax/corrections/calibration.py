@@ -13,6 +13,7 @@ from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
 
 from ._fields import CalibrationFrames, Fields, check_stack, flat_fields
 from ._flat_weights import view_weights
+from ._records import Correction
 from ._validation import positive_finite
 
 if TYPE_CHECKING:
@@ -21,7 +22,6 @@ if TYPE_CHECKING:
     from tomojax._typed_arrays import Device
 
     from ._engine import Corrected
-    from ._records import Correction
     from ._steps import Step
 
 
@@ -88,6 +88,18 @@ class Calibration(NamedTuple):
     records: tuple[Correction, ...]
     interpolation: tuple[np.ndarray, ...]
     view_scales: np.ndarray
+
+    @classmethod
+    def from_fit(cls, data: bytes) -> Calibration:
+        """Restore the measured fields, findings and interpolation, without reading counts."""
+        from tomojax.core.fit_store import unpack
+
+        fields, records, interpolation, scales = unpack(
+            data, tuple[Fields, tuple[dict[str, object], ...], tuple[np.ndarray, ...], np.ndarray]
+        )
+        return cls(
+            fields, tuple(Correction.from_dict(record) for record in records), interpolation, scales
+        )
 
     def device_fields(
         self, first: int, stop: int, indices: tuple[int, ...]

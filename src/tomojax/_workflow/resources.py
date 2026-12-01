@@ -94,7 +94,9 @@ def estimate(
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
 
     views, rows, cols = scan.projections.shape
-    hosts = views * rows * cols * scan.projections.dtype.itemsize
+    from tomojax.core.projections import ProjectionSource
+
+    hosts = 0 if isinstance(scan.projections, ProjectionSource) else scan.projections.nbytes
     devices = tuple(item.device for item in snapshot)
     available = min((s.available for s in snapshot if s.available is not None), default=None)
     if isinstance(plan, CenterSelection):
@@ -113,7 +115,8 @@ def estimate(
         # Levels execute in sequence and keep their host observations for the solve.
         if plan.kept is not None:
             views = len(plan.kept)
-            hosts += views * rows * cols * scan.projections.dtype.itemsize
+            if not isinstance(scan.projections, ProjectionSource):
+                hosts += views * rows * cols * scan.projections.dtype.itemsize
         bins = [level.binning for level in plan.schedule.levels]
         data = [4 * views * (rows // b) * (cols // b) for b in bins]
         hosts += 2 * sum(data)
@@ -143,5 +146,6 @@ def estimate(
         geometry,
         scan.projections,
         snapshot,
+        planes=plan.planes,
         warm_start=plan.warm_start,
     )

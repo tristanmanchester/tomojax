@@ -183,7 +183,11 @@ class Scan:
         from tomojax.corrections.source import line_source
 
         bound = bind_step_geometry(steps, self.geometry)
-        source, kept, records = line_source(self.projections, bound, views_per_batch)
+        from tomojax.core import fit_store
+
+        store = fit_store.current()
+        with fit_store.using(store.acquisition(self.input_files) if store is not None else None):
+            source, kept, records = line_source(self.projections, bound, views_per_batch)
         if not records:
             return self
         with registration(self):

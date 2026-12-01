@@ -218,6 +218,14 @@ class Blocks:
 
     journal: Journal | None = None
 
+    made: Callable[[], dict[str, object]] | None = None
+
+    def finish_record(self, record: dict[str, object]) -> dict[str, object]:
+        """Capture the elapsed time after the last block and share it with the receipt."""
+        if self.made is not None:
+            record["made"] = self.made()
+        return record
+
     @property
     def first(self) -> int:
         return self.journal.state.planes if self.journal is not None else 0

@@ -207,6 +207,43 @@ impl Partition {
 }
 
 impl Resources {
+    /// Give a solve the job's logical CUDA ordinals, after Slurm or the launcher
+    /// has restricted visibility. A recipe with explicit placement retains it.
+    pub(crate) fn apply_to(&self, operation: &mut serde_json::Value) {
+        use serde_json::{Value, json};
+
+        if let Some(record) = operation.get_mut("result").and_then(Value::as_object_mut) {
+            record.insert("resources".into(), json!(self));
+        }
+        if operation["type"] == "branches" {
+            if let Some(branches) = operation["branches"].as_object_mut() {
+                for step in branches
+                    .values_mut()
+                    .filter_map(Value::as_array_mut)
+                    .flatten()
+                {
+                    self.apply_to(step);
+                }
+            }
+            return;
+        }
+        let count = self.gpus.unwrap_or(0);
+        if count > 1
+            && self.device.is_none()
+            && operation["type"] == "reconstruct"
+            && matches!(
+                operation["method"].as_str(),
+                None | Some("auto" | "fista" | "cgls")
+            )
+            && operation["devices"].is_null()
+            && operation["config"]["devices"].is_null()
+            && operation["config"]["stream"] != true
+        {
+            operation["devices"] =
+                json!((0..count).map(|id| format!("gpu:{id}")).collect::<Vec<_>>());
+        }
+    }
+
     pub fn from_options(options: &[String]) -> io::Result<Self> {
         let mut r = Self::default();
         for arg in merged(&[], options)? {
@@ -543,6 +580,50 @@ impl Partition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solve_receives_the_allocation_and_an_explicit_device_choice_survives() {
+        use serde_json::json;
+        let four = Resources {
+            gpus: Some(4),
+            ..Default::default()
+        };
+        let request = json!({"type":"reconstruct","method":"fista","result":{"run_id":"run"}});
+        let mut steps = json!({"type":"branches","branches":{"trial":[request.clone()]}});
+        four.apply_to(&mut steps);
+        let solve = &steps["branches"]["trial"][0];
+        assert_eq!(
+            solve["devices"],
+            json!(["gpu:0", "gpu:1", "gpu:2", "gpu:3"])
+        );
+        assert_eq!(solve["result"]["resources"]["gpus"], 4);
+
+        for mut operation in [
+            json!({"type":"reconstruct","method":"fista","devices":["gpu:2"]}),
+            json!({"type":"reconstruct","method":"cgls","config":{"type":"CGLSConfig","devices":["gpu:1"]}}),
+            json!({"type":"reconstruct","method":"mlem"}),
+            json!({"type":"reconstruct","method":"fista","config":{"type":"FISTAConfig","stream":true}}),
+        ] {
+            let original = operation.clone();
+            four.apply_to(&mut operation);
+            assert_eq!(operation, original);
+        }
+        for resources in [
+            Resources::default(),
+            Resources {
+                gpus: Some(0),
+                ..Default::default()
+            },
+            Resources {
+                device: Some("selected".into()),
+                ..Default::default()
+            },
+        ] {
+            let mut operation = request.clone();
+            resources.apply_to(&mut operation);
+            assert!(operation["devices"].is_null());
+        }
+    }
 
     #[test]
     fn typed_options_read_back_as_written_and_split_the_same() {

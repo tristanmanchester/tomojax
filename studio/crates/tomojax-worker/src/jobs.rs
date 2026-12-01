@@ -95,7 +95,12 @@ pub(crate) fn run(mut args: impl Iterator<Item = String>) -> Result<u8> {
         && let Ok(text) = std::fs::read(dir.join("result/receipt.json"))
         && let Ok(receipt) = serde_json::from_slice::<Value>(&text)
     {
-        side_views(&receipt["arrays"]);
+        for result in receipt["results"].as_array().map_or_else(
+            || std::slice::from_ref(&receipt),
+            |results| results.as_slice(),
+        ) {
+            side_views(&result["arrays"]);
+        }
     }
     Ok(status as u8)
 }

@@ -23,6 +23,7 @@ from tomojax.wire import progress as w
 from tomojax.wire.arrays import Array, Coordinates, Member, Npy, Record
 
 if TYPE_CHECKING:
+    from tomojax.core.fit_store import FitStore
     from tomojax.corrections.calibration import Calibration
 
 
@@ -63,7 +64,9 @@ class Handle:
     resource: Resource
     artifacts: set[str]
     inputs: InputFiles
+    facts: ex.BranchFacts = field(default_factory=ex.BranchFacts)
     calibration: dict[tuple[object, ...], Calibration] = field(default_factory=dict)
+    fits: FitStore | None = None
 
 
 @dataclass(eq=False)
@@ -76,7 +79,36 @@ class Job:
     leases: dict[Member | Npy, ex.Lease]
     lifetime: ExitStack
     inputs: InputFiles
+    facts: ex.BranchFacts = field(default_factory=ex.BranchFacts)
     published: set[str] = field(default_factory=set)
+
+
+def branch_facts(job: Job, bound: ex.BoundHandle, observed: tuple[str, ...]) -> ex.BranchFacts:
+    from tomojax._scan.model import Alignment, Reconstruction
+    from tomojax.cli._result_record import placed_devices
+    from tomojax.core.json_values import normalize_json
+
+    parents = [lease.facts for lease in job.leases.values()]
+    found = {line: result for parent in parents for line, result in parent.found.items()}
+    devices = [d for parent in parents for d in parent.devices]
+    devices.extend(observed)
+    item = bound.members.get("self")
+    if isinstance(item, Alignment):
+        alignment: dict[str, object] = {
+            "calibration": normalize_json(item.info.get("calibration", {}))
+        }
+        poses = item.scan.poses
+        if poses is not None:
+            alignment["poses"] = poses
+        found[job.id] = alignment
+    if (
+        isinstance(job.command, op.Run)
+        and isinstance(item, Alignment | Reconstruction)
+        and not item.info.get("fit_reused")
+    ):
+        devices.extend(placed_devices(item.info))
+    started = min((parent.started for parent in parents), default=job.facts.started)
+    return ex.BranchFacts(started, found, tuple(dict.fromkeys(devices)))
 
 
 class Session:
@@ -186,7 +218,9 @@ class Session:
                         handle.bound.members[ref.member],
                         handle.manifest,
                         owner=handle.bound.members.get("self"),
+                        facts=handle.facts,
                         calibration=handle.calibration,
+                        fits=handle.fits,
                     )
                     member = leases[ref].value
                     if isinstance(member, ex.RegisteredArray):
@@ -379,6 +413,8 @@ class Session:
                 Resource(value.dispose),
                 job.published,
                 job.inputs,
+                branch_facts(job, bound, success.devices),
+                fits=success.fits,
             )
             product = bound.product
         else:
@@ -392,6 +428,7 @@ class Session:
                 Resource(root.dispose),
                 set(),
                 job.inputs,
+                branch_facts(job, bound, success.devices),
             )
             assert isinstance(product, p.PythonResult)
             product.handles[name] = bound.product

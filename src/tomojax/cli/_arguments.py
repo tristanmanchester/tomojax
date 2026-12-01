@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from tomojax._typed_arrays import Device
 
 
+type Arguments = dict[str, Any]
+
+
 @cache
 def _constructors() -> dict[str, type]:
     return {cls.__name__: cls for cls in option_types()}
@@ -36,7 +39,7 @@ def arguments(
     *,
     omit: tuple[str, ...] = (),
     layout_only: bool = False,
-) -> dict[str, Any]:
+) -> Arguments:
     """Construct option objects at their enclosing field and resolve bulk inputs."""
     return {
         field.name: _decode_argument(

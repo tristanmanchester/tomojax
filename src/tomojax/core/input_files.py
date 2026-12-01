@@ -34,6 +34,7 @@ class InputFiles:
     def __init__(self, parents: Iterable[InputFiles] = ()) -> None:
         self.parents = tuple(parents)
         self.paths: dict[Path, Path] = {}
+        self.revisions: dict[Path, tuple[int, int, int, int] | None] = {}
         self.identities: dict[tuple[int, int], Path] = {}
         self.containers: set[tuple[Path, Path, int, int]] = set()
         self.ancestors: dict[Path, Path] = {}
@@ -69,6 +70,7 @@ class InputFiles:
         with _lock:
             self.paths.update(child.paths)
             self.identities.update(child.identities)
+            self.revisions.update(child.revisions)
             self.ancestors.update(child.ancestors)
 
     def add(self, path: Path, owner: Path, *, stat: os.stat_result | None = None) -> None:
@@ -86,9 +88,12 @@ class InputFiles:
             try:
                 stat = stat or path.stat()
             except FileNotFoundError:
-                pass  # A VDS can supply fill values until its source appears.
+                self.revisions[path] = (
+                    None  # A VDS can supply fill values until its source appears.
+                )
             else:
                 self.identities[stat.st_dev, stat.st_ino] = path
+                self.revisions[path] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
     def read(self, path: Path, *, master: h5py.File | None = None) -> None:
         """Resolve a container once, retaining the spelling used for relative links."""

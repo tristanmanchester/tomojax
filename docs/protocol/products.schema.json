@@ -109,6 +109,9 @@
                   "$ref": "#/$defs/FocusPlan"
                 },
                 {
+                  "$ref": "#/$defs/BranchPlan"
+                },
+                {
                   "$ref": "#/$defs/Validated"
                 }
               ],
@@ -133,6 +136,7 @@
                   "joint_plan": "#/$defs/JointPlan",
                   "opposite_views_plan": "#/$defs/CenterPlan",
                   "sinogram_focus_plan": "#/$defs/FocusPlan",
+                  "branches": "#/$defs/BranchPlan",
                   "validated": "#/$defs/Validated"
                 }
               }
@@ -770,7 +774,7 @@
     },
     "ResultRecord": {
       "title": "ResultRecord",
-      "description": "The reproducible recipe and acquisition facts stored with the result pixels.",
+      "description": "The acquisition and run facts stored with the result pixels.",
       "type": "object",
       "properties": {
         "run_id": {
@@ -782,6 +786,13 @@
           "items": {
             "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/ResultStep"
           }
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source": {
+          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/ResultSource"
         },
         "extent": {
           "anyOf": [
@@ -807,13 +818,20 @@
               }
             },
             {
-              "type": "null"
+              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Whole"
             }
           ]
         },
-        "source": {
-          "type": "string",
-          "minLength": 1
+        "resources": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "found": {
           "type": "object"
@@ -831,132 +849,26 @@
             "minLength": 1
           }
         },
-        "resources": {
-          "$ref": "#/$defs/Placement"
-        },
         "started": {
-          "type": "string",
-          "minLength": 1
+          "type": "integer",
+          "minimum": 0
         },
         "took": {
-          "type": "number",
+          "type": "integer",
           "minimum": 0
         }
       },
       "required": [
         "run_id",
         "steps",
-        "extent",
+        "key",
         "source",
+        "extent",
         "found",
         "versions",
         "devices",
-        "resources",
         "started",
         "took"
-      ],
-      "additionalProperties": false
-    },
-    "Placement": {
-      "title": "Placement",
-      "description": "Resource estimate at planning time.",
-      "type": "object",
-      "properties": {
-        "devices": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "strategy": {
-          "enum": [
-            "resident",
-            "slabbed"
-          ]
-        },
-        "host_bytes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "device_bytes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "snapshot": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Snapshot"
-          }
-        }
-      },
-      "required": [
-        "devices",
-        "strategy",
-        "host_bytes",
-        "device_bytes",
-        "snapshot"
-      ],
-      "additionalProperties": false
-    },
-    "Snapshot": {
-      "title": "Snapshot",
-      "description": "Immutable executor sample. Bytes refer to the named allocator and device.",
-      "type": "object",
-      "properties": {
-        "time": {
-          "type": "number",
-          "minimum": 0
-        },
-        "device": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scope": {
-          "type": "string",
-          "minLength": 1
-        },
-        "used": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "peak": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "available": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "time",
-        "device",
-        "scope",
-        "used",
-        "peak",
-        "available"
       ],
       "additionalProperties": false
     },
@@ -1140,6 +1052,109 @@
       ],
       "additionalProperties": false
     },
+    "Placement": {
+      "title": "Placement",
+      "description": "Resource estimate at planning time.",
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "strategy": {
+          "enum": [
+            "resident",
+            "slabbed"
+          ]
+        },
+        "host_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snapshot": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Snapshot"
+          }
+        }
+      },
+      "required": [
+        "devices",
+        "strategy",
+        "host_bytes",
+        "device_bytes",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "Snapshot": {
+      "title": "Snapshot",
+      "description": "Immutable executor sample. Bytes refer to the named allocator and device.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "used": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peak": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "time",
+        "device",
+        "scope",
+        "used",
+        "peak",
+        "available"
+      ],
+      "additionalProperties": false
+    },
     "JointPlan": {
       "title": "JointPlan",
       "description": "Working grids in execution order.",
@@ -1269,6 +1284,59 @@
         "pairs",
         "reasons",
         "placement"
+      ],
+      "additionalProperties": false
+    },
+    "BranchPlan": {
+      "title": "BranchPlan",
+      "description": "Memory per branch, with componentwise maxima for the allocation.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "branches"
+          ]
+        },
+        "host_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "branches": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Memory"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "host_bytes",
+        "device_bytes",
+        "branches"
+      ],
+      "additionalProperties": false
+    },
+    "Memory": {
+      "title": "Memory",
+      "description": "Estimated peak bytes in host memory and on one device.",
+      "type": "object",
+      "properties": {
+        "host_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "host_bytes",
+        "device_bytes"
       ],
       "additionalProperties": false
     },

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from contextvars import Context, ContextVar
-from functools import cache, cached_property, lru_cache
+from functools import cache, cached_property, lru_cache, partial
+from itertools import groupby
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -14,7 +15,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from tomojax import progress
+from tomojax.core import fit_store
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
+from tomojax.core.devices import announce, current_device
 from tomojax.core.projections import ProjectionSource, Read, read_batches
 
 from ._batches import view_batches
@@ -41,7 +44,9 @@ type ViewIDs = NDArray[np.int64]
 
 def as_device(array: np.ndarray) -> jax.Array:
     """Place native-endian samples on the selected device, retaining their dtype."""
-    return convert_element_type(array, jax.dtypes.canonicalize_dtype(array.dtype))
+    pixels = convert_element_type(array, jax.dtypes.canonicalize_dtype(array.dtype))
+    announce(array=pixels)
+    return pixels
 
 
 def native_pixels(counts: CalibrationFrames, ids: ViewIDs, band: slice) -> np.ndarray:
@@ -73,6 +78,19 @@ class _CalibrationRecord(Correction):
 
     def __eq__(self, other: object) -> bool:
         return self.calibration().records[0] == other
+
+
+def correction_storage(
+    shape: tuple[int, int, int], steps: Sequence[Step], batch: int | None
+) -> int:
+    """Bytes for the largest native correction batch or all-view detector band."""
+    views, rows, cols = shape
+    size = batch or frame_batch_size(views, rows, cols, steps)
+    workspace = max((s.workspace_pixels(rows, cols) for s in steps), default=0)
+    working = 4 * min(size, views) * (rows * cols + workspace)
+    if any(s.whole_rows for s in steps):
+        working = max(working, 4 * views * slab_rows(views, rows, cols, 1) * cols)
+    return working
 
 
 class CorrectedSource(ProjectionSource):
@@ -150,10 +168,24 @@ class _RawSource(CorrectedSource):
             )
 
 
+def _row_fit(value: object) -> Fit:
+    from tomojax._typed_arrays import object_list
+
+    if isinstance(value, np.ndarray):
+        return value
+    parts = object_list(value)
+    if not isinstance(value, list):
+        raise ValueError("stored row fit needs an array or a tuple of arrays")
+    return tuple(_row_fit(part) for part in parts)
+
+
 class _RowFits:
     """Cache each native row of a step's fit, including across overlapping requests."""
 
-    def __init__(self, source: ProjectionSource, step: Step) -> None:
+    def __init__(
+        self, source: ProjectionSource, step: Step, store: fit_store.FitStore | None = None
+    ) -> None:
+        self.store = store
         self.source = source
         self.step = step
         self.rows: dict[int, Fit] = {}
@@ -163,20 +195,27 @@ class _RowFits:
     def sampled(
         self, rows: np.ndarray, views: np.ndarray
     ) -> AbstractContextManager[Context | None]:
-        ids = (
-            np.arange(len(self.source))
-            if any(
-                r not in self.rows
-                for r in memoryview(np.ascontiguousarray(rows, np.int64)).tolist()
-            )
-            else views
-        )
+        indices: list[int] = memoryview(np.ascontiguousarray(rows, np.int64)).tolist()
+        required = set(indices)
+        if self.store is not None:
+            missing = sorted(required.difference(self.rows))
+            for _, group in groupby(enumerate(missing), key=lambda pair: pair[1] - pair[0]):
+                interval = [row for _, row in group]
+                self.restore(interval[0], interval[-1] + 1)
+        ids = views if required <= self.rows.keys() else np.arange(len(self.source))
         return self.source.sampled(rows, ids)
+
+    def restore(self, first: int, stop: int) -> None:
+        if self.store is not None and any(i not in self.rows for i in range(first, stop)):
+            with self.locks[first]:
+                for i, data in self.store.read(first, stop).items():
+                    self.rows[i] = _row_fit(fit_store.unpack(data, object))
 
     def device(self, views: ViewIDs, first: int, stop: int) -> jax.Array:
         with ExitStack() as locked:
             for i in range(first, stop):
                 _ = locked.enter_context(self.locks[i])
+            self.restore(first, stop)
             cached = [i in self.rows for i in range(first, stop)]
             if any(cached) and not all(cached):
                 import jax.numpy as jnp
@@ -204,6 +243,16 @@ class _RowFits:
                 saved: Fit = jax.device_get(fit)
                 for i in range(first, stop):
                     self.rows[i] = jax.tree.map(lambda x, i=i: x[i - first], saved)
+                if self.store is not None:
+                    previous = self.store.save(
+                        (i, fit_store.pack(self.rows[i])) for i in range(first, stop)
+                    )
+                    if previous:
+                        for i, data_bytes in previous.items():
+                            self.rows[i] = _row_fit(fit_store.unpack(data_bytes, object))
+                        fit = jax.tree.map(
+                            lambda *x: np.stack(x), *(self.rows[i] for i in range(first, stop))
+                        )
                 if not all_views:
                     data = data[views]
             return self.step.apply_fit(data, fit)
@@ -272,6 +321,17 @@ def pixel_step(source: ProjectionSource, step: Step, batch: int | None) -> Corre
     return CorrectedSource(shape, read, batch, (step,))
 
 
+def _measure_selection(
+    source: ProjectionSource, step: Step, kept: np.ndarray, batch: int | None
+) -> tuple[np.ndarray, dict[str, Json]]:
+    size = batch or frame_batch_size(*source.shape, (step,))
+    statistics = [
+        np.asarray(step.statistic(as_device(source.views(slice(i, i + size)))))
+        for i in range(0, len(source), size)
+    ]
+    return step.select(np.concatenate(statistics), kept)
+
+
 def apply_source(
     source: ProjectionSource, steps: Sequence[Step], batch: int | None
 ) -> tuple[ProjectionSource, np.ndarray, tuple[Correction, ...]]:
@@ -279,23 +339,28 @@ def apply_source(
     views = len(source)
     kept = np.arange(views)
     records: list[Correction] = []
+    store = fit_store.current()
     for original in steps:
         step = original if len(kept) == views else original.retained(kept)
         record = step.record()
+        if store is not None:
+            store = store.step(step.fit_settings())
         if step.selects_views:
-            size = batch or frame_batch_size(*source.shape, (step,))
-            statistics = [
-                np.asarray(step.statistic(as_device(source.views(slice(i, i + size)))))
-                for i in range(0, len(source), size)
-            ]
-            keep, found = step.select(np.concatenate(statistics), kept)
+            measure = partial(_measure_selection, source, step, kept, batch)
+            keep, found = (
+                measure()
+                if store is None
+                else store.fitted(
+                    measure, fit_store.pack, lambda b: fit_store.unpack(b, tuple[np.ndarray, dict])
+                )
+            )
             if not keep.any():
                 raise ValueError(f"{type(step).__name__} would reject every view")
             source = source.subset(keep, slice(None), slice(None))
             kept = kept[keep]
             record = Correction(record.name, record.settings, found)
         elif step.whole_rows:
-            fitted = _RowFits(source, step)
+            fitted = _RowFits(source, step, store)
             result = ProjectionSource(source.shape, fitted.read, batch=batch)
             result.device_rows = fitted.device_rows
             result.prefetch = source.prefetch
@@ -467,10 +532,11 @@ class _RawPixels:
                 raw = native_pixels(self.counts, ids, band)
         raw = raw.astype(raw.dtype.newbyteorder("="), copy=False)
         if not raw.flags.c_contiguous:
-            from tomojax.core.devices import current_device
             from tomojax.core.host_transfer import upload_host
 
-            return upload_host(raw, current_device())
+            device = current_device()
+            announce((device,))
+            return upload_host(raw, device)
         return as_device(raw)
 
 
@@ -498,13 +564,20 @@ def raw_source(
     before = tuple(s.record() for s in prefix if s.domain == "counts")
     trans = tuple(s.record() for s in prefix if s.domain == "transmission")
     history = (*before, flat, *trans)
-    if not take_log:
-        at = sum(s.domain == "transmission" for s in sequence)
-        transmission, _, applied = apply_source(source, sequence[:at], views_per_batch)
-        source = logged_source(transmission, log, epsilon, views_per_batch)
-        sequence = sequence[at:]
-        history = (*history, *applied)
-    done, kept, after = apply_source(source, sequence, views_per_batch)
+    store = fit_store.current()
+    if store is not None:
+        store = store.step(["calibrated", [s.record().to_dict() for s in prefix], take_log])
+    with fit_store.using(store):
+        if not take_log:
+            at = sum(s.domain == "transmission" for s in sequence)
+            transmission, _, applied = apply_source(source, sequence[:at], views_per_batch)
+            source = logged_source(transmission, log, epsilon, views_per_batch)
+            sequence = sequence[at:]
+            history = (*history, *applied)
+            if store is not None:
+                store = store.step(["log", [s.to_dict() for s in applied], epsilon])
+        with fit_store.using(store):
+            done, kept, after = apply_source(source, sequence, views_per_batch)
     line = tuple(s.record() for s in prefix if s.domain == "line integrals")
     return binned_source(done, binning), kept, (*history, log, *line, *after)
 

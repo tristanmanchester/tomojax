@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import TypeGuard
 
 import jax
 from jax.lax import convert_element_type
@@ -111,19 +112,38 @@ class Calibration:
         return cls(metric, limit)
 
 
+type Data = np.ndarray | jax.Array | ProjectionSource
+
+
 def window(
-    geometry: ParallelGeometry, config: FISTAConfig, planes: range | None
-) -> tuple[ParallelGeometry, slice]:
-    """The axial planes that can influence the requested finite sequence of TV updates."""
+    geometry: ParallelGeometry, pixels: Data, config: FISTAConfig, planes: range | None
+) -> tuple[ParallelGeometry, Data, slice]:
+    """The detector rows that can influence the requested finite sequence of TV updates."""
     if planes is None:
-        return geometry, slice(0, geometry.grid.nz)
+        return geometry, pixels, slice(0, geometry.grid.nz)
     halo = config.iterations * config.tv_prox_iterations if config.tv_weight else 0
     first = max(0, planes[0] - halo)
     stop = min(geometry.grid.nz, planes[-1] + 1 + halo)
-    return _panel(geometry, stop - first), slice(first, stop)
+    section = slice(first, stop)
+    band = (
+        pixels.subset(slice(None), section, slice(None))
+        if isinstance(pixels, ProjectionSource)
+        else pixels[:, section]
+    )
+    return _panel(geometry, stop - first), band, section
 
 
-type Data = np.ndarray | jax.Array | ProjectionSource
+def supports_window(
+    geometry: ScanGeometry, grid: Grid, detector: Detector, config: FISTAConfig
+) -> TypeGuard[ParallelGeometry]:
+    """Whether this solve calibrates once and holds only the requested axial window."""
+    return (
+        isinstance(geometry, ParallelGeometry)
+        and independent_planes(geometry, grid, detector)
+        and config.tv_weight is not None
+        and config.data_term == "absolute"
+        and not ((config.tolerance or 0) > 0 and config.patience > 0)
+    )
 
 
 def prepare(
@@ -144,29 +164,17 @@ def prepare(
 ]:
     """Resolve the calibration and detector-row dependency before holding the measurements."""
     section = slice(0, grid.nz)
-    if (
-        not isinstance(geometry, ParallelGeometry)
-        or not independent_planes(geometry, grid, detector)
-        or config.tv_weight is None
-        or config.data_term != "absolute"
-        or ((config.tolerance or 0) > 0 and config.patience > 0)
-    ):
+    if not supports_window(geometry, grid, detector, config):
         solve = partial(fista_planes, planes=planes) if planes is not None else None
         return geometry, grid, detector, pixels, config, solve, section
     geometry = replace(geometry, grid=grid, detector=detector)
     _ = validate_fista_config(config)
     with first_device(config):
         calibration = Calibration.measure(geometry, pixels, config)
-    local, section = window(geometry, config, planes)
+    local, pixels, section = window(geometry, pixels, config, planes)
     mask = config.support
-    if planes is not None:
-        pixels = (
-            pixels.subset(slice(None), section, slice(None))
-            if isinstance(pixels, ProjectionSource)
-            else pixels[:, section]
-        )
-        if mask is not None and mask.ndim == 3 and mask.shape[0] != 1:
-            mask = mask[section]
+    if planes is not None and mask is not None and mask.ndim == 3 and mask.shape[0] != 1:
+        mask = mask[section]
     cfg = replace(config, support=mask, lipschitz=calibration.lipschitz)
     return (
         local,

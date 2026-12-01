@@ -265,6 +265,7 @@ def _ready() -> e.Ready:
             "close",
             "release",
             "shutdown",
+            "fit_store",
             *(str(kind.__struct_config__.tag) for kind in EXECUTABLE),
         ),
         inventory,

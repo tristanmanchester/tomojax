@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 import errno
@@ -234,6 +234,8 @@ class ExportPlan:
         Metadata embedded in or written beside the output.
     resume_request : dict or None, optional
         The registered source and options that determine restartable bytes.
+    made : callable or None, optional
+        Return the completed result record after the pixels have been written.
     """
 
     path: Path
@@ -243,6 +245,7 @@ class ExportPlan:
     details: Document
     record: Document
     resume_request: Document | None = None
+    made: Callable[[], Document] | None = None
 
     def pending_paths(self) -> tuple[Path, ...]:
         """Public destinations still to be installed, including all unrelated existing outputs.
@@ -334,12 +337,16 @@ class ExportPlan:
         dict
             Receipt including byte and clipping counts.
         """
-        blocks = Blocks(self.selection, self.values, journal=journal)
+        blocks = Blocks(self.selection, self.values, journal=journal, made=self.made)
         if journal:
             blocks.below, blocks.above = journal.state.below, journal.state.above
         with progress.task("export", self.path.name, self.selection.stored_shape[0], "slices"):
             if journal is None or not journal.state.finished:
                 self.format.writer(staged, blocks, self.record)
+            elif self.made is not None:
+                saved = self.format.read_record(staged)
+                assert saved is not None
+                self.record["made"] = saved["made"]
             progress.check_canceled()
         size = sum(
             p.stat().st_size

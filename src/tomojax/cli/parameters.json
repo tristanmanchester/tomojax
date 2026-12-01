@@ -3073,7 +3073,7 @@
     },
     "ResultContext": {
       "title": "ResultContext",
-      "description": "Studio's labels for the executed prefix of this branch.",
+      "description": "The frozen recipe, acquisition and key of one result.",
       "type": "object",
       "properties": {
         "run_id": {
@@ -3085,11 +3085,60 @@
           "items": {
             "$ref": "#/$defs/ResultStep"
           }
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source": {
+          "$ref": "#/$defs/ResultSource"
+        },
+        "extent": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Middle"
+                },
+                {
+                  "$ref": "#/$defs/Every"
+                },
+                {
+                  "$ref": "#/$defs/SliceRange"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "middle": "#/$defs/Middle",
+                  "every": "#/$defs/Every",
+                  "range": "#/$defs/SliceRange"
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/Whole"
+            }
+          ]
+        },
+        "resources": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "run_id",
-        "steps"
+        "steps",
+        "key",
+        "source",
+        "extent"
       ],
       "additionalProperties": false
     },
@@ -3107,13 +3156,66 @@
           "minLength": 1
         },
         "settings": {
-          "type": "object"
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "operation",
         "way",
         "settings"
+      ],
+      "additionalProperties": false
+    },
+    "ResultSource": {
+      "title": "ResultSource",
+      "description": "The original scan path, name and opening declaration captured by Studio.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "open": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "open"
+      ],
+      "additionalProperties": false
+    },
+    "Whole": {
+      "title": "Whole",
+      "description": "All detector rows or all volume planes.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "whole"
+          ]
+        }
+      },
+      "required": [
+        "type"
       ],
       "additionalProperties": false
     },
@@ -6547,13 +6649,17 @@
             },
             {
               "$ref": "#/$defs/Align"
+            },
+            {
+              "$ref": "#/$defs/Branches"
             }
           ],
           "discriminator": {
             "propertyName": "type",
             "mapping": {
               "reconstruct": "#/$defs/Reconstruct",
-              "align": "#/$defs/Align"
+              "align": "#/$defs/Align",
+              "branches": "#/$defs/Branches"
             }
           }
         }
@@ -6561,6 +6667,53 @@
       "required": [
         "type",
         "operation"
+      ],
+      "additionalProperties": false
+    },
+    "Branches": {
+      "title": "Branches",
+      "description": "Estimate each ordered branch supplied by Studio.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "branches"
+          ]
+        },
+        "branches": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Correct"
+                },
+                {
+                  "$ref": "#/$defs/Align"
+                },
+                {
+                  "$ref": "#/$defs/Reconstruct"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "correct": "#/$defs/Correct",
+                  "align": "#/$defs/Align",
+                  "reconstruct": "#/$defs/Reconstruct"
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "type",
+        "branches"
       ],
       "additionalProperties": false
     },

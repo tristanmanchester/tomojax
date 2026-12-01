@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 import msgspec
 
 import tomojax as tj
+from tomojax._workflow.planning import ResolvedReconstruction, resolve_reconstruction
+from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection, resolve_alignment
 from tomojax.cli import operations as op
-from tomojax.cli._arguments import arguments, scan_layout, scan_source, source
+from tomojax.cli._arguments import (
+    Arguments,
+    arguments,
+    scan_layout,
+    scan_source,
+    slice_extent,
+    source,
+)
 from tomojax.cli._preview_rows import DetectorPreview
 from tomojax.core.array_ops import check_binning
 from tomojax.corrections import Step
@@ -37,6 +47,18 @@ NOT_OPTIONS = (
     "epsilon",
     "flat_weights",
 )
+
+
+def alignment_plan(scan: tj.Scan, options: Arguments) -> CenterSelection | JointSelection:
+    """Resolve the same alignment against the branch layout or the live scan."""
+    return resolve_alignment(scan, **options)
+
+
+def reconstruction_plan(
+    scan: tj.Scan, operation: op.Reconstruct, options: Arguments
+) -> ResolvedReconstruction:
+    """Resolve a file or handle reconstruction on the extent in the command."""
+    return resolve_reconstruction(scan, slices=partial(slice_extent, operation.slices), **options)
 
 
 def fit_scan(
@@ -128,9 +150,14 @@ def preview_plane(
 
 
 def correction_steps(
-    operation: op.Slice | op.AlignPreview, context: ex.ExecutionContext
+    operation: op.Correct | op.Slice | op.AlignPreview,
+    context: ex.ExecutionContext,
+    *,
+    layout_only: bool = False,
 ) -> tuple[Step, ...]:
     """The preview's corrections as library steps, decoded as Correct decodes them."""
     names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")
-    steps: tuple[Step, ...] = arguments(operation, context, omit=names)["corrections"]
+    steps: tuple[Step, ...] = arguments(operation, context, omit=names, layout_only=layout_only)[
+        "corrections"
+    ]
     return steps

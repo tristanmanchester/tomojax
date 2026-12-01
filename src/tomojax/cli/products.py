@@ -247,6 +247,19 @@ class FocusPlan(Record, tag="sinogram_focus_plan"):
     placement: Placement
 
 
+class Memory(Record):
+    """Estimated peak bytes in host memory and on one device."""
+
+    host_bytes: Count
+    device_bytes: Count
+
+
+class BranchPlan(Memory, tag="branches"):
+    """Memory per branch, with componentwise maxima for the allocation."""
+
+    branches: dict[str, Memory]
+
+
 class Validated(Record, tag="validated"):
     """Successful shared preflight, including resolved inputs and destinations."""
 
@@ -281,6 +294,7 @@ type DataProduct = (
     | JointPlan
     | CenterPlan
     | FocusPlan
+    | BranchPlan
     | Validated
 )
 type Product = HandleProduct | DataProduct

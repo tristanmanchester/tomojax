@@ -701,16 +701,24 @@ def filter_band(
     return r0, r0 + rows
 
 
+def slab_depth(grid: Grid, workers: int, free: int, requested: int | None) -> int:
+    """Bound each worker's FDK slab by available memory and its share of the grid."""
+    depth = requested or max(1, free // (12 * grid.nx * grid.ny))
+    return min(depth, -(-grid.nz // workers))
+
+
 def host_slab_ranges(
     grid: Grid, devices: Sequence[Device | None], depth: int | None
 ) -> list[tuple[int, int]]:
     """Size FDK slabs for the least free memory among their workers."""
     from tomojax.backends import device_free_memory_bytes
 
-    if depth is None:
-        free = min(device_free_memory_bytes(device=d) or 2 * 1024**3 for d in devices)
-        depth = max(1, int(free // (3 * 4 * grid.nx * grid.ny)))
-    depth = min(depth, -(-grid.nz // len(devices)))
+    free = (
+        min(device_free_memory_bytes(device=d) or 2 * 1024**3 for d in devices)
+        if depth is None
+        else 0
+    )
+    depth = slab_depth(grid, len(devices), free, depth)
     return [(z, min(z + depth, grid.nz)) for z in range(0, grid.nz, depth)]
 
 

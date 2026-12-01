@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 import secrets
+from time import time_ns
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
     from tomojax._typed_arrays import Device
+    from tomojax.core.fit_store import FitStore
     from tomojax.corrections.calibration import Calibration
     from tomojax.io.api import ExportPlan
 
@@ -143,6 +145,15 @@ type HandleValue = (
 
 
 @dataclass(frozen=True)
+class BranchFacts:
+    """Small facts retained when a branch outlives its upstream handles."""
+
+    started: int = field(default_factory=lambda: time_ns() // 1_000_000)
+    found: dict[str, object] = field(default_factory=dict)
+    devices: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Lease:
     """Value and full input lineage pinned before enqueue, even if its handle closes."""
 
@@ -150,7 +161,9 @@ class Lease:
     provenance: Provenance
     metadata: Array | None = None
     owner: HandleValue | None = None
+    facts: BranchFacts = field(default_factory=BranchFacts)
     calibration: dict[tuple[object, ...], Calibration] = field(default_factory=dict)
+    fits: FitStore | None = None
 
 
 @dataclass(frozen=True)
@@ -242,6 +255,8 @@ class Success:
     info: Info
     manifest: Provenance
     roots: tuple[tuple[str, NewHandle], ...] = ()
+    fits: FitStore | None = None
+    devices: tuple[str, ...] = ()
 
 
 type Adapter[T: ExecutionInput] = Callable[[T, ExecutionContext], Success]

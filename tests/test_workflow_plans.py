@@ -2,6 +2,7 @@
 
 import json
 
+import jax
 import numpy as np
 import pytest
 
@@ -35,10 +36,21 @@ def test_snapshot_controls_estimate_while_run_reports_actual():
         assert planned.grid.vol_center == grid.vol_center
     # The preflight's constrained sample has no effect on the allocator used by the run.
     out = np.empty(grid.shape, np.float32)
-    actual = tj.reconstruct(source, out=out)
+    actual = tj.reconstruct(source, devices=jax.devices()[:1], out=out)
     assert actual.volume is out and actual.info["placement"]["strategy"] == "slabbed"
     assert actual.info["placement"]["retries"] == {}
     assert len(actual.info["placement"]["devices"]) == 1
+
+
+def test_planning_a_dense_fbp_volume_on_two_cards_counts_slab_buffers():
+    source = scan([0, 45, 90, 135])
+    work = resolve_reconstruction(source, "fbp")
+    samples = tuple(Snapshot(0, f"gpu:{i}", "jax", None, None, 1 << 30) for i in range(2))
+    one = plan_product(source, work, snapshot=samples[:1]).placement
+    both = plan_product(source, work, snapshot=samples).placement
+    assert one.strategy == "resident"
+    assert both.strategy == "slabbed" and both.devices == ("gpu:0", "gpu:1")
+    assert both.host_bytes > source.projections.nbytes and both.device_bytes > 0
 
 
 @pytest.mark.parametrize("method", ["fbp", "fourier"])
@@ -188,6 +200,8 @@ def test_low_memory_plan_and_run_agree_on_rolled_slab_eligibility(monkeypatch, m
     planned = plan_product(
         subject, resolve_reconstruction(subject, method, **options), snapshot=snapshot
     )
+    if method in ("fbp", "fourier"):
+        options["devices"] = jax.devices()[:1]
     actual = tj.reconstruct(subject, method, **options)
     expected = "slabbed" if method == "fourier" or not roll else "resident"
     assert actual.info["placement"]["strategy"] == expected
@@ -295,6 +309,8 @@ def test_plan_matches_execution_across_storage_threshold(monkeypatch, method, ro
     if method == "cgls":
         settings = {"config": tj.recon.CGLSConfig(iterations=1, stream=True)}
     device = jax.devices()[0]
+    if name in ("fbp", "fourier"):
+        settings["devices"] = (device,)
     for room in rooms:
         monkeypatch.setattr(
             "tomojax.backends.device_free_memory_bytes", lambda available=room, **kw: available

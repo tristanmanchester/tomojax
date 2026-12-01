@@ -60,11 +60,11 @@
     "reportMissingImports": 61,
     "reportMissingTypeStubs": 28,
     "reportUnknownArgumentType": 859,
-    "reportUnknownMemberType": 1672,
-    "reportUnknownVariableType": 964,
-    "reportUnusedCallResult": 118
+    "reportUnknownMemberType": 1670,
+    "reportUnknownVariableType": 961,
+    "reportUnusedCallResult": 115
   },
-  "explicit_any": 383,
+  "explicit_any": 381,
   "type_casts": 75,
   "broad_except": 22,
   "studio_allows": 1,

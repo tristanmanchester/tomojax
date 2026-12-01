@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from tomojax import progress
 from tomojax.core.host_volume import host_array, release_planes
 
 from ._batches import HOST_THREADS, bands, view_batches, views_per_read
+from ._flat_weights import FlatWeights
 from ._records import Correction, Json
 from ._validation import positive_finite
 
@@ -23,13 +25,13 @@ if TYPE_CHECKING:
 
     from tomojax._data import FrameStack
 
-    from ._flat_weights import FlatWeights
 
 type CalibrationFrames = np.ndarray | jax.Array | FrameStack
 
 LOG = logging.getLogger(__name__)
 
 
+@dataclass
 class Fields:
     """Dark-subtracted illumination sets, their positions and the additive dark field.
 
@@ -40,17 +42,12 @@ class Fields:
     (None: by position).
     """
 
-    def __init__(
-        self,
-        flats: np.ndarray,
-        positions: np.ndarray,
-        dark: np.ndarray,
-        usable: np.ndarray,
-        noise: np.ndarray,
-        weights: FlatWeights | None = None,
-    ) -> None:
-        self.flats, self.positions, self.dark, self.usable = flats, positions, dark, usable
-        self.noise, self.weights = noise, weights
+    flats: np.ndarray
+    positions: np.ndarray
+    dark: np.ndarray
+    usable: np.ndarray
+    noise: np.ndarray
+    weights: FlatWeights | None = None
 
     def window(self, rows: slice) -> Fields:
         """Select detector rows after resolving illumination on the whole acquisition."""

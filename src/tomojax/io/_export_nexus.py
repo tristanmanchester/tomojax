@@ -72,7 +72,7 @@ def write_nexus(path: Path, blocks: Blocks, record: dict[str, object]) -> None:
             parent[parts[-1] + "_offset"] = blocks.values.offset / blocks.values.scale
         record_field = file.create_dataset(
             f"/{parts[0]}/record",
-            data=json.dumps(record, allow_nan=False),
+            data=json.dumps(blocks.finish_record(record), allow_nan=False),
             dtype=h5py.string_dtype(),
         )
         file.attrs["tomojax_export_record"] = record_field.name

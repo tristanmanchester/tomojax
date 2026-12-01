@@ -95,9 +95,9 @@ def write_zarr(path: Path, blocks: Blocks, record: dict[str, object]) -> None:
         )
 
     write_levels(arrays, blocks)
-    group.update_attributes(
+    _ = group.update_attributes(
         {
-            "tomojax": record,
+            "tomojax": blocks.finish_record(record),
             "ome": {
                 "version": "0.5",
                 "multiscales": [

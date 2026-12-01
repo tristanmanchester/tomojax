@@ -464,10 +464,16 @@ class Run(Record, tag="run"):
     previews: bool = False
 
 
+class Branches(Record, tag="branches"):
+    """Estimate each ordered branch supplied by Studio."""
+
+    branches: dict[Id, tuple[Correct | Align | Reconstruct, ...]]
+
+
 class Plan(Record, tag="plan"):
     """Resolve budgets, grids and placement estimates."""
 
-    operation: Reconstruct | Align
+    operation: Reconstruct | Align | Branches
 
 
 class Validate(Record, tag="validate"):
@@ -492,7 +498,10 @@ type ExecutionInput = (
 
 def input_values(command: object) -> Iterator[Record]:
     """Visit typed operation arguments in input order, including nested config records."""
-    if isinstance(command, Record):
+    if isinstance(command, Branches):
+        for branch in command.branches.values():
+            yield from input_values(branch)
+    elif isinstance(command, Record):
         yield command
         for field in msgspec.structs.fields(command):
             yield from input_values(getattr(command, field.name))

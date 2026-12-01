@@ -135,6 +135,8 @@ def _source_slab_storage(
     from .fourier import FourierConfig
 
     grid, detector, views = geometry.grid, geometry.detector, len(geometry.angles)
+    from tomojax.core.geometry.cone import is_cone_beam
+
     poses = np.asarray(stack_view_poses(geometry, views))
     shifts = poses[:, 2, 3]
     axial = np.all(poses[:, 2, :3] == [0, 0, 1])
@@ -150,6 +152,21 @@ def _source_slab_storage(
         )
         span = ((depth - 1) * grid.vz + float(np.ptp(shifts))) / detector.dv
         rows = min(detector.nv, math.ceil(span) + 2)
+    elif is_cone_beam(geometry):
+        from .fdk import FDKConfig, slab_depth, storage_rows
+
+        room = min((s.available for s in snapshot if s.available), default=2 << 30)
+        workers = max(1, len({s.device for s in snapshot}))
+        depth = slab_depth(grid, workers, room, None)
+        rows = max(
+            hi - lo
+            for lo, hi in (
+                storage_rows(geometry, grid, detector, poses, z, min(z + depth, grid.nz))
+                for z in range(0, grid.nz, depth)
+            )
+        )
+        views = min(views, FDKConfig().views_per_batch)
+        working = 4 * views * rows * detector.nu
     else:
         depth = axial_depth(grid.nz, None)
         _, local, _, _, _ = slab_layout(grid, detector, depth, shifts)
@@ -179,23 +196,49 @@ def inversion_storage(
     data: np.ndarray | jax.Array | ProjectionSource,
     snapshot: tuple[Snapshot, ...],
     *,
+    planes: range | None,
     warm_start: bool,
 ) -> Placement:
     """Estimate host and device bytes from the arrays and the current placement policy."""
+    if planes is not None and cfg.method == "fista":
+        from ._fista_axial import supports_window, window
+
+        if supports_window(geometry, geometry.grid, geometry.detector, cfg):
+            geometry, data, _ = window(geometry, data, cfg, planes)
+    import msgspec
+
+    from .fbp import FBPConfig
+    from .fourier import FourierConfig
+
+    streamed = isinstance(data, ProjectionSource)
+    devices = tuple(dict.fromkeys(s.device for s in snapshot))
+    if isinstance(cfg, FBPConfig | FourierConfig) and (streamed or len(devices) > 1):
+        placement = _source_slab_storage(cfg, geometry, snapshot)
+        return (
+            placement
+            if streamed
+            else msgspec.structs.replace(placement, host_bytes=placement.host_bytes + data.nbytes)
+        )
+    if isinstance(data, ProjectionSource):
+        data = np.broadcast_to(np.float32(0), data.shape)
+    return _held_storage(cfg, geometry, data, snapshot, devices, warm_start=warm_start)
+
+
+def _held_storage(
+    cfg: MethodConfig,
+    geometry: ScanGeometry,
+    data: np.ndarray | jax.Array,
+    snapshot: tuple[Snapshot, ...],
+    devices: tuple[str, ...],
+    *,
+    warm_start: bool,
+) -> Placement:
+    from .fbp import FBPConfig
+
     grid, detector = geometry.grid, geometry.detector
     views, rows, cols = map(int, data.shape)
-    if isinstance(data, ProjectionSource):
-        from tomojax.core.geometry.cone import is_cone_beam
-
-        from .fbp import FBPConfig
-        from .fourier import FourierConfig
-
-        if isinstance(cfg, FBPConfig | FourierConfig) and not is_cone_beam(geometry):
-            return _source_slab_storage(cfg, geometry, snapshot)
-        data = np.broadcast_to(np.float32(0), data.shape)
     hosts = data.nbytes
     projections = 4 * views * rows * cols
-    devices = tuple(dict.fromkeys(s.device for s in snapshot))
     room = snapshot[0].available if snapshot else None
     gpu = bool(devices and devices[0].startswith("gpu:"))
     pool = next((s.available for s in snapshot if s.scope == "cupy"), room)
@@ -214,7 +257,6 @@ def inversion_storage(
             snapshot,
         )
     from .cgls import CGLSConfig
-    from .fbp import FBPConfig
     from .fista_tv import FISTAConfig, fista_view_batch
     from .mlem import MLEMConfig
     from .sirt import SIRTConfig

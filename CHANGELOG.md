@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A worker job can keep flat calibrations, ring corrections by detector row,
+  rejected views and fitted alignment for the next run. A trial and a whole
+  volume share fits through their last common processing step.
+- Results written with a Studio recipe carry the scan, steps, selected slices,
+  alignment findings, devices and run times in their processing record.
+  `plan` reports host and device memory for each recipe branch and the largest
+  requirement in each memory space.
+- Studio jobs pass their reserved GPUs to FISTA and CGLS. A recipe that selects
+  specific devices keeps that choice. After a recipe job publishes its results,
+  the worker writes side views for each large volume.
+
 - Joint alignment bins raw projections on the device as they are corrected.
   CUDA fits reuse the working volume across view batches. Larger fits can
   distribute the cubic backprojection by voxel slab and use a second GPU

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from tomojax.wire.arrays import Count, Id, Positive, Record, Seconds
+from typing import Annotated
+
+import msgspec
+
+from tomojax.wire.arrays import Count, Id, Positive, Record
 from tomojax.wire.progress import JsonObject
-from tomojax.wire.resources import Placement
 
 
 class Middle(Record, tag="middle"):
@@ -34,26 +37,37 @@ class ResultStep(Record):
 
     operation: Id
     way: Id
-    settings: JsonObject
+    settings: JsonObject | None
+
+
+class Whole(Record, tag="whole"):
+    """All detector rows or all volume planes."""
+
+
+class ResultSource(Record):
+    """The original scan path, name and opening declaration captured by Studio."""
+
+    path: Id
+    name: str
+    open: JsonObject | None
 
 
 class ResultContext(Record):
-    """Studio's labels for the executed prefix of this branch."""
+    """The frozen recipe, acquisition and key of one result."""
 
     run_id: Id
     steps: tuple[ResultStep, ...]
+    key: Annotated[str, msgspec.Meta(pattern="^[0-9a-f]{64}$")]
+    source: ResultSource
+    extent: Whole | Slices
+    resources: JsonObject | None = None
 
 
-class ResultRecord(Record):
-    """The reproducible recipe and acquisition facts stored with the result pixels."""
+class ResultRecord(ResultContext, kw_only=True):
+    """The acquisition and run facts stored with the result pixels."""
 
-    run_id: Id
-    steps: tuple[ResultStep, ...]
-    extent: Slices | None
-    source: Id
     found: JsonObject
     versions: dict[str, str]
     devices: tuple[Id, ...]
-    resources: Placement
-    started: Id
-    took: Seconds
+    started: Count
+    took: Count

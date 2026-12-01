@@ -436,6 +436,13 @@ fn run_script(
 ) -> io::Result<()> {
     let mut lines = read_script(dir)?;
     prepare(dir, claim.launcher, &mut lines)?;
+    if let Some(resources) = &claim.resources {
+        for line in &mut lines {
+            if let Some(operation) = line.pointer_mut("/command/operation") {
+                resources.apply_to(operation);
+            }
+        }
+    }
     let mut attempt = Attempt {
         series_pause: crate::series::pause_marker(dir)?,
         dir,

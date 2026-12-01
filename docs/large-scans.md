@@ -212,6 +212,23 @@ Under those same conditions, a `slices=` trial holds only the span from the firs
 
 The worker and MCP server accept the same extents on `reconstruct` (`{"type": "middle", "count": 20}`, `{"type": "every", "stride": 5}`, or `{"type": "range", "start": 10, "stop": 30}`). Supply a NeXus `path` (and `force: true` to overwrite) to write the volume directly to disk without returning a handle. In Python, supply a writable float32 array or memmap with the selected output shape via `out=`.
 
+## Reuse a fit in another job
+
+A worker that advertises `fit_store` can keep fits beside a project's results.
+Supply the same `fit_directory` when opening the scan in each job. The first
+read fits the flat fields and any requested ring rows. A later read fits only
+the missing rows. A repeated alignment restores the fitted geometry and
+working image. Changing a correction reuses the earlier fits and computes new
+ones from the changed step onward. Replacing an acquisition file or changing
+its modification time also starts a new fit.
+
+To see which scan and recipe produced a file, inspect it with
+`tj.inspect(path)["record"]["made"]`. The worker writes this field when the
+producing line supplies the result context. NeXus, OME-Zarr and TIFF carry it
+in their metadata. Keep the processing sidecar with raw or MetaImage exports.
+The [worker protocol](protocol.md#kept-fits-and-result-records) describes the
+fields and the per-branch memory estimates used to size a job.
+
 ## Read one plane of a saved result
 
 A saved volume can be larger than RAM. Index the plane you need after opening the file.
@@ -246,7 +263,7 @@ scan = tj.load("scan.nxs")
 recon = tj.reconstruct(scan, "fista", nonnegative=True, devices=jax.devices())
 ```
 
-In the JSON Lines worker (`tomojax serve`) and MCP server (`tomojax mcp`), pass the device IDs reported by `status` (such as `["gpu:0", "gpu:1"]`) in the `devices` field of `reconstruct`, `project`, or `backproject`. Direct reconstructions use the visible GPUs by default. Iterative reconstructions, `project` and `backproject` use the default device unless you select several.
+In the JSON Lines worker (`tomojax serve`) and MCP server (`tomojax mcp`), pass the device IDs reported by `status` (such as `["gpu:0", "gpu:1"]`) in the `devices` field of `reconstruct`, `project`, or `backproject`. Direct reconstructions use the visible GPUs by default. Studio jobs give FISTA and CGLS their reserved GPUs unless the recipe specifies placement. For a direct worker request, select several devices to distribute these iterative solves, `project` or `backproject`.
 
 How each solver shares work:
 

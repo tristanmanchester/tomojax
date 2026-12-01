@@ -692,15 +692,32 @@ def corrected_source(
         counts_steps=tuple(s for s in bound if s.domain == "counts"),
         flat_weights=flat_weights,
     )
-    source, kept, records = raw_source(
-        frames.counts,
-        prepared,
-        bound,
-        epsilon=epsilon,
-        binning=binning,
-        views_per_batch=batch,
-        linear_limit=frames.linear_limit,
-    )
+    from tomojax.core import fit_store
+
+    store = fit_store.current()
+    read_calibration = prepared
+    if store is not None:
+        from tomojax.corrections.calibration import Calibration
+
+        store = store.acquisition(frames.input_files).step(
+            [
+                "flat_dark",
+                epsilon,
+                flat_weights,
+                [s.record().to_dict() for s in bound if s.domain == "counts"],
+            ]
+        )
+        read_calibration = partial(store.fitted, prepared, fit_store.pack, Calibration.from_fit)
+    with fit_store.using(store):
+        source, kept, records = raw_source(
+            frames.counts,
+            read_calibration,
+            bound,
+            epsilon=epsilon,
+            binning=binning,
+            views_per_batch=batch,
+            linear_limit=frames.linear_limit,
+        )
     # Fingerprint the inputs and the transforms that produce these measurements.
     # Sampling a corrected frame would fit every detector row of a whole-row step.
     source.checkpoint_input = ("raw", prepared.keywords, bound, binning, kept)
