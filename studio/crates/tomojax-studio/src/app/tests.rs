@@ -242,7 +242,7 @@ fn worker_disconnect_unbinds_temporary_preview_files() {
         .unwrap()
         .clone();
     state.set_operation("correction_preview", None);
-    state.ui.workspace = Workspace::Prepare;
+    state.ui.workspace = Workspace::Reconstruct;
     state.preview_context.active = Some(crate::previews::PreviewKind::Corrections);
     state.preview_context.shown = super::previewing::Shown::Result {
         request: "preview-1".into(),
@@ -1696,16 +1696,16 @@ fn the_palette_opens_every_operation_in_its_own_workspace() {
     runtime.update(|state, tx| {
         state.dispatch(UiAction::RunCommand("operation:align".into()), tx);
     });
-    assert_eq!(runtime.state.ui.workspace, Workspace::Prepare);
+    assert_eq!(runtime.state.ui.workspace, Workspace::Reconstruct);
     assert_eq!(runtime.state.ui.operation, "align");
     runtime.update(|state, tx| {
         state.dispatch(UiAction::RunCommand("operation:slice".into()), tx);
     });
     assert_eq!(runtime.state.ui.workspace, Workspace::Reconstruct);
     assert_eq!(runtime.state.ui.operation, "slice");
-    // Each processing workspace returns to the operation it last showed.
-    runtime.update(|state, tx| state.dispatch(UiAction::SetWorkspace(Workspace::Prepare), tx));
-    assert_eq!(runtime.state.ui.operation, "align");
+    runtime.update(|state, tx| {
+        state.dispatch(UiAction::RunCommand("operation:align".into()), tx);
+    });
 
     runtime
         .state
@@ -2081,7 +2081,7 @@ fn ready_workspace_capture() {
     state.model.active_asset = Some(id.clone());
     state.model.selected_assets.insert(id);
     let (workspace, operation) = match scene.as_str() {
-        "prepare" => (Workspace::Prepare, "correct"),
+        "prepare" => (Workspace::Reconstruct, "correct"),
         "reconstruct" => (Workspace::Reconstruct, "reconstruct"),
         other => panic!("unknown scene {other}"),
     };
@@ -2238,7 +2238,7 @@ fn an_operation_with_nothing_to_work_on_shows_no_errors() {
     let mut state = AppState::init();
     state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
     state.model.backend.ready = true;
-    state.set_workspace(Workspace::Prepare);
+    state.set_workspace(Workspace::Reconstruct);
     for _ in 0..5 {
         state.poll();
     }

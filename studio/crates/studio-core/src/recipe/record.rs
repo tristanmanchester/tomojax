@@ -47,6 +47,19 @@ pub struct Record {
     pub took: Option<u64>,
 }
 
+impl Record {
+    /// The key of the result this record describes.
+    pub fn key(&self) -> String {
+        let done: Vec<MadeStep> = self
+            .steps
+            .iter()
+            .filter(|s| !s.settings.is_null())
+            .cloned()
+            .collect();
+        key(&self.source, &done, self.extent)
+    }
+}
+
 /// A result's key: the scan as read, the settings of every step that ran, and the extent.
 /// Way and result names, the run and the time are not part of it, so asking again for a
 /// result that exists finds it.

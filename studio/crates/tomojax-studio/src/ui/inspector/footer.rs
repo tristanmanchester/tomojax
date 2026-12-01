@@ -1,23 +1,15 @@
 use super::*;
 
 pub(super) fn footer(state: &AppState) -> El {
-    // A recipe step previews as you edit, and runs from its own panel.
-    if state.model.preview.is_some() && state.current_step().is_none() {
+    if state.model.preview.is_some() {
         return crate::ui::preview::footer(state);
     }
-    if matches!(
-        state.ui.workspace,
-        Workspace::Prepare | Workspace::Reconstruct
-    ) && super::waiting_for_a_scan(state)
-    {
+    if state.ui.workspace == Workspace::Reconstruct && super::waiting_for_a_scan(state) {
         return el();
     }
     let mut content = col().px(22.).py(18.).gap(8.).fill(paper());
     match state.ui.workspace {
-        Workspace::Prepare | Workspace::Reconstruct if state.current_step().is_some() => {
-            content = content.child(crate::ui::steps::run_panel(state));
-        }
-        Workspace::Prepare | Workspace::Reconstruct => {
+        Workspace::Reconstruct => {
             let operation = &state.ui.operation;
             let (base, ready, action) = state.queue_action(operation);
             let resources = state.job_resources(operation);
@@ -72,7 +64,9 @@ pub(super) fn footer(state: &AppState) -> El {
             }
             content = content.child(crate::ui::export::submit(state));
         }
-        Workspace::Compare | Workspace::Jobs => return el(),
+        Workspace::Scans | Workspace::Recipes | Workspace::Compare | Workspace::Jobs => {
+            return el();
+        }
     }
     col().w_full().child(separator()).child(content)
 }

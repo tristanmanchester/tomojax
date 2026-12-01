@@ -1,0 +1,563 @@
+//! The Scans page: a scan, its run said as a sentence, the steps the run goes through, and
+//! the results its runs have made. What was read from the file sits on the right.
+use rune::{El, ScrollSpec, col, el, row};
+use studio_core::recipe::run::Where;
+
+use super::{chip::chip, controls::*, model::*, tokens::*};
+use crate::AppState;
+use crate::app::scans::{Amount, ResultRow, RunAction, how_far, step_title};
+
+mod read;
+pub(super) use read::panel as read_panel;
+
+/// Which dial of the sentence has its choices open.
+pub(crate) const RECIPE_DIAL: &str = "run-recipe";
+pub(crate) const AMOUNT_DIAL: &str = "run-amount";
+pub(crate) const STOP_DIAL: &str = "run-stop";
+pub(crate) const PLACE_DIAL: &str = "run-place";
+
+fn act(action: RunAction) -> UiAction {
+    UiAction::Run(action)
+}
+
+pub fn page(state: &AppState) -> El {
+    let Some(scan) = state.page_scan() else {
+        return col()
+            .key("scans-page")
+            .padding(26.)
+            .gap(10.)
+            .w_full()
+            .h_full()
+            .child(strong("Scans", 23., ink()))
+            .child(help(
+                "Choose a scan on the left to run its recipe and see what it has made.",
+            ));
+    };
+    let mut page = col()
+        .key("scans-page")
+        .padding(24.)
+        .gap(18.)
+        .w_full()
+        .child(heading(state, scan))
+        .child(run_card(state, scan))
+        .child(results(state, scan));
+    let ticked = state.run_scans();
+    if ticked.len() > 1 {
+        page = page.child(help(format!(
+            "Run applies to the {} ticked scans, each with the recipe it picks.",
+            ticked.len()
+        )));
+    }
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(page)
+}
+
+/// The scan's name, and what describes it beyond its file.
+fn heading(state: &AppState, scan: &crate::project::Asset) -> El {
+    let mut line = row().gap(12.).items_end().w_full().child(
+        if scan.name.contains(' ') {
+            strong(&scan.name, 26., ink())
+        } else {
+            mono_strong(&scan.name, 26., ink())
+        }
+        .min_w(0.)
+        .truncate(),
+    );
+    let mut facts = vec![];
+    if let Some(centre) = state.found_centre(scan) {
+        facts.push(format!(
+            "centre found at {}",
+            crate::ui::compact_number(centre)
+        ));
+    }
+    if let Some(recipe) = state.scan_recipe(scan) {
+        facts.push(format!("picks {}", recipe.name));
+    }
+    if !facts.is_empty() {
+        line = line.child(label(facts.join(" · "), 12., muted()).pb(4.));
+    }
+    line
+}
+
+/// The run as a sentence, the steps it goes through, and Run with what it will make.
+fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
+    let recipe = state.scan_recipe(scan);
+    let draft = &state.ui.run;
+    let open = state.ui.choice_menu.as_deref();
+    let mut sentence = row()
+        .key("run-sentence")
+        .gap(8.)
+        .items_center()
+        .flex_wrap()
+        .w_full()
+        .child(label("Run", 14., ink()))
+        .child(dial(
+            RECIPE_DIAL,
+            recipe.map_or("No recipe", |r| r.name.as_str()),
+            "Recipe",
+            open,
+        ))
+        .child(label("on", 14., ink()))
+        .child(dial(AMOUNT_DIAL, draft.amount.words(), "How much", open));
+    match draft.amount {
+        Amount::Middle => {
+            sentence = sentence
+                .child(number_box(
+                    "run-count",
+                    &draft.first,
+                    "Number of slices",
+                    |s| &mut s.ui.run.first,
+                ))
+                .child(label("slices", 14., ink()));
+        }
+        Amount::Every => {
+            let suffix = draft
+                .first
+                .text
+                .trim()
+                .parse::<u32>()
+                .map_or("th", ordinal_suffix);
+            sentence = sentence
+                .child(number_box(
+                    "run-stride",
+                    &draft.first,
+                    "Step between slices",
+                    |s| &mut s.ui.run.first,
+                ))
+                .child(label(format!("{suffix} slice"), 14., ink()));
+        }
+        Amount::Range => {
+            sentence = sentence
+                .child(number_box("run-first", &draft.first, "First slice", |s| {
+                    &mut s.ui.run.first
+                }))
+                .child(label("to", 14., ink()))
+                .child(number_box("run-last", &draft.last, "Last slice", |s| {
+                    &mut s.ui.run.last
+                }));
+        }
+        Amount::Whole => {}
+    }
+    let stop_title = draft
+        .stop_after
+        .as_ref()
+        .and_then(|id| recipe?.step(id))
+        .map_or_else(|| "the end".to_owned(), |s| step_title(&s.operation));
+    sentence = sentence
+        .child(label("as far as", 14., ink()))
+        .child(dial(STOP_DIAL, &stop_title, "How far", open))
+        .child(label("in", 14., ink()))
+        .child(dial(
+            PLACE_DIAL,
+            match draft.place {
+                Where::Session => "the session",
+                Where::Queue => "the queue",
+            },
+            "Where",
+            open,
+        ));
+    let mut card = col()
+        .key("run-card")
+        .gap(14.)
+        .padding(18.)
+        .radius(10.)
+        .fill(paper())
+        .border(1., line())
+        .w_full()
+        .child(sentence);
+    if let Some(choices) = dial_choices(state, recipe) {
+        card = card.child(choices);
+    }
+    if let Some(recipe) = recipe {
+        card = card.child(chips(state, recipe));
+    }
+    if draft.place == Where::Queue {
+        card = card.child(crate::ui::resources::queue(state, studio_core::recipe::RUN));
+    }
+    card.child(run_row(state))
+}
+
+/// A word of the sentence that opens its choices.
+fn dial(key: &'static str, value: &str, title: &str, open: Option<&str>) -> El {
+    let selected = open == Some(key);
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{title}: {value}"))
+        .expanded(selected)
+        .focusable(true)
+        .focus_ring(2., 0., forest())
+        .gap(6.)
+        .items_center()
+        .px(11.)
+        .h(34.)
+        .radius(6.)
+        .fill(if selected { sage() } else { background() })
+        .border(1., line())
+        .hover(forest().alpha(0.06))
+        .on_press_tx(move |s: &mut AppState, _| {
+            s.ui.choice_menu = if s.ui.choice_menu.as_deref() == Some(key) {
+                None
+            } else {
+                Some(key.to_owned())
+            };
+        })
+        .child(strong(value, 14., ink()))
+        .child(icon(Icon::Down, 12., muted()))
+}
+
+fn number_box(
+    key: &str,
+    value: &rune::TextEdit,
+    title: &str,
+    edit: impl for<'a> Fn(&'a mut AppState) -> &'a mut rune::TextEdit + 'static,
+) -> El {
+    input(key, value, title, "", edit).w(72.)
+}
+
+/// The open dial's choices, under the sentence.
+fn dial_choices(state: &AppState, recipe: Option<&studio_core::recipe::Recipe>) -> Option<El> {
+    let open = state.ui.choice_menu.as_deref()?;
+    let mut choices = row()
+        .key(format!("{open}-choices"))
+        .role("menu")
+        .gap(6.)
+        .flex_wrap()
+        .w_full();
+    let option = |key: String, title: String, selected: bool, action: RunAction| {
+        chip(&key, &title, selected, move |s, tx| {
+            s.ui.choice_menu = None;
+            s.dispatch(act(action.clone()), tx);
+        })
+    };
+    match open {
+        RECIPE_DIAL => {
+            let project = state.project.as_ref()?;
+            for r in &project.document.recipes {
+                let selected = recipe.is_some_and(|c| c.id == r.id);
+                choices = choices.child(option(
+                    format!("run-recipe-{}", r.id),
+                    r.name.clone(),
+                    selected,
+                    RunAction::PickRecipe(r.id.clone()),
+                ));
+            }
+        }
+        AMOUNT_DIAL => {
+            for amount in Amount::ALL {
+                choices = choices.child(option(
+                    format!("run-amount-{amount:?}").to_lowercase(),
+                    amount.words().to_owned(),
+                    state.ui.run.amount == amount,
+                    RunAction::SetAmount(amount),
+                ));
+            }
+        }
+        STOP_DIAL => {
+            let recipe = recipe?;
+            choices = choices.child(option(
+                "run-stop-end".into(),
+                "The end".into(),
+                state.ui.run.stop_after.is_none(),
+                RunAction::StopAfter(None),
+            ));
+            for step in recipe.steps.iter().filter(|s| s.on) {
+                choices = choices.child(option(
+                    format!("run-stop-{}", step.id),
+                    step_title(&step.operation),
+                    state.ui.run.stop_after.as_deref() == Some(step.id.as_str()),
+                    RunAction::StopAfter(Some(step.id.clone())),
+                ));
+            }
+        }
+        PLACE_DIAL => {
+            for (place, title) in [
+                (
+                    Where::Session,
+                    "The session: answers in seconds while Studio stays connected",
+                ),
+                (
+                    Where::Queue,
+                    "The queue: a job of its own that keeps running without Studio",
+                ),
+            ] {
+                choices = choices.child(option(
+                    format!("run-place-{place:?}").to_lowercase(),
+                    title.into(),
+                    state.ui.run.place == place,
+                    RunAction::SetPlace(place),
+                ));
+            }
+        }
+        _ => return None,
+    }
+    Some(choices)
+}
+
+/// The recipe's steps as chips: off, done more than one way, and where the run stops.
+fn chips(state: &AppState, recipe: &studio_core::recipe::Recipe) -> El {
+    let stop = state
+        .ui
+        .run
+        .stop_after
+        .as_ref()
+        .and_then(|id| recipe.steps.iter().position(|s| &s.id == id));
+    let mut chips = row().key("run-steps").gap(6.).flex_wrap().w_full();
+    for (index, step) in recipe.steps.iter().enumerate() {
+        let ways = step.ways_on().count();
+        let mut words = format!("{} {}", index + 1, step_title(&step.operation));
+        if !step.on {
+            words.push_str(" · off");
+        } else if ways > 1 {
+            words.push_str(&format!(" · {ways} ways"));
+        }
+        let reached = step.on && stop.is_none_or(|s| index <= s);
+        let id = step.id.clone();
+        let chip = row()
+            .key(format!("run-step-{}", step.id))
+            .role("button")
+            .label(format!("{words}, stop the run here"))
+            .focusable(step.on)
+            .focus_ring(2., 0., forest())
+            .px(9.)
+            .h(26.)
+            .items_center()
+            .radius(13.)
+            .fill(if reached { sage() } else { paper() })
+            .border(
+                1.,
+                if reached {
+                    forest().alpha(0.35)
+                } else {
+                    line()
+                },
+            )
+            .hover(forest().alpha(0.06))
+            .on_press_tx(move |s: &mut AppState, tx| {
+                let stop =
+                    (s.ui.run.stop_after.as_deref() != Some(id.as_str())).then(|| id.clone());
+                s.dispatch(act(RunAction::StopAfter(stop)), tx);
+            })
+            .child(label(words, 11.5, if reached { ink() } else { muted() }));
+        chips = chips.child(chip);
+        if stop == Some(index) && index + 1 < recipe.steps.len() {
+            chips = chips.child(label("stops here", 11.5, muted()).key("run-stops-here"));
+        }
+    }
+    chips
+}
+
+/// Run, and what it will make.
+fn run_row(state: &AppState) -> El {
+    let preview = state.run_preview();
+    let (words, can_run, size) = match &preview {
+        Ok(preview) => {
+            let mut words = match preview.planned.len() {
+                0 => "Nothing new to make.".to_owned(),
+                1 => "Makes 1 result.".to_owned(),
+                n => format!("Makes {n} results."),
+            };
+            match preview.existing {
+                0 => {}
+                1 => words.push_str(" 1 is made already."),
+                n => words.push_str(&format!(" {n} are made already.")),
+            }
+            let bytes = (preview.bytes > 0).then_some(preview.bytes);
+            (words, !preview.planned.is_empty(), bytes)
+        }
+        Err(error) => (error.clone(), false, None),
+    };
+    let session_waits = state.ui.run.place == Where::Session && !state.model.backend.ready;
+    let mut line = row()
+        .key("run-row")
+        .gap(14.)
+        .items_center()
+        .w_full()
+        .child(
+            action_button_icon(
+                "run-start",
+                "Run",
+                Icon::Play,
+                true,
+                can_run && !session_waits,
+                act(RunAction::Start),
+            )
+            .h(36.),
+        )
+        .child(
+            label(
+                if session_waits && can_run {
+                    format!("{words} The session is not running; start it, or run in the queue.")
+                } else {
+                    words
+                },
+                12.5,
+                if preview.is_err() { error() } else { ink() },
+            )
+            .key("run-summary")
+            .role(if preview.is_err() { "alert" } else { "status" })
+            .wrap()
+            .grow(1.)
+            .min_w(0.),
+        );
+    if let Some(bytes) = size {
+        line = line.child(label(
+            format!("Writes about {}", crate::ui::files::file_size(bytes)),
+            11.5,
+            muted(),
+        ));
+    }
+    line
+}
+
+/// The scan's results of every size.
+fn results(state: &AppState, scan: &crate::project::Asset) -> El {
+    let rows = state.scan_results(scan);
+    let total: u64 = rows.iter().filter_map(|r| r.bytes).sum();
+    let mut table = col().key("scan-results").gap(0.).w_full().child(
+        row()
+            .gap(10.)
+            .items_end()
+            .pb(10.)
+            .child(strong("Results", 15., ink()))
+            .child(label(
+                if rows.is_empty() {
+                    "None yet. Run the recipe to make some.".to_owned()
+                } else {
+                    format!(
+                        "{}, using {}",
+                        rows.len(),
+                        crate::ui::files::file_size(total)
+                    )
+                },
+                12.,
+                muted(),
+            )),
+    );
+    if rows.is_empty() {
+        return table;
+    }
+    table = table.child(
+        result_cells(
+            label("Result", 11., muted()),
+            label("How much", 11., muted()),
+            label("How far", 11., muted()),
+            label("Made", 11., muted()),
+            label("Size", 11., muted()),
+            label("State", 11., muted()),
+            el(),
+        )
+        .pb(8.),
+    );
+    for result in &rows {
+        table = table.child(separator()).child(result_row(state, result));
+    }
+    table
+}
+
+fn result_row(state: &AppState, result: &ResultRow) -> El {
+    let job = result
+        .job
+        .as_ref()
+        .and_then(|id| state.model.jobs.iter().find(|j| &j.id == id));
+    let (state_word, tone) = match (job, &result.asset) {
+        (_, Some(_)) => ("Ready".to_owned(), forest()),
+        (Some(job), None) => match job.status {
+            JobStatus::Running => (
+                job.progress
+                    .map_or_else(|| "Running".to_owned(), |p| format!("{:.0}%", p * 100.)),
+                forest(),
+            ),
+            JobStatus::Queued => ("Queued".to_owned(), muted()),
+            other => (format!("{other:?}"), warning()),
+        },
+        (None, None) => ("Not made".to_owned(), warning()),
+    };
+    let made = result.made.map_or_else(
+        || {
+            if job.is_some() {
+                "running".to_owned()
+            } else {
+                String::new()
+            }
+        },
+        crate::ui::when,
+    );
+    let action = match (&result.asset, &result.job) {
+        (Some(asset), _) => {
+            let id = asset.clone();
+            button(
+                &format!("open-result-{id}"),
+                "Open",
+                false,
+                true,
+                move |s, tx| s.dispatch(act(RunAction::Open(id.clone())), tx),
+            )
+            .h(30.)
+        }
+        (None, Some(job)) => button(&format!("stop-result-{job}"), "Stop", false, true, {
+            let job = job.clone();
+            move |s, tx| s.dispatch(UiAction::CancelJob(job.clone()), tx)
+        })
+        .h(30.),
+        _ => el(),
+    };
+    result_cells(
+        strong(&result.name, 12.5, ink())
+            .truncate()
+            .help(&result.name),
+        label(result.extent.words(result.rows), 12., ink()),
+        label(how_far(result), 12., ink()).truncate(),
+        number(made, 12., muted()),
+        number(
+            result
+                .bytes
+                .map(crate::ui::files::file_size)
+                .unwrap_or_default(),
+            12.,
+            muted(),
+        ),
+        label(state_word, 12., tone),
+        action,
+    )
+    .key(format!(
+        "result-row-{}",
+        result
+            .asset
+            .as_deref()
+            .or(result.job.as_deref())
+            .unwrap_or("planned")
+    ))
+    .py(10.)
+}
+
+fn result_cells(name: El, much: El, far: El, made: El, size: El, word: El, action: El) -> El {
+    row()
+        .gap(10.)
+        .items_center()
+        .w_full()
+        .child(name.grow(1.).min_w(120.))
+        .child(much.w(110.))
+        .child(far.w(170.))
+        .child(made.w(110.))
+        .child(size.w(70.))
+        .child(word.w(80.))
+        .child(el().w(70.).child(action))
+}
+
+/// The ending of an ordinal number: 1st, 2nd, 3rd, 4th, 11th.
+fn ordinal_suffix(n: u32) -> &'static str {
+    match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    }
+}

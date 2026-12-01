@@ -1,0 +1,517 @@
+//! The Scans page's run: which recipe, how much of each scan, how far through the recipe,
+//! and where it runs; and what each scan's runs have made.
+use super::*;
+use studio_core::recipe::expand::{Expansion, Planned, Target, expand, operation_title};
+use studio_core::recipe::run::{Extent, Run, Where};
+use studio_core::recipe::{RUN, Recipe};
+
+/// How much of each scan a run makes, as the sentence's first dial chooses it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Amount {
+    Whole,
+    #[default]
+    Middle,
+    Every,
+    Range,
+}
+
+impl Amount {
+    pub const ALL: [Self; 4] = [Self::Middle, Self::Every, Self::Range, Self::Whole];
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Middle => "the middle",
+            Self::Every => "every",
+            Self::Range => "slices",
+            Self::Whole => "the whole scan",
+        }
+    }
+}
+
+/// The run sentence as the person sets it.
+pub struct RunDraft {
+    pub amount: Amount,
+    /// The middle's count, the stride, or the range's first slice.
+    pub first: rune::TextEdit,
+    /// The range's last slice.
+    pub last: rune::TextEdit,
+    /// The step every branch stops after; `None` goes through the whole recipe.
+    pub stop_after: Option<String>,
+    pub place: Where,
+}
+
+impl Default for RunDraft {
+    fn default() -> Self {
+        Self {
+            amount: Amount::Middle,
+            first: rune::TextEdit::new("20"),
+            last: rune::TextEdit::new("40"),
+            stop_after: None,
+            place: Where::Session,
+        }
+    }
+}
+
+/// What the person does on the Scans page.
+#[derive(Clone, Debug)]
+pub enum RunAction {
+    /// The scan picks this recipe for its runs.
+    PickRecipe(String),
+    SetAmount(Amount),
+    StopAfter(Option<String>),
+    SetPlace(Where),
+    Start,
+    /// Show a result in Explore.
+    Open(String),
+}
+
+/// What Run would make now: the new results, how many asked for are made already, and
+/// about how many bytes the new ones take.
+pub struct RunPreview {
+    pub planned: Vec<Planned>,
+    pub existing: usize,
+    pub bytes: u64,
+}
+
+/// One row of a scan's results: made, or still being made by a job.
+pub struct ResultRow {
+    pub name: String,
+    pub extent: Extent,
+    pub rows: bool,
+    pub stopped_after: Option<String>,
+    pub asset: Option<String>,
+    pub job: Option<String>,
+    pub made: Option<u64>,
+    pub bytes: Option<u64>,
+}
+
+impl AppState {
+    pub(crate) fn run_action(&mut self, action: RunAction) -> Result<(), String> {
+        match action {
+            RunAction::PickRecipe(recipe) => {
+                let scans = self.run_scans();
+                let project = self.project.as_mut().ok_or("Open a project")?;
+                for id in scans {
+                    if let Some(scan) = project.document.asset_mut(&id) {
+                        scan.recipe = Some(recipe.clone());
+                    }
+                }
+                self.ui.run.stop_after = None;
+                self.mark_dirty();
+            }
+            RunAction::SetAmount(amount) => self.ui.run.amount = amount,
+            RunAction::StopAfter(step) => self.ui.run.stop_after = step,
+            RunAction::SetPlace(place) => self.ui.run.place = place,
+            RunAction::Start => self.start_run()?,
+            RunAction::Open(id) => {
+                self.activate(id);
+                self.set_workspace(Workspace::Explore);
+            }
+        }
+        Ok(())
+    }
+
+    /// The scan the Scans page shows: the active item, or the scan a result was made from.
+    pub(crate) fn page_scan(&self) -> Option<&Asset> {
+        let doc = &self.project.as_ref()?.document;
+        let active = doc.asset(self.model.active_asset.as_ref()?)?;
+        if super::scan_runs_recipe(active) {
+            return Some(active);
+        }
+        doc.asset(active.parent.as_ref()?)
+            .filter(|a| super::scan_runs_recipe(a))
+    }
+
+    /// The scans a run applies to: the ticked scans, else the page's scan.
+    pub(crate) fn run_scans(&self) -> Vec<String> {
+        let Some(project) = &self.project else {
+            return vec![];
+        };
+        let ticked: Vec<String> = project
+            .document
+            .assets
+            .iter()
+            .filter(|a| self.model.selected_assets.contains(&a.id) && super::scan_runs_recipe(a))
+            .map(|a| a.id.clone())
+            .collect();
+        if ticked.len() > 1 {
+            return ticked;
+        }
+        self.page_scan()
+            .map(|s| vec![s.id.clone()])
+            .unwrap_or_default()
+    }
+
+    /// The recipe a scan's runs use: its own pick, else the project's first.
+    pub(crate) fn scan_recipe(&self, scan: &Asset) -> Option<&Recipe> {
+        let recipes = &self.project.as_ref()?.document.recipes;
+        scan.recipe
+            .as_ref()
+            .and_then(|id| recipes.iter().find(|r| &r.id == id))
+            .or_else(|| recipes.first())
+    }
+
+    /// The extent the sentence asks for, or why it is not a valid one.
+    pub(crate) fn run_extent(&self) -> Result<Extent, String> {
+        let number = |edit: &rune::TextEdit, what: &str| -> Result<u32, String> {
+            edit.text
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0 || what == "first slice")
+                .ok_or_else(|| format!("Enter the {what} as a whole number"))
+        };
+        Ok(match self.ui.run.amount {
+            Amount::Whole => Extent::Whole,
+            Amount::Middle => Extent::Middle {
+                count: number(&self.ui.run.first, "number of slices")?,
+            },
+            Amount::Every => Extent::Every {
+                stride: number(&self.ui.run.first, "step between slices")?,
+            },
+            Amount::Range => {
+                let start = number(&self.ui.run.first, "first slice")?;
+                let last = number(&self.ui.run.last, "last slice")?;
+                if last < start {
+                    return Err("The last slice comes before the first".into());
+                }
+                Extent::Range {
+                    start,
+                    stop: last + 1,
+                }
+            }
+        })
+    }
+
+    /// Whether the executor keeps fits and writes records into result files (protocol E4).
+    pub(crate) fn fit_store(&self) -> bool {
+        self.model
+            .backend
+            .capabilities
+            .iter()
+            .any(|c| c == "fit_store")
+    }
+
+    /// The keys of results that exist or are being made, so a run makes only what is new.
+    fn known_keys(&self) -> std::collections::BTreeSet<String> {
+        let Some(project) = &self.project else {
+            return Default::default();
+        };
+        let doc = &project.document;
+        let made = doc
+            .assets
+            .iter()
+            .filter_map(|a| a.made.as_ref().map(|m| m.key()));
+        let coming = doc
+            .jobs
+            .iter()
+            .filter(|j| j.status.active())
+            .flat_map(|j| j.planned.iter().map(|p| p.key.clone()));
+        made.chain(coming).collect()
+    }
+
+    /// The runs the sentence asks for: one for each recipe the scans it applies to pick.
+    /// The step to stop after carries over to another recipe by its operation.
+    fn sentence(&self) -> Result<Vec<Run>, String> {
+        let doc = &self.project.as_ref().ok_or("Open a project")?.document;
+        let page = self.page_scan().and_then(|s| self.scan_recipe(s));
+        let stop_operation = self
+            .ui
+            .run
+            .stop_after
+            .as_ref()
+            .and_then(|id| page?.step(id))
+            .map(|s| s.operation.clone());
+        let extent = self.run_extent()?;
+        let mut runs: Vec<Run> = vec![];
+        for id in self.run_scans() {
+            let scan = doc.asset(&id).ok_or("A scan is missing")?;
+            let recipe = self
+                .scan_recipe(scan)
+                .ok_or("Make a recipe for this scan first")?;
+            if let Some(run) = runs.iter_mut().find(|r| r.recipe.id == recipe.id) {
+                run.scans.push(id);
+                continue;
+            }
+            let stop = stop_operation.as_ref().and_then(|op| {
+                recipe
+                    .steps
+                    .iter()
+                    .find(|s| &s.operation == op)
+                    .map(|s| s.id.clone())
+            });
+            runs.push(Run::new(recipe, vec![id], extent, stop, self.ui.run.place));
+        }
+        if runs.is_empty() {
+            return Err("Select a scan to run".into());
+        }
+        Ok(runs)
+    }
+
+    /// The whole of a scan through the whole recipe it picks, in the queue: what a series
+    /// runs on each of its scans.
+    pub(crate) fn whole_run(&self, id: &str) -> Result<Run, String> {
+        let scan = self
+            .project
+            .as_ref()
+            .and_then(|p| p.document.asset(id))
+            .ok_or("A scan is missing")?;
+        let recipe = self
+            .scan_recipe(scan)
+            .ok_or("Make a recipe for this scan first")?;
+        Ok(Run::new(
+            recipe,
+            vec![id.to_owned()],
+            Extent::Whole,
+            None,
+            Where::Queue,
+        ))
+    }
+
+    /// What `run` makes of one scan, under job `job`.
+    fn expansion(&self, run: &Run, scan: &Asset, job: &str) -> Result<Expansion, String> {
+        let project = self.project.as_ref().ok_or("Open a project")?;
+        if let Some(missing) = super::scan_facts::geometry_missing(scan) {
+            return Err(format!("{}: {missing}", scan.name));
+        }
+        let mut input = project.capture(&scan.id)?;
+        input.open_parameters = scan.opened();
+        let root = project.data_root().to_owned();
+        let taken = |path: &str| {
+            project
+                .document
+                .assets
+                .iter()
+                .any(|a| root.join(a.path.lexical()).to_string_lossy() == path)
+        };
+        expand(
+            run,
+            &Target {
+                job,
+                input: &input,
+                results: &root,
+                fit_store: self.fit_store(),
+                taken: &taken,
+            },
+        )
+    }
+
+    /// The results a run of the sentence would make over the scans it applies to, and how
+    /// many of those exist already.
+    pub(crate) fn run_preview(&self) -> Result<RunPreview, String> {
+        let known = self.known_keys();
+        let doc = &self.project.as_ref().ok_or("Open a project")?.document;
+        let mut preview = RunPreview {
+            planned: vec![],
+            existing: 0,
+            bytes: 0,
+        };
+        for run in self.sentence()? {
+            for id in &run.scans {
+                let scan = doc.asset(id).ok_or("A scan is missing")?;
+                for result in self.expansion(&run, scan, "preview")?.results {
+                    if known.contains(&result.key) {
+                        preview.existing += 1;
+                    } else {
+                        preview.bytes += result_bytes(scan, &result).unwrap_or(0);
+                        preview.planned.push(result);
+                    }
+                }
+            }
+        }
+        Ok(preview)
+    }
+
+    /// Ask for the run: one job for each scan, making only results that do not exist yet.
+    fn start_run(&mut self) -> Result<(), String> {
+        if self.ui.run.place == Where::Session && !self.model.backend.ready {
+            return Err("Wait for the session to start, or run it in the queue".into());
+        }
+        let mut asked = vec![];
+        for run in self.sentence()? {
+            let (run, jobs) = self.run_jobs(run)?;
+            if !jobs.is_empty() {
+                asked.push((run, jobs));
+            }
+        }
+        if asked.is_empty() {
+            self.model.status = "Every result this run asks for is made already.".into();
+            return Ok(());
+        }
+        let results: usize = asked
+            .iter()
+            .flat_map(|(_, jobs)| jobs)
+            .map(|j| j.planned.len())
+            .sum();
+        let mut queued = vec![];
+        for (run, jobs) in asked {
+            queued.extend(self.submit_run(run, jobs)?);
+        }
+        self.model.status = match results {
+            1 => "Making 1 result.".into(),
+            n => format!("Making {n} results."),
+        };
+        self.ui.activity.follow(queued);
+        self.refresh_model();
+        Ok(())
+    }
+
+    /// One job for each of a run's scans, each making only the results not made or being
+    /// made already; a scan with nothing new to make has no job.
+    pub(crate) fn run_jobs(&self, mut run: Run) -> Result<(Run, Vec<project::Job>), String> {
+        let known = self.known_keys();
+        let project = self.project.as_ref().ok_or("Open a project")?;
+        let mut jobs = vec![];
+        for id in &run.scans {
+            let scan = project.document.asset(id).ok_or("A scan is missing")?;
+            let mut input = project.capture(id)?;
+            input.open_parameters = scan.opened();
+            let mut job = project::Job::new(RUN, json!({}), vec![input]);
+            let expansion = self
+                .expansion(&run, scan, &job.id)?
+                .only(|r| !known.contains(&r.key));
+            if expansion.results.is_empty() {
+                continue;
+            }
+            job.name = format!("Run · {}", scan.name);
+            job.recipe_name = self.scan_recipe(scan).map(|r| r.name.clone());
+            job.run = Some(run.id.clone());
+            job.planned = expansion.results;
+            let session = run.place == Where::Session;
+            job.script = Some(project::script::Script {
+                lines: expansion.lines,
+                session,
+                resources: if session {
+                    None
+                } else {
+                    self.job_resources(RUN)?
+                },
+                ..Default::default()
+            });
+            jobs.push(job);
+        }
+        run.jobs = jobs.iter().map(|j| j.id.clone()).collect();
+        Ok((run, jobs))
+    }
+
+    /// Keep the run in the project and submit its jobs.
+    pub(crate) fn submit_run(
+        &mut self,
+        run: Run,
+        jobs: Vec<project::Job>,
+    ) -> Result<Vec<String>, String> {
+        self.project
+            .as_mut()
+            .ok_or("Open a project")?
+            .document
+            .runs
+            .push(run);
+        self.capture_jobs(jobs)
+    }
+
+    /// A scan's results, newest first: those made, then those its jobs are making.
+    pub(crate) fn scan_results(&self, scan: &Asset) -> Vec<ResultRow> {
+        let Some(project) = &self.project else {
+            return vec![];
+        };
+        let doc = &project.document;
+        let mut rows: Vec<ResultRow> = vec![];
+        for job in doc
+            .jobs
+            .iter()
+            .rev()
+            .filter(|j| j.inputs.first().is_some_and(|i| i.asset == scan.id))
+        {
+            for planned in &job.planned {
+                let asset = planned.asset.as_ref().and_then(|id| doc.asset(id));
+                if planned.asset.is_some() && asset.is_none() {
+                    // A result that was deleted is gone from the list.
+                    continue;
+                }
+                let rows_of = ends_corrected(&planned.steps);
+                rows.push(ResultRow {
+                    name: asset.map_or_else(|| planned.name.clone(), |a| a.name.clone()),
+                    extent: planned.extent,
+                    rows: rows_of,
+                    stopped_after: planned.stopped_after.clone(),
+                    asset: planned.asset.clone(),
+                    job: (planned.asset.is_none() && job.status.active()).then(|| job.id.clone()),
+                    made: asset.map(|a| a.created),
+                    bytes: asset
+                        .and_then(|a| a.volume().or(a.projections()))
+                        .map(|v| 4 * v.shape.iter().product::<usize>() as u64),
+                });
+            }
+        }
+        // Results from before recipes were lists keep their record but no plan.
+        for asset in doc
+            .assets
+            .iter()
+            .filter(|a| a.parent.as_deref() == Some(scan.id.as_str()))
+        {
+            let Some(made) = &asset.made else {
+                continue;
+            };
+            if rows
+                .iter()
+                .any(|r| r.asset.as_deref() == Some(asset.id.as_str()))
+            {
+                continue;
+            }
+            rows.push(ResultRow {
+                name: asset.name.clone(),
+                extent: made.extent,
+                rows: false,
+                stopped_after: None,
+                asset: Some(asset.id.clone()),
+                job: None,
+                made: Some(asset.created),
+                bytes: asset
+                    .volume()
+                    .map(|v| 4 * v.shape.iter().product::<usize>() as u64),
+            });
+        }
+        rows
+    }
+}
+
+/// Whether a result stops at a correction, which makes detector rows rather than slices.
+fn ends_corrected(steps: &[studio_core::recipe::record::MadeStep]) -> bool {
+    steps
+        .iter()
+        .rev()
+        .find(|s| !s.settings.is_null())
+        .is_some_and(|s| studio_core::recipe::Group::of(&s.operation).corrects())
+}
+
+/// About how many bytes a planned result of `scan` takes as 32-bit values: detector rows of
+/// every view when it stops at a correction, else slices of the detector's width squared.
+fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
+    let shape = &scan.projections()?.shape;
+    let [views, rows, columns] =
+        [*shape.first()?, *shape.get(1)?, *shape.get(2)?].map(|n| n as u64);
+    let rows = match planned.extent {
+        Extent::Whole => rows,
+        Extent::Middle { count } => u64::from(count).min(rows),
+        Extent::Every { stride } => rows.div_ceil(u64::from(stride.max(1))),
+        Extent::Range { start, stop } => u64::from(stop.saturating_sub(start)).min(rows),
+    };
+    let across = if ends_corrected(&planned.steps) {
+        views * columns
+    } else {
+        columns * columns
+    };
+    Some(4 * rows * across)
+}
+
+/// "Complete", or the step a result stops after.
+pub(crate) fn how_far(row: &ResultRow) -> String {
+    row.stopped_after
+        .as_ref()
+        .map_or_else(|| "Complete".into(), |step| format!("Stopped after {step}"))
+}
+
+/// A recipe step's title, as the sentence and the chips say it.
+pub(crate) fn step_title(operation: &str) -> String {
+    operation_title(operation)
+}

@@ -4,18 +4,19 @@
 //! before frame zero. Scenes only set view state or add in-memory records; nothing here is
 //! saved back to the project except by `project-closed`, which closes it as a person would.
 use rune::Tx;
-use studio_core::project::script::Script;
 use studio_core::project::{Asset, CapturedInput, Job, JobStatus};
-use studio_core::recipe::{RUN, Step, default_settings, run_parameters, steps_to_run};
+use studio_core::recipe::run::{Extent, Where};
+use studio_core::recipe::{Doing, RUN, Way};
 use studio_core::series::{Member, Series};
 
 use crate::AppState;
+use crate::app::scans::Amount;
 use crate::ui::model::{PlaneKind, UiAction, VolumeMode, Workspace};
 
 pub type Scene = (&'static str, fn(&mut AppState));
 
 pub const SCENES: &[Scene] = &[
-    ("prepare", |s| s.set_workspace(Workspace::Prepare)),
+    ("prepare", |s| s.set_workspace(Workspace::Scans)),
     ("reconstruct", |s| s.set_workspace(Workspace::Reconstruct)),
     ("explore", |s| s.ui.workspace = Workspace::Explore),
     ("compare", |s| s.ui.workspace = Workspace::Compare),
@@ -35,39 +36,65 @@ pub const SCENES: &[Scene] = &[
         s.files.creating = true;
         s.files.panel = crate::app::files::Panel::Connections;
     }),
-    ("load-step", |s| {
-        step(s, Step::Load);
+    ("scans", |s| scans(s)),
+    ("scans-recipe", |s| {
+        scans(s);
+        s.ui.choice_menu = Some(crate::ui::scans::RECIPE_DIAL.into());
+    }),
+    ("scans-stop", |s| {
+        scans(s);
+        let align = s
+            .page_scan()
+            .and_then(|scan| s.scan_recipe(scan))
+            .and_then(|r| r.steps.iter().find(|step| step.operation == "align"))
+            .map(|step| step.id.clone());
+        s.ui.run.stop_after = align;
+        s.ui.choice_menu = Some(crate::ui::scans::STOP_DIAL.into());
+    }),
+    ("scans-queue", |s| {
+        scans(s);
+        s.ui.run.place = Where::Queue;
+        s.ui.run.amount = Amount::Range;
+    }),
+    ("scans-results", |s| {
+        scans(s);
+        run_results(s);
+    }),
+    ("scans-lamino", |s| {
+        scans(s);
         s.ui.geometry.kind = "lamino".into();
     }),
-    ("load-cone", |s| {
-        step(s, Step::Load);
+    ("scans-cone", |s| {
+        scans(s);
         s.ui.geometry.kind = "cone".into();
     }),
-    ("correct-slice", |s| correct(s, PlaneKind::Axial)),
-    ("correct-frames", |s| correct(s, PlaneKind::Projection)),
-    ("correct-sinogram", |s| correct(s, PlaneKind::Sinogram)),
-    ("recipe-menu", |s| {
-        step(s, Step::Correct);
-        s.ui.choice_menu = Some(crate::ui::steps::RECIPE_MENU.into());
+    ("recipes", |s| s.set_workspace(Workspace::Recipes)),
+    ("recipe-ways", |s| {
+        branches(s);
+        let align = s
+            .shown_recipe()
+            .and_then(|r| r.steps.iter().find(|step| step.operation == "align"))
+            .map(|step| step.id.clone());
+        s.ui.recipe.open_step = align;
     }),
-    ("align-step", |s| {
-        step(s, Step::Align);
-        s.set_align_fit(&["center".into(), "translations".into()]);
+    ("recipe-vary", |s| {
+        branches(s);
+        let reconstruct = s.shown_recipe().and_then(|r| {
+            let step = r
+                .steps
+                .iter()
+                .find(|step| step.operation == "reconstruct")?;
+            Some((step.id.clone(), step.ways[0].id.clone()))
+        });
+        if let Some((step, way)) = reconstruct {
+            s.ui.recipe.open_step = Some(step.clone());
+            s.ui.recipe.varying = Some((step, way, "iterations".into()));
+            s.ui.recipe.vary_values = rune::TextEdit::new("20, 50, 100");
+        }
     }),
-    ("align-customise", |s| {
-        step(s, Step::Align);
-        s.set_align_fit(&["center".into(), "translations".into()]);
-        s.ui.customise_open = true;
-    }),
-    ("align-stale", |s| {
-        step(s, Step::Align);
-        let scan = s.recipe_scan().map(|a| a.id.clone()).unwrap_or_default();
-        s.ui.binned_preview = Some((scan, serde_json::json!({"fit":"center"})));
-        s.set_align_fit(&["center".into(), "translations".into()]);
-    }),
-    ("run-timed", |s| {
-        step(s, Step::Reconstruct);
-        timed_run(s);
+    ("recipe-add", |s| {
+        s.set_workspace(Workspace::Recipes);
+        s.ui.recipe.adding = true;
     }),
     ("project-closed", |s| {
         s.dispatch(UiAction::CloseProject, &mut Tx::default())
@@ -75,10 +102,6 @@ pub const SCENES: &[Scene] = &[
     ("volume-planes", |s| volume(s, VolumeMode::Planes)),
     ("volume-3d", |s| volume(s, VolumeMode::ThreeD)),
     ("volume-both", |s| volume(s, VolumeMode::Both)),
-    ("volume-variant", |s| {
-        volume(s, VolumeMode::Planes);
-        s.dispatch(UiAction::EditResultStep(Step::Align), &mut Tx::default());
-    }),
     ("tiff", |s| {
         if let Some(asset) = s
             .project
@@ -88,7 +111,7 @@ pub const SCENES: &[Scene] = &[
             asset.kind = "image_stack".into();
             asset.inspection = serde_json::json!({"image_stack": true, "image_count": 512});
         }
-        s.set_workspace(Workspace::Prepare);
+        s.set_workspace(Workspace::Scans);
         s.ui.inspector_open = true;
     }),
     ("series", |s| {
@@ -129,38 +152,93 @@ pub const SCENES: &[Scene] = &[
     }),
 ];
 
-fn step(s: &mut AppState, step: Step) {
-    s.set_workspace(Workspace::Prepare);
-    s.show_step(step);
+/// The Scans page on the project's scan.
+fn scans(s: &mut AppState) {
+    let select = UiAction::SelectAsset {
+        id: "scan".into(),
+        extend: false,
+    };
+    s.dispatch(select, &mut Tx::default());
+    s.set_workspace(Workspace::Scans);
 }
 
-fn correct(s: &mut AppState, view: PlaneKind) {
-    step(s, Step::Correct);
-    s.ui.main_view = view;
-}
-
-/// A finished twelve-minute run of the scan's current recipe, so the run summary can say
-/// how long the next one takes.
-fn timed_run(s: &mut AppState) {
-    let Some(scan) = s.recipe_scan().cloned() else {
+/// A run of the middle slices through the recipe, as if it had made all but its last
+/// result, which is still being made.
+fn run_results(s: &mut AppState) {
+    branches(s);
+    s.set_workspace(Workspace::Scans);
+    let Ok(mut run) = s.whole_run("scan") else {
         return;
     };
-    let steps = steps_to_run(&scan.kind, |step| s.step_settings(&scan, step));
-    let resources = s.job_resources(RUN).ok().flatten();
+    run.extent = Extent::Middle { count: 20 };
+    run.place = Where::Session;
+    let Ok((run, mut jobs)) = s.run_jobs(run) else {
+        return;
+    };
     let Some(project) = s.project.as_mut() else {
         return;
     };
-    let input = CapturedInput::from_asset(&scan, project.data_root());
-    let mut job = Job::new(RUN, run_parameters(&steps), vec![input]);
-    job.inputs[0].open_parameters = crate::app::recipe::effective_open(&scan);
-    if let Ok(mut script) = Script::build(&job, false, String::new(), None) {
-        script.resources = resources;
-        job.script = Some(script);
+    let volume = project
+        .document
+        .assets
+        .iter()
+        .find(|a| a.id == "ramp")
+        .cloned();
+    for job in &mut jobs {
+        job.status = JobStatus::Running;
+        job.started = Some(1_764_400_000_000);
+        job.progress = Some(0.4);
+        let count = job.planned.len().saturating_sub(1);
+        let mut made = vec![];
+        for (index, planned) in job.planned.iter_mut().take(count).enumerate() {
+            let Some(mut asset) = volume.clone() else {
+                break;
+            };
+            asset.id = format!("result-{}-{index}", job.id);
+            asset.name.clone_from(&planned.name);
+            asset.parent = Some("scan".into());
+            asset.created = 1_764_400_060_000 + index as u64 * 60_000;
+            planned.asset = Some(asset.id.clone());
+            made.push(asset);
+        }
+        for (asset, planned) in made.iter_mut().zip(&job.planned) {
+            asset.made = Some(job.record(planned));
+        }
+        project.document.assets.extend(made);
     }
-    job.status = JobStatus::Completed;
-    job.started = Some(1_764_400_000_000);
-    job.finished = Some(1_764_400_720_000);
-    project.document.jobs.push(job);
+    project.document.runs.push(run);
+    project.document.jobs.extend(jobs);
+    s.refresh_model();
+}
+
+/// The project's first recipe given two ways to align and two to reconstruct, which makes
+/// four results.
+fn branches(s: &mut AppState) {
+    s.set_workspace(Workspace::Recipes);
+    let Some(recipe) = s
+        .project
+        .as_mut()
+        .and_then(|p| p.document.recipes.first_mut())
+    else {
+        return;
+    };
+    for step in &mut recipe.steps {
+        match step.operation.as_str() {
+            "align" => step.ways.push(Way::new(
+                "Drift and tilt",
+                Doing::Settings(serde_json::json!({"fit": ["center", "translations", "tilt"]})),
+            )),
+            "reconstruct" => {
+                step.ways[0].name = "FBP".into();
+                step.ways[0].doing = Doing::Settings(serde_json::json!({"method": "fbp"}));
+                step.ways.push(Way::new(
+                    "FISTA-TV",
+                    Doing::Settings(serde_json::json!({"method": "fista", "iterations": 50})),
+                ));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The project's first volume, made by a recorded recipe run so its provenance shows.
@@ -177,11 +255,7 @@ fn volume(s: &mut AppState, mode: VolumeMode) {
         .map(|a| a.id.clone());
     if let (Some(scan), Some(result)) = (scan, result) {
         let input = CapturedInput::from_asset(&scan, project.data_root());
-        let mut job = Job::new(
-            RUN,
-            run_parameters(&steps_to_run(&scan.kind, default_settings)),
-            vec![input],
-        );
+        let mut job = Job::new(RUN, serde_json::json!({}), vec![input]);
         job.status = JobStatus::Completed;
         job.result = Some(result.clone());
         job.recipe_name = Some("Defaults".into());
@@ -215,7 +289,7 @@ fn series(s: &mut AppState) -> String {
         let asset = Asset::input(root.join(format!("k11-{}.nxs", 54013 + i)), false);
         let mut job = Job::new(
             RUN,
-            run_parameters(&steps_to_run("scan", default_settings)),
+            serde_json::json!({}),
             vec![CapturedInput::from_asset(&asset, &root)],
         );
         let views = if i == 5 { 2400 } else { 3600 };

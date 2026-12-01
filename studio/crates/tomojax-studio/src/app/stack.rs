@@ -183,7 +183,7 @@ impl AppState {
                 self.ui.main_view = PlaneKind::Axial;
                 self.ui.volume_mode = VolumeMode::Planes;
             } else {
-                self.show_step(studio_core::recipe::Step::Load);
+                self.set_workspace(Workspace::Scans);
             }
         }
         self.refresh_model();

@@ -163,7 +163,7 @@ impl AppState {
             Some(r) => r.clone(),
             None if self.resources.defaults.is_empty() && operation != "export" => site
                 .recommend(
-                    self.planned_run_memory(),
+                    None,
                     // The partition the session's launcher names, as written.
                     Resources::from_options(
                         &studio_core::resources::SessionLauncher::parse(&self.resources.session)

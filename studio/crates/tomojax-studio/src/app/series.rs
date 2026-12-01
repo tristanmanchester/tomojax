@@ -3,7 +3,6 @@ use super::*;
 use std::collections::BTreeSet;
 use studio_core::{
     engine::FileReads,
-    recipe::Step,
     series::{Member, Series},
     worker_path::WorkerPath,
 };
@@ -73,8 +72,7 @@ impl AppState {
             .find(|s| &s.id == id)
     }
     pub(crate) fn show_series(&mut self, id: &str) {
-        self.keep_step_settings();
-        self.ui.workspace = Workspace::Prepare;
+        self.ui.workspace = Workspace::Scans;
         self.series = SeriesView {
             expanded: std::mem::take(&mut self.series.expanded),
             observed: std::mem::take(&mut self.series.observed),
@@ -84,7 +82,7 @@ impl AppState {
         self.series.selected.insert(0);
     }
     pub(super) fn add_series(&mut self, folder: WorkerPath) -> Result<(), String> {
-        let recipe = self.recipe_scan().and_then(|s| s.recipe.recipe.clone());
+        let recipe = self.active_scan().and_then(|s| s.recipe.clone());
         let project = self.project.as_mut().ok_or("Open a project")?;
         let id = if let Some(s) = project.document.series.iter().find(|s| s.folder == folder) {
             s.id.clone()
@@ -153,12 +151,12 @@ impl AppState {
             let path = project.stored_path(row.path.lexical());
             let scan = if let Some(a) = project.document.assets.iter_mut().find(|a| a.path == path)
             {
-                a.recipe.recipe = recipe.clone();
+                a.recipe.clone_from(&recipe);
                 a.id.clone()
             } else {
                 let mut asset = Asset::at(row.path, false, false);
                 asset.path = path;
-                asset.recipe.recipe = recipe.clone();
+                asset.recipe.clone_from(&recipe);
 
                 let (kind, arrays, report) = row.header;
                 asset.register_read(&kind, arrays, &root);
@@ -272,14 +270,12 @@ impl AppState {
             let detector = runs[i]
                 .and_then(|j| j.found.detector)
                 .ok_or("This run has no detector calibration")?;
-            let mut load = recipe::load_settings(scan);
-            load["geometry"]["detector_center"] = json!(detector.centre_at(target));
-            let mut align = self.step_settings(scan, Step::Align);
-            match &mut align["fit"] {
-                Value::Array(parts) => parts.retain(|v| v != "center"),
-                fit if fit == "center" => *fit = json!([]),
-                _ => {}
+            // A pinned centre is the scan's own; runs then do not fit it.
+            let mut load = scan.load_settings();
+            if !load["geometry"].is_object() {
+                load["geometry"] = json!({});
             }
+            load["geometry"]["detector_center"] = json!(detector.centre_at(target));
             let scan = self
                 .project
                 .as_mut()
@@ -287,8 +283,7 @@ impl AppState {
                 .document
                 .asset_mut(&scan_id)
                 .ok_or("Scan is missing")?;
-            scan.recipe.edits.insert("open".into(), load);
-            scan.recipe.edits.insert("align".into(), align);
+            scan.load = load;
         }
         let series = self
             .project
@@ -325,19 +320,14 @@ impl AppState {
                 if m.excluded || run.is_some_and(|j| j.status.active()) {
                     return None;
                 }
-                let scan = project.document.asset(&m.scan)?;
-                let matches = run.is_some_and(|j| {
-                    let steps = studio_core::recipe::steps_to_run(&scan.kind, |step| {
-                        self.step_settings(scan, step)
-                    });
-                    j.parameters == studio_core::recipe::run_parameters(&steps)
-                        && j.inputs.first().is_some_and(|i| {
-                            i.path == project.resolve(&scan.path)
-                                && i.open_parameters == recipe::effective_open(scan)
-                                && i.kind == scan.kind
-                        })
-                });
-                (!matches).then(|| m.scan.clone())
+                // A scan has changed when its recipe would now make a result its runs
+                // have not made.
+                if run.is_none() {
+                    return Some(m.scan.clone());
+                }
+                let run = self.whole_run(&m.scan).ok()?;
+                let (_, jobs) = self.run_jobs(run).ok()?;
+                (!jobs.is_empty()).then(|| m.scan.clone())
             })
             .collect()
     }
@@ -351,15 +341,14 @@ impl AppState {
         if !self.model.backend.ready && !self.detached_jobs() {
             return Err("Connect to TomoJAX before running the series".into());
         }
-        let project = self.project.as_ref().ok_or("Open a project")?;
-        let mut jobs = ids
-            .iter()
-            .map(|id| self.recipe_job(project.document.asset(id).ok_or("Scan is missing")?))
-            .collect::<Result<Vec<_>, String>>()?;
-        for job in &mut jobs {
-            job.series = Some(series.to_owned());
+        let mut queued = vec![];
+        for id in ids {
+            let (run, mut jobs) = self.run_jobs(self.whole_run(id)?)?;
+            for job in &mut jobs {
+                job.series = Some(series.to_owned());
+            }
+            queued.extend(self.submit_run(run, jobs)?);
         }
-        let queued = self.capture_jobs(jobs)?;
         if let Some(project) = &mut self.project {
             let mut consumed = false;
             for member in project
@@ -385,7 +374,7 @@ impl AppState {
         Ok(())
     }
 
-    pub(crate) fn change_series_recipe(&mut self, recipe: Option<String>) {
+    pub(crate) fn change_series_recipe(&mut self, recipe: String) {
         let Some(id) = self.series.active.clone() else {
             return;
         };
@@ -396,11 +385,11 @@ impl AppState {
         let Some(series) = doc.series.iter_mut().find(|s| s.id == id) else {
             return;
         };
-        series.recipe = recipe.clone();
+        series.recipe = Some(recipe.clone());
         let scans: Vec<_> = series.members.iter().map(|m| m.scan.clone()).collect();
         for id in scans {
             if let Some(a) = doc.asset_mut(&id) {
-                a.recipe.recipe = recipe.clone();
+                a.recipe = Some(recipe.clone());
             }
         }
         self.mark_dirty();

@@ -127,8 +127,7 @@ fn long_processing_forms_scroll_without_shrinking_the_queue_action() {
     state.model.backend.ready = true;
     let runtime = runtime(state, (1180., 780.));
     let scroll = find(&runtime, "inspector-scroll").rect;
-    // A scan's reconstruction is a step of its recipe, which runs from the run panel.
-    let queue = find(&runtime, "run-recipe");
+    let queue = find(&runtime, "queue-operation");
     assert!(scroll[3] > 350.);
     assert!(queue.focusable && queue.visible[3] >= 39.);
     assert!(
@@ -214,8 +213,7 @@ fn dropping_multiple_files_keeps_each_path_and_original() {
         );
         assert_eq!(std::fs::read(path).unwrap(), b"test source retained");
     }
-    assert_eq!(runtime.state.ui.workspace, Workspace::Prepare);
-    assert_eq!(runtime.state.ui.operation, "open");
+    assert_eq!(runtime.state.ui.workspace, Workspace::Scans);
 }
 
 #[test]
@@ -485,13 +483,12 @@ fn job_controls_stay_visible_above_a_long_expanded_history() {
 #[test]
 fn processing_menu_routes_each_operation_to_one_workspace() {
     let (_dir, mut state) = project_state();
-    // An empty project's Process asks for a scan; another operation, chosen from the
-    // commands, shows the operation menu.
+    // One operation's form, reached from the commands, lists every operation once.
     state.set_operation("correct", None);
+    state.set_workspace(Workspace::Reconstruct);
     let mut rt = runtime(state, (1540., 980.));
     let mut seen = std::collections::BTreeSet::new();
-    for (tab, mandatory, excluded) in [("process", ["correct", "slice"], "explore")] {
-        click(&mut rt, &format!("workspace-{tab}"));
+    for (tab, mandatory, excluded) in [("reconstruct", ["correct", "slice"], "explore")] {
         click(&mut rt, "operation-selector");
         let keys = rt
             .elements()
@@ -1009,220 +1006,157 @@ fn project_menu_and_location_panel_open_below_their_triggers() {
     );
 }
 
-#[test]
-fn a_step_edit_stays_on_the_scan_and_the_run_carries_every_step() {
-    use studio_core::recipe::{RUN, Step};
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
+/// The Scans page on the fixture's scan, with the session ready.
+fn scans_state() -> (TempDir, AppState) {
+    let (dir, mut state) = viewing_state();
     state.model.backend.ready = true;
-    let mut rt = runtime(state, (1540., 980.));
-    click(&mut rt, "step-reconstruct");
-    assert_eq!(rt.state.ui.operation, "reconstruct");
-    assert_eq!(rt.state.current_step(), Some(Step::Reconstruct));
+    state.ui.workspace = Workspace::Scans;
+    (dir, state)
+}
+
+/// Let layout animations finish, so a click lands where the element ends up.
+fn settle(rt: &mut Runtime<AppState>) {
+    for _ in 0..4 {
+        rt.frame(0.25);
+    }
+}
+
+fn last_job(rt: &Runtime<AppState>) -> crate::project::Job {
     rt.state
-        .ui
-        .parameter_choices
-        .insert("method".into(), "sirt".into());
-    // Leaving the step keeps its settings on the scan as an edit of its recipe.
-    click(&mut rt, "step-align");
-    assert_eq!(rt.state.ui.operation, "align");
-    assert_eq!(rt.state.edited_steps(), [Step::Reconstruct]);
-    let scan = rt.state.recipe_scan().unwrap();
-    assert_eq!(
-        rt.state.step_settings(scan, Step::Reconstruct)["method"],
-        "sirt"
-    );
-    assert_eq!(rt.state.step_settings(scan, Step::Align)["fit"], "center");
-    rt.frame(1.);
-    let reconstruct = rt
-        .elements()
-        .into_iter()
-        .filter(|e| e.path.contains("step-reconstruct"))
-        .filter_map(|e| e.text)
-        .collect::<Vec<_>>();
-    assert!(
-        reconstruct.iter().any(|t| t.starts_with("Edited")),
-        "{reconstruct:?}"
-    );
-    click(&mut rt, "run-recipe");
-    let job = rt
-        .state
         .project
         .as_ref()
         .unwrap()
         .document
         .jobs
         .last()
-        .unwrap()
-        .clone();
-    assert_eq!(job.operation, RUN);
-    let steps: Vec<_> = job.parameters["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["operation"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(steps.last().map(String::as_str), Some("reconstruct"));
-    assert!(steps.contains(&"align".to_owned()));
-    let last = &job.parameters["steps"].as_array().unwrap().last().unwrap()["parameters"];
-    assert_eq!(last["method"], "sirt");
-    assert!(job.script.is_some(), "the run is captured as one script");
+        .cloned()
+        .expect("a job was asked for")
 }
 
 #[test]
-fn a_recipe_step_switches_views_in_place_of_thumbnails_and_keeps_its_run() {
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Reconstruct;
-    state.ui.main_view = PlaneKind::Axial;
-    state.model.backend.ready = true;
-    state.model.preview = Some(PreviewView {
-        operation: "slice".into(),
-        phase: crate::previews::PreviewPhase::Ready,
-        has_image: true,
-        ..Default::default()
-    });
-    let mut rt = runtime(state, (1540., 980.));
-    let keys: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).collect();
-    assert!(
-        !keys.iter().any(|k| k == "linked-views"),
-        "no thumbnail strip"
-    );
-    assert!(keys.iter().any(|k| k == "view-slice"));
-    assert!(
-        keys.iter().any(|k| k == "run-recipe"),
-        "a preview keeps the run"
-    );
-    assert!(!keys.iter().any(|k| k == "keep-preview"));
-    click(&mut rt, "view-sinogram");
-    assert_eq!(rt.state.ui.main_view, PlaneKind::Sinogram);
-    click(&mut rt, "display-toggle");
-    assert!(rt.state.ui.display_open);
-}
-
-#[test]
-fn align_presets_set_what_the_step_fits_and_keep_it_on_the_scan() {
-    use studio_core::recipe::Step;
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    // Tall enough that the Customise list fits without scrolling the inspector.
-    let mut rt = runtime(state, (1540., 1600.));
-    click(&mut rt, "step-align");
-    assert_eq!(rt.state.align_fit(), ["center"]);
-    find(&rt, "align-preset-centre-only");
-    click(&mut rt, "align-preset-centre-and-drift");
-    assert_eq!(rt.state.align_fit(), ["center", "translations"]);
-    assert_eq!(rt.state.ui.parameter_choices["motion"], "smooth");
-    assert_eq!(rt.state.edited_steps(), [Step::Align]);
-    rt.frame(2.);
-    // A fit beyond the centre offers its binned preview.
-    find(&rt, "preview-binned");
-    click(&mut rt, "customise-toggle");
-    click(&mut rt, "fit-translations");
-    assert_eq!(rt.state.align_fit(), ["center"]);
-    // Back to the default fit: the scan no longer differs from its recipe there.
-    assert!(rt.state.edited_steps().is_empty());
-}
-
-#[test]
-fn the_load_step_asks_for_nothing_the_scan_already_answers() {
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    state.model.backend.ready = true;
-    let mut rt = runtime(state, (1540., 1100.));
-    click(&mut rt, "step-open");
-    // What the file contains is the scan's own kind: Load has no control for it.
-    assert_eq!(
-        crate::forms::parameters(&rt.state.ui, &rt.state.catalog).err(),
-        None
-    );
-}
-
-#[test]
-fn an_unset_geometry_is_left_to_the_file() {
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    state.model.backend.ready = true;
-    let mut rt = runtime(state, (1540., 1100.));
-    click(&mut rt, "step-open");
-    // The inspector before it has read this scan's geometry.
-    rt.state.ui.geometry = Default::default();
-    click(&mut rt, "step-reconstruct");
-    let scan = rt.state.recipe_scan().unwrap();
-    assert!(crate::app::recipe::load_settings(scan)["geometry"].is_null());
-    assert!(rt.state.edited_steps().is_empty());
-    // A project saved with an empty geometry opens the scan as the file records it.
-    let id = scan.id.clone();
-    let asset = rt
-        .state
-        .project
-        .as_mut()
-        .unwrap()
-        .document
-        .asset_mut(&id)
-        .unwrap();
-    asset
-        .recipe
-        .edits
-        .insert("open".into(), serde_json::json!({"geometry": {"kind": ""}}));
-    let scan = rt.state.recipe_scan().unwrap();
-    assert!(crate::app::recipe::effective_open(scan)["geometry"].is_null());
-}
-
-#[test]
-fn previews_of_raw_frames_carry_the_correct_steps_corrections() {
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    state.model.backend.ready = true;
+fn run_makes_one_job_through_every_step_of_the_recipe() {
+    use studio_core::recipe::RUN;
+    let (_dir, mut state) = scans_state();
+    // Raw frames, which the recipe's first step brings to transmission with flats and darks.
     let id = state.model.active_asset.clone().unwrap();
-    let asset = state
+    state
         .project
         .as_mut()
         .unwrap()
         .document
         .asset_mut(&id)
-        .unwrap();
-    asset.kind = "frames".into();
-    asset.recipe.edits.insert(
-        "correct".into(),
-        serde_json::json!({"corrections": [{"type": "Rings"}], "epsilon": 1e-5}),
+        .unwrap()
+        .kind = "frames".into();
+    let mut rt = runtime(state, (1540., 980.));
+    let summary = find(&rt, "run-summary").text.unwrap_or_default();
+    assert!(summary.starts_with("Makes 1 result."), "{summary}");
+    settle(&mut rt);
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    let job = last_job(&rt);
+    assert_eq!(job.operation, RUN);
+    let script = job
+        .script
+        .as_ref()
+        .expect("the run is captured as one script");
+    assert!(script.session, "a run in the session is not queued");
+    let kinds: Vec<String> = script
+        .lines
+        .iter()
+        .map(|l| {
+            let command = &l["command"];
+            if command["type"] == "open" {
+                "open".into()
+            } else {
+                command["operation"]["type"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            }
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["open", "correct", "align", "reconstruct"],
+        "{kinds:?}"
     );
-    let mut rt = runtime(state, (1540., 1100.));
-    for step in ["step-reconstruct", "step-align"] {
-        click(&mut rt, step);
-        let (_, settings) = rt.state.step_preview().expect(step);
-        let settings = settings.unwrap();
-        assert_eq!(
-            settings["corrections"],
-            serde_json::json!([{"type": "Rings"}]),
-            "{step}: {settings}"
-        );
-        assert_eq!(settings["epsilon"], 1e-5, "{step}: {settings}");
-        assert_eq!(settings["axis"], "z", "{step}: {settings}");
-    }
-    // A corrected scan's preview takes no corrections.
-    let id = rt.state.model.active_asset.clone().unwrap();
-    rt.state
-        .project
-        .as_mut()
-        .unwrap()
-        .document
-        .asset_mut(&id)
-        .unwrap()
-        .kind = "scan".into();
-    let (_, settings) = rt.state.step_preview().unwrap();
-    assert!(settings.unwrap().get("corrections").is_none());
+    let reconstruct = &script.lines[3]["command"]["operation"];
+    assert_eq!(
+        reconstruct["slices"],
+        serde_json::json!({"type": "middle", "count": 20})
+    );
+    assert_eq!(job.planned.len(), 1);
+    let doc = &rt.state.project.as_ref().unwrap().document;
+    assert_eq!(doc.runs.len(), 1);
+    assert_eq!(doc.runs[0].jobs, std::slice::from_ref(&job.id));
+    // The result is on its way: the table says so and Run has nothing new to make.
+    let row = find(&rt, &format!("result-row-{}", job.id));
+    assert!(row.rect[2] > 0.);
+    let summary = find(&rt, "run-summary").text.unwrap_or_default();
+    assert!(
+        summary.starts_with("Nothing new to make. 1 is made already."),
+        "{summary}"
+    );
 }
 
 #[test]
-fn the_run_panels_resources_run_the_whole_recipe() {
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    state.model.backend.ready = true;
-    let mut rt = runtime(state, (1540., 1100.));
-    // Changing the run's resources from Load runs the recipe, not Load's own form.
-    click(&mut rt, "step-open");
+fn the_sentence_chooses_how_much_how_far_and_where() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, crate::ui::scans::AMOUNT_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-amount-range");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.run.amount, crate::app::scans::Amount::Range);
+    rt.state.ui.run.first = rune::TextEdit::new("12");
+    rt.state.ui.run.last = rune::TextEdit::new("31");
+    // A step's chip stops the run after it.
+    let align = rt
+        .state
+        .page_scan()
+        .and_then(|scan| rt.state.scan_recipe(scan))
+        .and_then(|r| r.steps.iter().find(|s| s.operation == "align"))
+        .map(|s| s.id.clone())
+        .unwrap();
+    rt.invalidate();
+    rt.frame(1. / 60.);
+    settle(&mut rt);
+    click(&mut rt, &format!("run-step-{align}"));
+    assert_eq!(rt.state.ui.run.stop_after.as_deref(), Some(align.as_str()));
+    let preview = rt.state.run_preview().unwrap();
+    assert_eq!(preview.planned[0].stopped_after.as_deref(), Some("Align"));
+    click(&mut rt, crate::ui::scans::PLACE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-place-queue");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.ui.run.place,
+        studio_core::recipe::run::Where::Queue
+    );
+    settle(&mut rt);
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    let job = last_job(&rt);
+    let script = job.script.unwrap();
+    assert!(!script.session, "a queued run is a job of its own");
+    let last = &script.lines.last().unwrap()["command"]["operation"];
+    assert_eq!(
+        last["type"], "reconstruct",
+        "stopping at Align shows what it found"
+    );
+    assert_eq!(last["method"], "fbp");
+    assert_eq!(
+        last["slices"],
+        serde_json::json!({"type": "range", "start": 12, "stop": 32})
+    );
+}
+
+#[test]
+fn the_run_panels_resources_run_the_sentence() {
+    let (_dir, state) = scans_state();
+    let rt = runtime(state, (1540., 1100.));
     let (base, ready, action) = rt.state.queue_action(studio_core::recipe::RUN);
-    assert!(matches!(action, UiAction::RunRecipe), "{action:?}");
+    assert!(matches!(action, UiAction::Run(_)), "{action:?}");
     assert!(ready);
     let r = studio_core::resources::Resources {
         partition: Some("k11".into()),
@@ -1236,7 +1170,7 @@ fn the_run_panels_resources_run_the_whole_recipe() {
 }
 
 #[test]
-fn process_without_a_scan_asks_for_one_and_a_result_opens_in_explore() {
+fn scans_without_a_scan_ask_for_one_and_a_volume_opens_in_explore() {
     let (_dir, mut state) = viewing_state();
     let id = state.model.active_asset.clone().unwrap();
     let asset = state
@@ -1247,22 +1181,20 @@ fn process_without_a_scan_asks_for_one_and_a_result_opens_in_explore() {
         .asset_mut(&id)
         .unwrap();
     asset.kind = "reconstruction".into();
-    state.model.active_asset = None;
-    state.model.selected_assets.clear();
-    state.ui.workspace = Workspace::Prepare;
-    state.set_operation("open", None);
+    state.ui.workspace = Workspace::Scans;
     let mut rt = runtime(state, (1540., 1100.));
     rt.frame(1.);
-    // No scan selected: no form to open files with, and no queue button.
-    find(&rt, "process-empty");
-    find(&rt, "inspector-add-scans");
+    let texts: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
     assert!(
-        rt.elements()
+        texts
             .iter()
-            .all(|e| e.key.as_deref() != Some("queue-operation")),
-        "the old open form's queue button is shown"
+            .any(|t| t.starts_with("Choose a scan on the left")),
+        "{texts:?}"
     );
-    // The fixture's asset is a volume: selecting it opens Explore.
     rt.update(move |s, tx| s.dispatch(UiAction::SelectAsset { id, extend: false }, tx));
     assert_eq!(rt.state.ui.workspace, Workspace::Explore);
 }
@@ -1323,10 +1255,8 @@ fn resources_before_the_worker_reports_come_from_the_saved_connection() {
 }
 
 #[test]
-fn load_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    state.model.backend.ready = true;
+fn what_was_read_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
+    let (_dir, mut state) = scans_state();
     // What the header reader reports for a DIAD stack: 1400 stored frames, of which
     // the image key marks 1000 sample views, 200 flats and 200 darks.
     let id = state.model.active_asset.clone().unwrap();
@@ -1343,8 +1273,7 @@ fn load_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
         "flats_darks": {"image_key_found": true, "sample_count": 1000, "first_sample": 200,
             "flat_count": 200, "dark_count": 200, "flats_present": true, "darks_present": true},
     });
-    let mut rt = runtime(state, (1540., 1100.));
-    click(&mut rt, "step-open");
+    let rt = runtime(state, (1540., 1100.));
     let texts: Vec<_> = rt
         .elements()
         .iter()
@@ -1361,79 +1290,194 @@ fn load_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
     assert_eq!(after("Projections"), "1000", "{texts:?}");
     assert_eq!(after("Flat fields"), "200", "{texts:?}");
     assert_eq!(after("Dark fields"), "200", "{texts:?}");
-    assert!(texts.iter().any(|t| t == "1000 views read"), "{texts:?}");
 }
 
 #[test]
 fn a_laminography_scan_needs_its_tilt_before_it_runs() {
-    use studio_core::recipe::Step;
-    let (_dir, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Prepare;
-    state.model.backend.ready = true;
+    use crate::app::scan_facts::geometry_missing;
+    let (_dir, state) = scans_state();
     let mut rt = runtime(state, (1540., 1100.));
-    click(&mut rt, "step-open");
+    let scan = |rt: &Runtime<AppState>| rt.state.page_scan().unwrap().clone();
+    rt.update(|s, _| {
+        s.poll();
+    });
+    rt.frame(1. / 60.);
     find(&rt, "load-facts");
     assert_eq!(rt.state.ui.geometry.kind, "parallel");
     click(&mut rt, "geometry-lamino");
-    let scan = rt.state.recipe_scan().unwrap().clone();
-    assert!(rt.state.geometry_missing(&scan).is_some());
-    assert_eq!(
-        rt.state.step_state(Step::Load),
-        crate::app::recipe::StepState::NeedsInput
-    );
+    rt.update(|s, _| {
+        s.poll();
+    });
+    assert!(geometry_missing(&scan(&rt)).is_some());
     rt.frame(2.);
     find(&rt, "geometry-tilt");
-    assert!(
-        find(&rt, "run-unavailable")
-            .text
-            .is_some_and(|t| t.contains("laminography tilt"))
-    );
+    let summary = find(&rt, "run-summary").text.unwrap_or_default();
+    assert!(summary.contains("laminography tilt"), "{summary}");
+    assert!(!find(&rt, "run-start").focusable);
     rt.state.ui.geometry.tilt = rune::TextEdit::new("30");
-    assert!(rt.state.geometry_missing(&scan).is_none());
-    // Leaving Load keeps the geometry on the scan, and its runs open the scan with it.
-    click(&mut rt, "step-reconstruct");
-    let scan = rt.state.recipe_scan().unwrap();
+    rt.update(|s, _| {
+        s.poll();
+    });
+    // The geometry belongs to the scan, and its runs open the scan with it.
+    assert!(geometry_missing(&scan(&rt)).is_none());
     assert_eq!(
-        crate::app::recipe::load_settings(scan)["geometry"],
+        scan(&rt).load_settings()["geometry"],
         serde_json::json!({"kind": "lamino", "tilt": 30.0})
     );
-    assert_eq!(rt.state.edited_steps(), [Step::Load]);
-    click(&mut rt, "step-open");
-    assert_eq!(rt.state.ui.geometry.tilt.text, "30");
+    assert_eq!(scan(&rt).opened()["geometry"]["tilt"], 30.0);
     // Back to the file's geometry: nothing is kept.
+    rt.frame(1. / 60.);
     click(&mut rt, "geometry-parallel");
-    click(&mut rt, "step-reconstruct");
-    assert!(rt.state.edited_steps().is_empty());
+    rt.update(|s, _| {
+        s.poll();
+    });
+    assert!(scan(&rt).load.is_null(), "{:?}", scan(&rt).load);
+}
+
+#[test]
+fn a_pinned_centre_is_the_scans_own_until_it_is_fitted_again() {
+    let (_dir, mut state) = scans_state();
+    // A detector 101 columns wide with 0.5 mm pixels.
+    let id = state.model.active_asset.clone().unwrap();
+    let asset = state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap();
+    asset.arrays.insert(
+        "projections".into(),
+        serde_json::from_value(serde_json::json!({
+            "shape": [8, 4, 101], "dtype": "float32", "unit": "1", "domain": "line_integrals",
+            "axes": [{"name": "view", "frame": "detector", "unit": "deg", "coordinates": {"type": "uniform", "origin": 0, "spacing": 1}},
+                     {"name": "v", "frame": "detector", "unit": "mm", "coordinates": {"type": "uniform", "origin": 0, "spacing": 0.5}},
+                     {"name": "u", "frame": "detector", "unit": "mm", "coordinates": {"type": "uniform", "origin": 0, "spacing": 0.5}}],
+            "storage": {"type": "hdf5", "path": "specimen.nxs", "dataset": "/entry/projections"}})).unwrap(),
+    );
+    let mut rt = runtime(state, (1540., 1100.));
+    rt.state.ui.geometry.centre = rune::TextEdit::new("48");
+    rt.invalidate();
+    rt.frame(1. / 60.);
+    click(&mut rt, "pin-centre-column");
+    let scan = rt.state.page_scan().unwrap().clone();
+    assert_eq!(crate::app::scan_facts::pinned_column(&scan), Some(48.));
+    // Two columns left of the middle, 1 mm, is where the detector's centre sits.
+    assert_eq!(scan.load_settings()["geometry"]["detector_center"][0], 1.0);
+    let preview = rt.state.run_preview().unwrap();
+    assert!(
+        preview.planned[0]
+            .steps
+            .iter()
+            .all(|s| s.operation != "align" || s.settings.is_null()),
+        "a pinned centre leaves Align nothing to fit"
+    );
+    rt.frame(1. / 60.);
+    click(&mut rt, "unpin-centre");
+    let scan = rt.state.page_scan().unwrap().clone();
+    assert_eq!(crate::app::scan_facts::pinned_column(&scan), None);
 }
 
 #[test]
 fn a_queued_run_reads_as_waiting_not_running() {
-    use crate::app::recipe::StepState;
-    use studio_core::project::JobStatus as Status;
-    use studio_core::recipe::{RUN, Step};
-    let (_dir, mut state) = viewing_state();
-    let project = state.project.as_mut().unwrap();
-    let scan = project.document.assets[0].clone();
-    let steps = studio_core::recipe::steps_to_run(&scan.kind, |_| serde_json::json!({}));
-    let mut job = crate::project::Job::new(
-        RUN,
-        studio_core::recipe::run_parameters(&steps),
-        vec![project.capture(&scan.id).unwrap()],
-    );
-    job.status = Status::Queued;
-    project.document.jobs.push(job);
-    assert_eq!(state.step_state(Step::Reconstruct), StepState::Queued);
-    state.show_activity();
-    state.dispatch(
-        UiAction::SetWorkspace(Workspace::Prepare),
-        &mut rune::Tx::default(),
-    );
-    let rt = runtime(state, (1540., 980.));
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, crate::ui::scans::PLACE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-place-queue");
+    settle(&mut rt);
+    settle(&mut rt);
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    let id = last_job(&rt).id;
+    rt.update(|s, _| {
+        let job = s.project.as_mut().unwrap().document.job_mut(&id).unwrap();
+        job.status = crate::project::JobStatus::Queued;
+        s.refresh_model();
+        s.show_activity();
+    });
+    rt.frame(1. / 60.);
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("Activity · 1 queued"), "{tree}");
     assert!(
         tree.contains("Waiting to start") && !tree.contains("Running now"),
         "{tree}"
     );
-    assert!(tree.contains("Queued · "), "{tree}");
+    let row = find(&rt, &format!("result-row-{id}"));
+    assert!(row.rect[2] > 0.);
+}
+
+#[test]
+fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    let mut rt = runtime(state, (1540., 1100.));
+    let recipe = |rt: &Runtime<AppState>| rt.state.shown_recipe().unwrap().clone();
+    let operations = |rt: &Runtime<AppState>| -> Vec<String> {
+        recipe(rt)
+            .steps
+            .iter()
+            .map(|s| s.operation.clone())
+            .collect()
+    };
+    assert_eq!(operations(&rt), ["flat_dark", "align", "reconstruct"]);
+    // A correction joins its group: after flats and darks, before Align.
+    click(&mut rt, "add-step");
+    settle(&mut rt);
+    click(&mut rt, "add-correct.Rings");
+    settle(&mut rt);
+    assert_eq!(
+        operations(&rt),
+        ["flat_dark", "correct.Rings", "align", "reconstruct"]
+    );
+    let rings = recipe(&rt).steps[1].id.clone();
+    assert!(!find(&rt, &format!("step-up-{rings}")).focusable);
+    // Vary the reconstruction's iterations: one way per value, each named by its value.
+    let reconstruct = recipe(&rt).steps[3].clone();
+    let way = reconstruct.ways[0].id.clone();
+    rt.update(|s, tx| {
+        s.dispatch(
+            UiAction::Recipe(crate::app::recipes::RecipeAction::Open(Some(
+                reconstruct.id.clone(),
+            ))),
+            tx,
+        )
+    });
+    rt.frame(1. / 60.);
+    click(&mut rt, &format!("vary-{way}-iterations"));
+    settle(&mut rt);
+    rt.state.ui.recipe.vary_values = rune::TextEdit::new("20, 50");
+    rt.invalidate();
+    rt.frame(1. / 60.);
+    settle(&mut rt);
+    click(&mut rt, "vary-apply");
+    settle(&mut rt);
+    assert_eq!(rt.state.model.error, None);
+    let ways: Vec<_> = recipe(&rt).steps[3]
+        .ways
+        .iter()
+        .map(|w| (w.name.clone(), w.doing.clone()))
+        .collect();
+    assert_eq!(ways.len(), 2, "{ways:?}");
+    assert!(
+        ways[0].0.ends_with(" 20") && ways[1].0.ends_with(" 50"),
+        "{ways:?}"
+    );
+    assert_eq!(recipe(&rt).combinations().len(), 2);
+    // Leaving a combination out leaves one result.
+    let left = recipe(&rt).identity(&recipe(&rt).all_combinations()[1]);
+    click(&mut rt, &format!("combination-{}", left.join("-")));
+    settle(&mut rt);
+    assert_eq!(recipe(&rt).combinations().len(), 1);
+    // A recipe's name is typed in place, and Duplicate makes a copy to change.
+    rt.state.ui.recipe.name = rune::TextEdit::new("Rings off and on");
+    rt.update(|s, _| {
+        s.poll();
+    });
+    assert_eq!(recipe(&rt).name, "Rings off and on");
+    settle(&mut rt);
+    click(&mut rt, "duplicate-recipe");
+    assert_eq!(recipe(&rt).name, "Rings off and on copy");
+    assert_eq!(rt.state.project.as_ref().unwrap().document.recipes.len(), 2);
+    assert_eq!(rt.state.ui.workspace, Workspace::Recipes);
 }

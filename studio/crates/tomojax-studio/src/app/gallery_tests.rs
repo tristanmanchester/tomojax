@@ -2,14 +2,15 @@
 //!
 //! `tools/studio_gallery.py` writes the scan and runs this with `TOMOJAX_GALLERY` set to
 //! `[scan, project, out_dir, size, scale]`. The first run makes the project as a person
-//! would: it imports the scan, switches on two corrections, and runs the recipe once without
-//! alignment and once fitting everything. Later runs reopen the finished project. Each
+//! would: it imports the scan, adds two corrections to its recipe, gives Align two ways (none
+//! and everything), and runs the whole scan in the session. Later runs reopen the finished
+//! project. Each
 //! picture opens the project afresh with a live worker, sets up its view, waits until every
 //! image on screen has arrived at the size it is drawn, and is captured.
 use std::sync::Arc;
 
 use rune::{Env, Runtime, Tx};
-use studio_core::recipe::{RUN, Step};
+use studio_core::recipe::{Doing, RUN, RecipeStep, Way};
 
 use super::*;
 use crate::ui::model::{CompareMode, InspectTool, PlaneKind, UiAction, VolumeMode, Workspace};
@@ -33,7 +34,7 @@ struct Gallery {
     scale: String,
 }
 
-/// The project's scan and the volumes its two recipe runs made, oldest first.
+/// The project's scan and the two volumes its run made.
 struct Made {
     scan: String,
     unaligned: String,
@@ -88,8 +89,8 @@ type Scene = (&'static str, fn(&mut Runtime<AppState>, &Made));
 
 /// Each picture, named as `docs/images/studio-NAME.webp`.
 const SCENES: &[Scene] = &[
-    ("process", correct),
-    ("align", align),
+    ("scans", scans),
+    ("recipes", recipes),
     ("explore-both", |rt, made| {
         explore(rt, made, VolumeMode::Both)
     }),
@@ -132,26 +133,28 @@ impl Gallery {
         runtime
     }
 
-    /// The scan and both volumes, once both runs have finished.
+    /// The scan and both volumes, once the run has finished.
     fn made(&self) -> Option<Made> {
         let manifest = std::fs::read(self.project.join(project::MANIFEST)).ok()?;
         let document: project::Document = serde_json::from_slice(&manifest).ok()?;
-        let runs: Vec<_> = document
+        let run = document
             .jobs
             .iter()
-            .filter(|j| j.operation == RUN && j.status == project::JobStatus::Completed)
-            .collect();
-        let [unaligned, aligned] = runs.as_slice() else {
-            return None;
+            .find(|j| j.operation == RUN && j.status == project::JobStatus::Completed)?;
+        let result = |name: &str| {
+            run.planned
+                .iter()
+                .find(|p| p.name.starts_with(name))
+                .and_then(|p| p.asset.clone())
         };
         Some(Made {
-            scan: unaligned.inputs[0].asset.clone(),
-            unaligned: unaligned.result.clone()?,
-            aligned: aligned.result.clone()?,
+            scan: run.inputs[0].asset.clone(),
+            unaligned: result("Not aligned")?,
+            aligned: result("Aligned")?,
         })
     }
 
-    /// Imports the scan and runs its recipe twice, as a person would in Process.
+    /// Imports the scan, makes its recipe and runs it, as a person would.
     fn build(&self, scan: &Path) {
         if self.project.exists() {
             std::fs::remove_dir_all(&self.project).unwrap();
@@ -163,71 +166,69 @@ impl Gallery {
                 && s.project
                     .as_ref()
                     .and_then(|p| p.document.assets.first())
-                    .is_some_and(recipe::runs_recipe)
+                    .is_some_and(scan_runs_recipe)
         });
         let id = rt.state.project.as_ref().unwrap().document.assets[0]
             .id
             .clone();
         select(&mut rt, &id);
-        act(&mut rt, UiAction::ShowStep(Step::Correct));
-        // The two switches under Steps: Remove zingers and Suppress rings, at their defaults.
         rt.update(|s, _| {
-            s.set_operation(
-                "correct",
-                Some(&json!({"corrections": [
-                    {"type": "Zingers", "threshold": 0.1, "size": 3},
-                    {"type": "Rings"},
-                ]})),
-            )
+            let recipe = &mut s.project.as_mut().unwrap().document.recipes[0];
+            recipe.name = "Watch".into();
+            // Remove zingers and suppress rings, at their defaults.
+            for (kind, settings) in [
+                ("Zingers", json!({"threshold": 0.1, "size": 3})),
+                ("Rings", json!({})),
+            ] {
+                recipe.add_step(RecipeStep::new(
+                    &format!("correct.{kind}"),
+                    vec![Way::new(kind, Doing::Settings(settings))],
+                ));
+            }
+            for step in &mut recipe.steps {
+                match step.operation.as_str() {
+                    "align" => {
+                        step.ways = vec![
+                            Way::new("Not aligned", Doing::Skip),
+                            Way::new("Aligned", Doing::Settings(json!({"fit": EVERYTHING}))),
+                        ]
+                    }
+                    // FISTA-TV as in examples/render_watch.py: a light TV weight keeps the
+                    // hairspring.
+                    "reconstruct" => {
+                        step.ways = vec![Way::new(
+                            "FISTA-TV",
+                            Doing::Settings(json!({"method": "fista", "iterations": 60,
+                                "tv_weight": 1e-5, "nonnegative": true, "warm_start": true})),
+                        )]
+                    }
+                    _ => {}
+                }
+            }
+            s.ui.run.amount = crate::app::scans::Amount::Whole;
         });
-        // FISTA-TV as in examples/render_watch.py: a light TV weight keeps the hairspring.
-        act(&mut rt, UiAction::ShowStep(Step::Reconstruct));
-        rt.update(|s, _| {
-            s.set_operation(
-                "reconstruct",
-                Some(
-                    &json!({"method": "fista", "iterations": 60, "tv_weight": 1e-5,
-                             "nonnegative": true, "warm_start": true}),
-                ),
-            )
-        });
-        for (name, fit) in [("Not aligned", &[][..]), ("Aligned", &EVERYTHING[..])] {
-            // A finished run opens its volume, so go back to the scan as a person would.
-            select(&mut rt, &id);
-            act(&mut rt, UiAction::ShowStep(Step::Align));
-            act(
-                &mut rt,
-                UiAction::SetAlignFit(fit.iter().map(|p| (*p).to_owned()).collect()),
-            );
-            act(&mut rt, UiAction::RunRecipe);
-            settle(&mut rt, name, 3600, |s| {
-                s.project
-                    .as_ref()
-                    .unwrap()
-                    .document
-                    .jobs
-                    .iter()
-                    .all(|job| !job.status.active())
-                    && s.metadata_pending == 0
-            });
-            let job = rt
-                .state
-                .project
+        act(&mut rt, UiAction::Run(crate::app::scans::RunAction::Start));
+        settle(&mut rt, "run", 7200, |s| {
+            s.project
                 .as_ref()
                 .unwrap()
                 .document
                 .jobs
-                .last()
-                .unwrap()
-                .clone();
-            assert_eq!(job.status, project::JobStatus::Completed, "{:?}", job.error);
-            let result = job.result.expect("the run made a volume");
-            rt.update(|s, tx| {
-                s.ui.rename_asset = Some(result);
-                s.ui.rename_draft = rune::TextEdit::new(name);
-                s.dispatch(UiAction::RenameResult, tx);
-            });
-        }
+                .iter()
+                .all(|job| !job.status.active())
+                && s.metadata_pending == 0
+        });
+        let job = rt
+            .state
+            .project
+            .as_ref()
+            .unwrap()
+            .document
+            .jobs
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(job.status, project::JobStatus::Completed, "{:?}", job.error);
         rt.update(|s, _| s.flush_workspace().unwrap());
         rt.state.shutdown();
     }
@@ -304,41 +305,25 @@ fn select(rt: &mut Runtime<AppState>, id: &str) {
     );
 }
 
-/// Process on the Correct step: the middle slice before and after the corrections.
-fn correct(rt: &mut Runtime<AppState>, made: &Made) {
+/// The Scans page: the scan's frames, the run sentence and the two results it made.
+fn scans(rt: &mut Runtime<AppState>, made: &Made) {
     select(rt, &made.scan);
-    act(rt, UiAction::ShowStep(Step::Correct));
-    act(rt, UiAction::SetMainView(PlaneKind::Axial));
-    settle(rt, "corrected slice", 600, |s| {
-        s.previews
-            .current(crate::previews::PreviewKind::Corrections)
-            .is_some_and(|p| p.parameters["reconstruct_slice"] == true)
-            && s.split.is_some()
+    act(rt, UiAction::SetWorkspace(Workspace::Scans));
+    settle(rt, "scans page", 300, |s| {
+        s.model.planes.contains_key(&PlaneKind::Projection)
     });
-    // Closer in on the rings, which circle the rotation axis under the dividing line.
-    act(rt, UiAction::FitView);
-    act(
-        rt,
-        UiAction::Zoom {
-            factor: 2.2,
-            at: [0.5, 0.5],
-        },
-    );
-    settle(rt, "zoomed preview", 120, |s| s.split.is_some());
 }
 
-/// The Align step fitting everything, previewed on a binned copy.
-fn align(rt: &mut Runtime<AppState>, made: &Made) {
-    select(rt, &made.scan);
-    act(rt, UiAction::ShowStep(Step::Align));
-    act(rt, UiAction::FitView);
-    act(rt, UiAction::PreviewBinned);
-    settle(rt, "align preview", 1200, |s| {
-        s.model
-            .preview
-            .as_ref()
-            .is_some_and(|p| p.operation == "align_preview" && p.has_image)
+/// The Recipes page with Align open on its two ways.
+fn recipes(rt: &mut Runtime<AppState>, _made: &Made) {
+    act(rt, UiAction::SetWorkspace(Workspace::Recipes));
+    rt.update(|s, _| {
+        s.ui.recipe.open_step = s
+            .shown_recipe()
+            .and_then(|r| r.steps.iter().find(|step| step.operation == "align"))
+            .map(|step| step.id.clone());
     });
+    settle(rt, "recipes page", 60, |_| true);
 }
 
 /// The aligned volume in Explore: the planes cross at the balance staff, and the 3D view

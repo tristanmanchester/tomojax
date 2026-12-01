@@ -41,6 +41,35 @@ pub struct Expansion {
     pub results: Vec<Planned>,
 }
 
+impl Expansion {
+    /// Only the results `wanted` keeps, and the lines they need. A result that already
+    /// exists is not made again.
+    pub fn only(mut self, wanted: impl Fn(&Planned) -> bool) -> Self {
+        self.results.retain(|r| wanted(r));
+        let mut needed: std::collections::BTreeSet<String> =
+            self.results.iter().map(|r| r.line.clone()).collect();
+        for line in self.lines.iter().rev() {
+            let id = line["id"].as_str().unwrap_or_default();
+            if needed.contains(id)
+                && let Some(source) = line["command"]["operation"]["source"]["handle"].as_str()
+            {
+                needed.insert(source.to_owned());
+            }
+        }
+        self.lines
+            .retain(|l| needed.contains(l["id"].as_str().unwrap_or_default()));
+        for line in &mut self.lines {
+            let id = line["id"].as_str().unwrap_or_default().to_owned();
+            if !self.results.iter().any(|r| r.line == id)
+                && let Some(fields) = line.as_object_mut()
+            {
+                fields.remove("publish");
+            }
+        }
+        self
+    }
+}
+
 /// What an expansion needs besides the run: the job, the scan as captured, where results go,
 /// and whether the executor keeps fits and records (protocol E4).
 pub struct Target<'a> {
@@ -195,230 +224,143 @@ impl<'a> Script<'a> {
 
     /// The lines of one branch, and the results it makes.
     fn branch(&mut self, recipe: &Recipe, branch: &Combination, open: Node) -> Result<(), String> {
-        let frames = self.target.input.kind == "frames";
-        let recipe_last = recipe
-            .steps
-            .iter()
-            .rposition(|s| s.on && s.ways.iter().any(|w| w.on));
-        // What each step of the branch does, with the record it leaves.
-        let made: Vec<MadeStep> = branch
-            .0
-            .iter()
-            .map(|&(step, way)| {
-                let (step, way) = (&recipe.steps[step], &recipe.steps[step].ways[way]);
-                MadeStep {
-                    operation: step.operation.clone(),
-                    way: way.name.clone(),
-                    settings: match &way.doing {
-                        Doing::Settings(settings) => settings.clone(),
-                        Doing::Skip => Value::Null,
-                    },
-                }
-            })
-            .collect();
-        let done = |place: usize| !made[place].settings.is_null();
-        let group = |place: usize| recipe.steps[branch.0[place].0].group();
-        // The branch's result is made by its last step that is not skipped.
-        let end = (0..made.len())
-            .rev()
-            .find(|&p| done(p))
-            .ok_or("This run makes nothing: every step it reaches is skipped")?;
-        let stopped_after =
-            (Some(branch.0[end].0) != recipe_last).then(|| operation_title(&made[end].operation));
-        let mut found_by: Vec<String> = vec![];
-        let mut current = (open, "self");
-
-        // Corrections run together in one correct line, ended early where an output is kept.
-        let mut flat_dark = json!({});
-        let mut corrections: Vec<Value> = vec![];
-        for place in (0..made.len()).filter(|&p| group(p).corrects() && done(p)) {
-            let step = &made[place];
-            if step.operation == FLAT_DARK {
-                flat_dark = step.settings.clone();
-            } else if let Some(kind) = step.operation.strip_prefix(CORRECTION) {
-                let mut correction = if step.settings.is_object() {
-                    step.settings.clone()
-                } else {
-                    json!({})
-                };
-                correction["type"] = json!(kind);
-                corrections.push(correction);
-            }
-            if recipe.steps[branch.0[place].0].keep
-                && place != end
-                && let Some(node) = self.correct(&current, frames, &flat_dark, &corrections)
-            {
-                let name = format!(
-                    "{} · {}",
-                    recipe.name(&prefix(branch, place)),
-                    operation_title(&step.operation)
-                );
-                self.save(
-                    name,
-                    &made[..=place],
-                    &node,
-                    "self",
-                    true,
-                    &found_by,
-                    Some(operation_title(&step.operation)),
-                )?;
-            }
-        }
-        if let Some(node) = self.correct(&current, frames, &flat_dark, &corrections) {
-            current = (node, "self");
-        }
-        if group(end).corrects() {
-            if current.0.id.ends_with(".open") {
-                return Err(
-                    "This run makes nothing: a corrected scan with no corrections to apply".into(),
-                );
-            }
-            let planned = self.plan(
-                recipe.name(branch),
-                &made,
-                &found_by,
-                ".nxs",
-                true,
-                stopped_after,
-            );
-            let mut operation = json!({"path": planned.path, "slices": self.run.extent.slices(), "include_scan": true, "force": true});
-            self.record_field(&mut operation, &planned);
-            let node = self.line(
-                "save",
-                Self::run("save", operation),
-                Some((&current.0, current.1)),
-            );
-            self.publish(&node, planned);
+        let mut b = Branch::new(recipe, branch, self.target, open)?;
+        if self.corrections(&mut b)? {
             return Ok(());
         }
-
-        for place in (0..made.len()).filter(|&p| !group(p).corrects() && done(p)) {
-            let step = &made[place];
-            let keep = recipe.steps[branch.0[place].0].keep && place != end;
-            match group(place) {
-                Group::Align => {
-                    let node = self.line(
-                        "align",
-                        Self::run("align", step.settings.clone()),
-                        Some((&current.0, current.1)),
-                    );
-                    found_by.push(node.id.clone());
-                    if keep {
-                        let name = format!("{} · Align", recipe.name(&prefix(branch, place)));
-                        self.save(
-                            name,
-                            &made[..=place],
-                            &node,
-                            "self",
-                            false,
-                            &found_by,
-                            Some("Align".into()),
-                        )?;
-                    }
-                    current = (node, "scan");
-                    if place == end {
-                        // An alignment is looked at as the extent's slices, reconstructed directly.
-                        let planned = self.plan(
-                            recipe.name(branch),
-                            &made,
-                            &found_by,
-                            ".nxs",
-                            false,
-                            stopped_after.clone(),
-                        );
-                        let mut operation = json!({"method": "fbp", "slices": self.run.extent.slices(), "path": planned.path, "force": true});
-                        self.record_field(&mut operation, &planned);
-                        let node = self.line(
-                            "reconstruct",
-                            Self::run("reconstruct", operation),
-                            Some((&current.0, current.1)),
-                        );
-                        self.publish(&node, planned);
-                    }
-                }
-                Group::Reconstruct => {
-                    let mut operation = if step.settings.is_object() {
-                        step.settings.clone()
-                    } else {
-                        json!({})
-                    };
-                    operation["slices"] = self.run.extent.slices();
-                    if place == end {
-                        // The reconstruction is the result, written straight into its file.
-                        let planned = self.plan(
-                            recipe.name(branch),
-                            &made,
-                            &found_by,
-                            ".nxs",
-                            false,
-                            stopped_after.clone(),
-                        );
-                        operation["path"] = json!(planned.path);
-                        operation["force"] = json!(true);
-                        self.record_field(&mut operation, &planned);
-                        let node = self.line(
-                            "reconstruct",
-                            Self::run("reconstruct", operation),
-                            Some((&current.0, current.1)),
-                        );
-                        self.publish(&node, planned);
-                    } else {
-                        let node = self.line(
-                            "reconstruct",
-                            Self::run("reconstruct", operation),
-                            Some((&current.0, current.1)),
-                        );
-                        if keep {
-                            let name =
-                                format!("{} · Reconstruct", recipe.name(&prefix(branch, place)));
-                            self.save(
-                                name,
-                                &made[..=place],
-                                &node,
-                                "self",
-                                false,
-                                &found_by,
-                                Some("Reconstruct".into()),
-                            )?;
-                        }
-                        current = (node, "self");
-                    }
-                }
-                Group::Export => {
-                    if current.1 != "self" || !current.0.id.ends_with("-reconstruct") {
-                        return Err("Saving as files needs a reconstruction before it".into());
-                    }
-                    let mut operation = if step.settings.is_object() {
-                        step.settings.clone()
-                    } else {
-                        json!({})
-                    };
-                    let suffix = operation
-                        .as_object_mut()
-                        .and_then(|o| o.remove("suffix"))
-                        .and_then(|s| s.as_str().map(str::to_owned))
-                        .unwrap_or_else(|| ".tif".into());
-                    let planned = self.plan(
-                        recipe.name(branch),
-                        &made,
-                        &found_by,
-                        &suffix,
-                        false,
-                        stopped_after.clone(),
-                    );
-                    operation["path"] = json!(planned.path);
-                    operation["force"] = json!(true);
-                    self.record_field(&mut operation, &planned);
-                    let node = self.line(
-                        "export",
-                        Self::run("export", operation),
-                        Some((&current.0, current.1)),
-                    );
-                    self.publish(&node, planned);
-                }
+        let later: Vec<usize> = (0..b.made.len())
+            .filter(|&p| !b.group(p).corrects() && b.done(p))
+            .collect();
+        for place in later {
+            match b.group(place) {
+                Group::Align => self.align(&mut b, place)?,
+                Group::Reconstruct => self.reconstruct(&mut b, place)?,
+                Group::Export => self.export(&mut b, place)?,
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    /// The branch's corrections, run together in one correct line that ends early where an
+    /// output is kept. Returns whether the branch ends with them.
+    fn corrections(&mut self, b: &mut Branch<'_>) -> Result<bool, String> {
+        let frames = self.target.input.kind == "frames";
+        let mut flat_dark = json!({});
+        let mut corrections: Vec<Value> = vec![];
+        for place in (0..b.made.len()).filter(|&p| b.group(p).corrects() && b.done(p)) {
+            let step = &b.made[place];
+            if step.operation == FLAT_DARK {
+                flat_dark = step.settings.clone();
+            } else if let Some(kind) = step.operation.strip_prefix(CORRECTION) {
+                let mut correction = settings_object(&step.settings);
+                correction["type"] = json!(kind);
+                corrections.push(correction);
+            }
+            if b.keep(place)
+                && let Some(node) = self.correct(&b.current, frames, &flat_dark, &corrections)
+            {
+                self.save(b, place, &node, true)?;
+            }
+        }
+        if let Some(node) = self.correct(&b.current, frames, &flat_dark, &corrections) {
+            b.current = (node, "self");
+        }
+        if !b.group(b.end).corrects() {
+            return Ok(false);
+        }
+        if b.current.0.id.ends_with(".open") {
+            return Err(
+                "This run makes nothing: a corrected scan with no corrections to apply".into(),
+            );
+        }
+        let planned = self.result(b, ".nxs", true);
+        let mut operation = json!({"path": planned.path, "slices": self.run.extent.slices(), "include_scan": true, "force": true});
+        self.record_field(&mut operation, &planned);
+        let node = self.line(
+            "save",
+            Self::run("save", operation),
+            Some((&b.current.0, b.current.1)),
+        );
+        self.publish(&node, planned);
+        Ok(true)
+    }
+
+    fn align(&mut self, b: &mut Branch<'_>, place: usize) -> Result<(), String> {
+        let node = self.line(
+            "align",
+            Self::run("align", b.made[place].settings.clone()),
+            Some((&b.current.0, b.current.1)),
+        );
+        b.found_by.push(node.id.clone());
+        if b.keep(place) {
+            self.save(b, place, &node, false)?;
+        }
+        b.current = (node, "scan");
+        if place == b.end {
+            // An alignment is looked at as the extent's slices, reconstructed directly.
+            let planned = self.result(b, ".nxs", false);
+            let mut operation = json!({"method": "fbp", "slices": self.run.extent.slices(), "path": planned.path, "force": true});
+            self.record_field(&mut operation, &planned);
+            let node = self.line(
+                "reconstruct",
+                Self::run("reconstruct", operation),
+                Some((&b.current.0, b.current.1)),
+            );
+            self.publish(&node, planned);
+        }
+        Ok(())
+    }
+
+    fn reconstruct(&mut self, b: &mut Branch<'_>, place: usize) -> Result<(), String> {
+        let mut operation = settings_object(&b.made[place].settings);
+        operation["slices"] = self.run.extent.slices();
+        if place != b.end {
+            let node = self.line(
+                "reconstruct",
+                Self::run("reconstruct", operation),
+                Some((&b.current.0, b.current.1)),
+            );
+            if b.keep(place) {
+                self.save(b, place, &node, false)?;
+            }
+            b.current = (node, "self");
+            return Ok(());
+        }
+        // The reconstruction is the result, written straight into its file.
+        let planned = self.result(b, ".nxs", false);
+        operation["path"] = json!(planned.path);
+        operation["force"] = json!(true);
+        self.record_field(&mut operation, &planned);
+        let node = self.line(
+            "reconstruct",
+            Self::run("reconstruct", operation),
+            Some((&b.current.0, b.current.1)),
+        );
+        self.publish(&node, planned);
+        Ok(())
+    }
+
+    fn export(&mut self, b: &mut Branch<'_>, place: usize) -> Result<(), String> {
+        if b.current.1 != "self" || !b.current.0.id.ends_with("-reconstruct") {
+            return Err("Saving as files needs a reconstruction before it".into());
+        }
+        let mut operation = settings_object(&b.made[place].settings);
+        let suffix = operation
+            .as_object_mut()
+            .and_then(|o| o.remove("suffix"))
+            .and_then(|s| s.as_str().map(str::to_owned))
+            .unwrap_or_else(|| ".tif".into());
+        let planned = self.result(b, &suffix, false);
+        operation["path"] = json!(planned.path);
+        operation["force"] = json!(true);
+        self.record_field(&mut operation, &planned);
+        let node = self.line(
+            "export",
+            Self::run("export", operation),
+            Some((&b.current.0, b.current.1)),
+        );
+        self.publish(&node, planned);
         Ok(())
     }
 
@@ -448,26 +390,43 @@ impl<'a> Script<'a> {
     }
 
     /// Save a step's output that a later step also uses ("Keep output").
-    #[allow(clippy::too_many_arguments)]
     fn save(
         &mut self,
-        name: String,
-        made: &[MadeStep],
+        b: &Branch<'_>,
+        place: usize,
         node: &Node,
-        member: &str,
         rows: bool,
-        found_by: &[String],
-        after: Option<String>,
     ) -> Result<(), String> {
-        let planned = self.plan(name, made, found_by, ".nxs", rows, after);
+        let title = operation_title(&b.made[place].operation);
+        let name = format!("{} · {title}", b.recipe.name(&prefix(b.combination, place)));
+        let planned = self.plan(
+            name,
+            &b.made[..=place],
+            &b.found_by,
+            ".nxs",
+            rows,
+            Some(title),
+        );
         let mut operation = json!({"path": planned.path, "include_scan": true, "force": true});
         if rows {
             operation["slices"] = self.run.extent.slices();
         }
         self.record_field(&mut operation, &planned);
-        let saved = self.line("save", Self::run("save", operation), Some((node, member)));
+        let saved = self.line("save", Self::run("save", operation), Some((node, "self")));
         self.publish(&saved, planned);
         Ok(())
+    }
+
+    /// The branch's own result.
+    fn result(&mut self, b: &Branch<'_>, suffix: &str, rows: bool) -> Planned {
+        self.plan(
+            b.recipe.name(b.combination),
+            &b.made,
+            &b.found_by,
+            suffix,
+            rows,
+            b.stopped_after.clone(),
+        )
     }
 
     /// A result to make: its key, name and file. Skipped steps are part of its record but not
@@ -537,6 +496,112 @@ impl<'a> Script<'a> {
             self.results.push(planned);
         }
     }
+}
+
+/// One branch of a run as it is written: what each of its steps does, the step that makes
+/// its result, and the line the next step reads.
+struct Branch<'r> {
+    recipe: &'r Recipe,
+    combination: &'r Combination,
+    made: Vec<MadeStep>,
+    /// The last step that is not skipped, which makes the result.
+    end: usize,
+    stopped_after: Option<String>,
+    /// The alignment lines so far, whose findings the results' records carry.
+    found_by: Vec<String>,
+    current: (Node, &'static str),
+}
+
+impl<'r> Branch<'r> {
+    fn new(
+        recipe: &'r Recipe,
+        combination: &'r Combination,
+        target: &Target<'_>,
+        open: Node,
+    ) -> Result<Self, String> {
+        // A scan that pins its centre is not fitted for it again.
+        let pins_centre = target
+            .input
+            .open_parameters
+            .pointer("/geometry/detector_center")
+            .is_some_and(|c| !c.is_null());
+        let made: Vec<MadeStep> = combination
+            .0
+            .iter()
+            .map(|&(step, way)| {
+                let (step, way) = (&recipe.steps[step], &recipe.steps[step].ways[way]);
+                let mut settings = match &way.doing {
+                    Doing::Settings(settings) => settings.clone(),
+                    Doing::Skip => Value::Null,
+                };
+                if step.operation == "align" && pins_centre {
+                    settings = unpinned(settings);
+                }
+                MadeStep {
+                    operation: step.operation.clone(),
+                    way: way.name.clone(),
+                    settings,
+                }
+            })
+            .collect();
+        let end = (0..made.len())
+            .rev()
+            .find(|&p| !made[p].settings.is_null())
+            .ok_or("This run makes nothing: every step it reaches is skipped")?;
+        let recipe_last = recipe
+            .steps
+            .iter()
+            .rposition(|s| s.on && s.ways.iter().any(|w| w.on));
+        let stopped_after = (Some(combination.0[end].0) != recipe_last)
+            .then(|| operation_title(&made[end].operation));
+        Ok(Self {
+            recipe,
+            combination,
+            made,
+            end,
+            stopped_after,
+            found_by: vec![],
+            current: (open, "self"),
+        })
+    }
+
+    fn done(&self, place: usize) -> bool {
+        !self.made[place].settings.is_null()
+    }
+
+    fn group(&self, place: usize) -> Group {
+        self.recipe.steps[self.combination.0[place].0].group()
+    }
+
+    /// Whether a step's output is saved besides the result that uses it.
+    fn keep(&self, place: usize) -> bool {
+        self.recipe.steps[self.combination.0[place].0].keep && place != self.end
+    }
+}
+
+/// A step's settings as an object to add the run's own fields to.
+fn settings_object(settings: &Value) -> Value {
+    if settings.is_object() {
+        settings.clone()
+    } else {
+        json!({})
+    }
+}
+
+/// An alignment for a scan that pins its centre: the centre is not fitted again, and an
+/// alignment that fitted only the centre is no step.
+fn unpinned(mut settings: Value) -> Value {
+    match &mut settings["fit"] {
+        Value::Array(parts) => parts.retain(|p| p != "center"),
+        fit if fit == "center" => *fit = json!([]),
+        _ => {}
+    }
+    let fits = match &settings["fit"] {
+        Value::Array(parts) => !parts.is_empty(),
+        Value::String(one) => !one.is_empty(),
+        _ => false,
+    };
+    if fits { settings } else { Value::Null }
 }
 
 /// The branch up to and including `place`, for naming an output kept there.
@@ -833,6 +898,66 @@ mod tests {
         let last = &kept.lines.last().unwrap()["command"]["operation"];
         assert_eq!(last["result"]["run_id"], json!(run.id));
         assert_eq!(last["result"]["steps"][1]["way"], "Centre only");
+    }
+
+    #[test]
+    fn a_scan_that_pins_its_centre_is_not_fitted_again() {
+        let run = Run::new(&Recipe::usual(), vec![], Extent::Whole, None, Where::Queue);
+        let mut input = scan("frames");
+        input.open_parameters = json!({"geometry": {"detector_center": [1.5, 0.0]}});
+        let results = PathBuf::from("/r");
+        let taken = |_: &str| false;
+        let target = Target {
+            job: "j",
+            input: &input,
+            results: &results,
+            fit_store: false,
+            taken: &taken,
+        };
+        let e = expand(&run, &target).unwrap();
+        assert_eq!(ops(&e), ["open", "correct", "reconstruct"]);
+        assert_eq!(e.results[0].steps[1].settings, Value::Null);
+    }
+
+    #[test]
+    fn results_already_made_are_left_out_with_the_lines_only_they_need() {
+        let recipe = usual_with_branches();
+        let run = Run::new(
+            &recipe,
+            vec![],
+            Extent::Middle { count: 20 },
+            None,
+            Where::Session,
+        );
+        let all = expanded(&run, "frames", false);
+        let made: Vec<String> = all
+            .results
+            .iter()
+            .filter(|r| r.name.starts_with("Rings left in"))
+            .map(|r| r.key.clone())
+            .collect();
+        let rest = expanded(&run, "frames", false).only(|r| !made.contains(&r.key));
+        assert_eq!(rest.results.len(), 4);
+        // The rings-left-in branch's correction and alignments are not needed any more.
+        assert_eq!(
+            ops(&rest),
+            [
+                "open",
+                "correct",
+                "align",
+                "reconstruct",
+                "reconstruct",
+                "align",
+                "reconstruct",
+                "reconstruct"
+            ]
+        );
+        assert_eq!(
+            rest.lines.iter().filter(|l| l["publish"] == true).count(),
+            4
+        );
+        let none = expanded(&run, "frames", false).only(|_| false);
+        assert!(none.lines.is_empty() && none.results.is_empty());
     }
 
     #[test]

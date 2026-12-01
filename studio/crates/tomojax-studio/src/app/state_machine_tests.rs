@@ -35,7 +35,8 @@ enum Step {
 
 fn step() -> impl Strategy<Value = Step> {
     let workspace = prop_oneof![
-        Just(Workspace::Prepare),
+        Just(Workspace::Scans),
+        Just(Workspace::Recipes),
         Just(Workspace::Reconstruct),
         Just(Workspace::Explore),
         Just(Workspace::Jobs),

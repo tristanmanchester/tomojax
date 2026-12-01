@@ -35,11 +35,7 @@ impl AppState {
             spatial && registered_plane_kind(array) == Some(plane)
         };
         arrays
-            .get(if self.preview_curtain() {
-                "after"
-            } else {
-                &self.ui.preview_array
-            })
+            .get(&self.ui.preview_array)
             .filter(shows)
             .or_else(|| arrays.values().find(shows))
     }
@@ -87,11 +83,7 @@ impl AppState {
                 .preview_context
                 .shown
                 .arrays()?
-                .get(if self.preview_curtain() {
-                    "after"
-                } else {
-                    &self.ui.preview_array
-                })
+                .get(&self.ui.preview_array)
                 .filter(|a| a.axes.first().is_some_and(|axis| axis.name == "view"));
         }
         let project = self.project.as_ref()?;
@@ -283,11 +275,6 @@ impl AppState {
             }
         }
         self.refresh_projection_views();
-        if self.preview_curtain() {
-            self.request_before();
-            self.refresh_plane_model();
-            return;
-        }
         // Both sides show the same index, so it is clamped to the shorter volume.
         let plane_axis = self.ui.compare_plane.axis().unwrap_or(0);
         let compared = self.compared_volumes(plane_axis);
@@ -430,7 +417,7 @@ impl AppState {
             slot
         };
         let data = self.imaging.plane(slot)?;
-        Some(if slot == 7 || self.preview_curtain() {
+        Some(if slot == 7 {
             data.statistics.window
         } else {
             self.window.applied().unwrap_or(data.statistics.window)
@@ -797,13 +784,10 @@ impl AppState {
         self.model.selected_assets = context.selected.clone();
         [self.model.compare_left, self.model.compare_right] = context.compare.clone();
         self.views = context.views.clone();
-        self.ui.workspace = match context.workspace.as_str() {
-            "Prepare" => Workspace::Prepare,
-            "Reconstruct" => Workspace::Reconstruct,
-            "Compare" => Workspace::Compare,
-            "Jobs" => Workspace::Jobs,
-            _ => Workspace::Explore,
-        };
+        self.ui.workspace = Workspace::ALL
+            .into_iter()
+            .find(|w| format!("{w:?}") == context.workspace)
+            .unwrap_or(Workspace::Explore);
         self.restore_submission_drafts(context);
         self.restore_view(context);
         self.set_operation(
@@ -910,7 +894,7 @@ impl AppState {
         self.ui.activity.show(jobs);
     }
 
-    pub(super) fn refresh_model(&mut self) {
+    pub(crate) fn refresh_model(&mut self) {
         self.model.preview_choices = self.preview_choices();
         self.model.project = self.project.as_ref().map(|p| ProjectView {
             name: p.document.name.clone(),
@@ -1034,32 +1018,6 @@ impl AppState {
                 })
             })
             .collect();
-        self.model.recipes = self
-            .project
-            .as_ref()
-            .map(|p| {
-                p.document
-                    .recipes
-                    .iter()
-                    .map(|r| RecipeView {
-                        id: r.id.clone(),
-                        name: r.name.clone(),
-                        operation: r.operation.clone(),
-                        summary: r
-                            .parameters
-                            .as_object()
-                            .map(|o| {
-                                o.iter()
-                                    .take(3)
-                                    .map(|(k, v)| format!("{k}: {v}"))
-                                    .collect::<Vec<_>>()
-                                    .join(" · ")
-                            })
-                            .unwrap_or_default(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         if let Some(project) = &self.project {
             self.ui.activity.observe(&project.document.jobs);
         }

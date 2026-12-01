@@ -12,8 +12,6 @@ impl AppState {
         {
             return Err("This scan or result is no longer in the project".into());
         }
-        // The form holds the previous scan's step settings until it changes scan.
-        self.keep_step_settings();
         if !extend {
             self.model.selected_assets.clear();
         }
@@ -25,21 +23,16 @@ impl AppState {
             self.model.selected_assets.insert(id.clone());
             self.activate(id);
         }
-        // A scan opens on its recipe in Process, and a result in Explore.
+        // A scan opens on its Scans page; a result from elsewhere opens in Explore.
         if !extend {
-            let scan = self.recipe_scan().is_some();
+            let scan = self.active_scan().is_some();
             match self.ui.workspace {
-                Workspace::Explore if scan => self.set_workspace(Workspace::Prepare),
-                Workspace::Prepare | Workspace::Reconstruct if !scan => {
+                Workspace::Explore if scan => self.set_workspace(Workspace::Scans),
+                Workspace::Scans if self.page_scan().is_none() => {
                     self.set_workspace(Workspace::Explore);
                 }
                 _ => {}
             }
-        }
-        if let Some(step) = studio_core::recipe::Step::of_operation(&self.ui.operation)
-            && self.recipe_scan().is_some()
-        {
-            self.load_step(step);
         }
         Ok(())
     }
@@ -98,7 +91,7 @@ impl AppState {
         if curtain_moved {
             self.refresh_split();
         }
-        if window_change && (self.ui.compare_mode == CompareMode::Split || self.preview_curtain()) {
+        if window_change && self.ui.compare_mode == CompareMode::Split {
             self.refresh_plane_model();
         }
         if !display_only {
@@ -117,9 +110,8 @@ impl AppState {
     fn set_detector_index(&mut self, kind: PlaneKind, index: usize) {
         let axis = usize::from(kind == PlaneKind::Sinogram);
         let count = self
-            .correction_cursor(kind)
-            .map(|(_, count)| count)
-            .or_else(|| self.active_projections()?.shape.get(axis).copied())
+            .active_projections()
+            .and_then(|p| p.shape.get(axis).copied())
             .unwrap_or(1);
         let index = index.min(count.saturating_sub(1));
         if kind == PlaneKind::Sinogram {
@@ -218,14 +210,6 @@ impl AppState {
                 self.image_key.clear();
                 self.mark_dirty();
             }
-            UiAction::RemoveRecipe(id) => {
-                let project = self
-                    .project
-                    .as_mut()
-                    .ok_or("Create or open a project first")?;
-                project.document.recipes.retain(|recipe| recipe.id != id);
-                self.mark_dirty();
-            }
             UiAction::RelinkAsset(id) => {
                 // An acquisition imported as a folder (a TIFF stack, frames beside a
                 // header) is reconnected by choosing its folder.
@@ -272,12 +256,6 @@ impl AppState {
                 if !center.is_finite() {
                     return Err("Enter a number for the center offset".into());
                 }
-                // A recipe's Align step previews its own trial centre.
-                if self.current_step() == Some(studio_core::recipe::Step::Align) {
-                    self.ui.align_center = center;
-                    self.poll_interactive();
-                    return Ok(());
-                }
                 self.ui
                     .parameter_edits
                     .get_mut("centers")
@@ -285,19 +263,10 @@ impl AppState {
                     .replace_text(json!([center]).to_string());
                 self.poll_interactive();
             }
-            action @ (UiAction::SaveRecipe
-            | UiAction::ApplyRecipe(_)
-            | UiAction::EditResultStep(_)
-            | UiAction::ShowStep(_)
-            | UiAction::RunRecipe
-            | UiAction::RevertRecipe
-            | UiAction::SaveRecipeAs
-            | UiAction::UpdateRecipe
-            | UiAction::UseRecipe(_)
-            | UiAction::SetAlignFit(_)
-            | UiAction::PinCentre
-            | UiAction::PreviewBinned
-            | UiAction::SetGeometryKind(_)) => self.recipe_action(action)?,
+            UiAction::Run(action) => self.run_action(action)?,
+            UiAction::Recipe(action) => self.recipe_edit(action)?,
+            UiAction::PinCentre(column) => self.pin_centre(column)?,
+            UiAction::SetGeometryKind(kind) => self.ui.geometry.kind = kind,
             UiAction::PauseJob(id) => self.control_job(&id, "pause")?,
             UiAction::ResumeJob(id) => self.control_job(&id, "resume")?,
             UiAction::CancelJob(id) => self.control_job(&id, "cancel")?,
@@ -554,7 +523,7 @@ impl AppState {
 
     /// Show `operation`'s form in its workspace, keeping the draft when it is already open.
     fn open_operation(&mut self, operation: &str) {
-        self.set_workspace(Workspace::for_operation(operation));
+        self.set_workspace(Workspace::Reconstruct);
         self.ui.inspector_open = true;
         if self.ui.operation != operation {
             self.set_operation(operation, None);
@@ -590,18 +559,8 @@ impl AppState {
         if let Some(page) = id.strip_prefix("help:") {
             return open_docs(&format!("{page}/"), tx);
         }
-        if let Some(step) = ["step-1", "step-2", "step-3", "step-4", "step-5"]
-            .iter()
-            .position(|&key| key == id)
-        {
-            if self.recipe_scan().is_none() {
-                return Ok(());
-            }
-            self.ui.inspector_open = true;
-            return self.action(UiAction::ShowStep(studio_core::recipe::Step::ALL[step]), tx);
-        }
         let action = match id {
-            "run-recipe" => UiAction::RunRecipe,
+            "run" => UiAction::Run(super::scans::RunAction::Start),
             "previous-row" | "next-row" => return self.move_sidebar(id, tx),
             "new" => UiAction::NewProject,
             "open" => UiAction::OpenProject,
@@ -614,7 +573,8 @@ impl AppState {
                 self.ask(super::asking::Ask::Open, tx);
                 return Ok(());
             }
-            "prepare" => UiAction::SetWorkspace(Workspace::Prepare),
+            "scans" => UiAction::SetWorkspace(Workspace::Scans),
+            "recipes" => UiAction::SetWorkspace(Workspace::Recipes),
             "reconstruct" => UiAction::SetWorkspace(Workspace::Reconstruct),
             "explore" => UiAction::SetWorkspace(Workspace::Explore),
             "compare" => UiAction::SetWorkspace(Workspace::Compare),
@@ -720,7 +680,6 @@ impl AppState {
         self.remember_view();
         self.ui.volume_mode = mode;
         self.ui.main_view = match (mode, plane) {
-            (_, plane) if self.current_step().is_some() => plane,
             (VolumeMode::ThreeD, _) => PlaneKind::Volume,
             (VolumeMode::Planes | VolumeMode::Both, PlaneKind::Volume) => PlaneKind::Axial,
             (_, plane) => plane,

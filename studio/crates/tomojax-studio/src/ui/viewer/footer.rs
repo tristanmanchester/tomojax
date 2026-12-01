@@ -30,8 +30,6 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
     }
     let (count, index) = if state.ui.workspace == Workspace::Compare {
         (state.model.comparison_count, state.model.comparison_index)
-    } else if let Some((index, count)) = state.correction_cursor(kind) {
-        (count, index)
     } else {
         (info.map_or(0, |p| p.count), info.map_or(0, |p| p.index))
     };
@@ -49,7 +47,7 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
     };
     // With no image yet the slider keeps its place but shows nothing to read.
     let shown = if count > 0 { 1. } else { 0. };
-    let mut footer = col()
+    col()
         .px(15.)
         .py(7.)
         .fill(canvas_bg())
@@ -75,9 +73,5 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
                     UiAction::SetSinogramRow(index)
                 }
             },
-        ));
-    if main && let Some(note) = state.frame_omissions() {
-        footer = footer.child(label(note, 11., canvas_muted()));
-    }
-    footer
+        ))
 }

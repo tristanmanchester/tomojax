@@ -603,6 +603,14 @@ pub fn choice(field: &str, value: &str) -> Option<&'static str> {
         .map(|&(.., name)| name)
 }
 
+/// Every named choice of a field, as (value, name).
+pub fn choices(field: &str) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    CHOICES
+        .iter()
+        .filter(move |(f, ..)| *f == field)
+        .map(|&(_, value, name)| (value, name))
+}
+
 /// The message a required setting shows while it is empty.
 pub fn missing(name: &str) -> Option<&'static str> {
     MISSING

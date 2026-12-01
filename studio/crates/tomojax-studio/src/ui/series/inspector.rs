@@ -133,36 +133,22 @@ fn selection(
     body
 }
 
-/// The recipe every scan of the series runs.
+/// The recipe every scan of the series runs; the project's first until one is picked.
 fn recipe(series: &Series, doc: &Document) -> El {
-    let mut choices = col()
-        .role("radiogroup")
-        .label("Recipe")
-        .gap(4.)
-        .w_full()
-        .child(
-            choice_with(
-                "series-default",
-                "Defaults",
-                series.recipe.is_none(),
-                true,
-                |s, _| s.change_series_recipe(None),
-            )
-            .w_full(),
-        );
-    for recipe in doc
-        .recipes
-        .iter()
-        .filter(|r| r.operation == studio_core::recipe::RUN)
-    {
+    let mut choices = col().role("radiogroup").label("Recipe").gap(4.).w_full();
+    let picked = series
+        .recipe
+        .as_deref()
+        .or_else(|| doc.recipes.first().map(|r| r.id.as_str()));
+    for recipe in &doc.recipes {
         let id = recipe.id.clone();
         choices = choices.child(
             choice_with(
                 &format!("series-recipe-{id}"),
                 &recipe.name,
-                series.recipe.as_ref() == Some(&id),
+                picked == Some(id.as_str()),
                 true,
-                move |s, _| s.change_series_recipe(Some(id.clone())),
+                move |s, _| s.change_series_recipe(id.clone()),
             )
             .w_full(),
         );

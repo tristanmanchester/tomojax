@@ -107,16 +107,18 @@ impl Service {
         script: &[Value],
         options: &[String],
         request: Option<&Resources>,
+        session: bool,
     ) -> io::Result<Value> {
         let dir = std::path::absolute(dir)?;
         if dir.join("launch").try_exists()? {
             publish_script(&dir, script)?;
             return status(&dir);
         }
-        let launcher = if script.iter().any(|line| line["command"]["type"] == "run") {
-            self.launcher
-        } else {
+        // Opening and inspecting always run in the session; work runs there when asked.
+        let launcher = if session || !script.iter().any(|line| line["command"]["type"] == "run") {
             Launcher::Inline
+        } else {
+            self.launcher
         };
         let defaults = merged(&self.resources, options)?;
         let allocation = match (launcher, request) {

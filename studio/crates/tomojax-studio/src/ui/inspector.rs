@@ -26,7 +26,8 @@ pub fn view(state: &AppState) -> El {
             .child(separator());
     }
     body = body.child(match state.ui.workspace {
-        Workspace::Prepare | Workspace::Reconstruct => processing(state),
+        Workspace::Reconstruct => processing(state),
+        Workspace::Scans | Workspace::Recipes => el(),
         Workspace::Explore => explore(state),
         Workspace::Compare => comparison(state),
         Workspace::Jobs => el(),
@@ -38,28 +39,11 @@ fn processing(state: &AppState) -> El {
     if waiting_for_a_scan(state) {
         return no_scan(state);
     }
-    let mut body = col().gap(18.).w_full();
-    if state.current_step().is_none() {
-        body = body.child(operation_selector(state));
-    } else {
-        body = body.child(display_section(state)).child(separator());
-    }
-    let step = state.current_step();
-    if step == Some(studio_core::recipe::Step::Load) {
-        return body.child(super::steps::load_section(state));
-    }
+    let mut body = col().gap(18.).w_full().child(operation_selector(state));
     if state.ui.operation == "open" {
         body = body.child(import_controls(state));
     }
-    // A recipe step's run panel already says when TomoJAX is busy or away; the step speaks
-    // up here only about a setting to fix.
-    if step.is_none() || state.model.validation.phase == Phase::Invalid {
-        body = body.child(validation_summary(state));
-    }
-    let aligning = state.current_step() == Some(studio_core::recipe::Step::Align);
-    if aligning {
-        body = body.child(super::steps::align_presets(state));
-    }
+    body = body.child(validation_summary(state));
     if state.model.preview.is_some() {
         body = body.child(super::preview::controls(state));
     }
@@ -67,10 +51,6 @@ fn processing(state: &AppState) -> El {
     let mut advanced = 0;
     for parameter in &state.model.parameters {
         if !crate::forms::applies(&state.ui, &state.catalog, &parameter.name) {
-            continue;
-        }
-        // The presets and Customise list set these.
-        if aligning && matches!(parameter.name.as_str(), "fit" | "motion") {
             continue;
         }
         if state.advanced_parameter(parameter) {
@@ -117,11 +97,7 @@ fn processing(state: &AppState) -> El {
             .child(separator())
             .child(property("Selected inputs", selection.to_string()));
     }
-    // A step's recipe menu saves and shares its settings.
-    if step.is_some() {
-        return body;
-    }
-    body.child(separator()).child(reuse(state))
+    body
 }
 
 /// Add files or a folder of scans, copied into the project or left where they are.
@@ -160,32 +136,6 @@ fn import_controls(state: &AppState) -> El {
             true,
             |s, _| s.ui.import_copy = !s.ui.import_copy,
         ))
-}
-
-/// Save the form's settings as a recipe to use again.
-fn reuse(state: &AppState) -> El {
-    section(
-        "Reuse these settings",
-        col()
-            .gap(10.)
-            .child(field(
-                "recipe-name",
-                &state.ui.recipe_name,
-                "Recipe name",
-                "",
-                |s| &mut s.ui.recipe_name,
-            ))
-            .child(
-                action_button(
-                    "save-recipe",
-                    "Save recipe",
-                    false,
-                    state.model.backend.ready,
-                    UiAction::SaveRecipe,
-                )
-                .w_full(),
-            ),
-    )
 }
 
 fn operation_selector(state: &AppState) -> El {
@@ -689,15 +639,13 @@ mod display;
 use display::{display_section, histogram};
 mod plan;
 use plan::plan_details;
-/// What Process shows before there is a scan to show.
+/// What One operation shows before there is a scan to show.
 fn no_scan(state: &AppState) -> El {
     col()
         .key("process-empty")
         .gap(12.)
         .w_full()
-        .child(help(
-            "Add a scan to start. Its recipe appears here: Load, Correct, Align, Reconstruct and Export, each with a preview.",
-        ))
+        .child(help("Add a scan to start."))
         .child(
             action_button(
                 "inspector-add-scans",
@@ -710,9 +658,9 @@ fn no_scan(state: &AppState) -> El {
         )
 }
 
-/// Process with no scan to show: the old open form has nothing to open.
+/// One operation with no scan to show: the open form has nothing to open.
 pub(super) fn waiting_for_a_scan(state: &AppState) -> bool {
-    state.current_step().is_none() && state.recipe_scan().is_none() && state.ui.operation == "open"
+    state.active_scan().is_none() && state.ui.operation == "open"
 }
 
 mod footer;
@@ -736,7 +684,7 @@ mod tests {
             ..Default::default()
         });
         state.model.backend.ready = true;
-        state.ui.workspace = Workspace::Prepare;
+        state.ui.workspace = Workspace::Reconstruct;
         state.ui.main_view = PlaneKind::Axial;
         state.set_operation("slice", None);
         state.model.preview = Some(PreviewView {

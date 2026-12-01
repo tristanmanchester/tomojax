@@ -180,11 +180,6 @@ fn order(steps: &[Value]) -> String {
     format!("Runs in this order: {}", names.join(", "))
 }
 
-/// A correction type's name in words: `BeamHardening` → `Beam hardening`.
-pub fn step_name(kind: &str) -> String {
-    words(kind)
-}
-
 fn words(kind: &str) -> String {
     let mut text = String::new();
     for (i, c) in kind.chars().enumerate() {

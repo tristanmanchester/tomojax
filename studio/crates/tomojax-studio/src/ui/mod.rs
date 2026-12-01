@@ -2,6 +2,7 @@
 mod activity;
 mod asking;
 mod carbon;
+mod chip;
 mod closing;
 #[cfg(test)]
 mod control_keys_tests;
@@ -23,12 +24,13 @@ mod overlays;
 mod plane_inspector;
 mod preview;
 mod progress;
+mod recipes;
 mod resources;
+pub(crate) mod scans;
 mod series;
 mod shortcuts;
 mod stack;
 mod status;
-pub mod steps;
 #[cfg(test)]
 mod tests;
 pub mod tokens;
@@ -38,7 +40,7 @@ mod welcome;
 
 use crate::AppState;
 use controls::*;
-pub(crate) use format::{compact_number, coordinate, time_left, unit_name};
+pub(crate) use format::{compact_number, coordinate, time_left, unit_name, when};
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
 use tokens::*;
@@ -50,12 +52,20 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .layout_with("studio-root", |r| r[2] < 1320.)
         .unwrap_or(false);
     let mut body = row().grow(1.).min_h(0.).min_w(0.).w_full();
-    if state.model.project.is_some() && state.ui.tree_open {
+    let recipes = state.model.project.is_some()
+        && state.ui.workspace == Workspace::Recipes
+        && matches!(state.files.panel, crate::app::files::Panel::Closed)
+        && state.resources.editor.target.is_none();
+    if recipes {
+        body = body.child(recipes::page(state));
+    } else if state.model.project.is_some() && state.ui.tree_open {
         body = body
             .child(project_tree(state))
             .child(el().w(1.).h_full().fill(line()));
     }
-    body = body.child(main_area(state).grow(1.).min_w(0.).min_h(0.));
+    if !recipes {
+        body = body.child(main_area(state).grow(1.).min_w(0.).min_h(0.));
+    }
     // The New project dialog floats over the workspace, which keeps its inspector.
     let creating =
         state.files.creating && matches!(state.files.panel, crate::app::files::Panel::Connections);
@@ -63,11 +73,13 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         && (creating || matches!(state.files.panel, crate::app::files::Panel::Closed))
         && state.resources.editor.target.is_none()
         && state.ui.inspector_open
-        && state.ui.workspace != Workspace::Jobs
+        && !matches!(state.ui.workspace, Workspace::Jobs | Workspace::Recipes)
     {
         body = body.child(el().w(1.).h_full().fill(line())).child(
             if let Some(series) = state.active_series() {
                 series::inspector(state, series)
+            } else if state.ui.workspace == Workspace::Scans {
+                scans::read_panel(state)
             } else {
                 inspector::view(state)
             },
@@ -102,9 +114,6 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(topbar::LOCATION_MENU) if state.model.project.is_some() => {
             result = result.child(topbar::location_menu(state))
         }
-        Some(steps::RECIPE_MENU) if steps::shows_recipe(state) => {
-            result = result.child(steps::recipe_menu(state))
-        }
         _ => {}
     }
     if state.ui.palette_open {
@@ -138,6 +147,8 @@ fn main_area(state: &AppState) -> El {
         overlays::jobs_workspace(state)
     } else if let Some(series) = state.active_series() {
         series::view(state, series)
+    } else if state.ui.workspace == Workspace::Scans {
+        scans::page(state)
     } else {
         viewer::workspace(state)
     }
@@ -232,40 +243,6 @@ fn project_tree(state: &AppState) -> El {
             listing = listing.child(asset_row(state, asset, depth, children));
         }
     }
-    if !state.model.recipes.is_empty() {
-        listing = listing
-            .child(separator().mt(18.))
-            .child(strong("Recipes", 11., muted()).px(8.).pt(15.).pb(8.));
-        for recipe in &state.model.recipes {
-            let (apply, remove) = (recipe.id.clone(), recipe.id.clone());
-            listing = listing.child(
-                row()
-                    .gap(4.)
-                    .w_full()
-                    .items_center()
-                    .child(
-                        button(
-                            &format!("recipe-{}", recipe.id),
-                            &recipe.name,
-                            false,
-                            true,
-                            move |s, tx| s.dispatch(UiAction::ApplyRecipe(apply.clone()), tx),
-                        )
-                        .grow(1.)
-                        .min_w(0.)
-                        .justify_start()
-                        .help(&recipe.summary),
-                    )
-                    .child(icon_button(
-                        &format!("remove-recipe-{}", recipe.id),
-                        "Remove recipe",
-                        Icon::Remove,
-                        true,
-                        move |s, tx| s.dispatch(UiAction::RemoveRecipe(remove.clone()), tx),
-                    )),
-            );
-        }
-    }
     tree = tree.child(
         col()
             .key("project-scroll")
@@ -290,8 +267,18 @@ fn project_tree(state: &AppState) -> El {
                 ))
                 .child(
                     action_button(
+                        "batch-run",
+                        "Run them",
+                        false,
+                        true,
+                        UiAction::SetWorkspace(Workspace::Scans),
+                    )
+                    .w_full(),
+                )
+                .child(
+                    action_button(
                         "batch-reconstruct",
-                        "Prepare batch",
+                        "One operation on them",
                         false,
                         true,
                         UiAction::SetWorkspace(Workspace::Reconstruct),
@@ -303,11 +290,24 @@ fn project_tree(state: &AppState) -> El {
     tree
 }
 
-fn asset_subtitle(asset: &AssetView) -> String {
+fn asset_subtitle(state: &AppState, asset: &AssetView) -> String {
     if asset.missing {
         "Scan file missing".to_owned()
     } else if !asset.status.is_empty() {
         asset.status.clone()
+    } else if asset.operation.is_none()
+        && let Some(scan) = state
+            .project
+            .as_ref()
+            .and_then(|p| p.document.asset(&asset.id))
+            .filter(|a| crate::app::scan_runs_recipe(a))
+    {
+        // A scan says what its runs have made.
+        match state.scan_results(scan).len() {
+            0 => format!("{} · not run yet", asset.content),
+            1 => "1 result".to_owned(),
+            n => format!("{n} results"),
+        }
     } else if let Some(operation) = &asset.operation {
         format!(
             "{} · {}",
@@ -493,7 +493,7 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
     } else if selected && !renaming && !confirming {
         name = name.child(icon(Icon::Check, 13., forest()));
     }
-    let subtitle = asset_subtitle(asset);
+    let subtitle = asset_subtitle(state, asset);
     let item = col()
         .key(format!("asset-{}", asset.id))
         .role("treeitem")

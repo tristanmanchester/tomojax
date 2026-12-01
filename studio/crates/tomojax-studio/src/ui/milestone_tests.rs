@@ -2,7 +2,6 @@
 use super::tests::{click, find, runtime, viewing_state};
 use crate::project::Asset;
 use rune::{Key, KeyEvent, Mods, TextEdit};
-use studio_core::recipe::Step;
 
 #[test]
 fn project_dialog_creates_the_named_project_at_its_location() {
@@ -54,32 +53,27 @@ fn stack_question_changes_from_rotation_angles_to_slice_settings() {
 }
 
 #[test]
-fn keyboard_selects_steps_and_rows_and_runs_the_selected_recipe() {
+fn keyboard_moves_through_scans_and_runs_the_one_shown() {
     let (temp, mut state) = viewing_state();
-    let second = Asset::input(temp.path().join("second.tif"), false);
+    let mut second = Asset::input(temp.path().join("second.nxs"), false);
+    second.kind = "scan".into();
     let id = second.id.clone();
     state.project.as_mut().unwrap().document.assets.push(second);
     state.model.backend.ready = true;
     state.dispatch(
-        super::model::UiAction::SetWorkspace(super::model::Workspace::Prepare),
+        super::model::UiAction::SetWorkspace(super::model::Workspace::Scans),
         &mut rune::Tx::default(),
     );
+    state.refresh_model();
     let mut rt = runtime(state, (1540., 980.));
     rt.on_key = Some(crate::key);
-    for (i, step) in Step::ALL.into_iter().enumerate() {
-        rt.key(KeyEvent {
-            key: Key::Text((i + 1).to_string()),
-            mods: Default::default(),
-        });
-        rt.frame(1. / 60.);
-        assert_eq!(rt.state.current_step(), Some(step));
-    }
     rt.key(KeyEvent {
         key: Key::Text("]".into()),
         mods: Default::default(),
     });
     rt.frame(1. / 60.);
     assert_eq!(rt.state.model.active_asset.as_ref(), Some(&id));
+    assert_eq!(rt.state.page_scan().map(|s| s.id.clone()), Some(id.clone()));
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods {
@@ -90,6 +84,7 @@ fn keyboard_selects_steps_and_rows_and_runs_the_selected_recipe() {
         },
     });
     rt.frame(1. / 60.);
+    assert_eq!(rt.state.model.error, None);
     let doc = &rt.state.project.as_ref().unwrap().document;
     assert_eq!(doc.jobs.last().unwrap().inputs[0].asset, id);
 }
@@ -141,23 +136,25 @@ fn keyboard_edits_project_settings_and_closes_the_saved_project() {
 }
 
 #[test]
-fn correction_switch_and_fit_checkbox_report_their_keyboard_changes() {
+fn a_steps_switch_and_a_fit_checkbox_report_their_keyboard_changes() {
     let (_temp, mut state) = viewing_state();
-    let mut tx = rune::Tx::default();
-    state.dispatch(super::model::UiAction::ShowStep(Step::Correct), &mut tx);
-    let mut rt = runtime(state, (1540., 980.));
+    state.ui.workspace = super::model::Workspace::Recipes;
+    let align = state
+        .shown_recipe()
+        .and_then(|r| r.steps.iter().find(|s| s.operation == "align"))
+        .cloned()
+        .unwrap();
+    state.ui.recipe.open_step = Some(align.id.clone());
+    let mut rt = runtime(state, (1540., 1100.));
     for (key, title, role) in [
-        ("correction-rings", "Suppress rings", "switch"),
-        ("fit-roll", "Detector roll", "checkbox"),
+        (format!("step-on-{}", align.id), "Use Align", "switch"),
+        (
+            format!("fit-{}-roll", align.ways[0].id),
+            "Axis roll",
+            "checkbox",
+        ),
     ] {
-        if role == "checkbox" {
-            rt.update(|s, tx| {
-                s.dispatch(super::model::UiAction::ShowStep(Step::Align), tx);
-                s.ui.customise_open = true;
-            });
-            rt.frame(0.5);
-        }
-        let control = find(&rt, key);
+        let control = find(&rt, &key);
         assert!(control.focusable);
         assert_eq!(
             (control.role, control.label.as_deref()),
@@ -173,7 +170,7 @@ fn correction_switch_and_fit_checkbox_report_their_keyboard_changes() {
                 .toggled()
         };
         let before = toggled(&rt);
-        rt.update(|_, tx| tx.focus(key, true));
+        rt.update(|_, tx| tx.focus(&key, true));
         rt.key(KeyEvent {
             key: Key::Text(" ".into()),
             mods: Default::default(),

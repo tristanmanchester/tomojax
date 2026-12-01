@@ -139,12 +139,11 @@ impl AppState {
                 },
             );
         }
-        self.ui.workspace = Workspace::Prepare;
+        self.ui.workspace = Workspace::Scans;
         if let Some(id) = metadata.last() {
             self.model.selected_assets = [id.clone()].into();
             self.activate(id.clone());
         }
-        self.set_operation("open", None);
         self.mark_dirty();
         self.refresh_model();
         for id in metadata {

@@ -1,23 +1,66 @@
-//! The Load step: what TomoJAX read from the file, and the geometry to use.
-use rune::{El, col, el, row};
+//! What was read from a scan's file, and what describes the scan beyond it: the right-hand
+//! panel of the Scans page.
+use rune::{El, ScrollSpec, col, el, row};
 use serde_json::Value;
 
-use super::super::{controls::*, model::*};
+use super::super::{controls::*, model::*, tokens::*};
 use crate::AppState;
+use crate::app::scan_facts::recorded_geometry;
 
-/// The Load step: what TomoJAX read from the file, and the geometry to use where the file
-/// says nothing or says it wrong.
-pub fn load_section(state: &AppState) -> El {
-    let Some(scan) = state.recipe_scan() else {
-        return el();
+pub(crate) fn panel(state: &AppState) -> El {
+    let Some(scan) = state.page_scan() else {
+        return col()
+            .key("scan-read")
+            .w(304.)
+            .h_full()
+            .padding(22.)
+            .fill(paper())
+            .child(help("Choose a scan to see what was read from its file."));
     };
-    col()
-        .key("load-section")
+    let body = col()
         .gap(18.)
         .w_full()
-        .child(section("From the file", file_facts(scan)))
-        .child(section("Geometry", geometry_editor(state, scan)))
+        .px(22.)
+        .py(20.)
+        .child(strong("What was read", 15., ink()))
+        .child(crate::ui::viewer::frames(state))
+        .child(file_facts(scan))
+        .child(
+            button(
+                "look-through-frames",
+                "Look through frames, flats and darks",
+                false,
+                true,
+                {
+                    let id = scan.id.clone();
+                    move |s, tx| {
+                        s.dispatch(
+                            UiAction::SelectAsset {
+                                id: id.clone(),
+                                extend: false,
+                            },
+                            tx,
+                        );
+                        s.dispatch(UiAction::SetWorkspace(Workspace::Explore), tx);
+                        s.dispatch(UiAction::SetMainView(PlaneKind::Projection), tx);
+                    }
+                },
+            )
+            .w_full(),
+        )
         .child(separator())
+        .child(section("Geometry", geometry_editor(state, scan)))
+        .child(section("Centre of rotation", centre(state, scan)));
+    col()
+        .key("scan-read")
+        .w(304.)
+        .h_full()
+        .min_h(0.)
+        .fill(paper())
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body)
 }
 
 /// The length unit of the scan's detector pixels, as people read it.
@@ -78,14 +121,18 @@ fn file_facts(scan: &crate::project::Asset) -> El {
                 .to_owned(),
         ));
     }
-    let recorded = crate::app::recipe::recorded_geometry(scan);
-    facts.child(property("Geometry in the file", geometry_name(recorded)))
+    facts
+        .child(property(
+            "Geometry in the file",
+            geometry_name(recorded_geometry(scan)),
+        ))
+        .child(property_wrap("File", scan.path.to_string()))
 }
 
 /// Parallel, cone or laminography, and the values the chosen geometry needs.
 fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
-    let missing = state.geometry_missing(scan);
-    let recorded = crate::app::recipe::recorded_geometry(scan);
+    let missing = crate::app::scan_facts::geometry_missing(scan);
+    let recorded = recorded_geometry(scan);
     let unit = pixel_unit(scan);
     let edit = &state.ui.geometry;
     let editable = scan.kind != "simulation";
@@ -103,8 +150,11 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
             UiAction::SetGeometryKind(kind.to_owned()),
         ));
     }
-    let from_file = edit.kind == recorded;
-    let hint = if from_file { "From the file" } else { "" };
+    let hint = if edit.kind == recorded {
+        "From the file"
+    } else {
+        ""
+    };
     let mut geometry = col().gap(12.).w_full().child(kinds);
     if !editable {
         geometry = geometry.child(help(
@@ -114,23 +164,22 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
     match edit.kind.as_str() {
         "lamino" => {
             let needed = missing.is_some();
-            let title = if needed {
-                "Tilt of the rotation axis, needed"
-            } else {
-                "Tilt of the rotation axis"
-            };
             let mut tilt = field_hint(
                 "geometry-tilt",
                 &edit.tilt,
-                title,
+                if needed {
+                    "Tilt of the rotation axis, needed"
+                } else {
+                    "Tilt of the rotation axis"
+                },
                 "°",
                 if needed { "Enter the tilt" } else { hint },
                 |s| &mut s.ui.geometry.tilt,
             );
             if needed {
-                tilt = col().gap(8.).w_full().child(tilt).child(super::note(
-                    "Laminography files often don't record the tilt. Use the angle the \
-                         stage was set to for this scan; the beamline's logbook will have it.",
+                tilt = col().gap(8.).w_full().child(tilt).child(help(
+                    "Laminography files often don't record the tilt. Use the angle the stage \
+                     was set to for this scan; the beamline's logbook will have it.",
                 ));
             }
             geometry = geometry.child(tilt);
@@ -166,7 +215,7 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
                 ));
             }
             if needed {
-                geometry = geometry.child(super::note(
+                geometry = geometry.child(help(
                     "Cone-beam runs need both distances. The scanner's report or the file's \
                      header lists them.",
                 ));
@@ -175,6 +224,75 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
         _ => {}
     }
     geometry
+}
+
+/// The centre of rotation runs take, or the one they fit, and how to pin one.
+fn centre(state: &AppState, scan: &crate::project::Asset) -> El {
+    let mut body = col().key("scan-centre").gap(10.).w_full();
+    if let Some(column) = crate::app::scan_facts::pinned_column(scan) {
+        return body
+            .child(property(
+                "Pinned at column",
+                crate::ui::compact_number(column),
+            ))
+            .child(help("Runs take this centre and do not fit it."))
+            .child(
+                button(
+                    "unpin-centre",
+                    "Fit the centre again",
+                    false,
+                    true,
+                    |s, tx| s.dispatch(UiAction::PinCentre(None), tx),
+                )
+                .w_full(),
+            );
+    }
+    let found = state.found_centre(scan);
+    body = body.child(help(match found {
+        Some(_) => "Runs fit the centre. Pin the one found to keep it for every run.",
+        None => "Runs fit the centre. Pin a column to keep one for every run.",
+    }));
+    if let Some(column) = found {
+        body = body.child(
+            button(
+                "pin-found-centre",
+                &format!("Pin column {}", crate::ui::compact_number(column)),
+                false,
+                true,
+                move |s, tx| s.dispatch(UiAction::PinCentre(Some(column)), tx),
+            )
+            .w_full(),
+        );
+    }
+    let typed = state.ui.geometry.centre.text.trim().parse::<f64>().ok();
+    body.child(
+        row()
+            .gap(8.)
+            .items_end()
+            .w_full()
+            .child(
+                field(
+                    "centre-column",
+                    &state.ui.geometry.centre,
+                    "Detector column",
+                    "",
+                    |s| &mut s.ui.geometry.centre,
+                )
+                .grow(1.)
+                .min_w(0.),
+            )
+            .child(
+                action_button(
+                    "pin-centre-column",
+                    "Pin",
+                    false,
+                    typed.is_some(),
+                    UiAction::PinCentre(typed),
+                )
+                .h(34.),
+            ),
+    )
+    .child(el())
 }
 
 fn geometry_name(kind: &str) -> &'static str {

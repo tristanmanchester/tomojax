@@ -8,7 +8,11 @@ pub use super::activity::Activity;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Workspace {
-    Prepare,
+    /// A scan, its run and what its runs made.
+    Scans,
+    /// The project's recipes, each a list of steps.
+    Recipes,
+    /// One operation on the selected items, set by its form.
     Reconstruct,
     #[default]
     Explore,
@@ -16,15 +20,9 @@ pub enum Workspace {
     Jobs,
 }
 impl Workspace {
-    pub fn for_operation(id: &str) -> Self {
-        if crate::operations::lookup(id).is_some_and(|(group, _)| group.reconstruction) {
-            Self::Reconstruct
-        } else {
-            Self::Prepare
-        }
-    }
-    pub const ALL: [Self; 5] = [
-        Self::Prepare,
+    pub const ALL: [Self; 6] = [
+        Self::Scans,
+        Self::Recipes,
         Self::Reconstruct,
         Self::Explore,
         Self::Compare,
@@ -32,8 +30,9 @@ impl Workspace {
     ];
     pub fn title(self) -> &'static str {
         match self {
-            Self::Prepare => "Process",
-            Self::Reconstruct => "Reconstruct",
+            Self::Scans => "Scans",
+            Self::Recipes => "Recipes",
+            Self::Reconstruct => "One operation",
             Self::Explore => "Explore",
             Self::Compare => "Compare",
             Self::Jobs => "Jobs",
@@ -118,9 +117,11 @@ pub enum CompareMode {
     Difference,
 }
 
-/// The Load step's geometry as the inspector edits it.
+/// A scan's geometry as the Scans page edits it.
 #[derive(Default)]
 pub struct GeometryEdit {
+    /// The scan the fields describe.
+    pub scan: String,
     /// "parallel", "cone" or "lamino".
     pub kind: String,
     /// Tilt of the rotation axis in degrees, for laminography.
@@ -128,6 +129,8 @@ pub struct GeometryEdit {
     /// Source distances to the rotation axis and the detector, for cone beam.
     pub source_to_axis: TextEdit,
     pub source_to_detector: TextEdit,
+    /// The column typed to pin as the centre of rotation.
+    pub centre: TextEdit,
 }
 
 pub struct UiState {
@@ -142,17 +145,14 @@ pub struct UiState {
     pub palette_open: bool,
     pub shortcuts_open: bool,
     pub advanced_open: bool,
-    /// The Display section above a recipe step's settings is open.
+    /// The Display section above a form's settings is open.
     pub display_open: bool,
-    /// The Align step's Customise list is open.
-    pub customise_open: bool,
-    /// The trial centre the Align step previews, as an offset from the detector's middle in
-    /// pixels.
-    pub align_center: f64,
-    /// The scan and Align settings the binned alignment preview last ran with.
-    pub binned_preview: Option<(String, serde_json::Value)>,
-    /// The Load step's geometry: parallel, cone or lamino, and the values it needs.
+    /// What describes the shown scan: its geometry and the values it needs.
     pub geometry: GeometryEdit,
+    /// The Scans page's run sentence.
+    pub run: crate::app::scans::RunDraft,
+    /// The Recipes page's editor.
+    pub recipe: crate::app::recipes::RecipeEditor,
     pub volume_mode: VolumeMode,
     pub import_copy: bool,
     pub compare_linked: bool,
@@ -176,16 +176,12 @@ pub struct UiState {
     pub editing_shortcut: Option<String>,
     /// The shortcut editor is waiting for a key combination.
     pub recording_shortcut: bool,
-    pub recipe_name: TextEdit,
     /// Keys are the schema's parameter names. Root initializes every visible edit.
     pub parameter_edits: BTreeMap<String, TextEdit>,
     pub parameter_choices: BTreeMap<String, String>,
     pub parameter_toggles: BTreeMap<String, bool>,
     pub corrections: super::corrections::CorrectionEditor,
     pub operation: String,
-    /// The operation each processing workspace last showed, restored on return.
-    pub prepare_operation: String,
-    pub reconstruct_operation: String,
     pub operation_menu: bool,
     pub choice_menu: Option<String>,
     pub export_format: String,
@@ -215,10 +211,9 @@ impl Default for UiState {
             shortcuts_open: false,
             advanced_open: false,
             display_open: false,
-            customise_open: false,
-            align_center: 0.,
-            binned_preview: None,
             geometry: GeometryEdit::default(),
+            run: Default::default(),
+            recipe: Default::default(),
             volume_mode: VolumeMode::Planes,
             import_copy: false,
             compare_linked: true,
@@ -238,14 +233,11 @@ impl Default for UiState {
             shortcut_binding: TextEdit::default(),
             editing_shortcut: None,
             recording_shortcut: false,
-            recipe_name: TextEdit::new("Reconstruction recipe"),
             parameter_edits: BTreeMap::new(),
             parameter_choices: BTreeMap::new(),
             parameter_toggles: BTreeMap::new(),
             corrections: super::corrections::CorrectionEditor::default(),
             operation: "reconstruct".into(),
-            prepare_operation: String::new(),
-            reconstruct_operation: String::new(),
             operation_menu: false,
             choice_menu: None,
             export_format: "nxs".into(),
@@ -312,7 +304,6 @@ pub struct UiModel {
     pub active_asset: Option<String>,
     pub selected_assets: BTreeSet<String>,
     pub jobs: Vec<JobView>,
-    pub recipes: Vec<RecipeView>,
     pub parameters: Vec<ParameterView>,
     pub validation: crate::app::validation::ValidationView,
     pub preview: Option<PreviewView>,
@@ -479,13 +470,6 @@ pub struct PreviewView {
     pub error_path: Option<String>,
 }
 #[derive(Clone, Debug, Default)]
-pub struct RecipeView {
-    pub id: String,
-    pub name: String,
-    pub operation: String,
-    pub summary: String,
-}
-#[derive(Clone, Debug, Default)]
 pub struct BackendView {
     pub ready: bool,
     pub device: String,
@@ -642,7 +626,6 @@ pub enum UiAction {
     RelinkAsset(String),
     RenameResult,
     RemoveAsset(String),
-    RemoveRecipe(String),
     SetWorkspace(Workspace),
     SetMainView(PlaneKind),
     SetPreviewArray(String),
@@ -658,26 +641,14 @@ pub enum UiAction {
     SessionStartup(bool),
     SetPreviewIndex(usize),
     SetPreviewCenter(f64),
-    SaveRecipe,
-    ApplyRecipe(String),
-    /// Show a step of the active scan's recipe in the inspector.
-    EditResultStep(studio_core::recipe::Step),
-    ShowStep(studio_core::recipe::Step),
-    /// Run the recipe on the selected scans.
-    RunRecipe,
     OpenStack,
     StackRole(bool),
-    RevertRecipe,
-    /// Save the active scan's settings as a new recipe named by `recipe_name`.
-    SaveRecipeAs,
-    UpdateRecipe,
-    UseRecipe(Option<String>),
-    /// Fit these parameters in the Align step: "center", "translations" and so on.
-    SetAlignFit(Vec<String>),
-    /// Use the previewed trial centre as the scan's centre of rotation.
-    PinCentre,
-    /// Align a binned copy of the scan with the Align step's settings and show it.
-    PreviewBinned,
+    /// Something done on the Scans page: the run sentence, Run, a result.
+    Run(crate::app::scans::RunAction),
+    /// An edit on the Recipes page.
+    Recipe(crate::app::recipes::RecipeAction),
+    /// Make this column the scan's centre of rotation, which runs then do not fit.
+    PinCentre(Option<f64>),
     /// Show the volume as planes, in 3D, both, or checked against its data.
     SetVolumeMode(VolumeMode),
     /// Load the scan as parallel beam, cone beam or laminography.

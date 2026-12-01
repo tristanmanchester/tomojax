@@ -47,70 +47,30 @@ pub fn workspace(state: &AppState) -> El {
         center = center.child(help(format!("Image {} of {count}", count / 2 + 1)));
     }
     if shows_volume(state) {
-        if let Some(origin) = super::steps::result_strip(state) {
-            center = center.child(origin);
-        }
         return center.child(volume::body(state));
     }
-    if super::steps::shows_recipe(state) {
-        if let Some(banner) = super::steps::variant_banner(state) {
-            center = center.child(banner);
-        }
-        center = center.child(super::steps::strip(state));
-    }
-    // A recipe step's preview speaks up only while it works or when it fails.
-    if let Some(preview) = &state.model.preview
-        && (!super::steps::shows_recipe(state)
-            || preview.phase != crate::previews::PreviewPhase::Ready)
-    {
+    // A form's preview speaks up while it works or when it fails.
+    if state.model.preview.is_some() {
         center = center.child(super::preview::status_bar(state));
     }
     let kind = state.ui.main_view;
-    let mut main = col()
+    let main = col()
         .grow(1.)
         .min_w(0.)
         .min_h(180.)
         .radius(10.)
         .clip_rounded(10.)
-        .fill(canvas_bg());
-    main = main.child(image_toolbar(state, kind)).child(image(
-        state,
-        kind,
-        if state.preview_curtain() {
-            12
-        } else if kind == PlaneKind::Volume {
-            8
-        } else {
-            9
-        },
-        true,
-    ));
-    main = main.child(image_footer(state, kind, true));
-    // While the scan's run is going, its live preview takes the image's place.
-    let running = super::steps::shows_recipe(state)
-        && studio_core::recipe::Step::ALL
-            .into_iter()
-            .any(|s| state.step_state(s) == crate::app::recipe::StepState::Running);
-    if running && (state.live.frame().is_some() || state.live.loading()) {
-        center = center.child(
-            col()
-                .key("live-run")
-                .grow(1.)
-                .min_h(180.)
-                .w_full()
-                .padding(16.)
-                .radius(10.)
-                .fill(paper())
-                .border(1., line())
-                .child(super::progress::live(state, false)),
-        );
-        return center;
-    }
+        .fill(canvas_bg())
+        .child(image_toolbar(state, kind))
+        .child(image(
+            state,
+            kind,
+            if kind == PlaneKind::Volume { 8 } else { 9 },
+            true,
+        ))
+        .child(image_footer(state, kind, true));
     center = center.child(main);
-    // A recipe step switches its own views; elsewhere the linked views sit under the image.
-    if !super::steps::shows_recipe(state)
-        && let Some(strip) = linked_views(state, kind)
-    {
+    if let Some(strip) = linked_views(state, kind) {
         center = center.child(strip);
     }
     center
@@ -280,9 +240,6 @@ fn heading(state: &AppState) -> El {
                     .help(&asset.description),
             ),
     );
-    if super::steps::shows_recipe(state) {
-        title = title.child(super::steps::recipe_chip(state));
-    }
     if shows_volume(state) {
         title = title.child(volume::modes(state));
     }
@@ -309,55 +266,8 @@ fn heading(state: &AppState) -> El {
     title.min_h(58.)
 }
 
-/// The views a recipe step is judged in, in place of thumbnails. Correct always offers all
-/// three; other steps offer what exists, and the one shown.
-fn step_views(state: &AppState, step: studio_core::recipe::Step, kind: PlaneKind) -> Option<El> {
-    use studio_core::recipe::Step;
-    let views: &[(PlaneKind, &str)] = match step {
-        Step::Load => &[
-            (PlaneKind::Projection, "Frames"),
-            (PlaneKind::Sinogram, "Sinogram"),
-        ],
-        Step::Align => &[
-            (PlaneKind::Axial, "Result"),
-            (PlaneKind::Sinogram, "Sinogram"),
-            (PlaneKind::Projection, "Frames"),
-        ],
-        _ => &[
-            (PlaneKind::Axial, "Slice"),
-            (PlaneKind::Sinogram, "Sinogram"),
-            (PlaneKind::Projection, "Frames"),
-        ],
-    };
-    let views: Vec<_> = views
-        .iter()
-        .filter(|(plane, _)| {
-            step == Step::Correct
-                || *plane == kind
-                || state.model.planes.get(plane).is_some_and(|p| p.available)
-        })
-        .map(|&(plane, title)| {
-            Segment::new(
-                format!("view-{}", title.to_lowercase()),
-                title,
-                plane == kind,
-                UiAction::SetMainView(plane),
-            )
-        })
-        .collect();
-    (views.len() > 1).then(|| canvas_segments(views))
-}
-
 fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
-    let step = super::steps::shows_recipe(state)
-        .then(|| state.current_step())
-        .flatten();
-    // While the curtain is up, the hint takes the place of the axis names.
-    let caption = if state.preview_curtain() {
-        "drag the line to compare".to_owned()
-    } else {
-        axes_label(state, kind)
-    };
+    let caption = axes_label(state, kind);
     let mut toolbar = row()
         .h(42.)
         .w_full()
@@ -377,11 +287,6 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
         .planes
         .get(&PlaneKind::Volume)
         .is_some_and(|p| p.available);
-    if let Some(step) = step
-        && let Some(views) = step_views(state, step, kind)
-    {
-        toolbar = toolbar.child(views);
-    }
     // A volume's modes sit beside its name.
     if volume_available && !shows_volume(state) {
         let volume = kind == PlaneKind::Volume;
@@ -795,4 +700,21 @@ fn compare(state: &AppState) -> El {
             .child(body)
             .child(image_footer(state, plane, true)),
     )
+}
+
+/// A scan's frames as read from its file, with a slider through them.
+pub(crate) fn frames(state: &AppState) -> El {
+    col()
+        .key("scan-frames")
+        .w_full()
+        .radius(8.)
+        .clip_rounded(8.)
+        .fill(canvas_bg())
+        .child(el().w_full().h(200.).child(image(
+            state,
+            PlaneKind::Projection,
+            PlaneKind::Projection.mark(),
+            false,
+        )))
+        .child(image_footer(state, PlaneKind::Projection, false))
 }

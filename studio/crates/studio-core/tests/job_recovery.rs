@@ -180,3 +180,99 @@ proptest! {
         exercise_recovery(steps, reverse);
     }
 }
+
+/// A run's job publishes several results; each becomes an asset with the record of what made
+/// it, including what its alignment found.
+#[test]
+fn a_runs_results_become_assets_with_their_records() {
+    use studio_core::recipe::expand::{Target, expand};
+    use studio_core::recipe::run::{Extent, Run, Where};
+    use studio_core::recipe::{Doing, Recipe, Way};
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::open(dir.path(), true).unwrap();
+    let scan = Asset::input(dir.path().join("scan.nxs"), false);
+    let scan_id = scan.id.clone();
+    p.document.assets.push(scan);
+    let mut recipe = Recipe::usual();
+    recipe.steps[2].ways = vec![
+        Way::new("Fourier", Doing::Settings(json!({"method": "fourier"}))),
+        Way::new("SIRT", Doing::Settings(json!({"method": "sirt"}))),
+    ];
+    let run = Run::new(
+        &recipe,
+        vec![scan_id.clone()],
+        Extent::Middle { count: 4 },
+        None,
+        Where::Session,
+    );
+    let input = p.capture(&scan_id).unwrap();
+    let mut job = Job::new(studio_core::recipe::RUN, json!({}), vec![input.clone()]);
+    let root = p.data_root().to_owned();
+    let taken = |_: &str| false;
+    let expansion = expand(
+        &run,
+        &Target {
+            job: &job.id,
+            input: &input,
+            results: &root,
+            fit_store: false,
+            taken: &taken,
+        },
+    )
+    .unwrap();
+    job.run = Some(run.id.clone());
+    job.planned = expansion.results.clone();
+    job.script = Some(Script {
+        lines: expansion.lines.clone(),
+        ..Script::default()
+    });
+    let id = job.id.clone();
+    p.document.jobs.push(job);
+    let align = expansion
+        .lines
+        .iter()
+        .find(|l| l["id"].as_str().unwrap().ends_with("-align"))
+        .unwrap()["id"]
+        .clone();
+    let results: Vec<_> = expansion
+        .results
+        .iter()
+        .map(|planned| json!({"line": planned.line, "type": "dataset", "product": "reconstruction", "method": "fourier",
+            "path": planned.path, "arrays": {}, "manifest": {"operation": "reconstruct", "parameters": {}, "inputs": []}}))
+        .collect();
+    let reading: Reading = serde_json::from_value(json!({
+        "directory": p.job_directory(&id), "launcher": "inline", "state": "completed", "detail": "",
+        "cancel_requested": false, "offset": 10, "receipt": {"results": results},
+        "records": [
+            {"type": "ready", "versions": {"tomojax": "1.0.0rc15"}, "devices": [{"name": "cuda:0"}]},
+            {"type": "result", "request": align, "result": {"info": {"summary": {"center": 1281.4}}}},
+        ],
+    }))
+    .unwrap();
+    p.apply_job(&id, 0, &reading, None).unwrap();
+    let made: Vec<_> = p
+        .document
+        .assets
+        .iter()
+        .filter(|a| a.made.is_some())
+        .collect();
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[0].name, "Fourier");
+    assert_eq!(made[1].name, "SIRT");
+    assert_eq!(made[0].parent.as_deref(), Some(scan_id.as_str()));
+    assert!(
+        made[0]
+            .path
+            .lexical()
+            .ends_with(format!("{}/Fourier · 4 slices.nxs", input.name))
+    );
+    let record = made[1].made.as_ref().unwrap();
+    assert_eq!(record.run_id, run.id);
+    assert_eq!(record.extent, Extent::Middle { count: 4 });
+    assert_eq!(record.versions["tomojax"], "1.0.0rc15");
+    assert_eq!(record.devices, ["cuda:0"]);
+    assert_eq!(record.found[align.as_str().unwrap()]["center"], 1281.4);
+    let job = p.document.jobs.iter().find(|j| j.id == id).unwrap();
+    assert_eq!(job.planned[1].asset.as_deref(), Some(made[1].id.as_str()));
+    assert_eq!(job.result.as_deref(), Some(made[1].id.as_str()));
+}

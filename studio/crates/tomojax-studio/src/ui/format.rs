@@ -73,3 +73,10 @@ pub fn platform_name(platform: &str) -> String {
         .collect::<Vec<_>>()
         .join(" · ")
 }
+
+/// A moment in milliseconds since 1970, as a day and time: `28 Nov 09:02`.
+pub fn when(ms: u64) -> String {
+    jiff::Timestamp::from_millisecond(ms as i64)
+        .map(|t| t.strftime("%-d %b %H:%M").to_string())
+        .unwrap_or_default()
+}

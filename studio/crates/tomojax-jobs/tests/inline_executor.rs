@@ -142,7 +142,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     api.submit(&seed,&[
         json!({"id":"seed.sim","command":{"type":"run","operation":{"type":"simulate","size":8,"n_views":8}}}),
         json!({"id":"seed.save","command":{"type":"run","operation":{"type":"save","source":{"type":"member","handle":"seed.sim","member":"self"},"path":source,"include_scan":true}}}),
-    ], &[], None).unwrap();
+    ], &[], None, false).unwrap();
     wait_for(&seed, "completed");
     assert_eq!(resource_counts(&session, "after-seed"), baseline);
     let script = |id: &str| {
@@ -153,7 +153,8 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     };
     *session.hold.0.lock().unwrap() = true;
     let first = dir.join("first");
-    api.submit(&first, &script("first"), &[], None).unwrap();
+    api.submit(&first, &script("first"), &[], None, false)
+        .unwrap();
     let (started, _) = session
         .opening
         .1
@@ -167,7 +168,8 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     drop(started);
     service::control(&first, "pause").unwrap();
     let second = dir.join("second");
-    api.submit(&second, &script("second"), &[], None).unwrap();
+    api.submit(&second, &script("second"), &[], None, false)
+        .unwrap();
     wait_for(&second, "queued");
     *session.hold.0.lock().unwrap() = false;
     session.hold.1.notify_all();
@@ -177,7 +179,8 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     assert_eq!(resource_counts(&session, "after-success"), baseline);
     let mut bad = script("failed");
     bad[1]["command"]["operation"]["method"] = json!("no such solver");
-    api.submit(&dir.join("failed"), &bad, &[], None).unwrap();
+    api.submit(&dir.join("failed"), &bad, &[], None, false)
+        .unwrap();
     wait_for(&dir.join("failed"), "failed");
     let failed = service::control(&dir.join("failed"), "cancel").unwrap();
     assert_eq!(failed["state"], "failed");
@@ -192,7 +195,7 @@ fn shared_executor_pause_success_failure_and_cancel_release_every_resource() {
     *session.hold.0.lock().unwrap() = true;
     *session.opening.0.lock().unwrap() = false;
     let cancel = dir.join("cancelled");
-    api.submit(&cancel, &script("cancelled"), &[], None)
+    api.submit(&cancel, &script("cancelled"), &[], None, false)
         .unwrap();
     let (started, _) = session
         .opening

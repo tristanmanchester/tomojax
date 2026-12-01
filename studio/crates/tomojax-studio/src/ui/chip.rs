@@ -1,0 +1,37 @@
+//! A choice as wide as its words, for rows of a few choices that wrap.
+use rune::{El, Tx, row};
+
+use super::tokens::*;
+use crate::AppState;
+
+/// One of a few choices laid out in a wrapping row, as wide as its words.
+pub fn chip(
+    key: &str,
+    title: &str,
+    selected: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("radio")
+        .label(title)
+        .checked(selected)
+        .focusable(true)
+        .h(30.)
+        .px(11.)
+        .items_center()
+        .radius(15.)
+        .fill(if selected { sage() } else { panel() })
+        .border(
+            1.,
+            if selected {
+                forest().alpha(0.35)
+            } else {
+                line()
+            },
+        )
+        .hover(forest().alpha(0.06))
+        .focus_ring(1.5, 1., forest())
+        .on_press_tx(f)
+        .child(strong(title, 12., if selected { forest() } else { ink() }))
+}

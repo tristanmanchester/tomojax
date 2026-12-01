@@ -7,7 +7,7 @@ use studio_core::resources::{Partition, Resources, duration, slurm_gb};
 pub(super) fn queue_label(label: &str, action: &UiAction, r: Option<&Resources>) -> String {
     let verb = match action {
         UiAction::QueueOperation(_) | UiAction::QueueExport => "Queue",
-        UiAction::RunRecipe => "Run",
+        UiAction::Run(_) => "Run",
         _ => return label.into(),
     };
     if let Some(r) = r {
@@ -58,6 +58,7 @@ fn job_noun(operation: &str) -> &'static str {
         "align" => "alignment",
         "simulate" => "simulation",
         "save" | "export" => "export",
+        studio_core::recipe::RUN => "run",
         _ => "job",
     }
 }

@@ -109,7 +109,7 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         if rune::Chord::parse(state.preferences.binding(id, default))
             .is_ok_and(|c| c.matches_tx(event, tx))
         {
-            if (*id == "run-recipe" || id.starts_with("step-") || id.ends_with("-row"))
+            if (*id == "run" || id.ends_with("-row"))
                 && (state.ui.palette_open
                     || state.ui.shortcuts_open
                     || state.ui.choice_menu.is_some()
@@ -118,7 +118,7 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
             {
                 return false;
             }
-            if *id == "run-recipe" && tx.key_repeat() {
+            if *id == "run" && tx.key_repeat() {
                 return true;
             }
             state.dispatch(UiAction::RunCommand((*id).into()), tx);

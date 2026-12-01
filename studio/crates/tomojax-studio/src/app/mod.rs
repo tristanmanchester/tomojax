@@ -22,8 +22,10 @@ mod local;
 mod pixels;
 mod plane_box;
 mod previewing;
-pub(crate) mod recipe;
+pub(crate) mod recipes;
 pub(crate) mod resources;
+pub(crate) mod scan_facts;
+pub(crate) mod scans;
 pub(crate) mod series;
 pub(crate) mod session;
 mod split;
@@ -48,6 +50,7 @@ use crate::{
 };
 use durable::{JobSession, Pending};
 use local::{CANCELED, LocalEvent, LocalMessage, LocalTask, check_cancel};
+pub(crate) use scan_facts::scan_runs_recipe;
 
 /// The local-task key of copies into a project, which **Cancel copy** stops.
 use serde_json::{Value, json};
@@ -296,24 +299,12 @@ impl AppState {
         self.ui.workspace = workspace;
         self.ui.operation_menu = false;
         self.ui.choice_menu = None;
-        if matches!(workspace, Workspace::Prepare | Workspace::Reconstruct)
-            && Workspace::for_operation(&self.ui.operation) != workspace
-        {
-            let (last, first) = if workspace == Workspace::Prepare {
-                (&self.ui.prepare_operation, "open")
-            } else {
-                (&self.ui.reconstruct_operation, "reconstruct")
-            };
-            let operation = if last.is_empty() { first } else { last }.to_owned();
-            self.set_operation(&operation, None);
+        if workspace == Workspace::Reconstruct && self.ui.operation.is_empty() {
+            self.set_operation("reconstruct", None);
         }
     }
 
     pub fn set_operation(&mut self, operation: &str, values: Option<&Value>) {
-        match Workspace::for_operation(operation) {
-            Workspace::Reconstruct => self.ui.reconstruct_operation = operation.into(),
-            _ => self.ui.prepare_operation = operation.into(),
-        }
         self.model.parameters = forms::initialize(&mut self.ui, &self.catalog, operation, values);
         // What the file contains is the item's own kind unless the settings say otherwise.
         if operation == "open"
@@ -367,6 +358,10 @@ impl AppState {
         changed |= self.poll_form_context();
         changed |= self.poll_interactive();
         changed |= self.poll_validation();
+        if self.ui.workspace == Workspace::Recipes {
+            changed |= self.sync_recipe_text();
+        }
+        changed |= self.sync_scan_geometry();
         if let Some(engine) = self.engine.as_mut() {
             self.previews
                 .collect_retired(engine, |tokens| self.imaging.artifacts_in_use(tokens));

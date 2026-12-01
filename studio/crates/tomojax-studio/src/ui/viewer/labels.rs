@@ -1,15 +1,8 @@
 use super::{AppState, PlaneKind};
 
 pub(super) fn plane_title(state: &AppState, kind: PlaneKind) -> &'static str {
-    use studio_core::recipe::Step;
-    // A recipe step names its slice for what it shows there.
-    let step = crate::ui::steps::shows_recipe(state)
-        .then(|| state.current_step())
-        .flatten();
-    match (kind, step) {
-        (PlaneKind::Axial, Some(Step::Align)) => "Result",
-        (PlaneKind::Axial, Some(_)) => "Slice",
-        (PlaneKind::Projection, _) if state.shows_stored_frames() => "Detector frame",
+    match kind {
+        PlaneKind::Projection if state.shows_stored_frames() => "Detector frame",
         _ => kind.title(),
     }
 }

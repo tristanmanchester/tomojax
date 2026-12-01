@@ -123,21 +123,18 @@ fn workspaces(state: &AppState, narrow: bool) -> El {
         .h_full()
         .items_center()
         .pl(6.);
-    // Prepare and Reconstruct are one place now: a scan's recipe, step by step.
     let tabs = [
-        ("Process", Workspace::Prepare),
-        ("Explore", Workspace::Explore),
-        ("Compare", Workspace::Compare),
-        ("Jobs", Workspace::Jobs),
+        Workspace::Scans,
+        Workspace::Recipes,
+        Workspace::Explore,
+        Workspace::Compare,
+        Workspace::Jobs,
     ];
-    for (title, workspace) in tabs {
-        let selected = match workspace {
-            Workspace::Prepare => matches!(
-                state.ui.workspace,
-                Workspace::Prepare | Workspace::Reconstruct
-            ),
-            other => other == state.ui.workspace,
-        };
+    for workspace in tabs {
+        let title = workspace.title();
+        // One operation's form is reached from a scan; its tab is the Scans tab.
+        let selected = state.ui.workspace == workspace
+            || (workspace == Workspace::Scans && state.ui.workspace == Workspace::Reconstruct);
         let available = state.model.project.is_some();
         let mut tab = el()
             .key(format!("workspace-{}", title.to_lowercase()))
@@ -156,14 +153,7 @@ fn workspaces(state: &AppState, narrow: bool) -> El {
                 if !available {
                     return;
                 }
-                if workspace == Workspace::Prepare && s.recipe_scan().is_some() {
-                    let step = s
-                        .current_step()
-                        .unwrap_or(studio_core::recipe::Step::Correct);
-                    s.dispatch(UiAction::ShowStep(step), tx)
-                } else {
-                    s.dispatch(UiAction::SetWorkspace(workspace), tx)
-                }
+                s.dispatch(UiAction::SetWorkspace(workspace), tx)
             })
             .child(strong(
                 title,

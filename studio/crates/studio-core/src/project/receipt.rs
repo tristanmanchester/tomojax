@@ -29,13 +29,39 @@ pub struct Reading {
     pub preview: Option<Value>,
 }
 
+/// What a finished job published.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Receipt {
+#[serde(untagged)]
+pub enum Receipt {
+    /// A recipe run's results, each written to its own file, by the line that made it.
+    Results { results: Vec<Made> },
+    /// A single operation's product.
+    Single(Box<Product>),
+}
+
+impl Receipt {
+    pub fn single(&self) -> Option<&Product> {
+        match self {
+            Self::Single(product) => Some(product),
+            Self::Results { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Product {
     pub product: String,
     pub manifest: Provenance,
     pub method: Option<String>,
     #[serde(flatten)]
     pub output: Published,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Made {
+    pub line: String,
+    #[serde(flatten)]
+    pub product: Product,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,6 +136,8 @@ impl Project {
             "interrupted" => JobStatus::Interrupted,
             _ => return Err(format!("Unknown worker job state {}", row.state)),
         };
+        // Records come first: a run's results are recorded with what the page reports.
+        let paused = row.observe_records(job)?;
         let added = if status == JobStatus::Completed {
             if job.status == JobStatus::Completed {
                 stage = job.stage.clone();
@@ -139,7 +167,7 @@ impl Project {
         } else {
             None
         };
-        let changed = row.observe(job, status, stage)? || sampled.is_some();
+        let changed = row.observe(job, status, stage, paused)? || sampled.is_some();
         Ok(Adoption {
             asset: added,
             sampled,
@@ -149,6 +177,115 @@ impl Project {
 }
 
 impl Receipt {
+    fn adopt(
+        &self,
+        job: &mut Job,
+        assets: &mut Vec<Asset>,
+        root: &Path,
+        inspected: Option<(String, Arrays)>,
+        stage: &mut String,
+    ) -> Result<Option<String>, String> {
+        match self {
+            Self::Single(product) => product.adopt(job, assets, root, inspected, stage),
+            Self::Results { results } => {
+                let mut last = None;
+                for made in results {
+                    if let Some(id) = made.adopt(job, assets, root)? {
+                        last = Some(id);
+                    }
+                }
+                if last.is_some() {
+                    job.result.clone_from(&last);
+                }
+                Ok(last)
+            }
+        }
+    }
+}
+
+impl Made {
+    /// A run's result as an asset of the project, with the record of what made it.
+    fn adopt(
+        &self,
+        job: &mut Job,
+        assets: &mut Vec<Asset>,
+        root: &Path,
+    ) -> Result<Option<String>, String> {
+        let index = job
+            .planned
+            .iter()
+            .position(|p| p.line == self.line)
+            .ok_or("The job published a result it did not plan")?;
+        let id = format!("result-{}-{index}", job.id);
+        let made = record(job, &job.planned[index]);
+        let planned = &mut job.planned[index];
+        planned.asset = Some(id.clone());
+        match &self.product.output {
+            Published::Dataset { path, arrays } => {
+                if assets.iter().any(|a| a.id == id) {
+                    return Ok(None);
+                }
+                let path = path.lexical();
+                let mut asset =
+                    Asset::at(path.strip_prefix(root).unwrap_or(path).into(), true, false);
+                asset.id.clone_from(&id);
+                asset.kind.clone_from(&self.product.product);
+                asset.method.clone_from(&self.product.method);
+                asset.name.clone_from(&planned.name);
+                asset.parent = job.inputs.first().map(|i| i.asset.clone());
+                asset.simulated = job
+                    .inputs
+                    .iter()
+                    .any(|i| assets.iter().any(|a| a.id == i.asset && a.simulated));
+                asset.provenance = Some(self.product.manifest.clone());
+                asset.arrays.clone_from(arrays);
+                for a in asset.arrays.values_mut() {
+                    a.relative_to(root);
+                }
+                asset.made = Some(made);
+                assets.push(asset);
+                Ok(Some(id))
+            }
+            Published::Files { paths } => {
+                job.outputs.extend(paths.iter().cloned());
+                Ok(None)
+            }
+            _ => Err("A run's result is a file it wrote".into()),
+        }
+    }
+}
+
+/// The record of a run's result, from what the job planned and what it saw while running.
+pub(super) fn record(
+    job: &Job,
+    planned: &crate::recipe::expand::Planned,
+) -> crate::recipe::record::Record {
+    let input = job.inputs.first();
+    let script = job.script.as_ref();
+    let found: serde_json::Map<String, Value> = planned
+        .found_by
+        .iter()
+        .filter_map(|line| Some((line.clone(), job.findings.get(line)?.clone())))
+        .collect();
+    crate::recipe::record::Record {
+        run_id: job.run.clone().unwrap_or_else(|| job.id.clone()),
+        steps: planned.steps.clone(),
+        extent: planned.extent,
+        source: crate::recipe::record::Source {
+            path: input.map(|i| i.path.to_string()).unwrap_or_default(),
+            name: input.map(|i| i.name.clone()).unwrap_or_default(),
+            open: input.map(|i| i.open_parameters.clone()).unwrap_or_default(),
+        },
+        found: Value::Object(found),
+        versions: job.versions.clone(),
+        devices: script.map(|s| s.devices.clone()).unwrap_or_default(),
+        resources: script.and_then(|s| s.resources.clone()),
+        started: job.started,
+        took: job.started.map(|s| now_ms().saturating_sub(s)),
+    }
+}
+
+impl Product {
     fn adopt(
         &self,
         job: &mut Job,
@@ -289,12 +426,9 @@ impl Reading {
         .collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
-    fn observe(
-        &self,
-        job: &mut Job,
-        mut status: JobStatus,
-        mut stage: String,
-    ) -> Result<bool, String> {
+    /// Take in the page's records: telemetry, the executor's devices and versions, and what
+    /// alignments found. Returns whether the job is paused once they are applied.
+    fn observe_records(&self, job: &mut Job) -> Result<bool, String> {
         let script = job.script.as_mut().ok_or("Job has no script")?;
         let mut paused = job.status == JobStatus::Paused;
         for record in &self.records {
@@ -306,6 +440,7 @@ impl Reading {
                     script.devices.clear();
                 }
                 Some("ready") => {
+                    job.versions = record["versions"].clone();
                     script.devices = record["devices"]
                         .as_array()
                         .into_iter()
@@ -315,6 +450,18 @@ impl Reading {
                 }
                 Some("result") => {
                     job.found.observe(&record["result"]);
+                    // What an alignment found belongs in the records of what it led to.
+                    if let Some(request) = record["request"].as_str()
+                        && job
+                            .planned
+                            .iter()
+                            .any(|p| p.found_by.iter().any(|l| l == request))
+                    {
+                        job.findings.insert(
+                            request.to_owned(),
+                            record["result"]["info"]["summary"].clone(),
+                        );
+                    }
                 }
                 Some("progress") => {
                     if let (Some(request), Ok(progress)) = (
@@ -332,6 +479,17 @@ impl Reading {
                 _ => {}
             }
         }
+        Ok(paused)
+    }
+
+    fn observe(
+        &self,
+        job: &mut Job,
+        mut status: JobStatus,
+        mut stage: String,
+        paused: bool,
+    ) -> Result<bool, String> {
+        let script = job.script.as_mut().ok_or("Job has no script")?;
         if status == JobStatus::Running && paused {
             status = JobStatus::Paused;
         }

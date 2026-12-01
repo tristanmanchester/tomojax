@@ -1,7 +1,6 @@
 //! The inspector's frame: a heading that says what the panel sets, a sentence on what it does
 //! and where to read more, then scrolling settings over a footer that stays in place.
 use super::*;
-use studio_core::recipe::Step;
 
 /// What the panel is about, in a sentence, with the documentation page that explains it.
 pub(crate) struct Heading {
@@ -79,47 +78,7 @@ fn help_link(page: &'static str, words: &str) -> El {
         .child(strong(words, 11.5, forest()))
 }
 
-/// The heading over a recipe step or workspace.
+/// The heading over a workspace.
 pub(super) fn heading(state: &AppState) -> Heading {
-    match state.current_step() {
-        Some(Step::Load) => {
-            let missing = state
-                .recipe_scan()
-                .is_some_and(|scan| state.geometry_missing(scan).is_some());
-            Heading::new(
-                "Load",
-                if missing {
-                    "TomoJAX read the frames from the file, but the geometry needs a value \
-                     the file doesn't record. Everything else came from the file."
-                } else {
-                    "TomoJAX read the frames and geometry from the file. Check them before \
-                     correcting."
-                },
-            )
-            .help("How loading works", "beamline-exports")
-        }
-        Some(Step::Correct) => Heading::new(
-            "Correct",
-            "Turns detector counts into line integrals. The steps run top to bottom; drag the \
-             line on the image to compare before and after.",
-        )
-        .help("How corrections work", "corrections"),
-        Some(Step::Align) => Heading::new(
-            "Align",
-            "Finds where the rotation axis is and how the sample moved during the scan. Start \
-             with the centre; if slices still look doubled or smeared, add drift.",
-        )
-        .help("How alignment works", "align-a-scan"),
-        Some(Step::Reconstruct) => Heading::new(
-            "Reconstruct",
-            "Turns the corrected, aligned projections into a volume.",
-        )
-        .help("How reconstruction works", "quickstart"),
-        Some(Step::Export) => Heading::new(
-            "Export",
-            "Writes the volume to a file other programs can open.",
-        )
-        .help("How exporting works", "export"),
-        None => Heading::new(state.ui.workspace.title(), ""),
-    }
+    Heading::new(state.ui.workspace.title(), "")
 }

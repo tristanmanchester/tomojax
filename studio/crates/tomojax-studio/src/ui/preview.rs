@@ -8,7 +8,7 @@ pub fn controls(state: &AppState) -> El {
     let Some(preview) = &state.model.preview else {
         return el();
     };
-    let mut body = heading(state);
+    let mut body = heading();
     if matches!(preview.operation.as_str(), "slice" | "center_sweep") {
         let count = preview.count.unwrap_or(1);
         body = body.child(slider(
@@ -39,13 +39,13 @@ pub fn controls(state: &AppState) -> El {
             .filter(|v| v.is_finite() && *v > 0.);
         let width = span.unwrap_or(8.);
         let center = preview.center.unwrap_or(0.);
-        // In a recipe the centre reads as the detector column it falls on.
-        let (title, reading) = match state.centre_column(center) {
-            Some(column) if state.current_step().is_some() => (
+        let column = state.centre_column(center);
+        let (title, reading) = match column {
+            Some(column) => (
                 "Centre of rotation, detector column",
                 format!("{column:.2}"),
             ),
-            _ => ("Center offset", format!("{center:+.3} px")),
+            None => ("Center offset", format!("{center:+.3} px")),
         };
         body = body
             .child(slider(
@@ -77,18 +77,18 @@ pub fn controls(state: &AppState) -> El {
                     )
                     .child(label("px", 11., muted())),
             );
-        if state.current_step() == Some(studio_core::recipe::Step::Align) {
+        if let Some(column) = column {
             body = body
                 .child(help(
-                    "Move the centre until edges are single and arcs disappear, then use it. The scan is read again with its centre there, and Align stops fitting it.",
+                    "Move the centre until edges are single and arcs disappear, then use it. Runs of the scan then take it as the centre and do not fit it.",
                 ))
                 .child(
                     action_button(
                         "pin-centre",
                         "Use this centre for the scan",
                         false,
-                        state.model.backend.ready,
-                        UiAction::PinCentre,
+                        true,
+                        UiAction::PinCentre(Some(column)),
                     )
                     .w_full(),
                 );
@@ -249,18 +249,12 @@ pub fn status_bar(state: &AppState) -> El {
         ))
 }
 
-/// The preview's heading. A recipe step already divides its display from its settings, and
-/// names what the preview shows there.
-fn heading(state: &AppState) -> El {
-    let step = state.current_step();
-    let title = match step {
-        Some(studio_core::recipe::Step::Correct) => "Steps",
-        Some(_) => "Preview",
-        None => "Interactive preview",
-    };
-    let mut body = col().key("interactive-preview-controls").gap(12.).w_full();
-    if step.is_none() {
-        body = body.child(separator());
-    }
-    body.child(strong(title, 13., ink()))
+/// The preview's heading.
+fn heading() -> El {
+    col()
+        .key("interactive-preview-controls")
+        .gap(12.)
+        .w_full()
+        .child(separator())
+        .child(strong("Interactive preview", 13., ink()))
 }

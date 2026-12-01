@@ -17,15 +17,15 @@ use serde_json::Value;
 use crate::protocol::{ArrayDescriptor, Provenance};
 use crate::sync::Locked;
 use crate::worker_path::WorkerPath;
+pub use job::{Job, KeptPreviewContext};
 mod files;
+mod job;
 mod manifest;
 pub mod receipt;
 pub mod script;
 mod status;
-mod variants;
 
 pub use files::{holds_whole_acquisition, is_hdf5};
-use manifest::migrate;
 pub use status::JobStatus;
 
 /// The project's own name, from its manifest, without opening the project.
@@ -94,12 +94,15 @@ pub struct Asset {
     /// when it was imported, so a moved one is reconnected by choosing a folder.
     #[serde(default)]
     pub folder: bool,
-    /// The result whose captured settings started this editable variant.
+    /// The recipe this scan's runs use, by id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub variant_of: Option<String>,
-    /// The settings this scan's runs use, and the saved recipe they follow.
-    #[serde(default, skip_serializing_if = "crate::recipe::ScanRecipe::is_empty")]
-    pub recipe: crate::recipe::ScanRecipe,
+    pub recipe: Option<String>,
+    /// What describes the scan beyond its file: geometry, flats and darks, a pinned centre.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub load: Value,
+    /// For a result, what made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<crate::recipe::record::Record>,
 }
 
 impl Asset {
@@ -131,8 +134,9 @@ impl Asset {
             open_parameters: Value::Null,
             intent: 0,
             folder,
-            variant_of: None,
-            recipe: Default::default(),
+            recipe: None,
+            load: Value::Null,
+            made: None,
         }
     }
     /// Records the kind and arrays a reader found in this asset's file (the
@@ -222,6 +226,47 @@ impl Asset {
         }
     }
 
+    /// What Load changes when opening the scan: its geometry, flats and darks, a pinned
+    /// centre, over what the file declares.
+    pub fn load_settings(&self) -> Value {
+        let mut load = Some(self.load.clone())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        // An empty geometry type, as 1.0.0rc12 could save, is no choice: the file's stands.
+        if load.pointer("/geometry/kind").and_then(Value::as_str) == Some("")
+            && let Some(geometry) = load["geometry"].as_object_mut()
+        {
+            geometry.remove("kind");
+            if geometry.is_empty()
+                && let Some(load) = load.as_object_mut()
+            {
+                load.remove("geometry");
+            }
+        }
+        load
+    }
+
+    /// How a run opens the scan: the file's open settings with Load's on top.
+    pub fn opened(&self) -> Value {
+        let mut parameters = self.open_parameters.clone();
+        let load = self.load_settings();
+        if let Some(load) = load.as_object().filter(|l| !l.is_empty()) {
+            if !parameters.is_object() {
+                parameters = serde_json::json!({});
+            }
+            for (key, value) in load {
+                // Load's geometry adds to one the file's open settings declare.
+                match (value, parameters[key].as_object_mut()) {
+                    (Value::Object(fields), Some(declared)) if key == "geometry" => {
+                        declared.extend(fields.clone());
+                    }
+                    _ => parameters[key] = value.clone(),
+                }
+            }
+        }
+        parameters
+    }
+
     pub fn is_result(&self) -> bool {
         self.parent.is_some()
             || self
@@ -290,131 +335,6 @@ impl CapturedInput {
             arrays,
         }
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KeptPreviewContext {
-    pub request: String,
-    pub revision: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Job {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub series: Option<String>,
-    #[serde(default)]
-    pub found: crate::series::Measurements,
-    pub id: String,
-    pub name: String,
-    pub operation: String,
-    pub parameters: Value,
-    pub inputs: Vec<CapturedInput>,
-    /// Recipe name at submission, independent of later renames and edits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipe_name: Option<String>,
-    pub submitted: u64,
-    pub started: Option<u64>,
-    pub finished: Option<u64>,
-    pub status: JobStatus,
-    pub stage: String,
-    pub error: Option<String>,
-    pub result: Option<String>,
-    pub destination: Option<WorkerPath>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<WorkerPath>,
-    #[serde(default)]
-    pub progress: Option<f32>,
-    #[serde(default)]
-    pub telemetry: crate::progress::JobProgress,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kept_preview: Option<KeptPreviewContext>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub script: Option<script::Script>,
-}
-
-impl Job {
-    pub fn session_operation(&self) -> bool {
-        matches!(self.operation.as_str(), "inspect" | "plan" | "open")
-    }
-
-    pub fn display_operation(&self) -> String {
-        let old = self.operation.replace('_', " ");
-        if let Some(suffix) = self.name.strip_prefix(&old) {
-            format!("{}{suffix}", crate::operations::title(&self.operation))
-        } else {
-            self.name.clone()
-        }
-    }
-
-    pub fn subject(&self) -> String {
-        if self.operation == "simulate" {
-            let phantom = self.parameters["phantom"]
-                .as_str()
-                .unwrap_or("shepp")
-                .replace('_', " ");
-            let mut chars = phantom.chars();
-            return format!(
-                "{}{} phantom",
-                chars
-                    .next()
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_default(),
-                chars.as_str()
-            );
-        }
-        self.inputs
-            .iter()
-            .map(|input| input.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    pub fn result_name(&self, subject: &str, method: Option<&str>) -> String {
-        if self.operation == "simulate" {
-            return self.subject();
-        }
-        let product = method
-            .map(crate::operations::method_name)
-            .unwrap_or_else(|| crate::operations::title(&self.operation).into());
-        if subject.is_empty() {
-            product
-        } else {
-            format!("{subject} · {product}")
-        }
-    }
-    pub fn new(operation: &str, parameters: Value, inputs: Vec<CapturedInput>) -> Self {
-        Self {
-            series: None,
-            found: Default::default(),
-            id: new_id("job"),
-            name: crate::operations::title(operation).into(),
-            operation: operation.into(),
-            parameters,
-            inputs,
-            recipe_name: None,
-            submitted: now_ms(),
-            started: None,
-            finished: None,
-            status: JobStatus::Queued,
-            stage: "Waiting".into(),
-            error: None,
-            result: None,
-            destination: None,
-            outputs: vec![],
-            progress: None,
-            telemetry: crate::progress::JobProgress::default(),
-            kept_preview: None,
-            script: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Recipe {
-    pub id: String,
-    pub name: String,
-    pub operation: String,
-    pub parameters: Value,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
@@ -488,14 +408,16 @@ pub struct Document {
     pub series: Vec<crate::series::Series>,
     pub assets: Vec<Asset>,
     pub jobs: Vec<Job>,
-    pub recipes: Vec<Recipe>,
+    pub recipes: Vec<crate::recipe::Recipe>,
+    #[serde(default)]
+    pub runs: Vec<crate::recipe::run::Run>,
     pub workspace: Workspace,
 }
 
 impl Document {
     fn new(path: &Path) -> Self {
         Self {
-            version: 3,
+            version: manifest::VERSION,
             results: Some(".".into()),
             requested_results: None,
             connection: None,
@@ -510,7 +432,8 @@ impl Document {
             series: vec![],
             assets: Vec::new(),
             jobs: Vec::new(),
-            recipes: Vec::new(),
+            recipes: vec![crate::recipe::Recipe::usual()],
+            runs: Vec::new(),
             workspace: Workspace::default(),
         }
     }
@@ -619,10 +542,12 @@ impl Project {
             if size > MAX_MANIFEST_BYTES {
                 return Err("The project file is larger than 32 MiB".into());
             }
-            serde_json::from_slice::<Document>(&fs::read(&manifest).map_err(|e| e.to_string())?)
-                .map_err(|e| format!("The project file is damaged: {e}"))?
+            let value =
+                serde_json::from_slice::<Value>(&fs::read(&manifest).map_err(|e| e.to_string())?)
+                    .map_err(|e| format!("The project file is damaged: {e}"))?;
+            manifest::upgrade(value)?
         };
-        migrate(&mut document)?;
+        manifest::validate_document(&document)?;
         document.recover();
         if document.connection.is_none() {
             Self::prepare_local_folders(document.data_root(&root))?;
@@ -809,48 +734,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn old_generated_names_are_upgraded_once_and_captured_inputs_are_preserved() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut p = Project::open(dir.path(), true).unwrap();
-        let mut simulation = Asset::input("ground-truth.nxs".into(), true);
-        simulation.name = "Phantom · simulate".into();
-        let mut sim_job = Job::new("simulate", json!({"phantom":"random_shapes"}), vec![]);
-        sim_job.result = Some(simulation.id.clone());
-        std::fs::write(p.resolve(&simulation.path).lexical(), []).unwrap();
-        let input = CapturedInput::from_asset(&simulation, &p.root);
-        let mut reconstruction = Asset::input("result.nxs".into(), true);
-        reconstruction.parent = Some(simulation.id.clone());
-        reconstruction.method = Some("fbp".into());
-        reconstruction.name = "Phantom · simulate · fbp".into();
-        let mut job = Job::new("reconstruct", json!({"method":"fbp"}), vec![input]);
-        job.result = Some(reconstruction.id.clone());
-        p.document.assets = vec![simulation, reconstruction];
-        p.document.jobs = vec![sim_job, job];
-        p.document.version = 1;
-        p.document.workspace.parameters = json!({"method":"fbp", "filter":"hann"});
-        p.document
-            .workspace
-            .draft_choices
-            .insert("filter".into(), String::new());
-        p.changed().unwrap();
-        p.flush().unwrap();
-        drop(p);
-        let mut p = Project::open(dir.path(), false).unwrap();
-        assert_eq!(p.document.workspace.draft_choices["filter"], "hann");
-        assert_eq!(p.document.assets[0].name, "Random shapes phantom");
-        assert_eq!(p.document.assets[1].name, "Random shapes phantom · FBP");
-        assert_eq!(p.document.jobs[1].inputs[0].name, "Phantom · simulate");
-        p.document.assets[0].name = "Phantom · simulate".into();
-        p.changed().unwrap();
-        p.flush().unwrap();
-        drop(p);
-        assert_eq!(
-            Project::open(dir.path(), false).unwrap().document.assets[0].name,
-            "Phantom · simulate"
-        );
-    }
-
-    #[test]
     fn oversized_history_keeps_memory_and_the_last_reopenable_manifest() {
         let directory = tempfile::tempdir().unwrap();
         let mut project = Project::open(directory.path(), true).unwrap();
@@ -905,18 +788,140 @@ mod tests {
         assert!(project.flush().is_err());
     }
 
+    /// A version 3 project as Studio 1.0.0rc15 wrote one: a raw scan with its own settings,
+    /// one following a saved recipe, a variant of it, and a result its run made.
+    fn version_three(dir: &Path) {
+        let scan = |id: &str, recipe: serde_json::Value| {
+            json!({"id": id, "name": id, "kind": "frames", "path": format!("/data/{id}.nxs"),
+                   "managed": false, "parent": null, "created": 1, "simulated": false,
+                   "method": null, "provenance": null, "recipe": recipe})
+        };
+        let edits = json!({"edits": {
+            "correct": {"corrections": [{"type": "Rings", "geometry": null, "views": 512}],
+                        "epsilon": 1e-6, "flat_weights": "views", "binning": 1},
+            "reconstruct": {"method": "fourier"},
+            "open": {"geometry": {"detector_center": [1.5, 0.0]}}}});
+        let mut variant = scan(
+            "variant",
+            json!({"edits": {"reconstruct": {"method": "sirt"}}}),
+        );
+        variant["variant_of"] = json!("result-job-1");
+        variant["parent"] = json!("b");
+        let result = json!({"id": "result-job-1", "name": "a · Fourier", "kind": "reconstruction",
+            "path": "jobs/job-1/result/result.nxs", "managed": true, "parent": "a", "created": 2,
+            "simulated": false, "method": "fourier",
+            "provenance": {"operation": "reconstruct", "parameters": {}, "inputs": []}});
+        let from_variant = json!({"id": "result-job-2", "name": "variant · SIRT", "kind": "reconstruction",
+            "path": "jobs/job-2/result/result.nxs", "managed": true, "parent": "variant", "created": 3,
+            "simulated": false, "method": "sirt",
+            "provenance": {"operation": "reconstruct", "parameters": {}, "inputs": []}});
+        let job = json!({"id": "job-1", "name": "Run · a", "operation": "pipeline",
+            "parameters": {"steps": [
+                {"operation": "correct", "parameters": {"corrections": [{"type": "Rings", "views": 512}]}},
+                {"operation": "align", "parameters": {"fit": "center"}},
+                {"operation": "reconstruct", "parameters": {"method": "fourier"}}]},
+            "inputs": [{"asset": "a", "name": "a", "path": "/data/a.nxs", "kind": "frames", "open_parameters": {}}],
+            "recipe_name": "Defaults", "submitted": 1, "started": 10, "finished": 70,
+            "status": "completed", "stage": "Done", "error": null, "result": "result-job-1",
+            "destination": null, "kept_preview": {"request": "r", "revision": 3},
+            "script": {"lines": [], "roles": null, "options": "", "resources": null, "intent": null,
+                       "launcher": "slurm", "checkpoint": null, "seen": null, "devices": ["cuda:0"]}});
+        let mut doc = serde_json::to_value(Document::new(dir)).unwrap();
+        doc["version"] = json!(3);
+        doc["assets"] = json!([
+            scan("a", edits),
+            scan("b", json!({"recipe": "recipe-saved"})),
+            variant,
+            result,
+            from_variant
+        ]);
+        doc["jobs"] = json!([job]);
+        doc["recipes"] = json!([
+            {"id": "recipe-saved", "name": "Fast", "operation": "pipeline",
+             "parameters": {"align": {"fit": "center"}, "reconstruct": {"method": "fbp"}}},
+            {"id": "recipe-one", "name": "Old single", "operation": "reconstruct", "parameters": {}}]);
+        doc.as_object_mut().unwrap().remove("runs");
+        std::fs::write(dir.join(MANIFEST), doc.to_string()).unwrap();
+    }
+
     #[test]
-    fn version_two_opens_on_this_computer_with_its_existing_data() {
+    fn a_version_three_project_keeps_its_settings_as_recipes() {
+        let dir = tempfile::tempdir().unwrap();
+        version_three(dir.path());
+        let mut project = Project::open(dir.path(), false).unwrap();
+        let doc = &project.document;
+        assert_eq!(doc.version, 4);
+        let recipe = |id: &str| doc.recipes.iter().find(|r| r.id == id).unwrap();
+        // The scan's own settings became a recipe of their own; its Load settings stay with it.
+        let a = doc.asset("a").unwrap();
+        let own = recipe(a.recipe.as_deref().unwrap());
+        assert_eq!(own.name, "As for a");
+        let ops: Vec<&str> = own.steps.iter().map(|s| s.operation.as_str()).collect();
+        assert_eq!(ops, ["flat_dark", "correct.Rings", "align", "reconstruct"]);
+        assert_eq!(
+            own.steps[0].ways[0].doing,
+            crate::recipe::Doing::Settings(
+                json!({"epsilon": 1e-6, "flat_weights": "views", "binning": 1})
+            )
+        );
+        assert_eq!(
+            own.steps[1].ways[0].doing,
+            crate::recipe::Doing::Settings(json!({"geometry": null, "views": 512}))
+        );
+        assert_eq!(own.steps[3].ways[0].name, "Fourier");
+        assert_eq!(a.load, json!({"geometry": {"detector_center": [1.5, 0.0]}}));
+        // A scan that followed a saved recipe follows it still, under its old id.
+        assert_eq!(
+            doc.asset("b").unwrap().recipe.as_deref(),
+            Some("recipe-saved")
+        );
+        assert_eq!(recipe("recipe-saved").name, "Fast");
+        // Recipes for a single operation go.
+        assert!(doc.recipes.iter().all(|r| r.name != "Old single"));
+        // The variant is its scan plus a recipe; what it made belongs to its scan.
+        assert!(doc.asset("variant").is_none());
+        assert!(doc.recipes.iter().any(|r| r.name == "As for variant"));
+        assert_eq!(
+            doc.asset("result-job-2").unwrap().parent.as_deref(),
+            Some("b")
+        );
+        // The run's result knows what made it.
+        let made = doc.asset("result-job-1").unwrap().made.as_ref().unwrap();
+        assert_eq!(made.run_id, "job-1");
+        let steps: Vec<(&str, &str)> = made
+            .steps
+            .iter()
+            .map(|s| (s.operation.as_str(), s.way.as_str()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("flat_dark", "Flats and darks"),
+                ("correct.Rings", "Suppress rings"),
+                ("align", "Centre only"),
+                ("reconstruct", "Fourier")
+            ]
+        );
+        assert_eq!(made.took, Some(60));
+        assert_eq!(made.devices, ["cuda:0"]);
+        assert_eq!(made.source.path, "/data/a.nxs");
+        // Saved, it opens as version 4 with the same recipes.
+        let recipes = doc.recipes.clone();
+        project.changed().unwrap();
+        project.flush().unwrap();
+        drop(project);
+        let reopened = Project::open(dir.path(), false).unwrap();
+        assert_eq!(reopened.document.recipes, recipes);
+    }
+
+    #[test]
+    fn an_unknown_version_does_not_open() {
         let dir = tempfile::tempdir().unwrap();
         let mut doc = serde_json::to_value(Document::new(dir.path())).unwrap();
-        doc["version"] = serde_json::json!(2);
-        doc.as_object_mut().unwrap().remove("results");
+        doc["version"] = json!(2);
         std::fs::write(dir.path().join(MANIFEST), doc.to_string()).unwrap();
-        let project = Project::open(dir.path(), false).unwrap();
-        assert_eq!(project.document.version, 3);
-        assert_eq!(project.document.connection, None);
-        assert_eq!(project.document.results, Some(".".into()));
-        assert_eq!(project.data_root(), project.root);
+        let error = Project::open(dir.path(), false).err().unwrap();
+        assert_eq!(error, "This Studio can't open project version 2");
     }
 
     /// The writer's acknowledgments, as `tests/protocol_model.rs` found them:

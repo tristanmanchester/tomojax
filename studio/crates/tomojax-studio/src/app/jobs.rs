@@ -66,14 +66,8 @@ impl AppState {
             return (label, ready, UiAction::Export(format.into()));
         }
         if operation == studio_core::recipe::RUN {
-            // The Run panel's resources run the scan's whole recipe, as its Run button does.
-            let ready = !self.data_offline()
-                && (self.model.backend.ready || self.detached_jobs())
-                && self.model.active().is_none_or(|a| !a.missing)
-                && self
-                    .recipe_scan()
-                    .is_some_and(|scan| self.geometry_missing(scan).is_none());
-            return ("Run", ready, UiAction::RunRecipe);
+            let ready = self.run_preview().is_ok_and(|p| !p.planned.is_empty());
+            return ("Run", ready, UiAction::Run(super::scans::RunAction::Start));
         }
         let label = match operation {
             "open" => "Open selected scans",

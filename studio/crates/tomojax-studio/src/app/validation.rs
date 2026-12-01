@@ -1,5 +1,5 @@
 //! Edit-time preflight uses the worker's exact operation and rejects obsolete drafts.
-use super::{AppState, recipe};
+use super::AppState;
 use crate::engine::EngineEvent;
 use crate::forms::{self, DraftError, FieldIssue};
 use crate::project::script::ProjectionRoles;
@@ -60,8 +60,6 @@ enum Next {
 
 #[derive(Default)]
 pub struct Controller {
-    /// The run's planned grid and host bytes, with the settings they were planned for.
-    run_grid: Option<(Value, [u64; 3], u64)>,
     signature: Option<Value>,
     changed_at: Option<Instant>,
     next: Next,
@@ -77,7 +75,6 @@ impl Controller {
     /// Keep old request ownership while a project or form context is replaced.
     pub(super) fn reset(&mut self) {
         let revision = self.view.revision + 1;
-        self.run_grid = None;
         self.signature = None;
         self.changed_at = None;
         self.next = Next::Validate;
@@ -221,7 +218,7 @@ impl AppState {
             .map(|(key, edit)| (key, &edit.text))
             .collect();
         json!({
-            "processing": matches!(self.ui.workspace, Workspace::Prepare | Workspace::Reconstruct),
+            "processing": self.ui.workspace == Workspace::Reconstruct,
             "operation": self.ui.operation, "edits": edits,
             "choices": self.ui.parameter_choices, "toggles": self.ui.parameter_toggles,
             "correction_fields": corrections, "correction_json": self.ui.corrections.json_mode,
@@ -259,10 +256,7 @@ impl AppState {
     /// Called after the asynchronous form-input capture and preview controller poll.
     pub(super) fn poll_validation(&mut self) -> bool {
         let now = Instant::now();
-        let processing = matches!(
-            self.ui.workspace,
-            Workspace::Prepare | Workspace::Reconstruct
-        );
+        let processing = self.ui.workspace == Workspace::Reconstruct;
         let signature = self.validation_signature();
         let mut changed = self.validation.observe(signature, now);
         self.validation.view.plan_signature = forms::plan_signature(&self.ui, &self.catalog);
@@ -606,42 +600,7 @@ impl AppState {
         }
     }
 
-    /// A checked reconstruction grid remains useful in the run summary on the other steps.
-    fn run_grid_key(&self) -> Option<Value> {
-        let scan = self.recipe_scan()?;
-        Some(json!([
-            scan.id,
-            scan.path,
-            scan.intent,
-            recipe::effective_open(scan),
-            self.step_settings(scan, studio_core::recipe::Step::Align),
-            self.step_settings(scan, studio_core::recipe::Step::Correct),
-            self.step_settings(scan, studio_core::recipe::Step::Reconstruct)
-        ]))
-    }
-
-    pub(crate) fn planned_run_grid(&self) -> Option<[u64; 3]> {
-        let (key, dims, _) = self.validation.run_grid.as_ref()?;
-        (self.run_grid_key()?.eq(key)).then_some(*dims)
-    }
-
-    /// The host memory TomoJAX's plan says the run of the active scan needs, in MiB.
-    pub(crate) fn planned_run_memory(&self) -> Option<u64> {
-        let (key, _, bytes) = self.validation.run_grid.as_ref()?;
-        (self.run_grid_key()?.eq(key)).then_some(bytes.div_ceil(1 << 20))
-    }
-
     fn accept_plan(&mut self, plan: &Product) {
-        if let Product::ReconstructionPlan {
-            grid, placement, ..
-        } = plan
-            && self.current_step() == Some(studio_core::recipe::Step::Reconstruct)
-        {
-            self.validation.run_grid = self.run_grid_key().map(|key| {
-                let dims = [grid.nx as u64, grid.ny as u64, grid.nz as u64];
-                (key, dims, placement.host_bytes)
-            });
-        }
         self.validation.view.plan = Some(plan.clone());
         self.validation.view.plan_inputs = self.validation.input_context.clone();
         self.validation.next = Next::Complete;

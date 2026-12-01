@@ -143,7 +143,6 @@ fn a_relinked_asset_cannot_reuse_a_plan_from_its_previous_source() {
     };
     assert!(state.validation_event(&reply("original-plan")));
     assert_eq!(state.model.validation.plan_inputs, Some(json!(original)));
-    assert_eq!(state.planned_run_grid(), Some([12, 10, 8]));
     state
         .validation
         .submitted("old-source-plan".into(), Work::Plan);
@@ -159,7 +158,6 @@ fn a_relinked_asset_cannot_reuse_a_plan_from_its_previous_source() {
     let changed = state.current_form_input().unwrap();
     assert_eq!(changed.asset, original.asset);
     assert_ne!(changed.path, original.path);
-    assert!(state.planned_run_grid().is_none());
     assert!(state.validation_event(&reply("old-source-plan")));
     assert!(state.model.validation.plan.is_none());
     assert!(state.model.validation.plan_inputs.is_none());
@@ -394,7 +392,7 @@ fn real_worker_nested_errors_plan_refresh_and_already_piped_reply_rejection() {
         )
     });
 
-    state.ui.workspace = Workspace::Prepare;
+    state.ui.workspace = Workspace::Reconstruct;
     state.set_operation(
         "correct",
         Some(&json!({"corrections":[

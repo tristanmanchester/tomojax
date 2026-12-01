@@ -179,7 +179,31 @@ pub fn plan_signature(ui: &UiState, catalog: &SchemaCatalog) -> Option<Value> {
     Some(Value::Object(values))
 }
 
-fn scalar_schema(schema: &Value) -> &Value {
+/// Settings a form keeps under "advanced settings": structured values and file layout.
+pub(crate) fn advanced(name: &str) -> bool {
+    matches!(
+        name,
+        "config"
+            | "grid"
+            | "detector"
+            | "geometry"
+            | "region"
+            | "devices"
+            | "seed"
+            | "warm_start"
+            | "views_per_batch"
+            | "artifacts"
+            | "image_key_path"
+            | "data_path"
+            | "angles_path"
+            | "flat_exposure_times"
+            | "exposure_times"
+            | "volume"
+            | "projections"
+    )
+}
+
+pub(crate) fn scalar_schema(schema: &Value) -> &Value {
     if let Some(alternatives) = schema.get("anyOf").and_then(Value::as_array)
         && let Some(value) = alternatives
             .iter()
@@ -269,26 +293,7 @@ pub fn initialize(
         ui.parameter_edits
             .insert(p.name.clone(), TextEdit::new(&text));
         ui.parameter_choices.insert(p.name.clone(), text);
-        let advanced = matches!(
-            p.name.as_str(),
-            "config"
-                | "grid"
-                | "detector"
-                | "geometry"
-                | "region"
-                | "devices"
-                | "seed"
-                | "warm_start"
-                | "views_per_batch"
-                | "artifacts"
-                | "image_key_path"
-                | "data_path"
-                | "angles_path"
-                | "flat_exposure_times"
-                | "exposure_times"
-                | "volume"
-                | "projections"
-        );
+        let advanced = advanced(&p.name);
         let structured =
             !matches!(data_type, "integer" | "number" | "string" | "boolean") && choices.is_empty();
         // The configuration value a null setting takes, when the schema states it.

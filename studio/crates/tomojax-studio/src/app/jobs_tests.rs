@@ -676,8 +676,8 @@ fn real_alignment_displays_registered_slices_pose_rows_and_metric_history() {
 }
 
 #[test]
-#[ignore = "a real recipe run: one job that aligns and reconstructs a simulated scan"]
-fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
+#[ignore = "a real run: the middle slices of a simulated scan, aligned two ways in one job"]
+fn a_run_makes_one_result_per_way_in_one_job() {
     let python = std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON");
     let directory = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
@@ -725,147 +725,67 @@ fn a_recipe_run_aligns_and_reconstructs_in_one_job() {
     state.model.selected_assets.clear();
     state.model.selected_assets.insert(scan.clone());
     state.model.active_asset = Some(scan.clone());
-    state.set_workspace(Workspace::Prepare);
-    state.show_step(studio_core::recipe::Step::Reconstruct);
-    assert!(
-        state.recipe_scan().is_some(),
-        "a simulated scan runs a recipe"
-    );
-    state.run_recipe().unwrap();
+    state.set_workspace(Workspace::Scans);
+    assert_eq!(state.page_scan().map(|s| s.id.clone()), Some(scan.clone()));
+    // Align two ways: the centre only, and the centre with drift.
+    let recipe = &mut state.project.as_mut().unwrap().document.recipes[0];
+    let align = recipe
+        .steps
+        .iter_mut()
+        .find(|s| s.operation == "align")
+        .unwrap();
+    align.ways.push(studio_core::recipe::Way::new(
+        "Drift",
+        studio_core::recipe::Doing::Settings(json!({"fit": ["center", "translations"]})),
+    ));
+    state.ui.run.first = rune::TextEdit::new("4");
+    let preview = state.run_preview().unwrap();
+    assert_eq!((preview.planned.len(), preview.existing), (2, 0));
+    state.run_action(super::scans::RunAction::Start).unwrap();
     drive(&mut state, &settled);
     let project = state.project.as_ref().unwrap();
     let run = project.document.jobs.last().unwrap();
     assert_eq!(run.operation, studio_core::recipe::RUN);
     assert_eq!(run.status, JobStatus::Completed, "{:?}", run.error);
     let lines = &run.script.as_ref().unwrap().lines;
-    assert!(
-        lines.iter().any(|l| l["id"] == format!("{}.align", run.id)),
-        "the run aligned before reconstructing"
-    );
-    let volume = project
-        .document
-        .asset(run.result.as_deref().expect("the run made a volume"))
-        .unwrap();
-    assert!(volume.volume().is_some(), "the run's product is a volume");
-    assert_eq!(state.ui.workspace, Workspace::Explore);
-    assert_eq!(state.model.active_asset.as_ref(), Some(&volume.id));
-    assert_eq!(state.model.error, None);
-    // Returning to the scan shows that the step ran.
-    state.model.active_asset = Some(scan.clone());
-    assert_eq!(
-        state.step_state(studio_core::recipe::Step::Reconstruct),
-        crate::app::recipe::StepState::Done
-    );
-}
-
-#[test]
-#[ignore = "real step previews: each recipe step previews from its own settings"]
-fn each_recipe_step_previews_its_settings() {
-    use studio_core::recipe::Step;
-    let python = std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON");
-    let directory = tempfile::tempdir().unwrap();
-    let mut state = AppState::init();
-    state.project = Some(Project::open(directory.path(), true).unwrap());
-    state.demo = crate::app::Demo::Off;
-    state.startup_input = None;
-    state.engine = crate::app::session::Session::local(
-        Engine::spawn_through(PathBuf::from(python), &[], std::sync::Arc::new(|| {})).unwrap(),
-    );
-    let drive = |state: &mut AppState, what: &str, done: &dyn Fn(&AppState) -> bool| {
-        let until = Instant::now() + Duration::from_secs(180);
-        while !done(state) {
-            state.poll();
-            assert!(
-                Instant::now() < until,
-                "{what} timed out: {:?}; {:?}",
-                state.model.error,
-                state.model.preview
-            );
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    };
-    drive(&mut state, "start", &|state| state.model.backend.ready);
-    state.set_operation(
-        "simulate",
-        Some(&json!({"phantom":"shepp","size":16,"n_views":32,"seed":3})),
-    );
-    state.queue_operation("simulate").unwrap();
-    drive(&mut state, "simulation", &|state| {
-        state
-            .project
-            .as_ref()
-            .unwrap()
+    let opened = lines
+        .iter()
+        .filter(|l| l["command"]["type"] == "open")
+        .count();
+    assert_eq!(opened, 1, "both ways share one reading of the scan");
+    assert_eq!(project.document.runs.len(), 1);
+    for planned in &run.planned {
+        let asset = project
             .document
-            .jobs
-            .iter()
-            .all(|job| !job.status.active())
-            && state.metadata_pending == 0
-    });
-    let scan = state.project.as_ref().unwrap().document.jobs[0]
-        .result
-        .clone()
-        .unwrap();
-    state.model.selected_assets = [scan.clone()].into();
-    state.model.active_asset = Some(scan);
-    state.refresh_model();
-    state.set_workspace(Workspace::Prepare);
-    for (step, operation) in [
-        (Step::Correct, "correction_preview"),
-        (Step::Align, "center_sweep"),
-        (Step::Reconstruct, "slice"),
-    ] {
-        state.show_step(step);
-        drive(&mut state, operation, &|state| {
-            state
-                .model
-                .preview
-                .as_ref()
-                .is_some_and(|p| p.operation == operation && p.has_image)
-        });
-        if step == Step::Correct {
-            state.ui.main_view = PlaneKind::Axial;
-            for corrections in [json!([]), json!([{"type":"Rings"}])] {
-                state.set_operation("correct", Some(&json!({"corrections": corrections})));
-                let expected = forms::parameters(&state.ui, &state.catalog).unwrap();
-                assert_eq!(expected["corrections"][0]["type"], corrections[0]["type"]);
-                drive(&mut state, "corrected slice", &|s| {
-                    s.previews
-                        .current(crate::previews::PreviewKind::Corrections)
-                        .is_some_and(|p| {
-                            p.parameters["reconstruct_slice"] == true
-                                && p.parameters["corrections"] == expected["corrections"]
-                        })
-                        && s.split.is_some()
-                        && s.spatial_preview(PlaneKind::Axial).is_some()
-                });
-                assert_eq!(state.ui.main_view, PlaneKind::Axial);
-            }
-        }
-        assert!(state.model.error.is_none(), "{:?}", state.model.error);
+            .asset(planned.asset.as_deref().expect("each way made a result"))
+            .unwrap();
+        assert!(asset.volume().is_some(), "{} is a volume", asset.name);
+        assert_eq!(asset.parent.as_deref(), Some(scan.as_str()));
+        let made = asset.made.as_ref().expect("a result keeps its record");
+        assert_eq!(
+            made.extent,
+            studio_core::recipe::run::Extent::Middle { count: 4 }
+        );
+        assert_eq!(made.key(), planned.key);
     }
-    // A fit beyond the centre previews on a binned copy when asked, and finds the centre.
-    state.show_step(Step::Align);
-    state.set_align_fit(&["center".into(), "translations".into()]);
-    state.preview_binned().unwrap();
-    drive(&mut state, "align_preview", &|state| {
+    // The results join the scan's table; the page stays on the scan.
+    assert_eq!(state.ui.workspace, Workspace::Scans);
+    assert_eq!(state.model.active_asset.as_ref(), Some(&scan));
+    assert_eq!(
         state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|p| p.operation == "align_preview" && p.has_image)
-    });
-    assert!(state.model.error.is_none(), "{:?}", state.model.error);
-    assert!(state.binned_fit().is_some_and(|f| f.contains_key("center")));
-    assert!(!state.binned_preview_stale());
-    state.set_align_fit(&["center".into()]);
-    state.set_align_fit(&["center".into(), "rotations".into()]);
-    assert!(state.binned_preview_stale());
+            .scan_results(project.document.asset(&scan).unwrap())
+            .len(),
+        2
+    );
+    assert_eq!(state.model.error, None);
+    // Asking again makes nothing new.
+    let again = state.run_preview().unwrap();
+    assert_eq!((again.planned.len(), again.existing), (0, 2));
 }
 
 #[test]
 #[ignore = "a pinned centre is where every run opens the scan, and Align stops fitting it"]
 fn a_pinned_centre_opens_every_run_there_and_leaves_the_fit() {
-    use studio_core::recipe::{Step, steps_to_run};
     let python = std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON");
     let directory = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
@@ -917,13 +837,11 @@ fn a_pinned_centre_opens_every_run_there_and_leaves_the_fit() {
     state.model.selected_assets = [scan.clone()].into();
     state.model.active_asset = Some(scan.clone());
     state.refresh_model();
-    state.set_workspace(Workspace::Prepare);
-    state.show_step(Step::Align);
-    assert!(state.centre_column(0.).is_some(), "the detector is known");
-    state.ui.align_center = 1.5;
-    state.pin_centre().unwrap();
-    // The run opens the scan with the pinned centre and reconstructs it.
-    state.run_recipe().unwrap();
+    state.set_workspace(Workspace::Scans);
+    let column = state.centre_column(1.5).expect("the detector is known");
+    state.pin_centre(Some(column)).unwrap();
+    // The run opens the scan with the pinned centre and reconstructs it without aligning.
+    state.run_action(super::scans::RunAction::Start).unwrap();
     drive(&mut state, &settled);
     let project = state.project.as_ref().unwrap();
     let run = project.document.jobs.last().unwrap();
@@ -931,13 +849,13 @@ fn a_pinned_centre_opens_every_run_there_and_leaves_the_fit() {
     let opened = &run.inputs[0].open_parameters;
     assert!(opened["geometry"]["detector_center"][0].as_f64().unwrap() > 0.);
     let asset = project.document.asset(&scan).unwrap();
-    let placed = crate::app::recipe::load_settings(asset)["geometry"]["detector_center"][0]
-        .as_f64()
-        .expect("the scan opens with its pinned centre");
-    assert!(placed > 0., "{placed}");
-    let steps = steps_to_run(&asset.kind, |s| state.step_settings(asset, s));
+    let pinned = super::scan_facts::pinned_column(asset).expect("the scan keeps its centre");
+    assert!((pinned - column).abs() < 1e-9, "{pinned} {column}");
+    let lines = &run.script.as_ref().unwrap().lines;
     assert!(
-        steps.iter().all(|(s, _)| *s != Step::Align),
+        lines
+            .iter()
+            .all(|l| l["command"]["operation"]["type"] != "align"),
         "a pinned centre leaves Align nothing to fit"
     );
 }

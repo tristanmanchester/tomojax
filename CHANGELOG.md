@@ -6,6 +6,10 @@
   CUDA fits reuse the working volume across view batches. Larger fits can
   distribute the cubic backprojection by voxel slab and use a second GPU
   during linearization, line search and pose refinement.
+- Studio has a **Scans** page and a **Recipes** page in place of Process. A recipe is a list of steps you build: add a step from TomoJAX's list, switch it off, move it within its group, keep what it produces, and do it more than one way, skipping it being one of the ways. **Vary** gives a setting several values, one way each, and **What a run makes** lists every combination, which you can tick off. On the Scans page a run reads as a sentence: which recipe, how much of the scan (the middle slices, every few slices, a range, or the whole scan), how far through the recipe, and whether it runs in the session or in the queue. **Run** says how many results it makes and how many exist already, and makes only the new ones; each result is named by its ways and carries a record of what made it. The scan's results are listed with how much, how far, when, size and state. **What was read** shows the frames, what the file records, the geometry to use where the file is silent, and a centre of rotation you can pin so runs stop fitting it.
+- Studio opens version 3 projects as version 4. Each distinct set of a scan's old settings becomes a recipe, a variant becomes its scan with that recipe, and each result of an old recipe run keeps a record of what made it. Studio no longer opens projects of version 2 or earlier.
+- Processing settings no longer preview as you edit them; run the middle slices in the session instead. The interactive previews of **One operation** stay.
+- The worker's `submit` takes `session: true` to run a job in the session's executor, and a script line marked `"publish": true` is a result of its own, listed under `results` in the receipt.
 
 ## 1.0.0rc16 (2026-12-01)
 

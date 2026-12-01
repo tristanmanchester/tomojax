@@ -49,14 +49,22 @@ impl AppState {
     pub(super) fn capture_jobs(&mut self, mut jobs: Vec<Job>) -> Result<Vec<String>, String> {
         let mut remembered = Vec::new();
         for job in &mut jobs {
-            if job.operation != "export_array" {
-                let mut script = Script::build(job, self.live.enabled(), String::new(), None)?;
-                script.resources = self.job_resources(&job.operation)?;
-                if let Some(r) = &script.resources {
-                    remembered.push((job.operation.clone(), r.clone()));
-                }
-                job.script = Some(script);
+            if job.operation == "export_array" {
+                continue;
             }
+            // A run's script comes expanded from its recipe; other jobs build theirs here.
+            let script = match job.script.take() {
+                Some(script) => script,
+                None => {
+                    let mut script = Script::build(job, self.live.enabled(), String::new(), None)?;
+                    script.resources = self.job_resources(&job.operation)?;
+                    script
+                }
+            };
+            if let Some(r) = &script.resources {
+                remembered.push((job.operation.clone(), r.clone()));
+            }
+            job.script = Some(script);
         }
         if !remembered.is_empty() {
             let name = self.remote_project().unwrap_or("local").to_owned();
@@ -164,7 +172,7 @@ impl AppState {
             }
             let Some(script) = &job.script else { continue };
             let directory = self.project.as_ref().map(|p| p.job_directory(&job.id));
-            let command = json!({"type":"submit","series":job.series,"directory":directory,"script":script.lines,"options":script.options,"resources":script.resources});
+            let command = json!({"type":"submit","series":job.series,"directory":directory,"script":script.lines,"options":script.options,"resources":script.resources,"session":job.session_operation()});
             if let Err(error) = self.send(command, Pending::Submit(job.id.clone())) {
                 self.fail_job(&job.id, &error, false);
             } else if inline {
@@ -354,9 +362,13 @@ impl AppState {
                     let asset = p.document.asset(&input.asset)?;
                     (j.script.as_ref()?.intent == Some(asset.intent)).then_some(input.path.clone())
                 });
-                if let (Some(path), Some(Published::Report { report })) =
-                    (input, row.receipt.as_ref().map(|r| &r.output))
-                    && let Some(report) = report.get("report")
+                if let (Some(path), Some(Published::Report { report })) = (
+                    input,
+                    row.receipt
+                        .as_ref()
+                        .and_then(|r| r.single())
+                        .map(|r| &r.output),
+                ) && let Some(report) = report.get("report")
                 {
                     let command = json!({"type":"stored","path":path,"inspection":report});
                     if let Err(error) =
@@ -389,8 +401,11 @@ impl AppState {
         let Some(p) = &mut self.project else { return };
         let job = p.document.jobs.iter().find(|j| j.id == id);
         let recipe = job.is_some_and(|j| j.operation == studio_core::recipe::RUN);
-        let activate = job.is_some_and(|j| j.inputs.iter().map(|i| &i.asset).eq(selected.iter()))
-            && (recipe || self.preview_context.active.is_none());
+        // A run's results join the scan's results table; they do not take over the page.
+        let activate = !recipe
+            && job.is_some_and(|j| j.inputs.iter().map(|i| &i.asset).eq(selected.iter()))
+            && self.preview_context.active.is_none();
+        let made_before = made_results(job);
         let focus = self.ui.selected_job.as_ref().or_else(|| {
             p.document
                 .jobs
@@ -405,7 +420,7 @@ impl AppState {
             .filter(|j| j.status != JobStatus::Completed)
             .and_then(|j| {
                 if !matches!(
-                    row.receipt.as_ref()?.output,
+                    row.receipt.as_ref()?.single()?.output,
                     Published::Source {} | Published::Report { .. }
                 ) {
                     return None;
@@ -423,6 +438,7 @@ impl AppState {
             }
         };
         let ended = was_active.then(|| super::jobs::ended(p, &id)).flatten();
+        let made = made_results(p.document.jobs.iter().find(|j| j.id == id));
         self.jobs.observed.insert(id.clone());
         if let Some(interval) = next_read(&row, focused) {
             self.jobs
@@ -462,29 +478,27 @@ impl AppState {
         if adoption.sampled.is_some() && adoption.sampled == self.model.active_asset {
             self.refresh_images();
         }
-        if let Some(asset) = adoption.asset {
-            self.published_asset(asset, &row, activate, recipe);
+        for asset in made.difference(&made_before) {
+            self.start_metadata(asset, false);
+        }
+        if let Some(asset) = adoption.asset.filter(|_| !recipe) {
+            self.published_asset(asset, &row, activate);
         }
         if adoption.changed {
             self.mark_dirty();
         }
     }
 
-    fn published_asset(&mut self, asset: String, row: &Reading, activate: bool, recipe: bool) {
+    fn published_asset(&mut self, asset: String, row: &Reading, activate: bool) {
         if activate {
             self.model.selected_assets = [asset.clone()].into();
             self.activate(asset.clone());
-            if recipe
-                && matches!(
-                    self.ui.workspace,
-                    Workspace::Prepare | Workspace::Reconstruct
-                )
-            {
-                self.set_workspace(Workspace::Explore);
-            }
         }
         if matches!(
-            row.receipt.as_ref().map(|r| &r.output),
+            row.receipt
+                .as_ref()
+                .and_then(|r| r.single())
+                .map(|r| &r.output),
             Some(Published::Dataset { .. })
         ) {
             self.start_metadata(&asset, false);
@@ -678,3 +692,10 @@ fn next_read(row: &Reading, focused: bool) -> Option<Duration> {
 #[cfg(test)]
 #[path = "durable_tests.rs"]
 mod tests;
+
+/// The results a run's job has made so far.
+fn made_results(job: Option<&project::Job>) -> std::collections::BTreeSet<String> {
+    job.into_iter()
+        .flat_map(|j| j.planned.iter().filter_map(|p| p.asset.clone()))
+        .collect()
+}

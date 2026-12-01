@@ -142,7 +142,7 @@ fn unanswered(mut state: AppState, tx: &mut Tx, scene: &str) {
         });
         state.file_action(Action::Accept, tx).unwrap();
         wait(&mut state, "the folder to pass", |s| !s.data_offline());
-        state.set_workspace(Workspace::Prepare);
+        state.set_workspace(Workspace::Reconstruct);
         for _ in 0..20 {
             state.poll();
             std::thread::sleep(Duration::from_millis(5));

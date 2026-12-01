@@ -90,14 +90,7 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
                 .then_some(UiAction::SessionStartup(false)),
         ));
     }
-    let mut previews: Vec<_> = state.previews.activity().collect();
-    previews.sort_by_key(|(kind, _, _)| {
-        use studio_core::recipe::Step;
-        !matches!((state.current_step(), kind),
-            (Some(Step::Correct), PreviewKind::Corrections) |
-            (Some(Step::Align), PreviewKind::Align | PreviewKind::Centers) |
-            (Some(Step::Reconstruct), PreviewKind::Slice | PreviewKind::Region) if state.ui.workspace != Workspace::Jobs)
-    });
+    let previews: Vec<_> = state.previews.activity().collect();
     for (kind, phase, task) in previews {
         let title = preview_title(kind, phase);
         let title = task

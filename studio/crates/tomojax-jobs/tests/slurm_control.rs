@@ -70,7 +70,7 @@ fn a_reconnecting_poller_withdraws_only_the_lost_submission() {
     };
     let script = [json!({"id":"hold.s","command":{"type":"run","operation":{"type":"simulate"}}})];
     assert_eq!(
-        service().submit(&dir, &script, &[], None).unwrap()["state"],
+        service().submit(&dir, &script, &[], None, false).unwrap()["state"],
         "queued"
     );
     // The first poll reconstructed the ID from the name even though sbatch never returned it.
@@ -82,14 +82,14 @@ fn a_reconnecting_poller_withdraws_only_the_lost_submission() {
         json!({"accepted":100})
     );
     assert_eq!(
-        service().submit(&dir, &script, &[], None).unwrap()["state"],
+        service().submit(&dir, &script, &[], None, false).unwrap()["state"],
         "queued"
     );
     assert_eq!(fs::read_to_string(root.join("next")).unwrap().trim(), "101");
     // Another project can use the same human-chosen directory name, and both
     // sbatch replies can be lost. Recovery must still select the right allocation.
     let other = root.join("another/jobs/hold");
-    service().submit(&other, &script, &[], None).unwrap();
+    service().submit(&other, &script, &[], None, false).unwrap();
     control(&other, "cancel").unwrap();
     assert!(
         root.join("101/cancel").exists(),

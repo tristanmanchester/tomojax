@@ -685,35 +685,62 @@ pub(super) fn view(state: &AppState, series: &Series) -> El {
 mod tests {
     use super::*;
     use crate::ui::tests::{click, project_state, runtime};
-    use studio_core::{
-        project::{Asset, CapturedInput},
-        recipe::{default_settings, run_parameters, steps_to_run},
-        series::Member,
-    };
+    use studio_core::{project::Asset, series::Member};
+
+    /// A finished whole-scan run of `scan` that found the centre at `column`, with its result.
+    fn ran(state: &mut crate::AppState, scan: &str, column: f64) {
+        let run = state.whole_run(scan).unwrap();
+        let (run, mut jobs) = state.run_jobs(run).unwrap();
+        let mut job = jobs.remove(0);
+        job.found.observe(&serde_json::json!({"value":{"type":"scan","projections":{"shape":[10,8,49],"axes":[{"coordinates":{"spacing":0.5}}]}},"info":{"summary":{"geometry":{"center_uv":[0.,3.]}}}}));
+        job.found.column = Some(column);
+        job.status = JobStatus::Completed;
+        let project = state.project.as_mut().unwrap();
+        for (index, planned) in job.planned.iter_mut().enumerate() {
+            let mut result = Asset::input(format!("/results/{scan}-{index}.nxs").into(), false);
+            result.kind = "reconstruction".into();
+            result.parent = Some(scan.to_owned());
+            planned.asset = Some(result.id.clone());
+            project.document.assets.push(result);
+        }
+        for planned in &job.planned {
+            let made = job.record(planned);
+            let id = planned.asset.clone().unwrap();
+            project.document.asset_mut(&id).unwrap().made = Some(made);
+        }
+        project.document.runs.push(run);
+        project.document.jobs.push(job);
+    }
+
     #[test]
     fn series_review_selects_the_outlier_and_preserves_unchanged_runs() {
         let (_dir, mut state) = project_state();
         let mut series = Series::new("/beamline/scans".into(), None);
-        let project = state.project.as_mut().unwrap();
-        for (i, column) in [20., 20., 26., 20., 20.].into_iter().enumerate() {
-            let asset = Asset::input(format!("/data/{i}.nxs").into(), false);
-            let mut job = Job::new(
-                "pipeline",
-                run_parameters(&steps_to_run("scan", default_settings)),
-                vec![CapturedInput::from_asset(&asset, project.data_root())],
-            );
-            job.found.observe(&serde_json::json!({"value":{"type":"scan","projections":{"shape":[10,8,49],"axes":[{"coordinates":{"spacing":0.5}}]}},"info":{"summary":{"geometry":{"center_uv":[0.,3.]}}}}));
-            job.found.column = Some(column);
-            job.status = JobStatus::Completed;
+        let mut scans = vec![];
+        for i in 0..5 {
+            let mut asset = Asset::input(format!("/data/{i}.nxs").into(), false);
+            asset.kind = "scan".into();
             series.members.push(Member {
                 scan: asset.id.clone(),
                 ..Default::default()
             });
-            project.document.assets.push(asset);
-            project.document.jobs.push(job);
+            scans.push(asset.id.clone());
+            state.project.as_mut().unwrap().document.assets.push(asset);
+        }
+        for (scan, column) in scans.iter().zip([20., 20., 26., 20., 20.]) {
+            ran(&mut state, scan, column);
+            let job = state
+                .project
+                .as_mut()
+                .unwrap()
+                .document
+                .jobs
+                .last_mut()
+                .unwrap();
+            job.series = Some(series.id.clone());
         }
         let key = series.id.clone();
-        project.document.series.push(series);
+        state.project.as_mut().unwrap().document.series.push(series);
         let mut ui = runtime(state, (1440., 1000.));
         click(&mut ui, &key);
         click(&mut ui, "series-card-1");
@@ -731,18 +758,21 @@ mod tests {
                 .is_empty()
         );
         assert!(ui.state.changed_scans().is_empty());
+        // A scan that picks another recipe would make results its runs have not made.
         let id = s.members[1].scan.clone();
-        let scan = ui
-            .state
-            .project
-            .as_mut()
-            .unwrap()
-            .document
-            .asset_mut(&id)
-            .unwrap();
-        scan.recipe
-            .edits
-            .insert("reconstruct".into(), serde_json::json!({"method":"fbp"}));
+        let project = ui.state.project.as_mut().unwrap();
+        let mut faster = project.document.recipes[0].duplicate("Faster");
+        for step in faster
+            .steps
+            .iter_mut()
+            .filter(|s| s.operation == "reconstruct")
+        {
+            step.ways[0].doing =
+                studio_core::recipe::Doing::Settings(serde_json::json!({"method": "fbp"}));
+        }
+        let faster_id = faster.id.clone();
+        project.document.recipes.push(faster);
+        project.document.asset_mut(&id).unwrap().recipe = Some(faster_id);
         assert_eq!(ui.state.changed_scans(), std::slice::from_ref(&id));
         let project = ui.state.project.as_mut().unwrap();
         project.document.series[0].members[2].accepted = None;
@@ -754,7 +784,7 @@ mod tests {
         let pinned = &project.document.series[0].members[2].scan;
         let scan = project.document.asset(pinned).unwrap();
         assert_eq!(
-            scan.recipe.edits["open"]["geometry"]["detector_center"],
+            scan.load["geometry"]["detector_center"],
             serde_json::json!([2., 3.])
         );
         assert_eq!(ui.state.changed_scans(), [id, pinned.clone()]);

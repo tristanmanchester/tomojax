@@ -22,6 +22,9 @@ pub enum Command {
         #[serde(default)]
         options: String,
         resources: Option<crate::resources::Resources>,
+        /// Run in the interactive session rather than as a job of its own.
+        #[serde(default)]
+        session: bool,
     },
     StageArrayTask {
         series: String,
@@ -73,6 +76,7 @@ impl Command {
                 script,
                 options,
                 resources,
+                session,
             } => {
                 if resources.is_some() && !options.trim().is_empty() {
                     return Err(io::Error::other(
@@ -86,7 +90,7 @@ impl Command {
                     crate::script::publish_script(&dir, &script)?;
                     crate::series::attach(&dir, &series)?;
                 }
-                service.submit(&dir, &script, &args, resources.as_ref())?
+                service.submit(&dir, &script, &args, resources.as_ref(), session)?
             }
             Self::StageArrayTask {
                 directory,

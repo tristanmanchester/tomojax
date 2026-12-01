@@ -189,9 +189,7 @@ impl AppState {
                 }
                 let col = layer.texel(uv)[1];
                 let edge = layer.split_column(self.ui.compare_split);
-                let side = self
-                    .imaging
-                    .plane(if col < edge { 6 } else { self.split_right() })?;
+                let side = self.imaging.plane(if col < edge { 6 } else { 7 })?;
                 let samples = if std::ptr::eq(layer, composite.as_ref()) {
                     side.as_ref()
                 } else {
@@ -248,9 +246,9 @@ impl AppState {
                 8 => volume = volume.max(edge),
                 1..=7 => pane(mark as usize, mark >= 6),
                 9 => pane(self.ui.main_view.mark() as usize, true),
-                10 | 12 => {
+                10 => {
                     pane(6, true);
-                    pane(self.split_right() as usize, true);
+                    pane(7, true);
                 }
                 _ => {}
             }
@@ -305,25 +303,6 @@ impl AppState {
         if crate::ui::shows_volume(self) {
             self.imaging.clear(4);
             self.imaging.clear(5);
-            return;
-        }
-        if self.correction_cursor(self.ui.main_view).is_some() {
-            let kind = self.ui.main_view;
-            let axis = usize::from(kind == PlaneKind::Sinogram);
-            self.imaging.clear(if axis == 1 { 4 } else { 5 });
-            if let Some(array) = self.active_projections() {
-                if let Err(error) = self.view_plane(
-                    kind.mark(),
-                    self.resolved(array),
-                    axis,
-                    0,
-                    self.pane_edges[kind.mark() as usize],
-                ) {
-                    self.model.error = Some(error);
-                }
-            } else {
-                self.imaging.clear(kind.mark());
-            }
             return;
         }
         if let Some(projections) = self.active_projections().cloned() {
@@ -424,9 +403,7 @@ impl AppState {
 
     pub(super) fn dispatch_planes(&mut self) -> bool {
         use crate::imaging::PlanePriority;
-        let priority = if self.preview_curtain() {
-            PlanePriority::Curtain([6, self.split_right()])
-        } else if self.ui.workspace == Workspace::Compare {
+        let priority = if self.ui.workspace == Workspace::Compare {
             PlanePriority::All
         } else {
             PlanePriority::Main(self.ui.main_view.mark())
