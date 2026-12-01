@@ -86,6 +86,23 @@ when the budget was exhausted), and `termination` (`"noise_score"`,
 `"objective_tolerance"`, or `"iteration_limit"`). To replay an automatic run, pass
 `resolved_tv_weight` and `effective_iterations` from `info`.
 
+Through `tj.reconstruct`, fixed-iteration axial FISTA uses the same calibration
+for a whole volume and for a `slices=` trial when all of these hold: unposed,
+unrolled axial `ParallelGeometry` whose grid matches the detector rows one-to-one
+(same count, vertical spacing, and vertical origin), explicit `tv_weight`
+(positive or `0`, not `None`), `data_term="absolute"`, and no objective-tolerance
+early stopping (`tolerance` is `None` or `0`, or `patience == 0`). In that case,
+FISTA samples the midpoints of up to 16 equal row intervals and up to 256 equal
+view intervals across all detector columns to set the TV contrast scale (when
+`tv_weight > 0`) and start the step-size estimate (which bounds the in-plane
+operator over all projection angles). A `slices=` trial then holds only the span
+from the first selected plane to the last plus `iterations * tv_prox_iterations`
+neighboring rows on each side (`0` when `tv_weight == 0`). Automatic
+`tv_weight=None`, `data_term="per_view_contrast"`, objective-tolerance stopping
+(positive `tolerance` with positive `patience`), per-view poses, rolled
+detectors, non-matching axial grids, cone beam, and laminography require the full
+measurements and solve on the full grid before selecting planes.
+
 With no iteration budget, unpenalized CGLS and full-data SIRT stop when the
 projection residual RMS reaches an estimated discrepancy, capped at 50 updates.
 Unpenalized least-squares solvers have no image-space regularizer: running them
@@ -315,7 +332,14 @@ Install `tomojax[fourier-cuda12]` for the optional CuPy implementation on a host
 with a working CUDA 12 runtime/toolkit and NVIDIA driver. The default
 `backend="auto"` uses CuPy when its current CUDA device is among the GPUs
 selected for reconstruction. The direct `fourier` call uses one device.
-`tj.reconstruct` can split the output planes across all selected GPUs.
+`tj.reconstruct` can split the output planes across all selected GPUs; on CUDA
+with a raw scan (`tj.load` or `Frames.corrected(...)`), each GPU reuses one FFT
+plan and its output buffers across all slabs assigned to it, reads corrected
+detector rows directly onto that GPU while overlapping transforms, downloads, and
+background slab writes, and keeps projection reads on the calling thread so
+nested reader progress and observer exceptions (including an out-of-memory
+exception raised by the observer) reach the caller without triggering a
+slab-depth retry.
 With no matching CUDA device, it uses NumPy's double-precision FFT. CUDA uses single-precision
 FFTs and a real inverse FFT to store only half the
 Cartesian spectrum. Angular interpolation fractions retain double-precision

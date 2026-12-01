@@ -71,6 +71,11 @@ class FourierConfig:
     reused after its copy completes; returned output slabs keep independent storage.
     Fractional detector rows are interpolated on CUDA from at most two measured
     source rows per requested slice; entire projection stacks are not uploaded.
+    Through :func:`tomojax.reconstruct` on CUDA with a raw scan, each selected
+    GPU keeps one reusable FFT plan and its buffers across slabs, reads
+    corrected detector rows directly onto that GPU, and delivers nested reader
+    progress and observer exceptions (including out-of-memory exceptions from
+    the observer) on the calling thread without triggering a slab-depth retry.
 
     Parameters
     ----------

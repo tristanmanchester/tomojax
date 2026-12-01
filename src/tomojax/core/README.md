@@ -44,7 +44,8 @@ from the root:
 - `tomojax.core.checkpoint`: atomic directory-based checkpoint store, periodic
   save schedule, main-thread `SIGTERM` handling, saving on a watch's cancel,
   loop/slab helpers used by `tj.reconstruct` and
-  `tj.align`, and `describe`, the run and saves a checkpoint holds.
+  `tj.align`, raw-source recipe fingerprinting without fitting detector rows
+  first, and `describe`, the run and saves a checkpoint holds.
 
 ## Dependencies
 

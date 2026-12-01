@@ -34,7 +34,7 @@ The options match the Python API's keywords: `tomojax reconstruct --method cgls
 `tomojax align --fit translations roll` is
 `tj.align(scan, fit=("translations", "roll"))`.
 
-Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes.
+Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows, and fixed-iteration axial `fista` (explicit `--tv-weight`, `data_term = "absolute"`, no objective-tolerance stopping, on an unposed, unrolled scan matching detector rows one-to-one) calibrates from the same acquisition-wide sample as a whole volume and holds only the selected band and its TV neighbors. Direct NeXus output (`-o volume.nxs`) identifies the mapped output from its open file descriptor when checking against live inputs, on macOS as on Linux.
 
 With no `--fit`, alignment estimates per-view translations jointly with a volume. `--fit` takes one or more of `center`, `translations`, `tilt`, `roll`, and `rotations`. On an unposed, unrolled axial parallel scan with a well-sampled half turn or full turn, `--fit center` alone measures the rotation axis directly from the projections with no working image unless `--method joint`, `--grid`, `--region`, `--config`, or a joint solver option is given. Reconstruction without `--method` selects its method from the geometry.
 
@@ -115,7 +115,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   holds the volume, its geometry and record, and names the input projections;
   `--include-scan` keeps them too. `--checkpoint DIR` (also accepted as `checkpoint` in
   `--config`) saves solver state and finished slabs in `DIR` so a killed run resumes
-  when the same command runs again, exiting `130` on `SIGTERM` or Ctrl-C after saving and
+  when the same command runs again (fingerprinting a raw scan from its input
+  acquisition and correction recipe without fitting every detector row first), exiting `130` on `SIGTERM` or Ctrl-C after saving and
   deleting `DIR` once all outputs are written; `tomojax inspect DIR` shows what it holds
   and the command line that started it
   ([resume a run after a kill](../../../docs/large-scans.md#resume-a-run-after-a-kill)).

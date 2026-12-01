@@ -379,7 +379,15 @@ def reconstruct_arrays(
     made in slabs (``host_slabs``). Independent axial SIRT/MLEM planes and their
     warm starts also use host slabs when needed. Coupled cone MLEM uses host-owned
     volume slabs when its device workspace does not fit. Fourier always returns
-    host arrays in slabs.
+    host arrays in slabs; on CUDA with a raw projection source, each GPU reuses
+    one FFT plan across slabs and keeps projection reads on the calling thread
+    so reader progress and observer exceptions reach the caller. Fixed-iteration
+    axial FISTA (unposed, unrolled parallel geometry matching detector rows
+    one-to-one, explicit ``tv_weight``, ``data_term="absolute"``, and no
+    objective-tolerance stopping) calibrates whole volumes and ``planes`` trials
+    from the same acquisition-wide sample and holds only the selected span plus
+    ``iterations * tv_prox_iterations`` TV neighbor rows per side (``0`` when
+    ``tv_weight == 0``).
     ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, CUDA
     Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
     method when ``planes`` is given, matching the selected output shape), and

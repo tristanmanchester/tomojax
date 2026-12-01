@@ -166,6 +166,17 @@ class FISTAConfig:
     ``effective_iterations``, ``early_stop`` and ``termination``. Pass
     ``resolved_tv_weight`` and ``effective_iterations`` to replay an automatic run.
 
+    Through :func:`tomojax.reconstruct` on an unposed, unrolled axial parallel
+    scan whose grid matches the detector rows one-to-one, an explicit
+    ``tv_weight`` (positive or ``0``) with ``data_term="absolute"`` and no
+    objective-tolerance stopping (``tolerance`` is ``None`` or ``0``, or
+    ``patience == 0``) calibrates TV contrast and starts the step-size bound
+    from one fixed acquisition-wide sample (midpoints of up to 16 equal row
+    intervals and up to 256 equal view intervals across all detector columns).
+    Whole volumes and ``slices=`` trials share that calibration, and a trial
+    holds only the selected span plus ``iterations * tv_prox_iterations``
+    neighboring rows on each side (``0`` when ``tv_weight == 0``).
+
     Against synthetic truth FISTA-TV is more accurate than FBP. On phase-contrast
     data it renders propagation fringes as smooth bands where FBP keeps them.
     Apply alignment poses before comparing methods on a real scan.

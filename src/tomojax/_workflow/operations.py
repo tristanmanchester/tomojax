@@ -550,12 +550,20 @@ def reconstruct(
     plane zero, or ``None`` for the whole grid. The returned grid records the
     first selected voxel center and the spacing between planes. For ``fbp``
     (including FDK) and ``fourier``, only the contributing detector rows are
-    read for axial parallel and cone-beam scans. For fixed-budget axial
-    ``fista`` (explicit ``tv_weight``, ``data_term="absolute"``, no objective
-    tolerance, unrolled axial parallel geometry), the solve restricts updates to
-    the planes reachable across the requested iterations. Coupled rays, global
-    stopping, or other iterative methods solve on the full grid and return the
-    selected planes.
+    read for axial parallel and cone-beam scans. For an unposed, unrolled axial
+    parallel scan whose grid matches the detector rows one-to-one (same count,
+    vertical spacing, and vertical origin), fixed-iteration ``fista`` with an
+    explicit ``tv_weight`` (positive or ``0``, not ``None``),
+    ``data_term="absolute"``, and no objective-tolerance early stopping
+    (``tolerance`` is ``None`` or ``0``, or ``patience == 0``) calibrates whole
+    volumes and ``slices`` trials from the same acquisition-wide sample
+    (midpoints of up to 16 equal row intervals and up to 256 equal view
+    intervals across all detector columns) and holds only the selected span plus
+    ``iterations * tv_prox_iterations`` TV neighbor rows on each side (``0``
+    when ``tv_weight == 0``). Automatic ``tv_weight=None``,
+    ``data_term="per_view_contrast"``, objective-tolerance stopping, coupled or
+    non-matching geometries, or other iterative methods solve on the full grid
+    and return the selected planes.
 
     ``out`` is a writable float32 array or memmap of shape ``(grid.nz, grid.ny,
     grid.nx)`` (or the selected output shape when ``slices`` is given) for
@@ -575,7 +583,11 @@ def reconstruct(
     Mismatched config classes or unknown keywords raise ``ValueError``.
 
     Fourier, FBP and FDK assign independent volume bands to the visible devices.
-    Use ``devices=`` to select a subset. CGLS and FISTA can share views across
+    Use ``devices=`` to select a subset. On CUDA with a raw scan, Fourier keeps
+    one reusable FFT plan and its buffers per GPU across slabs, reads corrected
+    rows directly onto the owning GPU, and delivers nested reader progress and
+    observer exceptions (including out-of-memory exceptions from the observer) on
+    the calling thread. CGLS and FISTA can share views across
     the requested devices, each projecting its share against the full volume.
     FISTA also shares automatic TV calibration. For resident float32 CUDA volumes
     of at least 64 MiB it can distribute its gradient reduction and TV update
@@ -628,7 +640,9 @@ def reconstruct(
     ``checkpoint`` names a directory where the run saves its state, so a run
     killed by a scheduler time limit, preemption, or a node failure resumes
     when called again with the same directory, scan, and settings, returning
-    the volume an uninterrupted run returns. Iterative solvers save their loop
+    the volume an uninterrupted run returns. Checking a checkpoint on a raw scan
+    fingerprints the input acquisition and correction recipe without fitting
+    corrected detector rows first. Iterative solvers save their loop
     state at a boundary once both 10 minutes and 20 times the previous save
     duration have passed (capping periodic save overhead at 5% of the run);
     host-slab runs save each slab as it finishes (flushing and fingerprinting
@@ -894,7 +908,14 @@ def align(
     joint solver, fitting an image and the selected parameters together across
     parallel, laminography and cone-beam scans. Axial parallel joint fits that
     include ``"center"`` initialize from the measured center. Existing poses
-    are preserved and the fitted correction is composed with them. The returned
+    are preserved and the fitted correction is composed with them. On a raw
+    scan, the fit prefetches raw view blocks, corrects and bins each batch on
+    the device, and transfers only the smaller working levels and noise samples.
+    CUDA parallel and laminography fits reuse the transposed working volume
+    across view batches; larger fits share image solves across visible GPUs
+    (distributing cubic CUDA backprojections by voxel slab in acquisition order)
+    and can use a second GPU during linearization, line search, and final pose
+    refinement. The returned
     scan carries both calibrated global geometry and local poses, so
     reconstructing or saving it preserves the fitted ray geometry.
 
@@ -906,7 +927,9 @@ def align(
 
     ``checkpoint`` names a directory where a joint fit saves its state, so a
     killed run resumes when called again with the same directory, scan, and
-    settings, returning the alignment an uninterrupted run returns. Each
+    settings, returning the alignment an uninterrupted run returns. Checking a
+    checkpoint on a raw scan fingerprints the input acquisition and correction
+    recipe without fitting corrected detector rows first. Each
     finished resolution level is saved, and within a level and refinement the
     volume, poses, damping, and step history are saved at step boundaries once
     both 10 minutes and 20 times the previous save duration have passed (at

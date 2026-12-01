@@ -28,11 +28,18 @@ narrower than the missing span.
 `Frames.corrected(..., binning=f)` averages complete blocks of the corrected
 line integrals. Zingers reads the extra detector rows required by its median
 filter. BeamHardening acts pixel by pixel. Rings fits offsets and responses
-over the views of each requested row and reuses them on overlapping reads.
+over the views of each requested row on the consuming GPU, distributes sparse
+multi-row samples across available GPUs, and reuses fitted rows on overlapping
+reads; contiguous unfiltered HDF5 stacks read sparse sampled rows together in
+frame order. Sequential view sweeps (such as joint alignment) prefetch raw view
+blocks while correcting the current batch on the device and keeping calibration
+tables resident across each flat interval.
 Paganin needs a complete detector image and reads it in view batches.
 RejectViews makes one pass for per-view statistics so the scan has the
 correct geometry as soon as it is returned. Acquisition-wide counts in the
 correction record appear once every contributing detector row has been read.
+Checkpoint identity checks fingerprint a raw scan from its input acquisition and
+correction recipe without fitting corrected detector rows first.
 
 Use `scan.held().projections` when you need the full corrected array. It
 streams into RAM or an unlinked temporary file. Iterative reconstruction

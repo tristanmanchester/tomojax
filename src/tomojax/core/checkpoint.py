@@ -722,6 +722,9 @@ def identity(**parts: object) -> dict[str, str]:
 
     Arrays of more than four million elements are sampled: eight evenly spaced
     slices along the first axis, each at most a million evenly spaced elements.
+    A raw or corrected projection source with a recorded checkpoint input is
+    digested from its input acquisition and correction recipe without fitting
+    corrected detector rows first.
     """
     from tomojax._version import __version__
 

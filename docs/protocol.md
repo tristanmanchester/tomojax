@@ -82,10 +82,22 @@ The executor supports slice selections, direct NeXus reconstruction outputs, and
   at `floor((depth-count)/2)`. Empty and out-of-bounds intervals fail validation.
   The registered axis retains the coordinates of the chosen planes.
 - With a NeXus `path`, reconstruction writes bands to that destination and
-  returns `files`. Set `force` to replace it. Without a path it returns a
+  returns `files`. TomoJAX identifies the mapped output from its open file
+  descriptor when checking it against live inputs, on macOS as on Linux. Set
+  `force` to replace an existing file. Without a path it returns a
   reconstruction handle. For a run stopped at correction, `run.save.slices`
   selects the same extent on detector rows. Align always fits the whole scan.
   To inspect its result, reconstruct from the alignment's scan with the chosen extent.
+- A raw-scan script that corrects, aligns, and reconstructs bounds its
+  correction reads to the rows or view batches each step requests: checking a
+  checkpoint fingerprints the raw acquisition and correction recipe without
+  fitting every detector row first; CUDA Fourier reuses one FFT plan per GPU
+  across slabs and delivers reader progress and observer exceptions on the
+  calling thread; and fixed-iteration axial FISTA (unposed, unrolled axial
+  parallel geometry matching detector rows one-to-one, explicit `tv_weight`,
+  `data_term: "absolute"`, and no objective-tolerance early stopping) calibrates
+  whole volumes and slice trials from the same acquisition-wide sample while
+  holding only the selected band and TV neighbors.
 - Plan the same align or reconstruct operation, including its slices.
   `placement.host_bytes` estimates peak host memory and
   `placement.device_bytes` peak bytes on one of the selected devices, including
