@@ -51,7 +51,7 @@ impl AppState {
                 Workspace::Explore | Workspace::Compare if scan => {
                     self.set_workspace(Workspace::Scans)
                 }
-                Workspace::Scans | Workspace::Compare if self.page_scan().is_none() => {
+                Workspace::Scans | Workspace::Compare if !scan => {
                     self.set_workspace(Workspace::Explore);
                 }
                 _ => {}

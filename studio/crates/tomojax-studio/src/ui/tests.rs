@@ -893,6 +893,26 @@ fn ticking_the_open_item_then_another_ticks_both() {
 }
 
 #[test]
+fn a_result_chosen_in_the_scan_list_opens_its_own_page() {
+    let (_dir, mut state) = scans_state();
+    let scan = state.model.active_asset.clone().unwrap();
+    let doc = &mut state.project.as_mut().unwrap().document;
+    let mut result = doc.asset(&scan).unwrap().clone();
+    (result.id, result.name, result.kind) = ("fbp".into(), "FBP".into(), "volume".into());
+    result.parent = Some(scan.clone());
+    doc.assets.push(result);
+    let mut rt = runtime(state, (1540., 1100.));
+    let select = |rt: &mut Runtime<AppState>, id: &str| {
+        let id = id.to_owned();
+        rt.update(move |s, tx| s.dispatch(UiAction::SelectAsset { id, extend: false }, tx));
+    };
+    select(&mut rt, "fbp");
+    assert_eq!(rt.state.ui.workspace, Workspace::Explore);
+    select(&mut rt, &scan);
+    assert_eq!(rt.state.ui.workspace, Workspace::Scans);
+}
+
+#[test]
 fn the_active_asset_stays_in_the_selection() {
     let (directory, state) = viewing_state();
     let mut rt = runtime(state, (1180., 780.));
