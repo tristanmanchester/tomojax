@@ -103,20 +103,63 @@ The executor supports slice selections, direct NeXus reconstruction outputs, and
   `placement.device_bytes` peak bytes on one of the selected devices, including
   working buffers.
 
-The following fields are defined in the wire schema for upcoming work and are
-currently rejected by the executor with `invalid_parameter`:
+### Kept fits and result records
 
-- `open.fit_directory`: reserved for a persistent fit cache directory on the
-  data machine (`<results>/<project>/fits/<scan>`), inherited by descendant
-  operations and keyed by SHA-256 over the source files and revisions,
-  acquisition geometry, preceding ordered operations and settings, fitted
-  operation and settings, and fit version (independent of slice extent, result
-  name, run ID, and downstream steps).
-- `result` on `run.save`, `run.export`, and `run.reconstruct` with a `path`
-  (holding `run_id` and ordered `steps` with `operation`, `way`, and
-  `settings`), together with the corresponding `files.made` record (`run_id`,
-  `steps`, `extent`, `source`, `found`, `versions`, `devices`, `resources`,
-  `started`, and `took`) embedded in the file record.
+An executor that advertises `fit_store` accepts `open.fit_directory` and
+`result` on a file-producing `run.reconstruct`, `run.save` or `run.export`.
+Studio supplies the scan's directory on the data machine, normally
+`<project results>/fits/<scan>`. Descendants of the open handle share that
+store across branches, sessions and jobs. Omitting the directory gives the
+usual in-memory reuse for that session.
+
+A fit key is a versioned SHA-256 identity of the physical acquisition files
+and their revisions, the acquisition as opened, the ordered upstream numerical
+steps, and the settings of the fit. Trial extent, downstream work, run ID and
+display names do not affect it. A flat calibration can serve several correction
+recipes. Ring fits grow by detector row. Alignment reuse restores the fitted
+geometry, findings and working image onto the current corrected scan. A failed
+or interrupted write cannot publish a partial fit.
+
+Each producing line supplies `result.run_id`, ordered `result.steps`,
+`result.key`, `result.source` and `result.extent`. Each step has `operation`,
+`way` and `settings`. A skipped way has null settings. The source has the
+captured `path`, display `name` and original `open` settings. The extent uses
+Studio's tagged record (`{"type":"whole"}`, `middle`, `every` or `range`).
+The numerical operation's `slices` field still uses null for the whole scan.
+
+Studio supplies the lower-case SHA-256 `key` it already calculated. Its compact
+UTF-8 JSON input has sorted object keys `extent`, `open`, `path` and `steps`.
+Here whole extent is null. Each executed step contributes the pair
+`[operation, settings]` in execution order. Open and step settings have sorted
+keys with null-valued object fields removed recursively. Array order is
+preserved. The executed prefix identifies where the branch stopped. Renaming a
+way, scan or result leaves the key alone. The executor preserves this key
+verbatim in the file and reply.
+
+The `files.made` reply and the result's portable processing record under
+`made` contain these five fields plus `found`, `versions`, `devices`,
+`resources`, `started` and `took`. Findings are keyed by alignment request
+ID, including fits restored from disk. Devices identify participating devices.
+Resources contain the job allocation when supplied, otherwise null.
+`started` is Unix time in milliseconds and `took` is elapsed milliseconds
+through result production. A job supplies its allocation as `result.resources`.
+A saved volume, including one written band by band, can be inspected on its
+own. Exports use the format's existing record location, including the companion
+JSON file for raw formats.
+
+### Memory for several branches
+
+Studio expands the recipe. A `plan` with `operation.type = "branches"` accepts
+`operation.branches`, an object keyed by Studio's branch or result ID.
+Each value is an ordered list of numerical operations with the usual
+`source` reference to the original opened scan or frames. Include the
+`correct` operation when the branch bins the input, then its `align` and
+`reconstruct` operations with their actual settings and slice choices.
+Planning carries the detector layout forward without fitting or reconstructing.
+The `branches` product returns a `branches` object with `host_bytes` and
+`device_bytes` for each ID. Its top-level `host_bytes` and `device_bytes`
+are their respective maxima. Device memory is the requirement on one selected
+device. Sequential steps and branches reuse working memory.
 
 ## Fetching a plane
 
