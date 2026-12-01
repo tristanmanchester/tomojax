@@ -43,7 +43,7 @@ from the root:
   lengths, used by `tomojax.corrections.BeamHardening`.
 - `tomojax.core.checkpoint`: atomic directory-based checkpoint store, periodic
   save schedule, main-thread `SIGTERM` handling, saving on a watch's cancel,
-  loop/slab helpers used by `tj.reconstruct`, and
+  loop/slab helpers used by `tj.reconstruct` and
   `tj.align`, and `describe`, the run and saves a checkpoint holds.
 
 ## Dependencies

@@ -1,6 +1,6 @@
 # Large scans and several GPUs
 
-TomoJAX automatically streams projections from host memory and reconstructs volumes in slabs when a scan exceeds GPU memory, and backs large host arrays with temporary files when their working set will not fit in RAM. Loading raw data attaches a correction source. Direct reconstructions and alignment read its detector rows or view batches on demand. An iterative solver requests the full corrected input once and holds it on the GPU, in host memory, or in a work file according to available space. For NumPy code, `scan.held().projections` gives the host array. For long runs on a cluster, pass `checkpoint=` in Python, `--checkpoint DIR` on the CLI, or `checkpoint` to the worker or MCP server to save state to disk and [resume after a kill](#resume-a-run-after-a-kill).
+TomoJAX automatically streams projections from host memory and reconstructs volumes in slabs when a scan exceeds GPU memory, and backs large host arrays with temporary files when their working set will not fit in RAM. Loading raw data attaches a correction source. Direct reconstructions, alignment, backprojection, and saving read its detector rows or view batches on demand without holding the full corrected stack. An iterative solver requests the full corrected input once and holds it on the GPU, in host memory, or in a temporary file according to available space. For NumPy or JAX code that needs the whole array, `scan.held().projections` returns it. For long runs on a cluster, pass `checkpoint=` in Python, `--checkpoint DIR` on the CLI, or `checkpoint` to the worker or MCP server to save state to disk and [resume after a kill](#resume-a-run-after-a-kill).
 
 ## GPU allocator
 
@@ -28,9 +28,9 @@ The file goes in Python's standard temporary directory. A cluster job whose `TMP
 
 | Method | Projections | Volume |
 | --- | --- | --- |
-| FBP (parallel and laminography) | Streamed in view batches from host memory | Switches to host slabs above 40% of free VRAM with an unrolled detector |
-| Fourier (axial parallel only) | Read from host arrays or memmaps by row slab | Always built in host slabs |
-| FDK (cone beam) | Read from host memory by detector-row band when volume is in host slabs | Switches to host z-slabs above 40% of free VRAM |
+| FBP (parallel and laminography) | Read on demand by detector row (axial) or view batch (oblique) from a raw scan, or streamed from host memory | Switches to host slabs above 40% of free VRAM with an unrolled detector |
+| Fourier (axial parallel only) | Read on demand by detector row from a raw scan, or from host arrays or memmaps by row slab | Always built in host slabs |
+| FDK (cone beam) | Read on demand by detector-row band from a raw scan, or from host memory when volume is in host slabs | Switches to host z-slabs above 40% of free VRAM |
 | CGLS | Streamed when resident data and solver state exceed free VRAM | Switches to host slabs automatically for cone beam and CUDA linear Joseph parallel/laminography |
 | SIRT and MLEM | Streamed in view batches (or detector-row bands on cone slabs) when resident state does not fit | Switches to host slabs automatically on independent axial parallel planes and cone-beam scans |
 | FISTA-TV | Streamed under the same rule; host-volume sweeps keep a detector-row ring | CUDA Joseph switches unmasked ordinary TV to host slabs when resident state does not fit |
@@ -68,7 +68,7 @@ Rerun the same export command after an interruption. Slice directories, raw and 
 
 ## Resume a run after a kill
 
-Pass `checkpoint=DIR` to `tj.reconstruct`, or `tj.align`, `--checkpoint DIR` to `tomojax reconstruct` and `tomojax align`, or `checkpoint` to the worker's and MCP server's `reconstruct`, and `align`, to save a run's state in `DIR`. You can also set `checkpoint = "DIR"` in a `--config` TOML file. If the run is killed by a scheduler time limit, preemption, or a node failure, run the same call again with the same directory, input, and settings. TomoJAX resumes from the saved state and returns what an uninterrupted run returns. `DIR` is created if absent and deleted when the call returns (for CLI commands, after all output files are written).
+Pass `checkpoint=DIR` to `tj.reconstruct` or `tj.align`, `--checkpoint DIR` to `tomojax reconstruct` and `tomojax align`, or `checkpoint` to the worker's and MCP server's `reconstruct` and `align`, to save a run's state in `DIR`. You can also set `checkpoint = "DIR"` in a `--config` TOML file. If the run is killed by a scheduler time limit, preemption, or a node failure, run the same call again with the same directory, input, and settings. TomoJAX resumes from the saved state and returns what an uninterrupted run returns. `DIR` is created if absent and deleted when the call returns (for CLI commands, after all output files are written).
 
 ```python
 recon = tj.reconstruct(scan, "cgls", iterations=200, checkpoint="recon.ckpt")
@@ -190,10 +190,7 @@ Geometry-specific slab behavior:
 
 ### Stream raw frames directly into slabs
 
-Open a corrected scan and select the output planes on its grid. A contiguous
-range reads neighbouring detector rows for axial FBP and Fourier, including
-the extra rows reached by fitted shifts. FDK projects the corners of each band
-to find the required detector rows. Laminography may need the full detector.
+Open a raw scan with `tj.load` or `Frames.corrected(...)` and select the output planes on its grid with `slices=`. A contiguous range reads only the contributing detector rows for axial FBP and Fourier, including the extra rows reached by fitted shifts. FDK projects the corners of each band to find the detector rows it needs. Laminography may need the full detector.
 
 ```python
 import tomojax as tj
@@ -205,22 +202,11 @@ volume = tj.reconstruct(scan, slices=range(middle, middle + 20))
 tj.save("middle.nxs", volume)
 ```
 
-Use `slices=5` for every fifth plane, or omit `slices` for the whole grid.
-On the command line, `--slices 10:30` saves planes 10 through 29, and
-`--slices 5` saves planes 0, 5, 10 and so on.
-The returned grid records the first selected voxel centre and the spacing
-between planes. Alignment uses its original acquisition. Use the same aligned
-scan for trial and full reconstructions.
+Pass a half-open `range` or `slice` on the resolved volume grid, a positive integer stride starting at plane 0 (such as `slices=5` for every fifth plane), or `None` for the whole volume. Empty or out-of-bounds intervals fail validation. On the command line, `--slices 10:30` saves planes 10 through 29, `--slices 10:30:2` saves every other plane in that band, and `--slices 5` saves planes 0, 5, 10, and so on. The returned grid records the first selected voxel center and the spacing between planes. Alignment always fits the full scan; pass the aligned scan to both trial and full reconstructions.
 
-FISTA-TV calibrates the data and regularization steps on the full domain.
-For fixed-budget axial updates, the working block includes all neighbours
-reachable across the requested iterations. Coupled rays, a global stopping
-criterion or a halo reaching both ends require a whole-grid solve. Other
-iterative methods also solve on their full grid before selecting planes.
+FISTA-TV calibrates its data and regularization steps on the full domain. For fixed-budget axial updates (explicit `tv_weight`, absolute data term, no objective tolerance, unrolled axial parallel geometry), the working block includes all neighbors reachable across the requested iterations. Coupled rays, a global stopping criterion, or a halo reaching both ends require a whole-grid solve. Other iterative methods also solve on their full grid before selecting the requested planes.
 
-The worker accepts the same extents on `reconstruct`. Supply a NeXus `path` to
-write a volume to disk. In Python, supply a writable float32 array or memmap
-with the selected output shape via `out=`.
+The worker and MCP server accept the same extents on `reconstruct` (`{"type": "middle", "count": 20}`, `{"type": "every", "stride": 5}`, or `{"type": "range", "start": 10, "stop": 30}`). Supply a NeXus `path` (and `force: true` to overwrite) to write the volume directly to disk without returning a handle. In Python, supply a writable float32 array or memmap with the selected output shape via `out=`.
 
 ## Read one plane of a saved result
 
@@ -268,6 +254,6 @@ What limits multi-GPU scaling and capacity:
 
 - **Interconnect bandwidth:** every CGLS or FISTA iteration moves volume-sized collectives across the GPUs. On four Tesla V100S 32 GB GPUs paired across two CPU sockets over PCIe (Diamond K11-52567, 2,000 views, `64 × 2560 × 2560` volume, 50 warm iterations), a synchronized 1.56 GiB all-reduce takes 0.240 s on 2 GPUs (7.00 GB/s) and 0.288 s on 4 GPUs (5.83 GB/s). Collectives take 18–20% of 4-GPU wall time, giving 1.83× on 2 GPUs and 3.03× on 4 for CGLS (223.19 / 122.17 / 73.70 s) and 1.72× on 2 GPUs and 2.89× on 4 for nonnegative FISTA-TV (249.14 / 145.20 / 86.06 s). On four H100 80 GB GPUs connected over NVLink, 20 nonnegative FISTA-TV iterations on the 900-view binned 501³ FIPS walnut ran 3.34× faster (7.4 s vs 24.8 s, measured before shared TV slabs). See [multi-GPU scaling](measurements.md#multiple-gpus).
 - **Short or small solves:** on small volumes or low iteration counts, host preparation and dispatch take a larger fraction of wall time. Ten nonnegative FISTA iterations on a 360-view 257³ cone phantom take 4.71 s on 1 V100S, 3.45 s on 2, and 2.57 s on 4, where host preparation with all GPUs idle takes 0.67 s of a 2.64 s traced 4-GPU run.
-- **Volume capacity and streaming:** in view-split reconstruction each GPU holds a full copy of the volume and its view shard in VRAM, and `devices=` cannot be combined with host streaming (`ValueError`). The full volume must fit on each card in a view-split solve. The axial raw-slab and cone FDK slab solvers require room for a slab on each active GPU.
+- **Volume capacity and streaming:** in view-split reconstruction each GPU holds a full copy of the volume and its view shard in VRAM, and `devices=` cannot be combined with host streaming (`ValueError`). The full volume must fit on each card in a view-split solve. Direct band solvers (FBP, FDK, and Fourier) require room for a slab on each active GPU.
 - **Device selection** also applies to the matching worker and MCP operations. Joint alignment (including `tomojax align`) automatically shares large image solves across visible GPUs. Set `CUDA_VISIBLE_DEVICES` to limit the cards available to any entry point.
 - **Floating-point rounding and scope:** GPUs must belong to one process on one machine. Cross-device reductions change floating-point addition order, so multi-GPU CGLS and FISTA can differ from single-GPU runs in the last `float32` bits (for example, `5.94 × 10⁻⁷` relative L2 on 4-GPU FISTA for K11-52567).

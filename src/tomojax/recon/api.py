@@ -380,9 +380,10 @@ def reconstruct_arrays(
     warm starts also use host slabs when needed. Coupled cone MLEM uses host-owned
     volume slabs when its device workspace does not fit. Fourier always returns
     host arrays in slabs.
-    ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, and
-    cone-beam CGLS, SIRT and MLEM, and forces host slabs; it is returned
-    without allocating another full volume.
+    ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, CUDA
+    Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
+    method when ``planes`` is given, matching the selected output shape), and
+    forces host slabs; it is returned without allocating another full volume.
 
     Parameters
     ----------
@@ -394,7 +395,7 @@ def reconstruct_arrays(
         Reconstruction grid, with physical spacing in ``(x, y, z)`` order.
     detector : Detector
         Detector shape and placement in the same length unit as the grid.
-    projections : array-like
+    projections : array-like or ProjectionSource
         Line integrals of shape ``(views, nv, nu)``. For MLEM these represent
         nonnegative linear Poisson measurements, not raw transmission counts.
     config : MethodConfig or None, optional

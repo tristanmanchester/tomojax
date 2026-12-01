@@ -19,13 +19,13 @@ The last expression is the result. Arrays of up to 16 values come back as lists;
 
 Variables persist between calls. `reset=true` clears them; a worker restart (`control` with `action="restart"`) clears them and closes every handle. A long call runs as an MCP task when the client supports tasks: canceling it stops at the next TomoJAX work boundary, so a loop of `tj.reconstruct` calls stops within one iteration, but pure Python or NumPy work runs on until it returns.
 
-The examples below assume a parallel scan, `scan = handles[scan_id]`, or `scan = handles[simulation_id].scan` for a simulation's acquisition.
+The examples below assume a parallel scan, `scan = handles[scan_id]`, or `scan = handles[simulation_id].scan` for a simulation's acquisition. On a raw scan, `scan.projections` corrects detector rows or view batches on demand; `tj.reconstruct`, `tj.align`, `tj.backproject`, `tj.save`, `recon.fbp_host`, `recon.fdk_host`, and `recon.fourier` read it directly, while NumPy, JAX, and the other low-level solvers take `scan.held().projections`.
 
 ## Direct solver
 
 ```python
 from tomojax import recon
-args = (scan.geometry, scan.grid, scan.detector, scan.projections)
+args = (scan.geometry, scan.grid, scan.detector, scan.held().projections)
 volume, info = recon.cgls(*args, config=recon.CGLSConfig(iterations=3))
 volume_id = register(volume)
 show(volume[volume.shape[0] // 2])

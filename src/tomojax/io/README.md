@@ -1,7 +1,10 @@
 # tomojax.io
 
 Open a corrected scan with `tj.load("scan.nxs")` or a saved volume with
-`tj.load_reconstruction("recon.nxs")`. Use `tj.save` to keep the object for
+`tj.load_reconstruction("recon.nxs")`. Loading a raw acquisition returns a `Scan`
+whose projections are corrected on demand as detector rows or view batches are
+read; call `scan.held().projections` when NumPy or JAX code needs the full array.
+Use `tj.save` to keep the object for
 another TomoJAX session. To take an array into Fiji or another application,
 see [Export a reconstruction](../../../docs/export.md).
 

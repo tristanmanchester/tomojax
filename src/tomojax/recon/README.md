@@ -24,7 +24,7 @@ fields are the keys of a `tomojax reconstruct --config` TOML file
 Checkpoint and resume (`checkpoint=DIR` on `tj.reconstruct`, `--checkpoint DIR` on `tomojax reconstruct`, or `checkpoint` on
 the worker's and MCP server's `reconstruct`) covers
 the iterative solvers (`cgls`, `fista`, `sirt`, `spdhg`, `mlem`) and the host-slab
-and raw-slab loops (`fbp`, `fdk`, `fourier`, `sirt`, `mlem`). Calling the lower-level
+and direct-band loops (`fbp`, `fdk`, `fourier`, `sirt`, `mlem`). Calling the lower-level
 functions in `tomojax.recon` directly (`cgls`, `cgls_multires`, `fista`, `fbp_host`,
 `fdk_host`, `fourier`, and the others) does not expose `checkpoint=`. See
 [Resume a run after a kill](../../../docs/large-scans.md#resume-a-run-after-a-kill).
@@ -208,7 +208,7 @@ error. `info["truncation"]` records `edge_ratio`, `outside_fraction`,
 far edge on an offset axial parallel full turn, and the median over sampled
 horizontal chords on a rolled detector).
 
-The numerical primitives fit the data they receive, and `tj.reconstruct` handle a scan extending beyond the detector.
+The numerical primitives fit the data they receive, and `tj.reconstruct` handles a scan extending beyond the detector.
 
 For iterative reconstruction a coarse fit to the completed rows estimates the
 exterior contribution to each measured ray (skipped when the detector edges are

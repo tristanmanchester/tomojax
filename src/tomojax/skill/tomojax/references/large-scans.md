@@ -1,6 +1,6 @@
 # Large scans and several GPUs
 
-TomoJAX streams projections and reconstructs in slabs on its own when a scan or volume exceeds GPU memory, and backs large host arrays with temporary files when their working set exceeds available host or job memory. The full account, with each method's limits, is at https://tomojax.dev/large-scans/.
+TomoJAX corrects raw scans on demand as detector rows or view batches are read, streams projections and reconstructs in slabs when a scan or volume exceeds GPU memory, and backs large host arrays with temporary files when their working set exceeds available host or job memory. In Python, call `scan.held().projections` only when your own code or a low-level iterative solver needs the full array. The full account, with each method's limits, is at https://tomojax.dev/large-scans/.
 
 ## Before a large job
 
@@ -11,8 +11,8 @@ TomoJAX streams projections and reconstructs in slabs on its own when a scan or 
 
 ## Volumes larger than memory
 
-- Use `reconstruct` with a destination `path` for a NeXus volume. Choose `slices` to run a band or a stride. Run `correct` on raw frames first.
-- In Python, passing a writable `float32` memmap as `out=` to `tj.reconstruct` writes the volume to disk slab by slab for the methods that support host slabs. See [python.md](python.md) under "Memory-mapped reconstruction".
+- Use `reconstruct` with a destination `path` (and `force: true` to overwrite) to write a NeXus volume directly to disk. Pass `slices` to run a band or a stride: `{"type": "middle", "count": 20}`, `{"type": "every", "stride": 5}`, or `{"type": "range", "start": 10, "stop": 30}`. Run `correct` on raw frames first.
+- In Python, pass `slices=` (`range`, `slice`, or a positive integer stride) to `tj.reconstruct`, or pass a writable `float32` memmap of the output shape as `out=` to write the volume to disk slab by slab for the methods that support host slabs. See [python.md](python.md) under "Memory-mapped reconstruction".
 
 ## Several GPUs
 
@@ -26,7 +26,7 @@ In a view-shared iterative solve, each GPU holds a full copy of the volume and i
 
 On a cluster managed by Slurm, either connect Studio or `tomojax mcp --connection NAME` using a `jobs = "slurm"` profile in `~/.config/tomojax/connections.toml` (submitting detached runs via `submit` and polling them with `jobs`), or run the CLI or Python inside a batch allocation requesting the GPUs and memory the dry-run plan reports.
 
-To survive time limits, preemption, node failures or a cancel, give `reconstruct`, or `align` a `checkpoint` directory (`checkpoint=DIR` in Python, `--checkpoint DIR` on `tomojax reconstruct` and `tomojax align`). Detached `process` and `slurm` jobs started via `submit` or Studio assign a checkpoint directory inside the job folder automatically. The run saves at loop boundaries once 10 minutes and 20 save durations have passed (at most 5% overhead), after each finished slab, and whenever it is stopped at a boundary by a `control` cancel, Ctrl-C, or `SIGTERM` on a direct Python/CLI run. A stopped run ends with a `canceled` error whose `checkpoint` field names the directory. Calling the same tool or command again with the same arguments, on the same input, resumes from the saved state and deletes the directory on completion; a different input or setting is refused, naming what differs.
+To survive time limits, preemption, node failures or a cancel, give `reconstruct` or `align` a `checkpoint` directory (`checkpoint=DIR` in Python, `--checkpoint DIR` on `tomojax reconstruct` and `tomojax align`). Detached `process` and `slurm` jobs started via `submit` or Studio assign a checkpoint directory inside the job folder automatically. The run saves at loop boundaries once 10 minutes and 20 save durations have passed (at most 5% overhead), after each finished slab, and whenever it is stopped at a boundary by a `control` cancel, Ctrl-C, or `SIGTERM` on a direct Python/CLI run. A stopped run ends with a `canceled` error whose `checkpoint` field names the directory. Calling the same tool or command again with the same arguments, on the same input, resumes from the saved state and deletes the directory on completion; a different input or setting is refused, naming what differs.
 
 Handles do not survive the server, so plan for another session to resume:
 

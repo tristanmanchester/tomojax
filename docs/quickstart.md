@@ -48,7 +48,7 @@ When an external file omits metadata:
 - **Missing rotation axis:** a file that records no rotation axis or pixel scale logs a warning on load (`loading["geometry"] == "not_recorded"` in `inspect`). Reconstruction and alignment refuse it until geometry is declared when loading: pass `geometry=...` to `tj.load`, `--geometry parallel` (or `lamino` / `cone`) to `tomojax correct`, or `geometry: {"kind": "parallel"}` to worker or MCP `open`.
 - **Missing angles or laminography tilt:** supply `angles=` or a complete `geometry=`. Explicit `detector=` or `geometry=` overrides are always used as given.
 
-In Python, `tj.load("raw.nxs")` runs the default flat/dark/`-log` correction. For cropping, view selection, or extra steps from `tomojax.corrections`, load frames first:
+In Python, `tj.load("raw.nxs")` attaches the default flat/dark/`-log` correction so projections are corrected on demand as detector rows or view batches are read. For cropping, view selection, or extra steps from `tomojax.corrections`, load frames first:
 
 ```python
 import tomojax as tj
@@ -60,7 +60,7 @@ print(scan)
 tj.save("corrected.nxs", scan)
 ```
 
-HDF5 and TIFF sample, flat, and dark stacks are read lazily during correction, so call `.cropped(...)` or `.selected(...)` before `.corrected(...)` to avoid reading unused pixels (`np.asarray(frames.counts)` materializes the selection). Selection accepts a forward slice, increasing integer indices, or a boolean mask, preserving each view's geometry and its position between flat sets. Call `scan.corrected(...)` to apply line-integral steps (`Rings`, `BeamHardening`, `RejectViews`) to an already-corrected `Scan`.
+HDF5 and TIFF sample, flat, and dark stacks are read lazily, and `tj.load` on raw files and `frames.corrected(...)` return a `Scan` that corrects rows or view batches on demand. `tj.reconstruct`, `tj.align`, `tj.backproject`, and `tj.save` read that scan directly without holding the full corrected stack in memory. Call `scan.held().projections` when NumPy or JAX code needs the whole corrected array (or index a subset such as `scan.projections[:, row]`). Call `.cropped(...)` or `.selected(...)` before `.corrected(...)` to restrict the input window (`np.asarray(frames.counts)` materializes the raw frames). Selection accepts a forward slice, increasing integer indices, or a boolean mask, preserving each view's geometry and its position between flat sets. Call `scan.corrected(...)` to apply line-integral steps (`Rings`, `BeamHardening`, `RejectViews`) to an already-corrected `Scan`.
 
 ### Ring removal
 
@@ -122,7 +122,7 @@ uv run python examples/gallery/first_slice.py full_rows1048-1111.nxs i12-first-s
 
 ### Binning and fast previews
 
-Pass `binning=N` to `frames.corrected(...)` (or `--binning N` to `tomojax correct`) to average `N × N` blocks of line integrals on the device; when only row-local steps follow `-log`, uncompressed files are binned slab-by-slab without holding the unbinned stack in host RAM.
+Pass `binning=N` to `frames.corrected(...)` (or `--binning N` to `tomojax correct`) to average `N × N` blocks of line integrals after correction; `frames.corrected(binning=N)` corrects and bins on demand as views or detector rows are read without holding the unbinned stack in host RAM.
 
 A detector-derived grid follows the binned detector automatically, including after saving and reopening a corrected scan. A grid recorded by the file or supplied by the caller keeps its sampling, so pass a matching coarse `grid=` when you want a fast axial parallel preview on a file-owned grid:
 
@@ -175,9 +175,11 @@ The default `--method auto` chooses a solver from the geometry:
 
 Pass `--method` explicitly to fix a solver (`fourier`, `fbp`, `cgls`, `fista`, `spdhg`, `sirt`, `mlem`). Add `--dry-run` to inspect the resolved method, grid, and memory estimate before running, `--watch-dir DIR` to rewrite central-slice PNGs as an iterative solve progresses, or `--checkpoint DIR` to save state on disk so a canceled or killed run resumes when repeated ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)). For iterative solvers, `tomojax reconstruct` ends by printing how many updates ran, why the solve stopped, and any automatic TV weight. `recon.nxs` stores the volume, geometry, and record (add `--include-scan` to keep projections too), `tomojax inspect recon.nxs --json` shows the resolved method and settings in the record, and `inspect --preview-dir` writes display-scaled PNGs of the central slices (such as `slice_z_64.png`, plus `projection.png` when present). Use the floating-point volume in `recon.nxs` for quantitative analysis.
 
-### Region and grid options
+### Region, grid, and slice options
 
 By default, reconstruction keeps the scan's recorded grid (matching `region=None` in Python). Pass `--region auto` (or `bbox`, `cube`, `cyl`) to crop to the detector field of view; `--region cyl` also zeros voxels outside the cylinder seen by every view after solving. `--grid NX NY NZ` changes voxel counts while preserving the selected physical field of view.
+
+To reconstruct only selected axial planes on that grid, pass `--slices` on the CLI (`--slices 10:30` for planes 10 through 29, `--slices 10:30:2` for every other plane in that band, or `--slices 5` for every fifth plane from 0) or `slices=` in Python (`range(10, 30)`, `slice(10, 30, 2)`, or `5`). The returned grid keeps the physical positions of the selected planes. Direct solvers (`fbp`, FDK, and `fourier`) read only the detector rows those planes need; see [stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs).
 
 ### Fourier-slice inverse
 

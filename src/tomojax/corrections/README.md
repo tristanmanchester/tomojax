@@ -81,7 +81,7 @@ on `Frames.corrected`,
 `tomojax.interactive.correction_preview`, `correct_frames`, and
 `corrected_row_source`; on the CLI with `tomojax correct --flat-weights position`
 (or `flat_weights = "position"` in `--config`); and in the worker and MCP server
-on `correct`, and `correction_preview`. The `flat_dark`
+on `correct` and `correction_preview`. The `flat_dark`
 record's `flat_weights` setting records which mode was used.
 
 Two flat sets differ either because the beam or detector changed between them,
@@ -227,8 +227,9 @@ adds about 10 s on a half turn and 20 s on a full turn, with ~15 MiB extra GPU
 memory ([ring measurements](../../../docs/measurements.md#automatic-corrections)).
 Ring amplitudes are fitted on the requested detector rows.
 
-`Frames.corrected` fits ring suppression on blocks of rows and then
-corrects view by view ([correction timing](../../../docs/measurements.md#correcting-a-raw-scan-on-its-own)).
+`Frames.corrected(Rings())` fits ring suppression on each requested band of
+detector rows as consumers read it and reuses those fitted rows across
+overlapping reads ([correction timing](../../../docs/measurements.md#correcting-a-raw-scan-on-its-own)).
 
 Built-in angular geometries order views by angle within each trajectory and keep
 cone segments separate. Without such geometry, supply views in continuous

@@ -111,7 +111,7 @@ Pass `include_scan=True` to `tj.save` if you also want the corrected projections
 
 An axial parallel scan can cover a specimen nearly twice as wide as the detector by placing the rotation axis near one detector edge and rotating through 360°. Opposing views then cover opposite sides of the specimen and share an overlapping strip around the axis. For example, a 2,560-column detector with the axis 64 pixels inside its nearer edge measures a 128-pixel strip twice and covers a 4,992-pixel diameter. Pixel distances are measured from the outer detector edge, half a pixel outside the first pixel center.
 
-Keep all 360° views and the original detector coordinates when loading. On a raw acquisition that fits in memory, load the scan, fit the rotation center from the shared strip, remove rings, and reconstruct:
+Keep all 360° views and the original detector coordinates when loading. Load the scan, fit the rotation center from the shared strip, remove rings, and reconstruct:
 
 ```python
 import tomojax as tj

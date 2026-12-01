@@ -545,9 +545,23 @@ def reconstruct(
     counts (``MLEMConfig``). ``warm_start`` uses FBP/FDK for iterative methods;
     ``grid`` overrides the scan's output grid.
 
+    ``slices`` selects axial planes on the resolved volume grid: pass a
+    half-open ``range`` or ``slice``, a positive integer stride starting at
+    plane zero, or ``None`` for the whole grid. The returned grid records the
+    first selected voxel center and the spacing between planes. For ``fbp``
+    (including FDK) and ``fourier``, only the contributing detector rows are
+    read for axial parallel and cone-beam scans. For fixed-budget axial
+    ``fista`` (explicit ``tv_weight``, ``data_term="absolute"``, no objective
+    tolerance, unrolled axial parallel geometry), the solve restricts updates to
+    the planes reachable across the requested iterations. Coupled rays, global
+    stopping, or other iterative methods solve on the full grid and return the
+    selected planes.
+
     ``out`` is a writable float32 array or memmap of shape ``(grid.nz, grid.ny,
-    grid.nx)`` for ``fbp``, ``fourier``, ``cgls`` with a supported host-slab
-    projector, and ``sirt`` and ``mlem`` on cone beams: the volume is made in
+    grid.nx)`` (or the selected output shape when ``slices`` is given) for
+    ``fbp``, ``fourier``, CUDA Joseph ``fista``, ``cgls`` with a supported
+    host-slab projector, and ``sirt`` and ``mlem`` on cone beams (and for any
+    method when ``slices`` is given): the volume is made in
     host slabs straight into it and returned
     as ``volume``. It must not overlap the scan, and a later failure can leave
     it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their

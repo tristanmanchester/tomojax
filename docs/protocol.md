@@ -29,7 +29,7 @@ Columns below name accepted input kinds in addition to the options defined by th
 | `validate` | An open, workflow or interactive operation with its exact parameters | `validated` or typed error with the nested parameter path. |
 | `plan` | A reconstruct or align operation | `reconstruction_plan`, `joint_plan`, `sinogram_focus_plan` or `opposite_views_plan`. Placement is an estimate against the included snapshot. |
 | `run.correct` | Path, scan or frames, ordered corrections and batch size. Frames also take binning, epsilon and `flat_weights` (`"views"` default or `"position"`). | Scan handle with projections and the ordered correction records in `info.summary.corrections`. |
-| `run.reconstruct` | Path or scan, method, grid/region, config or public solver options, optional `checkpoint` directory | Reconstruction handle with registered volume, actual method and scan. Owner-managed storage supplies the Python output buffer. |
+| `run.reconstruct` | Path or scan, method, grid/region, optional `slices`, config or public solver options, optional `checkpoint` directory, optional NeXus `path` and `force` | Without `path`, a reconstruction handle with registered volume, actual method, and scan (owner-managed storage supplies the Python output buffer). With a NeXus `path`, writes the volume in bands to that file and returns `files`. |
 | `run.align` | Path or scan, fit, method, grid/region, fit options (`AlignConfig` includes `exclude_views`, `detector_columns`, `image_tv_weight`) and optional `checkpoint` directory | Alignment handle with corrected scan, pose table and optional working image. `fit: "center"` on an unposed, unrolled, well-sampled axial parallel scan runs direct half-turn sinogram focus or full-turn opposing-ray overlap estimation (`image: null`) unless `method: "joint"`, a grid/region or joint options are supplied; `method: "opposite-views"` selects pair-only estimation. Joint fits report `disturbed_views` (and `fit_views` when views are excluded) in `info`. |
 | `run.feature` | Registered array or saved volume and a shape, seeded region or band recipe | Feature handle with a registered mask, voxel count, bounds, and mean and standard deviation of finite source values in the mask. |
 | `run.evaluate` | Path or scan, candidate reconstruct/align settings, interleaved or angular split, optional per-partition corrections and reference solver | `evaluation` with `split_fingerprint`, reference settings and per-candidate held-out scores. |
@@ -38,7 +38,7 @@ Columns below name accepted input kinds in addition to the options defined by th
 | `run.select`, `run.crop` | Scan, frames or path (scan). Ordered view indices or half-open detector row/column intervals | New handle of the input kind. |
 | `run.bin`, `run.poses` | Scan or path, integer detector binning or six-column pose reference (null clears) | New scan handle. |
 | `run.combine` | Ordered paths or scan members, optional name | Combined cone scan. The manifest retains each input's own path and transformations in order. |
-| `run.save` | Scan, reconstruction, alignment, simulation or feature member, path, include_scan, force | `files.paths` contains the saved dataset. Caller owns committed destinations. |
+| `run.save` | Scan, reconstruction, alignment, simulation or feature member, path, optional `slices` (detector rows for a scan), include_scan, force | `files.paths` contains the saved dataset. Caller owns committed destinations. |
 | `run.export` | Scan projections, registered volume or mask, path, dtype, range, crop, binning, axis, compress, force | `files.paths` includes the [exported array or file group](export.md). Caller owns committed destinations. |
 | `fetch` | NPY or HDF5 storage, registered shape, plane selection and encoding | Pixel blocks followed by a `pixels` result. See [Fetching a plane](#fetching-a-plane). |
 | `list`, `stored`, `peek` | Path on the worker. For `list`, pass the previous page's `after` as `after`. Optional `limit` sets the page size (1–4096, default 4096). | A canonical path, its `directory` and `writable` flags and file entries, stored array descriptors (returning `kind: "image_stack"` for a TIFF file or a TIFF directory without a record), or a bounded inventory for inspection. |
@@ -72,8 +72,7 @@ For an NXtomo detector with interleaved sample and calibration frames, `stored` 
 
 ## Recipe runs
 
-The executor accepts slice selections and direct file outputs. The fit directory and
-durable recipe record are reserved for the next milestone.
+The executor supports slice selections, direct NeXus reconstruction outputs, and placement estimates for slice runs:
 
 - `run.reconstruct.slices` selects planes of the resolved volume grid along z.
   Omit it or send null for the whole grid. For the middle 20 send
@@ -87,31 +86,25 @@ durable recipe record are reserved for the next milestone.
   reconstruction handle. For a run stopped at correction, `run.save.slices`
   selects the same extent on detector rows. Align always fits the whole scan.
   To inspect its result, reconstruct from the alignment's scan with the chosen extent.
-- On `open` of frames or a scan, Studio may supply the absolute `fit_directory`
-  on the data machine, `<results>/<project>/fits/<scan>`. Descendant operations
-  inherit it. The executor looks up and publishes each fit under its SHA-256
-  key in this directory. The key covers the source files and their revisions,
-  acquisition geometry, preceding ordered operations and numerical settings,
-  the fitted operation and its settings, and the fit implementation version.
-  Slice extent, result name, run ID and downstream steps do not affect it.
-  Row-dependent fits can extend their row coverage. Concurrent readers see only
-  finished fits. Clients pass the directory and need no key-generation code.
-- For a durable result, pass `result` to `run.save`, `run.export`, or a
-  `run.reconstruct` with a path. It holds `run_id` and an ordered `steps`
-  array. Each step holds `operation`, the chosen `way` name and its `settings`
-  object. Include the executed prefix, in order. The worker embeds the completed
-  `made` object in the format's existing record (in NeXus, the JSON at
-  `/entry/record`) and returns the same object in `files.made`. It includes
-  the two input fields, `extent` in the slices format (null for whole), `source`
-  as the acquisition identity, `found` with correction and alignment findings,
-  `versions`, `devices`, `resources` in the placement format, `started` in
-  UTC ISO 8601 and elapsed `took` in seconds. Bulk fitted tables in the file
-  are referenced by dataset path. The file retains its input lineage.
 - Plan the same align or reconstruct operation, including its slices.
   `placement.host_bytes` estimates peak host memory and
   `placement.device_bytes` peak bytes on one of the selected devices, including
-  working buffers. Studio plans the operations of its sequential branches and
-  takes the maximum of each byte field across them. Branch count adds no multiplier.
+  working buffers.
+
+The following fields are defined in the wire schema for upcoming work and are
+currently rejected by the executor with `invalid_parameter`:
+
+- `open.fit_directory`: reserved for a persistent fit cache directory on the
+  data machine (`<results>/<project>/fits/<scan>`), inherited by descendant
+  operations and keyed by SHA-256 over the source files and revisions,
+  acquisition geometry, preceding ordered operations and settings, fitted
+  operation and settings, and fit version (independent of slice extent, result
+  name, run ID, and downstream steps).
+- `result` on `run.save`, `run.export`, and `run.reconstruct` with a `path`
+  (holding `run_id` and ordered `steps` with `operation`, `way`, and
+  `settings`), together with the corresponding `files.made` record (`run_id`,
+  `steps`, `extent`, `source`, `found`, `versions`, `devices`, `resources`,
+  `started`, and `took`) embedded in the file record.
 
 ## Fetching a plane
 

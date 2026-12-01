@@ -746,7 +746,7 @@ def fdk_host(
         Reconstruction grid in ``(x, y, z)`` order, with physical voxel spacing.
     detector : Detector
         Detector dimensions and placement in the same length unit as the grid.
-    projections : array-like
+    projections : array-like or ProjectionSource
         Measured line integrals with shape ``(views, detector.nv, detector.nu)``.
     config : FDKHostConfig or None, optional
         Solver settings. None uses FDKHostConfig defaults.

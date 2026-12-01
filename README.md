@@ -74,7 +74,7 @@ See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/st
 
 ## Python API
 
-A `Scan` bundles projections with their geometry, and every operation returns a result carrying its geometry and processing record:
+A `Scan` bundles projections with their geometry, and every operation returns a result carrying its geometry and processing record. Loading a raw acquisition corrects detector rows or view batches on demand as reconstruction, alignment, or saving reads them; call `scan.held().projections` when your own NumPy or JAX code needs the full array:
 
 ```python
 import tomojax as tj
@@ -82,11 +82,12 @@ import tomojax as tj
 scan = tj.load("scan.nxs")
 recon = tj.reconstruct(scan)                                # chooses method from geometry
 recon = tj.reconstruct(scan, "cgls", iterations=50)
+band = tj.reconstruct(scan, slices=range(10, 30))           # planes 10 through 29
 result = tj.align(scan, fit="translations")  # result.scan holds the updated poses
 tj.save("recon.nxs", tj.reconstruct(result.scan))
 ```
 
-CLI options use the same names: `tomojax reconstruct scan.nxs -o recon.nxs --method cgls --iterations 50` and `tomojax align scan.nxs -o aligned.nxs --fit translations`. Pass method-specific settings via config classes from `tomojax.recon` (such as `FISTAConfig(regularizer="huber_tv")` or `FBPConfig(exterior="zero")`) or a TOML file passed to `--config`. For region-of-interest scans where the object extends past the detector, `fourier`, `fbp`, and cone-beam FDK continue each detector row with a cylinder model by default (`exterior="cylinder"`). Iterative methods use the continued rows to estimate the contribution from outside the reconstruction grid. All methods record truncation metrics in `recon.info["truncation"]`. See [truncated scans](https://tomojax.dev/quickstart/#truncated-and-region-of-interest-scans). See [align a scan](https://tomojax.dev/align-a-scan/#settings) for alignment settings.
+CLI options use the same names: `tomojax reconstruct scan.nxs -o recon.nxs --method cgls --iterations 50`, `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30`, and `tomojax align scan.nxs -o aligned.nxs --fit translations`. Pass method-specific settings via config classes from `tomojax.recon` (such as `FISTAConfig(regularizer="huber_tv")` or `FBPConfig(exterior="zero")`) or a TOML file passed to `--config`. For region-of-interest scans where the object extends past the detector, `fourier`, `fbp`, and cone-beam FDK continue each detector row with a cylinder model by default (`exterior="cylinder"`). Iterative methods use the continued rows to estimate the contribution from outside the reconstruction grid. All methods record truncation metrics in `recon.info["truncation"]`. See [truncated scans](https://tomojax.dev/quickstart/#truncated-and-region-of-interest-scans). See [align a scan](https://tomojax.dev/align-a-scan/#settings) for alignment settings.
 
 Build a scan from arrays with `tj.Scan(projections, geometry)` and simulate projections with `tj.project(geometry, volume)`. Volumes use `(z, y, x)` and projections use `(view, v, u)`, with detector and voxel spacings in one consistent length unit. Lower-level interfaces live in `tomojax.recon`, `tomojax.alignment`, `tomojax.corrections`, `tomojax.geometry`, `tomojax.io`, `tomojax.forward`, and `tomojax.datasets`. Start with [examples/simulate_and_reconstruct.py](https://github.com/tristanmanchester/tomojax/blob/main/examples/simulate_and_reconstruct.py) or browse [tomojax.dev](https://tomojax.dev/).
 

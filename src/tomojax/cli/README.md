@@ -80,7 +80,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   steps in run order, the output shape and size, and writes the preview if asked.
 - `reconstruct`: choose automatically, or reconstruct with Fourier, FBP/FDK, CGLS,
   FISTA-TV, SPDHG-TV, SIRT or MLEM with `tj.reconstruct`, with the poses saved in
-  the input unless `--no-apply-poses`. Its expert settings are fields of the method's
+  the input unless `--no-apply-poses`. Pass `--slices` to select axial planes on
+  the resolved grid (`10:30`, `10:30:2`, or a stride such as `5`). Its expert settings are fields of the method's
   configuration class (`tomojax.recon.FBPConfig`, `FourierConfig`, `CGLSConfig`,
   `FISTAConfig`, `SPDHGConfig`, `SIRTConfig` or `MLEMConfig`), each replacing that
   field of the class's defaults, as `tj.reconstruct(config=...)` takes them;

@@ -20,7 +20,7 @@ then generate a reproducible detector exposure.
 
 ```python
 model = datasets.DetectorModel.from_flats(flats, darks)
-exposure: datasets.DetectorSimulation = model.simulate(scan.projections, flat_frames=8, dark_frames=8, seed=3)
+exposure: datasets.DetectorSimulation = model.simulate(scan.held().projections, flat_frames=8, dark_frames=8, seed=3)
 float(np.std(exposure.projections - exposure.expected))
 ```
 

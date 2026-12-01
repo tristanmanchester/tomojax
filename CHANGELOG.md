@@ -3,17 +3,24 @@
 ## Unreleased
 
 - Select axial planes with `tj.reconstruct(scan, slices=...)`, the CLI flag
-  `tomojax reconstruct --slices`, or the worker's
-  `reconstruct.slices`. FBP, FDK and Fourier distribute output bands over visible
-  GPUs. The worker can write a NeXus volume directly with `reconstruct.path`
-  and selected corrected rows with `save.slices`. This replaces the
-  `reconstruct_slabs` Python function and worker operation.
+  `tomojax reconstruct --slices`, or `slices` on worker and MCP `reconstruct`.
+  FBP, FDK, and Fourier read only the contributing detector rows and distribute
+  output bands over visible GPUs. Fixed-budget axial FISTA solves only the
+  planes reachable by its updates; other iterative solvers solve on the full
+  grid before selecting planes. Worker and MCP `reconstruct` can write a NeXus
+  volume directly with `path` (and `force`), and `save` accepts `slices` for
+  selected detector rows of a scan. This replaces the `reconstruct_slabs`
+  Python function and worker operation.
 
-- Raw scans now correct projections on demand. Alignment, direct reconstruction and saving can read detector bands or view batches. An iterative reconstruction holds the corrected input once. Use `scan.held().projections` in Python when you need a full array.
+- Raw scans loaded with `tj.load` or `Frames.corrected(...)` now correct
+  projections on demand. Alignment, direct reconstruction, backprojection, and
+  saving read detector bands or view batches directly. An iterative
+  reconstruction holds the corrected input once. Use `scan.held().projections`
+  in Python when you need a full array.
 
 - Studio validates reconstruction settings against the selected scan. Ring correction previews reuse the detector rows read for a new fit.
 
-- Published the worker contract for slice selection, durable result records, fit reuse and memory estimates for recipe runs.
+- Published the worker contract for slice selection, durable result records, fit reuse and memory estimates for recipe runs. Fit reuse and result records are reserved in the schema and rejected by the current executor.
 - Changing only a run's time limit keeps **Takes** and the warning that Slurm would stop the run before it finishes. Before, a shorter limit hid both, as the last run like this was looked up by the whole resource request.
 - A Slurm job stopped at its time limit runs again only when it saved progress in that attempt; one that saved nothing ends and says to raise the time limit. Before, a job with a one-minute limit requeued itself until cancelled, holding a GPU each time. Slurm's warning before the limit is now a fifth of a short limit rather than five minutes, so a short job is no longer stopped as it starts.
 - A session that stops before TomoJAX is ready, as when a saved connection's Python is missing, is no longer started again and again: the location chip reads **session did not start**, gives the cause, and offers **Set up TomoJAX…** and **Start session**. A session that was running and then ended still restarts by itself.

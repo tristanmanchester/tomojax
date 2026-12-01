@@ -154,8 +154,9 @@ def fourier(
     to assume zero attenuation beyond the detector. Angular undersampling can
     cause artifacts.
 
-    Input and output stay in NumPy arrays or memmaps, with float32 output in
-    ``(nz, ny, nx)`` order. New outputs are C-contiguous for downstream volume
+    Input may be a NumPy array, a memmap, or a raw scan's on-demand
+    ``ProjectionSource``; output stays in a NumPy array or memmap, with float32
+    output in ``(nz, ny, nx)`` order. New outputs are C-contiguous for downstream volume
     operations, backed by owned demand-paged host storage; supplied output storage
     is preserved.
     Their storage must not overlap. Completed slabs are
@@ -171,7 +172,7 @@ def fourier(
         Reconstruction grid with named physical dimensions and voxel spacing.
     detector : Detector
         Detector dimensions and placement in the same length unit as the grid.
-    projections : array-like
+    projections : array-like or ProjectionSource
         Measured line integrals with shape ``(views, detector.nv, detector.nu)``.
     config : FourierConfig or None, optional
         Solver settings. None uses FourierConfig defaults.

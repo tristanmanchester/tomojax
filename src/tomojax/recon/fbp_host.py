@@ -265,7 +265,7 @@ def fbp_host(
         Reconstruction grid with named physical dimensions and voxel spacing.
     detector : Detector
         Detector dimensions and placement in the same length unit as the grid.
-    projections : array-like
+    projections : array-like or ProjectionSource
         Measured line integrals with shape ``(views, detector.nv, detector.nu)``.
     config : FBPHostConfig or None, optional
         Solver settings. None uses FBPHostConfig defaults.

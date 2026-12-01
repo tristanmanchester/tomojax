@@ -31,11 +31,14 @@ Every reconstruction carries `info["truncation"]` (`edge_ratio`, `outside_fracti
 ## Direct solver calls
 
 With a parallel scan in `scan`, supply its projections in (view, v, u) order.
+Call `scan.held().projections` for a raw scan before calling low-level solvers
+(`fbp_host`, `fdk_host`, and `fourier` also read raw scans directly).
 The iterative inverses return diagnostics alongside the image.
 
 ```python
 from tomojax import recon
-args = (scan.geometry, scan.grid, scan.detector, scan.projections)
+projections = scan.held().projections
+args = (scan.geometry, scan.grid, scan.detector, projections)
 coarse, history = recon.cgls_multires(*args, factors=(2, 1), iterations_per_level=(3, 3))
 tv, info = recon.fista(*args, config=recon.FISTAConfig(iterations=5))
 positive, info = recon.mlem(*args, config=recon.MLEMConfig(iterations=5))
@@ -56,13 +59,14 @@ columns. Freeze the guards before fitting and use unfiltered observations.
 
 ```python
 from tomojax.evaluation import Split
-split = Split.detector(scan.projections.shape, start=2, width=2, period=8, guard=1)
-weights = np.broadcast_to(split.train, scan.projections.shape).astype("float32")
+projections = scan.held().projections
+split = Split.detector(projections.shape, start=2, width=2, period=8, guard=1)
+weights = np.broadcast_to(split.train, projections.shape).astype("float32")
 x, info = recon.spdhg(*args, weights=weights, config=recon.SPDHGConfig(iterations=10))
 operator = tj.Projector(scan.geometry)
 prediction = operator(x)
-gradient = operator.adjoint(prediction - scan.projections)
-score = split.score(prediction, scan.projections)
+gradient = operator.adjoint(prediction - projections)
+score = split.score(prediction, projections)
 (score.mse, score.relative_l2)
 ```
 

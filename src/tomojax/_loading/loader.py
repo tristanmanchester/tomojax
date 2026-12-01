@@ -106,8 +106,11 @@ def load(
     Zeiss or ESRF acquisition, or a TIFF stack) is
     corrected with the standard chain, as ``load_frames(path, ...).corrected()``:
     dark subtraction, flat division and ``-log``; :attr:`Scan.corrections`
-    records it. Bracketing multi-frame flat sets are weighted from a sample of
-    the views by default while interpolating common row gain by position. When
+    records it. The returned scan corrects detector rows or view batches on
+    demand as reconstruction, alignment, backprojection, or saving reads them;
+    call :meth:`Scan.held` when you need the whole corrected array. Bracketing
+    multi-frame flat sets are weighted from a sample of the views by default
+    while interpolating common row gain by position. When
     views move the flat by more than 1% over more than 1% of the detector, a
     warning reports the shift, explains that a shadow covering both flat sets
     with no open-beam views leaves the incident intensity uncertain, and names
