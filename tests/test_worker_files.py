@@ -371,11 +371,15 @@ def test_executor_shares_its_session_root_through_a_launcher_that_resets_tmpdir(
 @pytest.mark.parametrize("phase", ["starting", "idle", "running", "shutdown"])
 def test_direct_executor_dies_with_worker(tmp_path, phase):
     # The direct interpreter deliberately ignores TERM, including after stdin closes.
+    lifetime = tmp_path / "lifetime"
+    os.mkfifo(lifetime)
     executable = tmp_path / "python"
     executable.write_text(
         f"#!{sys.executable}\n"
         "import json, os, signal, sys, tempfile\n" + ANSWERS_VERSION + "from pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "signal.alarm(30)\n"  # Bound the fixture's lifetime if the worker fails to kill it.
+        f"lifetime = open({str(lifetime)!r}, 'wb')\n"
         "def mark(name): Path(sys.argv[0]).with_suffix('.' + name).write_text(str(os.getpid()))\n"
         "mark('starting')\n"
         + ("signal.pause()\n" if phase == "starting" else "")
@@ -385,11 +389,14 @@ def test_direct_executor_dies_with_worker(tmp_path, phase):
         "signal.pause()\n"
     )
     executable.chmod(0o700)
-    with subprocess.Popen(
-        command("--python", str(executable), "--results", str(tmp_path)),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as process:
+    with (
+        os.fdopen(os.open(lifetime, os.O_RDONLY | os.O_NONBLOCK), "rb") as reader,
+        subprocess.Popen(
+            command("--python", str(executable), "--results", str(tmp_path)),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as process,
+    ):
         try:
             client = Client(process)
             if phase != "starting":
@@ -405,17 +412,14 @@ def test_direct_executor_dies_with_worker(tmp_path, phase):
                 assert time.monotonic() < deadline, phase
                 time.sleep(0.01)
             pid = int(marker.read_text())
-            pidfd = os.pidfd_open(pid)
-            try:
-                poller = select.poll()
-                poller.register(pidfd, select.POLLIN)
-                process.kill()
-                assert process.wait(5) == -signal.SIGKILL
-                assert poller.poll(3000), f"{phase} executor {pid} survived worker death"
-            finally:
-                if not poller.poll(0):
-                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                os.close(pidfd)
+            poller = select.poll()
+            poller.register(reader, select.POLLHUP)
+            assert not poller.poll(0), f"{phase} executor {pid} exited before worker death"
+            process.kill()
+            assert process.wait(5) == -signal.SIGKILL
+            assert poller.poll(3000) == [(reader.fileno(), select.POLLHUP)], (
+                f"{phase} executor {pid} survived worker death"
+            )
         finally:
             process.kill()
 

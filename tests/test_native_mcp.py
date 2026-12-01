@@ -101,6 +101,7 @@ def remote_filesystem(tmp_path, monkeypatch):
         'if [ "$1" = "-G" ]; then echo "hostname fixture"; echo "controlpath /fixture/master"; '
         'echo "controlmaster auto"; echo "controlpersist 3600"; exit; fi\n'
         'while [ "$1" != "--" ]; do shift; done\nshift 2\n'
+        "unset SLURM_JOB_ID\n"  # SSH does not forward the submitting process's allocation.
         'export HOME="$FIXTURE_HOME"\ncd "$HOME"\n'
         'exec bwrap --bind / / --dev /dev --bind "$REMOTE_DATA" "$LOCAL_DATA" -- sh -c "$1"\n'
     )
@@ -314,6 +315,7 @@ def test_workstation_job_uses_the_selected_gpu_uuid(tmp_path, monkeypatch, nativ
     smi.write_text("#!/bin/sh\n" + "".join(f"echo '{device}'\n" for device in devices))
     smi.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     observed = tmp_path / "selected-device"
     python = tmp_path / "python"

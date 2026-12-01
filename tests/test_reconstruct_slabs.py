@@ -415,14 +415,18 @@ def storage_directory(tmp_path, request):
     if request.param == "pytest":
         yield tmp_path
         return
-    # The inode checks must work on a second filesystem even when pytest itself uses scratch.
-    device = tmp_path.stat().st_dev
-    for root in (Path(os.environ.get("SCRATCH") or "/mnt/scratch"), Path.home()):
-        if root.is_dir() and root.stat().st_dev != device and os.access(root, os.W_OK):
-            with TemporaryDirectory(dir=root) as directory:
-                yield Path(directory)
+    # Respect the site's scratch directory, even when it shares pytest's filesystem.
+    roots = [os.environ["SCRATCH"]] if os.environ.get("SCRATCH") else ["/mnt/scratch", "/dev/shm"]
+    for directory in map(Path, roots):
+        if (
+            directory.is_dir()
+            and directory.stat().st_dev != tmp_path.stat().st_dev
+            and os.access(directory, os.W_OK)
+        ):
+            with TemporaryDirectory(dir=directory) as temporary:
+                yield Path(temporary)
             return
-    pytest.skip("no second writable filesystem for alias checks")
+    pytest.skip("set SCRATCH to a second writable filesystem for alias checks")
 
 
 @storage_layouts("dataset", "mapped_view", "external_raw", "virtual")
