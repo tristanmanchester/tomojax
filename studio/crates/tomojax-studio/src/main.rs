@@ -198,8 +198,11 @@ fn missing_keyboard_library() -> Option<&'static str> {
 }
 
 fn main() {
+    // Asked first: `--help` answers here, and an offscreen run opens no window to need it.
     #[cfg(target_os = "linux")]
-    if let Some(library) = missing_keyboard_library() {
+    if !rune::tooling::is_headless()
+        && let Some(library) = missing_keyboard_library()
+    {
         eprintln!(
             "TomoJAX Studio cannot open its window: this computer lacks the keyboard library {library}. Install it, then start Studio again."
         );
