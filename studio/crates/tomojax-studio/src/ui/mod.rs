@@ -2,6 +2,8 @@
 mod activity;
 mod carbon;
 mod closing;
+#[cfg(test)]
+mod control_keys_tests;
 mod controls;
 pub mod corrections;
 mod export;

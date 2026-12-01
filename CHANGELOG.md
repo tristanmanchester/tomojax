@@ -26,6 +26,7 @@
 - A session that stops before TomoJAX is ready, as when a saved connection's Python is missing, is no longer started again and again: the location chip reads **session did not start**, gives the cause, and offers **Set up TomoJAX…** and **Start session**. A session that was running and then ended still restarts by itself.
 - A queued job reads as waiting: **Activity** lists it under **Waiting to start**, its button counts it as queued, and the recipe steps of a queued run say **Queued** instead of **Running**.
 - After **Connect to a computer** checks a new connection, the **New project** dialog lists that connection among the locations, chosen, instead of naming it only in the results folder's label.
+- An agent can drive Studio. A running Studio serves MCP tools on a local port that read the window as a screen reader does (`studio_snapshot`), act on a control by its key (`studio_act`), wait for text or a control (`studio_wait`) and return a picture (`studio_picture`), with a token per session and a connection file only your account can read. `tomojax-studio control` calls the same tools from a shell, and `tomojax-studio --no-window` runs Studio with no screen for agents and tests.
 
 ## 1.0.0rc15 (2026-12-01)
 

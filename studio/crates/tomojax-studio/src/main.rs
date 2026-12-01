@@ -6,6 +6,7 @@
     clippy::unused_self,
     clippy::unwrap_used
 )]
+mod agent;
 mod app;
 mod forms;
 mod latency;
@@ -198,6 +199,13 @@ fn missing_keyboard_library() -> Option<&'static str> {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("control") {
+        std::process::exit(agent::control::main(&args[1..]));
+    }
+    if args.iter().any(|a| a == "--no-window") {
+        std::process::exit(agent::host::run((1540., 980.)));
+    }
     // Asked first: `--help` answers here, and an offscreen run opens no window to need it.
     #[cfg(target_os = "linux")]
     if !rune::tooling::is_headless()
@@ -209,8 +217,19 @@ fn main() {
         std::process::exit(1);
     }
     rune::tooling::set_app_id("org.tomojax.studio");
-    let app = rune::App::new(app_spec())
-        .compositor(volume::ScientificCompositor::new(AppState::render_panes))
+    let app = rune::App::new(app_spec());
+    let handle = app.handle();
+    // Agents reach this window through a local MCP server; a request wakes a frame to answer it.
+    let agents = agent::Server::start(std::sync::Arc::new(move || handle.update(|_, _| {})));
+    let (server, bridge) = match agents {
+        Ok((server, bridge)) => (Some(server), Some(bridge)),
+        Err(error) => {
+            eprintln!("Studio could not listen for agents: {error}");
+            (None, None)
+        }
+    };
+    let app = app
+        .compositor(agent::AgentCompositor::new(bridge))
         .on_close_request(|s, tx| {
             if s.request_close(false, tx) {
                 rune::CloseResponse::Defer
@@ -228,6 +247,7 @@ fn main() {
         .on_close(|s, _| s.shutdown())
         .on_quit(|s, _| s.shutdown());
     latency::install(app).run();
+    drop(server);
 }
 
 #[test]

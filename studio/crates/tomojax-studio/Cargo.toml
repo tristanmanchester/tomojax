@@ -23,6 +23,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 half = { version = "2", features = ["bytemuck"] }
 glam = "0.30"
 tempfile.workspace = true
+base64 = "0.22"
+getrandom = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The keyboard libraries winit opens at run time, checked before the window opens.

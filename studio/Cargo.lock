@@ -4279,7 +4279,9 @@ dependencies = [
 name = "tomojax-studio"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytemuck",
+ "getrandom 0.4.3",
  "glam",
  "half",
  "hdf5-metno",

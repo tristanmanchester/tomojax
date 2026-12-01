@@ -96,6 +96,30 @@ tomojax skill -o ~/.codex/skills     # Codex
 
 `tomojax skill` with no options prints where the Skill is and the usual locations. Pass `--force` to replace an earlier copy after upgrading TomoJAX.
 
+## Drive the Studio window
+
+A running Studio serves a second MCP server, on a local port, whose tools act on its window as a person at the screen would. An agent can follow what Studio shows, fill in forms, press buttons and look at the result, on the project that is open.
+
+| Tool | What it does |
+| --- | --- |
+| `studio_snapshot` | What the window shows, as an indented outline: each control's role, its key in brackets, its words, value and state |
+| `studio_act` | Act on a control by its key: `click`, `focus`, `set_value`, `type`, `key` (such as `enter` or `ctrl+k`), `expand`, `collapse`, `increment`, `decrement` or `scroll_into_view` |
+| `studio_wait` | Wait until text or a control appears, or with `gone`, until it disappears |
+| `studio_picture` | A PNG of the window once it has stopped moving |
+
+The server listens on 127.0.0.1 only and answers a request only when it carries a bearer token Studio issued. Studio writes the address and a token to `studio-<pid>.json` in your runtime directory (`$XDG_RUNTIME_DIR/tomojax` on Linux), readable by your account alone, and removes the file when it closes. Requests from web pages are refused.
+
+From a shell, `tomojax-studio control` calls the same tools on the newest running Studio:
+
+```bash
+tomojax-studio control snapshot
+tomojax-studio control act '{"action":"click","key":"new-project"}'
+tomojax-studio control wait '{"text":"Project created","timeout_s":30}'
+tomojax-studio control picture --out studio.png
+```
+
+`tomojax-studio --no-window` runs Studio without a screen, with the same state, keys and drawing, for an agent or a test on a machine with no display. It needs a GPU adapter, which can be a software one, and stops on Ctrl+C or SIGTERM.
+
 ## Tools
 
 | Tool | What it does |

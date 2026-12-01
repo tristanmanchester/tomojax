@@ -222,6 +222,10 @@ Press `Ctrl+K` (or `⌘K` on macOS) or click **Search commands** to run any comm
 
 Select a volume and choose its output format under **Output** in **Explore**. **TomoJAX result (.nxs)** saves a result for reopening. For interchange ([Export a reconstruction](../docs/export.md)), choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. The crop and range fields accept JSON arrays. The worker shows the number of files, uncompressed bytes, and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
 
+## Agents
+
+A running Studio serves MCP tools that read and act on its window: an outline of what is on screen with a key for each control, actions on a control by its key, waiting for text, and a picture. `tomojax-studio control` calls them from a shell, and `tomojax-studio --no-window` runs Studio without a screen. See [Drive the Studio window](../docs/mcp.md#drive-the-studio-window).
+
 ## Verification
 
 From the repository root, `just studio-check` runs formatting, Clippy, and the tests, and `just studio-verify` builds Studio. It captures the Start screen, each workspace of a small simulated project, the named scenes in [scenes.rs](crates/tomojax-studio/src/scenes.rs) (menus, project settings, each recipe step, the volume modes, a series and its review, the TIFF question, and the New project dialog), live **Process** steps with TomoJAX ready, the remote file browser, transfers, connection states, and seven Activity states from a worker using a test Slurm scheduler into `.artifacts/studio-snap/`. It fails on a missing, wrongly sized, or blank image; look at the images to judge a visual change. The underlying commands:

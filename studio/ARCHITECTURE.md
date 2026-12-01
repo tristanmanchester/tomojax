@@ -42,6 +42,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | --- | --- |
 | `app/` | Workflow scheduling, recipes, series discovery and review, dialogs, project actions, presentation model and view coordination |
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
+| `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client |
 | `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
 | `ui/status.rs` | Status bar and transient foreground rows in **Activity** (previews, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
 | `ui/steps/` | Recipe step strip, **Load** geometry editor, **Align** presets and binned preview, **Recipe** chip menu, run estimates, and volume provenance/variant strip |
