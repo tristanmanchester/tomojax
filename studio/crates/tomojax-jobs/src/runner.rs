@@ -194,17 +194,6 @@ impl Attempt<'_> {
         resources: Option<&crate::resources::Resources>,
         stored: &Stored<'_>,
     ) -> io::Result<()> {
-        loop {
-            if self.stopping() {
-                return Err(stopped());
-            }
-            if let Some(row) = self.next()? {
-                if row["type"] != "ready" {
-                    return Err(io::Error::other("executor did not send ready"));
-                }
-                break;
-            }
-        }
         let mut output = Value::Null;
         let last = lines.last().expect("validated nonempty script");
         let command = &last["command"];
@@ -281,9 +270,17 @@ pub fn run_detached(dir: &Path, stored: &Stored<'_>) -> io::Result<i32> {
 }
 
 /// Whether a job that was stopped must end instead of being requeued: Slurm stopped it (a
-/// person's cancel is a cancel) and no checkpoint saved anything during the attempt.
-fn stalled(launcher: Launcher, canceled: bool, saves_before: &[u64], saves_after: &[u64]) -> bool {
-    launcher == Launcher::Slurm && !canceled && saves_after == saves_before
+/// person's cancel is a cancel) after its work began, and no checkpoint saved anything
+/// during the attempt. A job stopped while it still waited for its executor never began,
+/// so running it again repeats nothing.
+fn stalled(
+    launcher: Launcher,
+    canceled: bool,
+    began: bool,
+    saves_before: &[u64],
+    saves_after: &[u64],
+) -> bool {
+    launcher == Launcher::Slurm && !canceled && began && saves_after == saves_before
 }
 
 /// Why a job Slurm stopped ends instead of running again.
@@ -315,6 +312,7 @@ pub fn run(
     let saves = crate::script::checkpoint_saves(dir, claim.launcher)?;
     let number = read_files(dir)?.attempt + 1;
     log.append(&json!({"type":"attempt","number":number}))?;
+    let mut began = false;
     let work = (|| {
         if let Err(e) = &machine {
             return Err(io::Error::new(e.kind(), e.to_string()));
@@ -326,7 +324,11 @@ pub fn run(
         clear_work(dir)?;
         fs::create_dir_all(dir.join("work/result"))?;
         fs::create_dir_all(dir.join("work/session"))?;
-        run_script(dir, &claim, stop, session, &mut log, number, stored)
+        let mut executor = start_executor(dir, &claim, session)?;
+        wait_ready(&mut *executor, &stopping, &mut log)?;
+        // From here the attempt works on the script.
+        began = true;
+        run_script(dir, &claim, stop, executor, &mut log, number, stored)
     })();
     let cleanup = clear_work(dir);
     let stopped = |e: &io::Error| {
@@ -341,6 +343,7 @@ pub fn run(
                 && stalled(
                     claim.launcher,
                     dir.join("cancel").exists(),
+                    began,
                     &saves,
                     &crate::script::checkpoint_saves(dir, claim.launcher)?,
                 ) =>
@@ -361,18 +364,14 @@ pub fn run(
     Ok(status)
 }
 
-fn run_script(
+/// The executor a job's lines run in: the session it borrowed, or its own child started and
+/// ready.
+fn start_executor<'a>(
     dir: &Path,
-    claim: &Claim,
-    stop: &AtomicBool,
-    session: Option<Box<dyn Executor + '_>>,
-    log: &mut Log,
-    number: u64,
-    stored: &Stored<'_>,
-) -> io::Result<()> {
-    let mut lines = read_script(dir)?;
-    prepare(dir, claim.launcher, &mut lines)?;
-    let mut executor: Box<dyn Executor + '_> = match session {
+    claim: &'a Claim,
+    session: Option<Box<dyn Executor + 'a>>,
+) -> io::Result<Box<dyn Executor + 'a>> {
+    Ok(match session {
         Some(session) => Box::new(crate::inline_ids::InlineIds::new(session, &claim.name)),
         None if claim.launcher == Launcher::Inline => {
             return Err(io::Error::other("inline job has no session executor"));
@@ -382,7 +381,39 @@ fn run_script(
             dir,
             claim.resources.as_ref(),
         )?),
-    };
+    })
+}
+
+/// Wait for the executor's ready record, and log it.
+fn wait_ready(
+    executor: &mut dyn Executor,
+    stopping: &dyn Fn() -> bool,
+    log: &mut Log,
+) -> io::Result<()> {
+    loop {
+        if stopping() {
+            return Err(stopped());
+        }
+        if let Some(row) = executor.receive(TICK)? {
+            if row["type"] != "ready" {
+                return Err(io::Error::other("executor did not send ready"));
+            }
+            return log.append(&row);
+        }
+    }
+}
+
+fn run_script(
+    dir: &Path,
+    claim: &Claim,
+    stop: &AtomicBool,
+    mut executor: Box<dyn Executor + '_>,
+    log: &mut Log,
+    number: u64,
+    stored: &Stored<'_>,
+) -> io::Result<()> {
+    let mut lines = read_script(dir)?;
+    prepare(dir, claim.launcher, &mut lines)?;
     let mut attempt = Attempt {
         series_pause: crate::series::pause_marker(dir)?,
         dir,
@@ -413,13 +444,15 @@ mod stalled_tests {
     #[test]
     fn a_stopped_slurm_job_runs_again_only_after_saving_progress() {
         // Four attempts of a one-minute job, each stopped before its first save (rc15).
-        assert!(stalled(Launcher::Slurm, false, &[0], &[0]));
-        assert!(stalled(Launcher::Slurm, false, &[3], &[3]));
+        assert!(stalled(Launcher::Slurm, false, true, &[0], &[0]));
+        assert!(stalled(Launcher::Slurm, false, true, &[3], &[3]));
         // A save during the attempt is progress the next attempt resumes from.
-        assert!(!stalled(Launcher::Slurm, false, &[3], &[4]));
-        assert!(!stalled(Launcher::Slurm, false, &[3, 0], &[3, 1]));
+        assert!(!stalled(Launcher::Slurm, false, true, &[3], &[4]));
+        assert!(!stalled(Launcher::Slurm, false, true, &[3, 0], &[3, 1]));
+        // Stopped while waiting for its executor, it never began: running again repeats nothing.
+        assert!(!stalled(Launcher::Slurm, false, false, &[0], &[0]));
         // A cancel stays a cancel, and other launchers never requeue.
-        assert!(!stalled(Launcher::Slurm, true, &[0], &[0]));
-        assert!(!stalled(Launcher::Process, false, &[0], &[0]));
+        assert!(!stalled(Launcher::Slurm, true, true, &[0], &[0]));
+        assert!(!stalled(Launcher::Process, false, true, &[0], &[0]));
     }
 }

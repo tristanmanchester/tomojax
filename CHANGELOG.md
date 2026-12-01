@@ -9,6 +9,9 @@
 
 ## 1.0.0rc16 (2026-12-01)
 
+- A Slurm job stopped before its work began, while it still waited for TomoJAX to start, runs again when Slurm requeues it. Before, it ended with the message about raising the time limit, which applies only to a job stopped after it began without saving progress.
+- An agent driving Studio's window sends Studio's shortcuts as `mod+k`: ⌘K on macOS and Ctrl+K elsewhere. A letter key types its small letter unless Shift is held. Before, `ctrl+k` was the documented example, which on a Mac is Control+K and does not open the command palette.
+
 - On macOS, the CLI and Studio can again reconstruct directly into a NeXus file. They identify the output from its open file descriptor when checking it against live inputs.
 
 - Select axial planes with `tj.reconstruct(scan, slices=...)`, the CLI flag

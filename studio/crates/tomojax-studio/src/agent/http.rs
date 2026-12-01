@@ -353,7 +353,7 @@ fn tools() -> Value {
         },
         {
             "name": "studio_act",
-            "description": "Act on a control by its key from the snapshot, as a person would: click, focus, set_value (replace a field's text), type (at the caret of the focused control, or of `key` after focusing it), key (a key or chord such as enter, escape, tab or ctrl+k; no key needed), expand, collapse, increment, decrement or scroll_into_view. Answers once the action has run.",
+            "description": "Act on a control by its key from the snapshot, as a person would: click, focus, set_value (replace a field's text), type (at the caret of the focused control, or of `key` after focusing it), key (a key or chord such as enter, escape, tab or mod+k, where mod is ⌘ on macOS and Ctrl elsewhere; no key needed), expand, collapse, increment, decrement or scroll_into_view. Answers once the action has run.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

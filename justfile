@@ -62,6 +62,16 @@ studio-wheel:
 studio-check: studio-lint
     cargo build --locked --manifest-path studio/Cargo.toml -p tomojax-worker
     cargo test --locked --manifest-path studio/Cargo.toml --workspace
+    just studio-workflows
+
+# The worker and application workflows hosted CI runs against the real worker and .venv.
+[env("RUSTUP_TOOLCHAIN", studio_toolchain)]
+[env("TOMOJAX_TEST_PYTHON", justfile_directory() / ".venv/bin/python")]
+studio-workflows:
+    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-jobs --test inline_executor -- --ignored
+    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-worker --test jobs -- --ignored --test-threads=1
+    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-studio --test worker_contract -- --ignored
+    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-studio --bin tomojax-studio real_application -- --ignored
 
 # Build Studio and capture every workspace headless into .artifacts/studio-snap.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]

@@ -1,4 +1,5 @@
-//! Key names as people write them, `enter` or `ctrl+k`, as the key events a keyboard sends.
+//! Key names as people write them, `enter` or `mod+k`, as the key events a keyboard sends.
+//! `mod` is the key Studio's shortcuts are written with: ⌘ on macOS and Ctrl elsewhere.
 use rune::{Key, KeyEvent, Mods};
 
 pub(crate) fn parse(chord: &str) -> Result<KeyEvent, String> {
@@ -11,6 +12,14 @@ pub(crate) fn parse(chord: &str) -> Result<KeyEvent, String> {
     for m in held {
         match m.to_lowercase().as_str() {
             "shift" => mods.shift = true,
+            "mod" if cfg!(target_os = "macos") => {
+                mods.cmd = true;
+                mods.logo = true;
+            }
+            "mod" => {
+                mods.cmd = true;
+                mods.ctrl = true;
+            }
             "alt" | "option" => mods.alt = true,
             "ctrl" | "control" => {
                 mods.ctrl = true;
@@ -49,8 +58,11 @@ pub(crate) fn parse(chord: &str) -> Result<KeyEvent, String> {
             let c = name.chars().next().unwrap_or(' ');
             if mods.cmd {
                 Key::Command(c.to_ascii_lowercase())
+            } else if mods.shift {
+                // A letter key types its capital while Shift is held, else its small letter.
+                Key::Text(c.to_ascii_uppercase().to_string())
             } else {
-                Key::Text(name.to_string())
+                Key::Text(c.to_ascii_lowercase().to_string())
             }
         }
         _ => return Err(format!("\"{name}\" is not a key Studio knows.")),
@@ -65,13 +77,28 @@ mod tests {
     #[test]
     fn chords_read_as_a_keyboard_sends_them() {
         assert_eq!(parse("enter").unwrap().key, Key::Enter);
-        let e = parse("Ctrl+K").unwrap();
+        // Studio's shortcuts: ⌘K on macOS, Ctrl+K elsewhere.
+        let e = parse("mod+K").unwrap();
         assert_eq!(e.key, Key::Command('k'));
+        assert!(e.mods.cmd);
+        assert_eq!(e.mods.logo, cfg!(target_os = "macos"));
+        assert_eq!(e.mods.ctrl, !cfg!(target_os = "macos"));
+        // Ctrl is the command key off macOS; on a Mac it is Control, which types the letter.
+        let e = parse("Ctrl+K").unwrap();
         assert!(e.mods.ctrl);
+        if cfg!(target_os = "macos") {
+            assert_eq!(e.key, Key::Text("k".into()));
+            assert!(!e.mods.cmd);
+        } else {
+            assert_eq!(e.key, Key::Command('k'));
+        }
+        assert_eq!(parse("cmd+k").unwrap().key, Key::Command('k'));
         let e = parse("shift+f5").unwrap();
         assert_eq!(e.key, Key::Function(5));
         assert!(e.mods.shift);
         assert_eq!(parse("a").unwrap().key, Key::Text("a".into()));
+        assert_eq!(parse("A").unwrap().key, Key::Text("a".into()));
+        assert_eq!(parse("shift+a").unwrap().key, Key::Text("A".into()));
         assert!(parse("hyper+x").is_err());
         assert!(parse("").is_err());
         assert!(parse("warp").is_err());

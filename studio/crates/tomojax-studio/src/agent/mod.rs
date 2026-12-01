@@ -50,7 +50,7 @@ pub(crate) enum Act {
     SetValue(String),
     /// Type at the caret of the control with focus (after focusing `key`, if given).
     Type(String),
-    /// A key or chord such as `enter`, `escape` or `ctrl+k`.
+    /// A key or chord such as `enter`, `escape` or `mod+k` (⌘ on macOS, Ctrl elsewhere).
     Key(String),
 }
 
