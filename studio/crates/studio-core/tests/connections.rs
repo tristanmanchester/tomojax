@@ -82,11 +82,11 @@ exec sh -c "$1"
         );
         script(
             &root.path().join("worker ' ;"),
-            &r#"#!/bin/sh
+            r#"#!/bin/sh
 printf '%s\0' "$@" > "$ARGUMENTS"
-printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION"}'
+printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline","python":"python3"}'
 printf '\000\377abc\n'
-"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
+"#,
         );
         Self { root, config }
     }
@@ -288,13 +288,13 @@ fn a_check_whose_executor_cannot_start_reports_why() {
     let worker = f.root.path().join("worker without tomojax");
     script(
         &worker,
-        &r#"#!/bin/sh
-printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION"}'
+        r#"#!/bin/sh
+printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline","python":"python3"}'
 printf '%s\n' '{"type":"executor","generation":1,"state":"starting","detail":null}'
 printf '%s\n' '{"type":"executor","generation":1,"state":"starting","detail":"/usr/bin/python3: No module named tomojax"}'
 printf '%s\n' '{"type":"executor","generation":1,"state":"gone","detail":"executor output ended"}'
 cat > /dev/null
-"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
+"#,
     );
     let result = f
         .command("here")
@@ -505,13 +505,13 @@ fn the_registry_keeps_each_named_connection_and_its_login_independent() {
     let b = f.root.path().join("b").to_string_lossy().into_owned();
     script(
         &worker,
-        &r#"#!/bin/sh
+        r#"#!/bin/sh
 case "$3" in --login) touch "$2.login"; exit 0;; esac
 echo start >> "$2"
 case "$2" in */b) test -f "$2.login" || exit 3;; esac
-echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION","capabilities":["status"]}'
+echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"inline","python":"python3","capabilities":["status"]}'
 echo '{"type":"executor","state":"gone","detail":"allocation unavailable"}'
-cat >/dev/null"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
+cat >/dev/null"#,
     );
     let (events, wake) = Wakes::new();
     let mut registry = Registry::new(worker, &["status"], wake);
@@ -550,7 +550,8 @@ fn a_connection_whose_python_has_another_tomojax_stops_and_says_which() {
         &worker,
         r#"#!/bin/sh
 echo start >> "$2"
-echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"slurm","python":"/envs/tomojax-1.0.0rc13/bin/python","tomojax":"1.0.0rc13","capabilities":["status"]}'
+echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"slurm","python":"/envs/tomojax-1.0.0rc13/bin/python","capabilities":["status"]}'
+echo '{"type":"executor","state":"refused","detail":"This connection'"'"'s TomoJAX is 1.0.0rc13 and Studio'"'"'s is 1.0.0. Environment: /envs/tomojax-1.0.0rc13/bin/python","generation":0}'
 trap 'echo "Connection cancelled" >&2; exit 130' TERM
 cat >/dev/null"#,
     );
@@ -563,13 +564,10 @@ cat >/dev/null"#,
         (state == State::WrongTomojax, registry.next_wake())
     });
     let owner = registry.open(&name);
-    let said = owner.diagnostic();
-    let needed = studio_core::TOMOJAX_VERSION;
-    assert!(
-        said.contains(&format!("TomoJAX is 1.0.0rc13 and this Studio is {needed}"))
-            && said.contains(&format!("install TomoJAX {needed} there"))
-            && said.ends_with("Environment: /envs/tomojax-1.0.0rc13/bin/python"),
-        "{said}"
+    // Studio shows the worker's own words, which name the environment and both versions.
+    assert_eq!(
+        owner.diagnostic(),
+        "This connection's TomoJAX is 1.0.0rc13 and Studio's is 1.0.0. Environment: /envs/tomojax-1.0.0rc13/bin/python"
     );
     assert!(owner.engine().is_none());
     // Nothing retries by itself: the same environment would be refused again.

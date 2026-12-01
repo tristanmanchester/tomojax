@@ -70,11 +70,6 @@ impl Handshake {
                 if !ready.supported() || !matches!(ready.peer, Peer::Worker { .. }) {
                     return Err(Failure::blocked("Unsupported worker protocol"));
                 }
-                if self.check
-                    && let Some(refusal) = super::supervisor::wrong_tomojax(&ready)
-                {
-                    return Err(Failure::blocked(refusal));
-                }
                 if !self.check {
                     let mut stdout = std::io::stdout().lock();
                     stdout.write_all(&self.line)?;
@@ -109,6 +104,11 @@ impl Handshake {
                             }
                             None => format!("TomoJAX stopped while starting: {reason}"),
                         }));
+                    }
+                    ExecutorState::Refused(reason) => {
+                        return Err(Failure::blocked(
+                            reason.as_str().map_or(reason.to_string(), str::to_owned),
+                        ));
                     }
                     ExecutorState::Ready(Ready {
                         protocol: 1,

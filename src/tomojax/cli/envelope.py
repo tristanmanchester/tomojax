@@ -149,9 +149,10 @@ class Ready(Record, tag="ready"):
 class WorkerReady(Record, tag="ready"):
     """The native worker can serve files immediately on connection.
 
-    ``python`` is the interpreter for the executor and jobs, and ``tomojax`` the version
-    installed for it (null when none). The worker starts no executor and queues no job
-    unless that version equals its own.
+    ``python`` is the interpreter for the executor and jobs. The worker asks it for its
+    TomoJAX version in the background and starts no executor and queues no job until it
+    has answered; an ``executor`` event in state ``refused`` says why when that version
+    differs from the worker's own or there is none.
     """
 
     protocol: Literal[1]
@@ -163,15 +164,19 @@ class WorkerReady(Record, tag="ready"):
     jobs: Literal["inline", "process", "slurm"]
     pixel_credit: Positive
     python: str
-    tomojax: str | None
 
 
 class ExecutorEvent(Record, tag="executor"):
-    """A generation of the numerical executor started, became ready or ended."""
+    """A generation of the numerical executor started, became ready or ended.
 
-    state: Literal["starting", "ready", "gone"]
+    ``refused`` means no executor or job will run with the worker's Python, because its
+    TomoJAX is another release's or missing; ``detail`` says why. It comes before any
+    generation starts, so its generation is 0.
+    """
+
+    state: Literal["starting", "ready", "gone", "refused"]
     detail: Ready | str | None
-    generation: Positive
+    generation: Count
 
 
 class ChannelRevision(Record):

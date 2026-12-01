@@ -38,8 +38,6 @@ pub enum Peer {
         jobs: Value,
         /// The interpreter the worker runs TomoJAX with.
         python: String,
-        /// The TomoJAX installed for that interpreter, if any.
-        tomojax: Option<String>,
     },
     Executor {
         progress: u8,
@@ -63,4 +61,6 @@ pub enum ExecutorState {
     Starting(Value),
     Ready(Ready),
     Gone(Value),
+    /// The worker's Python has another release's TomoJAX or none: nothing runs there.
+    Refused(Value),
 }

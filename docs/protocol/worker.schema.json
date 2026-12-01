@@ -1134,7 +1134,7 @@
     },
     "ExecutorEvent": {
       "title": "ExecutorEvent",
-      "description": "A generation of the numerical executor started, became ready or ended.",
+      "description": "A generation of the numerical executor started, became ready or ended.\n\n    ``refused`` means no executor or job will run with the worker's Python, because its\n    TomoJAX is another release's or missing; ``detail`` says why. It comes before any\n    generation starts, so its generation is 0.",
       "type": "object",
       "properties": {
         "type": {
@@ -1146,6 +1146,7 @@
           "enum": [
             "gone",
             "ready",
+            "refused",
             "starting"
           ]
         },
@@ -1164,7 +1165,7 @@
         },
         "generation": {
           "type": "integer",
-          "exclusiveMinimum": 0
+          "minimum": 0
         }
       },
       "required": [
@@ -1266,7 +1267,7 @@
     },
     "WorkerReady": {
       "title": "WorkerReady",
-      "description": "The native worker can serve files immediately on connection.\n\n    ``python`` is the interpreter for the executor and jobs, and ``tomojax`` the version\n    installed for it (null when none). The worker starts no executor and queues no job\n    unless that version equals its own.",
+      "description": "The native worker can serve files immediately on connection.\n\n    ``python`` is the interpreter for the executor and jobs. The worker asks it for its\n    TomoJAX version in the background and starts no executor and queues no job until it\n    has answered; an ``executor`` event in state ``refused`` says why when that version\n    differs from the worker's own or there is none.",
       "type": "object",
       "properties": {
         "type": {
@@ -1313,16 +1314,6 @@
         },
         "python": {
           "type": "string"
-        },
-        "tomojax": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -1335,8 +1326,7 @@
         "directory",
         "jobs",
         "pixel_credit",
-        "python",
-        "tomojax"
+        "python"
       ],
       "additionalProperties": false
     }

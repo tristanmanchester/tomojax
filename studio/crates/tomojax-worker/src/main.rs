@@ -81,6 +81,8 @@ enum Event {
     Done(String, u64, Result<session::Output>),
     Progress(String, u64, serde_json::Value),
     Written(io::Result<()>),
+    /// Why this worker's Python may not run TomoJAX work, or None when it may.
+    Environment(Option<String>),
 }
 
 type Task = Box<dyn FnOnce() + Send>;
@@ -204,6 +206,7 @@ fn serve(opts: Options) -> Result<()> {
             Ok(Event::Diagnostic(g, line)) => session.diagnostic(g, line),
             Ok(Event::Done(id, seq, result)) => session.done(&id, seq, result),
             Ok(Event::Progress(id, seq, n)) => session.progress(&id, seq, n),
+            Ok(Event::Environment(refusal)) => session.environment(refusal),
             Ok(Event::Written(result)) => {
                 result?;
                 writing = false;

@@ -1,11 +1,16 @@
-//! The TomoJAX that the worker's Python would run, read before anything starts it.
+//! The TomoJAX that the worker's Python would run, read in the background when the worker
+//! starts.
 //!
 //! The worker and Studio are one release, so the executor and every job must run the
 //! same TomoJAX. An older executor answers newer requests with errors about unknown
-//! fields; a check here stops that before any session or job starts.
+//! fields; this check stops that before any session or job starts, without holding up
+//! the worker: it serves files and answers while Python is asked.
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
+
+use crate::Event;
 
 /// Reads the installed distribution's metadata without importing TomoJAX, which would load JAX.
 const PROBE: &str = "import importlib.metadata as m
@@ -14,59 +19,49 @@ try:
 except m.PackageNotFoundError:
     print('')";
 
-/// What the worker's Python environment holds.
-pub struct Environment {
-    pub python: String,
-    /// The TomoJAX version installed there, if Python ran and found one.
-    pub found: Option<String>,
-    /// Why nothing may run there, in words for the person who chose the environment.
-    pub refusal: Option<String>,
+/// Ask `python` for its TomoJAX on another thread; the answer arrives as
+/// [`Event::Environment`].
+pub fn check(python: String, events: SyncSender<Event>) {
+    std::thread::spawn(move || {
+        let _ = events.send(Event::Environment(refusal(&python)));
+    });
 }
 
-impl Environment {
-    pub fn inspect(python: &str) -> Self {
-        let needed = studio_core::TOMOJAX_VERSION;
-        let (found, refusal) = match installed(python) {
-            Ok(Some(version)) if version == needed => (Some(version), None),
-            Ok(Some(version)) => (
-                Some(version.clone()),
-                Some(format!(
-                    "The Python environment {python} has TomoJAX {version}, and this Studio needs TomoJAX {needed}. Install TomoJAX {needed} there or choose an environment that has it."
-                )),
-            ),
-            Ok(None) => (
-                None,
-                Some(format!(
-                    "The Python environment {python} has no TomoJAX. Install TomoJAX {needed} there or choose an environment that has it."
-                )),
-            ),
-            Err(error) => (
-                None,
-                Some(format!(
-                    "Studio could not run the Python environment {python} ({error}). Choose an environment with TomoJAX {needed}."
-                )),
-            ),
-        };
-        Self {
-            python: python.into(),
-            found,
-            refusal,
+/// Why nothing may run with `python`, in words for the person who chose it: it has
+/// another release's TomoJAX or none. None when it has this release's, and when it could
+/// not be asked here: a session launcher may run it elsewhere, and an executor that cannot
+/// start says why itself.
+pub fn refusal(python: &str) -> Option<String> {
+    let needed = studio_core::TOMOJAX_VERSION;
+    match installed(python) {
+        Ok(Some(version)) if version == needed => None,
+        Ok(Some(version)) => Some(format!(
+            "This connection's TomoJAX is {version} and Studio's is {needed}. Nothing runs until they match: install TomoJAX {needed} there, or choose an environment that has it. Environment: {python}"
+        )),
+        Ok(None) => Some(format!(
+            "This connection's Python environment has no TomoJAX. Install TomoJAX {needed} there, or choose an environment that has it. Environment: {python}"
+        )),
+        Err(error) => {
+            eprintln!("Could not ask {python} for its TomoJAX: {error}");
+            None
         }
     }
 }
 
 fn installed(python: &str) -> Result<Option<String>, String> {
-    // -P matches how the executor starts, so a file in the working directory cannot shadow
-    // the metadata module here either.
-    let mut child = Command::new(python)
+    // Started like a direct executor, so it dies with the worker. -P matches how the
+    // executor starts, so a file in the working directory cannot shadow the metadata
+    // module here either.
+    let mut command = tomojax_jobs::guard::command(python).map_err(|e| e.to_string())?;
+    command
         .args(["-P", "-c", PROBE])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = studio_core::connection::process::own_executor(&mut command)
         .spawn()
         .map_err(|e| e.to_string())?;
-    // A cold network file system can take seconds to start Python; one that never answers
-    // is reported rather than holding the connection.
+    // A cold network file system can take seconds to start Python.
     let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -114,28 +109,27 @@ mod tests {
     fn only_the_same_release_may_run() {
         let dir = tempfile::tempdir().unwrap();
         let needed = studio_core::TOMOJAX_VERSION;
-        let same = Environment::inspect(&python(dir.path(), &format!("echo {needed}")));
-        assert_eq!(same.found.as_deref(), Some(needed));
-        assert!(same.refusal.is_none());
+        assert!(refusal(&python(dir.path(), &format!("echo {needed}"))).is_none());
 
-        let older = Environment::inspect(&python(dir.path(), "echo 1.0.0rc13"));
-        assert_eq!(older.found.as_deref(), Some("1.0.0rc13"));
-        let refusal = older.refusal.unwrap();
-        assert!(refusal.contains("has TomoJAX 1.0.0rc13"), "{refusal}");
-        assert!(
-            refusal.contains(&format!("needs TomoJAX {needed}")),
-            "{refusal}"
+        let older = python(dir.path(), "echo 1.0.0rc13");
+        assert_eq!(
+            refusal(&older).unwrap(),
+            format!(
+                "This connection's TomoJAX is 1.0.0rc13 and Studio's is {needed}. Nothing runs until they match: install TomoJAX {needed} there, or choose an environment that has it. Environment: {older}"
+            )
         );
 
-        let none = Environment::inspect(&python(dir.path(), "echo"));
-        assert!(none.found.is_none());
-        assert!(none.refusal.unwrap().contains("has no TomoJAX"));
+        let none = refusal(&python(dir.path(), "echo")).unwrap();
+        assert!(
+            none.starts_with("This connection's Python environment has no TomoJAX."),
+            "{none}"
+        );
+    }
 
-        let broken =
-            Environment::inspect(&python(dir.path(), "echo 'bad interpreter' >&2; exit 1"));
-        assert!(broken.refusal.unwrap().contains("(bad interpreter)"));
-
-        let missing = Environment::inspect("/nonexistent/bin/python");
-        assert!(missing.refusal.unwrap().contains("could not run"));
+    #[test]
+    fn a_python_that_cannot_be_asked_here_is_left_to_the_executor() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(refusal(&python(dir.path(), "echo 'bad interpreter' >&2; exit 1")).is_none());
+        assert!(refusal("/nonexistent/bin/python").is_none());
     }
 }

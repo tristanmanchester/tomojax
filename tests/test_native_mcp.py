@@ -380,6 +380,8 @@ def test_incompatible_executor_refuses_worker_tools(tmp_path, monkeypatch, nativ
     fake = tmp_path / "fixture-python"
     fake.write_text(
         "#!/bin/sh\n"
+        # The worker first asks which TomoJAX is installed; this environment has the release.
+        f'case "$1 $2" in "-P -c") echo {tj.__version__}; exit ;; esac\n'
         'mkdir "$TMPDIR/session"\n'
         """printf '{"type":"ready","protocol":1,"schema":"different","root":"%s","versions":{"tomojax":"fixture-version"}}\\n' "$TMPDIR/session"\n"""
         'cat > "$REQUESTS"\n'
@@ -398,6 +400,26 @@ def test_incompatible_executor_refuses_worker_tools(tmp_path, monkeypatch, nativ
             assert "fixture-version" in r["content"][0]["text"]
             assert tj.__version__ in r["content"][0]["text"]
     assert requests.read_text() == ""
+
+
+def test_an_environment_with_another_tomojax_is_refused_in_its_own_words(
+    tmp_path, monkeypatch, native
+):
+    fake = tmp_path / "fixture-python"
+    fake.write_text(
+        '#!/bin/sh\ncase "$1 $2" in "-P -c") echo 1.0.0rc13; exit ;; esac\ntouch "$STARTED"\n'
+    )
+    fake.chmod(0o700)
+    started = tmp_path / "started"
+    monkeypatch.setenv("TOMOJAX_STUDIO_PYTHON", str(fake))
+    monkeypatch.setenv("STARTED", str(started))
+    with native() as c:
+        r = c.call("describe", operation="align")
+        assert r["isError"]
+        text = r["content"][0]["text"]
+        assert f"TomoJAX is 1.0.0rc13 and Studio's is {tj.__version__}" in text, text
+        assert c.call("jobs", results=str(tmp_path))["isError"] is False
+    assert not started.exists()
 
 
 def test_submit_resolves_nested_and_top_level_paths(slurm_site, native):

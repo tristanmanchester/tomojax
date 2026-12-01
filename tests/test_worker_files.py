@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import hashlib
+import importlib.metadata
 import json
 import os
 import select
@@ -17,6 +18,14 @@ import pytest
 from .worker_process import command
 
 pytestmark = pytest.mark.surface
+
+# The worker asks its interpreter which TomoJAX it has before starting anything; a stub
+# interpreter answers as an environment with this release does.
+ANSWERS_VERSION = (
+    "if sys.argv[1:3] == ['-P', '-c']:\n"
+    f"    print({importlib.metadata.version('tomojax')!r})\n"
+    "    raise SystemExit\n"
+)
 
 
 class Client:
@@ -348,7 +357,8 @@ def test_executor_shares_its_session_root_through_a_launcher_that_resets_tmpdir(
     executable.write_text(
         f"#!{sys.executable}\n"
         "import json, sys, tempfile\n"
-        'print(json.dumps({"type":"ready","protocol":1,"root":tempfile.mkdtemp()}), flush=True)\n'
+        + ANSWERS_VERSION
+        + 'print(json.dumps({"type":"ready","protocol":1,"root":tempfile.mkdtemp()}), flush=True)\n'
         "sys.stdin.read()\n"
     )
     executable.chmod(0o700)
@@ -364,8 +374,7 @@ def test_direct_executor_dies_with_worker(tmp_path, phase):
     executable = tmp_path / "python"
     executable.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, signal, sys, tempfile\n"
-        "from pathlib import Path\n"
+        "import json, os, signal, sys, tempfile\n" + ANSWERS_VERSION + "from pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         "def mark(name): Path(sys.argv[0]).with_suffix('.' + name).write_text(str(os.getpid()))\n"
         "mark('starting')\n"
@@ -403,6 +412,51 @@ def test_direct_executor_dies_with_worker(tmp_path, phase):
                 process.kill()
                 assert process.wait(5) == -signal.SIGKILL
                 assert poller.poll(3000), f"{phase} executor {pid} survived worker death"
+            finally:
+                if not poller.poll(0):
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                os.close(pidfd)
+        finally:
+            process.kill()
+
+
+def test_a_python_that_never_answers_holds_nothing_up(tmp_path):
+    # The interpreter never says which TomoJAX it has, and ignores TERM.
+    executable = tmp_path / "python"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, sys\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "Path(sys.argv[0]).with_suffix('.asked').write_text(str(os.getpid()))\n"
+        "signal.pause()\n"
+    )
+    executable.chmod(0o700)
+    path = tmp_path / "signal.npy"
+    np.save(path, np.arange(16))
+    with subprocess.Popen(
+        command("--python", str(executable), "--results", str(tmp_path)),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as process:
+        try:
+            client = Client(process)
+            assert client.read()["type"] == "ready"
+            check_files(client, path, "asking")
+            marker = executable.with_suffix(".asked")
+            deadline = time.monotonic() + 5
+            while not (marker.exists() and marker.read_text()):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            pidfd = os.pidfd_open(int(marker.read_text()))
+            try:
+                poller = select.poll()
+                poller.register(pidfd, select.POLLIN)
+                # The worker served files while the question was still open.
+                assert not poller.poll(0)
+                process.stdin.close()
+                assert process.wait(10) == 0
+                assert poller.poll(3000), "the interpreter outlived the worker"
             finally:
                 if not poller.poll(0):
                     signal.pidfd_send_signal(pidfd, signal.SIGKILL)

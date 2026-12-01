@@ -345,6 +345,13 @@ impl AppState {
                 self.live.disconnected();
                 self.disconnect_interactive();
             }
+            // The connection stops on this; its banner offers to set up TomoJAX.
+            ExecutorState::Refused(detail) => {
+                self.model.backend.ready = false;
+                self.model.backend.status = detail
+                    .as_str()
+                    .map_or_else(|| detail.to_string(), str::to_owned);
+            }
         }
     }
 }

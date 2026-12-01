@@ -22,12 +22,8 @@ impl Session {
                 None => {}
             }
         }
-        if let Some(refusal) = &self.environment.refusal {
-            // Said once: the executor never starts with another release's TomoJAX.
-            if self.detail.is_null() {
-                let refusal = refusal.clone();
-                self.state("gone", json!(refusal));
-            }
+        // No executor starts before Python has answered, nor ever with another release's TomoJAX.
+        if !matches!(self.tomojax, Tomojax::Allowed) {
             return Ok(());
         }
         if self.shutdown_deadline.is_none()
@@ -87,14 +83,52 @@ impl Session {
         self.retry = Instant::now();
     }
 
+    /// Python's answer: None lets executors and jobs start; a refusal stops them for good.
+    /// Job submissions held for it go on, or are refused with the same reason.
+    pub fn environment(&mut self, refusal: Option<String>) {
+        self.tomojax = match refusal {
+            None => Tomojax::Allowed,
+            Some(why) => {
+                self.state("refused", json!(why));
+                Tomojax::Refused(why)
+            }
+        };
+        for (request, bytes) in std::mem::take(&mut self.held) {
+            let id = request.id.clone();
+            if let Err(e) = self.admit(request, bytes) {
+                self.reject(Some(&id), &e.to_string());
+            }
+        }
+    }
+
+    /// A job that comes before Python has answered waits for it, as a numerical request
+    /// waits for the executor.
+    pub(super) fn admit_or_hold(&mut self, request: super::Request, bytes: Vec<u8>) -> Result<()> {
+        if matches!(self.tomojax, Tomojax::Checking)
+            && is_job(request.command["type"].as_str().unwrap_or(""))
+        {
+            self.held.push((request, bytes));
+            return Ok(());
+        }
+        self.admit(request, bytes)
+    }
+
     /// Numerical work and jobs need this release's TomoJAX in the worker's environment.
     pub(super) fn refuse_without_tomojax(&self, kind: &str, side: Side) -> Result<()> {
-        if let Some(refusal) = &self.environment.refusal
-            && (side == Side::Executor
-                || matches!(kind, "submit" | "submit_array" | "stage_array_task"))
-        {
-            bail!("{refusal}");
+        match &self.tomojax {
+            Tomojax::Refused(why) if side == Side::Executor || is_job(kind) => bail!("{why}"),
+            _ => Ok(()),
         }
-        Ok(())
     }
+}
+
+pub(super) fn is_job(kind: &str) -> bool {
+    matches!(kind, "submit" | "submit_array" | "stage_array_task")
+}
+
+/// Whether this worker's Python may run TomoJAX work.
+pub(super) enum Tomojax {
+    Checking,
+    Allowed,
+    Refused(String),
 }

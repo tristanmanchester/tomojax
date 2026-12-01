@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, © 2026 T3 Tools Inc.), packages/client-runtime/src/connection/{supervisor,presentation}.ts at d2c44031. See THIRD_PARTY_NOTICES.md.
 use super::auth::SetupTask;
 use crate::engine::{Engine, EngineEvent, Wake, WorkerCommand};
+use crate::protocol::ExecutorState;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -73,29 +74,9 @@ impl Retry {
     }
 }
 
-/// A stop code no worker process exits with: the owner sets it itself when it ends a
-/// session whose environment has another TomoJAX.
+/// A stop code no worker process exits with: the owner sets it itself when the worker
+/// refuses its Python because that has another TomoJAX or none.
 const WRONG_TOMOJAX: i32 = -2;
-
-/// Why the worker's environment cannot run this Studio's work, in plain words.
-pub(super) fn wrong_tomojax(ready: &crate::protocol::Ready) -> Option<String> {
-    let crate::protocol::Peer::Worker {
-        python, tomojax, ..
-    } = &ready.peer
-    else {
-        return None;
-    };
-    let needed = crate::TOMOJAX_VERSION;
-    match tomojax.as_deref() {
-        Some(found) if found == needed => None,
-        Some(found) => Some(format!(
-            "This connection's TomoJAX is {found} and this Studio is {needed}. Nothing runs until they match: install TomoJAX {needed} there, or choose an environment that has it. Environment: {python}"
-        )),
-        None => Some(format!(
-            "This connection's Python environment has no TomoJAX. Install TomoJAX {needed} there, or choose an environment that has it. Environment: {python}"
-        )),
-    }
-}
 
 pub(super) fn retry_delay(failures: u32, jitter: f64) -> Duration {
     let ceiling = (2000u64 << failures.min(8)).min(300000);
@@ -239,28 +220,19 @@ impl Owner {
             .request(command, channel)
     }
 
-    /// Why a worker that has answered may not be used, with the stop code that says what the
-    /// user can do about it.
-    fn refusal(
-        required: &[&str],
-        profile: &str,
-        ready: &crate::protocol::Ready,
-    ) -> Option<(i32, String)> {
+    /// The features this Studio needs that the worker that answered lacks, in words.
+    fn missing(required: &[&str], profile: &str, ready: &crate::protocol::Ready) -> Option<String> {
         let missing: Vec<_> = required
             .iter()
             .copied()
             .filter(|name| !ready.capabilities.iter().any(|c| c == name))
             .collect();
-        if !missing.is_empty() {
-            return Some((
-                5,
-                format!(
-                    "The TomoJAX on {profile} lacks features this Studio needs: {}",
-                    missing.join(", ")
-                ),
-            ));
-        }
-        wrong_tomojax(ready).map(|reason| (WRONG_TOMOJAX, reason))
+        (!missing.is_empty()).then(|| {
+            format!(
+                "The TomoJAX on {profile} lacks features this Studio needs: {}",
+                missing.join(", ")
+            )
+        })
     }
 
     pub fn poll(&mut self) -> Vec<EngineEvent> {
@@ -288,10 +260,9 @@ impl Owner {
         for event in &events {
             match event {
                 EngineEvent::Ready(ready) => {
-                    if let Some((code, reason)) = Self::refusal(self.required, &self.profile, ready)
-                    {
+                    if let Some(reason) = Self::missing(self.required, &self.profile, ready) {
                         self.diagnostic = reason;
-                        self.stop_code = Some(code);
+                        self.stop_code = Some(5);
                         engine.abort(&self.diagnostic);
                         refused = true;
                         continue;
@@ -299,6 +270,16 @@ impl Owner {
                     self.diagnostic.clear();
                     self.retry.connected(now);
                     self.next_ping = now + Duration::from_secs(15);
+                }
+                // The worker's words name the environment and both versions.
+                EngineEvent::Reply {
+                    response: crate::protocol::Response::Executor(ExecutorState::Refused(why)),
+                    ..
+                } => {
+                    self.diagnostic = why.as_str().map_or(why.to_string(), str::to_owned);
+                    self.stop_code = Some(WRONG_TOMOJAX);
+                    engine.abort(&self.diagnostic);
+                    refused = true;
                 }
                 // Once the owner ends a session itself, its own reason stays: the transport's
                 // last words as it closes ("Connection cancelled") are not the cause.

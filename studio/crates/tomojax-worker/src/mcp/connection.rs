@@ -51,6 +51,10 @@ impl Inventory {
                 super::identity().version,
                 detail["versions"]["tomojax"].as_str().unwrap_or("unknown")
             ),
+            // Final: the worker's Python has another release's TomoJAX or none.
+            Some("refused") if needs_executor => {
+                bail!("{}", detail.as_str().unwrap_or("TomoJAX cannot run here."))
+            }
             Some("gone") if needs_executor => {
                 return Err(NotReady(format!("TomoJAX executor stopped: {detail}")).into());
             }

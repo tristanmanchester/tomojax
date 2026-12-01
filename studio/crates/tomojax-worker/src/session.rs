@@ -118,14 +118,16 @@ pub struct Session {
     job_pool: crate::Pool,
     placement: Option<crate::jobs::Placement>,
     cpu_only: bool,
-    environment: crate::environment::Environment,
+    tomojax: startup::Tomojax,
+    /// Job submissions that came before Python said which TomoJAX it has.
+    held: Vec<(Request, Vec<u8>)>,
 }
 
 impl Session {
     pub fn new(opts: Options, events: SyncSender<Event>) -> Result<Self> {
         let mut out = Outbox::default();
-        let environment = crate::environment::Environment::inspect(&opts.python);
-        let ready = json!({"type":"ready","protocol":1,"progress":2,"host":rustix::system::uname().nodename().to_string_lossy(),"home":std::env::var("HOME")?,"directory":std::env::current_dir()?,"jobs":opts.jobs,"pixel_credit":crate::wire::CREDIT,"capabilities":CAPABILITIES,"python":environment.python,"tomojax":environment.found});
+        crate::environment::check(opts.python.clone(), events.clone());
+        let ready = json!({"type":"ready","protocol":1,"progress":2,"host":rustix::system::uname().nodename().to_string_lossy(),"home":std::env::var("HOME")?,"directory":std::env::current_dir()?,"jobs":opts.jobs,"pixel_credit":crate::wire::CREDIT,"capabilities":CAPABILITIES,"python":opts.python});
         out.send(ready);
         let jobs = crate::jobs::service(&opts, crate::inline::Scripts::new(events.clone()))?;
         let placement = crate::jobs::Placement::new(opts.jobs)?;
@@ -164,7 +166,8 @@ impl Session {
             events,
             pool: crate::Pool::new(),
             planes: Default::default(),
-            environment,
+            tomojax: startup::Tomojax::Checking,
+            held: Vec::new(),
         })
     }
 
@@ -395,7 +398,7 @@ impl Session {
                 } else {
                     serde_json::from_value(value)
                         .map_err(Into::into)
-                        .and_then(|r| self.admit(r, bytes))
+                        .and_then(|r| self.admit_or_hold(r, bytes))
                 };
                 if let Err(e) = result {
                     self.reject(id.as_deref(), &e.to_string());
