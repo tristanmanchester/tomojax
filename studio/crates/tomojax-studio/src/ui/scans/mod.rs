@@ -550,16 +550,7 @@ fn result_row(state: &AppState, result: &ResultRow) -> El {
         },
         (None, None) => ("Not made".to_owned(), warning()),
     };
-    let made = result.made.map_or_else(
-        || {
-            if job.is_some() {
-                "running".to_owned()
-            } else {
-                String::new()
-            }
-        },
-        crate::ui::when,
-    );
+    let made = result.made.map(crate::ui::when).unwrap_or_default();
     let key = &result.key;
     let action = match (&result.asset, &result.job) {
         (Some(asset), _) => {

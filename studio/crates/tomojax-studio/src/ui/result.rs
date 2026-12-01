@@ -72,8 +72,10 @@ fn facts(state: &AppState, result: &Asset, record: &Record, size: Option<u64>) -
         ))
         .child(fact(
             "How far",
-            rows.as_ref()
-                .map_or_else(|| "Complete".into(), crate::app::scans::how_far),
+            rows.as_ref().map_or_else(
+                || crate::app::scans::WHOLE_RECIPE.into(),
+                crate::app::scans::how_far,
+            ),
         ))
         .child(property("Made", made));
     if let Some(on) = where_it_ran(record) {
