@@ -1221,12 +1221,12 @@ fn scans_without_a_scan_ask_for_one_and_a_volume_opens_in_explore() {
         .iter()
         .filter_map(|e| e.text.clone())
         .collect();
+    // A project with no scan says how to add one, there on the page.
     assert!(
-        texts
-            .iter()
-            .any(|t| t.starts_with("Choose a scan on the left")),
+        texts.iter().any(|t| t.starts_with("Add a scan to start")),
         "{texts:?}"
     );
+    assert!(find(&rt, "start-import-files").focusable);
     rt.update(move |s, tx| s.dispatch(UiAction::SelectAsset { id, extend: false }, tx));
     assert_eq!(rt.state.ui.workspace, Workspace::Explore);
 }
