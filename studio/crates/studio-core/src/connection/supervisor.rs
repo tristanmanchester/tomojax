@@ -89,10 +89,10 @@ pub(super) fn wrong_tomojax(ready: &crate::protocol::Ready) -> Option<String> {
     match tomojax.as_deref() {
         Some(found) if found == needed => None,
         Some(found) => Some(format!(
-            "The Python environment {python} has TomoJAX {found}, and this Studio is {needed}. Nothing runs until they match: install TomoJAX {needed} there, or choose an environment that has it."
+            "This connection's TomoJAX is {found} and this Studio is {needed}. Nothing runs until they match: install TomoJAX {needed} there, or choose an environment that has it. Environment: {python}"
         )),
         None => Some(format!(
-            "The Python environment {python} has no TomoJAX that Studio could find. Install TomoJAX {needed} there, or choose an environment that has it."
+            "This connection's Python environment has no TomoJAX. Install TomoJAX {needed} there, or choose an environment that has it. Environment: {python}"
         )),
     }
 }
@@ -239,6 +239,30 @@ impl Owner {
             .request(command, channel)
     }
 
+    /// Why a worker that has answered may not be used, with the stop code that says what the
+    /// user can do about it.
+    fn refusal(
+        required: &[&str],
+        profile: &str,
+        ready: &crate::protocol::Ready,
+    ) -> Option<(i32, String)> {
+        let missing: Vec<_> = required
+            .iter()
+            .copied()
+            .filter(|name| !ready.capabilities.iter().any(|c| c == name))
+            .collect();
+        if !missing.is_empty() {
+            return Some((
+                5,
+                format!(
+                    "The TomoJAX on {profile} lacks features this Studio needs: {}",
+                    missing.join(", ")
+                ),
+            ));
+        }
+        wrong_tomojax(ready).map(|reason| (WRONG_TOMOJAX, reason))
+    }
+
     pub fn poll(&mut self) -> Vec<EngineEvent> {
         let now = Instant::now();
         self.poll_login(now);
@@ -259,37 +283,28 @@ impl Owner {
         let Some(engine) = self.engine.as_mut() else {
             return Vec::new();
         };
-        let events = engine.poll();
+        let mut events = engine.poll();
+        let mut refused = false;
         for event in &events {
             match event {
                 EngineEvent::Ready(ready) => {
-                    let missing: Vec<_> = self
-                        .required
-                        .iter()
-                        .copied()
-                        .filter(|name| !ready.capabilities.iter().any(|c| c == name))
-                        .collect();
-                    if !missing.is_empty() {
-                        self.diagnostic = format!(
-                            "The TomoJAX on {} lacks features this Studio needs: {}",
-                            self.profile,
-                            missing.join(", ")
-                        );
-                        self.stop_code = Some(5);
+                    if let Some((code, reason)) = Self::refusal(self.required, &self.profile, ready)
+                    {
+                        self.diagnostic = reason;
+                        self.stop_code = Some(code);
                         engine.abort(&self.diagnostic);
-                        continue;
-                    }
-                    if let Some(refusal) = wrong_tomojax(ready) {
-                        self.diagnostic = refusal;
-                        self.stop_code = Some(WRONG_TOMOJAX);
-                        engine.abort(&self.diagnostic);
+                        refused = true;
                         continue;
                     }
                     self.diagnostic.clear();
                     self.retry.connected(now);
                     self.next_ping = now + Duration::from_secs(15);
                 }
-                EngineEvent::Diagnostic(message) => self.diagnostic = message.clone(),
+                // Once the owner ends a session itself, its own reason stays: the transport's
+                // last words as it closes ("Connection cancelled") are not the cause.
+                EngineEvent::Diagnostic(message) if self.stop_code.is_none() => {
+                    self.diagnostic = message.clone();
+                }
                 EngineEvent::Reply { response, .. }
                     if response.terminal()
                         && self
@@ -308,6 +323,9 @@ impl Owner {
                     }
                     self.ping = None;
                     self.engine.take();
+                    if refused {
+                        events.retain(|e| !matches!(e, EngineEvent::Ready(_)));
+                    }
                     return events;
                 }
                 _ => {}
@@ -330,6 +348,9 @@ impl Owner {
                     }
                 }
             }
+        }
+        if refused {
+            events.retain(|e| !matches!(e, EngineEvent::Ready(_)));
         }
         events
     }

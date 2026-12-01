@@ -551,6 +551,7 @@ fn a_connection_whose_python_has_another_tomojax_stops_and_says_which() {
         r#"#!/bin/sh
 echo start >> "$2"
 echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"slurm","python":"/envs/tomojax-1.0.0rc13/bin/python","tomojax":"1.0.0rc13","capabilities":["status"]}'
+trap 'echo "Connection cancelled" >&2; exit 130' TERM
 cat >/dev/null"#,
     );
     let (events, wake) = Wakes::new();
@@ -565,8 +566,9 @@ cat >/dev/null"#,
     let said = owner.diagnostic();
     let needed = studio_core::TOMOJAX_VERSION;
     assert!(
-        said.contains("/envs/tomojax-1.0.0rc13/bin/python has TomoJAX 1.0.0rc13")
-            && said.contains(&format!("install TomoJAX {needed} there")),
+        said.contains(&format!("TomoJAX is 1.0.0rc13 and this Studio is {needed}"))
+            && said.contains(&format!("install TomoJAX {needed} there"))
+            && said.ends_with("Environment: /envs/tomojax-1.0.0rc13/bin/python"),
         "{said}"
     );
     assert!(owner.engine().is_none());
