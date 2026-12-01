@@ -1126,7 +1126,7 @@ fn run_makes_one_job_through_every_step_of_the_recipe() {
     assert!(row.rect[2] > 0.);
     let summary = find(&rt, "run-summary").text.unwrap_or_default();
     assert!(
-        summary.starts_with("Nothing new to make. 1 is made already."),
+        summary.starts_with("Nothing new to make. 1 is being made."),
         "{summary}"
     );
 }
