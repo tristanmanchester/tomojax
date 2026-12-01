@@ -23,16 +23,7 @@ fn act(action: RunAction) -> UiAction {
 
 pub fn page(state: &AppState) -> El {
     let Some(scan) = state.page_scan() else {
-        return col()
-            .key("scans-page")
-            .padding(26.)
-            .gap(10.)
-            .w_full()
-            .h_full()
-            .child(strong("Scans", 23., ink()))
-            .child(help(
-                "Choose a scan on the left to run its recipe and see what it has made.",
-            ));
+        return no_scan(state);
     };
     let mut page = col()
         .key("scans-page")
@@ -57,6 +48,52 @@ pub fn page(state: &AppState) -> El {
             stick_bottom: false,
         })
         .child(page)
+}
+
+/// The page before a scan is chosen: how to add the first one, or where to choose one.
+fn no_scan(state: &AppState) -> El {
+    let page = col()
+        .key("scans-page")
+        .padding(26.)
+        .gap(10.)
+        .w_full()
+        .h_full()
+        .child(strong("Scans", 23., ink()));
+    let has_scans = state
+        .project
+        .as_ref()
+        .is_some_and(|p| p.document.assets.iter().any(crate::app::scan_runs_recipe));
+    if has_scans {
+        return page.child(help(
+            "Choose a scan on the left to run its recipe and see what it has made.",
+        ));
+    }
+    page.child(help(
+        "Add a scan to start. Studio reads it where it is; nothing is copied unless you ask.",
+    ))
+    .child(
+        row()
+            .gap(8.)
+            .pt(6.)
+            .child(action_button_icon(
+                "start-import-files",
+                "Add scans",
+                Icon::Add,
+                true,
+                true,
+                UiAction::ImportFiles,
+            ))
+            .child(action_button_icon(
+                "start-import-folder",
+                "Add a folder as a series",
+                Icon::Folder,
+                false,
+                true,
+                UiAction::Files(crate::app::files::Action::Browse(
+                    crate::app::files::Purpose::Series,
+                )),
+            )),
+    )
 }
 
 /// The scan's name, and what describes it beyond its file.
