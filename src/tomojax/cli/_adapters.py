@@ -83,6 +83,18 @@ EXECUTABLE = (
 )
 
 
+def check_recipe_fields(operation: Record) -> None:
+    """Reject reserved E3/E4 fields until their executor implementations land."""
+    for name in (
+        "slices",
+        "result",
+        "fit_directory",
+        *(("path", "force") if isinstance(operation, op.Reconstruct) else ()),
+    ):
+        if getattr(operation, name, msgspec.UNSET) is not msgspec.UNSET:
+            raise InvalidParameter(name, f"this executor does not yet support {name}")
+
+
 def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Success:
     """Forward watch events and attach provenance from this command's admission."""
     context.control.boundary()
@@ -91,6 +103,8 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
     operation = (
         command.operation if isinstance(command, op.Run | op.Plan | op.Validate) else command
     )
+
+    check_recipe_fields(operation)
 
     def diagnostic(pointer: str, data: object) -> Array:
         a = np.asarray(data)

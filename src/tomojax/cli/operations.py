@@ -17,6 +17,7 @@ from tomojax._parameters import (
 )
 from tomojax.cli import wire_options as w
 from tomojax.wire.arrays import Count, Hdf5, Id, Member, Npy, Positive, Record, Storage
+from tomojax.wire.results import ResultContext, Slices
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -68,6 +69,7 @@ class Open(Record, tag="open"):
     data_path: str | None = None
     image_key_path: str | None = None
     angles_path: str | None = None
+    fit_directory: Id | msgspec.UnsetType = msgspec.UNSET
     apply_poses: bool | msgspec.UnsetType = msgspec.UNSET
 
 
@@ -114,6 +116,10 @@ class Reconstruct(ReconstructSettings, tag="reconstruct"):
     """Reconstruct the supplied scan on its resolved grid."""
 
     source: Source
+    slices: Slices | None | msgspec.UnsetType = msgspec.UNSET
+    path: Id | msgspec.UnsetType = msgspec.UNSET
+    force: bool | msgspec.UnsetType = msgspec.UNSET
+    result: ResultContext | msgspec.UnsetType = msgspec.UNSET
     checkpoint: str | None = None
 
 
@@ -222,7 +228,9 @@ class Save(Record, tag="save"):
 
     source: Member
     path: Id
+    result: ResultContext | msgspec.UnsetType = msgspec.UNSET
     force: bool = False
+    slices: Slices | None | msgspec.UnsetType = msgspec.UNSET
     include_scan: bool = False
 
 
@@ -231,6 +239,7 @@ class Export(Record, tag="export"):
 
     source: Member
     path: Id
+    result: ResultContext | msgspec.UnsetType = msgspec.UNSET
     force: bool = False
     dtype: Literal["float32", "uint16", "uint8"] | None = None
     range: tuple[float, float] | None = None

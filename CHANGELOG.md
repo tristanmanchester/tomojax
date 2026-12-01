@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Published the worker contract for slice selection, durable result records, fit reuse and memory estimates for recipe runs.
+
 ## 1.0.0rc15 (2026-12-01)
 
 - Studio stops a connection whose Python environment has another TomoJAX than Studio before anything runs there. The location chip reads **needs TomoJAX 1.0.0rc…**, the message names the environment and both versions, and **Set up TomoJAX…** checks the computer again and offers **Install matching TomoJAX** or another environment. Before, Studio 1.0.0rc14 ran a job with a 1.0.0rc13 environment, which failed with "Object contains unknown field `alignment`". The worker serves files at once and asks its interpreter for its TomoJAX in the background; it starts no executor and accepts no job until the interpreter answers, and when the version differs from its own or there is none it says why in an `executor` event in the new state `refused`.

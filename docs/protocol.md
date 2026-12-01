@@ -71,6 +71,49 @@ working images and phantoms have axes `(z, y, x)`.
 
 For an NXtomo detector with interleaved sample and calibration frames, `stored` returns a `counts` array in physical file order. Its first axis is `frame`, in stored indices. The header report's `flats_darks.first_sample` identifies the first sample frame after image-key and control exclusions, or is null when none exists. The numerical loader still selects sample views for processing.
 
+## Recipe runs
+
+The following fields reserve the contract for slice runs (E3) and persistent fits
+and records (E4). The E2 executor rejects requests that use a reserved field.
+
+- `run.reconstruct.slices` selects planes of the resolved volume grid along z.
+  Omit it or send null for the whole grid. For the middle 20 send
+  `{"type":"middle","count":20}`, for every fifth send
+  `{"type":"every","stride":5}`, and for planes 12 through 31 send
+  `{"type":"range","start":12,"stop":32}`. Indices start at zero. Middle starts
+  at `floor((depth-count)/2)`. Empty and out-of-bounds intervals fail validation.
+  The registered axis retains the coordinates of the chosen planes.
+- With a NeXus `path`, reconstruction writes bands to that destination and
+  returns `files`. Set `force` to replace it. Without a path it returns a
+  reconstruction handle. For a run stopped at correction, `run.save.slices`
+  selects the same extent on detector rows. Align always fits the whole scan.
+  To inspect its result, reconstruct from the alignment's scan with the chosen extent.
+- On `open` of frames or a scan, Studio may supply the absolute `fit_directory`
+  on the data machine, `<results>/<project>/fits/<scan>`. Descendant operations
+  inherit it. The executor looks up and publishes each fit under its SHA-256
+  key in this directory. The key covers the source files and their revisions,
+  acquisition geometry, preceding ordered operations and numerical settings,
+  the fitted operation and its settings, and the fit implementation version.
+  Slice extent, result name, run ID and downstream steps do not affect it.
+  Row-dependent fits can extend their row coverage. Concurrent readers see only
+  finished fits. Clients pass the directory and need no key-generation code.
+- For a durable result, pass `result` to `run.save`, `run.export`, or a
+  `run.reconstruct` with a path. It holds `run_id` and an ordered `steps`
+  array. Each step holds `operation`, the chosen `way` name and its `settings`
+  object. Include the executed prefix, in order. The worker embeds the completed
+  `made` object in the format's existing record (in NeXus, the JSON at
+  `/entry/record`) and returns the same object in `files.made`. It includes
+  the two input fields, `extent` in the slices format (null for whole), `source`
+  as the acquisition identity, `found` with correction and alignment findings,
+  `versions`, `devices`, `resources` in the placement format, `started` in
+  UTC ISO 8601 and elapsed `took` in seconds. Bulk fitted tables in the file
+  are referenced by dataset path. The file retains its input lineage.
+- Plan the same align or reconstruct operation, including its slices.
+  `placement.host_bytes` estimates peak host memory and
+  `placement.device_bytes` peak bytes on one of the selected devices, including
+  working buffers. Studio plans the operations of its sequential branches and
+  takes the maximum of each byte field across them. Branch count adds no multiplier.
+
 ## Fetching a plane
 
 Give `fetch` the storage and shape from the array descriptor. It reads on the I/O threads while the executor works or waits. This request reads every second row and column of a stored plane.

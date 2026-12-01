@@ -10,6 +10,7 @@ from tomojax.cli.wire_options import Grid
 from tomojax.wire import resources
 from tomojax.wire.arrays import Array, Count, Id, Member, Npy, Record
 from tomojax.wire.progress import Info
+from tomojax.wire.results import ResultRecord
 
 Placement = resources.Placement
 Snapshot = resources.Snapshot
@@ -175,6 +176,7 @@ class Files(Record, tag="files"):
     """All committed output destinations."""
 
     paths: tuple[Id, ...]
+    made: ResultRecord | msgspec.UnsetType = msgspec.UNSET
 
 
 class PythonResult(Record, tag="python"):

@@ -23,11 +23,14 @@ type Scalar = str | int | float | bool | None
 INFO_BYTES = 65536
 
 
+JsonObject = dict[str, Any]
+
+
 class Info(Record):
     """Bounded JSON summary, with bulk members referenced separately by JSON Pointer."""
 
     # msgspec uses Any for an unconstrained JSON value in both decoding and schema generation.
-    summary: dict[str, Any]
+    summary: JsonObject
     arrays: dict[str, Array]
 
     def __post_init__(self) -> None:

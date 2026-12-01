@@ -2349,6 +2349,44 @@
             }
           }
         },
+        "slices": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Middle"
+                },
+                {
+                  "$ref": "#/$defs/Every"
+                },
+                {
+                  "$ref": "#/$defs/SliceRange"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "middle": "#/$defs/Middle",
+                  "every": "#/$defs/Every",
+                  "range": "#/$defs/SliceRange"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/$defs/ResultContext"
+        },
         "checkpoint": {
           "anyOf": [
             {
@@ -2537,6 +2575,120 @@
       "required": [
         "type",
         "source"
+      ],
+      "additionalProperties": false
+    },
+    "Middle": {
+      "title": "Middle",
+      "description": "The central count of planes, starting at floor((depth - count) / 2).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "middle"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "Every": {
+      "title": "Every",
+      "description": "Planes 0, stride, 2 * stride and so on.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "every"
+          ]
+        },
+        "stride": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "stride"
+      ],
+      "additionalProperties": false
+    },
+    "SliceRange": {
+      "title": "SliceRange",
+      "description": "A nonempty half-open interval of zero-based plane indices.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "range"
+          ]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stop": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "start",
+        "stop"
+      ],
+      "additionalProperties": false
+    },
+    "ResultContext": {
+      "title": "ResultContext",
+      "description": "Studio's labels for the executed prefix of this branch.",
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultStep"
+          }
+        }
+      },
+      "required": [
+        "run_id",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "ResultStep": {
+      "title": "ResultStep",
+      "description": "One executed way with the settings frozen by the run.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "way": {
+          "type": "string",
+          "minLength": 1
+        },
+        "settings": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation",
+        "way",
+        "settings"
       ],
       "additionalProperties": false
     },
@@ -3470,9 +3622,40 @@
           "type": "string",
           "minLength": 1
         },
+        "result": {
+          "$ref": "#/$defs/ResultContext"
+        },
         "force": {
           "type": "boolean",
           "default": false
+        },
+        "slices": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Middle"
+                },
+                {
+                  "$ref": "#/$defs/Every"
+                },
+                {
+                  "$ref": "#/$defs/SliceRange"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "middle": "#/$defs/Middle",
+                  "every": "#/$defs/Every",
+                  "range": "#/$defs/SliceRange"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "include_scan": {
           "type": "boolean",
@@ -3647,6 +3830,9 @@
               "resumable": false
             }
           ]
+        },
+        "result": {
+          "$ref": "#/$defs/ResultContext"
         },
         "force": {
           "type": "boolean",
@@ -5655,6 +5841,10 @@
             }
           ],
           "default": null
+        },
+        "fit_directory": {
+          "type": "string",
+          "minLength": 1
         },
         "apply_poses": {
           "type": "boolean"

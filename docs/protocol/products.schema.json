@@ -757,11 +757,206 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "made": {
+          "$ref": "#/$defs/ResultRecord"
         }
       },
       "required": [
         "type",
         "paths"
+      ],
+      "additionalProperties": false
+    },
+    "ResultRecord": {
+      "title": "ResultRecord",
+      "description": "The reproducible recipe and acquisition facts stored with the result pixels.",
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/ResultStep"
+          }
+        },
+        "extent": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Middle"
+                },
+                {
+                  "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Every"
+                },
+                {
+                  "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/SliceRange"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "middle": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Middle",
+                  "every": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Every",
+                  "range": "https://tomojax.dev/protocol/operations.schema.json#/$defs/SliceRange"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "found": {
+          "type": "object"
+        },
+        "versions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "resources": {
+          "$ref": "#/$defs/Placement"
+        },
+        "started": {
+          "type": "string",
+          "minLength": 1
+        },
+        "took": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "run_id",
+        "steps",
+        "extent",
+        "source",
+        "found",
+        "versions",
+        "devices",
+        "resources",
+        "started",
+        "took"
+      ],
+      "additionalProperties": false
+    },
+    "Placement": {
+      "title": "Placement",
+      "description": "Resource estimate at planning time.",
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "strategy": {
+          "enum": [
+            "resident",
+            "slabbed"
+          ]
+        },
+        "host_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snapshot": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Snapshot"
+          }
+        }
+      },
+      "required": [
+        "devices",
+        "strategy",
+        "host_bytes",
+        "device_bytes",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "Snapshot": {
+      "title": "Snapshot",
+      "description": "Immutable executor sample. Bytes refer to the named allocator and device.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "used": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peak": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "time",
+        "device",
+        "scope",
+        "used",
+        "peak",
+        "available"
       ],
       "additionalProperties": false
     },
@@ -942,109 +1137,6 @@
         "iterations",
         "grid",
         "placement"
-      ],
-      "additionalProperties": false
-    },
-    "Placement": {
-      "title": "Placement",
-      "description": "Resource estimate at planning time.",
-      "type": "object",
-      "properties": {
-        "devices": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "strategy": {
-          "enum": [
-            "resident",
-            "slabbed"
-          ]
-        },
-        "host_bytes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "device_bytes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "snapshot": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Snapshot"
-          }
-        }
-      },
-      "required": [
-        "devices",
-        "strategy",
-        "host_bytes",
-        "device_bytes",
-        "snapshot"
-      ],
-      "additionalProperties": false
-    },
-    "Snapshot": {
-      "title": "Snapshot",
-      "description": "Immutable executor sample. Bytes refer to the named allocator and device.",
-      "type": "object",
-      "properties": {
-        "time": {
-          "type": "number",
-          "minimum": 0
-        },
-        "device": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scope": {
-          "type": "string",
-          "minLength": 1
-        },
-        "used": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "peak": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "available": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "time",
-        "device",
-        "scope",
-        "used",
-        "peak",
-        "available"
       ],
       "additionalProperties": false
     },
