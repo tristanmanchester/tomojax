@@ -264,7 +264,10 @@ fn run_results(s: &mut AppState) {
             made.push(asset);
         }
         for (asset, planned) in made.iter_mut().zip(&job.planned) {
-            asset.made = Some(job.record(planned));
+            let mut record = job.record(planned);
+            // Each branch took the time up to when it was made.
+            record.took = job.started.map(|s| asset.created - s);
+            asset.made = Some(record);
         }
         project.document.assets.extend(made);
     }
