@@ -58,6 +58,9 @@ impl Session {
         }
         self.retry = Instant::now() + self.delay;
         self.delay = (self.delay * 2).min(Duration::from_secs(300));
+        // An ended allocation is not asked for again until something needs it; a local
+        // process restarts after its delay.
+        self.startup_enabled &= self.opts.session.is_empty();
         if self.shutdown_deadline.is_none() {
             self.state("gone", json!(reason));
         }
@@ -80,10 +83,19 @@ impl Session {
 
     /// Restart after changing GPU ownership. Existing generation leases end before the new start.
     pub fn restart(&mut self, cpu_only: bool, reason: &str) {
+        let wanted = self.startup_enabled || self.executor.is_some();
         self.gone(self.generation, reason.into());
         self.cpu_only = cpu_only;
-        self.startup_enabled = true;
+        self.startup_enabled = wanted;
         self.retry = Instant::now();
+    }
+
+    /// Something needs the session: start it if none runs or is starting.
+    pub(super) fn want(&mut self) {
+        if !self.startup_enabled && self.executor.is_none() {
+            self.startup_enabled = true;
+            self.retry = Instant::now();
+        }
     }
 
     /// Python's answer: None lets executors and jobs start; a refusal stops them for good.

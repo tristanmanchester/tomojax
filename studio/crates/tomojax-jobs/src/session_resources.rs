@@ -71,22 +71,23 @@ impl SessionLauncher {
 }
 
 impl Site {
-    pub fn light_session(&self) -> io::Result<Resources> {
-        let p = self
+    /// The session Studio asks for the first time a setting is tried: a small share of one
+    /// GPU node where the site has GPUs (at most 8 cores and 32 GB, for two hours or the
+    /// partition's limit), otherwise the same on CPU.
+    pub fn interactive_session(&self) -> io::Result<Resources> {
+        let mut r = self.recommend(None, None).ok_or_else(|| {
+            io::Error::other("Your account has no Slurm partition that can run the session.")
+        })?;
+        r.cores = r.cores.map(|c| c.min(8));
+        r.memory_mib = r.memory_mib.map(|m| m.min(32 << 10));
+        let limit = self
             .partitions
-            .as_ref()
-            .and_then(|parts| parts.iter().find(|p| p.cpu).or(parts.first()))
-            .ok_or_else(|| {
-                io::Error::other("Your account has no Slurm partition that can run the session.")
-            })?;
-        let mut r = self.resolve(
-            &[],
-            &Resources {
-                partition: Some(p.name.clone()),
-                ..Default::default()
-            },
-        )?;
-        r.memory_mib = r.memory_mib.map(|m| m.min(2048));
+            .iter()
+            .flatten()
+            .find(|p| Some(&p.name) == r.partition.as_ref())
+            .and_then(|p| p.max_minutes)
+            .unwrap_or(u32::MAX);
+        r.time_minutes = Some(120.min(limit));
         self.resolve(&[], &r)
     }
 }

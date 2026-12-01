@@ -163,6 +163,21 @@ mod tests {
     }
 
     #[test]
+    fn the_session_for_trying_settings_is_a_small_gpu_share() {
+        let r = diamond().interactive_session().unwrap();
+        assert_eq!(
+            (
+                r.partition.as_deref(),
+                r.gpus,
+                r.cores,
+                r.memory_mib,
+                r.time_minutes
+            ),
+            (Some("cs05r"), Some(1), Some(8), Some(32 << 10), Some(120))
+        );
+    }
+
+    #[test]
     fn a_cpu_site_gets_an_eighth_of_a_node_and_a_workstation_none() {
         let site = Site {
             checked_at: 0,

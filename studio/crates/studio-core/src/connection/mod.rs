@@ -182,7 +182,12 @@ pub fn connect(
     }
     if matches!(option, "--install" | "--install-gpu" | "--install-cpu") {
         let login_host = profile.hops().first().map_or(host, String::as_str);
-        let python = deploy::install(route.as_ref(), option != "--install-cpu").map_err(|e| {
+        let python = deploy::install(
+            route.as_ref(),
+            option != "--install-cpu",
+            profile.envs.as_deref(),
+        )
+        .map_err(|e| {
             // The installer's own diagnostic already names the alternatives.
             e.at("Installing TomoJAX", login_host, "")
         })?;

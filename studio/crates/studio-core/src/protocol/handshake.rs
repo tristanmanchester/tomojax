@@ -58,6 +58,8 @@ impl Ready {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "state", content = "detail", rename_all = "snake_case")]
 pub enum ExecutorState {
+    /// No session runs; the worker starts one when work needs it.
+    Idle(Value),
     Starting(Value),
     Ready(Ready),
     Gone(Value),

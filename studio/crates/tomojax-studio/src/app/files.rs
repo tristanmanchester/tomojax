@@ -48,6 +48,8 @@ pub(crate) struct FilePanel {
     pub editor: [TextEdit; 7],
     pub original: Option<Profile>,
     pub gateway: TextEdit,
+    /// Where Install matching TomoJAX puts the environment on the first host.
+    pub install_into: TextEdit,
     pub advanced: bool,
     pub setup: Option<ConnectionAttempt>,
     pub review: Option<HostReview>,
@@ -97,6 +99,7 @@ impl Default for FilePanel {
             editor: Default::default(),
             original: None,
             gateway: Default::default(),
+            install_into: Default::default(),
             advanced: false,
             setup: None,
             review: None,

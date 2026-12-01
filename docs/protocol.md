@@ -128,7 +128,7 @@ The worker sends pending JSON replies first. For each block it selects the ready
 
 ## Durable jobs
 
-When a session that was ready ends, the worker starts another, waiting longer after each quick failure. A session that ends before it was ready, such as one whose interpreter is missing or whose allocation was refused, would fail the same way, so the worker waits until it is asked to start one. The native `session_startup` command takes `enabled`: true starts the session now, and false cancels a pending interactive launcher and suspends restarts. File operations and detached jobs remain available.
+A local executor starts with the worker, and when one that was ready ends the worker starts another, waiting longer after each quick failure. A session behind a launcher (`--session`, such as `srun`) starts when a request needs TomoJAX; until then, and again after it ends, its `executor` event reads `idle`. A session that ends before it was ready, such as one whose interpreter is missing or whose allocation was refused, would fail the same way, so the worker waits until it is asked to start one. The native `session_startup` command takes `enabled`: true starts the session now, and false stops a running or pending one, which then stays stopped until a request needs it or it is enabled again. File operations and detached jobs remain available throughout.
 
 The `peek` result for a directory includes a boolean `record`. It reports whether the directory contains a checkpoint marker or a candidate export record. The executor can inspect those records.
 

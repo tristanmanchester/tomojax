@@ -246,6 +246,17 @@ impl Transport {
 
     pub async fn inventory(&self, needs_executor: bool, local: bool) -> Result<Inventory> {
         let mut state = self.inventory.clone();
+        // A connection starts with no session; a tool that computes asks for one.
+        let idle = state
+            .wait_for(|s| s.failure.is_some() || !s.worker.is_null() && !s.executor.is_null())
+            .await?
+            .executor["state"]
+            == "idle";
+        if needs_executor && idle {
+            let _ = self
+                .begin(json!({"type":"session_startup","enabled":true}), None)
+                .await?;
+        }
         // A normal local executor starts immediately. A scheduler diagnostic is final
         // for this call, so the client can do other work while Slurm is waiting.
         let inventory = state

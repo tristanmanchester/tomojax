@@ -90,6 +90,8 @@ pub struct AppState {
     /// before that; `session_failed` then holds why it stopped.
     executor_ran: bool,
     pub(crate) session_failed: Option<String>,
+    /// Studio has asked for a session since the last one ended or was stopped.
+    session_asked: bool,
     /// The banner's message when it is about a condition, which ends it (`conditions`).
     condition_message: Option<(conditions::Condition, String)>,
     /// Why the connection project's results folder failed its check, until one passes.
@@ -169,6 +171,7 @@ impl AppState {
             executor_said: None,
             executor_ran: false,
             session_failed: None,
+            session_asked: false,
             condition_message: None,
             results_problem: None,
             window_closing: None,
@@ -332,6 +335,7 @@ impl AppState {
             changed = true;
         }
         changed |= self.expire_condition_message();
+        self.start_session_for_settings();
         let events = self.engine.poll();
         if self.engine.owner().is_some() {
             let status = self.connection_status();

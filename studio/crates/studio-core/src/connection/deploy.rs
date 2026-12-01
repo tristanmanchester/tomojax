@@ -1,7 +1,7 @@
 //! An SSH session runs the same executable as its client, addressed by its digest.
 use super::{
     Failure, Profile,
-    command::{Route, STARTUP, run_probe},
+    command::{Route, STARTUP, quote, run_probe},
     diagnostics::Stage,
 };
 use flate2::{Compression, write::GzEncoder};
@@ -277,43 +277,16 @@ fn cache_dir() -> Result<PathBuf, Failure> {
     })
 }
 
-/// Install on the login host, where uv can reach the package index. The
+/// Install on the login host, where uv can reach the package index, in `envs` (home by
+/// default). Everything the install writes (environment, uv's cache, a downloaded Python)
+/// stays there, so a small home quota only matters when the environments live in home. The
 /// interpreter path printed here must also be visible to the compute nodes.
-pub(super) fn install(route: Option<&Route<'_>>, gpu: bool) -> Result<String, Failure> {
-    let script = format!(
-        r#"set -eu
-version='{version}'
-base="$HOME/.local/share/tomojax/envs"
-mkdir -p -- "$base"
-envdir=$(mktemp -d "$base/$version-XXXXXXXXXX")
-trap 'rm -rf -- "$envdir"' EXIT
-command -v uv >/dev/null || {{ echo "The computer you log in to needs uv to install TomoJAX. Choose an existing Python environment, or ask your site to provide uv." >&2; exit 1; }}
-echo "Creating the Python environment…" >&2
-uv venv --python '>=3.12,<3.15' "$envdir" >&2 || {{
-    echo "Could not create a Python environment. Check that the computer you log in to has Python 3.12 or later or can download it, or choose an existing environment." >&2
-    exit 1
-}}
-echo "Installing TomoJAX $version from the package index…" >&2
-uv pip install --python "$envdir/bin/python" "tomojax{extra}==$version" >&2 || {{
-    echo "Check that the computer you log in to can reach its Python package index, or choose an existing environment." >&2
-    exit 1
-}}
-echo "Checking the installed version…" >&2
-actual=$("$envdir/bin/python" -m tomojax.cli.main --version)
-if [ "$actual" != "tomojax $version" ]; then
-    echo "Installed $actual, but Studio needs tomojax $version" >&2
-    exit 1
-fi
-ln -s -- "$envdir" "$envdir/.publish"
-# A signal after rename must never remove the published environment.
-trap - EXIT
-mv -Tf -- "$envdir/.publish" "$base/$version{suffix}"
-printf '%s\n' "$base/$version{suffix}/bin/python"
-"#,
-        version = crate::TOMOJAX_VERSION,
-        suffix = if gpu { "" } else { "-cpu" },
-        extra = if gpu { "[cuda12]" } else { "" }
-    );
+pub(super) fn install(
+    route: Option<&Route<'_>>,
+    gpu: bool,
+    envs: Option<&str>,
+) -> Result<String, Failure> {
+    let script = install_script(gpu, envs);
     let mut command = if let Some(route) = route {
         route.command(1, script, true)
     } else {
@@ -351,6 +324,82 @@ printf '%s\n' "$base/$version{suffix}/bin/python"
             |line| format!("{} {summary}", super::sentence(line)),
         )))
     }
+}
+
+/// The shell script that installs this release of TomoJAX, with its GPU libraries when
+/// `gpu`, in `envs` on the host it runs on, and prints the interpreter's path.
+fn install_script(gpu: bool, envs: Option<&str>) -> String {
+    let base = match envs.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(dir) if dir == "~" || dir.starts_with("~/") => {
+            format!("\"$HOME\"{}", quote(&dir[1..]))
+        }
+        Some(dir) => quote(dir),
+        None => "\"$HOME/.local/share/tomojax/envs\"".into(),
+    };
+    let script = format!(
+        r#"set -eu
+version='{version}'
+base={base}
+mkdir -p -- "$base" || {{ echo "Could not create the install folder $base. Choose a folder you can write to." >&2; exit 1; }}
+export UV_CACHE_DIR="$base/.cache/uv" UV_PYTHON_INSTALL_DIR="$base/.python"
+full() {{
+    case "$1" in
+        *"Disk quota exceeded"*|*"No space left"*)
+            echo "The install folder $base has run out of room: TomoJAX with its GPU libraries needs about 7 GB. Choose a folder with more space, such as one under your project, or an existing Python environment." >&2
+            exit 1 ;;
+    esac
+}}
+# uv may be on the path, behind an environment module, or fetched into the install folder.
+uv=$(command -v uv || true)
+if [ -z "$uv" ] && [ -f /etc/profile.d/modules.sh ]; then
+    . /etc/profile.d/modules.sh >/dev/null 2>&1 || true
+    module load uv >/dev/null 2>&1 && uv=$(command -v uv || true)
+fi
+if [ -z "$uv" ] && [ -x "$base/.uv/bin/uv" ]; then uv="$base/.uv/bin/uv"; fi
+if [ -z "$uv" ] && command -v python3 >/dev/null; then
+    echo "Fetching uv, which installs TomoJAX…" >&2
+    if log=$(python3 -m venv "$base/.uv" 2>&1 && "$base/.uv/bin/python" -m pip install --quiet --disable-pip-version-check uv 2>&1); then
+        uv="$base/.uv/bin/uv"
+    else
+        full "$log"
+        rm -rf -- "$base/.uv"
+    fi
+fi
+[ -n "$uv" ] || {{ echo "The computer you log in to has no uv, the tool that installs TomoJAX, and Studio could not fetch it. Load it (some sites provide 'module load uv'), ask your site for it, or choose an existing Python environment." >&2; exit 1; }}
+envdir=$(mktemp -d "$base/$version-XXXXXXXXXX")
+trap 'rm -rf -- "$envdir"' EXIT
+echo "Creating the Python environment…" >&2
+log=$("$uv" venv --python '>=3.12,<3.15' "$envdir" 2>&1) || {{
+    full "$log"
+    echo "$log" >&2
+    echo "Could not create a Python environment. Check that the computer you log in to has Python 3.12 or later or can download it, or choose an existing environment." >&2
+    exit 1
+}}
+echo "Installing TomoJAX $version from the package index…" >&2
+log=$("$uv" pip install --python "$envdir/bin/python" "tomojax{extra}==$version" 2>&1) || {{
+    full "$log"
+    echo "$log" | tail -n 5 >&2
+    echo "Check that the computer you log in to can reach its Python package index, or choose an existing environment." >&2
+    exit 1
+}}
+echo "Checking the installed version…" >&2
+actual=$("$envdir/bin/python" -m tomojax.cli.main --version)
+if [ "$actual" != "tomojax $version" ]; then
+    echo "Installed $actual, but Studio needs tomojax $version" >&2
+    exit 1
+fi
+ln -s -- "$envdir" "$envdir/.publish"
+# A signal after rename must never remove the published environment.
+trap - EXIT
+mv -Tf -- "$envdir/.publish" "$base/$version{suffix}"
+printf '%s\n' "$base/$version{suffix}/bin/python"
+"#,
+        version = crate::TOMOJAX_VERSION,
+        base = base,
+        suffix = if gpu { "" } else { "-cpu" },
+        extra = if gpu { "[cuda12]" } else { "" }
+    );
+    script
 }
 
 #[cfg(test)]

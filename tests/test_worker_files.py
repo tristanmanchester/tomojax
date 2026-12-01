@@ -284,6 +284,8 @@ def test_session_root_and_failed_start_retry_leave_files_available(tmp_path):
     np.save(signal_path, np.arange(16))
     with worker(tmp_path, "--session", str(launcher)) as client:
         for generation in (1, 2):
+            # A failed start is tried again when the session is asked for again.
+            client.send(f"start-{generation}", "session_startup", enabled=True)
             while True:
                 row = client.read()
                 if row.get("state") == "gone" and row["generation"] == generation:
@@ -311,6 +313,7 @@ def test_queued_launcher_serves_files_and_is_reaped_on_eof(tmp_path):
     path = tmp_path / "signal.npy"
     np.save(path, np.arange(16, dtype="<f4"))
     with worker(tmp_path, "--session", str(launcher)) as client:
+        client.send("start", "session_startup", enabled=True)
         while client.read().get("detail") != "waiting for resources":
             pass
         client.send("status", "status")
@@ -346,6 +349,7 @@ def test_file_requests_run_while_an_executor_request_is_waiting(tmp_path):
     path = tmp_path / "signal.npy"
     np.save(path, np.arange(16))
     with worker(tmp_path, "--session", str(launcher)) as client:
+        client.send("start", "session_startup", enabled=True)
         while client.read().get("state") != "ready":
             pass
         client.send("run", "inspect", path=str(path))
@@ -371,6 +375,7 @@ def test_executor_shares_its_session_root_through_a_launcher_that_resets_tmpdir(
     )
     executable.chmod(0o700)
     with worker(tmp_path, "--session", str(launcher), "--python", str(executable)) as client:
+        client.send("start", "session_startup", enabled=True)
         while (row := client.read()).get("state") not in ("ready", "gone"):
             pass
         assert row["state"] == "ready", row["detail"]

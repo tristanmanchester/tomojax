@@ -95,6 +95,15 @@ impl Handshake {
                         return Ok(());
                     }
                     ExecutorState::Starting(_) => return Ok(()),
+                    // A check needs a running session to report its devices.
+                    ExecutorState::Idle(_) => {
+                        if let Some(stdin) = worker.0.stdin.as_mut() {
+                            stdin.write_all(
+                                b"{\"id\":\"check-start\",\"command\":{\"type\":\"session_startup\",\"enabled\":true}}\n",
+                            )?;
+                        }
+                        return Ok(());
+                    }
                     // An executor that exits has shown its cause: someone must act on it.
                     ExecutorState::Gone(reason) => {
                         let reason = reason.as_str().map_or(reason.to_string(), str::to_owned);

@@ -37,14 +37,18 @@ pub(crate) enum SessionWait {
     Queued(String),
     /// TomoJAX is starting.
     Starting,
-    /// TomoJAX stopped; the worker starts it again.
+    /// The session ended or was stopped; the next work that needs one starts it.
     Stopped,
     /// TomoJAX stopped before it was ready, for this reason; it starts again only when asked.
     Failed(String),
+    /// No session runs yet; the first setting tried or step previewed starts one.
+    Idle,
 }
 
 /// How the backend status begins once TomoJAX has stopped.
 pub(crate) const STOPPED: &str = "TomoJAX stopped";
+/// The backend status while no session runs and none is starting.
+pub(crate) const NO_SESSION: &str = "No session";
 
 impl Session {
     pub fn local(engine: Engine) -> Self {
@@ -156,10 +160,32 @@ impl AppState {
                 None => SessionWait::Stopped,
             });
         }
+        if self.model.backend.status == NO_SESSION {
+            return Some(SessionWait::Idle);
+        }
         Some(match self.executor_said.as_deref().and_then(srun_queued) {
             Some(job) => SessionWait::Queued(job.to_owned()),
             None => SessionWait::Starting,
         })
+    }
+
+    /// Steps change settings and preview them, which needs TomoJAX: on reaching them, a
+    /// connection with no session asks for one, once until it ends.
+    pub(super) fn start_session_for_settings(&mut self) {
+        if self.session_asked
+            || !matches!(
+                self.ui.workspace,
+                Workspace::Prepare | Workspace::Reconstruct
+            )
+            || self.session_waiting() != Some(SessionWait::Idle)
+            || !self.can_control_startup()
+        {
+            return;
+        }
+        self.session_asked = true;
+        if let Err(error) = self.session_startup(true) {
+            self.model.error = Some(error);
+        }
     }
 
     pub(super) fn session_startup(&mut self, enabled: bool) -> Result<(), String> {
@@ -183,7 +209,8 @@ impl AppState {
                 return format!("Session queued on {name} as Slurm job {job}");
             }
             Some(SessionWait::Starting) => return format!("Starting TomoJAX on {name}…"),
-            Some(SessionWait::Stopped) => return format!("TomoJAX stopped on {name}"),
+            Some(SessionWait::Stopped) => return format!("No session on {name}"),
+            Some(SessionWait::Idle) => return format!("Connected to {name}"),
             Some(SessionWait::Failed(_)) => return format!("TomoJAX did not start on {name}"),
             None => {}
         }
@@ -316,6 +343,12 @@ impl AppState {
     pub(super) fn executor_state(&mut self, state: crate::protocol::ExecutorState) {
         use crate::protocol::ExecutorState;
         match state {
+            ExecutorState::Idle(_) => {
+                self.model.backend.ready = false;
+                self.model.backend.status = NO_SESSION.into();
+                self.executor_said = None;
+                self.session_asked = false;
+            }
             ExecutorState::Ready(ready) => {
                 self.executor_said = None;
                 self.executor_ran = true;
@@ -351,7 +384,11 @@ impl AppState {
                     .executor_said
                     .take()
                     .or_else(|| detail.as_str().map(str::to_owned));
-                let canceled = detail.as_str() == Some("Session startup canceled");
+                // Stopping a session, or its start, is the person's choice, not a failure.
+                let canceled = matches!(
+                    detail.as_str(),
+                    Some("Session startup canceled" | "Session stopped")
+                );
                 let ran = std::mem::replace(&mut self.executor_ran, false);
                 if !ran && !canceled {
                     self.session_failed = Some(
@@ -360,11 +397,12 @@ impl AppState {
                             .unwrap_or_else(|| "it ended without saying why".into()),
                     );
                 }
-                self.model.backend.status = if canceled {
+                self.model.backend.status = if detail.as_str() == Some("Session startup canceled") {
                     format!("{STOPPED} · startup canceled")
                 } else {
-                    format!("{STOPPED}: {}", reason.as_deref().unwrap_or("restarting"))
+                    format!("{STOPPED}: {}", reason.as_deref().unwrap_or("it ended"))
                 };
+                self.session_asked = false;
                 // The worker still reads stored planes, so the panes keep their pictures and
                 // navigation goes on. Only what the executor made (previews, live frames) goes.
                 self.live.disconnected();

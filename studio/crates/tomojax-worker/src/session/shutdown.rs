@@ -11,15 +11,20 @@ pub(super) fn may_checkpoint(cmd: &Value) -> bool {
 }
 
 impl Session {
+    /// Start the session, or stop it whether it waits in the queue or runs. A session an
+    /// inline job holds stays until the job ends.
     pub(super) fn configure_startup(&mut self, enabled: bool) {
         if enabled {
-            self.startup_enabled = true;
-            self.retry = Instant::now();
-        } else if self.root.is_none() && self.scripts.idle() {
-            self.startup_enabled = false;
-            let reason = "Session startup canceled";
-            if self.detail["state"] == "gone" {
-                self.state("gone", json!(reason));
+            self.want();
+        } else if self.scripts.idle() {
+            let reason = if self.root.is_none() {
+                "Session startup canceled"
+            } else {
+                "Session stopped"
+            };
+            if self.executor.is_none() {
+                self.startup_enabled = false;
+                self.state("idle", Value::Null);
             } else {
                 self.gone(self.generation, reason.into());
             }

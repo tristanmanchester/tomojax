@@ -45,8 +45,15 @@ class Client:
 
     def start(self):
         assert self.read()["type"] == "ready"
-        while (row := self.read())["state"] == "starting":
-            pass
+        row = self.read()
+        if row["state"] == "idle":
+            # A session behind a launcher waits until asked for. session_startup is a
+            # native command, outside the executor protocol this client checks.
+            request = {"id": "session", "command": {"type": "session_startup", "enabled": True}}
+            self.proc.stdin.write(json.dumps(request).encode() + b"\n")
+            self.proc.stdin.flush()
+        while row.get("state") in ("idle", "starting", None):
+            row = self.read()
         assert row["state"] == "ready", row
         return row["detail"]
 
@@ -721,6 +728,8 @@ def test_executor_generation_ends_waiters_once(client):
     client.send("waiting", "inspect", path="wait")
     assert client.end("bad")["error"]["kind"] == "input"
     assert client.end("waiting")["error"]["kind"] == "input"
+    # The session ended with its executor; the next request that needs one starts another.
+    client.send("describe", "describe")
     while (row := client.read()).get("state") != "ready":
         pass
     assert row["generation"] == 2

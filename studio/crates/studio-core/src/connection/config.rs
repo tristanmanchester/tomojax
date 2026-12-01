@@ -22,6 +22,8 @@ pub struct Profile {
     pub(super) jobs: Option<Jobs>,
     pub(super) sbatch: Option<String>,
     pub results: Option<String>,
+    /// Where Studio installs TomoJAX environments on the first host; home by default.
+    pub envs: Option<String>,
     pub site: Option<crate::resources::Site>,
 }
 
@@ -239,7 +241,7 @@ impl Profile {
             let request = self
                 .site
                 .as_ref()
-                .and_then(|site| site.light_session().ok())
+                .and_then(|site| site.interactive_session().ok())
                 .map(|r| r.arguments())
                 .and_then(|args| shlex::try_join(args.iter().map(String::as_str)).ok())
                 .unwrap_or_else(|| "--cpus-per-task=1 --mem=2048M".into());

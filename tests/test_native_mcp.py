@@ -623,6 +623,9 @@ def test_queued_executor_leaves_worker_tools_available(tmp_path, monkeypatch, na
     launcher.chmod(0o700)
     profile(tmp_path, monkeypatch, f'session = "{launcher}"\nresults = "{tmp_path}"\n')
     with native("fixture") as client:
+        # Nothing waits in the queue until a tool needs TomoJAX.
+        assert checked(client, "status")["structuredContent"]["executor"] == "idle"
+        assert client.call("simulate", size=8)["isError"]
         limit = time.monotonic() + 10
         while time.monotonic() < limit:
             state = checked(client, "status")["structuredContent"]

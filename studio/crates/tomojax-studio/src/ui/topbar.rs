@@ -325,7 +325,7 @@ fn location_detail(state: &AppState) -> Option<String> {
         Some(SessionWait::Restarting) => return Some("restarting session".into()),
         Some(SessionWait::Queued(_)) => return Some("session queued".into()),
         Some(SessionWait::Starting) => return Some("starting".into()),
-        Some(SessionWait::Stopped) => return Some("stopped".into()),
+        Some(SessionWait::Stopped | SessionWait::Idle) => return Some("no session".into()),
         Some(SessionWait::Failed(_)) => return Some("session did not start".into()),
         None => {}
     }
@@ -569,55 +569,51 @@ fn needed_action(state: &AppState) -> Option<El> {
     )
 }
 
-/// A session that stopped before it was ready: why, and what to do. It would stop the same
-/// way again, so nothing starts it until asked.
-fn failed_session(why: &str) -> El {
-    col()
-        .key("session-failed")
-        .role("alert")
-        .gap(8.)
+/// What the session is doing, in words, and for one that did not start, what to do.
+fn session_state(state: &AppState, wait: &Option<SessionWait>) -> El {
+    let text = match wait {
+        Some(SessionWait::Idle) => "No session runs now. Studio starts one the first time you try a setting or preview a step, and it ends when you press Stop or its time limit is reached.".to_owned(),
+        Some(SessionWait::Stopped) if state.model.backend.status.ends_with("startup canceled") => {
+            "Session startup was canceled. Studio starts one again when a setting or preview needs it.".to_owned()
+        }
+        Some(SessionWait::Stopped) => format!(
+            "{}. Studio starts a new session when a setting or preview needs one.",
+            state.model.backend.status.replacen(super::super::app::session::STOPPED, "The session ended", 1)
+        ),
+        Some(SessionWait::Failed(why)) => format!(
+            "The session stopped before TomoJAX was ready, so Studio is not starting it again: {why}"
+        ),
+        Some(SessionWait::Queued(job)) => format!("Waiting in the Slurm queue as job {job}. Files and queued jobs are available meanwhile."),
+        Some(_) => "Starting. Files and queued jobs are available meanwhile.".to_owned(),
+        None => "Running.".to_owned(),
+    };
+    let mut words = col()
+        .gap(6.)
         .w_full()
-        .child(
-            label(
-                format!(
-                    "The session stopped before TomoJAX was ready, so Studio is not starting it again: {why}"
-                ),
-                11.5,
-                warning(),
+        .child(label(text, 11.5, muted()).wrap().w_full());
+    if matches!(wait, Some(SessionWait::Failed(_))) {
+        words = words
+            .child(
+                label(
+                    "Check the connection's Python environment, then start the session.",
+                    11.5,
+                    muted(),
+                )
+                .wrap()
+                .w_full(),
             )
-            .wrap()
-            .w_full(),
-        )
-        .child(
-            label(
-                "Check the connection's Python environment, then start the session. Files and saved results stay available.",
-                11.5,
-                muted(),
-            )
-            .wrap()
-            .w_full(),
-        )
-        .child(
-            row()
-                .gap(8.)
-                .child(button(
-                    "session-set-up-tomojax",
-                    "Set up TomoJAX…",
-                    false,
-                    true,
-                    |s, tx| {
-                        s.ui.choice_menu = None;
-                        s.dispatch(UiAction::Files(Action::SetUpTomojax), tx)
-                    },
-                ))
-                .child(action_button(
-                    "session-start",
-                    "Start session",
-                    true,
-                    true,
-                    UiAction::SessionStartup(true),
-                )),
-        )
+            .child(button(
+                "session-set-up-tomojax",
+                "Set up TomoJAX…",
+                false,
+                true,
+                |s, tx| {
+                    s.ui.choice_menu = None;
+                    s.dispatch(UiAction::Files(Action::SetUpTomojax), tx)
+                },
+            ));
+    }
+    words
 }
 
 /// The interactive session: previews and file reads run there while you work.
@@ -660,22 +656,30 @@ fn session_section(state: &AppState) -> El {
             .wrap()
             .w_full(),
         );
-    if let Some(SessionWait::Failed(why)) = state.session_waiting() {
-        section = section.child(failed_session(&why));
-    } else if let Some(wait) = state.session_waiting() {
-        let text = match wait {
-            SessionWait::Stopped if state.model.backend.status.ends_with("startup canceled") => {
-                "Session startup was canceled."
-            }
-            SessionWait::Stopped => "Starting it again. Files and queued jobs stay available.",
-            _ => "Files and queued jobs are available meanwhile.",
-        };
-        section = section.child(label(text, 11.5, muted()).wrap().w_full());
-    } else if !state.model.backend.status.is_empty() {
+    let wait = state.session_waiting();
+    section = section.child(session_state(state, &wait));
+    if state.can_control_startup() {
+        let running = !matches!(
+            wait,
+            Some(SessionWait::Idle | SessionWait::Stopped | SessionWait::Failed(_))
+        );
         section = section.child(
-            label(&state.model.backend.status, 11.5, muted())
-                .wrap()
-                .w_full(),
+            button(
+                "session-start-stop",
+                if running {
+                    "Stop session"
+                } else {
+                    "Start session"
+                },
+                false,
+                true,
+                move |s, tx| {
+                    s.ui.choice_menu = None;
+                    s.dispatch(UiAction::SessionStartup(!running), tx)
+                },
+            )
+            .h(32.)
+            .w_full(),
         );
     }
     if state.launcher() == Some("slurm") && state.resources.site.is_some() {

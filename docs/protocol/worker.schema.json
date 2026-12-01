@@ -1134,7 +1134,7 @@
     },
     "ExecutorEvent": {
       "title": "ExecutorEvent",
-      "description": "A generation of the numerical executor started, became ready or ended.\n\n    ``refused`` means no executor or job will run with the worker's Python, because its\n    TomoJAX is another release's or missing; ``detail`` says why. It comes before any\n    generation starts, so its generation is 0.",
+      "description": "A generation of the numerical executor started, became ready or ended.\n\n    ``idle`` means no session runs and none is wanted: the worker starts one when a request\n    needs it, or on ``session_startup``. Its generation is the last one that ran, 0 before any.\n    ``refused`` means no executor or job will run with the worker's Python, because its\n    TomoJAX is another release's or missing; ``detail`` says why. It comes before any\n    generation starts, so its generation is 0.",
       "type": "object",
       "properties": {
         "type": {
@@ -1145,6 +1145,7 @@
         "state": {
           "enum": [
             "gone",
+            "idle",
             "ready",
             "refused",
             "starting"

@@ -230,7 +230,7 @@ impl AppState {
         let defaults = studio_core::resources::SessionLauncher::parse(&self.resources.session)
             .resource_options;
         let plan = if defaults.is_empty() {
-            site.light_session()
+            site.interactive_session()
         } else {
             site.resolve(&defaults, &Default::default())
         };

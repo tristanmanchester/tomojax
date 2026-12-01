@@ -169,12 +169,14 @@ class WorkerReady(Record, tag="ready"):
 class ExecutorEvent(Record, tag="executor"):
     """A generation of the numerical executor started, became ready or ended.
 
+    ``idle`` means no session runs and none is wanted: the worker starts one when a request
+    needs it, or on ``session_startup``. Its generation is the last one that ran, 0 before any.
     ``refused`` means no executor or job will run with the worker's Python, because its
     TomoJAX is another release's or missing; ``detail`` says why. It comes before any
     generation starts, so its generation is 0.
     """
 
-    state: Literal["starting", "ready", "gone", "refused"]
+    state: Literal["idle", "starting", "ready", "gone", "refused"]
     detail: Ready | str | None
     generation: Count
 

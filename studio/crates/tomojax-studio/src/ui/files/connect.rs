@@ -242,13 +242,34 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
     if let Some(path) = path {
         body = body.child(path_text(path));
     }
-    body = body.child(row().pt(6.).child(action(
-        "install",
-        "Install matching TomoJAX",
-        true,
-        true,
-        Action::Setup(SetupAction::Install),
-    )));
+    body = body.child(
+        row()
+            .w_full()
+            .pt(6.)
+            .gap(8.)
+            .items_end()
+            .child(
+                field_hint(
+                    "install-into",
+                    &panel.install_into,
+                    "Install in",
+                    "",
+                    "~/.local/share/tomojax/envs",
+                    |s| &mut s.files.install_into,
+                )
+                .grow(1.),
+            )
+            .child(action(
+                "install",
+                "Install matching TomoJAX",
+                true,
+                true,
+                Action::Setup(SetupAction::Install),
+            )),
+    );
+    body = body.child(help(
+        "TomoJAX with its GPU libraries takes about 7 GB, in a folder the compute nodes also see. A home folder on a cluster is often too small; a project or scratch folder works.",
+    ));
     body = body.child(
         row()
             .w_full()
@@ -283,13 +304,37 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
     body
 }
 
+/// What was found, in plain words: where interactive work and runs would go.
 fn resources(review: &HostReview) -> El {
-    match &review.report.site.partitions {
-        Some(parts) => help(format!(
-            "Jobs use Slurm. Choose from {} partitions when you queue work.",
-            parts.len()
-        )),
-        None => help("Jobs run as separate processes on this computer."),
+    let host = review
+        .profile
+        .hops()
+        .last()
+        .map_or("This computer", String::as_str);
+    help(found(host, &review.report.site))
+}
+
+fn found(host: &str, site: &studio_core::resources::Site) -> String {
+    let gpus = site.devices.len();
+    let here = match gpus {
+        0 => "has no GPU itself".to_owned(),
+        1 => "has a GPU".to_owned(),
+        n => format!("has {n} GPUs"),
+    };
+    match &site.partitions {
+        Some(_) => match site.interactive_session() {
+            Ok(session) => format!(
+                "{host} can queue jobs on Slurm and {here}. Studio asks the queue for a small session ({}) the first time you try a setting, and you choose each run's resources when you run it.",
+                session.summary()
+            ),
+            Err(error) => format!("{host} can queue jobs on Slurm and {here}. {error}"),
+        },
+        None if gpus > 0 => format!(
+            "{host} {here}. TomoJAX starts there when you connect, and runs are separate processes on it."
+        ),
+        None => format!(
+            "{host} {here}, so TomoJAX runs on its processors. Runs are separate processes on it."
+        ),
     }
 }
 

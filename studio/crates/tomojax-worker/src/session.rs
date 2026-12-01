@@ -99,6 +99,8 @@ pub struct Session {
     root: Option<PathBuf>,
     detail: Value,
     retry: Instant,
+    /// Whether the executor should run. A local process starts at once; a session that a
+    /// launcher allocates (srun) holds shared resources, so it starts when work needs it.
     startup_enabled: bool,
     delay: Duration,
     up: Option<Instant>,
@@ -127,6 +129,7 @@ impl Session {
     pub fn new(opts: Options, events: SyncSender<Event>) -> Result<Self> {
         let mut out = Outbox::default();
         crate::environment::check(opts.python.clone(), events.clone());
+        let local = opts.session.is_empty();
         let ready = json!({"type":"ready","protocol":1,"progress":2,"host":rustix::system::uname().nodename().to_string_lossy(),"home":std::env::var("HOME")?,"directory":std::env::current_dir()?,"jobs":opts.jobs,"pixel_credit":crate::wire::CREDIT,"capabilities":CAPABILITIES,"python":opts.python});
         out.send(ready);
         let jobs = crate::jobs::service(&opts, crate::inline::Scripts::new(events.clone()))?;
@@ -147,7 +150,7 @@ impl Session {
             root: None,
             detail: Value::Null,
             retry: Instant::now(),
-            startup_enabled: true,
+            startup_enabled: local,
             delay: Duration::from_secs(1),
             up: None,
             active: HashMap::new(),
@@ -168,7 +171,16 @@ impl Session {
             planes: Default::default(),
             tomojax: startup::Tomojax::Checking,
             held: Vec::new(),
-        })
+        }
+        .idle())
+    }
+
+    /// An allocated session does not run until something needs one.
+    fn idle(mut self) -> Self {
+        if !self.startup_enabled {
+            self.state("idle", Value::Null);
+        }
+        self
     }
 
     fn state(&mut self, state: &str, detail: Value) {
@@ -183,7 +195,10 @@ impl Session {
             return;
         }
         match action {
-            Action::Acquire(ticket, tx) => self.scripts.wait(ticket, tx),
+            Action::Acquire(ticket, tx) => {
+                self.want();
+                self.scripts.wait(ticket, tx);
+            }
             Action::Release(ticket) => self.scripts.release(ticket),
             Action::Send(ticket, row) => {
                 let Some(id) = row["id"].as_str() else {
@@ -240,7 +255,7 @@ impl Session {
             );
             self.up = Some(Instant::now());
             self.state("ready", value);
-            return Ok(());
+            return self.flush_deferred();
         }
         let id = value["request"]
             .as_str()
@@ -516,11 +531,14 @@ impl Session {
     }
 
     fn forward(&mut self, cmd: &Value, bytes: Vec<u8>) -> Result<()> {
-        ensure!(
-            self.root.is_some(),
-            "executor is {}",
-            self.detail["state"].as_str().unwrap_or("starting")
-        );
+        // Work that needs the session starts it and waits for it.
+        self.want();
+        if self.root.is_none() && matches!(cmd["type"].as_str(), Some("status" | "control")) {
+            bail!(
+                "executor is {}",
+                self.detail["state"].as_str().unwrap_or("starting")
+            );
+        }
         if cmd["type"] == "status" || cmd["type"] == "control" {
             return self
                 .executor
@@ -542,6 +560,10 @@ impl Session {
     }
 
     fn flush_deferred(&mut self) -> Result<()> {
+        // Requests wait here until the session that started for them is ready.
+        if self.root.is_none() {
+            return Ok(());
+        }
         if !self.scripts.idle() {
             if self.root.is_some()
                 && self

@@ -725,6 +725,79 @@ esac
     );
 }
 
+// As at Diamond: no uv on the login host's path and a home too small for an environment.
+#[cfg(target_os = "linux")]
+#[test]
+fn install_fetches_uv_into_the_chosen_folder_and_says_when_it_is_full() {
+    let f = Fixture::new();
+    let big = f.root.path().join("project space");
+    fs::write(
+        f.config.join("connections.toml"),
+        format!("[p]\nssh=['outer']\nenvs={:?}\n", big.to_str().unwrap()),
+    )
+    .unwrap();
+    let version = studio_core::TOMOJAX_VERSION;
+    // python3 makes a venv whose pip installs a uv that fakes TomoJAX's install.
+    script(
+        &f.root.path().join("python3"),
+        r#"#!/bin/sh
+set -eu
+test "$1 $2" = "-m venv"
+mkdir -p "$3/bin"
+cat > "$3/bin/python" <<'PY'
+#!/bin/sh
+set -eu
+here=$(dirname "$0")
+test "$1 $2 $3" = "-m pip install"
+cat > "$here/uv" <<'UV'
+#!/bin/sh
+set -eu
+case "$UV_CACHE_DIR" in "$EXPECT_BASE"/*) ;; *) echo "cache outside $EXPECT_BASE: $UV_CACHE_DIR" >&2; exit 1 ;; esac
+case "$1" in
+    venv) mkdir -p "$4/bin" ;;
+    pip)
+        if [ "$REPORT" = full ]; then echo "error: failed to write: Disk quota exceeded (os error 122)" >&2; exit 2; fi
+        printf '#!/bin/sh\necho "tomojax %s"\n' "$REPORT" > "$4"
+        chmod +x "$4"
+        ;;
+esac
+UV
+chmod +x "$here/uv"
+PY
+chmod +x "$3/bin/python"
+"#,
+    );
+    let installer = |reported: &str| {
+        let mut cmd = f.command("p");
+        cmd.env("TEST_ACTION", "install")
+            .env("HOME", f.root.path())
+            .env("EXPECT_BASE", &big)
+            .env("REPORT", reported);
+        cmd
+    };
+    let full = installer("full").output().unwrap();
+    let said = String::from_utf8_lossy(&full.stderr);
+    assert_eq!(full.status.code(), Some(5), "{said}");
+    assert!(
+        said.contains("has run out of room") && said.contains("7 GB"),
+        "{said}"
+    );
+    let done = installer(version).output().unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    let python = big.join(version).join("bin/python");
+    assert!(
+        String::from_utf8_lossy(&done.stdout)
+            .contains(&format!("python = \"{}\"", python.display()))
+    );
+    // Nothing went to the small home folder.
+    assert!(!f.root.path().join(".local/share/tomojax").exists());
+    assert!(big.join(".uv/bin/uv").is_file());
+}
+
 #[test]
 fn discover_fixture() {
     if std::env::var_os("TEST_DISCOVERY").is_none() {

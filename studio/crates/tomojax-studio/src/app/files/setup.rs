@@ -146,6 +146,7 @@ impl AppState {
             SetupReply::Discovered(report) => {
                 let ready = report.matching_python().is_some();
                 self.files.editor[2] = TextEdit::new(profile.python().unwrap_or(""));
+                self.files.install_into = TextEdit::new(profile.envs.as_deref().unwrap_or(""));
                 self.files.review = Some(HostReview {
                     report,
                     name,
@@ -231,6 +232,8 @@ impl AppState {
                     .as_ref()
                     .ok_or("Check this computer first.")?;
                 let mut profile = review.profile.clone();
+                let into = self.files.install_into.text.trim();
+                profile.envs = (!into.is_empty()).then(|| into.to_owned());
                 let step = if matches!(action, SetupAction::Install) {
                     SetupStep::Install {
                         gpu: !review.report.site.devices.is_empty()
