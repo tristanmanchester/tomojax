@@ -181,7 +181,7 @@ impl AppState {
                         Doing::Skip => None,
                     })
                     .unwrap_or_else(|| json!({}));
-                let name = format!("Way {}", s.ways.len() + 1);
+                let name = format!("{PLACEHOLDER} {}", s.ways.len() + 1);
                 s.ways.push(Way::new(&name, Doing::Settings(settings)));
             })?,
             RecipeAction::AddSkip(step) => self.with_step(&step, |s| {
@@ -210,7 +210,36 @@ impl AppState {
                 value,
             } => {
                 self.ui.recipe.fields.remove(&(way.clone(), field.clone()));
-                self.with_way(&step, &way, |settings| set_field(settings, &field, value))?;
+                let typed = self.ui.recipe.way_names.contains_key(&way);
+                self.with_step(&step, |s| {
+                    let operation = s.operation.clone();
+                    let others: Vec<String> = s
+                        .ways
+                        .iter()
+                        .filter(|w| w.id != way)
+                        .map(|w| w.name.clone())
+                        .collect();
+                    let Some(w) = s.ways.iter_mut().find(|w| w.id == way) else {
+                        return;
+                    };
+                    let Doing::Settings(settings) = &mut w.doing else {
+                        return;
+                    };
+                    if !settings.is_object() {
+                        *settings = json!({});
+                    }
+                    let given = way_name(&operation, settings);
+                    set_field(settings, &field, value);
+                    // A way still under a name Studio gave it is named by what it now does,
+                    // so its results are too.
+                    let named = way_name(&operation, settings);
+                    if !typed
+                        && (w.name == given || placeholder(&w.name))
+                        && !others.contains(&named)
+                    {
+                        w.name = named;
+                    }
+                })?;
             }
             RecipeAction::Vary(step, way, field) => {
                 let current = self
@@ -281,26 +310,6 @@ impl AppState {
         let recipe = self.shown_recipe_mut()?;
         change(recipe.step_mut(step).ok_or("The step is gone")?);
         Ok(())
-    }
-
-    fn with_way(
-        &mut self,
-        step: &str,
-        way: &str,
-        change: impl FnOnce(&mut Value),
-    ) -> Result<(), String> {
-        self.with_step(step, |s| {
-            if let Some(Way {
-                doing: Doing::Settings(settings),
-                ..
-            }) = s.ways.iter_mut().find(|w| w.id == way)
-            {
-                if !settings.is_object() {
-                    *settings = json!({});
-                }
-                change(settings);
-            }
-        })
     }
 
     /// One way per value typed for the setting being varied, each named by its value.
@@ -529,4 +538,13 @@ pub(crate) fn text_of(value: &Value) -> String {
         Value::Null => String::new(),
         other => other.to_string(),
     }
+}
+
+/// The start of the name a new way gets until its settings or its user name it: "Way 2".
+const PLACEHOLDER: &str = "Way";
+
+fn placeholder(name: &str) -> bool {
+    name.strip_prefix(PLACEHOLDER)
+        .and_then(|n| n.trim().parse::<u32>().ok())
+        .is_some()
 }
