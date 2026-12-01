@@ -91,6 +91,7 @@ type Scene = (&'static str, fn(&mut Runtime<AppState>, &Made));
 const SCENES: &[Scene] = &[
     ("scans", scans),
     ("recipes", recipes),
+    ("result", result),
     ("explore-both", |rt, made| {
         explore(rt, made, VolumeMode::Both)
     }),
@@ -315,6 +316,22 @@ fn recipes(rt: &mut Runtime<AppState>, _made: &Made) {
             .map(|step| step.id.clone());
     });
     settle(rt, "recipes page", 60, |_| true);
+}
+
+/// The aligned result on its own page, through the balance wheel, with its record beside it.
+fn result(rt: &mut Runtime<AppState>, made: &Made) {
+    select(rt, &made.aligned);
+    let id = made.aligned.clone();
+    rt.update(move |s, _| s.show_result(id.clone()));
+    act(rt, UiAction::SetVolumeMode(VolumeMode::Planes));
+    act(rt, UiAction::SetMainView(PlaneKind::Axial));
+    act(rt, UiAction::FitView);
+    for (axis, index) in BALANCE.into_iter().enumerate() {
+        act(rt, UiAction::SetSlice { axis, index });
+    }
+    settle(rt, "result page", 300, |s| {
+        s.imaging.plane(PlaneKind::Axial.mark()).is_some_and(|p| p.lossless)
+    });
 }
 
 /// The aligned volume in Explore: the planes cross at the balance staff, and the 3D view

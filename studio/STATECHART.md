@@ -1,6 +1,6 @@
 # Studio state charts
 
-Studio talks to `tomojax-worker serve` to submit jobs, receive previews and control work.
+Studio talks to `tomojax-worker serve` to submit jobs, read their progress and control work.
 The [protocol models](crates/studio-core/tests/protocol_model.rs) explore bounded
 interleavings of submissions, replies, disconnects, restarts and saves. Mutation tests
 check that the models catch specific failures such as a second submission or a missing asset.
@@ -11,50 +11,6 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core --test protocol_mode
 
 `--nocapture` prints how many states each model visited and the shortest
 counterexample each bug produces.
-
-## Preview channels
-
-Sources: `engine.rs` (`Requests::observe`), `previews.rs`,
-`previews/responses.rs` (`consume`) and the worker's `admit` in
-`cli/_session.py`.
-
-A request is stale only after the worker has admitted a newer revision on its
-channel. Studio records revisions it has observed, never ones it predicted.
-Separately, each slider edit starts a new intent generation, so a result that
-was already in the pipe when the user moved the slider is never published.
-
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> Intent: edit (generation + 1)
-    Intent --> Intent: edit
-    Intent --> Sent: submit on the slot's channel
-    Sent --> Rejected: ProtocolError, no revision taken
-    Sent --> Admitted: worker admits, revision = channel + 1
-    Admitted --> Superseded: worker admits a newer request
-    Admitted --> Returned: worker returns an output
-    state Returned <<choice>>
-    Returned --> Published: current generation, not stale, revision not older than the slot's
-    Returned --> Retired: otherwise
-    Published --> Retired: a newer result is published
-    Retired --> Closed: no native read holds the output
-    Rejected --> [*]: slot fails if it is the current intent
-    Superseded --> [*]
-```
-
-Bounds: four edits and four submitted requests. The worker can admit or
-reject each request. An active image read can hold the published output at any time.
-
-| Property | Guarantee |
-| --- | --- |
-| stale only after a newer admission | A rejected replacement never makes an admitted request stale |
-| published preview matches the latest intent | A terminal already in the pipe before an edit is never shown |
-| published revisions never go backwards | The display never returns to an older admission |
-| no output closed during a native read | Superseded results retire after their reads finish |
-| each output closed once | Retirement is deduplicated |
-| every reply correlates with a pending request | Stale terminals still resolve request bookkeeping |
-| at rest every request and superseded output is resolved | Nothing is pending and only the published output stays open |
-| at rest the latest finished intent is published | No valid result is discarded |
 
 ## Job submission and recovery
 

@@ -161,12 +161,15 @@ stays visible. Its paired fields shrink within the available width; labels and
 input text must never overlap their neighbor. The project tree, jobs list and
 modal results have their own bounded scrolling regions.
 
-The central composition adapts to the item selected. In **Process**, a scan
-shows its five-step strip (**Load**, **Correct**, **Align**, **Reconstruct**,
-**Export**) above one main image canvas whose toolbar switches views for that
-step (no thumbnail strip). In **Explore**, a volume switches between **Planes**
-(one large plane beside the other two linked planes), **3D**, and **Both** (three
-planes and the 3D view in a two-by-two grid). Fit 2D scientific images according to their
+The central composition adapts to the item selected. A scan's page leads with
+its run, said as one sentence whose bold parts open their choices in place,
+above the step chips, the scan's frames and its results table. A result's page
+puts the image first with its record beside it, and a volume switches between
+**Planes** (one large plane beside the other two linked planes), **3D**, and
+**Both** (three planes and the 3D view in a two-by-two grid). Compared results
+share one dark canvas: up to three panes in a row, then two rows. **Recipes**
+and **Overview** use the full width: a recipe's ways sit side by side as a
+table, and Overview is a table of scans against results. Fit 2D scientific images according to their
 physical aspect ratio. Axis labels follow array metadata, including arrays
 whose storage order differs from the usual `(z, y, x)` convention.
 
@@ -225,14 +228,13 @@ segments. Options change values, never add or remove sections.
 
 The top bar carries the TomoJAX mark and wordmark, the sidebar toggle, the
 **Project** menu, the location chip (showing **This computer** or the active
-connection and opening the connection and **Interactive session** panel), four
-workspaces (**Process**, **Explore**, **Compare**, and **Jobs**), **Search
+connection and opening the connection and **Interactive session** panel), three
+workspaces (**Scans**, **Recipes**, and **Overview**), **Search
 commands**, **Keyboard shortcuts**, **Activity**, and the inspector toggle. The
 active workspace has forest text and a short underline.
 
-In **Process**, the five-card step strip (**Load** → **Correct** → **Align** →
-**Reconstruct** → **Export**) reserves two lines per card for status and
-summaries so changing settings never shifts the canvas. The asset tree keeps
+Every row of the asset tree has a tick box; ticked rows are compared, and the
+foot of the tree says what the ticks do. The tree keeps
 derived volumes under their scan and groups scan series under folder rows with
 progress bars and review counts. Selection, missing sources, and saved or job
 states are described with text as well as color.

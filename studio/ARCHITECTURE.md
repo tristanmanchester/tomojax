@@ -30,11 +30,10 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `transfer.rs` | SHA-256 verified file upload and download up to 100 MiB |
 | `engine.rs` | Bounded worker transport, request correlation, process lifecycle |
 | `project.rs` | Versioned manifest, captured inputs, job records, single writer and atomic autosave |
-| `recipe.rs` | Pipeline steps (**Load** to **Export**), per-scan recipe edits, default settings, and run step selection |
+| `recipe/` | Recipes as lists of steps with ways (`list.rs`), runs and how much of a scan they cover (`run.rs`), expansion of a run into one job script per scan with shared lines (`expand.rs`), and the record and key of each result (`record.rs`) |
 | `series.rs` | Ordered scan series, per-run measured values, neighbour-based concern detection, and review decisions |
-| `project/variants.rs` | Forking a volume's recorded recipe run into an independently editable scan variant |
 | `operations.rs` | Operation names, groups and method titles shared by projects and forms |
-| `previews.rs` | Temporary per-control requests, warm sources and supersession |
+| `opened.rs` | Scans opened in the worker for a form's checks, and handles and artifacts closed once nothing reads them |
 | `project/script.rs`, `project/receipt.rs` | Capture projection roles, job scripts (with candidate banded raw-slab routes), and receipts, then apply progress and the final receipt to the project |
 | `progress.rs` | Durable task trees, metric histories, registry units and notes |
 
@@ -44,15 +43,19 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
 | `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client |
 | `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
-| `ui/status.rs` | Status bar and transient foreground rows in **Activity** (previews, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
-| `ui/steps/` | Recipe step strip, **Load** geometry editor, **Align** presets and binned preview, **Recipe** chip menu, run estimates, and volume provenance/variant strip |
+| `ui/status.rs` | Status bar and transient foreground rows in **Activity** (scans being opened, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
+| `ui/scans/`, `app/scans.rs`, `app/scan_facts.rs` | A scan's page: the run sentence and its dials, what was read from the file with its geometry and pinned centre, and the results table |
+| `ui/recipes/`, `app/recipes.rs` | The recipe list and editor: steps, ways compared as a table, varied settings and combinations |
+| `ui/result.rs`, `app/result.rs` | A result's page from its record: run the whole scan like it, take its settings as the recipe, delete it with its file |
+| `ui/compare.rs`, `app/compare.rs` | Ticked results, or one result across ticked scans, side by side, flipped through or subtracted, paired by place in the scan |
+| `ui/overview.rs`, `app/overview.rs` | Every scan against every result its recipe makes, the run of everything not yet made as one Slurm array, and the scans that need a look |
+| `app/links.rs` | `tomojax-studio://` links to scans, results, comparisons, recipes and runs, and opening them |
 | `ui/series.rs`, `ui/series/inspector.rs` | Series progress, per-scan value chart, contact sheet, and worst-first review inspector |
 | `ui/viewer/volume.rs` | Volume **Planes**, **3D** and **Both** views |
 | `ui/stack.rs` | One-time TIFF stack role question (**Projections** or **Slices of a volume**) |
 | `ui/files/project_dialog.rs`, `ui/files/login.rs` | **New project** and **Project settings** dialogs, host-key confirmation, and secure SSH challenge fields |
 | `forms.rs`, `app/validation.rs` | Schema-derived drafts, exact field paths, debounced worker validation and plans |
 | `app/durable.rs` | Sends captured scripts and Slurm arrays after a manifest save, polls job directories and handles controls and receipts |
-| `app/previewing.rs` | Edit intents to preview requests, and explicit Keep |
 | `live.rs` | Coherent registered solver previews, pose tables and artifact read leases |
 | `imaging/` | Registered display geometry, worker-backed plane and volume reads, bounded scalar cache |
 | `volume/` | Scalar image shaders, transfer textures, opacity curve, and volume ray casting within Rune |
@@ -64,14 +67,12 @@ holds `app`, `forms`, `preferences` and `ui`. `forms.rs` keeps its drafts in
 Rune `TextEdit`s inside `UiState`, shortcuts are Rune chords, and `live.rs` reads
 previews through `imaging`, so these stay out of `studio-core`.
 
-[STATECHART.md](STATECHART.md) charts preview channels, job submission and recovery, preview generations and manifest saves. Under `cargo test`,
+[STATECHART.md](STATECHART.md) charts job submission and recovery, solver preview generations and manifest saves. Under `cargo test`,
 `crates/studio-core/tests/protocol_model.rs` checks every interleaving of each
 modeled workflow within small bounds. `crates/studio-core/tests/job_recovery.rs` also exercises capture, polling, relinking and restart against real project snapshots. Property tests run random action
 sequences through the real code and check invariants after every step:
 `crates/tomojax-studio/src/app/state_machine_tests.rs` drives `AppState` through
-selection, views, window edits, jobs, Activity, relinking and reopening, and
-`crates/studio-core/src/previews/supersession_tests.rs` drives one preview
-channel through edits and worker admissions, refusals and answers in any order.
+selection, views, window edits, jobs, Activity, relinking and reopening.
 
 `UiModel` is a presentation snapshot derived from the project and live service
 state. `UiAction` is the view's route to application effects. It does not contain
@@ -86,7 +87,7 @@ the interpreter selected by `tomojax studio` and forwards numerical requests to 
 write bounded messages without blocking Rune's event loop. Stderr is diagnostic
 output, never a protocol source.
 
-Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. Recipes run their correction, alignment and reconstruction operations in order. The final reconstruction writes its NeXus volume into the job’s result directory. Studio polls each job from its saved byte offset; `tomojax-worker` retries stale file handles when reading job status, `tomojax-jobs` reads recovery checkpoint state only for stopped jobs (failed, canceled, or interrupted), and Studio clears a temporary progress read error on the next successful poll. Receipt adoption updates the asset, job and cursor in one manifest write. When a recipe finishes while its input scan is still selected, Studio opens the new volume in **Explore**, and **Activity** lists completed jobs under **Finished**. Inspection and frame calibration also check the source asset's intent number.
+Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. Recipes run their correction, alignment and reconstruction operations in order. The final reconstruction writes its NeXus volume into the job’s result directory. Studio polls each job from its saved byte offset; `tomojax-worker` retries stale file handles when reading job status, `tomojax-jobs` reads recovery checkpoint state only for stopped jobs (failed, canceled, or interrupted), and Studio clears a temporary progress read error on the next successful poll. Receipt adoption updates the asset, job and cursor in one manifest write. A run's results join its scan's results table, and **Activity** lists completed jobs under **Finished**. Inspection and frame calibration also check the source asset's intent number.
 
 The native `session_startup` command lets Studio cancel a pending interactive session launcher and suspend retries (or re-enable startup later) while keeping file operations and detached jobs available.
 
@@ -98,31 +99,22 @@ reaping, with a bounded forced-exit fallback and owned temporary directory clean
 
 Controls name a job directory. Studio reads scheduler state from the worker and pause progress from the running inline attempt. A new connection verifies the project, lists its jobs and reads the recorded directories.
 
-### Interactive requests
+### Runs and results
 
-`slice`, `center_sweep`, `correction_preview` (single whole frame via `view` with per-frame corrections, single detector row for sinograms, or reconstructed middle slice), `align_preview`, and `region_preview` each have their own superseding worker channel. The preview controller debounces edits for 35 ms, shares warm source handles with form preflight, and admits replacements independently of the durable scheduler and autosave. On raw acquisitions, the executor caches flat- and dark-field calibration on the open handle lease across preview edits, reads only the detector rows needed for axial slice, sinogram, and center-sweep previews, and reuses the native detector rows read for the before slice when reconstructing the after slice. A local intent generation invalidates an older answer immediately, including a terminal already buffered before the next channel admission. The bridge also rejects obsolete admitted revisions.
+A run names a recipe, the scans, how much of each (`Extent`), how far through the recipe, and where it runs. `recipe/expand.rs` turns it into one script per scan: lines with the same operation, settings and source are written once, so the branches of a recipe share their opened scan and fitted values, and each line that makes a result is published. Before a run, Studio drops the results whose key it already holds, so asking again for a result finds it. Every result carries a `Record` of the steps and ways that made it, how much of the scan, the scan as it was read, the values found, the versions and where it ran. A result's page, **Run the whole scan like this** and **Use these settings as the recipe** read that record, so they stay right after the recipe changes or is deleted. Deleting a result on a remote computer goes through the worker's `project_results` delete, which refuses any file outside the project's marked results folder.
 
-`previews.rs` tracks active `TaskProgress` for both source opens and in-flight previews, and `tomojax-worker` emits v2 byte-count and ETA progress events for file copy work. `ui/status.rs` merges active previews, file tasks, image reads, session startup, and running jobs into one status line with counts, time left, cancellation, and a `+N more` button that opens **Activity**.
+A queued run over several scans from **Overview** goes to Slurm as one array through the same staging that series use. Links (`app/links.rs`) name a project and its stable ids: a result by its record's key, a recipe and a run by id, so a renamed result keeps its link and a deleted one says so.
 
-The worker still executes one device request at a time. Replacing a preview
-does not interrupt an unrelated reconstruction. Pausing that reconstruction
-retains the device queue; only explicit completion or cancellation frees it.
-Studio reports that blocker and routes user controls to the existing job.
+### Opened scans and retired handles
 
-Temporary arrays are not project assets. **Keep result** transfers their ownership
-to a local copy job with the captured input, parameters, request and revision.
-It copies the registered arrays and provenance before publishing the asset.
-Superseded results are retired after worker-backed reads of their scalar and coordinate
-artifacts finish. Unchanged failed settings remain failed until an edit or an
-explicit retry; polling does not silently repeat the operation.
+A form under **One operation** is checked by the worker as it is filled in. `opened.rs` opens each input once as a handle, keeps the two most recently used open besides, and hands back their sources to validation. Handles and artifacts Studio has finished with, including a closed result's, are closed or released once no image on screen still reads them. `ui/status.rs` merges scans being opened, file tasks, image reads, session startup, and running jobs into one status line with counts, time left, cancellation, and a `+N more` button that opens **Activity**.
 
 ### Editing and plans
 
 Form edits trigger worker `validate` after 350 ms. Supported reconstruction and
 alignment forms then request `plan`; the exact supported wrapper and parameter
-fields come from `describe`. For interactive slice bounds, the plan receives the
-intersection with the described reconstruction fields. It does not receive
-preview-only parameters. A plan carries its setting signature and full captured
+fields come from `describe`, and the plan receives only the described
+reconstruction fields. A plan carries its setting signature and full captured
 source identity, so relinking an asset cannot reuse the old grid.
 
 Errors retain the worker's complete `path`. A nested object error highlights its
@@ -130,7 +122,7 @@ JSON editor; an indexed correction path targets the appropriate guided control
 when one exists, otherwise the ordered JSON editor. Correction drafts preserve
 explicit JSON null separately from omission.
 
-Explore reads the export format list from `Export.path.x-formats` and each option from the corresponding worker parameter. A change to the destination, input or options invalidates the displayed plan. The validated operation and the queued operation use the same draft. A native save and an array bundle keep their own operations.
+A result's page reads the export format list from `Export.path.x-formats` and each option from the corresponding worker parameter. A change to the destination, input or options invalidates the displayed plan. The validated operation and the queued operation use the same draft. A native save and an array bundle keep their own operations.
 
 ### Solver previews and progress
 
@@ -166,9 +158,8 @@ unless the user selects copying. Captured job inputs retain their original paths
 even if the asset is later relinked.
 
 Managed source copies and array-only outputs use owned staging paths. Copies use
-bounded chunks, observe cancellation, and publish only after validation. Region
-preview handles remain alive until all of their arrays and coordinate vectors
-have been copied. Shared artifact tokens are released once.
+bounded chunks, observe cancellation, and publish only after validation. Shared
+artifact tokens are released once.
 
 Reopening restores each scripted job's last observation and reads its directory on the project connection. If the worker never received the submission, Activity records that outcome. A detached job can continue through a disconnect. The worker reports a successful run as running until its published receipt becomes visible on the worker's host. A checkpoint resume uses a new job identity and the line and path from the current worker reply.
 
@@ -184,14 +175,13 @@ assets. Local projects connect to a sibling worker over pipes. `Imaging`
 requests a windowed JPEG up to 512 pixels across while moving. Each pane keeps
 its newest wanted index while a JPEG is in flight. Once the index settles, the
 pane requests float32 samples at its displayed size. Moving again supersedes
-that lossless request immediately. Before/after curtain previews in **Correct**
-and **Align** dispatch both halves together as float32 on their displayed grid
-without a separate JPEG pass, and reuse shared coordinate vectors when both
-sides have the same shape and axes. When zoom makes a finer sampling stride
+that lossless request immediately. When zoom makes a finer sampling stride
 visible, the pane requests the visible row and column bounds on the same
 channel. Its whole-plane texture stays available for the background and
 thumbnails. The detail texture and the probe share those source bounds.
-Compare combines detail only when both sides have the same sample grid.
+Compared results each read their own slice at the same place in the scan, by
+their slice coordinates, so a trial of a few slices lines up with the whole
+volume. Difference subtracts only two results that share a sample grid.
 
 The engine's stdout reader consumes and acknowledges pixel blocks before
 handing a complete frame to the decoder. The reader sizes the credit window
@@ -228,16 +218,9 @@ other field holds an edit.
 View undo/redo restores display state without rewinding parameter forms
 or scientific jobs.
 
-Slice and center-sweep previews retain their fixed spatial axis. Sweep navigation
-indexes the explicit center-coordinate vector. Region products retain three fixed
-planes and physical bounds without being relabeled as a volume. Correction
-previews retain independently registered before/after arrays and their different
-units and domains; selecting the other array resets the display window.
-During a temporary preview, the source asset remains selected. Completion of an
-unrelated durable job appends its result without retargeting the active controls;
-a finished recipe whose input scan is still selected opens the resulting volume
-in **Explore**.
-Measurements require a durable result identity and are disabled on temporary data.
+A finished job's result joins the project without retargeting the active
+controls. Measurements belong to a result's identity, slice index and physical
+coordinate frame.
 
 Volume uploads and ray-cast resolution are bounded. An unchanged camera and
 transfer function reuse the rendered volume frame. Interaction uses reduced

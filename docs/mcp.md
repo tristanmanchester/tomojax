@@ -102,10 +102,26 @@ A running Studio serves a second MCP server, on a local port, whose tools act on
 
 | Tool | What it does |
 | --- | --- |
-| `studio_snapshot` | What the window shows, as an indented outline: each control's role, its key in brackets, its words, value and state |
+| `studio_snapshot` | What the window shows, as an indented outline: each control's role, its key in brackets, its words, value and state. `under` limits the outline to one control and what it holds; words longer than 240 characters are shortened unless `full` is true |
 | `studio_act` | Act on a control by its key: `click`, `focus`, `set_value`, `type`, `key` (such as `enter` or `mod+k`, where `mod` is ⌘ on macOS and Ctrl elsewhere), `expand`, `collapse`, `increment`, `decrement` or `scroll_into_view` |
-| `studio_wait` | Wait until text or a control appears, or with `gone`, until it disappears |
+| `studio_wait` | Wait until text or a control appears, or with `gone`, until it disappears. With both `key` and `text`, it waits for the text inside that control |
 | `studio_picture` | A PNG of the window once it has stopped moving |
+| `studio_items` | The open project's scans with their recipes and results (how much of the scan, how far through the recipe, made or being made), its recipes and its recent runs, each with a link |
+| `studio_open` | Show what a link points at, at the view it names; a link to something since deleted says so |
+
+Keys that an agent needs to find again are predictable: a result's row on a scan's page is `result-row-<name>`, with its **Open** button `open-result-<name>`, where `<name>` is the result's name in lower case with dashes for spaces and punctuation.
+
+Links name the project and use its stable ids, so they keep pointing at the same thing after a rename:
+
+```text
+tomojax-studio://<project>/scan/<scan id>
+tomojax-studio://<project>/result/<result key>?plane=axial&slice=1081&window=0.01,0.36
+tomojax-studio://<project>/compare/<result key>,<result key>?plane=axial&slice=1081
+tomojax-studio://<project>/recipe/<recipe id>?step=<step id>
+tomojax-studio://<project>/run/<run id>
+```
+
+A result's key comes from the scan as it was read, the settings of every step that made it, and how much of the scan it covers, so the same result made again has the same key. `plane`, `slice` and `window` are optional. A link opens through `studio_open` or `tomojax-studio control open`; Studio does not register itself with the desktop to open these links from other programs.
 
 The server listens on 127.0.0.1 only and answers a request only when it carries a bearer token Studio issued. Studio writes the address and a token to `studio-<pid>.json` in your runtime directory (`$XDG_RUNTIME_DIR/tomojax` on Linux), readable by your account alone, and removes the file when it closes. Requests from web pages are refused.
 
@@ -116,6 +132,8 @@ tomojax-studio control snapshot
 tomojax-studio control act '{"action":"click","key":"new-project"}'
 tomojax-studio control wait '{"text":"Project created","timeout_s":30}'
 tomojax-studio control picture --out studio.png
+tomojax-studio control items
+tomojax-studio control open '{"link":"tomojax-studio://…/result/…?plane=axial"}'
 ```
 
 `tomojax-studio --no-window` runs Studio without a screen, with the same state, keys and drawing, for an agent or a test on a machine with no display. It needs a GPU adapter, which can be a software one, and stops on Ctrl+C or SIGTERM.

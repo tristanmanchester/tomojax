@@ -22,7 +22,7 @@ receipt = tj.export("detail.ome.tif", recon, crop=(slice(100, 300), None, None))
 axes = tj.inspect("detail.ome.tif")["contents"]["volume"]["axes"]
 ```
 
-In Studio, select the result in **Explore**, choose a format under **Output**,
+In Studio, open the result, choose a format under **Output**,
 then choose the destination. Review the file count, size and calibration before
 selecting **Queue export**. For a native save, choose **TomoJAX result (.nxs)**.
 
