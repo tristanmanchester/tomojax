@@ -81,7 +81,7 @@ pub(super) fn ways(state: &AppState, step: &RecipeStep) -> El {
         ))
         .child(action_button(
             &format!("add-skip-{id}"),
-            "Add skipping it as a way",
+            "Add a way that skips it",
             false,
             !skip,
             act(RecipeAction::AddSkip(id.clone())),

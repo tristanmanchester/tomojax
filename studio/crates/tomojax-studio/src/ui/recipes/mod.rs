@@ -333,7 +333,7 @@ fn settings_words(operation: &str, way: &Way) -> String {
             if value.is_empty() {
                 name
             } else {
-                format!("{name} {value}")
+                format!("{name}: {value}")
             }
         })
         .collect();
