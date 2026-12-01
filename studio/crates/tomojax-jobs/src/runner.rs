@@ -71,13 +71,15 @@ impl Attempt<'_> {
         if row.pointer("/record/event") == Some(&json!("preview")) {
             let tokens = publication::tokens(&row["record"]["arrays"]);
             self.artifacts.extend(tokens.iter().cloned());
+            // A draining executor deletes its files as it shuts down, so a picture still in
+            // the pipe may name files that are gone: a stopped job keeps no new pictures.
+            if self.lifetime == Lifetime::Draining {
+                return Ok(None);
+            }
             self.previews += 1;
             if self.record_error.is_none() {
                 self.record_error =
                     publication::preview(self.dir, self.number, self.previews, row).err();
-            }
-            if self.lifetime == Lifetime::Draining {
-                return Ok(None);
             }
             for token in tokens {
                 self.internal(json!({"type":"release","artifact":token}))?;
@@ -460,6 +462,55 @@ fn run_script(
 #[cfg(test)]
 mod stalled_tests {
     use super::*;
+
+    /// Rows the executor answers with, in order.
+    struct Scripted(std::collections::VecDeque<Value>);
+
+    impl Executor for Scripted {
+        fn send(&mut self, _: &Value) -> io::Result<()> {
+            Ok(())
+        }
+        fn receive(&mut self, _: Duration) -> io::Result<Option<Value>> {
+            Ok(self.0.pop_front())
+        }
+    }
+
+    #[test]
+    fn a_job_stopped_while_a_picture_is_in_the_pipe_stops_rather_than_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = dir.path().join("job-1");
+        fs::create_dir(&job).unwrap();
+        // Slurm's TERM arrives; the executor's last picture names a file it already deleted.
+        let stop = AtomicBool::new(true);
+        let missing = job.join("work/session/plane.npy");
+        let mut executor = Scripted(
+            [
+                json!({"type": "progress", "request": "job-1.1", "record": {"event": "preview",
+                    "arrays": {"plane": {"type": "npy", "path": missing, "artifact": "a1"}}}}),
+                json!({"type": "error", "request": "job-1.1", "error": {"kind": "canceled"}}),
+            ]
+            .into(),
+        );
+        let mut log = Log::open(&job).unwrap();
+        let mut attempt = Attempt {
+            dir: &job,
+            series_pause: None,
+            stop: &stop,
+            executor: &mut executor,
+            log: &mut log,
+            number: 1,
+            serial: 0,
+            previews: 0,
+            pending: BTreeSet::new(),
+            lifetime: Lifetime::Owned,
+            record_error: None,
+            handles: BTreeSet::new(),
+            artifacts: BTreeSet::new(),
+        };
+        let error = attempt.terminal(&json!("job-1.1"), true).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Interrupted, "{error}");
+        assert!(!job.join("preview").exists());
+    }
 
     #[test]
     fn a_stopped_slurm_job_runs_again_only_after_saving_progress() {
