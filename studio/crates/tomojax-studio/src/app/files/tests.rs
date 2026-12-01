@@ -79,11 +79,17 @@ fn a_path_typed_while_a_folder_loads_stays_and_is_where_open_goes() {
     state.files.path = TextEdit::new(&typed);
     answer(&mut state);
     assert_eq!(state.files.path.text, typed);
-    // Open goes to what was typed, not the folder listed.
+    // Open goes to what was typed, not the folder listed. macOS reaches its temporary
+    // folder through a link (/var to /private/var), which the listing resolves.
     state.dispatch_file_action(Action::Accept, &mut tx);
     answer(&mut state);
-    assert_eq!(
-        state.files.listing.as_ref().unwrap().path.to_string(),
-        typed
-    );
+    let listed = state
+        .files
+        .listing
+        .as_ref()
+        .unwrap()
+        .path
+        .lexical()
+        .canonicalize();
+    assert_eq!(listed.unwrap(), inner.canonicalize().unwrap());
 }
