@@ -328,6 +328,9 @@ pub fn peek(path: &Path) -> Result<Value> {
         metadata::native_format(&file).map_err(anyhow::Error::msg)?;
         let mut groups = vec![(String::new(), file.group("/")?)];
         let mut visited = Vec::new();
+        // A member that cannot be opened, such as an external link to a missing or locked
+        // file, is named with HDF5's reason rather than left out without a word.
+        let mut unreadable = BTreeMap::new();
         while let Some((prefix, group)) = groups.pop() {
             let info = group.loc_info()?;
             if visited.contains(&(info.fileno, info.token)) {
@@ -336,21 +339,27 @@ pub fn peek(path: &Path) -> Result<Value> {
             visited.push((info.fileno, info.token));
             for name in group.member_names()? {
                 let member = format!("{prefix}/{name}");
-                if let Ok(child) = group.group(&name) {
-                    groups.push((member, child));
-                } else if let Ok(data) = group.dataset(&name) {
-                    datasets.insert(member, json!({"shape":data.shape(),"dtype":data.dtype()?.to_descriptor()?.to_string()}));
+                let opened = group.loc_type_by_name(&name).and_then(|kind| match kind {
+                    hdf5::LocationType::Group => group.group(&name).map(|child| {
+                        groups.push((member.clone(), child));
+                    }),
+                    hdf5::LocationType::Dataset => group.dataset(&name).and_then(|data| {
+                        let dtype = data.dtype()?.to_descriptor()?.to_string();
+                        datasets
+                            .insert(member.clone(), json!({"shape":data.shape(),"dtype":dtype}));
+                        Ok(())
+                    }),
+                    _ => Ok(()),
+                });
+                if let Err(error) = opened {
+                    unreadable.insert(member, error.to_string());
                 }
             }
         }
+        Ok(json!({"type":"peek","datasets":datasets,"unreadable":unreadable}))
     } else {
-        return Err(std::io::Error::new(
-            ErrorKind::InvalidData,
-            "expected a directory or HDF5 file",
-        )
-        .into());
+        Err(std::io::Error::new(ErrorKind::InvalidData, "expected a directory or HDF5 file").into())
     }
-    Ok(json!({"type":"peek","datasets":datasets}))
 }
 
 #[cfg(test)]
@@ -394,12 +403,22 @@ mod tests {
         drop((entry, master));
 
         let peeked = peek(&tmp.path().join("scan.nxs")).unwrap();
+        // First, so that a link that could not be read says why.
+        assert_eq!(peeked["unreadable"], json!({}));
         assert_eq!(
             peeked["datasets"],
             json!({
                 "/entry/imaging/data": {"shape": [5, 3, 4], "dtype": "uint16"},
                 "/entry/rotation_angle": {"shape": [5], "dtype": "float64"},
             })
+        );
+        // A link whose file is gone is named, with why it could not be read.
+        fs::remove_file(tmp.path().join("imaging.h5")).unwrap();
+        let peeked = peek(&tmp.path().join("scan.nxs")).unwrap();
+        assert!(peeked["datasets"].get("/entry/imaging/data").is_none());
+        assert!(
+            peeked["unreadable"]["/entry/imaging"].is_string(),
+            "{peeked}"
         );
     }
 
