@@ -26,7 +26,9 @@ pub(super) fn size(state: &AppState, steps: &[(Step, Value)]) -> Estimate {
     ))
 }
 
-/// How long the last completed run of the same recipe, input and resources took, in ms.
+/// How long the last completed run of the same recipe, input and resources took, in ms. The
+/// time limit is left out of the comparison: it decides when Slurm stops a run, not how fast
+/// the run goes, and changing it is exactly when this estimate is needed.
 pub(super) fn last_run_ms(
     state: &AppState,
     scan: &Asset,
@@ -46,12 +48,20 @@ pub(super) fn last_run_ms(
                 || job.parameters != params
                 || input.asset != scan.id
                 || input.open_parameters != opened
-                || job.script.as_ref()?.resources != *resources.as_ref().ok()?
+                || pace(&job.script.as_ref()?.resources) != pace(resources.as_ref().ok()?)
             {
                 return None;
             }
             job.finished?.checked_sub(job.started?).filter(|ms| *ms > 0)
         })
+}
+
+/// The resources that decide how fast a run goes: all but its time limit.
+fn pace(resources: &Option<Resources>) -> Option<Resources> {
+    resources.clone().map(|resources| Resources {
+        time_minutes: None,
+        ..resources
+    })
 }
 
 pub(super) fn takes(
@@ -143,6 +153,45 @@ mod tests {
             takes(&state, &scan, &[], &Ok(None)),
             Err("Known after a run like this")
         );
+    }
+
+    #[test]
+    fn shortening_only_the_time_limit_keeps_the_estimate_and_warns() {
+        let (_dir, mut state) = crate::ui::tests::viewing_state();
+        let project = state.project.as_mut().unwrap();
+        let scan = project.document.assets[0].clone();
+        let steps = studio_core::recipe::steps_to_run(&scan.kind, |_| json!({}));
+        let asked = |minutes| Resources {
+            gpus: Some(1),
+            cores: Some(8),
+            time_minutes: Some(minutes),
+            ..Default::default()
+        };
+        let mut job = crate::project::Job::new(
+            RUN,
+            studio_core::recipe::run_parameters(&steps),
+            vec![project.capture(&scan.id).unwrap()],
+        );
+        let mut script = crate::project::script::Script::build(&job, false, String::new(), None);
+        script.as_mut().unwrap().resources = Some(asked(60));
+        job.script = Some(script.unwrap());
+        job.inputs[0].open_parameters = crate::app::recipe::effective_open(&scan);
+        job.status = JobStatus::Completed;
+        job.started = Some(0);
+        job.finished = Some(3 * 60 * 1000);
+        project.document.jobs.push(job);
+        let one_minute = Ok(Some(asked(1)));
+        assert_eq!(
+            takes(&state, &scan, &steps, &one_minute),
+            Ok("About 3 min, as last time".into())
+        );
+        assert!(time_limit_warning(&state, &scan, &steps, &one_minute).is_some());
+        // Another size of request is another kind of run.
+        let other = Ok(Some(Resources {
+            cores: Some(16),
+            ..asked(1)
+        }));
+        assert!(takes(&state, &scan, &steps, &other).is_err());
     }
 
     #[test]
