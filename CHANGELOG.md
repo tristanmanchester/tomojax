@@ -1,29 +1,44 @@
 # Changelog
 
-## 1.0.0rc16 (2026-12-01)
+## Unreleased
 
 - Joint alignment bins raw projections on the device as they are corrected.
   CUDA fits reuse the working volume across view batches. Larger fits can
   distribute the cubic backprojection by voxel slab and use a second GPU
   during linearization, line search and pose refinement.
+
 - Studio has a **Scans** page and a **Recipes** page in place of Process. A recipe is a list of steps you build: add a step from TomoJAX's list, switch it off, move it within its group, keep what it produces, and do it more than one way, skipping it being one of the ways. **Vary** gives a setting several values, one way each, and **What a run makes** lists every combination, which you can tick off. On the Scans page a run reads as a sentence: which recipe, how much of the scan (the middle slices, every few slices, a range, or the whole scan), how far through the recipe, and whether it runs in the session or in the queue. **Run** says how many results it makes and how many exist already, and makes only the new ones; each result is named by its ways and carries a record of what made it. The scan's results are listed with how much, how far, when, size and state. **What was read** shows the frames, what the file records, the geometry to use where the file is silent, and a centre of rotation you can pin so runs stop fitting it.
+
 - Studio opens version 3 projects as version 4. Each distinct set of a scan's old settings becomes a recipe, a variant becomes its scan with that recipe, and each result of an old recipe run keeps a record of what made it. Studio no longer opens projects of version 2 or earlier.
+
 - Processing settings no longer preview as you edit them; run the middle slices in the session instead. The interactive previews of **One operation** stay.
+
 - The worker's `submit` takes `session: true` to run a job in the session's executor, and a script line marked `"publish": true` is a result of its own, listed under `results` in the receipt.
+
 - Studio starts a session only when something asks to compute: **Run** in the session, which now starts one and waits for it, or opening **One operation**. Reopening a project, on any page, holds no GPU.
+
 - After **Set up TomoJAX…** accepts a checked Python or launcher for the open project, **Start session** uses it straight away; before, Studio had to be reopened.
+
 - The Scans page says how long a run like the one asked took last time, and both it and the job resource form warn when the time limit would stop the run.
+
 - Studio's window picture for agents no longer comes back as one colour while the 3D view is timed.
+
 - The setup review describes the session the connection's own launcher asks for, rather than the site's default.
+
 - A path typed in the file browser while a folder is still loading stays as typed, and **Import** opens it first.
+
 - Times show in the computer's own time zone, and **Recent** lists a project made on a connection by its name.
+
+## 1.0.0rc16 (2026-12-01)
 
 - Fourier slab reads on CUDA deliver progress to the calling thread. An exception raised by the observer stops the reconstruction, including an out-of-memory exception.
 
 - A full Fourier reconstruction through Studio now reuses each GPU's FFT plan across slabs and reads corrected rows as it goes. Checking a raw scan for checkpoint reuse no longer triggers a full detector-row fit.
+
 - Fixed-iteration axial FISTA with an explicit TV weight calibrates whole volumes and trial slices from the same acquisition-wide sample. A trial holds only its contributing band of detector rows and TV neighbors.
 
 - A Slurm job stopped before its work began, while it still waited for TomoJAX to start, runs again when Slurm requeues it. Before, it ended with the message about raising the time limit, which applies only to a job stopped after it began without saving progress.
+
 - An agent driving Studio's window sends Studio's shortcuts as `mod+k`: ⌘K on macOS and Ctrl+K elsewhere. A letter key types its small letter unless Shift is held. Before, `ctrl+k` was the documented example, which on a Mac is Control+K and does not open the command palette.
 
 - On macOS, the CLI and Studio can again reconstruct directly into a NeXus file. They identify the output from its open file descriptor when checking it against live inputs.
@@ -47,15 +62,25 @@
 - Studio validates reconstruction settings against the selected scan. Ring correction previews reuse the detector rows read for a new fit.
 
 - Published the worker contract for slice selection, durable result records, fit reuse and memory estimates for recipe runs. Fit reuse and result records are reserved in the schema and rejected by the current executor.
+
 - Changing only a run's time limit keeps **Takes** and the warning that Slurm would stop the run before it finishes. Before, a shorter limit hid both, as the last run like this was looked up by the whole resource request.
+
 - A Slurm job stopped at its time limit runs again only when it saved progress in that attempt; one that saved nothing ends and says to raise the time limit. Before, a job with a one-minute limit requeued itself until cancelled, holding a GPU each time. Slurm's warning before the limit is now a fifth of a short limit rather than five minutes, so a short job is no longer stopped as it starts.
+
 - A session that stops before TomoJAX is ready, as when a saved connection's Python is missing, is no longer started again and again: the location chip reads **session did not start**, gives the cause, and offers **Set up TomoJAX…** and **Start session**. A session that was running and then ended still restarts by itself.
+
 - A queued job reads as waiting: **Activity** lists it under **Waiting to start**, its button counts it as queued, and the recipe steps of a queued run say **Queued** instead of **Running**.
+
 - After **Connect to a computer** checks a new connection, the **New project** dialog lists that connection among the locations, chosen, instead of naming it only in the results folder's label.
+
 - An agent can drive Studio. A running Studio serves MCP tools on a local port that read the window as a screen reader does (`studio_snapshot`), act on a control by its key (`studio_act`), wait for text or a control (`studio_wait`) and return a picture (`studio_picture`), with a token per session and a connection file only your account can read. `tomojax-studio control` calls the same tools from a shell, and `tomojax-studio --no-window` runs Studio with no screen for agents and tests.
+
 - **Install matching TomoJAX** works on a login host without `uv` on its path and with a small home quota, as at Diamond: Studio loads `uv` from an environment module or fetches it with the host's `python3`, installs into the folder chosen under **Install in** with uv's cache and any downloaded Python kept there too, and says plainly when that folder runs out of room. The connection remembers the folder for the next version.
+
 - On a Slurm connection the interactive session starts when something first needs to compute (a step's settings or previews, or an agent's tool), not on connecting, so browsing and viewing hold nothing on the cluster. A new connection's session is a small share of one GPU node rather than one CPU core and 2 GB. The location chip shows the session as the job it is, with its size, time limit and **Stop session**, and the setup screen says in words what it found ("wilson can queue jobs on Slurm and has no GPU itself. Studio asks the queue for a small session (…) the first time you try a setting").
+
 - An agent can set up or repair a connection. `tomojax mcp` adds `connection_probe` (platform, GPUs, Slurm partitions the account may use, Python, TomoJAX, `uv` and room on the first host), `connection_try`, `connection_run` (a command on the far host), `connection_test_job` (a tiny job that imports TomoJAX on a compute node and reports what it saw) and `connection_save`, each also a `tomojax-worker connect NAME` option. None starts a login; an expired one comes back as `login_needed`.
+
 - **Ask an agent** opens your own Claude Code or Codex in a terminal with Studio's window tools and TomoJAX's data, job and connection tools for that session, and a first message saying what you were doing and what went wrong. It is on the connection screens, beside a connection failure, on a failed job and in the command palette (Ctrl+Shift+A). Studio reads whether each agent is installed and signed in from its files and runs neither to find out. **Copy prompt** gives the same message with how to add the tools to another agent.
 
 ## 1.0.0rc15 (2026-12-01)
