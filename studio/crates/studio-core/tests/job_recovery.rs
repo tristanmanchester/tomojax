@@ -234,12 +234,18 @@ fn a_runs_results_become_assets_with_their_records() {
         .find(|l| l["id"].as_str().unwrap().ends_with("-align"))
         .unwrap()["id"]
         .clone();
-    let results: Vec<_> = expansion
+    let mut results: Vec<_> = expansion
         .results
         .iter()
         .map(|planned| json!({"line": planned.line, "type": "dataset", "product": "reconstruction", "method": "fourier",
             "path": planned.path, "arrays": {}, "manifest": {"operation": "reconstruct", "parameters": {}, "inputs": []}}))
         .collect();
+    // An executor that keeps records says what made the first result itself (protocol E4).
+    let first = &expansion.results[0];
+    results[0]["made"] = json!({"run_id": run.id, "steps": first.steps, "key": first.key,
+        "extent": first.extent, "source": {"path": input.path, "name": input.name, "open": input.open_parameters},
+        "found": {}, "versions": {"tomojax": "1.0.0rc17"}, "devices": ["cuda:1"],
+        "resources": null, "started": 1000, "took": 159000});
     let reading: Reading = serde_json::from_value(json!({
         "directory": p.job_directory(&id), "launcher": "inline", "state": "completed", "detail": "",
         "cancel_requested": false, "offset": 10, "receipt": {"results": results},
@@ -265,6 +271,16 @@ fn a_runs_results_become_assets_with_their_records() {
             .path
             .lexical()
             .ends_with(format!("{}/Fourier · 4 slices.nxs", input.name))
+    );
+    let kept = made[0].made.as_ref().unwrap();
+    assert_eq!(
+        (kept.took, kept.devices.as_slice()),
+        (Some(159000), &["cuda:1".to_owned()][..])
+    );
+    assert_eq!(
+        kept.key(),
+        first.key,
+        "the executor's record keeps Studio's key"
     );
     let record = made[1].made.as_ref().unwrap();
     assert_eq!(record.run_id, run.id);

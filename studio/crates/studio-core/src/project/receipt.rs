@@ -60,6 +60,10 @@ pub struct Product {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Made {
     pub line: String,
+    /// What made it, as the executor recorded it in the file (protocol E4); from the job's
+    /// own plan when the executor keeps no records.
+    #[serde(default)]
+    pub made: Option<crate::recipe::record::Record>,
     #[serde(flatten)]
     pub product: Product,
 }
@@ -217,7 +221,10 @@ impl Made {
             .position(|p| p.line == self.line)
             .ok_or("The job published a result it did not plan")?;
         let id = format!("result-{}-{index}", job.id);
-        let made = record(job, &job.planned[index]);
+        let made = self
+            .made
+            .clone()
+            .unwrap_or_else(|| record(job, &job.planned[index]));
         let planned = &mut job.planned[index];
         planned.asset = Some(id.clone());
         match &self.product.output {

@@ -488,10 +488,18 @@ impl<'a> Script<'a> {
         }
     }
 
-    /// The record the executor writes into the file, once it keeps records (protocol E4).
+    /// What the executor records with the result, in its file and in `files.made`, when it
+    /// keeps records (protocol E4): the run, each step and way, the result's key, the scan as
+    /// read, and how much of it.
     fn record_field(&self, operation: &mut Value, planned: &Planned) {
         if self.target.fit_store {
-            operation["result"] = json!({"run_id": self.run.id, "steps": planned.steps.iter().map(|s| json!({"operation": s.operation, "way": s.way, "settings": s.settings})).collect::<Vec<_>>()});
+            operation["result"] = json!({
+                "run_id": self.run.id,
+                "steps": planned.steps,
+                "key": planned.key,
+                "source": self.source(),
+                "extent": planned.extent,
+            });
         }
     }
 
@@ -914,6 +922,10 @@ mod tests {
         let last = &kept.lines.last().unwrap()["command"]["operation"];
         assert_eq!(last["result"]["run_id"], json!(run.id));
         assert_eq!(last["result"]["steps"][1]["way"], "Centre only");
+        // The executor keeps Studio's key, the scan as read and the extent verbatim.
+        assert_eq!(last["result"]["key"], json!(kept.results[0].key));
+        assert_eq!(last["result"]["extent"], json!({"type": "whole"}));
+        assert_eq!(last["result"]["source"]["name"], "k11-52567");
     }
 
     #[test]

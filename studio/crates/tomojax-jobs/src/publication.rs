@@ -196,6 +196,10 @@ pub fn published(
         "info": {"summary": output["info"]["summary"]},
         "manifest": output["manifest"],
     });
+    // The executor's record of what made the result, as written into its file.
+    if !product["made"].is_null() {
+        result["made"] = product["made"].clone();
+    }
     let first = paths[0].as_str().unwrap_or_default();
     if first.ends_with(".nxs") {
         let arrays = stored(Path::new(first))?;
@@ -282,7 +286,8 @@ mod tests {
         };
         let line = json!({"id": "j.4-reconstruct", "publish": true});
         let output = json!({
-            "value": {"type": "files", "paths": ["/r/scan/Fourier · 20 slices.nxs"]},
+            "value": {"type": "files", "paths": ["/r/scan/Fourier · 20 slices.nxs"],
+                "made": {"run_id": "run-1", "key": "ab12", "took": 38000}},
             "info": {"summary": {"method": "fourier"}, "arrays": {"x": {"type": "npy", "artifact": "a"}}},
             "manifest": {"operation": "reconstruct", "inputs": [{"type": "member", "handle": "j.2-align", "member": "scan"}]},
         });
@@ -292,6 +297,8 @@ mod tests {
         assert_eq!(result["product"], "reconstruction");
         assert_eq!(result["method"], "fourier");
         assert_eq!(result["arrays"]["volume"]["shape"], json!([20, 8, 8]));
+        // The executor's record of what made it travels with the result.
+        assert_eq!(result["made"]["key"], "ab12");
         assert!(result["info"].get("arrays").is_none());
         assert_eq!(
             result["manifest"]["inputs"][0],
@@ -301,6 +308,7 @@ mod tests {
         let result = published(&line, &tiffs, &stored).unwrap();
         assert_eq!(result["type"], "files");
         assert_eq!(result["paths"][1], "/r/scan/a.json");
+        assert!(result.get("made").is_none());
         let handle =
             json!({"value": {"type": "reconstruction", "handle": "h"}, "info": {}, "manifest": {}});
         assert!(published(&line, &handle, &stored).is_err());
