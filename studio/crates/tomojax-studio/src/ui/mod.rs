@@ -323,6 +323,11 @@ fn tick_box(state: &AppState, asset: &AssetView) -> El {
         .border(1., if ticked { forest() } else { line() })
         .hover(forest().alpha(0.1))
         .on_press_tx(move |s: &mut AppState, tx| {
+            // The open scan or result is in the comparison already: its tick keeps it, so
+            // ticking it and then another compares the two.
+            if s.model.selected_assets.len() == 1 && s.model.selected_assets.contains(&id) {
+                return;
+            }
             s.dispatch(
                 UiAction::SelectAsset {
                     id: id.clone(),
