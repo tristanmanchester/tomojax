@@ -2038,8 +2038,8 @@ fn a_new_project_lives_in_the_folder_the_save_dialog_names() {
     }
 }
 
-/// Prepare and Reconstruct as a user sees them once TomoJAX is ready: a simulated scan,
-/// the operation's form validated by the worker, and its projection and sinogram on screen.
+/// Scans and One operation as a user sees them once TomoJAX is ready: a simulated scan,
+/// its run or the operation's form checked by the worker, and its frames on screen.
 #[test]
 #[ignore = "runs a real worker; tools/verify_studio.py captures each workspace"]
 fn ready_workspace_capture() {
@@ -2081,7 +2081,7 @@ fn ready_workspace_capture() {
     state.model.active_asset = Some(id.clone());
     state.model.selected_assets.insert(id);
     let (workspace, operation) = match scene.as_str() {
-        "prepare" => (Workspace::Reconstruct, "correct"),
+        "scans" => (Workspace::Scans, "reconstruct"),
         "reconstruct" => (Workspace::Reconstruct, "reconstruct"),
         other => panic!("unknown scene {other}"),
     };

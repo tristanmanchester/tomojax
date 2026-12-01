@@ -19,7 +19,7 @@ STUDIO_BINARY = os.environ.get("TOMOJAX_TEST_STUDIO")
 
 def test_fixture_registers_a_scan_and_two_distinct_volumes(tmp_path: Path) -> None:
     projects = verify_studio.write_fixture(tmp_path / "fixture")
-    assert set(projects) == {"prepare", "reconstruct", "explore", "compare", "jobs"}
+    assert set(projects) == {"scans", "recipes", "reconstruct", "explore", "compare", "jobs"}
     for label, project in projects.items():
         document = msgspec.json.decode(
             (project / "project.tomojax.json").read_bytes(), type=dict[str, object]
@@ -155,7 +155,7 @@ def test_native_studio_captures_all_six_views(
     )
     assert not (tmp_path / "user-settings.json").exists()
     assert not (tmp_path / "user-project").exists()
-    expected = {"start", "prepare", "reconstruct", "explore", "compare", "jobs"}
+    expected = {"start", "scans", "recipes", "reconstruct", "explore", "compare", "jobs"}
     assert {p.name for p in output.iterdir()} == {
         "manifest.json",
         *(f"{key}.png" for key in expected),

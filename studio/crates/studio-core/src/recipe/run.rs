@@ -46,6 +46,28 @@ impl Extent {
     pub fn is_whole(self) -> bool {
         self == Self::Whole
     }
+
+    /// The extent as it applies to a scan of `rows` detector rows: more middle slices than
+    /// the scan has are the whole scan, and a range ends at its last row. A range that starts
+    /// past the last row is refused.
+    pub fn within(self, rows: Option<u32>) -> Result<Self, String> {
+        let Some(rows) = rows.filter(|&r| r > 0) else {
+            return Ok(self);
+        };
+        match self {
+            Self::Middle { count } if count >= rows => Ok(Self::Whole),
+            Self::Range { start, .. } if start >= rows => Err(format!(
+                "This scan has {rows} slices, numbered 0 to {}",
+                rows - 1
+            )),
+            Self::Range { start, stop } if start == 0 && stop >= rows => Ok(Self::Whole),
+            Self::Range { start, stop } => Ok(Self::Range {
+                start,
+                stop: stop.min(rows),
+            }),
+            other => Ok(other),
+        }
+    }
 }
 
 fn ordinal(n: u32, unit: &str) -> String {
@@ -126,6 +148,41 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_extent_fits_the_scan_it_applies_to() {
+        let rows = Some(16);
+        assert_eq!(Extent::Middle { count: 20 }.within(rows), Ok(Extent::Whole));
+        assert_eq!(
+            Extent::Middle { count: 4 }.within(rows),
+            Ok(Extent::Middle { count: 4 })
+        );
+        assert_eq!(
+            Extent::Range { start: 8, stop: 40 }.within(rows),
+            Ok(Extent::Range { start: 8, stop: 16 })
+        );
+        assert_eq!(
+            Extent::Range { start: 0, stop: 40 }.within(rows),
+            Ok(Extent::Whole)
+        );
+        assert!(
+            Extent::Range {
+                start: 16,
+                stop: 20
+            }
+            .within(rows)
+            .is_err()
+        );
+        assert_eq!(
+            Extent::Every { stride: 5 }.within(rows),
+            Ok(Extent::Every { stride: 5 })
+        );
+        // A scan whose rows are not known yet is asked as written.
+        assert_eq!(
+            Extent::Middle { count: 20 }.within(None),
+            Ok(Extent::Middle { count: 20 })
+        );
+    }
+
     use super::*;
 
     #[test]

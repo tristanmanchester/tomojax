@@ -165,10 +165,13 @@ pub fn prepare(
             line["channel"] = json!(format!("{}.{}", job_id(dir)?, channel));
         }
         let runs = line["command"]["type"] == "run";
+        // A recipe's result is written where Studio named it, again on a requeue.
+        let published = line["publish"] == true;
         let Some(operation) = line.pointer_mut("/command/operation") else {
             continue;
         };
         if runs
+            && !published
             && operation["type"] == "reconstruct"
             && (index + 1 == count || !operation["path"].is_null())
         {
@@ -180,7 +183,7 @@ pub fn prepare(
             operation["path"] = json!(path);
             operation["force"] = json!(false);
         }
-        if matches!(operation["type"].as_str(), Some("save" | "export")) {
+        if !published && matches!(operation["type"].as_str(), Some("save" | "export")) {
             operation["force"] = json!(false);
         }
         if runs && matches!(operation["type"].as_str(), Some("reconstruct" | "align")) {
@@ -236,4 +239,32 @@ pub fn checkpoint_saves(dir: &Path, launcher: Launcher) -> io::Result<Vec<u64>> 
 
 pub fn mark(dir: &Path, name: &str) -> io::Result<()> {
     create_record(&dir.join(name), &true).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_result_line_keeps_its_file_and_a_single_operation_writes_into_the_job() {
+        let dir = Path::new("/jobs/job-1");
+        let reconstruct = |path: Value, publish: bool| {
+            json!({"id": "job-1.1", "publish": publish, "command": {"type": "run",
+                "operation": {"type": "reconstruct", "path": path, "force": true}}})
+        };
+        let mut lines = vec![
+            json!({"id": "job-1.0", "command": {"type": "open", "path": "/data/scan.nxs"}}),
+            reconstruct(json!("/results/scan/FBP · 20 slices.nxs"), true),
+            reconstruct(Value::Null, false),
+        ];
+        prepare(dir, Launcher::Slurm, &mut lines).unwrap();
+        let operation = |i: usize| &lines[i]["command"]["operation"];
+        assert_eq!(operation(1)["path"], "/results/scan/FBP · 20 slices.nxs");
+        assert_eq!(operation(1)["force"], true);
+        assert_eq!(
+            operation(2)["path"],
+            json!(dir.join("work/result/result.nxs"))
+        );
+        assert_eq!(operation(2)["force"], false);
+    }
 }

@@ -110,7 +110,12 @@ pub fn expand(run: &Run, target: &Target<'_>) -> Result<Expansion, String> {
     if branches.is_empty() || branches.iter().all(|b| b.0.is_empty()) {
         return Err("This recipe makes nothing: switch on a step and one of its ways".into());
     }
-    let mut script = Script::new(run, target);
+    let rows = ["projections", "counts"]
+        .iter()
+        .find_map(|k| target.input.arrays.get(*k))
+        .and_then(|a| a.shape.get(1))
+        .and_then(|&r| u32::try_from(r).ok());
+    let mut script = Script::new(run, target, run.extent.within(rows)?);
     let open = script.open();
     for branch in &branches {
         script.branch(recipe, branch, open.clone())?;
@@ -131,6 +136,8 @@ struct Node {
 
 struct Script<'a> {
     run: &'a Run,
+    /// How much of the scan, as it applies to this scan's rows.
+    extent: Extent,
     target: &'a Target<'a>,
     lines: Vec<Value>,
     keys: BTreeMap<String, Node>,
@@ -139,9 +146,10 @@ struct Script<'a> {
 }
 
 impl<'a> Script<'a> {
-    fn new(run: &'a Run, target: &'a Target<'a>) -> Self {
+    fn new(run: &'a Run, target: &'a Target<'a>, extent: Extent) -> Self {
         Self {
             run,
+            extent,
             target,
             lines: vec![],
             keys: BTreeMap::new(),
@@ -275,7 +283,7 @@ impl<'a> Script<'a> {
             );
         }
         let planned = self.result(b, ".nxs", true);
-        let mut operation = json!({"path": planned.path, "slices": self.run.extent.slices(), "include_scan": true, "force": true});
+        let mut operation = json!({"path": planned.path, "slices": self.extent.slices(), "include_scan": true, "force": true});
         self.record_field(&mut operation, &planned);
         let node = self.line(
             "save",
@@ -300,7 +308,7 @@ impl<'a> Script<'a> {
         if place == b.end {
             // An alignment is looked at as the extent's slices, reconstructed directly.
             let planned = self.result(b, ".nxs", false);
-            let mut operation = json!({"method": "fbp", "slices": self.run.extent.slices(), "path": planned.path, "force": true});
+            let mut operation = json!({"method": "fbp", "slices": self.extent.slices(), "path": planned.path, "force": true});
             self.record_field(&mut operation, &planned);
             let node = self.line(
                 "reconstruct",
@@ -314,7 +322,7 @@ impl<'a> Script<'a> {
 
     fn reconstruct(&mut self, b: &mut Branch<'_>, place: usize) -> Result<(), String> {
         let mut operation = settings_object(&b.made[place].settings);
-        operation["slices"] = self.run.extent.slices();
+        operation["slices"] = self.extent.slices();
         if place != b.end {
             let node = self.line(
                 "reconstruct",
@@ -409,7 +417,7 @@ impl<'a> Script<'a> {
         );
         let mut operation = json!({"path": planned.path, "include_scan": true, "force": true});
         if rows {
-            operation["slices"] = self.run.extent.slices();
+            operation["slices"] = self.extent.slices();
         }
         self.record_field(&mut operation, &planned);
         let saved = self.line("save", Self::run("save", operation), Some((node, "self")));
@@ -445,7 +453,7 @@ impl<'a> Script<'a> {
             .filter(|m| !m.settings.is_null())
             .cloned()
             .collect();
-        let key = record::key(&self.source(), &done, self.run.extent);
+        let key = record::key(&self.source(), &done, self.extent);
         let path = self.path(&name, suffix, rows);
         Planned {
             line: String::new(),
@@ -453,7 +461,7 @@ impl<'a> Script<'a> {
             name,
             path,
             steps: made.to_vec(),
-            extent: self.run.extent,
+            extent: self.extent,
             stopped_after,
             found_by: found_by.to_vec(),
             asset: None,
@@ -463,7 +471,7 @@ impl<'a> Script<'a> {
     /// A free result path: `<results>/<scan>/<name> · <extent><suffix>`.
     fn path(&mut self, name: &str, suffix: &str, rows: bool) -> String {
         let folder = self.target.results.join(file_name(&self.target.input.name));
-        let base = file_name(&format!("{name} · {}", self.run.extent.words(rows)));
+        let base = file_name(&format!("{name} · {}", self.extent.words(rows)));
         let mut n = 1;
         loop {
             let file = if n == 1 {
@@ -561,7 +569,15 @@ impl<'r> Branch<'r> {
             end,
             stopped_after,
             found_by: vec![],
-            current: (open, "self"),
+            // A simulation holds the scan it simulated; other inputs are the scan.
+            current: (
+                open,
+                if target.input.kind == "simulation" {
+                    "scan"
+                } else {
+                    "self"
+                },
+            ),
         })
     }
 
@@ -898,6 +914,24 @@ mod tests {
         let last = &kept.lines.last().unwrap()["command"]["operation"];
         assert_eq!(last["result"]["run_id"], json!(run.id));
         assert_eq!(last["result"]["steps"][1]["way"], "Centre only");
+    }
+
+    #[test]
+    fn a_simulation_is_run_on_the_scan_it_holds() {
+        let run = Run::new(
+            &Recipe::usual(),
+            vec!["s".into()],
+            Extent::Whole,
+            None,
+            Where::Queue,
+        );
+        let e = expanded(&run, "simulation", false);
+        let align = e
+            .lines
+            .iter()
+            .find(|l| l["command"]["operation"]["type"] == "align")
+            .unwrap();
+        assert_eq!(align["command"]["operation"]["source"]["member"], "scan");
     }
 
     #[test]

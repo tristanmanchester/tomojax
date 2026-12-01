@@ -155,7 +155,6 @@ def _login_environment(tmp_path: Path, entry: str) -> dict[str, str]:
         manifest = project / verify_studio.PROJECT_MANIFEST
         document = msgspec.json.decode(manifest.read_bytes(), type=dict[str, object])
         document["connection"] = "Beamline"
-        document["version"] = 3
         _ = manifest.write_bytes(msgspec.json.encode(document))
         env["TOMOJAX_STUDIO_INPUT"] = str(project)
     return env

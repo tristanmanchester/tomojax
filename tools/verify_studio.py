@@ -35,11 +35,34 @@ PROJECT_MANIFEST = "project.tomojax.json"
 
 # The start screen has no open project. The remaining views restore saved state.
 PROJECT_VIEWS = {
-    "Prepare": ("scan", "Projection", "correct"),
+    "Scans": ("scan", "Projection", "reconstruct"),
+    "Recipes": ("scan", "Projection", "reconstruct"),
     "Reconstruct": ("scan", "Sinogram", "reconstruct"),
     "Explore": ("aligned", "Volume", "align"),
     "Compare": ("ramp", "Axial", "reconstruct"),
     "Jobs": ("ramp", "Axial", "reconstruct"),
+}
+# The recipe a new project starts with: flats and darks, the centre, and the reconstruction
+# TomoJAX picks for the scan.
+USUAL_RECIPE: dict[str, object] = {
+    "id": "recipe-usual",
+    "name": "Usual treatment",
+    "steps": [
+        {
+            "id": f"step-{operation}",
+            "operation": operation,
+            "on": True,
+            "keep": False,
+            "ways": [
+                {"id": f"way-{operation}", "name": name, "on": True, "do": {"settings": settings}}
+            ],
+        }
+        for operation, name, settings in (
+            ("flat_dark", "Flats and darks", {}),
+            ("align", "Centre only", {"fit": "center"}),
+            ("reconstruct", "Automatic", {}),
+        )
+    ],
 }
 CONNECTION_VIEWS = (
     "connections",
@@ -95,37 +118,35 @@ CONNECTION_VIEWS = (
     "other-data",
 )
 # Workspaces captured again with a running TomoJAX executor, their forms validated.
-READY_VIEWS = ("prepare", "reconstruct")
+READY_VIEWS = ("scans", "reconstruct")
 ACTIVITY_STATES = ("queued", "running", "finished", "failed", "interrupted", "unknown", "cancelled")
 VIEWS = ("start", *(workspace.lower() for workspace in PROJECT_VIEWS))
 # Named scenes (studio/crates/tomojax-studio/src/scenes.rs), each over the saved project
 # it starts from: menus, recipe steps, volume modes, series and the questions Studio asks.
 MENU_VIEWS = {
-    "project-menu": "prepare",
-    "project-settings": "prepare",
-    "run-timed": "prepare",
-    "location-menu": "prepare",
-    "activity": "prepare",
-    "new-project": "prepare",
-    "shortcuts": "prepare",
-    "load-step": "prepare",
-    "load-cone": "prepare",
-    "correct-slice": "prepare",
-    "correct-frames": "prepare",
-    "correct-sinogram": "prepare",
-    "recipe-menu": "prepare",
-    "align-step": "prepare",
-    "align-customise": "prepare",
-    "align-stale": "prepare",
+    "project-menu": "scans",
+    "project-settings": "scans",
+    "location-menu": "scans",
+    "activity": "scans",
+    "new-project": "scans",
+    "shortcuts": "scans",
+    "scans-recipe": "scans",
+    "scans-stop": "scans",
+    "scans-queue": "scans",
+    "scans-results": "scans",
+    "scans-lamino": "scans",
+    "scans-cone": "scans",
+    "recipe-ways": "recipes",
+    "recipe-vary": "recipes",
+    "recipe-add": "recipes",
     "volume-planes": "jobs",
     "volume-3d": "jobs",
     "volume-both": "jobs",
-    "volume-variant": "jobs",
-    "tiff": "prepare",
-    "series": "prepare",
-    "series-review": "prepare",
+    "tiff": "scans",
+    "series": "scans",
+    "series-review": "scans",
     # Closing saves the workspace as a real close does, so it goes last.
-    "project-closed": "prepare",
+    "project-closed": "scans",
 }
 
 
@@ -273,14 +294,15 @@ def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path
             "parameters": {"method": "fbp"} if operation == "reconstruct" else {},
         }
         document: dict[str, object] = {
-            "version": 2,
+            "version": 4,
             "id": "studio-verification",
             "name": "Studio verification",
             "created": 0,
             "modified": 0,
             "assets": assets,
             "jobs": jobs,
-            "recipes": [],
+            "recipes": [USUAL_RECIPE],
+            "runs": [],
             "workspace": state,
         }
         _ = (project / PROJECT_MANIFEST).write_bytes(msgspec.json.encode(document))

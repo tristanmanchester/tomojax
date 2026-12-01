@@ -16,7 +16,6 @@ use crate::ui::model::{PlaneKind, UiAction, VolumeMode, Workspace};
 pub type Scene = (&'static str, fn(&mut AppState));
 
 pub const SCENES: &[Scene] = &[
-    ("prepare", |s| s.set_workspace(Workspace::Scans)),
     ("reconstruct", |s| s.set_workspace(Workspace::Reconstruct)),
     ("explore", |s| s.ui.workspace = Workspace::Explore),
     ("compare", |s| s.ui.workspace = Workspace::Compare),
