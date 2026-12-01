@@ -340,7 +340,12 @@ fn chips(state: &AppState, recipe: &studio_core::recipe::Recipe) -> El {
         .stop_after
         .as_ref()
         .and_then(|id| recipe.steps.iter().position(|s| &s.id == id));
-    let mut chips = row().key("run-steps").gap(6.).flex_wrap().w_full();
+    let mut chips = row()
+        .key("run-steps")
+        .gap(6.)
+        .items_center()
+        .flex_wrap()
+        .w_full();
     for (index, step) in recipe.steps.iter().enumerate() {
         let ways = step.ways_on().count();
         let mut words = format!("{} {}", index + 1, step_title(&step.operation));
