@@ -124,7 +124,7 @@ fn file_facts(scan: &crate::project::Asset) -> El {
     facts
         .child(property(
             "Geometry in the file",
-            geometry_name(recorded_geometry(scan)),
+            recorded_geometry(scan).map_or("Not recorded", geometry_name),
         ))
         .child(property_wrap("File", scan.path.to_string()))
 }
@@ -150,7 +150,7 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
             UiAction::SetGeometryKind(kind.to_owned()),
         ));
     }
-    let hint = if edit.kind == recorded {
+    let hint = if Some(edit.kind.as_str()) == recorded {
         "From the file"
     } else {
         ""
@@ -159,6 +159,10 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
     if !editable {
         geometry = geometry.child(help(
             "A simulated scan keeps the geometry it was made with.",
+        ));
+    } else if edit.kind.is_empty() && recorded.is_none() {
+        geometry = geometry.child(help(
+            "The file doesn't say how this scan was taken. Choose its geometry to run it.",
         ));
     }
     match edit.kind.as_str() {

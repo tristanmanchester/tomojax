@@ -1367,6 +1367,54 @@ fn a_laminography_scan_needs_its_tilt_before_it_runs() {
 }
 
 #[test]
+fn a_scan_whose_file_records_no_geometry_runs_once_one_is_chosen() {
+    use crate::app::scan_facts::geometry_missing;
+    let (_dir, mut state) = scans_state();
+    // What TomoJAX reports for raw frames that record no rotation axis or pixel scale.
+    let id = state.model.active_asset.clone().unwrap();
+    state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap()
+        .inspection = serde_json::json!({
+        "geometry": {"found": false, "type": null},
+        "loading": {"geometry": "not_recorded"},
+    });
+    let mut rt = runtime(state, (1540., 1100.));
+    let scan = |rt: &Runtime<AppState>| rt.state.page_scan().unwrap().clone();
+    rt.update(|s, _| {
+        s.poll();
+    });
+    rt.frame(1. / 60.);
+    let texts: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    let read = texts
+        .iter()
+        .position(|t| t == "Geometry in the file")
+        .unwrap();
+    assert_eq!(texts[read + 1], "Not recorded");
+    // Nothing is chosen for the user, and Run says what it needs.
+    assert_eq!(rt.state.ui.geometry.kind, "");
+    assert!(geometry_missing(&scan(&rt)).is_some());
+    let summary = find(&rt, "run-summary").text.unwrap_or_default();
+    assert!(summary.contains("Choose the scan's geometry"), "{summary}");
+    assert!(!find(&rt, "run-start").focusable);
+    click(&mut rt, "geometry-parallel");
+    rt.update(|s, _| {
+        s.poll();
+    });
+    // The choice is the scan's, and its runs open the file with it.
+    assert!(geometry_missing(&scan(&rt)).is_none());
+    assert_eq!(scan(&rt).opened()["geometry"]["kind"], "parallel");
+}
+
+#[test]
 fn a_pinned_centre_is_the_scans_own_until_it_is_fitted_again() {
     let (_dir, mut state) = scans_state();
     // A detector 101 columns wide with 0.5 mm pixels.
