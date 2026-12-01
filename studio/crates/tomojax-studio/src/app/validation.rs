@@ -60,7 +60,8 @@ enum Next {
 
 #[derive(Default)]
 pub struct Controller {
-    run_grid: Option<(Value, [u64; 3])>,
+    /// The run's planned grid and host bytes, with the settings they were planned for.
+    run_grid: Option<(Value, [u64; 3], u64)>,
     signature: Option<Value>,
     changed_at: Option<Instant>,
     next: Next,
@@ -620,17 +621,26 @@ impl AppState {
     }
 
     pub(crate) fn planned_run_grid(&self) -> Option<[u64; 3]> {
-        let (key, dims) = self.validation.run_grid.as_ref()?;
+        let (key, dims, _) = self.validation.run_grid.as_ref()?;
         (self.run_grid_key()?.eq(key)).then_some(*dims)
     }
 
+    /// The host memory TomoJAX's plan says the run of the active scan needs, in MiB.
+    pub(crate) fn planned_run_memory(&self) -> Option<u64> {
+        let (key, _, bytes) = self.validation.run_grid.as_ref()?;
+        (self.run_grid_key()?.eq(key)).then_some(bytes.div_ceil(1 << 20))
+    }
+
     fn accept_plan(&mut self, plan: &Product) {
-        if let Product::ReconstructionPlan { grid, .. } = plan
+        if let Product::ReconstructionPlan {
+            grid, placement, ..
+        } = plan
             && self.current_step() == Some(studio_core::recipe::Step::Reconstruct)
         {
-            self.validation.run_grid = self
-                .run_grid_key()
-                .map(|key| (key, [grid.nx as u64, grid.ny as u64, grid.nz as u64]));
+            self.validation.run_grid = self.run_grid_key().map(|key| {
+                let dims = [grid.nx as u64, grid.ny as u64, grid.nz as u64];
+                (key, dims, placement.host_bytes)
+            });
         }
         self.validation.view.plan = Some(plan.clone());
         self.validation.view.plan_inputs = self.validation.input_context.clone();

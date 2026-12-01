@@ -1,5 +1,6 @@
 //! The site's advertised capacity and the allocation attached to a job or session.
 mod memory;
+mod recommend;
 pub use crate::session_resources::SessionLauncher;
 pub use memory::{parse_slurm_gb, slurm_gb};
 use serde::{Deserialize, Serialize};

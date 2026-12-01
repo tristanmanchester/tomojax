@@ -8,6 +8,7 @@
 - Connecting through a gateway that can reach the next host by itself, as Diamond's login host reaches wilson, no longer asks for a second login when the connection is new. Saved connections already worked this way.
 - On Linux without the X11 keyboard library, Studio says which library and package to install and exits, instead of panicking with "Library libxkbcommon-x11.so could not be loaded".
 - The sagittal plane of a full-size remote volume opens in about 0.1 s instead of 27 s. A run that writes a volume of 1 GiB or more then writes its side views beside it (the volume averaged over 2 × 2 × 2 and 4 × 4 × 4 voxels, stored so that a sagittal plane is one read), which took about 75 s for a 2160 × 2560 × 2560 volume at Diamond after the result was already open. A sagittal plane at overview resolution comes from them and the probe says it shows the mean of the voxels there; zooming in reads stored voxels.
+- A run on a Slurm connection with no job options of its own asks for one GPU's share of a GPU node (its cores and memory divided by its GPUs) on the partition the interactive session uses, with at least the memory TomoJAX's plan asks for, instead of one CPU core and 2 GB on the first partition listed, where a full scan could not run. At Diamond a full raw DIAD scan (8,000 views of 2160 × 2560) ran on k11 this way, with 1 GPU, 10 cores and the plan's 272 GB, in about 3 minutes.
 
 ## 1.0.0rc14 (2026-11-30)
 

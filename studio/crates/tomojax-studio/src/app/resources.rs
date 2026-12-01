@@ -151,18 +151,31 @@ impl AppState {
             return Ok(None);
         }
         let connection = self.remote_project().unwrap_or("local");
-        let r = self
-            .resources
-            .drafts
-            .get(operation)
-            .or_else(|| {
-                self.preferences
-                    .job_resources
-                    .get(connection)?
-                    .get(operation)
-            })
-            .cloned()
-            .unwrap_or_default();
+        let chosen = self.resources.drafts.get(operation).or_else(|| {
+            self.preferences
+                .job_resources
+                .get(connection)?
+                .get(operation)
+        });
+        // Nobody chose and the connection sets no job options: what the site offers, with
+        // the memory TomoJAX's plan asks for. An export only copies, so it takes the defaults.
+        let r = match chosen {
+            Some(r) => r.clone(),
+            None if self.resources.defaults.is_empty() && operation != "export" => site
+                .recommend(
+                    self.planned_run_memory(),
+                    // The partition the session's launcher names, as written.
+                    Resources::from_options(
+                        &studio_core::resources::SessionLauncher::parse(&self.resources.session)
+                            .resource_options,
+                    )
+                    .ok()
+                    .and_then(|r| r.partition)
+                    .as_deref(),
+                )
+                .unwrap_or_default(),
+            None => Resources::default(),
+        };
         site.resolve(&self.resources.defaults, &r)
             .map(Some)
             .map_err(|e| e.to_string())
