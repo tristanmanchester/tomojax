@@ -16,6 +16,7 @@ pub use registry::Registry;
 mod stream;
 mod supervisor;
 mod terminal;
+mod tools;
 
 pub use auth::{SetupReply, SetupStep, SetupTask};
 pub use config::Profile;
@@ -147,20 +148,38 @@ pub fn connect(
     executable: impl Fn(&Profile) -> Result<String, Failure>,
     askpass: Option<&Path>,
 ) -> Result<i32, Failure> {
-    let draft = matches!(args, [option, flag] if flag == "--profile-stdin" && matches!(option.as_str(), "--login" | "--discover" | "--install-cpu" | "--install-gpu"));
-    let (name, option) = match args {
-        [name] => (name, ""),
-        [option, flag] if draft => (flag, option.as_str()),
-        [name, option] if matches!(option.as_str(), "--check" | "--login" | "--install") => {
-            (name, option.as_str())
-        }
+    const DRAFTS: [&str; 6] = [
+        "--login",
+        "--discover",
+        "--install-cpu",
+        "--install-gpu",
+        "--check",
+        "--probe",
+    ];
+    const SAVED: [&str; 6] = [
+        "--check",
+        "--login",
+        "--install",
+        "--probe",
+        "--test-job",
+        "--save",
+    ];
+    let draft = matches!(args, [option, flag] if flag == "--profile-stdin" && DRAFTS.contains(&option.as_str()));
+    let (name, option, script) = match args {
+        [name] => (name, "", None),
+        [option, flag] if draft => (flag, option.as_str(), None),
+        [name, option] if SAVED.contains(&option.as_str()) => (name, option.as_str(), None),
+        [name, option, script] if option == "--run" => (name, "--run", Some(script.as_str())),
         _ => {
             return Err(Failure::new(
                 Status::Usage,
-                "Usage: tomojax-worker connect NAME [--login | --check | --install]",
+                "Usage: tomojax-worker connect NAME [--login | --check | --install | --probe | --test-job | --save | --run COMMAND]",
             ));
         }
     };
+    if option == "--save" {
+        return save(name);
+    }
     process::handle_signals()?;
     let profile = read_profile(name, draft)?;
     let host = profile
@@ -181,31 +200,14 @@ pub fn connect(
         return Ok(0);
     }
     if matches!(option, "--install" | "--install-gpu" | "--install-cpu") {
-        let login_host = profile.hops().first().map_or(host, String::as_str);
-        let python = deploy::install(
-            route.as_ref(),
-            option != "--install-cpu",
-            profile.envs.as_deref(),
-        )
-        .map_err(|e| {
-            // The installer's own diagnostic already names the alternatives.
-            e.at("Installing TomoJAX", login_host, "")
-        })?;
-        if draft {
-            println!("{}", serde_json::Value::String(python));
-            return Ok(0);
-        }
-        println!("python = {}", toml::Value::String(python));
-        return Ok(0);
+        return install(option, draft, &profile, route.as_ref());
     }
-    if let Some(host) = profile.hops().last() {
-        eprintln!("Checking Studio's helper program on {host}…");
-    }
-    if option == "--discover" {
-        let route = route.ok_or_else(|| Failure::blocked("Enter a remote computer address."))?;
-        let report = discovery::discover(&route, &profile, executable)?;
+    if let Some(report) = tools::report(option, script, route.as_ref(), &profile, &executable)? {
         println!("{report}");
         return Ok(0);
+    }
+    if route.is_some() {
+        eprintln!("Checking Studio's helper program on {host}…");
     }
     let program = executable(&profile)?;
     let mut command = if let Some(route) = &route {
@@ -232,4 +234,36 @@ pub fn connect(
         )),
         other => other,
     }
+}
+
+/// Keep the profile that arrives on stdin, as the setup screen writes it, under `name`.
+fn save(name: &str) -> Result<i32, Failure> {
+    let profile = read_profile(name, true)?;
+    let prior = Profile::load(name).ok();
+    Profile::save(name, prior.as_ref(), &profile)?;
+    println!("{}", serde_json::json!({"saved": name}));
+    Ok(0)
+}
+
+/// Install this release on the first host and print its interpreter: as JSON for a draft
+/// profile, as the profile's `python` line otherwise.
+fn install(
+    option: &str,
+    draft: bool,
+    profile: &Profile,
+    route: Option<&command::Route<'_>>,
+) -> Result<i32, Failure> {
+    let login_host = profile
+        .hops()
+        .first()
+        .map_or("this computer", String::as_str);
+    let python = deploy::install(route, option != "--install-cpu", profile.envs.as_deref())
+        // The installer's own diagnostic already names the alternatives.
+        .map_err(|e| e.at("Installing TomoJAX", login_host, ""))?;
+    if draft {
+        println!("{}", serde_json::Value::String(python));
+    } else {
+        println!("python = {}", toml::Value::String(python));
+    }
+    Ok(0)
 }

@@ -216,6 +216,14 @@ impl Profile {
         &self.ssh
     }
 
+    /// The default Slurm options for this connection's jobs, as separate arguments.
+    pub(super) fn sbatch_options(&self) -> Vec<String> {
+        self.sbatch
+            .as_deref()
+            .and_then(shlex::split)
+            .unwrap_or_default()
+    }
+
     pub(super) fn worker_args(&self) -> Vec<String> {
         let jobs = self.jobs.unwrap_or(if self.ssh.is_empty() {
             Jobs::Inline

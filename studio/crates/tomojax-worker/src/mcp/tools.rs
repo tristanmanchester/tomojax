@@ -43,6 +43,7 @@ pub fn list() -> Vec<Value> {
             .iter()
             .map(|name| super::workflow::tool(name)),
     );
+    tools.extend(super::setup::list());
     tools
 }
 
@@ -55,6 +56,13 @@ pub async fn query(session: &Session, request: Value) -> Result<Value> {
 }
 
 pub async fn call(connections: &Connections, name: &str, args: Value) -> Result<Value> {
+    if super::setup::TOOLS.contains(&name) {
+        let reply = super::setup::call(&connections.name, name, &args).await?;
+        let text = serde_json::to_string_pretty(&reply)?;
+        return Ok(
+            json!({"content":[{"type":"text","text":text}],"structuredContent":reply,"isError":reply["ok"] == false}),
+        );
+    }
     let input = args.get("path").and_then(Value::as_str).map(String::from);
     let (mut data, session, mut content) = if name == "inspect" {
         let (session, inventory) = connections.open(false).await?;

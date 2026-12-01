@@ -143,6 +143,7 @@ tomojax-studio control picture --out studio.png
 | `python` | Run Python on the connected machine with live handles and `tj` in scope |
 | `submit`, `jobs`, `cancel_job` | Start, inspect or cancel a durable job on the connected machine |
 | `download`, `upload` | Transfer a file between the laptop and the connected machine |
+| `connection_probe`, `connection_try`, `connection_run`, `connection_test_job`, `connection_save` | Set up or repair a connection: look at its hosts (platform, GPUs, Slurm partitions, Python, TomoJAX, `uv` and room on the first host), start TomoJAX through it and report the stage that fails, run a command on the far host, queue a tiny job that imports TomoJAX on a compute node, and save it. Each is also `tomojax-worker connect NAME --probe`, `--check`, `--run COMMAND`, `--test-job` or `--save`. None starts a login: an expired one comes back as `login_needed`, and the person logs in from Studio |
 
 Tools that accept `dry_run` report what a call would do without running it: the method and grid a reconstruction would use and its memory estimate, the files an export would create, or the shapes a simulation would produce. Use `describe` before setting expert keys in `config`. A call with a malformed argument returns an error that shows the shape the argument should have, so the agent can correct it on the next try.
 

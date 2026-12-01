@@ -8,8 +8,17 @@ from tests.test_mcp_stdio import connection
 
 pytestmark = pytest.mark.surface
 
-WRITES = {"save", "export", "reconstruct", "control", "python", "cancel_job"}
-READS = {"status", "inspect", "describe", "view", "preview", "jobs"}
+WRITES = {
+    "save",
+    "export",
+    "reconstruct",
+    "control",
+    "python",
+    "cancel_job",
+    "connection_run",
+    "connection_save",
+}
+READS = {"status", "inspect", "describe", "view", "preview", "jobs", "connection_probe"}
 
 
 def test_annotations_and_results_conform(tmp_path):
