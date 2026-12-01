@@ -66,6 +66,7 @@ studio-check: studio-lint
 
 # The worker and application workflows hosted CI runs against the real worker and .venv.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
+[env("TOMOJAX_TEST_PYTHON", justfile_directory() / ".venv/bin/python")]
 studio-workflows:
     cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-jobs --test inline_executor -- --ignored
     cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-worker --test jobs -- --ignored --test-threads=1
