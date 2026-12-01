@@ -44,6 +44,20 @@ pub(super) fn wait(state: &mut AppState, why: &str, done: impl Fn(&AppState) -> 
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+/// The person runs in the session, which asks for one once the connection can start it.
+fn ask_session(state: &mut AppState) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while state
+        .session_waiting()
+        .is_none_or(|w| w == session::SessionWait::Idle)
+    {
+        assert!(Instant::now() < until, "no session was asked for");
+        state.poll();
+        state.want_session();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn snap(state: AppState, name: &str) {
     let (out, size, scale): (PathBuf, String, String) =
         serde_json::from_str(&std::env::var("TOMOJAX_CONNECTION_CAPTURES").unwrap()).unwrap();
@@ -357,9 +371,11 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         |s| s.imaging.plane(4).is_some_and(|p| p.lossless),
     );
     assert!(!state.model.backend.ready);
-    // The scan opens on its Scans page, which runs once the session is up.
+    // The scan opens on its Scans page, with no session until something asks to compute.
     assert_eq!(state.ui.workspace, Workspace::Scans);
     assert!(state.run_preview().is_ok());
+    assert!(!root.join("allocation.pid").exists());
+    ask_session(&mut state);
     assert_eq!(state.imaging.plane(4).unwrap().values[1], 1.);
     assert!(local.join(project::MANIFEST).is_file());
     if scene == "starting" {
@@ -843,6 +859,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     state
         .file_action(Action::Accept, &mut Tx::default())
         .unwrap();
+    ask_session(&mut state);
     if scene == "session-starting" {
         wait(&mut state, "session starting", |s| {
             s.session_waiting() == Some(session::SessionWait::Starting)
