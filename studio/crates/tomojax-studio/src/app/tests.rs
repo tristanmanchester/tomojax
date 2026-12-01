@@ -14,7 +14,21 @@ pub(crate) fn capture_native_viewport(mut state: AppState, path: &Path, size: &s
     render_native_viewport(state, path, size, scale);
 }
 
-pub(crate) fn render_native_viewport(mut state: AppState, path: &Path, size: &str, scale: &str) {
+pub(crate) fn render_native_viewport(state: AppState, path: &Path, size: &str, scale: &str) {
+    // The app draws on its main thread (8 MiB). A test thread has 2 MiB, which a debug
+    // build's shader validation, compiled here when the background warm-up has not
+    // finished, can exhaust below a deep scene exercise.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn_scoped(scope, || draw_native_viewport(state, path, size, scale))
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+}
+
+fn draw_native_viewport(mut state: AppState, path: &Path, size: &str, scale: &str) {
     if let Some(control) = state
         .model
         .validation
