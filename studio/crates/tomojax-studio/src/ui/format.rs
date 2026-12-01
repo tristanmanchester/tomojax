@@ -74,9 +74,14 @@ pub fn platform_name(platform: &str) -> String {
         .join(" · ")
 }
 
-/// A moment in milliseconds since 1970, as a day and time: `28 Nov 09:02`.
+/// A moment in milliseconds since 1970, as a day and time where this computer is:
+/// `28 Nov 09:02`.
 pub fn when(ms: u64) -> String {
     jiff::Timestamp::from_millisecond(ms as i64)
-        .map(|t| t.strftime("%-d %b %H:%M").to_string())
+        .map(|t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%-d %b %H:%M")
+                .to_string()
+        })
         .unwrap_or_default()
 }

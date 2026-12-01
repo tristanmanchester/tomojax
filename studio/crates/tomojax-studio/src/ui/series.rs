@@ -445,10 +445,7 @@ fn tile(
             _ => j.status.title(),
         })
     };
-    let date =
-        jiff::Timestamp::from_millisecond(member.modified_ms.unwrap_or(asset.created) as i64)
-            .map(|t| t.strftime("%-d %b %H:%M").to_string())
-            .unwrap_or_default();
+    let date = crate::ui::when(member.modified_ms.unwrap_or(asset.created));
     let selected = state.series.selected.contains(&index);
     col()
         .key(format!("series-card-{index}"))
