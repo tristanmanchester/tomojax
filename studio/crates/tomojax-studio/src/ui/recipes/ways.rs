@@ -4,7 +4,12 @@ use rune::{El, TextEdit, col, row};
 use serde_json::{Value, json};
 use studio_core::recipe::{Doing, RecipeStep, Way};
 
-use super::super::{chip::chip, controls::*, model::UiAction, tokens::*};
+use super::super::{
+    chip::{bare_switch, chip},
+    controls::*,
+    model::UiAction,
+    tokens::*,
+};
 use super::act;
 use crate::AppState;
 use crate::app::recipes::{RecipeAction, definition, set_by_run, text_of};
@@ -46,8 +51,11 @@ fn way_card(state: &AppState, step: &RecipeStep, way: &Way) -> El {
     let several = step.ways.len() > 1;
     let mut head = row().gap(8.).items_center().w_full();
     if several {
-        head = head.child(
-            switch(&format!("way-on-{way_id}"), "Use this way", way.on, true, {
+        head = head.child(bare_switch(
+            &format!("way-on-{way_id}"),
+            "Use this way",
+            way.on,
+            {
                 let (s_id, w_id, on) = (step_id.clone(), way_id.clone(), !way.on);
                 move |s, tx| {
                     s.dispatch(
@@ -55,9 +63,8 @@ fn way_card(state: &AppState, step: &RecipeStep, way: &Way) -> El {
                         tx,
                     )
                 }
-            })
-            .w(40.),
-        );
+            },
+        ));
     }
     let shown = state
         .ui

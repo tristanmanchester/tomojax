@@ -1471,6 +1471,7 @@ fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
     assert_eq!(recipe(&rt).combinations().len(), 1);
     // A recipe's name is typed in place, and Duplicate makes a copy to change.
     rt.state.ui.recipe.name = rune::TextEdit::new("Rings off and on");
+    rt.state.ui.recipe.named = Some(recipe(&rt).id);
     rt.update(|s, _| {
         s.poll();
     });

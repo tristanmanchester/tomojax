@@ -357,7 +357,9 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         |s| s.imaging.plane(4).is_some_and(|p| p.lossless),
     );
     assert!(!state.model.backend.ready);
-    assert_eq!(state.model.validation.phase, validation::Phase::Waiting);
+    // The scan opens on its Scans page, which runs once the session is up.
+    assert_eq!(state.ui.workspace, Workspace::Scans);
+    assert!(state.run_preview().is_ok());
     assert_eq!(state.imaging.plane(4).unwrap().values[1], 1.);
     assert!(local.join(project::MANIFEST).is_file());
     if scene == "starting" {

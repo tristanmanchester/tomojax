@@ -308,6 +308,20 @@ fn asset_subtitle(state: &AppState, asset: &AssetView) -> String {
             1 => "1 result".to_owned(),
             n => format!("{n} results"),
         }
+    } else if let Some(made) = state
+        .project
+        .as_ref()
+        .and_then(|p| p.document.asset(&asset.id))
+        .and_then(|a| a.made.as_ref())
+    {
+        // A run's result says how much of its scan it is.
+        let rows = made
+            .steps
+            .iter()
+            .rev()
+            .find(|s| !s.settings.is_null())
+            .is_some_and(|s| studio_core::recipe::Group::of(&s.operation).corrects());
+        format!("{} · {}", asset.content, made.extent.words(rows))
     } else if let Some(operation) = &asset.operation {
         format!(
             "{} · {}",

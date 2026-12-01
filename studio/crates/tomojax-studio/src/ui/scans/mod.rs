@@ -427,14 +427,11 @@ fn results(state: &AppState, scan: &crate::project::Asset) -> El {
             .pb(10.)
             .child(strong("Results", 15., ink()))
             .child(label(
-                if rows.is_empty() {
-                    "None yet. Run the recipe to make some.".to_owned()
-                } else {
-                    format!(
-                        "{}, using {}",
-                        rows.len(),
-                        crate::ui::files::file_size(total)
-                    )
+                match (rows.len(), total) {
+                    (0, _) => "None yet. Run the recipe to make some.".to_owned(),
+                    // Nothing is on disk until the first result is made.
+                    (n, 0) => n.to_string(),
+                    (n, bytes) => format!("{n}, using {}", crate::ui::files::file_size(bytes)),
                 },
                 12.,
                 muted(),

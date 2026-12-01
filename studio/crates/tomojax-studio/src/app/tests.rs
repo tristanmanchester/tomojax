@@ -2088,12 +2088,17 @@ fn ready_workspace_capture() {
     state.set_workspace(workspace);
     state.set_operation(operation, None);
     state.refresh_images();
+    // One operation's form is checked by the worker; the Scans page shows the frames read.
+    let checked = workspace == Workspace::Reconstruct;
+    let shown = if checked {
+        state.ui.main_view
+    } else {
+        PlaneKind::Projection
+    };
     drive(&mut state, |s| {
-        s.model.validation.phase == validation::Phase::Valid
-            && s.model
-                .planes
-                .get(&s.ui.main_view)
-                .is_some_and(|p| p.available)
+        (!checked || s.model.validation.phase == validation::Phase::Valid)
+            && s.model.planes.get(&shown).is_some_and(|p| p.available)
+            && s.run_preview().is_ok()
     });
     capture_native_viewport(state, &path, &size, &scale);
 }

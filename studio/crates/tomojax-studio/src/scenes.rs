@@ -61,10 +61,12 @@ pub const SCENES: &[Scene] = &[
     }),
     ("scans-lamino", |s| {
         scans(s);
+        s.ui.geometry.scan = "scan".into();
         s.ui.geometry.kind = "lamino".into();
     }),
     ("scans-cone", |s| {
         scans(s);
+        s.ui.geometry.scan = "scan".into();
         s.ui.geometry.kind = "cone".into();
     }),
     ("recipes", |s| s.set_workspace(Workspace::Recipes)),

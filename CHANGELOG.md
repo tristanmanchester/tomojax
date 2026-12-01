@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc16 (2026-12-01)
 
 - Joint alignment bins raw projections on the device as they are corrected.
   CUDA fits reuse the working volume across view batches. Larger fits can
@@ -10,8 +10,6 @@
 - Studio opens version 3 projects as version 4. Each distinct set of a scan's old settings becomes a recipe, a variant becomes its scan with that recipe, and each result of an old recipe run keeps a record of what made it. Studio no longer opens projects of version 2 or earlier.
 - Processing settings no longer preview as you edit them; run the middle slices in the session instead. The interactive previews of **One operation** stay.
 - The worker's `submit` takes `session: true` to run a job in the session's executor, and a script line marked `"publish": true` is a result of its own, listed under `results` in the receipt.
-
-## 1.0.0rc16 (2026-12-01)
 
 - Fourier slab reads on CUDA deliver progress to the calling thread. An exception raised by the observer stops the reconstruction, including an out-of-memory exception.
 

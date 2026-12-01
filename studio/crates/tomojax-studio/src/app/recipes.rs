@@ -12,6 +12,8 @@ pub struct RecipeEditor {
     pub open_step: Option<String>,
     pub query: rune::TextEdit,
     pub name: rune::TextEdit,
+    /// The recipe whose name `name` holds.
+    pub named: Option<String>,
     /// The menu of steps to add is open.
     pub adding: bool,
     /// Each way's name, by way id.
@@ -233,11 +235,7 @@ impl AppState {
         self.ui.recipe.varying = None;
         self.ui.recipe.fields.clear();
         self.ui.recipe.way_names.clear();
-        self.ui.recipe.name = rune::TextEdit::new(
-            self.shown_recipe()
-                .map(|r| r.name.clone())
-                .unwrap_or_default(),
-        );
+        self.ui.recipe.named = None;
     }
 
     fn add_recipe(&mut self, recipe: Recipe) -> Result<(), String> {
@@ -392,7 +390,12 @@ impl AppState {
             .map(|(way, edit)| (way.clone(), edit.text.trim().to_owned()))
             .filter(|(_, name)| !name.is_empty())
             .collect();
-        let recipe_name = self.ui.recipe.name.text.trim().to_owned();
+        // The name field holds this recipe's name once it has been typed in.
+        let recipe_name = if self.ui.recipe.named.as_deref() == Some(shown.as_str()) {
+            self.ui.recipe.name.text.trim().to_owned()
+        } else {
+            String::new()
+        };
         let Some(recipe) = self
             .project
             .as_mut()

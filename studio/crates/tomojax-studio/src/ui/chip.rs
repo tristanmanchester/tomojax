@@ -35,3 +35,36 @@ pub fn chip(
         .on_press_tx(f)
         .child(strong(title, 12., if selected { forest() } else { ink() }))
 }
+
+/// A switch with no words beside it; its title is what assistive technology reads.
+pub fn bare_switch(
+    key: &str,
+    title: &str,
+    checked: bool,
+    f: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("switch")
+        .label(title)
+        .help(title)
+        .checked(checked)
+        .focusable(true)
+        .focus_ring(2., 2., forest())
+        .h(30.)
+        .items_center()
+        .on_press_tx(f)
+        .child(
+            rune::el()
+                .size(30., 16.)
+                .radius(8.)
+                .fill(if checked { forest() } else { muted() })
+                .child(
+                    rune::el()
+                        .size(12., 12.)
+                        .radius(6.)
+                        .fill(paper())
+                        .absolute(if checked { 16. } else { 2. }, 2.),
+                ),
+        )
+}

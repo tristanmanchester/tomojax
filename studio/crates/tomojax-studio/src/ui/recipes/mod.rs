@@ -1,11 +1,16 @@
 //! The Recipes page: the project's recipes on the left, the shown one as a list of steps in
 //! the middle, and what a run of it makes on the right.
-use rune::{El, ScrollSpec, col, el, row};
+use rune::{El, ScrollSpec, TextEdit, col, el, row};
 use serde_json::Value;
 use studio_core::recipe::expand::operation_title;
 use studio_core::recipe::{Doing, Recipe, RecipeStep, Way};
 
-use super::{chip::chip, controls::*, model::*, tokens::*};
+use super::{
+    chip::{bare_switch, chip},
+    controls::*,
+    model::*,
+    tokens::*,
+};
 use crate::AppState;
 use crate::app::recipes::{RecipeAction, definition, set_by_run, text_of};
 
@@ -125,6 +130,12 @@ fn list(state: &AppState) -> El {
 
 /// The recipe as a list of steps.
 fn editor(state: &AppState, recipe: &Recipe) -> El {
+    let (id, recipe_name) = (recipe.id.clone(), recipe.name.clone());
+    let name = if state.ui.recipe.named.as_deref() == Some(recipe.id.as_str()) {
+        state.ui.recipe.name.clone()
+    } else {
+        TextEdit::new(&recipe.name)
+    };
     let off = recipe.steps.iter().filter(|s| !s.on).count();
     let results = recipe.combinations().len();
     let mut summary = match recipe.steps.len() {
@@ -154,13 +165,14 @@ fn editor(state: &AppState, recipe: &Recipe) -> El {
                         .grow(1.)
                         .min_w(0.)
                         .child(
-                            input(
-                                "recipe-name",
-                                &state.ui.recipe.name,
-                                "Recipe name",
-                                "",
-                                |s| &mut s.ui.recipe.name,
-                            )
+                            input("recipe-name", &name, "Recipe name", "", move |s| {
+                                // Typing starts from the shown recipe's own name.
+                                if s.ui.recipe.named.as_deref() != Some(id.as_str()) {
+                                    s.ui.recipe.name = TextEdit::new(&recipe_name);
+                                    s.ui.recipe.named = Some(id.clone());
+                                }
+                                &mut s.ui.recipe.name
+                            })
                             .w(320.),
                         )
                         .child(label(summary, 12., muted()).key("recipe-summary")),
@@ -208,20 +220,16 @@ fn step_row(state: &AppState, recipe: &Recipe, index: usize, step: &RecipeStep, 
         .gap(10.)
         .items_center()
         .w_full()
-        .child(
-            switch(
-                &format!("step-on-{id}"),
-                &format!("Use {}", operation_title(&step.operation)),
-                step.on,
-                true,
-                {
-                    let id = id.clone();
-                    let on = !step.on;
-                    move |s, tx| s.dispatch(act(RecipeAction::Switch(id.clone(), on)), tx)
-                },
-            )
-            .w(44.),
-        )
+        .child(bare_switch(
+            &format!("step-on-{id}"),
+            &format!("Use {}", operation_title(&step.operation)),
+            step.on,
+            {
+                let id = id.clone();
+                let on = !step.on;
+                move |s, tx| s.dispatch(act(RecipeAction::Switch(id.clone(), on)), tx)
+            },
+        ))
         .child(number((index + 1).to_string(), 12., muted()).w(18.))
         .child(
             col()
