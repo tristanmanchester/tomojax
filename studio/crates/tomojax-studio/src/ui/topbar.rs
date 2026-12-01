@@ -562,7 +562,7 @@ fn needed_action(state: &AppState) -> Option<El> {
 /// What the session is doing, in words, and for one that did not start, what to do.
 fn session_state(state: &AppState, wait: &Option<SessionWait>) -> El {
     let text = match wait {
-        Some(SessionWait::Idle) => "No session runs now. Studio starts one the first time you try a setting or preview a step, and it ends when you press Stop or its time limit is reached.".to_owned(),
+        Some(SessionWait::Idle) => "No session runs now. Studio starts one when you run in the session or open One operation, and it ends when you press Stop or its time limit is reached.".to_owned(),
         Some(SessionWait::Stopped) if state.model.backend.status.ends_with("startup canceled") => {
             "Session startup was canceled. Studio starts one again when a setting or preview needs it.".to_owned()
         }

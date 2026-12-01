@@ -1,9 +1,11 @@
 //! The Scans page's run: which recipe, how much of each scan, how far through the recipe,
 //! and where it runs; and what each scan's runs have made.
 use super::*;
+use std::collections::BTreeSet;
 use studio_core::recipe::expand::{Expansion, Planned, Target, expand, operation_title};
 use studio_core::recipe::run::{Extent, Run, Where};
 use studio_core::recipe::{RUN, Recipe};
+use studio_core::resources::Resources;
 
 /// How much of each scan a run makes, as the sentence's first dial chooses it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -324,8 +326,9 @@ impl AppState {
 
     /// Ask for the run: one job for each scan, making only results that do not exist yet.
     fn start_run(&mut self) -> Result<(), String> {
+        // A run in the session starts it when there is none; its jobs wait for it.
         if self.ui.run.place == Where::Session && !self.model.backend.ready {
-            return Err("Wait for the session to start, or run it in the queue".into());
+            self.want_session();
         }
         let mut asked = vec![];
         for run in self.sentence()? {
@@ -473,6 +476,69 @@ impl AppState {
         }
         rows
     }
+}
+
+impl AppState {
+    /// How long the last finished run like the sentence's took for the page's scan, in ms:
+    /// one that asked for the same results on the same resources, the time limit aside. The
+    /// time limit decides when Slurm stops a run, not how fast it goes, and changing it is
+    /// exactly when this is wanted.
+    pub(crate) fn last_run_ms(&self, resources: Option<&Resources>) -> Option<u64> {
+        let scan = self.page_scan()?;
+        let run = self
+            .sentence()
+            .ok()?
+            .into_iter()
+            .find(|r| r.scans.contains(&scan.id))?;
+        let asked: BTreeSet<String> = self
+            .expansion(&run, scan, "estimate")
+            .ok()?
+            .results
+            .into_iter()
+            .map(|p| p.key)
+            .collect();
+        self.project
+            .as_ref()?
+            .document
+            .jobs
+            .iter()
+            .rev()
+            .filter(|j| j.operation == RUN && j.status == project::JobStatus::Completed)
+            .filter(|j| j.inputs.first().is_some_and(|i| i.asset == scan.id))
+            .find_map(|job| {
+                let made: BTreeSet<String> = job.planned.iter().map(|p| p.key.clone()).collect();
+                let ran = job.script.as_ref()?.resources.as_ref();
+                (made == asked && pace(ran) == pace(resources))
+                    .then(|| job.finished?.checked_sub(job.started?))
+                    .flatten()
+                    .filter(|ms| *ms > 0)
+            })
+    }
+}
+
+/// The resources that decide how fast a run goes: all but its time limit.
+fn pace(resources: Option<&Resources>) -> Option<Resources> {
+    resources.cloned().map(|r| Resources {
+        time_minutes: None,
+        ..r
+    })
+}
+
+/// A warning when the last run like this took longer than the time limit asked for now.
+pub(crate) fn over_time_limit(
+    last_run_ms: Option<u64>,
+    resources: Option<&Resources>,
+) -> Option<String> {
+    let limit = f64::from(resources?.time_minutes?) * 60.;
+    let took = last_run_ms? as f64 / 1000.;
+    let time = crate::ui::time_left;
+    (took > limit).then(|| {
+        format!(
+            "The last run like this took about {}, longer than the {} time limit. Slurm would stop this run before it finishes; raise the time limit.",
+            time(took),
+            time(limit)
+        )
+    })
 }
 
 /// Whether a result stops at a correction, which makes detector rows rather than slices.

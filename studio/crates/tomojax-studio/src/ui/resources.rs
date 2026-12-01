@@ -118,6 +118,7 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
                 .scroll_edge_fade(20.)
                 .child(body),
         )
+        .child(time_limit(state, form))
         .child(footer(state, form, session, plan));
     col()
         .key("resources")
@@ -433,4 +434,18 @@ fn device_choices(form: &ResourceForm, devices: &[String]) -> El {
         .gap(8.)
         .child(strong("GPU", 13., ink()))
         .child(forms::choice_list("devices", "GPU", "", rows))
+}
+
+/// Where the time limit is typed for a run: whether the last run like it would outlast it.
+fn time_limit(state: &AppState, form: &ResourceForm) -> El {
+    let run = matches!(&form.target, Some(Target::Job(op)) if op == studio_core::recipe::RUN);
+    let Ok(request) = form.request().and_then(|r| state.resolve_resources(&r)) else {
+        return el();
+    };
+    if !run {
+        return el();
+    }
+    let took = state.last_run_ms(Some(&request));
+    crate::app::scans::over_time_limit(took, Some(&request))
+        .map_or_else(el, super::scans::time_limit_note)
 }

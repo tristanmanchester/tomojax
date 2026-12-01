@@ -169,11 +169,11 @@ impl AppState {
         })
     }
 
-    /// Runs in the session and forms that check their settings need TomoJAX: on reaching
-    /// them, a connection with no session asks for one, once until it ends.
-    pub(super) fn start_session_for_settings(&mut self) {
+    /// Something asked to compute (a run in the session, or a form whose settings TomoJAX
+    /// checks): a connection with no session asks for one, once until it ends. Opening a
+    /// project or a page asks for nothing.
+    pub(crate) fn want_session(&mut self) {
         if self.session_asked
-            || !matches!(self.ui.workspace, Workspace::Scans | Workspace::Reconstruct)
             || self.session_waiting() != Some(SessionWait::Idle)
             || !self.can_control_startup()
         {

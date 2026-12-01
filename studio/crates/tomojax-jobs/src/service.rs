@@ -444,7 +444,7 @@ pub fn status(dir: &Path) -> io::Result<Value> {
                 || report.account == Account::Finished
                 || after.end == Some(Outcome::Completed))
         {
-            "finished; its result is not visible on this machine yet".into()
+            "finished; waiting for its result files to appear on this computer".into()
         } else {
             warning.unwrap_or(report.detail)
         };

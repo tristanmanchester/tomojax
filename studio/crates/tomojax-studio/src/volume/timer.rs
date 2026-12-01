@@ -17,9 +17,7 @@ pub(super) struct GpuTimer {
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Idle,
-    /// Timestamps copied out in a frame not yet known to be submitted.
-    Resolved,
-    /// Reading back.
+    /// Timestamps copied out, read back once the frame that copied them is submitted.
     Mapping,
 }
 
@@ -76,49 +74,38 @@ impl GpuTimer {
         self.resolve(encoder);
     }
 
-    /// After a timed pass: copies its timestamps out for reading.
+    /// After a timed pass: copies its timestamps out, and reads them back once this encoder
+    /// is submitted. Mapping only then keeps the buffer free while a frame that uses it is
+    /// still being recorded, as when a picture draws the window twice in one frame.
     pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
         encoder.resolve_query_set(&self.queries, 0..2, &self.resolve, 0);
         encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, 16);
-        self.state = State::Resolved;
-    }
-
-    /// The next frame, once the timed pass was submitted: starts reading it back, and
-    /// returns the milliseconds of a reading that has landed.
-    pub fn poll(&mut self, device: &wgpu::Device) -> Option<f32> {
-        match self.state {
-            State::Idle => None,
-            State::Resolved => {
-                self.request();
-                None
-            }
-            State::Mapping => {
-                let _ = device.poll(wgpu::PollType::Poll);
-                let reading = self.landed.lock().ok()?.take()?;
-                self.state = State::Idle;
-                reading
-            }
-        }
-    }
-
-    fn request(&mut self) {
         self.state = State::Mapping;
         let landed = self.landed.clone();
         let readback = self.readback.clone();
         let period = self.period;
-        self.readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let ms = result.ok().and_then(|()| {
-                    let view = readback.slice(..).get_mapped_range().ok()?;
-                    let ticks: [u64; 2] = bytemuck::pod_read_unaligned(&view[..16]);
-                    Some(ticks[1].saturating_sub(ticks[0]) as f32 * period / 1e6)
-                });
-                readback.unmap();
-                if let Ok(mut slot) = landed.lock() {
-                    *slot = Some(ms);
-                }
+        encoder.map_buffer_on_submit(&self.readback, wgpu::MapMode::Read, .., move |result| {
+            let ms = result.ok().and_then(|()| {
+                let view = readback.slice(..).get_mapped_range().ok()?;
+                let ticks: [u64; 2] = bytemuck::pod_read_unaligned(&view[..16]);
+                Some(ticks[1].saturating_sub(ticks[0]) as f32 * period / 1e6)
             });
+            readback.unmap();
+            if let Ok(mut slot) = landed.lock() {
+                *slot = Some(ms);
+            }
+        });
+    }
+
+    /// The milliseconds of a reading that has landed, if one has.
+    pub fn poll(&mut self, device: &wgpu::Device) -> Option<f32> {
+        if self.state == State::Idle {
+            return None;
+        }
+        let _ = device.poll(wgpu::PollType::Poll);
+        let reading = self.landed.lock().ok()?.take()?;
+        self.state = State::Idle;
+        reading
     }
 }
 

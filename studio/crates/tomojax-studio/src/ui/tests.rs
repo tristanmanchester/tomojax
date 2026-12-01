@@ -1482,3 +1482,49 @@ fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
     assert_eq!(rt.state.project.as_ref().unwrap().document.recipes.len(), 2);
     assert_eq!(rt.state.ui.workspace, Workspace::Recipes);
 }
+
+#[test]
+fn shortening_only_the_time_limit_keeps_the_estimate_and_warns() {
+    use studio_core::resources::Resources;
+    let (_dir, mut state) = scans_state();
+    state
+        .run_action(crate::app::scans::RunAction::Start)
+        .unwrap();
+    let asked = |minutes| Resources {
+        gpus: Some(1),
+        cores: Some(8),
+        time_minutes: Some(minutes),
+        ..Default::default()
+    };
+    let job = state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .jobs
+        .last_mut()
+        .unwrap();
+    job.script.as_mut().unwrap().resources = Some(asked(60));
+    job.status = crate::project::JobStatus::Completed;
+    job.started = Some(0);
+    job.finished = Some(3 * 60 * 1000);
+    // A run like that one, asked again with a one-minute limit, would be stopped.
+    let one_minute = asked(1);
+    assert_eq!(state.last_run_ms(Some(&one_minute)), Some(180_000));
+    let warning =
+        crate::app::scans::over_time_limit(state.last_run_ms(Some(&one_minute)), Some(&one_minute))
+            .unwrap();
+    assert!(warning.contains("about 3 min"), "{warning}");
+    assert_eq!(
+        crate::app::scans::over_time_limit(Some(180_000), Some(&asked(60))),
+        None
+    );
+    // Another size of request, or another run, is not a run like it.
+    let other = Resources {
+        cores: Some(16),
+        ..asked(1)
+    };
+    assert_eq!(state.last_run_ms(Some(&other)), None);
+    state.ui.run.first = rune::TextEdit::new("5");
+    assert_eq!(state.last_run_ms(Some(&one_minute)), None);
+}

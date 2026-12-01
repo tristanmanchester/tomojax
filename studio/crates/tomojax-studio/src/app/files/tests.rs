@@ -52,3 +52,38 @@ fn project_settings_errors_leave_with_the_corrected_dialog() {
     assert_eq!(state.project.as_ref().unwrap().document.name, "Renamed");
     assert!(state.files.error.is_none() && state.model.error.is_none());
 }
+
+#[test]
+fn a_path_typed_while_a_folder_loads_stays_and_is_where_open_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("scans");
+    std::fs::create_dir(&inner).unwrap();
+    let mut state = AppState::init();
+    state.engine = session::Session::local(
+        Engine::spawn_through("/bin/false", &[], std::sync::Arc::new(|| {})).unwrap(),
+    );
+    state.files.panel = Panel::Browser(Purpose::Import);
+    let mut tx = Tx::default();
+    let answer = |state: &mut AppState| {
+        let reply = state
+            .local_receive
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        state.finish_local(&reply.task);
+        state.local_event(reply.event);
+    };
+    state.files.path = TextEdit::new(dir.path().to_string_lossy());
+    state.dispatch_file_action(Action::EnterPath, &mut tx);
+    // The person types another path before the first folder's listing comes back.
+    let typed = inner.to_string_lossy().into_owned();
+    state.files.path = TextEdit::new(&typed);
+    answer(&mut state);
+    assert_eq!(state.files.path.text, typed);
+    // Open goes to what was typed, not the folder listed.
+    state.dispatch_file_action(Action::Accept, &mut tx);
+    answer(&mut state);
+    assert_eq!(
+        state.files.listing.as_ref().unwrap().path.to_string(),
+        typed
+    );
+}

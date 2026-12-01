@@ -311,10 +311,22 @@ fn resources(review: &HostReview) -> El {
         .hops()
         .last()
         .map_or("This computer", String::as_str);
-    help(found(host, &review.report.site))
+    help(found(
+        host,
+        &review.report.site,
+        &review.profile.session_command(),
+    ))
 }
 
-fn found(host: &str, site: &studio_core::resources::Site) -> String {
+/// The session a profile's own launcher asks for, when it asks the queue for one.
+fn launcher_session(command: &[String]) -> Option<studio_core::resources::Resources> {
+    use studio_core::resources::{Resources, SessionLauncher};
+    SessionLauncher::is_srun(command)
+        .then(|| Resources::from_options(&SessionLauncher::parse(command).resource_options).ok())
+        .flatten()
+}
+
+fn found(host: &str, site: &studio_core::resources::Site, launcher: &[String]) -> String {
     let gpus = site.devices.len();
     let here = match gpus {
         0 => "has no GPU itself".to_owned(),
@@ -322,13 +334,15 @@ fn found(host: &str, site: &studio_core::resources::Site) -> String {
         n => format!("has {n} GPUs"),
     };
     match &site.partitions {
-        Some(_) => match site.interactive_session() {
-            Ok(session) => format!(
-                "{host} can queue jobs on Slurm and {here}. Studio asks the queue for a small session ({}) the first time you try a setting, and you choose each run's resources when you run it.",
-                session.summary()
-            ),
-            Err(error) => format!("{host} can queue jobs on Slurm and {here}. {error}"),
-        },
+        Some(_) => {
+            match launcher_session(launcher).map_or_else(|| site.interactive_session(), Ok) {
+                Ok(session) => format!(
+                    "{host} can queue jobs on Slurm and {here}. Studio asks the queue for a small session ({}) when a run in the session needs it, and you choose the resources of runs in the queue when you run them.",
+                    session.summary()
+                ),
+                Err(error) => format!("{host} can queue jobs on Slurm and {here}. {error}"),
+            }
+        }
         None if gpus > 0 => format!(
             "{host} {here}. TomoJAX starts there when you connect, and runs are separate processes on it."
         ),
@@ -440,4 +454,33 @@ fn launcher_choice(chosen: &str) -> El {
         ));
     }
     options
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn the_review_describes_the_session_the_launcher_asks_for() {
+        let site: studio_core::resources::Site = serde_json::from_value(serde_json::json!({
+            "devices": [],
+            "partitions": [{"name": "cs05r", "cpu": true, "gpu": true, "max_minutes": 11520,
+                "default_memory": "unspecified", "max_memory": "unspecified",
+                "nodes": [{"cores": 40, "memory_mib": 753000, "gpus": 4}]}]
+        }))
+        .unwrap();
+        let launcher: Vec<String> = [
+            "srun",
+            "--partition=k11",
+            "--gres=gpu:1",
+            "--cpus-per-task=8",
+            "--mem=32768M",
+            "--time=45",
+        ]
+        .map(str::to_owned)
+        .into();
+        let said = found("wilson", &site, &launcher);
+        assert!(said.contains("k11 partition"), "{said}");
+        assert!(!said.contains("cs05r"), "{said}");
+    }
 }

@@ -66,6 +66,8 @@ pub(crate) struct FilePanel {
     /// A browse asked for before the project's results folder was usable: it opens once it is.
     pub after_results: Option<Purpose>,
     revision: u64,
+    /// The path field's text when the listing on its way was asked for.
+    asked: String,
 }
 
 pub(crate) struct SetupTarget {
@@ -115,6 +117,7 @@ impl Default for FilePanel {
             first_scan: None,
             after_results: None,
             revision: 0,
+            asked: String::new(),
         }
     }
 }
@@ -287,6 +290,7 @@ impl AppState {
         self.files.error = None;
         self.files.revision += 1;
         let revision = self.files.revision;
+        self.files.asked.clone_from(&self.files.path.text);
         self.files.loading = true;
         self.files.selected = None;
         if !append {
@@ -320,7 +324,10 @@ impl AppState {
                 };
                 self.files.error = None;
 
-                self.files.path = TextEdit::new(list.path.to_string());
+                // A path typed while the listing loaded stays as typed.
+                if self.files.path.text == self.files.asked {
+                    self.files.path = TextEdit::new(list.path.to_string());
+                }
                 if append && let Some(old) = &mut self.files.listing {
                     old.entries.append(&mut list.entries);
                     old.after = list.after;
@@ -568,6 +575,12 @@ impl AppState {
             return Ok(());
         }
         let list = self.files.listing.as_ref().ok_or("Choose a folder")?;
+        // A path typed but not yet opened is where the person means: open it first.
+        let typed = self.files.path.text.trim();
+        if self.files.selected.is_none() && !typed.is_empty() && typed != list.path.to_string() {
+            let typed = typed.into();
+            return self.list_folder(Some(typed), None);
+        }
         let path = self
             .files
             .selected

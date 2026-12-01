@@ -116,11 +116,10 @@ impl AppState {
         self.files.review = None;
         // The new project dialog lists saved connections, this one among them now.
         self.files.names = super::saved_connections()?;
-        // The project's own connection starts again with what was just saved.
-        if self.remote_project() == Some(name.as_str())
-            && let Some(owner) = self.engine.owner_mut()
-        {
-            owner.retry_now();
+        // The project's own connection starts again with what was just saved: its worker
+        // reads the Python and launcher only as it starts, as when the connection form saves.
+        if self.remote_project() == Some(name.as_str()) {
+            self.select_project_source();
         }
         self.after_login(name, tx)
     }

@@ -3,6 +3,7 @@
 use rune::{El, ScrollSpec, col, el, row};
 use studio_core::recipe::run::Where;
 
+use super::tokens::warning as warning_color;
 use super::{chip::chip, controls::*, model::*, tokens::*};
 use crate::AppState;
 use crate::app::scans::{Amount, ResultRow, RunAction, how_far, step_title};
@@ -385,7 +386,7 @@ fn run_row(state: &AppState) -> El {
                 "Run",
                 Icon::Play,
                 true,
-                can_run && !session_waits,
+                can_run,
                 act(RunAction::Start),
             )
             .h(36.),
@@ -393,7 +394,7 @@ fn run_row(state: &AppState) -> El {
         .child(
             label(
                 if session_waits && can_run {
-                    format!("{words} The session is not running; start it, or run in the queue.")
+                    format!("{words} Run starts the session first.")
                 } else {
                     words
                 },
@@ -413,7 +414,44 @@ fn run_row(state: &AppState) -> El {
             muted(),
         ));
     }
-    line
+    // How long a run like this took last time, and whether the queue's limit stops it.
+    let resources = match state.ui.run.place {
+        Where::Queue => state.job_resources(studio_core::recipe::RUN).ok().flatten(),
+        Where::Session => None,
+    };
+    let took = state.last_run_ms(resources.as_ref());
+    if let Some(ms) = took {
+        line = line.child(label(
+            format!("Takes about {}", crate::ui::time_left(ms as f64 / 1000.)),
+            11.5,
+            muted(),
+        ));
+    }
+    let Some(warning) = crate::app::scans::over_time_limit(took, resources.as_ref()) else {
+        return line;
+    };
+    col()
+        .gap(8.)
+        .w_full()
+        .child(line)
+        .child(time_limit_note(warning))
+}
+
+/// A run that would outlast its time limit, in words.
+pub(crate) fn time_limit_note(warning: String) -> El {
+    row()
+        .key("run-over-time-limit")
+        .role("alert")
+        .gap(7.)
+        .items_start()
+        .w_full()
+        .child(icon(Icon::Alert, 14., warning_color()).mt(1.))
+        .child(
+            label(warning, 11.5, warning_color())
+                .wrap()
+                .grow(1.)
+                .min_w(0.),
+        )
 }
 
 /// The scan's results of every size.

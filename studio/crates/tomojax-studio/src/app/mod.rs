@@ -329,7 +329,6 @@ impl AppState {
             changed = true;
         }
         changed |= self.expire_condition_message();
-        self.start_session_for_settings();
         let events = self.engine.poll();
         if self.engine.owner().is_some() {
             let status = self.connection_status();
