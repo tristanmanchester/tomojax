@@ -15,6 +15,7 @@ mod neighbors;
 #[cfg(feature = "static-hdf5")]
 mod rows;
 mod sec2;
+pub mod views;
 use neighbors::Neighbors;
 
 #[derive(Default)]
@@ -231,12 +232,27 @@ fn level(value: f64, [lo, hi]: [f64; 2], max: f64) -> u16 {
     ((value.clamp(lo, hi) - lo) * (max / (hi - lo))).round_ties_even() as u16
 }
 
-pub fn fetch(cmd: &Fetch, cache: &PlaneCache) -> Result<(Value, Vec<u8>)> {
-    let mut selection = Selection::new(cmd)?;
-    let shape = selection.count.clone();
-    let mut range = None;
+/// The selected samples as f32 for a float32 encoding, else f64, and the side-view level
+/// they were averaged over when they came from one.
+fn samples(
+    cmd: &Fetch,
+    selection: &mut Selection,
+    cache: &PlaneCache,
+) -> Result<(Vec<f32>, Vec<f64>, Option<usize>)> {
+    let mut averaged = None;
     let f32_only = matches!(cmd.encoding, Encoding::Float32 | Encoding::Pco32);
     let (floats, doubles) = match &cmd.storage {
+        Storage::Hdf5 { path, dataset }
+            if let Some((values, factor)) =
+                views::plane(std::path::Path::new(path), dataset, &*selection) =>
+        {
+            averaged = Some(factor);
+            if f32_only {
+                (values, vec![])
+            } else {
+                (vec![], values.into_iter().map(f64::from).collect())
+            }
+        }
         Storage::Npy { path, .. } => {
             let file = Npy::open(path).map_err(anyhow::Error::msg)?;
             selection.stored(file.shape())?;
@@ -257,7 +273,7 @@ pub fn fetch(cmd: &Fetch, cache: &PlaneCache) -> Result<(Value, Vec<u8>)> {
             let data = file.dataset(dataset)?;
             selection.stored(&data.shape())?;
             if f32_only {
-                (cache.floats.read(&data, &selection)?, vec![])
+                (cache.floats.read(&data, &*selection)?, vec![])
             } else if cmd.encoding == Encoding::Jpeg && !data.filters().is_empty() && {
                 let dtype = data.dtype()?;
                 dtype.is::<f32>()
@@ -272,17 +288,25 @@ pub fn fetch(cmd: &Fetch, cache: &PlaneCache) -> Result<(Value, Vec<u8>)> {
                     vec![],
                     cache
                         .floats
-                        .read(&data, &selection)?
+                        .read(&data, &*selection)?
                         .into_iter()
                         .map(f64::from)
                         .collect(),
                 )
             } else {
-                (vec![], cache.doubles.read(&data, &selection)?)
+                (vec![], cache.doubles.read(&data, &*selection)?)
             }
         }
         Storage::Member { .. } => bail!("fetch needs stored data"),
     };
+    Ok((floats, doubles, averaged))
+}
+
+pub fn fetch(cmd: &Fetch, cache: &PlaneCache) -> Result<(Value, Vec<u8>)> {
+    let mut selection = Selection::new(cmd)?;
+    let shape = selection.count.clone();
+    let mut range = None;
+    let (floats, doubles, averaged) = samples(cmd, &mut selection, cache)?;
     let (name, bytes) = match cmd.encoding {
         Encoding::Float32 => (
             "float32",
@@ -323,7 +347,7 @@ pub fn fetch(cmd: &Fetch, cache: &PlaneCache) -> Result<(Value, Vec<u8>)> {
         }
     };
     Ok((
-        json!({"type":"pixels","shape":shape,"encoding":name,"bytes":bytes.len(),"range":range}),
+        json!({"type":"pixels","shape":shape,"encoding":name,"bytes":bytes.len(),"range":range,"averaged":averaged}),
         bytes,
     ))
 }

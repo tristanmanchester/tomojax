@@ -7,6 +7,7 @@
 - A queued Slurm job expected to start more than a day ahead shows the date and time ("likely to start on 4 Dec at 14:20"), and Slurm's reasons read without repeated words ("the nodes it asked for are busy").
 - Connecting through a gateway that can reach the next host by itself, as Diamond's login host reaches wilson, no longer asks for a second login when the connection is new. Saved connections already worked this way.
 - On Linux without the X11 keyboard library, Studio says which library and package to install and exits, instead of panicking with "Library libxkbcommon-x11.so could not be loaded".
+- The sagittal plane of a full-size remote volume opens in about 0.1 s instead of 27 s. A run that writes a volume of 1 GiB or more then writes its side views beside it (the volume averaged over 2 × 2 × 2 and 4 × 4 × 4 voxels, stored so that a sagittal plane is one read), which took about 75 s for a 2160 × 2560 × 2560 volume at Diamond after the result was already open. A sagittal plane at overview resolution comes from them and the probe says it shows the mean of the voxels there; zooming in reads stored voxels.
 
 ## 1.0.0rc14 (2026-11-30)
 

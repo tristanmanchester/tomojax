@@ -117,6 +117,7 @@ fn scalar_plane() -> PlaneData {
         value_unit: "mm^-1".into(),
         domain: "attenuation".into(),
         stride: 1,
+        averaged: 1,
         statistics: statistics(),
     }
 }

@@ -191,6 +191,7 @@ pub(super) fn registered_plane(
         value_unit: descriptor.unit.clone(),
         domain: descriptor.domain.clone(),
         stride,
+        averaged: 1,
         statistics,
     })
 }

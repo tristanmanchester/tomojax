@@ -148,7 +148,7 @@ Select a volume in the sidebar to open it in **Explore**. Three modes sit beside
 | **Distance**, then drag on a slice | Measure physical distance between sample centers |
 | **Region**, then drag a box on a slice | Compute mean, standard deviation, and range of finite samples |
 
-- **Pixel probe and zoom detail:** rest the pointer on a 2D pane to read the stored sample under it and its source row and column. Over a coarse overview, the readout notes how many stored pixels each sample stands for. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels.
+- **Pixel probe and zoom detail:** rest the pointer on a 2D pane to read the stored sample under it and its source row and column. Over a coarse overview, the readout notes how many stored pixels each sample stands for. On a large volume made by a run, a sagittal plane at overview resolution comes from the volume's side views, averaged over 2 × 2 × 2 or 4 × 4 × 4 voxels, and the readout says so; zoom in to read stored voxels. Zoom in to inspect finer detail; Studio fetches the visible region at the pane's resolution, down to individual source pixels.
 - **Zoom and pan per image:** each scan and result keeps its own zoom and pan, saved with the project. One opened for the first time is fitted to its pane.
 - **Measurements:** saved distance and region measurements stay tied to their asset, slice index, and physical coordinate frame, and reappear whenever you return to that slice.
 

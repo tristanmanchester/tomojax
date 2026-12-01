@@ -85,12 +85,17 @@ class Block(Record, tag="block"):
 
 
 class Pixels(Record, tag="pixels"):
-    """Description of the complete payload in the preceding blocks."""
+    """Description of the complete payload in the preceding blocks.
+
+    ``averaged`` is set when each sample is the mean of the finite voxels in an
+    ``averaged``-wide cube around the requested one, read from a volume's side views.
+    """
 
     shape: tuple[Positive, ...]
     encoding: PixelEncoding
     bytes: Positive
     range: tuple[float, float] | None = None
+    averaged: Positive | None = None
 
 
 type Command = (

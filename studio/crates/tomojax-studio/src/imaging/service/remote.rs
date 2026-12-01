@@ -40,12 +40,13 @@ impl Registration {
 impl Flight {
     fn decode(&self, frame: Pixels, registration: &mut Registration) -> Result<Asset, String> {
         let values = frame.decode(&self.selection, self.encoding)?;
+        let averaged = frame.averaged.unwrap_or(1);
         let (axis, index) = self
             .request
             .key
             .plane
             .ok_or("A plane selection is required")?;
-        let data = reader::registered_plane(
+        let mut data = reader::registered_plane(
             &self.files,
             &self.request.descriptor,
             (axis, index),
@@ -54,6 +55,7 @@ impl Flight {
             self.encoding != Encoding::Jpeg,
             registration.axes(self.request.key.epoch, &self.request.descriptor),
         )?;
+        data.averaged = averaged;
         Ok(Asset::Plane(Arc::new(data)))
     }
 

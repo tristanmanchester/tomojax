@@ -126,6 +126,9 @@ pub struct PlaneData {
     pub domain: String,
     /// Source pixels per displayed pixel. One means full resolution.
     pub stride: usize,
+    /// Each displayed sample is the mean of a cube of this many voxels a side; one means
+    /// each is a stored voxel.
+    pub averaged: usize,
     pub statistics: Statistics,
 }
 
@@ -135,6 +138,7 @@ impl PlaneData {
         self.shape == other.shape
             && self.region == other.region
             && self.stride == other.stride
+            && self.averaged == other.averaged
             && self.source_shape == other.source_shape
             && self.fixed == other.fixed
             && self.axes == other.axes

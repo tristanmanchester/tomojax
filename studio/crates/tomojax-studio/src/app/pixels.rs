@@ -200,17 +200,12 @@ impl AppState {
                 let [row, column] = samples.texel(uv);
                 let value = samples.sample(row, column)?;
                 let [r, c] = composite.displayed_index(uv);
-                return Some(probe_label(samples, [r, c], value, samples.stride));
+                return Some(probe_label(samples, [r, c], value, samples));
             }
             slot => self.imaging.plane(slot)?,
         };
         let ([row, col], value) = data.probe(uv)?;
-        Some(probe_label(
-            data,
-            [row, col],
-            value,
-            data.layer_at(uv).stride,
-        ))
+        Some(probe_label(data, [row, col], value, data.layer_at(uv)))
     }
 
     pub(super) fn start_engine(&mut self) {
@@ -508,21 +503,28 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
     view
 }
 
-/// The stored sample at `[row, col]` of `data`; a coarse overview says it shows one stored
-/// pixel in `stride`, so the value is never taken for the pixel's neighbour's.
+/// The stored sample at `[row, col]` of `data`; a coarse overview from `layer` says it shows
+/// one stored pixel in its stride, or the mean of the voxels around it, so the value is never
+/// taken for one stored voxel's.
 fn probe_label(
     data: &crate::imaging::PlaneData,
     [row, col]: [usize; 2],
     value: f32,
-    stride: usize,
+    layer: &crate::imaging::PlaneData,
 ) -> String {
+    let stride = layer.stride;
     let mut text = format!(
         "{}[{row}]  {}[{col}]   {value:.5} {}",
         data.axes[0].name,
         data.axes[1].name,
         crate::ui::unit_name(&data.value_unit)
     );
-    if stride > 1 {
+    let n = layer.averaged;
+    if n > 1 {
+        text.push_str(&format!(
+            "   mean of the {n} × {n} × {n} voxels here, zoom in to see each"
+        ));
+    } else if stride > 1 {
         text.push_str(&format!(
             "   showing 1 in {stride} pixels, zoom in to see each"
         ));

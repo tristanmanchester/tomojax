@@ -42,6 +42,33 @@ fn stored(path: &Path) -> io::Result<Value> {
     Ok(header["arrays"].take())
 }
 
+/// After a job publishes a large volume, write its side views beside it, so its sagittal
+/// planes open quickly on a network file system. The result opens at once and the side views
+/// follow; without them the planes still read, slowly, so a failure goes to the job's log
+/// rather than failing the job.
+fn side_views(arrays: &Value) {
+    for array in arrays.as_object().into_iter().flatten().map(|(_, a)| a) {
+        let storage = &array["storage"];
+        let (Some(path), Some(dataset)) = (storage["path"].as_str(), storage["dataset"].as_str())
+        else {
+            continue;
+        };
+        if storage["type"] != "hdf5" || array["shape"].as_array().is_none_or(|s| s.len() != 3) {
+            continue;
+        }
+        let path = Path::new(path);
+        let started = Instant::now();
+        match tomojax_io::pixels::views::build(path, dataset) {
+            Ok(true) => eprintln!(
+                "Wrote side views of {dataset} in {:.1} s",
+                started.elapsed().as_secs_f64()
+            ),
+            Ok(false) => {}
+            Err(error) => eprintln!("Could not write side views of {dataset}: {error:#}"),
+        }
+    }
+}
+
 pub(crate) fn service(opts: &Options, scripts: inline::Scripts) -> Result<Arc<Service>> {
     Ok(Arc::new(
         Service::new(
@@ -62,7 +89,15 @@ pub(crate) fn service(opts: &Options, scripts: inline::Scripts) -> Result<Arc<Se
 pub(crate) fn run(mut args: impl Iterator<Item = String>) -> Result<u8> {
     let path = args.next().context("job requires a directory")?;
     anyhow::ensure!(args.next().is_none(), "job takes one directory");
-    Ok(runner::run_detached(&files::resolve(&path)?, &stored)? as u8)
+    let dir = files::resolve(&path)?;
+    let status = runner::run_detached(&dir, &stored)?;
+    if status == 0
+        && let Ok(text) = std::fs::read(dir.join("result/receipt.json"))
+        && let Ok(receipt) = serde_json::from_slice::<Value>(&text)
+    {
+        side_views(&receipt["arrays"]);
+    }
+    Ok(status as u8)
 }
 
 /// The lease travels with a move to CPU, so its drop follows the synchronous reap.

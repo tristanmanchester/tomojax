@@ -620,10 +620,10 @@ impl AppState {
                         std,
                         min,
                         max,
-                        if data.stride > 1 {
-                            format!(" · 1 in {} pixels", data.stride)
-                        } else {
-                            String::new()
+                        match (data.averaged, data.stride) {
+                            (n @ 2.., _) => format!(" · means of {n} × {n} × {n} voxels"),
+                            (_, n @ 2..) => format!(" · 1 in {n} pixels"),
+                            _ => String::new(),
                         }
                     ),
                 )

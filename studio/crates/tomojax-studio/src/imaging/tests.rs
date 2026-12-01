@@ -449,6 +449,7 @@ fn split_and_difference_combine_pixels_only_on_a_shared_grid() {
         value_unit: unit.into(),
         domain: "attenuation".into(),
         stride: 1,
+        averaged: 1,
         statistics: reader::statistics(&values),
     };
     let left = plane([1., 2., 3., 4.], "mm^-1");

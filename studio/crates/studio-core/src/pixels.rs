@@ -26,6 +26,9 @@ pub struct Pixels {
     pub encoding: Encoding,
     bytes: usize,
     range: Option<[f64; 2]>,
+    /// Each sample is the mean of an `averaged`-wide cube of voxels (a volume's side views).
+    #[serde(default)]
+    pub averaged: Option<usize>,
     #[serde(skip)]
     payload: Vec<u8>,
     #[serde(skip)]
