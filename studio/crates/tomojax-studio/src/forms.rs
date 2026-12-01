@@ -179,6 +179,16 @@ pub fn plan_signature(ui: &UiState, catalog: &SchemaCatalog) -> Option<Value> {
     Some(Value::Object(values))
 }
 
+/// Settings a form never shows: where the input and output are, set by the item and the
+/// destination chosen, and those a run sets itself (its slices from the Scans page's run, its
+/// result's record).
+pub(crate) fn run_sets(name: &str) -> bool {
+    matches!(
+        name,
+        "source" | "sources" | "path" | "force" | "slices" | "result"
+    )
+}
+
 /// Settings a form keeps under "advanced settings": structured values and file layout.
 pub(crate) fn advanced(name: &str) -> bool {
     matches!(
@@ -242,7 +252,7 @@ pub fn initialize(
     let mut views = Vec::new();
     let definition = definition(operation);
     for p in catalog.parameters(&definition) {
-        if ["source", "sources", "path", "force"].contains(&p.name.as_str()) {
+        if run_sets(&p.name) {
             continue;
         }
         let schema = scalar_schema(&p.schema);
@@ -491,7 +501,7 @@ pub fn parameters_detailed(ui: &UiState, catalog: &SchemaCatalog) -> Result<Valu
     let mut result = Map::new();
     let definition = definition(&ui.operation);
     for p in catalog.parameters(&definition) {
-        if ["source", "sources", "path", "force"].contains(&p.name.as_str()) {
+        if run_sets(&p.name) {
             continue;
         }
         if !applies(ui, catalog, &p.name) {
