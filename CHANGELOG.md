@@ -11,7 +11,7 @@
 
 - Studio opens version 3 projects as version 4. Each distinct set of a scan's old settings becomes a recipe, a variant becomes its scan with that recipe, and each result of an old recipe run keeps a record of what made it. Studio no longer opens projects of version 2 or earlier.
 
-- Processing settings no longer preview as you edit them; run the middle slices in the session instead. The interactive previews of **One operation** stay.
+- Processing settings no longer preview as you edit them; run the middle slices in the session instead.
 
 - The worker's `submit` takes `session: true` to run a job in the session's executor, and a script line marked `"publish": true` is a result of its own, listed under `results` in the receipt.
 
@@ -28,6 +28,13 @@
 - A path typed in the file browser while a folder is still loading stays as typed, and **Import** opens it first.
 
 - Times show in the computer's own time zone, and **Recent** lists a project made on a connection by its name.
+- Studio's top bar has three workspaces: **Scans**, **Recipes** and **Overview**. A result opens on its own page under **Scans**, and **All jobs** is reached from **Activity**.
+- A result's page reads from the result's own record: how much of which scan it is, how far it went, when and where it was made, and each step and way that made it, with **View everything that made this** for every setting, the values found, the version and the file. **Run the whole scan like this** queues the whole scan with exactly those settings, **Use these settings as the recipe** makes them the scan's recipe, and **Delete** removes the result and its file. At a remote computer the file is deleted by its TomoJAX, and only inside the project's results folder.
+- Tick results in the list to compare them, up to eight side by side, or tick scans to compare one result across them. The panes share one slice, zoom and display window, and a trial of a few slices lines up with the whole volume at the same place in the scan. **Flip through** shows one at a time with a strip and **Play**, and **Difference** takes any one compared result from another. **Split** is gone.
+- **Overview** lists every scan against every result its recipe makes, with when it was added, its centre, and for each result **Ready**, progress, **Waiting**, **Failed** with the reason, how much a trial covers, or **Not made**. One sentence runs everything not yet made on the whole scan, as one Slurm array in the queue. A scan whose run did not finish, that stopped early or turned through less than its neighbours, or whose centre is unlike theirs is marked **Needs a look**, and each series is listed with its folder watch and **Review**.
+- **One operation** no longer previews: **Slice preview**, **Centre sweep**, **Correction preview** and **Object extent** are gone with **Keep result**. A centre sweep is **Vary** on the centre in a recipe, judged with **Flip through**.
+- Agents driving Studio get `studio_items`, which lists the project's scans, results, recipes and runs with a `tomojax-studio://` link to each, and `studio_open`, which shows what a link points at and says when it has been deleted. `studio_wait` with a key waits for text inside that control, `studio_snapshot` can show one control's part and long labels in full, and a result's row is keyed by its name.
+- A step with several ways shows them side by side as one table, with the settings in which they differ marked, and Studio says when two ways are the same before a run makes two identical results. Studio's screens spell "centre" throughout.
 
 ## 1.0.0rc16 (2026-12-01)
 
