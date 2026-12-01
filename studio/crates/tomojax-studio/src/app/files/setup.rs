@@ -114,6 +114,8 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         let name = review.name.clone();
         self.files.review = None;
+        // The new project dialog lists saved connections, this one among them now.
+        self.files.names = super::saved_connections()?;
         // The project's own connection starts again with what was just saved.
         if self.remote_project() == Some(name.as_str())
             && let Some(owner) = self.engine.owner_mut()

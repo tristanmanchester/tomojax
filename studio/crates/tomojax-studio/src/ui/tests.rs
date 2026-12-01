@@ -1405,3 +1405,35 @@ fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     click(&mut rt, "step-reconstruct");
     assert!(rt.state.edited_steps().is_empty());
 }
+
+#[test]
+fn a_queued_run_reads_as_waiting_not_running() {
+    use crate::app::recipe::StepState;
+    use studio_core::project::JobStatus as Status;
+    use studio_core::recipe::{RUN, Step};
+    let (_dir, mut state) = viewing_state();
+    let project = state.project.as_mut().unwrap();
+    let scan = project.document.assets[0].clone();
+    let steps = studio_core::recipe::steps_to_run(&scan.kind, |_| serde_json::json!({}));
+    let mut job = crate::project::Job::new(
+        RUN,
+        studio_core::recipe::run_parameters(&steps),
+        vec![project.capture(&scan.id).unwrap()],
+    );
+    job.status = Status::Queued;
+    project.document.jobs.push(job);
+    assert_eq!(state.step_state(Step::Reconstruct), StepState::Queued);
+    state.show_activity();
+    state.dispatch(
+        UiAction::SetWorkspace(Workspace::Prepare),
+        &mut rune::Tx::default(),
+    );
+    let rt = runtime(state, (1540., 980.));
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Activity · 1 queued"), "{tree}");
+    assert!(
+        tree.contains("Waiting to start") && !tree.contains("Running now"),
+        "{tree}"
+    );
+    assert!(tree.contains("Queued · "), "{tree}");
+}

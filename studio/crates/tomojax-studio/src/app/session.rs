@@ -2,7 +2,7 @@
 //! after the worker confirms the marker in the manifest's results folder.
 use super::conditions::Condition;
 use super::*;
-use studio_core::connection::{Owner, Profile, State};
+use studio_core::connection::{Owner, State};
 use studio_core::engine::WorkerCommand;
 
 #[derive(Default)]
@@ -277,9 +277,7 @@ impl AppState {
         if let Err(error) = result {
             self.imaging.invalidate();
             self.refresh_plane_model();
-            self.files.names = Profile::catalog()
-                .map(|catalog| catalog.into_keys().collect())
-                .unwrap_or_default();
+            self.files.names = files::saved_connections().unwrap_or_default();
             self.files.creating = false;
             self.files.panel = files::Panel::Connections;
             self.results_problem = Some(error.clone());

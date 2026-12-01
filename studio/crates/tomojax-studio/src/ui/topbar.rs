@@ -89,12 +89,7 @@ pub fn view(state: &AppState, narrow: bool, leading: f32) -> El {
             |s, tx| s.dispatch(UiAction::ShowShortcuts, tx),
         ));
     if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
-        let count = state.model.active_jobs();
-        let title = if count == 0 {
-            "Activity".into()
-        } else {
-            format!("Activity · {count} running")
-        };
+        let title = activity_title(state);
         bar = bar
             .child(
                 quiet_button(
@@ -275,6 +270,23 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
         );
     }
     chip.child(icon(Icon::Down, 13., muted()))
+}
+
+/// "Activity", with how many jobs run and how many wait in the queue.
+fn activity_title(state: &AppState) -> String {
+    let queued = state
+        .model
+        .jobs
+        .iter()
+        .filter(|j| j.status == crate::ui::model::JobStatus::Queued)
+        .count();
+    let running = state.model.active_jobs() - queued;
+    match (running, queued) {
+        (0, 0) => "Activity".into(),
+        (running, 0) => format!("Activity · {running} running"),
+        (0, queued) => format!("Activity · {queued} queued"),
+        (running, queued) => format!("Activity · {running} running, {queued} queued"),
+    }
 }
 
 /// The chip's colour, and whether the connection needs the user.

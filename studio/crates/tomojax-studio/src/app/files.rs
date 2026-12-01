@@ -179,6 +179,13 @@ pub enum Action {
     Upload,
 }
 
+/// The names of the saved connections, as the connection lists show them.
+pub(super) fn saved_connections() -> Result<Vec<String>, String> {
+    Profile::catalog()
+        .map(|catalog| catalog.into_keys().collect())
+        .map_err(|e| e.to_string())
+}
+
 impl AppState {
     fn machine(&self) -> &str {
         self.remote_project().unwrap_or("local")
@@ -404,10 +411,7 @@ impl AppState {
                 self.files.login_needed = None;
                 self.files.review = None;
                 self.files.error = None;
-                self.files.names = Profile::catalog()
-                    .map_err(|e| e.to_string())?
-                    .into_keys()
-                    .collect();
+                self.files.names = saved_connections()?;
                 self.files.panel = Panel::Connections;
                 self.files.creating = creating;
                 if !creating {

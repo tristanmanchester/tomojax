@@ -8,7 +8,9 @@ use studio_core::recipe::{RUN, ScanRecipe, Step, run_parameters, steps_to_run};
 pub enum StepState {
     /// The last run used these settings, or Load has read the file.
     Done,
-    /// A run including the step is queued or running.
+    /// A run including the step is waiting in the queue.
+    Queued,
+    /// A run including the step is running.
     Running,
     /// The scan's settings differ from its recipe and have not run.
     Edited,
@@ -264,7 +266,11 @@ impl AppState {
             .max_by_key(|j| j.submitted);
         if let Some(job) = latest {
             if job.status.active() && job.ran_step(step).is_some() {
-                return StepState::Running;
+                return if job.status == project::JobStatus::Queued {
+                    StepState::Queued
+                } else {
+                    StepState::Running
+                };
             }
             if job.status == project::JobStatus::Completed
                 && let Some(ran) = job.ran_step(step)

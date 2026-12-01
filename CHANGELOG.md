@@ -17,6 +17,8 @@
 - Changing only a run's time limit keeps **Takes** and the warning that Slurm would stop the run before it finishes. Before, a shorter limit hid both, as the last run like this was looked up by the whole resource request.
 - A Slurm job stopped at its time limit runs again only when it saved progress in that attempt; one that saved nothing ends and says to raise the time limit. Before, a job with a one-minute limit requeued itself until cancelled, holding a GPU each time. Slurm's warning before the limit is now a fifth of a short limit rather than five minutes, so a short job is no longer stopped as it starts.
 - A session that stops before TomoJAX is ready, as when a saved connection's Python is missing, is no longer started again and again: the location chip reads **session did not start**, gives the cause, and offers **Set up TomoJAX…** and **Start session**. A session that was running and then ended still restarts by itself.
+- A queued job reads as waiting: **Activity** lists it under **Waiting to start**, its button counts it as queued, and the recipe steps of a queued run say **Queued** instead of **Running**.
+- After **Connect to a computer** checks a new connection, the **New project** dialog lists that connection among the locations, chosen, instead of naming it only in the results folder's label.
 
 ## 1.0.0rc15 (2026-12-01)
 

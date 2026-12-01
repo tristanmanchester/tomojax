@@ -391,13 +391,13 @@ fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) ->
     body
 }
 
-fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 3] {
-    let (mut running, mut stopped, mut finished) = (Vec::new(), Vec::new(), Vec::new());
+fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 4] {
+    let (mut running, mut queued, mut stopped, mut finished) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for job in &state.model.jobs {
         match job.status {
-            JobStatus::Running | JobStatus::Paused | JobStatus::Queued | JobStatus::Unknown => {
-                running.push(job)
-            }
+            JobStatus::Running | JobStatus::Paused | JobStatus::Unknown => running.push(job),
+            JobStatus::Queued => queued.push(job),
             _ if !state.ui.activity.tracks(&job.id) => continue,
             JobStatus::Completed => finished.push(job),
             _ => stopped.push(job),
@@ -405,6 +405,7 @@ fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 3] {
     }
     [
         ("Running now", running),
+        ("Waiting to start", queued),
         ("Need attention", stopped),
         ("Finished", finished),
     ]

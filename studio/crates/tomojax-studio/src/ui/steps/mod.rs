@@ -78,6 +78,12 @@ fn step_card(
                 .child(icon(Icon::Check, 12., paper())),
             summary,
         ),
+        StepState::Queued => (
+            el().size(18., 18.)
+                .center()
+                .child(icon(Icon::Time, 17., muted())),
+            format!("Queued · {summary}"),
+        ),
         StepState::Running => (
             el().size(18., 18.)
                 .center()
