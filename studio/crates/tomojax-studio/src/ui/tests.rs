@@ -1595,6 +1595,47 @@ fn an_agent_finds_a_result_by_its_name_and_opens_its_link() {
 }
 
 #[test]
+fn a_new_way_is_named_by_what_it_does_until_its_name_is_typed() {
+    use crate::app::recipes::RecipeAction;
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    let mut rt = runtime(state, (1540., 1100.));
+    let step = |rt: &Runtime<AppState>| rt.state.shown_recipe().unwrap().steps[2].clone();
+    assert_eq!(step(&rt).operation, "reconstruct");
+    let id = step(&rt).id;
+    rt.update(|s, tx| s.dispatch(UiAction::Recipe(RecipeAction::Open(Some(id.clone()))), tx));
+    settle(&mut rt);
+    click(&mut rt, &format!("add-way-{id}"));
+    settle(&mut rt);
+    let way = step(&rt).ways[1].id.clone();
+    assert_eq!(step(&rt).ways[1].name, "Way 2");
+    click(&mut rt, &format!("{way}-method-fista"));
+    settle(&mut rt);
+    // Picking a method names the way, and so the result it makes, after the method.
+    assert_eq!(step(&rt).ways[1].name, "FISTA");
+    let names: Vec<_> = rt
+        .state
+        .shown_recipe()
+        .unwrap()
+        .combinations()
+        .iter()
+        .map(|c| rt.state.shown_recipe().unwrap().name(c))
+        .collect();
+    assert!(names.iter().any(|n| n == "FISTA"), "{names:?}");
+    // A name the user typed stays.
+    rt.update(|s, _| {
+        s.ui.recipe
+            .way_names
+            .insert(way.clone(), rune::TextEdit::new("Smooth"));
+        s.poll();
+    });
+    settle(&mut rt);
+    click(&mut rt, &format!("{way}-method-sirt"));
+    settle(&mut rt);
+    assert_eq!(step(&rt).ways[1].name, "Smooth");
+}
+
+#[test]
 fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
     let (_dir, mut state) = scans_state();
     state.ui.workspace = Workspace::Recipes;
