@@ -130,7 +130,7 @@ def test_fits_ignore_every_excluded_observation(tmp_path, monkeypatch, predictio
 
     def record(scan, *args, **kwargs):
         result = correct(scan, *args, **kwargs)
-        corrected.append(result.projections)
+        corrected.append(result)
         return result
 
     monkeypatch.setattr(tj.Scan, "corrected", record)
@@ -154,9 +154,9 @@ def test_fits_ignore_every_excluded_observation(tmp_path, monkeypatch, predictio
     args = dict(candidates=candidates, corrections=(wire_options.Rings(),))
     before = evaluate(scan, tmp_path, **args)
     after = evaluate(replace(scan, projections=x), tmp_path, **args)
-    a, b, altered, held = corrected
+    a, b, altered, held = (result.held().projections for result in corrected)
     np.testing.assert_array_equal(a, altered)
-    np.testing.assert_allclose(a, correct(scan.selected(ids[train]), Rings()).projections)
+    np.testing.assert_allclose(a, correct(scan.selected(ids[train]), Rings()).held().projections)
     assert not np.allclose(b, held)
     for first, second in zip(fits[:2], fits[2:], strict=True):
         np.testing.assert_allclose(first, second, atol=1e-7)

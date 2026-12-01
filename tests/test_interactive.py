@@ -207,7 +207,7 @@ def test_raw_preview_reads_only_required_native_rows(step, expected):
     band = correction_preview(frames, (3, 4), step, binning=2)
     full = replace(frames, counts=data).corrected(step, binning=2)
     np.testing.assert_array_equal(band.after, full.projections[:, 3:4])
-    assert windows == [expected, (6, 8)]
+    assert sorted(windows) == sorted([expected, (6, 8)])
 
 
 def test_nonlocal_transmission_uses_distant_detector_rows():

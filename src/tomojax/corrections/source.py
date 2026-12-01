@@ -103,21 +103,27 @@ class _RowFits:
         self.lock = RLock()
 
     def read(self, views: ViewIDs, first: int, stop: int) -> np.ndarray:
+        # Reuse the pixels of a new fit while its detector band is still in memory.
+        result = np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
+        depth = slab_rows(*self.source.shape, 1)
         with self.lock:
-            missing = np.asarray(
-                [i for i in range(first, stop) if i not in self.rows], dtype=np.int64
-            )
-            if missing.size:
-                depth = slab_rows(*self.source.shape, 1)
-                for run in np.split(missing, np.flatnonzero(np.diff(missing) != 1) + 1):
-                    for at in range(0, len(run), depth):
-                        ids = run[at : at + depth]
-                        data = self.source.rows(int(ids[0]), int(ids[-1]) + 1)
+            rows = np.arange(first, stop)
+            cached = [i in self.rows for i in rows]
+            for run in np.split(rows, np.flatnonzero(np.diff(cached)) + 1):
+                for at in range(0, len(run), depth):
+                    band = run[at : at + depth]
+                    lo, hi = int(band[0]), int(band[-1]) + 1
+                    if lo in self.rows:
+                        fit = jax.tree.map(lambda *x: np.stack(x), *(self.rows[i] for i in band))
+                        pixels = self.source.read(views, lo, hi)
+                    else:
+                        data = self.source.rows(lo, hi)
                         fit = jax.device_get(self.step.fit(as_device(data)))
-                        for i, row in enumerate(ids):
+                        for i, row in enumerate(band):
                             self.rows[int(row)] = jax.tree.map(lambda x, i=i: x[i], fit)
-            fit = jax.tree.map(lambda *x: np.stack(x), *(self.rows[i] for i in range(first, stop)))
-        return np.asarray(self.step.apply_fit(as_device(self.source.read(views, first, stop)), fit))
+                        pixels = data[views]
+                    result[:, lo - first : hi - first] = self.step.apply_fit(as_device(pixels), fit)
+        return result
 
 
 class _Findings:

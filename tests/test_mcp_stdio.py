@@ -47,7 +47,8 @@ def test_correction_history_matches_python_on_correct_and_open(tmp_path):
 
     raw = tmp_path / "raw.nxs"
     write_raw_nxtomo(raw)
-    expected = [record.to_dict() for record in tj.load(raw).corrections]
+    scan = tj.load(raw)
+    expected = [record.to_dict() for record in scan.corrections]
     assert expected[0]["name"] == "flat_dark"
     with connection(tmp_path) as c:
         frames = c.call("open", kind="frames", path="raw.nxs")["structuredContent"]["handle"]
@@ -56,7 +57,7 @@ def test_correction_history_matches_python_on_correct_and_open(tmp_path):
         assert corrected["corrections"] == expected
         c.call("save", source=corrected["handle"], path="scan.nxs")
         reopened = c.call("open", kind="scan", path="scan.nxs")["structuredContent"]
-        assert reopened["corrections"] == expected
+        assert reopened["corrections"] == [record.to_dict() for record in scan.held().corrections]
 
         kept = np.arange(1, 70)
         selected = tj.simulate("sphere", size=8, n_views=70).scan.selected(kept)

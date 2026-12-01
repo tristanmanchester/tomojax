@@ -131,12 +131,15 @@ def test_json_with_a_watch_directory_writes_images_and_the_same_stream(tmp_path,
     from ._helpers import write_raw_nxtomo
 
     write_raw_nxtomo(raw)
+    # Both runs should start with the same compiled CUDA kernels.
+    args = ["reconstruct", str(raw), "--method", "cgls", "--iterations", "3"]
+    assert main([*args, "-o", str(tmp_path / "warm.nxs"), "--progress", "none"]) == 0
+    capsys.readouterr()
     streams = []
     for watched in (False, True):
         out = tmp_path / ("watched" if watched else "plain") / "r.nxs"
         out.parent.mkdir()
-        argv = ["reconstruct", str(raw), "-o", str(out)]
-        argv += ["--method", "cgls", "--iterations", "3", "--progress", "json"]
+        argv = [*args, "-o", str(out), "--progress", "json"]
         if watched:
             argv += ["--watch-dir", str(tmp_path / "watch")]
         assert main(argv) == 0

@@ -625,7 +625,7 @@ def test_nikon_flat_and_dark_tiffs_take_the_projection_panel_orientation(tmp_pat
         tmp_path / "part.xtekct", flats=tmp_path / "flat.tif", darks=tmp_path / "dark.tif"
     )
     scan = frames.corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections), data, atol=1e-5)
+    np.testing.assert_allclose(scan.held().projections, data, atol=1e-5)
 
 
 @pytest.mark.parametrize("automatic", [0, 1])

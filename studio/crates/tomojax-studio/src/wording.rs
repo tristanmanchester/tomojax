@@ -13,6 +13,24 @@ pub struct Field {
 /// "Reconstruct", "Export", …), field, label, help.
 const SPECIFIC: &[(&str, &str, &str, &str)] = &[
     (
+        "Open",
+        "fit_directory",
+        "Saved fits folder",
+        "Folder on the computer that reads the scan where later runs can reuse its fitted corrections and alignment.",
+    ),
+    (
+        "Reconstruct",
+        "slices",
+        "Slices to reconstruct",
+        "Choose the middle slices, a range, or every few slices along the height of the volume. Leave blank for the whole volume.",
+    ),
+    (
+        "Save",
+        "slices",
+        "Detector rows to save",
+        "Choose the middle rows, a range, or every few rows of the corrected scan. Leave blank for all rows.",
+    ),
+    (
         "CorrectionPreview",
         "view",
         "Sample frame",
@@ -238,6 +256,11 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
 
 /// Settings that read the same in every operation: field, label, help.
 const COMMON: &[(&str, &str, &str)] = &[
+    (
+        "result",
+        "Run record",
+        "The run identifier and ordered recipe steps to include with the saved data.",
+    ),
     // Open & calibrate
     (
         "kind",

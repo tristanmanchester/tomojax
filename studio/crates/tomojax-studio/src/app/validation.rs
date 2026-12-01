@@ -475,7 +475,7 @@ impl AppState {
             self.validation.view.scope = input.name;
             return Ok(Some(Value::Object(value)));
         }
-        if properties.get("path").is_some() {
+        if properties.get("path").is_some() && properties.get("source").is_none() {
             value.insert("path".into(), json!(input.path));
             self.validation.view.scope = input.name;
             return Ok(Some(Value::Object(value)));

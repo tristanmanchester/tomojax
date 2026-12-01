@@ -438,7 +438,7 @@ def test_explicit_detector_and_angles_can_replace_missing_saved_datasets(tmp_pat
 
     loaded = tj.load(path, data_path="/alternative", angles_path="/radians", flats=100, darks=0)
     np.testing.assert_allclose(loaded.angles, [9, 30, 90])
-    np.testing.assert_allclose(loaded.projections, -np.log(0.25))
+    np.testing.assert_allclose(loaded.held().projections, -np.log(0.25))
 
 
 def test_inspecting_a_volume_only_archive_needs_no_pixel_mapping(tmp_path, monkeypatch):

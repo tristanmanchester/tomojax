@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from tests.test_mcp_python import python
+from tests.test_mcp_python import full_result, python
 from tests.test_mcp_stdio import connection
 
 pytestmark = pytest.mark.surface
@@ -56,7 +56,8 @@ def test_workflow_prompts_and_live_resources(tmp_path):
             == c.call("status", detail="full")["structuredContent"]["handles"][ref]["manifest"]
         )
         info = json.loads(read("tomojax://describe/reconstruct")["result"]["contents"][0]["text"])
-        assert info == c.call("describe", operation="reconstruct")["structuredContent"]
+        description = full_result(c, c.call("describe", operation="reconstruct"))
+        assert info == description["structuredContent"]
         c.call("control", action="close", target=ref)
         assert "Unknown reference" in read(uri)["error"]["message"]
 
