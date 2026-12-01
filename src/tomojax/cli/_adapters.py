@@ -108,6 +108,7 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
         context.snapshot(snapshot)
     with (
         reading(owner="request"),
+        fit_store.connections(),
         progress.runtime() as runtime,
         progress.watch(
             partial(report_event, context),

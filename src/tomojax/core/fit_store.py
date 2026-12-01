@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from collections.abc import Callable
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cache
 import hashlib
 from pathlib import Path
 import sqlite3
@@ -16,7 +18,7 @@ import numpy as np
 from tomojax.core.input_files import publishing
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Iterable, Iterator
 
     from tomojax.core.input_files import InputFiles
 
@@ -27,6 +29,33 @@ def _array(value: object) -> msgspec.msgpack.Ext:
         raise TypeError(f"unsupported fit value {type(value).__name__}")
     encoded = msgspec.msgpack.encode((array.dtype.str, array.shape, array.tobytes()))
     return msgspec.msgpack.Ext(1, encoded)
+
+
+_connect = ContextVar[Callable[[Path], sqlite3.Connection] | None](
+    "tomojax_fit_connection", default=None
+)
+
+
+@contextmanager
+def connections() -> Iterator[None]:
+    """Reuse open databases during a request, committing each fitted batch independently."""
+    with ExitStack() as opened:
+
+        @cache
+        def connect(path: Path) -> sqlite3.Connection:
+            db = opened.enter_context(
+                closing(sqlite3.connect(path, timeout=60, check_same_thread=False))
+            )
+            # Keep the rollback journal between row batches on shared storage. The
+            # database still commits synchronously and recovers interrupted writes.
+            _ = db.execute("PRAGMA journal_mode=PERSIST")
+            return db
+
+        token = _connect.set(connect)
+        try:
+            yield
+        finally:
+            _connect.reset(token)
 
 
 @dataclass(frozen=True)
@@ -47,7 +76,7 @@ class FitStore:
             (str(path), revision or ())
             for group in groups
             for ancestor in group.lineage()
-            for path, revision in ancestor.revisions.items()
+            for path, revision in ancestor.revisions.copy().items()
         }
         return self.step(sorted(revisions))
 
@@ -59,11 +88,16 @@ class FitStore:
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
         """Protect the database and SQLite's recovery files throughout a transaction."""
+        connect = _connect.get()
         with (
             publishing(
                 self.path, *(Path(f"{self.path}-{suffix}") for suffix in ("journal", "wal", "shm"))
             ),
-            closing(sqlite3.connect(self.path, timeout=60)) as db,
+            (
+                nullcontext(connect(self.path))
+                if connect
+                else closing(sqlite3.connect(self.path, timeout=60))
+            ) as db,
             db,
         ):
             yield db

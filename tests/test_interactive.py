@@ -122,7 +122,10 @@ def test_fdk_preview_inherits_full_filtered_batch_peak():
     geom = ConeGeometry(grid, det, np.arange(0, 360, 15), ConeBeam(25, 42))
     data = np.random.default_rng(321).random((24, 29, 23), dtype=np.float32)
     data[:, 0, 6::2] = 1e3
-    cfg = FBPConfig(backend="cuda")
+    # Exercise the resident CUDA filter, whose texture scale uses the whole batch.
+    import jax
+
+    cfg = FBPConfig(backend="cuda", devices=jax.local_devices()[0])
 
     def full(rows):
         return np.asarray(tj.reconstruct(tj.Scan(rows, geom), "fbp", config=cfg).volume)[3]

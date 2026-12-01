@@ -477,10 +477,12 @@ def test_fbp_reconstructs_volumes_larger_than_the_device_on_the_host(monkeypatch
 
     geometry, grid, detector, _ = _scan("turntable", n=16, views=24)
     data = np.random.default_rng(4).random((24, detector.nv, detector.nu)).astype(np.float32)
-    on_device, info = reconstruct_arrays("fbp", geometry, grid, detector, data)
+    # One device takes the resident route when the volume fits.
+    devices = (jax.local_devices()[0],)
+    on_device, info = reconstruct_arrays("fbp", geometry, grid, detector, data, devices=devices)
     assert "host_slabs" not in info
     monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda device=None: 4096)
-    volume, info = reconstruct_arrays("fbp", geometry, grid, detector, data)
+    volume, info = reconstruct_arrays("fbp", geometry, grid, detector, data, devices=devices)
     assert isinstance(volume, np.ndarray) and info["host_slabs"]
     # On CUDA, slabs' shifted detector windows round the texture unit's 1/256
     # interpolation weights differently (see the slab test above).

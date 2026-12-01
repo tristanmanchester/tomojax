@@ -1,12 +1,16 @@
 """Kept fits across independent acquisitions, interrupted writes and portable results."""
 
 import os
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import tomojax as tj
 from tomojax.core import fit_store
+from tomojax.core.input_files import InputFiles
 from tomojax.corrections import RejectViews, Rings
 
 from . import test_worker_adapters
@@ -65,6 +69,22 @@ def test_native_rows_grow_and_upstream_fits_survive_downstream_changes(tmp_path,
     assert len(calibrations) == 2 and sum(bands) == 24
 
 
+def test_fit_identity_survives_mounting_the_same_file_on_another_node(tmp_path):
+    path = tmp_path / "input.nxs"
+    root = fit_store.FitStore(tmp_path, "input")
+
+    def observed(dev, inode):
+        group = InputFiles()
+        group.add(
+            path, path, stat=SimpleNamespace(st_dev=dev, st_ino=inode, st_size=512, st_mtime_ns=300)
+        )
+        assert (dev, inode) in group.identities
+        return root.acquisition([group]).key
+
+    assert observed(58, 777) == observed(59, 777)
+    assert observed(58, 777) != observed(58, 778)
+
+
 def test_partial_fit_batch_rolls_back_and_first_committed_fit_wins(tmp_path):
     store = fit_store.FitStore(tmp_path, "fit")
 
@@ -72,15 +92,30 @@ def test_partial_fit_batch_rolls_back_and_first_committed_fit_wins(tmp_path):
         yield 2, b"row two"
         raise RuntimeError("interrupted during fit")
 
-    with pytest.raises(RuntimeError, match="interrupted"):
-        store.save(interrupted())
-    assert store.read(2, 3) == {}
+    with fit_store.connections():
+        with pytest.raises(RuntimeError, match="interrupted"):
+            store.save(interrupted())
+        assert store.read(2, 3) == {}
 
     def competing():
         store.save([(0, b"first")])
         return "second"
 
     assert store.fitted(competing, str.encode, bytes.decode) == "first"
+    # Flush uncommitted pages to disk, then lose the process before SQLite commits.
+    child = """
+import os, sys
+from pathlib import Path
+from tomojax.core.fit_store import FitStore, connections
+with connections(), FitStore(Path(sys.argv[1]), "fit").connection() as db:
+    db.execute("PRAGMA cache_size=2")
+    db.execute("INSERT INTO fits VALUES(2, zeroblob(131072))")
+    os._exit(23)
+"""
+    assert (
+        subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False).returncode == 23
+    )
+    assert store.read(0, 3) == {0: b"first"}
 
 
 def test_kept_joint_fit_survives_reopen_with_the_same_calibration_values(tmp_path, worker):
