@@ -80,5 +80,10 @@ fn help_link(page: &'static str, words: &str) -> El {
 
 /// The heading over a workspace.
 pub(super) fn heading(state: &AppState) -> Heading {
-    Heading::new(state.ui.workspace.title(), "")
+    // A result's page is headed by what it is.
+    let title = match state.shown_result() {
+        Some(_) if state.ui.workspace == Workspace::Explore => "Result",
+        _ => state.ui.workspace.title(),
+    };
+    Heading::new(title, "")
 }

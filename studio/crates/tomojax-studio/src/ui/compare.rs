@@ -90,6 +90,7 @@ pub(crate) fn page(state: &AppState) -> El {
         CompareMode::Flip => flip(state, &panes, plane),
         CompareMode::Difference => difference(state, &panes, plane),
     };
+    let next = whole_like(state, &panes);
     page = page.child(
         col()
             .key("compare-canvas")
@@ -103,7 +104,33 @@ pub(crate) fn page(state: &AppState) -> El {
             .child(body)
             .child(image_footer(state, plane, true)),
     );
-    page
+    page.child(next)
+}
+
+/// Under Flip through, a trial on screen can be run on the whole scan.
+fn whole_like(state: &AppState, panes: &[Pane]) -> El {
+    let shown = panes.get(state.ui.compare_flip);
+    let trial = shown.filter(|p| p.asset.made.as_ref().is_some_and(|m| !m.extent.is_whole()));
+    let (CompareMode::Flip, Some(pane)) = (state.ui.compare_mode, trial) else {
+        return el();
+    };
+    let id = pane.asset.id.clone();
+    row()
+        .gap(12.)
+        .items_center()
+        .child(label("Happy with this one?", 12., muted()))
+        .child(button(
+            "compare-run-whole",
+            &format!("Run the whole scan like \u{201c}{}\u{201d}", pane.title),
+            true,
+            true,
+            move |s, tx| {
+                s.dispatch(
+                    UiAction::Run(crate::app::scans::RunAction::WholeLike(id.clone())),
+                    tx,
+                )
+            },
+        ))
 }
 
 fn heading(state: &AppState, panes: &[Pane]) -> El {

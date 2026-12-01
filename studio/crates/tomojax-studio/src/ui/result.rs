@@ -66,23 +66,41 @@ fn facts(state: &AppState, result: &Asset, record: &Record, size: Option<u64>) -
     let mut facts = col()
         .gap(8.)
         .w_full()
-        .child(property(
+        .child(fact(
             "How much",
             record.extent.words(rows.as_ref().is_some_and(|r| r.rows)),
         ))
-        .child(property(
+        .child(fact(
             "How far",
             rows.as_ref()
                 .map_or_else(|| "Complete".into(), crate::app::scans::how_far),
         ))
         .child(property("Made", made));
     if let Some(on) = where_it_ran(record) {
-        facts = facts.child(property("On", on));
+        facts = facts.child(fact("On", on));
     }
     if let Some(size) = size {
         facts = facts.child(property("Size", super::files::file_size(size)));
     }
     facts
+}
+
+/// A fact told in words, set as text rather than as a number.
+fn fact(title: &str, value: impl Into<String>) -> El {
+    let value = value.into();
+    row()
+        .w_full()
+        .gap(10.)
+        .justify_between()
+        .items_center()
+        .child(label(title, 11., muted()))
+        .child(
+            label(value.clone(), 11.5, ink())
+                .min_w(0.)
+                .shrink()
+                .truncate()
+                .help(value),
+        )
 }
 
 /// Where a run happened, in words: the Slurm partition and GPUs, or the devices it used.
@@ -117,7 +135,7 @@ fn settings(record: &Record) -> El {
         } else {
             step.way.clone()
         };
-        list = list.child(property(&step_title(&step.operation), way));
+        list = list.child(fact(&step_title(&step.operation), way));
     }
     list
 }
@@ -134,8 +152,14 @@ fn everything(state: &AppState, result: &Asset, record: &Record) -> El {
                 lines = lines.child(help("TomoJAX's own choices for this scan."));
             }
             Value::Object(fields) => {
-                for (name, value) in fields {
-                    lines = lines.child(property_wrap(&words(name), plain(value)));
+                for (field, value) in fields.iter().filter(|(_, v)| **v != Value::Bool(false)) {
+                    let (name, value) =
+                        crate::ui::recipes::setting_words(&step.operation, field, value);
+                    lines = lines.child(if value.is_empty() {
+                        label(name, 11.5, ink())
+                    } else {
+                        fact(&name, value)
+                    });
                 }
             }
             other => lines = lines.child(property_wrap("Settings", plain(other))),

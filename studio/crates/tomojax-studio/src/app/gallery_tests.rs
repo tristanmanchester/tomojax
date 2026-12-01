@@ -322,7 +322,10 @@ fn recipes(rt: &mut Runtime<AppState>, _made: &Made) {
 fn result(rt: &mut Runtime<AppState>, made: &Made) {
     select(rt, &made.aligned);
     let id = made.aligned.clone();
-    rt.update(move |s, _| s.show_result(id.clone()));
+    rt.update(move |s, _| {
+        s.show_result(id.clone());
+        s.ui.result_record_open = true;
+    });
     act(rt, UiAction::SetVolumeMode(VolumeMode::Planes));
     act(rt, UiAction::SetMainView(PlaneKind::Axial));
     act(rt, UiAction::FitView);
@@ -330,7 +333,9 @@ fn result(rt: &mut Runtime<AppState>, made: &Made) {
         act(rt, UiAction::SetSlice { axis, index });
     }
     settle(rt, "result page", 300, |s| {
-        s.imaging.plane(PlaneKind::Axial.mark()).is_some_and(|p| p.lossless)
+        s.imaging
+            .plane(PlaneKind::Axial.mark())
+            .is_some_and(|p| p.lossless)
     });
 }
 

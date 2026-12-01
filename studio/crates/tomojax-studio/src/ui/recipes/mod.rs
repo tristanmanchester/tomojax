@@ -294,6 +294,27 @@ fn step_words(step: &RecipeStep) -> String {
     }
 }
 
+/// A setting's name and value as a person reads them; a switch that is on is its name alone.
+pub(crate) fn setting_words(operation: &str, field: &str, value: &Value) -> (String, String) {
+    let name = crate::wording::label(definition(operation), field);
+    let value = match value {
+        Value::Bool(_) => String::new(),
+        Value::String(v) => {
+            crate::wording::choice(field, v).map_or_else(|| v.clone(), str::to_owned)
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(|i| {
+                let v = text_of(i);
+                crate::wording::choice(field, &v).map_or(v, str::to_owned)
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => text_of(other),
+    };
+    (name, value)
+}
+
 /// A way's settings as a person reads them; the defaults when it sets none.
 fn settings_words(operation: &str, way: &Way) -> String {
     let Doing::Settings(settings) = &way.doing else {
@@ -303,24 +324,17 @@ fn settings_words(operation: &str, way: &Way) -> String {
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(field, value)| !value.is_null() && !set_by_run(operation, field))
+        // A switch reads as its name when on and is left out when off.
+        .filter(|(field, value)| {
+            !value.is_null() && *value != &Value::Bool(false) && !set_by_run(operation, field)
+        })
         .map(|(field, value)| {
-            let name = crate::wording::label(definition(operation), field);
-            let value = match value {
-                Value::String(v) => {
-                    crate::wording::choice(field, v).map_or_else(|| v.clone(), str::to_owned)
-                }
-                Value::Array(items) => items
-                    .iter()
-                    .map(|i| {
-                        let v = text_of(i);
-                        crate::wording::choice(field, &v).map_or(v, str::to_owned)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                other => text_of(other),
-            };
-            format!("{name} {value}")
+            let (name, value) = setting_words(operation, field, value);
+            if value.is_empty() {
+                name
+            } else {
+                format!("{name} {value}")
+            }
         })
         .collect();
     if words.is_empty() {

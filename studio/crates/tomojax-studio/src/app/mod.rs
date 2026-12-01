@@ -232,9 +232,6 @@ impl AppState {
         state.configure_planes();
         state.open_startup_project();
         state.refresh_model();
-        if rune::tooling::is_headless() && state.project.is_some() {
-            state.preload_planes();
-        }
         state
     }
 
@@ -266,6 +263,11 @@ impl AppState {
         self.imaging.set_waker(wake.clone());
         self.live.set_waker(wake.clone());
         if std::env::var_os("TOMOJAX_STUDIO_OFFLINE").is_some() || rune::tooling::is_headless() {
+            // A capture draws its first frame with the images it shows, a scene's included:
+            // the scene is applied before setup.
+            if rune::tooling::is_headless() && self.project.is_some() {
+                self.preload_planes();
+            }
             if self.remote_project().is_none() {
                 self.model.backend.status = "Viewing saved project".into();
             }

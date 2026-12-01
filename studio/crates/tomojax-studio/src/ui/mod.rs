@@ -518,7 +518,7 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
         let title = tree_label(state, asset);
         // Scan IDs and file names read as data; names people typed read as text.
         name = name.child(
-            if title.contains(' ') {
+            if title.contains(' ') || asset.parent.is_some() {
                 strong(title, 12.5, ink())
             } else {
                 mono_strong(title, 12., ink())

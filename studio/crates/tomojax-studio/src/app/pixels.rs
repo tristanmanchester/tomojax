@@ -118,13 +118,15 @@ impl AppState {
                     || self.files.listing.is_some()
                     || (!self.data_offline()
                         && self.metadata_pending == 0
-                        && (1..=8).all(|slot| {
-                            !matches!(
-                                self.imaging.status(slot),
-                                crate::imaging::ImagingStatus::Loading
-                                    | crate::imaging::ImagingStatus::Refining
-                            )
-                        }))
+                        && (1..=8)
+                            .chain((0..crate::ui::model::COMPARED).map(Self::compare_slot))
+                            .all(|slot| {
+                                !matches!(
+                                    self.imaging.status(slot),
+                                    crate::imaging::ImagingStatus::Loading
+                                        | crate::imaging::ImagingStatus::Refining
+                                )
+                            }))
                 {
                     break;
                 }
@@ -150,13 +152,16 @@ impl AppState {
                 }
             }
             self.dispatch_planes();
-            if (1..=8).all(|slot| {
-                !matches!(
-                    self.imaging.status(slot),
-                    crate::imaging::ImagingStatus::Loading
-                        | crate::imaging::ImagingStatus::Refining
-                )
-            }) {
+            if (1..=8)
+                .chain((0..crate::ui::model::COMPARED).map(Self::compare_slot))
+                .all(|slot| {
+                    !matches!(
+                        self.imaging.status(slot),
+                        crate::imaging::ImagingStatus::Loading
+                            | crate::imaging::ImagingStatus::Refining
+                    )
+                })
+            {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));

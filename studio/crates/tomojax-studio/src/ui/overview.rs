@@ -217,7 +217,7 @@ fn table(
         .pb(8.)
         .w_full()
         .child(label("Scan", 11., muted()).w(SCAN))
-        .child(label("Taken", 11., muted()).w(TAKEN))
+        .child(label("Added", 11., muted()).w(TAKEN))
         .child(label("Centre", 11., muted()).w(CENTRE));
     for name in columns {
         header = header.child(label(name, 11., muted()).w(RESULT).truncate().help(name));
@@ -379,13 +379,17 @@ fn series(state: &AppState) -> El {
                             if looks > 0 { warning() } else { muted() },
                         )),
                 )
-                .child(switch(
-                    &format!("overview-watch-{}", series.id),
-                    "Watch the folder for new scans",
-                    series.watch,
-                    true,
-                    move |s, _| s.toggle_watch(&watch_id),
-                ))
+                .child(
+                    switch(
+                        &format!("overview-watch-{}", series.id),
+                        "Watch the folder for new scans",
+                        series.watch,
+                        true,
+                        move |s, _| s.toggle_watch(&watch_id),
+                    )
+                    // A switch fills its row unless told its width.
+                    .w(250.),
+                )
                 .child(
                     quiet_button(
                         &format!("overview-review-{}", series.id),

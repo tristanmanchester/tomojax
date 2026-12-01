@@ -180,7 +180,7 @@ Tick results in the sidebar to compare them: two or more ticked results open sid
 
 ## Overview
 
-**Overview** shows every scan as a row and every result its recipe makes as a column, with when each scan was taken and the centre found for it. A cell says **Ready** (click to open the result), the progress of the job making it, **Waiting**, **Failed** with what the job said, how much of the scan a trial covers (**20 slices only**), or **Not made**.
+**Overview** shows every scan as a row and every result its recipe makes as a column, with when each scan was added and the centre found for it. A cell says **Ready** (click to open the result), the progress of the job making it, **Waiting**, **Failed** with what the job said, how much of the scan a trial covers (**20 slices only**), or **Not made**.
 
 The sentence above the table runs each scan's recipe on the whole scan, through every step, for everything not yet made, in the queue or the open session. In the queue at a Slurm site, the scans run as one Slurm array, four at a time, and the line under the sentence says what each scan's job asks for. Tick scans in the sidebar to show and run only those.
 
