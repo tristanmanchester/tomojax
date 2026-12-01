@@ -5,6 +5,13 @@
 //! file before any run, and Export writes the product once the run has made it.
 use std::collections::BTreeMap;
 
+pub mod expand;
+pub mod list;
+pub mod record;
+pub mod run;
+
+pub use list::{Doing, Group, Recipe, RecipeStep, Way, fit_name, way_name};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

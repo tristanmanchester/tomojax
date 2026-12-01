@@ -94,20 +94,19 @@ impl<'a> Publication<'a> {
 }
 
 /// A provenance tree can mention the handle an earlier script request produced.
-/// The durable record refers to that immutable request and its named output.
-fn provenance(value: &mut Value, stage: &Path, destination: &Path) {
+/// The durable record refers to that immutable request and its named output; paths in the
+/// staging folder become their published paths when `moved` gives both.
+fn provenance(value: &mut Value, moved: Option<(&Path, &Path)>) {
     match value {
         Value::Object(_) if value["type"] == "member" => {
             *value = json!({"request":value["handle"], "output":value["member"]});
         }
-        Value::Object(map) => map
-            .values_mut()
-            .for_each(|v| provenance(v, stage, destination)),
-        Value::Array(items) => items
-            .iter_mut()
-            .for_each(|v| provenance(v, stage, destination)),
+        Value::Object(map) => map.values_mut().for_each(|v| provenance(v, moved)),
+        Value::Array(items) => items.iter_mut().for_each(|v| provenance(v, moved)),
         Value::String(path) => {
-            if let Ok(rel) = Path::new(path).strip_prefix(stage) {
+            if let Some((stage, destination)) = moved
+                && let Ok(rel) = Path::new(path).strip_prefix(stage)
+            {
                 *path = destination.join(rel).to_string_lossy().into_owned();
             }
         }
@@ -175,8 +174,46 @@ pub fn receipt(
         result["type"] = json!("arrays");
         result["arrays"] = arrays;
     }
-    provenance(&mut result["manifest"], &stage, &dest);
-    provenance(&mut result["info"]["summary"], &stage, &dest);
+    provenance(&mut result["manifest"], Some((&stage, &dest)));
+    provenance(&mut result["info"]["summary"], Some((&stage, &dest)));
+    Ok(result)
+}
+
+/// A result a recipe run wrote straight to its own file: a NeXus file as a dataset with its
+/// registered arrays, any other output as its files.
+pub fn published(
+    line: &Value,
+    output: &Value,
+    stored: &dyn Fn(&Path) -> io::Result<Value>,
+) -> io::Result<Value> {
+    let product = &output["value"];
+    let paths = product["paths"]
+        .as_array()
+        .filter(|p| product["type"] == "files" && !p.is_empty())
+        .ok_or_else(|| io::Error::other("a published line must write files"))?;
+    let mut result = json!({
+        "line": line["id"],
+        "info": {"summary": output["info"]["summary"]},
+        "manifest": output["manifest"],
+    });
+    let first = paths[0].as_str().unwrap_or_default();
+    if first.ends_with(".nxs") {
+        let arrays = stored(Path::new(first))?;
+        result["product"] = json!(if arrays.get("volume").is_some() {
+            "reconstruction"
+        } else {
+            "scan"
+        });
+        result["type"] = json!("dataset");
+        result["method"] = output["info"]["summary"]["method"].clone();
+        result["path"] = json!(first);
+        result["arrays"] = arrays;
+    } else {
+        result["product"] = json!("files");
+        result["type"] = json!("files");
+        result["paths"] = json!(paths);
+    }
+    provenance(&mut result["manifest"], None);
     Ok(result)
 }
 
@@ -231,4 +268,41 @@ pub fn current_preview(dir: &Path) -> io::Result<Option<Value>> {
     optional(fs::read(root.join(generation).join("preview.json")))?
         .map(|data| Ok(serde_json::from_slice(&data)?))
         .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_published_line_is_its_own_files_or_dataset() {
+        let stored = |path: &Path| -> io::Result<Value> {
+            assert_eq!(path, Path::new("/r/scan/Fourier · 20 slices.nxs"));
+            Ok(json!({"volume": {"shape": [20, 8, 8]}}))
+        };
+        let line = json!({"id": "j.4-reconstruct", "publish": true});
+        let output = json!({
+            "value": {"type": "files", "paths": ["/r/scan/Fourier · 20 slices.nxs"]},
+            "info": {"summary": {"method": "fourier"}, "arrays": {"x": {"type": "npy", "artifact": "a"}}},
+            "manifest": {"operation": "reconstruct", "inputs": [{"type": "member", "handle": "j.2-align", "member": "scan"}]},
+        });
+        let result = published(&line, &output, &stored).unwrap();
+        assert_eq!(result["line"], "j.4-reconstruct");
+        assert_eq!(result["type"], "dataset");
+        assert_eq!(result["product"], "reconstruction");
+        assert_eq!(result["method"], "fourier");
+        assert_eq!(result["arrays"]["volume"]["shape"], json!([20, 8, 8]));
+        assert!(result["info"].get("arrays").is_none());
+        assert_eq!(
+            result["manifest"]["inputs"][0],
+            json!({"request": "j.2-align", "output": "scan"})
+        );
+        let tiffs = json!({"value": {"type": "files", "paths": ["/r/scan/a.tif", "/r/scan/a.json"]}, "info": {}, "manifest": {}});
+        let result = published(&line, &tiffs, &stored).unwrap();
+        assert_eq!(result["type"], "files");
+        assert_eq!(result["paths"][1], "/r/scan/a.json");
+        let handle =
+            json!({"value": {"type": "reconstruction", "handle": "h"}, "info": {}, "manifest": {}});
+        assert!(published(&line, &handle, &stored).is_err());
+    }
 }

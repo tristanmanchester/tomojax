@@ -111,7 +111,12 @@ impl Attempt<'_> {
         if self.stopping() {
             return Err(stopped());
         }
-        self.executor.send(line)?;
+        // `publish` is the runner's own mark of a line whose output is a result.
+        let mut request = line.clone();
+        if let Some(fields) = request.as_object_mut() {
+            fields.remove("publish");
+        }
+        self.executor.send(&request)?;
         self.terminal(&line["id"], true)
     }
 
@@ -197,8 +202,23 @@ impl Attempt<'_> {
         let mut output = Value::Null;
         let last = lines.last().expect("validated nonempty script");
         let command = &last["command"];
+        let mut results = Vec::new();
         for line in lines {
             output = self.line(line)?;
+            if line["publish"] == true {
+                results.push(publication::published(line, &output, stored)?);
+            }
+        }
+        if !results.is_empty() {
+            // A recipe run makes several results, each already in its own file.
+            let mut receipt = json!({"results": results});
+            if let Some(resources) = resources {
+                receipt["resources"] = json!(resources);
+            }
+            if self.stopping() {
+                return Err(stopped());
+            }
+            return publication::publish(self.dir, &receipt);
         }
         let product = &output["value"];
         if publication::needs_dataset_save(product) {
