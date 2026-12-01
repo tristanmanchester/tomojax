@@ -6,7 +6,7 @@ TomoJAX Studio is a native desktop workspace for tomography. A project on this c
 
 ## Install and run
 
-TomoJAX Studio runs on Linux `x86_64` and `aarch64` (for example an NVIDIA DGX Spark) with a working Vulkan driver, and on macOS 13 or later on Apple silicon. On a Mac, a project on this computer reconstructs on the CPU. To reconstruct on a GPU, keep the project's data on a Linux machine and [connect to it](../docs/remote.md).
+TomoJAX Studio runs on Linux `x86_64` and `aarch64` (for example an NVIDIA DGX Spark) with a working Vulkan driver, and on macOS 13 or later on Apple silicon. On Linux it also needs the keyboard library `libxkbcommon`, and on an X11 desktop `libxkbcommon-x11` (`libxkbcommon0` and `libxkbcommon-x11-0` on Debian and Ubuntu); desktop installations normally have both, and Studio names the one that is missing. On a Mac, a project on this computer reconstructs on the CPU. To reconstruct on a GPU, keep the project's data on a Linux machine and [connect to it](../docs/remote.md).
 
 ### Install a prebuilt wheel
 

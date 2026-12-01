@@ -176,7 +176,35 @@ fn app_spec() -> AppSpec<AppState> {
     }
 }
 
+/// The keyboard library this desktop session needs and lacks, with the package that has it.
+/// winit opens these at run time and panics when one is missing (issue 30); Studio says
+/// which one instead.
+#[cfg(target_os = "linux")]
+fn missing_keyboard_library() -> Option<&'static str> {
+    if xkbcommon_dl::xkbcommon_option().is_none() {
+        return Some(
+            "libxkbcommon.so.0 (libxkbcommon0 on Debian and Ubuntu, libxkbcommon on Fedora)",
+        );
+    }
+    // Without a Wayland display, winit draws through X11, which needs the X11 part too.
+    if std::env::var_os("WAYLAND_DISPLAY").is_none()
+        && xkbcommon_dl::x11::xkbcommon_x11_option().is_none()
+    {
+        return Some(
+            "libxkbcommon-x11.so.0 (libxkbcommon-x11-0 on Debian and Ubuntu, libxkbcommon-x11 on Fedora)",
+        );
+    }
+    None
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    if let Some(library) = missing_keyboard_library() {
+        eprintln!(
+            "TomoJAX Studio cannot open its window: this computer lacks the keyboard library {library}. Install it, then start Studio again."
+        );
+        std::process::exit(1);
+    }
     rune::tooling::set_app_id("org.tomojax.studio");
     let app = rune::App::new(app_spec())
         .compositor(volume::ScientificCompositor::new(AppState::render_panes))

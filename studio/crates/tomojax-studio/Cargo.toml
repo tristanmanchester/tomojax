@@ -24,6 +24,10 @@ half = { version = "2", features = ["bytemuck"] }
 glam = "0.30"
 tempfile.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The keyboard libraries winit opens at run time, checked before the window opens.
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
+
 [dev-dependencies]
 sha2 = "0.10"
 proptest.workspace = true

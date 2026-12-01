@@ -6,6 +6,7 @@
 - A job that is expected to run past its Slurm time limit says so: **Activity** and **Jobs** show "About 20 h left, but Slurm stops this job at its 1.0 h time limit in about 58 min", the status bar adds "past its time limit", and the Run panel warns before a run when the last run like it took longer than the time limit asked for.
 - A queued Slurm job expected to start more than a day ahead shows the date and time ("likely to start on 4 Dec at 14:20"), and Slurm's reasons read without repeated words ("the nodes it asked for are busy").
 - Connecting through a gateway that can reach the next host by itself, as Diamond's login host reaches wilson, no longer asks for a second login when the connection is new. Saved connections already worked this way.
+- On Linux without the X11 keyboard library, Studio says which library and package to install and exits, instead of panicking with "Library libxkbcommon-x11.so could not be loaded".
 
 ## 1.0.0rc14 (2026-11-30)
 
