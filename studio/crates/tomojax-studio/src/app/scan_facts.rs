@@ -132,7 +132,7 @@ impl AppState {
         for key in ["kind", "tilt", "source_to_axis", "source_to_detector"] {
             fields.remove(key);
         }
-        if !edit.kind.is_empty() && edit.kind != recorded_geometry(scan) {
+        if !edit.kind.is_empty() && Some(edit.kind.as_str()) != recorded_geometry(scan) {
             fields.insert("kind".into(), edit.kind.clone().into());
         }
         let number = |text: &rune::TextEdit| text.text.trim().parse::<f64>().ok();
@@ -156,9 +156,12 @@ impl AppState {
 /// What the scan still needs before it can run, in words, if anything.
 pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
     let geometry = &scan.load_settings()["geometry"];
-    let kind = geometry["kind"]
+    let Some(kind) = geometry["kind"]
         .as_str()
-        .unwrap_or_else(|| recorded_geometry(scan));
+        .or_else(|| recorded_geometry(scan))
+    else {
+        return Some("Choose the scan's geometry under What was read to run this scan.");
+    };
     let declared =
         |key: &str| !geometry[key].is_null() || !scan.open_parameters["geometry"][key].is_null();
     match kind {
@@ -179,12 +182,25 @@ pub(crate) fn pinned_column(scan: &Asset) -> Option<f64> {
     Some((columns as f64 - 1.) / 2. - offset / pitch)
 }
 
-/// The geometry a scan's file records: "parallel", "cone" or "lamino".
-pub(crate) fn recorded_geometry(scan: &Asset) -> &str {
-    scan.inspection
-        .pointer("/geometry/type")
+/// The geometry a scan's file records: "parallel", "cone" or "lamino", or `None` when
+/// TomoJAX found that the file records no rotation axis or pixel scale. TomoJAX then needs
+/// the geometry declared before it aligns or reconstructs the scan, so nothing assumes one
+/// on the user's behalf.
+pub(crate) fn recorded_geometry(scan: &Asset) -> Option<&str> {
+    let inspection = &scan.inspection;
+    if inspection
+        .pointer("/loading/geometry")
         .and_then(Value::as_str)
-        .unwrap_or("parallel")
+        == Some("not_recorded")
+    {
+        return None;
+    }
+    Some(
+        inspection
+            .pointer("/geometry/type")
+            .and_then(Value::as_str)
+            .unwrap_or("parallel"),
+    )
 }
 
 /// The scan's detector width and pixel size, from its projections' last axis.
@@ -215,7 +231,8 @@ fn geometry_edit(scan: &Asset) -> GeometryEdit {
         scan: scan.id.clone(),
         kind: geometry["kind"]
             .as_str()
-            .unwrap_or_else(|| recorded_geometry(scan))
+            .or_else(|| recorded_geometry(scan))
+            .unwrap_or_default()
             .to_owned(),
         tilt: text("tilt"),
         source_to_axis: text("source_to_axis"),
