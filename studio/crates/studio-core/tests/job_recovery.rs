@@ -255,6 +255,9 @@ fn a_runs_results_become_assets_with_their_records() {
         ],
     }))
     .unwrap();
+    // The job ran for a minute and its receipt is read later, as after a reconnect.
+    let job = p.document.jobs.iter_mut().find(|j| j.id == id).unwrap();
+    (job.started, job.finished) = (Some(1000), Some(61_000));
     p.apply_job(&id, 0, &reading, None).unwrap();
     let made: Vec<_> = p
         .document
@@ -287,6 +290,11 @@ fn a_runs_results_become_assets_with_their_records() {
     assert_eq!(record.extent, Extent::Middle { count: 4 });
     assert_eq!(record.versions["tomojax"], "1.0.0rc15");
     assert_eq!(record.devices, ["cuda:0"]);
+    assert_eq!(
+        record.took,
+        Some(60_000),
+        "the run's minute, not until the receipt was read"
+    );
     assert_eq!(record.found[align.as_str().unwrap()]["center"], 1281.4);
     let job = p.document.jobs.iter().find(|j| j.id == id).unwrap();
     assert_eq!(job.planned[1].asset.as_deref(), Some(made[1].id.as_str()));

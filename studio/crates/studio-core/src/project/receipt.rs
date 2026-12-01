@@ -288,7 +288,10 @@ pub(super) fn record(
         devices: script.map(|s| s.devices.clone()).unwrap_or_default(),
         resources: script.and_then(|s| s.resources.clone()),
         started: job.started,
-        took: job.started.map(|s| now_ms().saturating_sub(s)),
+        // To when the job finished, so a receipt read after a reconnect keeps the run's time.
+        took: job
+            .started
+            .map(|s| job.finished.unwrap_or_else(now_ms).saturating_sub(s)),
     }
 }
 
