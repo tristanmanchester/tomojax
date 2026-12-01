@@ -36,6 +36,18 @@ class _Run:
     target: np.ndarray
 
 
+def _stored_pixels(data: h5py.Dataset) -> bool:
+    plist = data.id.get_create_plist()
+    return not (
+        data.is_virtual
+        or plist.get_layout() == h5py.h5d.COMPACT
+        or plist.get_nfilters()
+        or plist.get_external_count()
+        or data.dtype.hasobject
+        or data.file.driver != "sec2"
+    )
+
+
 def read_stored(
     data: h5py.Dataset, indices: np.ndarray, rows: slice, cols: slice
 ) -> np.ndarray | None:
@@ -71,15 +83,7 @@ def read_stored(
     OSError
         If the file is shorter than its HDF5 metadata says.
     """
-    plist = data.id.get_create_plist()
-    if (
-        data.is_virtual
-        or plist.get_layout() == h5py.h5d.COMPACT
-        or plist.get_nfilters()
-        or plist.get_external_count()
-        or data.dtype.hasobject
-        or data.file.driver != "sec2"
-    ):
+    if not _stored_pixels(data):
         return None
     shape = (data.shape[0], 1, data.shape[1]) if data.ndim == 2 else data.shape
     r0, r1, _ = rows.indices(shape[1])
@@ -202,3 +206,69 @@ def _read_run(descriptor: int, run: _Run, where: str) -> None:
     if not direct:
         strides = (run.stride * target.itemsize, target.itemsize)
         target[...] = np.lib.stride_tricks.as_strided(buffer, target.shape, strides)
+
+
+def _frame_offsets(dataset: h5py.Dataset, frames: np.ndarray, size: int) -> np.ndarray | None:
+    """File offsets for frames that lie in one unbroken sequence of detector pixels."""
+    chunk = dataset.chunks
+    if chunk is None:
+        first = dataset.id.get_offset()
+        if first is None:
+            return None
+        offsets = first + frames * size
+    elif chunk[1:] == dataset.shape[1:]:
+        found = _chunk_offsets(dataset)
+        if found is None:
+            return None
+        chunk_ids = frames // chunk[0] * chunk[0]
+        bases = np.array(
+            [found.get((f, 0, 0), -1) for f in memoryview(chunk_ids).tolist()], dtype=np.int64
+        )
+        if (bases < 0).any():
+            return None
+        offsets = bases + (frames - chunk_ids) * size
+    else:
+        return None
+    return offsets
+
+
+def read_frame_rows(
+    dataset: h5py.Dataset,
+    frames: np.ndarray,
+    rows: np.ndarray,
+    columns: slice,
+) -> np.ndarray | None:
+    """Gather separated detector rows in frame order from contiguous, unfiltered images."""
+    import mmap
+
+    if dataset.ndim != 3 or not _stored_pixels(dataset):
+        return None
+    _, height, width = dataset.shape
+    size = height * width * dataset.dtype.itemsize
+    offsets = _frame_offsets(dataset, frames, size)
+    if offsets is None:
+        return None
+    out = np.empty((len(frames), len(rows), len(range(width)[columns])), dataset.dtype)
+    if not out.size:
+        return out
+    dtype = dataset.dtype
+    descriptor = dataset.file.id.get_vfd_handle()
+    positions = memoryview(np.ascontiguousarray(offsets, np.int64)).tolist()
+    if max(positions) + size > os.fstat(descriptor).st_size:
+        raise OSError("the file ends before the requested frame")
+    with mmap.mmap(descriptor, 0, access=mmap.ACCESS_READ) as mapping:
+        if hasattr(mapping, "madvise"):
+            mapping.madvise(mmap.MADV_RANDOM)
+
+        def read(interval: range) -> None:
+            for i in interval:
+                frame = np.ndarray((height, width), dtype, buffer=mapping, offset=positions[i])
+                out[i] = frame[rows, columns]
+
+        workers = min(_READERS, len(frames))
+        batch = -(-len(frames) // workers)
+        intervals = (range(i, min(i + batch, len(frames))) for i in range(0, len(frames), batch))
+        with ThreadPoolExecutor(workers) as pool:
+            for _ in pool.map(read, intervals):
+                pass
+    return out

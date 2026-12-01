@@ -536,7 +536,8 @@ def loop(kind: str = "solve") -> Iterator[Loop]:
         yield Loop(session, session.claim(place.prefix + kind))
 
 
-def _fingerprint(block: np.ndarray) -> int:
+def slab_fingerprint(block: np.ndarray) -> int:
+    """Checksum of the sampled output values used to verify a resumed slab."""
     flat = block.reshape(-1)
     return zlib.crc32(np.ascontiguousarray(flat[:: max(1, flat.size // _SAMPLE)]).tobytes())
 
@@ -575,7 +576,7 @@ class Slabs:
                 planes = output[start:stop]
                 if "fingerprint" not in saved.record:
                     np.copyto(planes, saved.arrays[0])
-                elif _fingerprint(planes) != saved.record["fingerprint"]:
+                elif slab_fingerprint(planes) != saved.record["fingerprint"]:
                     session.discard(name)  # the file no longer holds these planes
                     continue
             self.done.append((start, stop))
@@ -602,7 +603,14 @@ class Slabs:
                 return True
         return False
 
-    def add(self, start: int, stop: int, *, info: dict[str, object] | None = None) -> None:
+    def add(
+        self,
+        start: int,
+        stop: int,
+        *,
+        info: dict[str, object] | None = None,
+        fingerprint: int | None = None,
+    ) -> None:
         """Record planes ``[start, stop)`` as finished, then stop if SIGTERM arrived."""
         record: dict[str, JsonValue] = {}
         if info is not None:
@@ -625,7 +633,9 @@ class Slabs:
             name = None if owner is None or not owner.flags.writeable else owner.filename
             if name is not None and Path(name).exists():
                 _flush(planes)
-                record["fingerprint"] = _fingerprint(planes)
+                record["fingerprint"] = (
+                    slab_fingerprint(planes) if fingerprint is None else fingerprint
+                )
             else:
                 arrays = (planes,)
         session.save(f"{self.key}/z{start}-{stop}", arrays, record)
@@ -689,6 +699,8 @@ def _canonical(
     """A JSON value standing for ``value``: its fields, items, and arrays as ``array`` gives."""
     if value is None or isinstance(value, bool | int | float | str):
         return value
+    if isinstance(value, ProjectionSource) and value.checkpoint_input is not None:
+        value = value.checkpoint_input
     if isinstance(value, _Array):
         return array(value)
     if is_dataclass(value) and not isinstance(value, type):

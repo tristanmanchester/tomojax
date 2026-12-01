@@ -218,6 +218,9 @@ class FileMapping(np.memmap):
     def __init__(self, stream: BinaryIO, *_args: object, **_kwargs: object) -> None:
         # NumPy creates the mapping in __new__ from this same descriptor.
         self.opened = os.fstat(stream.fileno())
+        if self.mode == "r+" and hasattr(os, "pwrite") and hasattr(os, "preadv"):
+            _DESCRIPTORS[id(self)] = os.dup(stream.fileno())
+            _ = weakref.finalize(self, _close_descriptor, id(self))
 
 
 def output_mapping(array: object, *, field: str) -> np.memmap | mmap.mmap | None:
@@ -707,8 +710,9 @@ def _work_file(array: np.ndarray) -> tuple[int, int] | None:
     current: object = array
     while isinstance(current, np.ndarray):
         descriptor = _DESCRIPTORS.get(id(current))
-        if descriptor is not None:  # a work volume maps its whole file from byte 0
-            return descriptor, array.ctypes.data - current.ctypes.data
+        if descriptor is not None:
+            offset = int(getattr(current, "offset", 0))
+            return descriptor, offset + array.ctypes.data - current.ctypes.data
         current = current.base
     return None
 
@@ -771,9 +775,10 @@ def fetch(source: np.ndarray | WorkArray, out: np.ndarray) -> np.ndarray:
     size, starts = _runs(layout)
     mapping = getattr(mapped_storage(source), "_mmap", None)
     if mapping is not None:
-        low = first + min(starts)
+        relative = layout.ctypes.data - np.frombuffer(mapping, np.uint8).ctypes.data
+        low = relative + min(starts)
         low -= low % mmap.PAGESIZE
-        mapping.flush(low, first + max(starts) + size - low)
+        mapping.flush(low, relative + max(starts) + size - low)
     for run, start in zip(out.reshape(len(starts), -1), starts, strict=True):
         read_at(descriptor, run, first + start)
     return out

@@ -57,9 +57,8 @@ def _allocate(value: jax.Array, *, shape: tuple[int, ...]) -> jax.Array:
     return jnp.broadcast_to(value, shape)
 
 
-# The consumer owns the destination exclusively until all its view batches are ready.
-update_device_views: Callable[[jax.Array, np.ndarray, int], jax.Array] = jax.jit(
-    partial(jax.lax.dynamic_update_slice_in_dim, axis=0), donate_argnums=(0,)
+update_device_axis: Callable[[jax.Array, np.ndarray | jax.Array, int, int], jax.Array] = jax.jit(
+    jax.lax.dynamic_update_slice_in_dim, static_argnames=("axis",), donate_argnums=(0,)
 )
 
 

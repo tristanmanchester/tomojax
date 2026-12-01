@@ -70,9 +70,11 @@ class AngularFocus:
         rows = self.rows(nv)
         profiles: list[NDArray[np.float64]] = []
         means: list[NDArray[np.float64]] = []
-        for ids in np.array_split(self.views, math.ceil(len(self.views) / 16)):
+        # Read each sampled detector row once, including any all-view correction fit.
+        measured = projections[self.views[:, None], rows[None, :], :]
+        for block in np.array_split(measured, math.ceil(len(self.views) / 16)):
             progress.check_canceled()
-            slab = np.asarray(projections[ids[:, None], rows[None, :], :], np.float64)
+            slab = np.asarray(block, np.float64)
             slab = np.where(np.isfinite(slab), slab, np.nan)
             means.append(np.nan_to_num(np.asarray(np.nanmean(slab, axis=1), np.float64)))
             profiles.append(np.asarray(np.nanmedian(slab, axis=1), np.float64))
