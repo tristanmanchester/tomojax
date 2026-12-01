@@ -176,7 +176,7 @@ pub fn connect(
     })?;
     if option == "--login" {
         if let Some(route) = route {
-            route.login(askpass, !draft)?;
+            route.login(askpass)?;
         }
         return Ok(0);
     }

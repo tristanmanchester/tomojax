@@ -360,11 +360,13 @@ impl<'a> Route<'a> {
         cmd
     }
 
-    pub fn login(&self, helper: Option<&Path>, saved: bool) -> Result<(), Failure> {
+    pub fn login(&self, helper: Option<&Path>) -> Result<(), Failure> {
         let _lock = login_lock(&self.dir, &self.key, Instant::now() + LOGIN)?;
         let mut opened = ProvisionalMasters::default();
         for depth in 1..=self.hops.len() {
-            if depth == 2 && saved && self.jump.as_ref().is_some_and(|j| !j.socket.exists()) {
+            // A gateway that reaches the next host by itself (a site key, Kerberos) needs
+            // no second login, for a new connection as for a saved one.
+            if depth == 2 && self.jump.as_ref().is_some_and(|j| !j.socket.exists()) {
                 let nested = probe(
                     &mut self.command(depth, "true".into(), true),
                     STARTUP,

@@ -5,6 +5,7 @@
 - Studio stops a connection whose Python environment has another TomoJAX than Studio before anything runs there. The location chip reads **needs TomoJAX 1.0.0rc…**, the message names the environment and both versions, and **Set up TomoJAX…** checks the computer again and offers **Install matching TomoJAX** or another environment. Before, Studio 1.0.0rc14 ran a job with a 1.0.0rc13 environment, which failed with "Object contains unknown field `alignment`". The worker reports its interpreter and the TomoJAX installed there in its `ready` line, starts no executor and accepts no job when the version differs from its own, and says why.
 - A job that is expected to run past its Slurm time limit says so: **Activity** and **Jobs** show "About 20 h left, but Slurm stops this job at its 1.0 h time limit in about 58 min", the status bar adds "past its time limit", and the Run panel warns before a run when the last run like it took longer than the time limit asked for.
 - A queued Slurm job expected to start more than a day ahead shows the date and time ("likely to start on 4 Dec at 14:20"), and Slurm's reasons read without repeated words ("the nodes it asked for are busy").
+- Connecting through a gateway that can reach the next host by itself, as Diamond's login host reaches wilson, no longer asks for a second login when the connection is new. Saved connections already worked this way.
 
 ## 1.0.0rc14 (2026-11-30)
 
