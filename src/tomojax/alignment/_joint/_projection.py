@@ -471,22 +471,45 @@ class Projection:
 
         With ``active`` lists, voxels outside their mask may lack the transpose.
         """
+        filtered = self.transpose_filter(cf, y, absolute=absolute, precision=precision)
+        return self.back_filtered(accumulator, cf.rays, filtered, absolute=absolute, active=active)
+
+    def transpose_filter(
+        self,
+        cf: Coefficients,
+        y: jax.Array,
+        *,
+        absolute: bool = False,
+        precision: jax.Array | None = None,
+    ) -> jax.Array:
+        """Apply the detector part of the transpose on the device that owns the rays."""
         if not absolute:
             y = column_filter(
                 y, self.column_attenuation, precision if self.masked else None, transpose=True
             )
-        y = residual_filter(y * cf.valid[:, None, None])  # K is symmetric: K^T = K
+        return residual_filter(y * cf.valid[:, None, None])  # K is symmetric: K^T = K
+
+    def back_filtered(
+        self,
+        accumulator: jax.Array | None,
+        rays: jax.Array,
+        y: jax.Array,
+        *,
+        absolute: bool = False,
+        active: tuple[jax.Array, ...] | None = None,
+    ) -> jax.Array:
+        """Accumulate the physical transpose of detector-filtered observations."""
         if self.cone:
             return cone_backproject(
                 y,
-                cf.rays,
+                rays,
                 self.grid,
                 self.detector,
                 backend=self.backend,
                 accumulate=accumulator,
             )
         return sum_backproject_planes(
-            cf.rays,
+            rays,
             y,
             self.grid,
             self.detector,
@@ -504,6 +527,7 @@ class Projection:
         tangent: jax.Array,
         *,
         precision: jax.Array | None = None,
+        z_fast: bool = False,
     ) -> jax.Array:
         """Prediction and its pose columns, (views, 1 + dofs, v, u)."""
         if not self.cone:
@@ -515,6 +539,7 @@ class Projection:
                 self.detector,
                 backend=self.backend,
                 interpolation=self.interpolation,
+                z_fast=z_fast,
             )
         elif self.backend == "cuda":
             images = cone_pose_columns(

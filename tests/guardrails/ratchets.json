@@ -44,7 +44,7 @@
     "skill": 3
   },
   "long_files": {
-    "src/tomojax/alignment/_joint/_solver.py": 982,
+    "src/tomojax/alignment/_joint/_solver.py": 971,
     "src/tomojax/core/cone.py": 826
   },
   "long_functions": {
@@ -56,15 +56,15 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5165,
-    "reportMissingImports": 63,
+    "reportAny": 5139,
+    "reportMissingImports": 61,
     "reportMissingTypeStubs": 28,
-    "reportUnknownArgumentType": 861,
-    "reportUnknownMemberType": 1678,
-    "reportUnknownVariableType": 965,
+    "reportUnknownArgumentType": 859,
+    "reportUnknownMemberType": 1672,
+    "reportUnknownVariableType": 964,
     "reportUnusedCallResult": 118
   },
-  "explicit_any": 396,
+  "explicit_any": 383,
   "type_casts": 75,
   "broad_except": 22,
   "studio_allows": 1,
@@ -123,7 +123,7 @@
     "src/tomojax/recon/fourier.py::C901::_run_host_pipeline"
   ],
   "single_use_helpers": {
-    "tiny": 62,
+    "tiny": 61,
     "forwarders": 8,
     "chained": 6
   },

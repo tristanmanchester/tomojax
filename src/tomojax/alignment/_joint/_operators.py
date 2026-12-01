@@ -38,6 +38,7 @@ from ._projection import (
     Projection,
     cone_parameter_scales,
 )
+from ._stacks import into_buffer
 
 if TYPE_CHECKING:
     from tomojax.alignment._config import Interpolation
@@ -263,13 +264,12 @@ class Operators:
         self._geometry = jit(self._geometry)
         # A level's outputs are written into buffers it owns, donated (``_stacks``); a buffer
         # the program does not read must still be kept as an argument to receive its output.
-        owned = partial(jit, keep_unused=True)
-        self.sensitivity = owned(self._sensitivity, donate_argnums=(1,))
+        self.sensitivity = into_buffer(self._sensitivity, 1)
         self._initial_gradient = jit(self._initial_gradient)
         self._score_inputs = jit(self._score_inputs)
-        self.linearize = owned(self._linearize, donate_argnums=(5,))
+        self.linearize = into_buffer(self._linearize, 5)
         self.objective = jit(self._objective)
-        self.common_images = owned(self._common_images, donate_argnums=(2,))
+        self.common_images = into_buffer(self._common_images, 2)
         self.shared_data = jit(self._shared_data)
         self.forward_scores = jit(self.forward_scores, donate_argnums=(5,))
         self.view_summary = jit(self._view_summary)
@@ -501,13 +501,18 @@ class Operators:
         x: jax.Array,
         *,
         precision: jax.Array | None = None,
+        z_fast: bool = False,
         scales: jax.Array | None = None,
         frames: jax.Array | None = None,
     ) -> jax.Array:
         """Projections and pose derivatives, (view, 1 + dofs, v, u)."""
         cf = self.coefficients(nominal, q, valid, scales, frames)
         tangent = self._tangent(nominal, q, valid, scales, frames)
-        return self.projection.columns(cf, x, tangent, precision=precision)
+        return self.projection.columns(cf, x, tangent, precision=precision, z_fast=z_fast)
+
+    def ray_volume(self, x: jax.Array) -> jax.Array:
+        """Store consecutive detector rows next to each other for CUDA plane rays."""
+        return transpose_volume(x) if self.z_fast else x
 
     def _zeros(self) -> jax.Array:
         return jnp.zeros(self.shape, jnp.float32)
@@ -544,6 +549,8 @@ class Operators:
         precision: ArrayStack | None,
         delta: float | jax.Array,
     ) -> jax.Array:
+        x = self.ray_volume(x)
+
         def step(a: jax.Array, z: tuple[jax.Array, Coefficients]) -> tuple[jax.Array, None]:
             i, cf = z
             yb, wb = y.read(i), self.batch_of(precision, i)
@@ -551,7 +558,7 @@ class Operators:
             # The start fits the objective the solver then uses: each view's
             # offset and row ramp profiled out. Huber, not redescending: the
             # initialization never discards data.
-            e = profiled_residual(self.project(cf, x, precision=wb) - yb, wb)
+            e = profiled_residual(self.project(cf, x, precision=wb, z_fast=self.z_fast) - yb, wb)
             s0 = jnp.sqrt(wb.astype(jnp.float32))
             clipped = jnp.clip(e, -delta, delta)
             return self.back(a, cf, s0 * profile(s0 * clipped, s0), precision=wb), None
@@ -585,6 +592,7 @@ class Operators:
         The stacks are rewritten in place; the gradient and diagonal are written into the
         two volumes, unread.
         """
+        x = self.ray_volume(x)
 
         def step(
             state: _LinearCarry, z: IndexedViewBatch
@@ -595,7 +603,7 @@ class Operators:
             wb = self.batch_precision(wb, valid)
             cf = self.coefficients(nominal, qb, valid, scales, frames)
             tangent = self._tangent(nominal, qb, valid, scales, frames)
-            raw = self.projection.columns(cf, x, tangent, precision=wb)
+            raw = self.projection.columns(cf, x, tangent, precision=wb, z_fast=self.z_fast)
             r = profiled_residual(raw[:, 0] - yb, wb)
             # The step stores the weights and columns in FP16; the score and
             # Gram matrix below use the same rounded values.
@@ -707,6 +715,7 @@ class Operators:
         delta: float | jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
         """The profiled robust data term, and the residual's shared moments b (``_common``)."""
+        x = self.ray_volume(x)
 
         def step(
             total: tuple[jax.Array, jax.Array], z: IndexedViewBatch
@@ -715,7 +724,7 @@ class Operators:
             yb, wb = y.read(i), self.batch_of(precision, i)
             wb = self.batch_precision(wb, valid)
             cf = self.coefficients(nominal, qb, valid, scales, frames)
-            raw = jnp.where(wb > 0, self.project(cf, x, precision=wb) - yb, 0)
+            raw = jnp.where(wb > 0, self.project(cf, x, precision=wb, z_fast=self.z_fast) - yb, 0)
             value = robust_value(profiled_residual(raw, wb), wb, delta)
             return (total[0] + value, total[1] + _common.moments(raw, wb)), None
 
@@ -755,6 +764,7 @@ class Operators:
         residual is what remains of each view, weighted by the precision and
         averaged over the view's measured pixels.
         """
+        x = self.ray_volume(x)
 
         def step(z: IndexedViewBatch) -> jax.Array:
             i, nominal, qb, valid, scales, frames = z
@@ -762,8 +772,9 @@ class Operators:
             wb = self.batch_precision(wb, valid)
             cf = self.coefficients(nominal, qb, valid, scales, frames)
             root = jnp.sqrt(wb.astype(jnp.float64))
-            c0, c1, ss, sv = _offset_and_ramp(root * (yb - self.project(cf, x, precision=wb)), root)
-            whitened = root * (yb - self.project(cf, x, precision=wb)) - ss * c0[:, None, None]
+            weighted = root * (yb - self.project(cf, x, precision=wb, z_fast=self.z_fast))
+            c0, c1, ss, sv = _offset_and_ramp(weighted, root)
+            whitened = weighted - ss * c0[:, None, None]
             whitened = whitened - sv * c1[:, None, None]
             mass = jnp.maximum(jnp.sum(wb, axis=(-2, -1), dtype=jnp.float64), 1e-300)
             energy = jnp.sum(whitened**2, axis=(-2, -1)) / mass
@@ -807,7 +818,7 @@ class Operators:
         The CUDA plane kernels read adjacent detector rows along z. One conversion to
         z-contiguous storage serves all the batches in this product.
         """
-        x = transpose_volume(x) if self.z_fast else x
+        x = self.ray_volume(x)
 
         def step(r: ArrayStack, z: tuple[jax.Array, Coefficients]) -> tuple[ArrayStack, jax.Array]:
             i, cf = z
@@ -820,6 +831,28 @@ class Operators:
         batches = self.batches(q)
         r, p = jax.lax.scan(step, r, (jnp.arange(len(batches.valid)), batches))
         return r, p.reshape(-1, self.dofs)
+
+    def back_input(
+        self,
+        cf: Coefficients,
+        pb: jax.Array,
+        i: jax.Array,
+        r: ArrayStack,
+        sw: ArrayStack,
+        j: ArrayStack,
+        precision: ArrayStack | None,
+        first: jax.Array | None,
+    ) -> tuple[jax.Array, jax.Array | None]:
+        """One batch of weighted residuals after the pose step, ready for the transpose."""
+        rb, s, jb, wb = (
+            r.read(i),
+            sw.read(i, first),
+            j.read(i, first),
+            self.batch_of(precision, i, first),
+        )
+        s0, rho = self._split(s, wb, cf.valid)
+        image = self._transpose(rb - _apply_columns(jb, pb), s0, rho)
+        return image, wb
 
     def back_rows(
         self,
@@ -839,14 +872,7 @@ class Operators:
             a: jax.Array, z: tuple[jax.Array, Coefficients, jax.Array]
         ) -> tuple[jax.Array, None]:
             i, cf, pb = z
-            rb, s, jb, wb = (
-                r.read(i),
-                sw.read(i, first),
-                j.read(i, first),
-                self.batch_of(precision, i, first),
-            )
-            s0, rho = self._split(s, wb, cf.valid)
-            image = self._transpose(rb - _apply_columns(jb, pb), s0, rho)
+            image, wb = self.back_input(cf, pb, i, r, sw, j, precision, first)
             return self.projection.back(a, cf, image, precision=wb, active=active), None
 
         packet = self.batches(q)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -15,6 +15,7 @@ from tomojax.core.cuda import broadcast_offset, launch_kernel
 from tomojax.core.volume_layout import swap_last_axes
 
 if TYPE_CHECKING:
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
     from tomojax.core.geometry.base import Detector, Grid
 
 
@@ -44,7 +45,9 @@ def forward(
     tiles = ((detector.nu + tile_u - 1) // tile_u) * ((detector.nv + tile_v - 1) // tile_v)
     views = coeff.shape[0]
 
-    def launch(context: Any, out: Any, cf: Any, x: Any) -> None:
+    def launch(
+        context: CallbackContext, out: CallbackBuffer, cf: CallbackBuffer, x: CallbackBuffer
+    ) -> None:
         batch_shape = tuple(out.shape[:-3])
         batches = math.prod(batch_shape)
         if not batches:
@@ -141,7 +144,14 @@ def adjoint(
             launch_plans.append((text, "joseph_gather_tile", count))
     plans = tuple(launch_plans)
 
-    def launch(context: Any, out: Any, cf: Any, y: Any, x: Any, *lists: Any) -> None:
+    def launch(
+        context: CallbackContext,
+        out: CallbackBuffer,
+        cf: CallbackBuffer,
+        y: CallbackBuffer,
+        x: CallbackBuffer,
+        *lists: CallbackBuffer,
+    ) -> None:
         for axis, (kernel_text, kernel, count) in enumerate(plans):
             tiles = ()
             if kernel == "joseph_gather_tile":  # an unlisted launch reads no list
@@ -179,7 +189,7 @@ def swap_detector_axes(images: jax.Array) -> jax.Array:
     if nv == 1 or nu == 1:
         return images.reshape(views, nu, nv)
 
-    def launch(context: Any, out: Any, data: Any) -> None:
+    def launch(context: CallbackContext, out: CallbackBuffer, data: CallbackBuffer) -> None:
         swap_last_axes(data, out, (views, nv, nu), stream=context.stream)
 
     return buffer_callback(

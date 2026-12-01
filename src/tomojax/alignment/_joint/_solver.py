@@ -30,8 +30,9 @@ from tomojax.wire.metrics import Metric
 
 from . import _common, _tv as tv
 from ._operators import profiled_residual, robust_value
+from ._passes import DetectorPasses, line_search as _line_search
 from ._schur import ImageSolve, SchurOperands
-from ._stacks import Stack, level_stacks, temporaries, transient_reserve, unplaced
+from ._stacks import Stack, into_buffer, level_stacks, temporaries, transient_reserve, unplaced
 from ._visibility import visibility_gradient
 
 if TYPE_CHECKING:
@@ -149,10 +150,6 @@ _LM_MIN = 1e-8
 _barrier: Callable[[jax.Array], jax.Array] = jax.lax.optimization_barrier
 
 
-def _into[**P, R](fun: Callable[P, R]) -> Callable[P, R]:
-    return jax.jit(fun, donate_argnums=(0,), keep_unused=True)
-
-
 def _by_slice(
     update: Callable[[jax.Array, jax.Array, jax.Array], jax.Array],
 ) -> Callable[[jax.Array, jax.Array, jax.Array], jax.Array]:
@@ -169,7 +166,7 @@ def _by_slice(
 
         return jax.lax.fori_loop(0, v.shape[0], one, v)
 
-    return _into(run)
+    return into_buffer(run)
 
 
 class _Volumes:
@@ -185,23 +182,23 @@ class _Volumes:
         return jnp.broadcast_to(jnp.maximum(x0, 0), x.shape)
 
     @staticmethod
-    @_into
+    @into_buffer
     def observed_only(x: jax.Array, observed: jax.Array) -> jax.Array:
         return jnp.where(observed, x, 0)
 
     @staticmethod
-    @_into
+    @into_buffer
     def free(_out: jax.Array, x: jax.Array, gx: jax.Array) -> jax.Array:
         return (x > 0) | (gx < 0)
 
     @staticmethod
-    @_into
+    @into_buffer
     def clipped(s: jax.Array, free: jax.Array, x: jax.Array) -> jax.Array:
         """The feasible step, written into the solution's buffer."""
         return jnp.maximum(jnp.where(free, x + s, x), 0) - x
 
     @staticmethod
-    @_into
+    @into_buffer
     def stepped(_out: jax.Array, x: jax.Array, a: jax.Array, dx: jax.Array) -> jax.Array:
         return x + _barrier(a * dx)
 
@@ -254,34 +251,6 @@ def level_volumes(
 def _gain_ratio(actual: float, predicted: float) -> float:
     """A non-descending model gives no evidence for decreasing LM damping."""
     return actual / predicted if predicted > 0 else 0.0
-
-
-def _line_search[Image, Pose](
-    trial: Callable[[float, float], tuple[float, Image, Pose]], f: float, gx_dx: float, gp_dc: float
-) -> tuple[float, float, tuple[float, Image, Pose]] | None:
-    """Compare pose fractions at each image step before accepting joint descent.
-
-    ``trial(a, beta)`` returns the objective after volume step ``a`` and pose
-    step ``a * beta``. Always compare beta = 0, 1/2, 1 and an optional parabolic
-    interpolant: image improvement must not conceal a harmful pose update.
-    Backtrack until the best trial satisfies Armijo. Returns
-    (a, beta, trial_result) for the accepted step, or None.
-    """
-    for ls in range(10):
-        a = 0.5**ls
-        joint = trial(a, 1.0)
-        tries = {1.0: joint, 0.0: trial(a, 0.0), 0.5: trial(a, 0.5)}
-        f1, f0, fh = tries[1.0][0], tries[0.0][0], tries[0.5][0]
-        curvature, slope = 2 * (f1 + f0 - 2 * fh), 4 * fh - f1 - 3 * f0
-        if curvature > 0:
-            vertex = float(np.clip(-slope / (2 * curvature), 0, 1))
-            if min(abs(vertex - t) for t in tries) > 0.01:
-                tries[vertex] = trial(a, vertex)
-        beta = min(tries, key=lambda t: (tries[t][0], t))
-        derivative = gx_dx + beta * gp_dc
-        if derivative < 0 and tries[beta][0] <= f + 1e-4 * a * derivative:
-            return a, beta, tries[beta]
-    return None
 
 
 class _StepContext(NamedTuple):
@@ -338,17 +307,17 @@ class _Level:
         self._made = None
         self.tv_value = jax.jit(partial(tv.energy, eps=eps, scales=scales))
 
-        @_into
+        @into_buffer
         def conduct(_out: jax.Array, x: jax.Array, w: jax.Array | float) -> jax.Array:
             return w * tv.conductance(x, eps, scales)
 
         self.conduct = conduct
         self.diffuse = jax.jit(lambda x, d: tv.diffusion(x, d, scales))
-        self.gradient = _into(
+        self.gradient = into_buffer(
             lambda _out, gx, x, d: gx + jnp.float32(lam) * tv.diffusion(x, d, scales)
         )
 
-        self.inverse = _into(partial(tv.inverse, lam=lam, scales=scales))
+        self.inverse = into_buffer(partial(tv.inverse, lam=lam, scales=scales))
 
         # At unchanged poses the prediction is linear in the image: the residual
         # plus a times the step's projection (returned scaled by sw, zero only
@@ -376,7 +345,7 @@ class _Level:
 
         self.held = jax.jit(held)
 
-        @_into
+        @into_buffer
         def rhs(
             _out: jax.Array,
             q: Coefficients,
@@ -440,6 +409,7 @@ class _Level:
             ops, y, precision, reserve=reserve, volumes=volumes, placement=placement
         )
         self.y, self.precision = self.stacks["y"], self.stacks.get("precision")
+        self.companion = DetectorPasses(ops, self.y, self.precision)
         self.gram, self.data_moments = ops.shared_data(self.y, self.precision)
         self.inverse_gram = jnp.linalg.pinv(self.gram)  # zero if no view is profiled
         return self.stacks
@@ -491,9 +461,9 @@ class _Level:
         self.stacks.update([("r", r), ("step", result.solution)])
         return result
 
-    def image_penalty(self, x: jax.Array) -> float:
+    def image_penalty(self, x: jax.Array) -> float | jax.Array:
         """Image-prior objective, with no TV call or temporary when its weight is zero."""
-        return float(self.lam * self.tv_value(x, weight=self.spatial)) if self.lam else 0.0
+        return self.lam * self.tv_value(x, weight=self.spatial) if self.lam else 0.0
 
     def initial_volume(
         self, q: jax.Array, lipschitz: float | jax.Array, iterations: int
@@ -541,13 +511,13 @@ class _Level:
         task = progress.for_unit("iterations")
         if task is None or not iterations:
 
-            @_into
+            @into_buffer
             def run(x: jax.Array, *operands: *_StartOperands) -> jax.Array:
                 return first(x, iterations, *operands)[0]
 
             return self._write("x", run, *args)
         # Only x is donated on the first dispatch: old and z both start from x.
-        start_chunk, next_chunk = _into(first), _into(advance)
+        start_chunk, next_chunk = into_buffer(first), into_buffer(advance)
         state = None
         for low, high in progress.chunks(iterations):
             with progress.preparing("initial image update", max(0, low - 1)):
@@ -611,11 +581,17 @@ class _Level:
         """
         q = self.ops.pad_poses(c)
         stacks = self.stacks
-        names = ("gx0", "dd", "sw", "j", "residual")
-        gx0, dd, sw, j, gr, gram, data, obstats, moments, residual, moved = self.ops.linearize(
-            q, x, self.y, self.precision, self.delta, tuple(stacks[n] for n in names)
+        images = (
+            None
+            if self.companion.device is None
+            else self.companion.common_images(self.ops, q, stacks["images"])
         )
-        images = self.ops.common_images(q, self.precision, stacks["images"])
+        out = (stacks["gx0"], stacks["dd"], stacks["sw"], stacks["j"], stacks["residual"])
+        gx0, dd, sw, j, gr, gram, data, obstats, moments, residual, moved = self.ops.linearize(
+            q, x, self.y, self.precision, self.delta, out
+        )
+        if images is None:
+            images = self.ops.common_images(q, self.precision, stacks["images"])
         stacks.update(
             (
                 ("gx0", gx0),
@@ -642,7 +618,7 @@ class _Level:
         held: tuple[ArrayStack, ArrayStack, ArrayStack, jax.Array, jax.Array],
         a: float,
         beta: float,
-    ) -> _Trial:
+    ) -> tuple[jax.Array, jax.Array, jax.Array]:
         """Objective after volume step a and pose step a * beta, with the new state.
 
         ``held`` (residual, weighted projection of dx, weights, shared moments and
@@ -662,10 +638,15 @@ class _Level:
             )
         else:
             q = self.ops.pad_poses(cc)
-            value, moments = self.ops.objective(q, xt, self.y, self.precision, self.delta)
+            if beta == 1.0:
+                value, moments = self.companion.evaluate(self.ops.objective, q, xt, self.delta)
+            else:
+                value, moments = self.ops.objective(q, xt, self.y, self.precision, self.delta)
             data = value + 0.5 * jnp.vdot(moments, self.inverse_gram @ moments)
-        total = float(data) + self.image_penalty(xt)
-        return total + float(self.prior.value(cc, pose_weight)), xt, cc
+        total: jax.Array = data + self.image_penalty(xt) + self.prior.value(cc, pose_weight)
+        # One card reuses the same workspace across trials. Only independent
+        # devices have room to enqueue overlapping objective evaluations.
+        return (total.block_until_ready() if self.companion.device is None else total), xt, cc
 
     def _context(
         self, x: jax.Array, c: jax.Array, linear: _Linearization, pose_weight: PoseWeight
@@ -1094,7 +1075,7 @@ def _descend(
     assert pose_stats is not None  # Even a zero-step budget measures the prior.
     pose_weight, noise, fisher = pose_stats
     final_prior = float(prior.value(c, pose_weight))
-    final_image_prior = level.image_penalty(x)
+    final_image_prior = float(level.image_penalty(x))
     record: _DescentRecord = {
         "status": status,
         "steps": history,

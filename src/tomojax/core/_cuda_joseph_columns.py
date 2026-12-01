@@ -11,29 +11,25 @@ from jax.experimental.buffer_callback import buffer_callback
 import jax.numpy as jnp
 import numpy as np
 
-from ._cuda_joseph import xla_stream
 from ._plane_interpolation import validate_interpolation
+from .cuda import launch_kernel
 
 if TYPE_CHECKING:
-    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext, CuPyValue
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
 
     from .geometry.base import Detector, Grid
 
 
 @cache
-def _kernel(directions: int, interpolation: str, *, z_fast: bool) -> CuPyValue:
-    import cupy as cp
-
+def _source(directions: int, interpolation: str, *, z_fast: bool) -> str:
     root = Path(__file__).parent
-    source = (
+    return (
         f"#define Z_FAST {int(z_fast)}\n"
+        f"#define DIRECTIONS {directions}\n"
+        f"#define CUBIC {int(interpolation == 'cubic')}\n"
         + (root / "joseph_sampling.cuh").read_text()
         + (root / "joseph_pose_columns.cu").read_text()
     )
-    source = source.replace("DIRECTIONS", str(directions)).replace(
-        "CUBIC", str(int(interpolation == "cubic"))
-    )
-    return cp.RawModule(code=source, options=("--fmad=false",)).get_function("pose_columns")
 
 
 def _launch(
@@ -48,26 +44,22 @@ def _launch(
     interpolation: str,
     z_fast: bool,
 ) -> None:
-    import cupy as cp
-
     views, directions = tangent.shape[:2]
-    with xla_stream(context, out):
-        _kernel(directions, interpolation, z_fast=z_fast)(
-            (-(-detector.nu // 8) * -(-detector.nv // 16) * views,),
-            (128,),
-            (
-                cp.asarray(coeff),
-                cp.asarray(tangent),
-                cp.asarray(volume),
-                cp.asarray(out),
-                np.int32(grid.nx),
-                np.int32(grid.ny),
-                np.int32(grid.nz),
-                np.int32(detector.nu),
-                np.int32(detector.nv),
-                np.int32(views),
-            ),
-        )
+    launch_kernel(
+        _source(directions, interpolation, z_fast=z_fast),
+        "pose_columns",
+        options=("--fmad=false",),
+        stream=context.stream,
+        grid=(-(-detector.nu // 8) * -(-detector.nv // 16) * views,),
+        block=(128,),
+        arguments=(
+            coeff,
+            tangent,
+            volume,
+            out,
+            *map(np.int32, (grid.nx, grid.ny, grid.nz, detector.nu, detector.nv, views)),
+        ),
+    )
 
 
 def pose_columns_cuda(
@@ -92,6 +84,7 @@ def pose_columns_cuda(
         jax.ShapeDtypeStruct(
             (coefficients.shape[0], 1 + tangent.shape[1], detector.nv, detector.nu), jnp.float32
         ),
+        command_buffer_compatible=True,
         vmap_method="sequential",
     )
 

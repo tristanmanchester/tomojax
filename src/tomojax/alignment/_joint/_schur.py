@@ -6,12 +6,22 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import jax
+from jax.lax import cond, fori_loop, psum
 import jax.numpy as jnp
+from jax.numpy import arange, zeros
 from jax.sharding import NamedSharding, PartitionSpec
 import numpy as np
 
 from tomojax import progress
-from tomojax.core.devices import VIEWS, ViewSplit, announce, pad_views, shared_devices, view_split
+from tomojax.core.devices import (
+    VIEWS,
+    ViewSplit,
+    announce,
+    pad_views,
+    place_arrays,
+    shared_devices,
+    view_split,
+)
 from tomojax.errors import device_out_of_memory
 
 from . import _tv as tv
@@ -20,6 +30,8 @@ from ._projection import Coefficients
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tomojax._typed_arrays import Device
 
     from . import _common
     from ._krylov import KrylovResult
@@ -70,6 +82,66 @@ class SharedViewProducts:
     def __init__(self, split: ViewSplit, ops: Operators) -> None:
         self.split, self.ops = split, ops
         self.sharding = NamedSharding(split.mesh, PartitionSpec(VIEWS))
+
+    @property
+    def spatial(self) -> bool:
+        """Whether the matched transpose can gather just this device's cubic voxel tiles."""
+        return self.ops.z_fast and self.ops.projection.interpolation == "cubic"
+
+    def _spatial_back(
+        self,
+        q: Coefficients,
+        r: ArrayStack,
+        sw: ArrayStack,
+        j: ArrayStack,
+        rows: jax.Array,
+        free: jax.Array,
+        precision: ArrayStack | None,
+    ) -> jax.Array:
+        """Give every z slab the same detector batches in their original FP32 summation order."""
+        ops = self.ops
+        rank = jax.lax.axis_index(VIEWS)
+        size = self.split.mesh.size
+        # Round slab boundaries to full cubic tiles, including the final partial tile.
+        planes = 4 * -(-ops.grid.nz // (4 * size))
+        owned = (arange(ops.grid.nz) // planes == rank)[:, None, None]
+        active = ops.projection.active(free & owned)
+        packet, poses = ops.batches(q), ops.batches(rows)
+        count = len(packet.valid)
+
+        # Broadcast one bounded detector block for many backprojections. Every slab
+        # consumes the same batches in the original order, including their FP32 roundoff.
+        batches = min(count, max(1, ops.views_per_workspace // ops.batch * (1 + ops.dofs)))
+        groups = -(-count // batches)
+        rays = jax.lax.all_gather(packet.rays, VIEWS)
+
+        def contribute(group: jax.Array, volume: jax.Array) -> jax.Array:
+            source, local = jnp.divmod(group, groups)
+            indices = local * batches + arange(batches)
+
+            def filtered(i: jax.Array) -> jax.Array:
+                cf = Coefficients(packet.rays[i], packet.valid[i])
+                image, weight = ops.back_input(
+                    cf, poses[i], i, r, sw, j, precision, rank * len(rows)
+                )
+                return ops.projection.transpose_filter(cf, image, precision=weight)
+
+            images = cond(
+                rank == source,
+                lambda: jax.lax.map(filtered, jnp.minimum(indices, count - 1)),
+                lambda: zeros((batches, ops.batch, ops.detector.nv, ops.detector.nu), np.float32),
+            )
+            images = psum(images, VIEWS)
+
+            def gather(i: jax.Array, result: jax.Array) -> jax.Array:
+                return ops.projection.back_filtered(
+                    result, rays[source, indices[i]], images[i], active=active
+                )
+
+            return fori_loop(0, jnp.minimum(batches, count - local * batches), gather, volume)
+
+        volume = fori_loop(0, size * groups, contribute, zeros(ops.shape, np.float32))
+        return psum(jnp.where(owned, volume, 0), VIEWS)
 
     def spec(self, stack: ArrayStack | None) -> PartitionSpec:
         """A host key is replicated; a resident stack is split on its view axis."""
@@ -134,6 +206,9 @@ class SharedViewProducts:
             share_rows = jax.lax.dynamic_slice_in_dim(
                 rows, jax.lax.axis_index(VIEWS) * count, count
             )
+            if self.spatial:
+                assert active is not None
+                return self._spatial_back(q, r, sw, j, share_rows, active[0], precision)
             # Each batch adds into an FP32 image. Starting another partial sum on each
             # device changes the image Krylov path. Pass the running sum to the next share.
             rank = jax.lax.axis_index(VIEWS)
@@ -141,7 +216,7 @@ class SharedViewProducts:
             ring = [(i, (i + 1) % size) for i in range(size)]
 
             def contribute(source: jax.Array, accumulator: jax.Array) -> jax.Array:
-                accumulator = jax.lax.cond(
+                accumulator = cond(
                     rank == source,
                     lambda: ops.back_rows(
                         q, r, sw, j, share_rows, active, precision, accumulator, rank * count
@@ -150,8 +225,8 @@ class SharedViewProducts:
                 )
                 return jax.lax.ppermute(accumulator, VIEWS, ring)
 
-            accumulator = jax.lax.fori_loop(0, size, contribute, jnp.zeros(ops.shape, np.float32))
-            return jax.lax.psum(accumulator, VIEWS)
+            accumulator = fori_loop(0, size, contribute, zeros(ops.shape, np.float32))
+            return psum(accumulator, VIEWS)
 
         share, whole = PartitionSpec(VIEWS), PartitionSpec()
         return jax.shard_map(
@@ -172,9 +247,30 @@ class SharedViewProducts:
 
     def partition(self, array: jax.Array, *, repeat: bool = False) -> jax.Array:
         """Share an already batch-padded table and fill any last *batch* needed by the mesh."""
-        blocks = self.ops.batches(array)
-        placed = self.split.place(blocks, repeat=repeat, dtype=array.dtype)
-        return placed.reshape((-1, *array.shape[1:]))
+        # Slice the original buffer before reshaping or padding. Reshaping all
+        # pose columns first needs another contiguous 6.4 GiB at 8000 views.
+        parts: dict[int, jax.Array] = {}
+        batch = self.ops.batch
+        per_device = self.split.total * batch // self.split.mesh.size
+        # Move the other shares first so their staging copies can reuse the
+        # primary GPU's free block before its own share occupies that block.
+        devices: tuple[Device, ...] = tuple(self.split.mesh.devices.flat)
+        owners = array.devices()
+        for rank, device in sorted(enumerate(devices), key=lambda item: item[1] in owners):
+            start = rank * per_device
+            local = place_arrays(array[start : start + per_device], device)
+            if len(local) < per_device and repeat:
+                extra = per_device - len(local)
+                last = place_arrays(array[-batch:], device)
+                tail = jnp.tile(last, (extra // batch, *(1,) * (array.ndim - 1)))
+                local = jnp.concatenate((local, tail))
+            else:
+                local = pad_views(local, per_device)
+            parts[rank] = local.block_until_ready()
+        shape = (self.split.total * batch, *array.shape[1:])
+        return jax.make_array_from_single_device_arrays(
+            shape, self.sharding, [parts[i] for i in range(len(parts))]
+        )
 
     def solve(
         self,
@@ -255,7 +351,11 @@ class ImageSolve:
             distributed: bool = False,
         ) -> tuple[KrylovResult, ArrayStack]:
             # Fixed voxels' transpose is discarded: the gather may skip them.
-            active = ops.projection.active(free)
+            active = (
+                (free,)
+                if distributed and shared is not None and shared.spatial
+                else ops.projection.active(free)
+            )
 
             def matvec(v: jax.Array, r: ArrayStack) -> tuple[jax.Array, ArrayStack]:
                 v = v * free
@@ -267,7 +367,7 @@ class ImageSolve:
                 out = products.weighted_back(q, r, sw, j, p, active, precision)
                 out = out + common.image(common.inverse @ (bv - common.poses @ p))
                 if d is not None:
-                    out = out + jnp.float32(lam) * tv.diffusion(v, d, scales)
+                    out = out + np.float32(lam) * tv.diffusion(v, d, scales)
                 diagonal, floor = damping
                 out = out + (jnp.float32(lm) * jnp.maximum(diagonal, floor)) * v
                 return out * free, r
@@ -280,7 +380,7 @@ class ImageSolve:
             assert shared is not None
             shape = (len(args[0].valid), ops.detector.nv, ops.detector.nu)
             work = ops.stack(
-                jax.lax.with_sharding_constraint(jnp.zeros(shape, np.float32), shared.sharding)
+                jax.lax.with_sharding_constraint(zeros(shape, np.float32), shared.sharding)
             )
             return schur(*args, work, distributed=True)[0]
 

@@ -26,6 +26,7 @@ from tomojax.core import checkpoint
 from tomojax.core.robust import MAD_TO_SD
 
 from ._operators import column_gram, column_score, robust_batch, robust_value
+from ._passes import DetectorPasses
 from ._stacks import Stack, level_stacks, temporaries, transient_reserve, unplaced
 
 if TYPE_CHECKING:
@@ -172,7 +173,10 @@ class _EdgeObjective:
         w = self.ops.batch_precision(w, valid)
         return self.filter.forward(
             self.ops.project(
-                self.ops.coefficients(nominal, qb, valid, scales, frames), x, precision=w
+                self.ops.coefficients(nominal, qb, valid, scales, frames),
+                x,
+                precision=w,
+                z_fast=self.ops.z_fast,
             )
             - yy,
             w,
@@ -188,10 +192,14 @@ class _EdgeObjective:
     ) -> _Stats:
         o, h = self.ops, self.filter
 
+        x = self.ops.ray_volume(x)
+
         def step(z: IndexedViewBatch) -> _Stats:
             nominal, qb, valid, scales, frames, yy, w = self._z(z, y, precision)
             w = o.batch_precision(w, valid)
-            raw = o.columns(nominal, qb, valid, x, precision=w, scales=scales, frames=frames)
+            raw = o.columns(
+                nominal, qb, valid, x, precision=w, scales=scales, frames=frames, z_fast=o.z_fast
+            )
             r = h.forward(raw[:, 0] - yy, w)
             res, _, jw = robust_batch(r, h.forward(raw[:, 1:], w[:, None]), w, delta)
             return column_score(jw, res), column_gram(jw), robust_value(r, w, delta)
@@ -212,6 +220,8 @@ class _EdgeObjective:
         precision: ArrayStack | None,
         delta: float | jax.Array,
     ) -> jax.Array:
+        x = self.ops.ray_volume(x)
+
         def step(total: jax.Array, z: IndexedViewBatch) -> tuple[jax.Array, None]:
             inputs = self._z(z, y, precision)
             w = self.ops.batch_precision(inputs[-1], inputs[2])
@@ -225,10 +235,14 @@ class _EdgeObjective:
         """Per-view mean energy of the smooth residual left after the best pose step."""
         o, h = self.ops, self.filter
 
+        x = self.ops.ray_volume(x)
+
         def step(z: IndexedViewBatch) -> jax.Array:
             nominal, qb, valid, scales, frames, yy, w = self._z(z, y, precision)
             w = o.batch_precision(w, valid)
-            raw = o.columns(nominal, qb, valid, x, precision=w, scales=scales, frames=frames)
+            raw = o.columns(
+                nominal, qb, valid, x, precision=w, scales=scales, frames=frames, z_fast=o.z_fast
+            )
             r, j = raw[:, 0] - yy, raw[:, 1:]
             gram = jnp.einsum("bcvu,bdvu,bvu->bcd", j, j, w, precision=jax.lax.Precision.HIGHEST)
             score = jnp.einsum("bcvu,bvu,bvu->bc", j, r, w, precision=jax.lax.Precision.HIGHEST)
@@ -246,6 +260,7 @@ class _EdgeObjective:
         self, q: jax.Array, x: jax.Array, y: ArrayStack, precision: ArrayStack | None
     ) -> jax.Array:
         """Median over views of each view's MAD of the filtered residual."""
+        x = self.ops.ray_volume(x)
 
         def step(z: IndexedViewBatch) -> jax.Array:
             inputs = self._z(z, y, precision)
@@ -278,6 +293,8 @@ class _Refinement:
         self.prior, self.ops, self.c0 = prior, ops, c0
         self.objective = objective
         q = ops.pad_poses(c0)
+        passes = DetectorPasses(ops, y, precision)
+        energy = passes.evaluate(self.objective.consistency, q, x)
         model_sigma = float(self.objective.scale(q, x, y, precision))
         if not np.isfinite(model_sigma):
             raise ValueError("no finite residual scale for the pose refinement")
@@ -287,7 +304,6 @@ class _Refinement:
         fisher = jnp.median(jnp.trace(gram, axis1=1, axis2=2))
         self.photon_weight = float(sigma * jnp.sqrt(fisher) * np.sqrt(2 * np.log(ops.n)))
         self.weight: float | tuple[float, float] = self.photon_weight
-        energy = self.objective.consistency(q, x, y, precision)
         self.anchor = relative_precision(energy, float(sigma), neighbors)[:, None, None] * gram
 
     def penalty(self, c: jax.Array) -> jax.Array:

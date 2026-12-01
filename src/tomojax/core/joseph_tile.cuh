@@ -6,16 +6,14 @@ __device__ __forceinline__ void gather_tile(
     float hb=__fadd_rn(__fmul_rn(c[3],(float)k),c[4]);
     float hc=__fadd_rn(__fmul_rn(c[7],(float)k),c[8]);
     float iub=c[10],iuc=c[11],ivb=c[12],ivc=c[13];
-    float lo_u=3.4e38f,hi_u=-3.4e38f,lo_v=3.4e38f,hi_v=-3.4e38f;
-    #pragma unroll
-    for(int i=0;i<2;++i) {
-        #pragma unroll
-        for(int j=0;j<2;++j) {
-            float b=(float)(b0+i*(B-1)),t=(float)(c0+j*(C-1));
-            float u=iub*(b-hb)+iuc*(t-hc),v=ivb*(b-hb)+ivc*(t-hc);
-            lo_u=fminf(lo_u,u);hi_u=fmaxf(hi_u,u);lo_v=fminf(lo_v,v);hi_v=fmaxf(hi_v,v);
-        }
-    }
+    // Each detector coordinate is affine on the tile, so the signs of its
+    // coefficients select the two corners that bound its footprint.
+    float b_min=(float)b0-hb, b_max=(float)(b0+B-1)-hb;
+    float c_min=(float)c0-hc, c_max=(float)(c0+C-1)-hc;
+    float lo_u=iub*(iub<0?b_max:b_min)+iuc*(iuc<0?c_max:c_min);
+    float hi_u=iub*(iub<0?b_min:b_max)+iuc*(iuc<0?c_min:c_max);
+    float lo_v=ivb*(ivb<0?b_max:b_min)+ivc*(ivc<0?c_max:c_min);
+    float hi_v=ivb*(ivb<0?b_min:b_max)+ivc*(ivc<0?c_min:c_max);
     float ru=RADIUS*(fabsf(iub)+fabsf(iuc)),rv=RADIUS*(fabsf(ivb)+fabsf(ivc));
     float eb=fmaxf(fabsf((float)b0),fabsf((float)(b0+B-1)))+fabsf(hb);
     float ec=fmaxf(fabsf((float)c0),fabsf((float)(c0+C-1)))+fabsf(hc);

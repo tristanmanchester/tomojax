@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -15,6 +15,7 @@ from tomojax import progress
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.projections import ProjectionSource, Read, read_batches
 
+from ._batches import view_batches
 from ._engine import (
     first_pass,
     frame_batch_size,
@@ -29,7 +30,7 @@ from ._rows import preview_window
 from .calibration import Calibration, row_window
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from ._steps import Fit, Step
 
@@ -91,6 +92,45 @@ class CorrectedSource(ProjectionSource):
             return read_batches(read, views, first, stop, shape[2], size)
 
         super().__init__(shape, batches, batch=batch or frame_batch_size(*shape, steps))
+
+
+type _DeviceFields = tuple[jax.Array, jax.Array, jax.Array, jax.Array | None, bool]
+type _Tables = Callable[[int, int, tuple[int, ...]], _DeviceFields]
+type _Apply = Callable[
+    [ViewIDs, int, int, slice[int, int, None], Sequence[Step], np.ndarray, _Tables], jax.Array
+]
+
+
+class _RawSource(CorrectedSource):
+    """Correct selected detector rows or prefetch whole frames for a sequential sweep."""
+
+    def __init__(
+        self,
+        counts: CalibrationFrames,
+        calibration: Callable[[], Calibration],
+        steps: Sequence[Step],
+        size: int | None,
+        apply: _Apply,
+    ) -> None:
+        self.counts, self.calibration, self.steps, self.apply = counts, calibration, steps, apply
+        n, nv, nu = counts.shape
+
+        def read(ids: ViewIDs, first: int, stop: int) -> np.ndarray:
+            band, local = preview_window(steps, (nv, nu), first, stop, 1)
+            raw = native_pixels(counts, ids, band)
+            return np.asarray(
+                apply(ids, first, stop, band, local, raw, calibration().device_fields)
+            )
+
+        super().__init__((n, nv, nu), read, size, steps)
+
+    def _batches(self, size: int) -> Iterator[tuple[int, jax.Array]]:
+        """Keep calibration on the device until the next flat interval or the end of the sweep."""
+        n, nv, nu = self.shape
+        tables = lru_cache(maxsize=1)(self.calibration().device_fields)
+        band, local = preview_window(self.steps, (nv, nu), 0, nv, 1)
+        for start, stop, raw in view_batches(self.counts, n, size):
+            yield start, self.apply(np.arange(start, stop), 0, nv, band, local, raw, tables)
 
 
 class _RowFits:
@@ -270,7 +310,6 @@ def raw_source(
     """Attach raw calibration and a prefix of frame-local steps as one device operation."""
     ordered = [s for _, s in ordered_steps(steps)]
     n, nv, nu = counts.shape
-    shape = (n, nv, nu)
     split = next(
         (i for i, s in enumerate(ordered) if s.selects_views or s.whole_rows), len(ordered)
     )
@@ -298,26 +337,32 @@ def raw_source(
     log = Correction("log", {"epsilon": epsilon})
     tallies = _Findings(n, nv, 2)
 
-    def read(ids: ViewIDs, first: int, stop: int) -> np.ndarray:
+    def apply(
+        ids: ViewIDs,
+        first: int,
+        stop: int,
+        band: slice[int, int, None],
+        local: Sequence[Step],
+        raw: np.ndarray,
+        tables: _Tables,
+    ) -> jax.Array:
         fields, _, interpolation, _ = calibration()
-        band, local = preview_window(prefix, shape[1:], first, stop, 1)
-        raw = native_pixels(counts, ids, band)
-        usable = fields.usable[band]
         lo, hi, blend, scale = interpolation
         sets, a, b = bracketing_sets(lo[ids], hi[ids])
+        flats, dark, usable, weights, gaps = tables(band.start, band.stop, tuple(map(int, sets)))
         result, nonpositive, bad, above = first_pass(
             as_device(raw.astype(raw.dtype.newbyteorder("="), copy=False)),
             a,
             b,
             blend[ids],
             scale[ids],
-            fields.flats[sets, band],
-            fields.dark[band],
+            flats,
+            dark,
             usable,
-            weights=None if fields.weights is None else fields.weights.at(band, sets[:-1]),
+            weights=weights,
             epsilon=epsilon,
             take_log=take_log,
-            fill_gaps=not bool(usable.all()),
+            fill_gaps=gaps,
             limit=limit,
             counts_steps=tuple(s for s in local if s.domain == "counts"),
             transmission_steps=tuple(s for s in local if s.domain == "transmission"),
@@ -337,9 +382,9 @@ def raw_source(
                     calibration().view_scales,
                     float(total[1]) / (n * nv * nu),
                 )
-        return np.asarray(result[:, output])
+        return result[:, output]
 
-    source = CorrectedSource(shape, read, views_per_batch, prefix)
+    source = _RawSource(counts, calibration, prefix, views_per_batch, apply)
     before = tuple(s.record() for s in prefix if s.domain == "counts")
     trans = tuple(s.record() for s in prefix if s.domain == "transmission")
     history = (*before, flat, *trans)

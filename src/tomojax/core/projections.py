@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 import math
 from typing import TYPE_CHECKING
 
@@ -74,6 +74,17 @@ class ProjectionSource:
         if not 0 <= first <= stop <= self.shape[1]:
             raise IndexError("detector rows outside the source")
         return self.read(np.arange(len(self))[batch], first, stop)
+
+    def batches(self, size: int) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
+        """Yield consecutive whole-view blocks, at most `size` views at a time."""
+        if size < 1:
+            raise ValueError("the view batch size must be positive")
+        if len(self):
+            yield from self._batches(min(size, self.batch))
+
+    def _batches(self, size: int) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
+        for start in range(0, len(self), size):
+            yield start, self.views(slice(start, start + size))
 
     def held(self, *, device_bytes: int | None = None) -> np.ndarray | jax.Array:
         """Hold once for repeated passes, reserving the consumer's estimated working set."""

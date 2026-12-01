@@ -644,18 +644,25 @@ def test_a_half_turn_of_a_flat_sharp_object_recovers_its_motion_without_a_pedest
 
 @pytest.mark.slow
 @pytest.mark.numerical
-@pytest.mark.parametrize(("size", "views", "shift"), [(20, 35, 0.5), (24, 48, 1.0)])
-def test_sharing_uneven_view_batches_preserves_the_fit(size, views, shift):
+@pytest.mark.parametrize(
+    ("size", "views", "shift", "fit", "count"),
+    [
+        (20, 35, 0.5, "translations", 2),
+        (24, 48, 1.0, "translations", 2),
+        (20, 35, 0.5, ("translations", "roll"), 4),
+    ],
+)
+def test_sharing_uneven_view_batches_preserves_the_fit(size, views, shift, fit, count):
     from tomojax.core.devices import sharing
 
-    devices = jax.local_devices()[:2]
+    devices = jax.local_devices()[:count]
     if len(devices) < 2:
         pytest.skip("two devices required")
     scan = tj.simulate("shepp", size=size, n_views=views, translation_sigma=shift).scan
-    reference = tj.align(scan, grid=scan.grid)
+    reference = tj.align(scan, grid=scan.grid, fit=fit)
     assert reference.info["placement"]["devices"] == (f"{devices[0].platform}:{devices[0].id}",)
     with sharing(devices):
-        shared = tj.align(scan, grid=scan.grid)
+        shared = tj.align(scan, grid=scan.grid, fit=fit)
     assert shared.info["placement"]["devices"] == tuple(f"{d.platform}:{d.id}" for d in devices)
     np.testing.assert_array_equal(shared.poses, reference.poses)
     np.testing.assert_array_equal(shared.image, reference.image)
