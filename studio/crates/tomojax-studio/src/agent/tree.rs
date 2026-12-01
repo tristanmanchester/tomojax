@@ -4,13 +4,13 @@ use serde_json::Value;
 
 /// The tree as text. Containers that neither name nor key anything are left out, their
 /// contents kept at the container's depth.
-pub(crate) fn outline(root: &Value) -> String {
+pub(crate) fn outline(root: &Value, full: bool) -> String {
     let mut out = String::new();
-    line(root, 0, &mut out);
+    line(root, 0, full, &mut out);
     out
 }
 
-fn line(node: &Value, depth: usize, out: &mut String) {
+fn line(node: &Value, depth: usize, full: bool, out: &mut String) {
     let role = node["role"].as_str().unwrap_or("");
     let key = node["key"].as_str();
     let name = node["name"].as_str().filter(|n| !n.trim().is_empty());
@@ -31,13 +31,13 @@ fn line(node: &Value, depth: usize, out: &mut String) {
             out.push_str(" [no key]");
         }
         if let Some(name) = name {
-            out.push_str(&format!(" {}", quote(name)));
+            out.push_str(&format!(" {}", quote(name, full)));
         }
         if let Some(value) = value.filter(|v| Some(*v) != name) {
-            out.push_str(&format!(" value={}", quote(value)));
+            out.push_str(&format!(" value={}", quote(value, full)));
         }
         if let Some(p) = node["placeholder"].as_str() {
-            out.push_str(&format!(" hint={}", quote(p)));
+            out.push_str(&format!(" hint={}", quote(p, full)));
         }
         if let Some(range) = node["range"]
             .as_array()
@@ -64,7 +64,7 @@ fn line(node: &Value, depth: usize, out: &mut String) {
         depth
     };
     for child in node["children"].as_array().into_iter().flatten() {
-        line(child, depth, out);
+        line(child, depth, full, out);
     }
 }
 
@@ -77,9 +77,13 @@ fn list(value: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn quote(text: &str) -> String {
+/// Words as the outline shows them: on one line, shortened to 240 characters unless `full`.
+fn quote(text: &str, full: bool) -> String {
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = flat.chars().take(240).collect();
+    let short: String = flat
+        .chars()
+        .take(if full { usize::MAX } else { 240 })
+        .collect();
     let cut = if short.len() < flat.len() { "…" } else { "" };
     format!("\"{}{cut}\"", short.replace('"', "\\\""))
 }
@@ -137,7 +141,7 @@ mod tests {
             ]}
         ]});
         assert_eq!(
-            outline(&tree),
+            outline(&tree, false),
             "window \"TomoJAX Studio\"\n  button [start-create] \"Create a project\"\n  button [no key] \"Close\"\n  textInput [host] \"Computer address\" value=\"wilson\" hint=\"Host name\" (focused)\n  checkBox [copy] \"Copy the scan files\" (unchecked)\n"
         );
         assert!(shows(&tree, "create A  project"));

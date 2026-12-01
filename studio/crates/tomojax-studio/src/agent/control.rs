@@ -1,5 +1,5 @@
 //! `tomojax-studio control TOOL [JSON] [--out FILE]`: call a running Studio's agent tools from
-//! a shell, as an agent's MCP client would. TOOL is snapshot, act, wait or picture; JSON holds
+//! a shell, as an agent's MCP client would. TOOL is snapshot, act, wait, picture, items or open; JSON holds
 //! the tool's arguments, as `{"action":"click","key":"start-create"}`.
 use super::http::connection_dir;
 use base64::Engine as _;
@@ -30,7 +30,7 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let [tool, more @ ..] = rest.as_slice() else {
         return Err(
-            "usage: tomojax-studio control snapshot|act|wait|picture [JSON] [--out FILE]".into(),
+            "usage: tomojax-studio control snapshot|act|wait|picture|items|open [JSON] [--out FILE]".into(),
         );
     };
     let arguments: Value = match more {

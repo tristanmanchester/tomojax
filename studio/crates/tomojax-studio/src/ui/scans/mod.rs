@@ -527,11 +527,12 @@ fn result_row(state: &AppState, result: &ResultRow) -> El {
         },
         crate::ui::when,
     );
+    let key = &result.key;
     let action = match (&result.asset, &result.job) {
         (Some(asset), _) => {
             let id = asset.clone();
             button(
-                &format!("open-result-{id}"),
+                &format!("open-result-{key}"),
                 "Open",
                 false,
                 true,
@@ -539,7 +540,7 @@ fn result_row(state: &AppState, result: &ResultRow) -> El {
             )
             .h(30.)
         }
-        (None, Some(job)) => button(&format!("stop-result-{job}"), "Stop", false, true, {
+        (None, Some(job)) => button(&format!("stop-result-{key}"), "Stop", false, true, {
             let job = job.clone();
             move |s, tx| s.dispatch(UiAction::CancelJob(job.clone()), tx)
         })
@@ -564,14 +565,7 @@ fn result_row(state: &AppState, result: &ResultRow) -> El {
         label(state_word, 12., tone),
         action,
     )
-    .key(format!(
-        "result-row-{}",
-        result
-            .asset
-            .as_deref()
-            .or(result.job.as_deref())
-            .unwrap_or("planned")
-    ))
+    .key(format!("result-row-{key}"))
     .py(10.)
 }
 

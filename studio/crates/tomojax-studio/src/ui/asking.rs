@@ -158,7 +158,7 @@ mod tests {
         }];
         let mut rt = runtime(state, (1540., 980.));
         click(&mut rt, "ask-agent-job-j1");
-        let tree = crate::agent::tree::outline(&rt.accessibility_json());
+        let tree = crate::agent::tree::outline(&rt.accessibility_json(), false);
         assert!(tree.contains("dialog [ask-agent-dialog]"), "{tree}");
         let prompt = studio_core::agents::prompt(rt.state.asking.open.as_ref().unwrap());
         assert!(

@@ -77,6 +77,8 @@ pub struct RunPreview {
 
 /// One row of a scan's results: made, or still being made by a job.
 pub struct ResultRow {
+    /// The row's key on screen, from its name, so an agent can say which row it means.
+    pub key: String,
     pub name: String,
     pub extent: Extent,
     pub rows: bool,
@@ -433,6 +435,7 @@ impl AppState {
                 }
                 let rows_of = ends_corrected(&planned.steps);
                 rows.push(ResultRow {
+                    key: String::new(),
                     name: asset.map_or_else(|| planned.name.clone(), |a| a.name.clone()),
                     extent: planned.extent,
                     rows: rows_of,
@@ -462,6 +465,7 @@ impl AppState {
                 continue;
             }
             rows.push(ResultRow {
+                key: String::new(),
                 name: asset.name.clone(),
                 extent: made.extent,
                 rows: false,
@@ -473,6 +477,16 @@ impl AppState {
                     .volume()
                     .map(|v| 4 * v.shape.iter().product::<usize>() as u64),
             });
+        }
+        let mut seen = std::collections::HashMap::<String, usize>::new();
+        for row in &mut rows {
+            let slug = slug(&row.name);
+            let count = seen.entry(slug.clone()).or_default();
+            *count += 1;
+            row.key = match *count {
+                1 => slug,
+                n => format!("{slug}-{n}"),
+            };
         }
         rows
     }
@@ -571,6 +585,19 @@ fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
 }
 
 /// "Complete", or the step a result stops after.
+/// A name as a key: lower case, with each run of other characters made one dash.
+pub(crate) fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
 pub(crate) fn how_far(row: &ResultRow) -> String {
     row.stopped_after
         .as_ref()

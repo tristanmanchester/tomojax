@@ -1090,7 +1090,13 @@ fn run_makes_one_job_through_every_step_of_the_recipe() {
     assert_eq!(doc.runs.len(), 1);
     assert_eq!(doc.runs[0].jobs, std::slice::from_ref(&job.id));
     // The result is on its way: the table says so and Run has nothing new to make.
-    let row = find(&rt, &format!("result-row-{}", job.id));
+    let row = find(
+        &rt,
+        &format!(
+            "result-row-{}",
+            crate::app::scans::slug(&job.planned[0].name)
+        ),
+    );
     assert!(row.rect[2] > 0.);
     let summary = find(&rt, "run-summary").text.unwrap_or_default();
     assert!(
@@ -1403,8 +1409,115 @@ fn a_queued_run_reads_as_waiting_not_running() {
         tree.contains("Waiting to start") && !tree.contains("Running now"),
         "{tree}"
     );
-    let row = find(&rt, &format!("result-row-{id}"));
+    let name = last_job(&rt).planned[0].name.clone();
+    let row = find(
+        &rt,
+        &format!("result-row-{}", crate::app::scans::slug(&name)),
+    );
     assert!(row.rect[2] > 0.);
+}
+
+/// Ask the window's agent tools one thing, answered within a frame or two.
+fn ask(
+    rt: &mut Runtime<AppState>,
+    bridge: &mut crate::agent::Bridge,
+    send: &std::sync::mpsc::Sender<crate::agent::Request>,
+    call: crate::agent::Call,
+) -> Result<String, String> {
+    let (reply, answer) = std::sync::mpsc::channel();
+    send.send(crate::agent::Request { call, reply }).unwrap();
+    for _ in 0..4 {
+        rt.frame(1. / 60.);
+        bridge.serve(rt);
+        if let Ok(answer) = answer.try_recv() {
+            return answer.map(|r| match r {
+                crate::agent::Reply::Text(text) => text,
+                crate::agent::Reply::Png(_) => "a picture".into(),
+            });
+        }
+    }
+    panic!("the window did not answer");
+}
+
+#[test]
+fn an_agent_finds_a_result_by_its_name_and_opens_its_link() {
+    use crate::agent::Call;
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    let job = last_job(&rt);
+    let planned = &job.planned[0];
+    // The job makes its result.
+    rt.update(|s, _| {
+        let doc = &mut s.project.as_mut().unwrap().document;
+        let scan = doc.assets[0].clone();
+        let mut made = scan.clone();
+        made.id = "made-1".into();
+        made.name.clone_from(&planned.name);
+        made.parent = Some(scan.id.clone());
+        made.made = Some(job.record(planned));
+        doc.job_mut(&job.id).unwrap().planned[0].asset = Some(made.id.clone());
+        doc.assets.push(made);
+        s.refresh_model();
+    });
+    rt.frame(1. / 60.);
+    let key = crate::app::scans::slug(&planned.name);
+    find(&rt, &format!("open-result-{key}"));
+
+    let (send, requests) = std::sync::mpsc::channel();
+    let mut bridge = crate::agent::Bridge::new(requests);
+    let items = ask(&mut rt, &mut bridge, &send, Call::Items).unwrap();
+    assert!(items.contains(&planned.name), "{items}");
+    let link = items
+        .split_whitespace()
+        .find(|w| w.starts_with("tomojax://") && w.contains("/result/"))
+        .unwrap_or_else(|| panic!("no result link in {items}"))
+        .to_owned();
+    // A wait scoped to a key looks for the text in that control only.
+    let wait = |text: &str, key: &str| Call::Wait {
+        text: Some(text.into()),
+        key: Some(key.into()),
+        gone: false,
+        timeout: std::time::Duration::ZERO,
+    };
+    assert!(
+        ask(
+            &mut rt,
+            &mut bridge,
+            &send,
+            wait("Open", &format!("result-row-{key}"))
+        )
+        .is_ok()
+    );
+    assert!(ask(&mut rt, &mut bridge, &send, wait("Open", "run-summary")).is_err());
+    let part = ask(
+        &mut rt,
+        &mut bridge,
+        &send,
+        Call::Snapshot {
+            under: Some("scan-results".into()),
+            full: true,
+        },
+    )
+    .unwrap();
+    assert!(part.contains(&format!("[result-row-{key}]")), "{part}");
+    assert!(!part.contains("[run-start]"), "{part}");
+
+    let opened = ask(&mut rt, &mut bridge, &send, Call::Open(link.clone())).unwrap();
+    assert_eq!(opened, format!("Showing {}.", planned.name));
+    assert_eq!(rt.state.ui.workspace, Workspace::Explore);
+    assert_eq!(rt.state.model.active_asset.as_deref(), Some("made-1"));
+    rt.update(|s, _| {
+        s.project
+            .as_mut()
+            .unwrap()
+            .document
+            .assets
+            .retain(|a| a.id != "made-1");
+    });
+    let gone = ask(&mut rt, &mut bridge, &send, Call::Open(link)).unwrap_err();
+    assert_eq!(gone, "That result has been deleted.");
 }
 
 #[test]

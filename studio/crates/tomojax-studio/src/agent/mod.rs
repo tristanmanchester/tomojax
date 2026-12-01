@@ -8,6 +8,7 @@ mod compositor;
 pub(crate) mod control;
 pub(crate) mod host;
 mod http;
+mod items;
 mod keys;
 pub(crate) mod tree;
 
@@ -23,7 +24,15 @@ use std::time::{Duration, Instant};
 /// What an agent asks of the window.
 #[derive(Debug)]
 pub(crate) enum Call {
-    Snapshot,
+    /// The outline, of the whole window or of one control's part; words in full or shortened.
+    Snapshot {
+        under: Option<String>,
+        full: bool,
+    },
+    /// The project's scans, results, recipes and runs, with their links.
+    Items,
+    /// Open a link at the view it names.
+    Open(String),
     Act {
         key: Option<String>,
         act: Act,
@@ -169,8 +178,13 @@ impl Bridge {
                 reply,
             } => {
                 let root = tree.get_or_init(|| rt.accessibility_json());
-                let present = text.as_deref().is_none_or(|t| tree::shows(root, t))
-                    && key.as_deref().is_none_or(|k| tree::find(root, k).is_some());
+                // With a key, the text is looked for in that control's part only.
+                let scope = match key.as_deref() {
+                    Some(k) => tree::find(root, k),
+                    None => Some(root),
+                };
+                let present =
+                    scope.is_some_and(|node| text.as_deref().is_none_or(|t| tree::shows(node, t)));
                 if present != gone {
                     let _ = reply.send(Ok(Reply::Text(
                         if gone {
@@ -181,7 +195,10 @@ impl Bridge {
                         .into(),
                     )));
                 } else if Instant::now() >= deadline {
-                    let what = text.or(key).unwrap_or_default();
+                    let what = match (&key, &text) {
+                        (Some(k), Some(t)) => format!("{t}\" in \"{k}"),
+                        _ => text.or(key).unwrap_or_default(),
+                    };
                     let _ = reply.send(Err(format!(
                         "Timed out: \"{what}\" {} on screen.",
                         if gone { "is still" } else { "is not" }
@@ -205,11 +222,32 @@ impl Bridge {
     fn start(&mut self, rt: &mut Runtime<AppState>, tree: &Tree, call: Call, reply: Answer) {
         let after = self.frame;
         let later = match call {
-            Call::Snapshot => {
+            Call::Snapshot { under, full } => {
                 let root = tree.get_or_init(|| rt.accessibility_json());
-                let _ = reply.send(Ok(Reply::Text(tree::outline(root))));
+                let part = match under.as_deref() {
+                    Some(key) => {
+                        tree::find(root, key).ok_or(format!("No control \"{key}\" is on screen."))
+                    }
+                    None => Ok(root),
+                };
+                let _ = reply.send(part.map(|node| Reply::Text(tree::outline(node, full))));
                 return;
             }
+            Call::Items => {
+                let _ = reply.send(Ok(Reply::Text(items::items(&rt.state))));
+                return;
+            }
+            Call::Open(link) => match rt.state.open_link(&link) {
+                Ok(said) => {
+                    rt.invalidate();
+                    let _ = reply.send(Ok(Reply::Text(said)));
+                    return;
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                    return;
+                }
+            },
             Call::Picture => Pending::Picture {
                 asked: Instant::now(),
                 reply,
@@ -247,7 +285,12 @@ pub(crate) fn call(tool: &str, args: &Value) -> Result<Call, String> {
     let text = |name: &str| args[name].as_str().map(str::to_owned);
     let key = text("key");
     Ok(match tool {
-        "studio_snapshot" => Call::Snapshot,
+        "studio_snapshot" => Call::Snapshot {
+            under: text("under"),
+            full: args["full"].as_bool().unwrap_or(false),
+        },
+        "studio_items" => Call::Items,
+        "studio_open" => Call::Open(text("link").ok_or("Give the link to open.")?),
         "studio_picture" => Call::Picture,
         "studio_wait" => {
             let (text, key) = (text("text"), key);

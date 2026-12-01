@@ -2,6 +2,7 @@
 mod actions;
 pub(crate) mod asking;
 mod closing;
+mod compare;
 mod conditions;
 #[cfg(test)]
 #[cfg(unix)]
@@ -18,6 +19,7 @@ pub(crate) mod files;
 mod gallery_tests;
 mod imports;
 mod jobs;
+pub(crate) mod links;
 mod local;
 mod pixels;
 mod plane_box;

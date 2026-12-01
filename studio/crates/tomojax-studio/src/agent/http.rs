@@ -342,14 +342,34 @@ fn tool(params: &Value, send: &mpsc::Sender<Request>, wake: &Wake) -> Value {
     }
 }
 
-const INSTRUCTIONS: &str = "These tools act on the TomoJAX Studio window that is open on this computer, as a person at the screen would. Take a snapshot to see what is on screen: each control is listed with its role, its words and its key in brackets. Act on a control by its key; after acting, take another snapshot or wait for the text you expect. A picture shows the window as it looks.";
+const INSTRUCTIONS: &str = "These tools act on the TomoJAX Studio window that is open on this computer, as a person at the screen would. Take a snapshot to see what is on screen: each control is listed with its role, its words and its key in brackets. Act on a control by its key; after acting, take another snapshot or wait for the text you expect. A picture shows the window as it looks. Items lists the project's scans, results, recipes and runs, each with a tomojax:// link; open takes such a link and shows what it points at. Write links in what you tell the person, as given: they open in Studio.";
 
 fn tools() -> Value {
     json!([
         {
             "name": "studio_snapshot",
-            "description": "What the Studio window shows now, as an indented outline: each control's role, key in brackets, words, value and state (focused, checked, expanded, disabled).",
+            "description": "What the Studio window shows now, as an indented outline: each control's role, key in brackets, words, value and state (focused, checked, expanded, disabled). Words longer than 240 characters are shortened unless full is true; under limits the outline to one control and what it holds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "under": {"type": "string", "description": "The key of a control whose part of the outline to show."},
+                    "full": {"type": "boolean", "description": "Show every word of long labels and values."},
+                },
+            },
+        },
+        {
+            "name": "studio_items",
+            "description": "What the open project holds: each scan with its recipe and its results (how much of the scan, how far through the recipe, made or being made), the recipes and the recent runs, each with a tomojax:// link to it.",
             "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "studio_open",
+            "description": "Show what a tomojax:// link points at: a scan, a result (at the plane, slice and display window the link names), results side by side, a recipe (at a step), or a run. Says what it showed, or that the thing has since been deleted.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"link": {"type": "string"}},
+                "required": ["link"],
+            },
         },
         {
             "name": "studio_act",
@@ -366,7 +386,7 @@ fn tools() -> Value {
         },
         {
             "name": "studio_wait",
-            "description": "Wait until text appears on screen, or a control with a key does; with gone, until it is no longer there. Answers as soon as it is so, or with an error after timeout_s (default 30).",
+            "description": "Wait until text appears on screen, or a control with a key does; with both, until that control shows the text; with gone, until it is no longer so. Answers as soon as it is so, or with an error after timeout_s (default 30).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
