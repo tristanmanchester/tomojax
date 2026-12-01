@@ -170,7 +170,7 @@ def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
     return views * min(rows, 3 * block_rows((views, rows, cols), itemsize)) * cols * itemsize
 
 
-class _RowReader:
+class RowReader:
     """Cache two raw blocks and prefetch the next. Reads within a block return views.
 
     The first block is read from the start, while the calibration is computed.
@@ -345,7 +345,7 @@ def corrected_row_source(
         raise TypeError("streamed counts must be NumPy arrays or support detector windows")
     epsilon = positive_finite(epsilon, "epsilon")
     views, rows, cols = counts.shape
-    reader = None if host else _RowReader(counts)
+    reader = None if host else RowReader(counts)
     try:
         prepared = calibration(
             views, (rows, cols), flats=flats, flat_positions=flat_positions, darks=darks,

@@ -123,3 +123,16 @@ def test_a_file_rewritten_in_place_is_read_at_its_new_chunk_offsets(tmp_path):
         for frame in (5, 0, 7, 2, 6, 1, 4, 3):
             data[frame] = second[frame]
     np.testing.assert_array_equal(_stack(path)[:], second)
+
+
+@pytest.mark.parametrize("chunks", [None, (1, 13, 17), (3, 13, 17)])
+def test_separated_rows_respect_frame_and_panel_selections(tmp_path, chunks):
+    values = np.arange(11 * 13 * 17, dtype=">i4").reshape(11, 13, 17)
+    with h5py.File(tmp_path / "scan.h5", "w", userblock_size=512) as file:
+        file.create_dataset("data", data=values, chunks=chunks)
+    selected = _stack(tmp_path / "scan.h5").frames_at(np.array([1, 3, 7, 9]))
+    panel = selected.window(slice(2, 12), slice(3, 15))
+    views, rows = np.array([3, 0, 3]), np.array([6, 1, 7])
+    actual = panel.sampled_rows(views, rows)
+    np.testing.assert_array_equal(actual, values[[9, 1, 9]][:, [8, 3, 9], 3:15])
+    assert panel.sampled_rows(views[:0], rows).shape == (0, 3, 12)

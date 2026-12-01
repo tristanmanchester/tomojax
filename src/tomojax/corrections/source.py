@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextvars import Context, ContextVar
 from functools import cache, cached_property, lru_cache
 from threading import RLock
 from typing import TYPE_CHECKING
@@ -26,7 +28,7 @@ from ._engine import (
 from ._fields import CalibrationFrames, bracketing_sets, linear_limit_edge, report_linear_limit
 from ._records import Correction, Json
 from ._row_slabs import slab_rows
-from ._rows import preview_window
+from ._rows import RowReader, preview_window
 from .calibration import Calibration, row_window
 
 if TYPE_CHECKING:
@@ -97,7 +99,7 @@ class CorrectedSource(ProjectionSource):
 type _DeviceFields = tuple[jax.Array, jax.Array, jax.Array, jax.Array | None, bool]
 type _Tables = Callable[[int, int, tuple[int, ...]], _DeviceFields]
 type _Apply = Callable[
-    [ViewIDs, int, int, slice[int, int, None], Sequence[Step], np.ndarray, _Tables], jax.Array
+    [ViewIDs, int, int, slice[int, int, None], Sequence[Step], jax.Array, _Tables], jax.Array
 ]
 
 
@@ -115,14 +117,26 @@ class _RawSource(CorrectedSource):
         self.counts, self.calibration, self.steps, self.apply = counts, calibration, steps, apply
         n, nv, nu = counts.shape
 
-        def read(ids: ViewIDs, first: int, stop: int) -> np.ndarray:
+        raw = _RawPixels(counts)
+
+        def device_read(ids: ViewIDs, first: int, stop: int) -> jax.Array:
             band, local = preview_window(steps, (nv, nu), first, stop, 1)
-            raw = native_pixels(counts, ids, band)
-            return np.asarray(
-                apply(ids, first, stop, band, local, raw, calibration().device_fields)
+            return apply(
+                ids, first, stop, band, local, raw.read(ids, band), calibration().device_fields
             )
 
+        def read(ids: ViewIDs, first: int, stop: int) -> np.ndarray:
+            return np.asarray(device_read(ids, first, stop))
+
         super().__init__((n, nv, nu), read, size, steps)
+        if (
+            (isinstance(counts, np.ndarray | jax.Array) or hasattr(counts, "window"))
+            and all(s.row_reach() == 0 for s in steps)
+            and size is None
+        ):
+            self.device_rows = lambda first, stop: device_read(np.arange(n), first, stop)
+            self.prefetch = raw.prefetch
+            self.sampled = raw.sampled
 
     def _batches(self, size: int) -> Iterator[tuple[int, jax.Array]]:
         """Keep calibration on the device until the next flat interval or the end of the sweep."""
@@ -130,7 +144,10 @@ class _RawSource(CorrectedSource):
         tables = lru_cache(maxsize=1)(self.calibration().device_fields)
         band, local = preview_window(self.steps, (nv, nu), 0, nv, 1)
         for start, stop, raw in view_batches(self.counts, n, size):
-            yield start, self.apply(np.arange(start, stop), 0, nv, band, local, raw, tables)
+            yield (
+                start,
+                self.apply(np.arange(start, stop), 0, nv, band, local, as_device(raw), tables),
+            )
 
 
 class _RowFits:
@@ -140,30 +157,73 @@ class _RowFits:
         self.source = source
         self.step = step
         self.rows: dict[int, Fit] = {}
-        self.lock = RLock()
+        self.locks = [RLock() for _ in range(source.shape[1])]
+        self.depth = slab_rows(*source.shape, 1)
+
+    def sampled(
+        self, rows: np.ndarray, views: np.ndarray
+    ) -> AbstractContextManager[Context | None]:
+        ids = (
+            np.arange(len(self.source))
+            if any(
+                r not in self.rows
+                for r in memoryview(np.ascontiguousarray(rows, np.int64)).tolist()
+            )
+            else views
+        )
+        return self.source.sampled(rows, ids)
+
+    def device(self, views: ViewIDs, first: int, stop: int) -> jax.Array:
+        with ExitStack() as locked:
+            for i in range(first, stop):
+                _ = locked.enter_context(self.locks[i])
+            cached = [i in self.rows for i in range(first, stop)]
+            if any(cached) and not all(cached):
+                import jax.numpy as jnp
+
+                cuts = memoryview(np.flatnonzero(np.diff(cached)) + first + 1).tolist()
+                runs = zip([first, *cuts], [*cuts, stop], strict=True)
+                return jnp.concatenate([self.device(views, lo, hi) for lo, hi in runs], axis=1)
+            all_views = np.array_equal(views, np.arange(len(self.source)))
+            if all(cached):
+                fit: Fit = jax.tree.map(
+                    lambda *x: np.stack(x), *(self.rows[i] for i in range(first, stop))
+                )
+                data = (
+                    self.source.device_rows(first, stop)
+                    if all_views and self.source.device_rows
+                    else as_device(self.source.read(views, first, stop))
+                )
+            else:
+                data = (
+                    self.source.device_rows(first, stop)
+                    if self.source.device_rows
+                    else as_device(self.source.rows(first, stop))
+                )
+                fit = self.step.fit(data)
+                saved: Fit = jax.device_get(fit)
+                for i in range(first, stop):
+                    self.rows[i] = jax.tree.map(lambda x, i=i: x[i - first], saved)
+                if not all_views:
+                    data = data[views]
+            return self.step.apply_fit(data, fit)
 
     def read(self, views: ViewIDs, first: int, stop: int) -> np.ndarray:
-        # Reuse the pixels of a new fit while its detector band is still in memory.
+        if not len(views) or stop == first:
+            return np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
+        if stop - first <= self.depth:
+            return np.asarray(self.device(views, first, stop))
         result = np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
-        depth = slab_rows(*self.source.shape, 1)
-        with self.lock:
-            rows = np.arange(first, stop)
-            cached = [i in self.rows for i in rows]
-            for run in np.split(rows, np.flatnonzero(np.diff(cached)) + 1):
-                for at in range(0, len(run), depth):
-                    band = run[at : at + depth]
-                    lo, hi = int(band[0]), int(band[-1]) + 1
-                    if lo in self.rows:
-                        fit = jax.tree.map(lambda *x: np.stack(x), *(self.rows[i] for i in band))
-                        pixels = self.source.read(views, lo, hi)
-                    else:
-                        data = self.source.rows(lo, hi)
-                        fit = jax.device_get(self.step.fit(as_device(data)))
-                        for i, row in enumerate(band):
-                            self.rows[int(row)] = jax.tree.map(lambda x, i=i: x[i], fit)
-                        pixels = data[views]
-                    result[:, lo - first : hi - first] = self.step.apply_fit(as_device(pixels), fit)
+        for lo in range(first, stop, self.depth):
+            hi = min(stop, lo + self.depth)
+            result[:, lo - first : hi - first] = self.device(views, lo, hi)
         return result
+
+    def device_rows(self, first: int, stop: int) -> jax.Array:
+        views = np.arange(len(self.source))
+        if stop - first <= self.depth:
+            return self.device(views, first, stop)
+        return as_device(self.read(views, first, stop))
 
 
 class _Findings:
@@ -235,7 +295,13 @@ def apply_source(
             kept = kept[keep]
             record = Correction(record.name, record.settings, found)
         elif step.whole_rows:
-            source = CorrectedSource(source.shape, _RowFits(source, step).read, batch)
+            fitted = _RowFits(source, step)
+            result = ProjectionSource(source.shape, fitted.read, batch=batch)
+            result.device_rows = fitted.device_rows
+            result.prefetch = source.prefetch
+            result.sampled = fitted.sampled
+            result.row_batch = fitted.depth
+            source = result
         else:
             source = pixel_step(source, step, batch)
         records.append(record)
@@ -261,7 +327,10 @@ def line_source(
             lambda ids, first, stop: np.asarray(data[ids, first:stop], np.float32),
         )
     )
-    return apply_source(source, steps, batch)
+    result, kept, records = apply_source(source, steps, batch)
+    if result is not data:
+        result.checkpoint_input = ("line integrals", data, steps, kept)
+    return result, kept, records
 
 
 def binned_source(source: ProjectionSource, factor: int) -> ProjectionSource:
@@ -274,7 +343,19 @@ def binned_source(source: ProjectionSource, factor: int) -> ProjectionSource:
     def read(ids: ViewIDs, first: int, stop: int) -> np.ndarray:
         return mean_detector_pixels(source.read(ids, first * factor, stop * factor), factor)
 
-    return source.transformed((views, height // factor, width // factor), read, native_rows=factor)
+    result = source.transformed(
+        (views, height // factor, width // factor), read, native_rows=factor
+    )
+    result.prefetch = lambda lo, hi: source.prefetch(lo * factor, hi * factor)
+    result.sampled = lambda rs, vs: source.sampled(
+        (rs[:, None] * factor + np.arange(factor)).ravel(), vs
+    )
+    if device_rows := source.device_rows:
+        result.device_rows = lambda lo, hi: mean_detector_pixels(
+            device_rows(lo * factor, hi * factor), factor
+        )
+    result.checkpoint_input = ("binning", source, factor)
+    return result
 
 
 def logged_source(
@@ -297,6 +378,102 @@ def logged_source(
     return CorrectedSource(source.shape, read, batch)
 
 
+class _RawPixels:
+    """Raw detector windows for one read or a series of adjacent device slabs."""
+
+    def __init__(self, counts: CalibrationFrames) -> None:
+        self.counts = counts
+        self.lock = RLock()
+        self.cached: ContextVar[tuple[int, int, RowReader] | None] = ContextVar(
+            "raw_row_reader", default=None
+        )
+
+        self.sparse: ContextVar[tuple[np.ndarray, np.ndarray, np.ndarray] | None] = ContextVar(
+            "sampled_raw_rows", default=None
+        )
+
+    @contextmanager
+    def sampled(self, rows: np.ndarray, views: np.ndarray) -> Iterator[Context | None]:
+        from tomojax._data import Hdf5Frames
+        from tomojax.core.host_volume import host_available_memory_bytes
+
+        if not isinstance(self.counts, Hdf5Frames) or not len(views):
+            yield
+            return
+        need = len(views) * len(rows) * self.counts.shape[2] * self.counts.dtype.itemsize
+        if need > min(4 << 30, (host_available_memory_bytes() or 0) // 8):
+            yield
+            return
+        rows = np.unique(rows)
+        packed = self.counts.sampled_rows(views, rows)
+        if packed is None:
+            yield
+            return
+        sample = views, rows, packed
+        token = self.sparse.set(sample)
+        try:
+            binding = Context()
+            _ = binding.run(self.sparse.set, sample)
+            yield binding
+        finally:
+            self.sparse.reset(token)
+
+    def sparse_pixels(self, ids: ViewIDs, band: slice[int, int, None]) -> np.ndarray | None:
+        sample = self.sparse.get()
+        if sample is None:
+            return None
+        views, rows, packed = sample
+        lo, hi = memoryview(np.searchsorted(rows, [band.start, band.stop])).tolist()
+        if hi - lo != band.stop - band.start:
+            return None
+        if np.array_equal(ids, views):
+            return packed[:, lo:hi]
+        positions = np.searchsorted(views, ids)
+        if (positions >= len(views)).any() or not np.array_equal(views[positions], ids):
+            return None
+        return packed[positions, lo:hi]
+
+    @contextmanager
+    def prefetch(self, first: int, stop: int) -> Iterator[Context | None]:
+        from tomojax._data import FrameStack
+
+        if not isinstance(self.counts, FrameStack) or stop <= first:
+            yield
+            return
+        reader = RowReader(self.counts.window(slice(first, stop), slice(None)))
+        token = self.cached.set((first, stop, reader))
+        try:
+            binding = Context()
+            _ = binding.run(self.cached.set, (first, stop, reader))
+            yield binding
+        finally:
+            self.cached.reset(token)
+            reader.close()
+
+    def read(self, ids: ViewIDs, band: slice[int, int, None]) -> jax.Array:
+        cache_band = self.cached.get()
+        raw = self.sparse_pixels(ids, band)
+        if raw is None:
+            if (
+                cache_band
+                and cache_band[0] <= band.start
+                and band.stop <= cache_band[1]
+                and np.array_equal(ids, np.arange(self.counts.shape[0]))
+            ):
+                start, _, reader = cache_band
+                with self.lock:
+                    raw = reader.read(band.start - start, band.stop - start)
+            else:
+                raw = native_pixels(self.counts, ids, band)
+        raw = raw.astype(raw.dtype.newbyteorder("="), copy=False)
+        if not raw.flags.c_contiguous:
+            from tomojax.core.devices import current_device
+            from tomojax.core.host_transfer import upload_host
+
+            return upload_host(raw, current_device())
+        return as_device(raw)
+
+
 def raw_source(
     counts: CalibrationFrames,
     prepare: Callable[[], Calibration],
@@ -309,13 +486,41 @@ def raw_source(
 ) -> tuple[ProjectionSource, np.ndarray, tuple[Correction, ...]]:
     """Attach raw calibration and a prefix of frame-local steps as one device operation."""
     ordered = [s for _, s in ordered_steps(steps)]
-    n, nv, nu = counts.shape
     split = next(
         (i for i, s in enumerate(ordered) if s.selects_views or s.whole_rows), len(ordered)
     )
     prefix = ordered[:split]
     sequence = ordered[split:]
     take_log = all(s.domain == "line integrals" for s in sequence)
+    source, flat, log = calibrated_pixels(
+        counts, prepare, prefix, epsilon, linear_limit, views_per_batch, take_log=take_log
+    )
+    before = tuple(s.record() for s in prefix if s.domain == "counts")
+    trans = tuple(s.record() for s in prefix if s.domain == "transmission")
+    history = (*before, flat, *trans)
+    if not take_log:
+        at = sum(s.domain == "transmission" for s in sequence)
+        transmission, _, applied = apply_source(source, sequence[:at], views_per_batch)
+        source = logged_source(transmission, log, epsilon, views_per_batch)
+        sequence = sequence[at:]
+        history = (*history, *applied)
+    done, kept, after = apply_source(source, sequence, views_per_batch)
+    line = tuple(s.record() for s in prefix if s.domain == "line integrals")
+    return binned_source(done, binning), kept, (*history, log, *line, *after)
+
+
+def calibrated_pixels(
+    counts: CalibrationFrames,
+    prepare: Callable[[], Calibration],
+    prefix: Sequence[Step],
+    epsilon: float,
+    linear_limit: tuple[float, str] | None,
+    views_per_batch: int | None,
+    *,
+    take_log: bool,
+) -> tuple[CorrectedSource, Correction, Correction]:
+    """Read the selected native calibration and frame-local corrections on the consuming device."""
+    n, nv, nu = counts.shape
     limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
     lock = RLock()
 
@@ -343,7 +548,7 @@ def raw_source(
         stop: int,
         band: slice[int, int, None],
         local: Sequence[Step],
-        raw: np.ndarray,
+        pixels: jax.Array,
         tables: _Tables,
     ) -> jax.Array:
         fields, _, interpolation, _ = calibration()
@@ -351,7 +556,7 @@ def raw_source(
         sets, a, b = bracketing_sets(lo[ids], hi[ids])
         flats, dark, usable, weights, gaps = tables(band.start, band.stop, tuple(map(int, sets)))
         result, nonpositive, bad, above = first_pass(
-            as_device(raw.astype(raw.dtype.newbyteorder("="), copy=False)),
+            pixels,
             a,
             b,
             blend[ids],
@@ -384,16 +589,4 @@ def raw_source(
                 )
         return result[:, output]
 
-    source = _RawSource(counts, calibration, prefix, views_per_batch, apply)
-    before = tuple(s.record() for s in prefix if s.domain == "counts")
-    trans = tuple(s.record() for s in prefix if s.domain == "transmission")
-    history = (*before, flat, *trans)
-    if not take_log:
-        at = sum(s.domain == "transmission" for s in sequence)
-        transmission, _, applied = apply_source(source, sequence[:at], views_per_batch)
-        source = logged_source(transmission, log, epsilon, views_per_batch)
-        sequence = sequence[at:]
-        history = (*history, *applied)
-    done, kept, after = apply_source(source, sequence, views_per_batch)
-    line = tuple(s.record() for s in prefix if s.domain == "line integrals")
-    return binned_source(done, binning), kept, (*history, log, *line, *after)
+    return _RawSource(counts, calibration, prefix, views_per_batch, apply), flat, log

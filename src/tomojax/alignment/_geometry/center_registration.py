@@ -41,9 +41,12 @@ def _detector_gradients(
             continue
         times: list[float] = []
         medians: list[Profile] = []
-        for block in np.array_split(indices, count):
+        measured = projections[indices[:, None], rows[None, :], :]
+        for block, samples in zip(
+            np.array_split(indices, count), np.array_split(measured, count), strict=True
+        ):
             times.append(np.mean(positions[block], dtype=np.float64).item() - positions.item(start))
-            data = np.asarray(projections[block[:, None], rows[None, :], :], dtype=np.float64)
+            data = np.asarray(samples, dtype=np.float64)
             gradients = filter_columns(data, 1, order=1)
             medians.append(np.median(gradients, axis=0))
         slopes = [

@@ -181,3 +181,29 @@ def test_direct_volume_and_joint_fit_match_eager_calibration(kind, monkeypatch, 
     delta = (actual[:, 3:5] - expected[:, 3:5]) / (scan.detector.du, scan.detector.dv)
     assert np.sqrt(np.mean(np.sum(delta**2, axis=1))) <= 0.01
     jax.clear_caches()
+
+
+def test_checkpoint_binds_raw_samples_and_recipe_without_fitting_detector_rows(monkeypatch):
+    from tomojax.core.checkpoint import identity
+
+    geometry = tj.ParallelGeometry(
+        tj.Grid(9, 9, 23, 1, 1, 1), tj.Detector(9, 23, 1, 1), np.arange(33) * 5
+    )
+    counts = np.full((33, 23, 9), 800.0, np.float32)
+
+    def rejected(*args):
+        pytest.fail("fingerprinting a scan fitted a detector row")
+
+    monkeypatch.setattr(Rings, "fit", rejected)
+
+    def fingerprint(white, groups, rows):
+        scan = tj.Frames(counts, geometry, white_level=white).corrected(Rings(views=groups))
+        return identity(input=scan.cropped(rows, slice(None)).projections)
+
+    first = fingerprint(1000, 8, slice(1, 9))
+    assert first == fingerprint(1000, 8, slice(1, 9))
+    assert first != fingerprint(1100, 8, slice(1, 9))
+    assert first != fingerprint(1000, 16, slice(1, 9))
+    assert first != fingerprint(1000, 8, slice(2, 10))
+    counts[10, 3, 7] += 1
+    assert first != fingerprint(1000, 8, slice(1, 9))

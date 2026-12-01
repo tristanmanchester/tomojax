@@ -6,6 +6,8 @@
   CUDA fits reuse the working volume across view batches. Larger fits can
   distribute the cubic backprojection by voxel slab and use a second GPU
   during linearization, line search and pose refinement.
+- A full Fourier reconstruction through Studio now reuses each GPU's FFT plan across slabs and reads corrected rows as it goes. Checking a raw scan for checkpoint reuse no longer triggers a full detector-row fit.
+- Fixed-iteration axial FISTA with an explicit TV weight calibrates whole volumes and trial slices from the same acquisition-wide sample. A trial holds only its contributing band of detector rows and TV neighbors.
 
 ## 1.0.0rc16 (2026-12-01)
 

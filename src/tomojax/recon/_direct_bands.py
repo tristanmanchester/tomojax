@@ -142,9 +142,20 @@ def direct_volume(
     execution = (
         replace(cfg, backend="cupy" if workers else "numpy") if cfg.method == "fourier" else cfg
     )
-    volume, record = _scheduled_volume(
-        geometry, grid, detector, data, execution, out, planes, workers
-    )
+    if cfg.method == "fourier" and workers and isinstance(data, ProjectionSource):
+        from ._fourier_devices import device_volume
+
+        volume = device_volume(geometry, grid, detector, data, cfg, out, workers, planes)
+        _, rows, _ = _bands(geometry, grid, detector, planes, len(workers))
+        record: dict[str, object] = {
+            "host_slabs": True,
+            "backend": "cupy",
+            "truncation": truncation_record(geometry, detector, data, rows=rows),
+        }
+    else:
+        volume, record = _scheduled_volume(
+            geometry, grid, detector, data, execution, out, planes, workers
+        )
     record["config"] = cfg
     if (
         cfg.method == "fbp"

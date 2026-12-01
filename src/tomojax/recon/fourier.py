@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 import numpy as np
 
 from tomojax import _parameters, progress
+from tomojax._typed_arrays import max_float, min_float
 from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import require_parallel_beam
@@ -211,7 +212,7 @@ def fourier(
     nviews, _, _ = validate_projection_stack(
         projections, detector, geometry=geometry, context="fourier_reconstruct projections"
     )
-    sampling = _sampling_coordinates(geometry, grid, detector, cfg.exterior)
+    sampling = sampling_coordinates(geometry, grid, detector, cfg.exterior)
     depth = fourier_slab_depth(grid, sampling.detector, cfg.slices_per_batch, backend)
     output = validate_host_arrays(projections, out, shape, "fourier_reconstruct")
     host_bytes = 4 * (grid.nx * grid.ny * grid.nz + nviews * detector.nu * grid.nz)
@@ -248,25 +249,7 @@ def fourier(
                 overlap = (
                     backend == "cupy" and grid.nz > depth and host_bytes >= _HOST_PIPELINE_MIN_BYTES
                 )
-                plan = FourierPlan(
-                    grid,
-                    sampling.detector,
-                    nviews,
-                    sampling.flipped,
-                    sampling.angles,
-                    depth,
-                    backend,
-                    full_turn=sampling.full_turn,
-                    weighted_chords=sampling.layout is not None
-                    and not sampling.layout.quarter_turn,
-                    async_transfers=overlap,
-                    shifts=sampling.shifts,
-                    filter=cfg.filter,
-                    exterior=sampling.exterior
-                    if sampling.layout is None or sampling.layout.quarter_turn
-                    else "zero",
-                    order=sampling.order,
-                )
+                plan = sampling.plan(grid, cfg, depth, backend, overlap=overlap)
                 if overlap:
                     _run_host_pipeline(plan, grid.nz, depth, starts, prepare, write)
                 else:
@@ -323,7 +306,9 @@ class _RowBands:
 
 
 @dataclass(frozen=True)
-class _Sampling:
+class FourierSampling:
+    """Detector coordinates, view order and pose corrections shared by Fourier slabs."""
+
     detector: Detector
     order: np.ndarray
     flipped: np.ndarray
@@ -334,6 +319,44 @@ class _Sampling:
     layout: DetectorRows | None
     full_turn: bool
     exterior: _parameters.Exterior
+
+    def plan(
+        self,
+        grid: Grid,
+        cfg: FourierConfig,
+        depth: int,
+        backend: Literal["cupy", "numpy"],
+        *,
+        overlap: bool,
+    ) -> FourierPlan:
+        """Allocate one reusable transform plan for this grid and slab depth."""
+        return FourierPlan(
+            grid,
+            self.detector,
+            len(self.order),
+            self.flipped,
+            self.angles,
+            depth,
+            backend,
+            full_turn=self.full_turn,
+            weighted_chords=self.layout is not None and not self.layout.quarter_turn,
+            async_transfers=overlap,
+            shifts=self.shifts,
+            filter=cfg.filter,
+            exterior=self.exterior if self.layout is None or self.layout.quarter_turn else "zero",
+            order=self.order,
+        )
+
+    def coordinates(self, section: slice) -> np.ndarray:
+        """Detector height of each output plane, including per-view vertical shifts."""
+        positions = self.rows[section]
+        return positions if self.vertical is None else positions[:, None] + self.vertical
+
+    def bounds(self, low: float, high: float) -> tuple[int, int]:
+        """Half-open native row window containing both interpolation neighbours."""
+        nv = self.detector.nv
+        lo = min(max(math.floor(low), 0), nv - 1)
+        return lo, min(max(math.ceil(high) + 1, lo + 1), nv)
 
     def sample(
         self,
@@ -365,11 +388,7 @@ class _Sampling:
         elif isinstance(projections, np.ndarray | ProjectionSource):
             # The detector rows this slab samples, for every view in one parallel read:
             # gathered a few rows at a time, a stack mapped from a file stalls.
-            nv = self.detector.nv
-            low, high = map(float, (positions.min(), positions.max()))
-            # At least one row, so planes beyond the detector still sample zeros.
-            lo = min(max(math.floor(low), 0), nv - 1)
-            hi = min(max(math.ceil(high) + 1, lo + 1), nv)
+            lo, hi = self.bounds(min_float(positions), max_float(positions))
             projections = (
                 bands(lo, hi)
                 if bands is not None
@@ -389,14 +408,14 @@ def check_fourier_inputs(
 ) -> None:
     """Validate exactly the contributing FP32 samples, in bounded groups of views and planes."""
     try:
-        sampling = _sampling_coordinates(geometry, grid, geometry.detector)
+        sampling = sampling_coordinates(geometry, grid, geometry.detector)
     except ValueError as err:
         raise InvalidParameter("method", str(err)) from err
     if projections is not None and projections.dtype.kind not in "buif":
         raise InvalidParameter(
             "source", "fourier_reconstruct: projections must be a real NumPy array"
         )
-    if projections is None or not check_samples:
+    if projections is None or isinstance(projections, ProjectionSource) or not check_samples:
         return
     # Blocks of 256 planes and groups of views of about 256 MiB of samples: a stack in
     # a file is then read in pieces of hundreds of rows a view, not one or two.
@@ -424,9 +443,9 @@ def check_fourier_inputs(
                     done.result()
 
 
-def _sampling_coordinates(
+def sampling_coordinates(
     geometry: ScanGeometry, grid: Grid, detector: Detector, exterior: _parameters.Exterior = "zero"
-) -> _Sampling:
+) -> FourierSampling:
     """Resolve the physical detector rows, view order and translations shared by plan and run."""
     require_parallel_beam(geometry, "fourier_reconstruct")
     directions, translations = axial_trajectory(geometry, np.asarray(geometry.angles))
@@ -458,7 +477,7 @@ def _sampling_coordinates(
         vertical is not None and not np.isfinite(vertical).all()
     ):
         raise ValueError("fourier_reconstruct: detector-row coordinates must be finite")
-    return _Sampling(
+    return FourierSampling(
         plan_detector,
         order,
         flipped,
