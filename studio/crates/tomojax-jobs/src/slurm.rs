@@ -314,7 +314,7 @@ pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
         if phase == "PENDING"
             && let Some(minutes) = minutes_until(start, &now())
         {
-            detail.push_str(&expected_start(minutes));
+            detail.push_str(&expected_start(minutes, start));
         }
         return Ok(Report {
             account,
@@ -397,9 +397,9 @@ fn waiting_for(reason: &str) -> String {
     let reason = reason.trim_matches(['(', ')']);
     match reason {
         "Priority" => "other jobs are ahead of it".into(),
-        "Resources" => "waiting for free nodes".into(),
-        "Dependency" => "waiting for another job".into(),
-        "BeginTime" => "waiting for its start time".into(),
+        "Resources" => "the nodes it asked for are busy".into(),
+        "Dependency" => "it starts after another job".into(),
+        "BeginTime" => "it has a later start time".into(),
         "JobHeldUser" | "JobHeldAdmin" => "held".into(),
         "PartitionTimeLimit" => "its time limit is longer than the partition allows".into(),
         "ReqNodeNotAvail" | "PartitionDown" | "PartitionInactive" | "NodeDown" => {
@@ -410,12 +410,32 @@ fn waiting_for(reason: &str) -> String {
     }
 }
 
-/// " · likely to start in about N minutes", from Slurm's estimate.
-fn expected_start(minutes: i64) -> String {
+/// " · likely to start in about N minutes", from Slurm's estimate; a start more than a day
+/// away reads as its date and time (`start` is `squeue %S`, the cluster's local time).
+fn expected_start(minutes: i64, start: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let date = || {
+        let (date, time) = start.trim().split_once('T')?;
+        let mut parts = date.split('-').skip(1).map(|p| p.parse::<usize>().ok());
+        let (month, day) = (parts.next()??, parts.next()??);
+        Some(format!(
+            " · likely to start on {day} {} at {}",
+            MONTHS.get(month.checked_sub(1)?)?,
+            time.get(..5)?
+        ))
+    };
     match minutes {
         ..=1 => " · likely to start in a minute".into(),
         2..=90 => format!(" · likely to start in about {minutes} minutes"),
-        _ => format!(" · likely to start in about {} hours", (minutes + 30) / 60),
+        91..=1440 => format!(" · likely to start in about {} hours", (minutes + 30) / 60),
+        _ => date().unwrap_or_else(|| {
+            format!(
+                " · likely to start in about {} days",
+                (minutes + 720) / 1440
+            )
+        }),
     }
 }
 
@@ -485,7 +505,18 @@ mod tests {
             minutes_until("2026-11-29T23:00:00", "2026-11-29T23:50:30"),
             None
         );
-        assert_eq!(expected_start(14), " · likely to start in about 14 minutes");
-        assert_eq!(expected_start(200), " · likely to start in about 3 hours");
+        assert_eq!(
+            expected_start(14, "2026-11-30T00:05:00"),
+            " · likely to start in about 14 minutes"
+        );
+        assert_eq!(
+            expected_start(200, "2026-11-30T03:11:00"),
+            " · likely to start in about 3 hours"
+        );
+        // Issue 35: Slurm forecast 4 December for a four-GPU request.
+        assert_eq!(
+            expected_start(4 * 1440, "2026-12-04T14:20:07"),
+            " · likely to start on 4 Dec at 14:20"
+        );
     }
 }
