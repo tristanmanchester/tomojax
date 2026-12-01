@@ -6,6 +6,7 @@ use crate::{
     wire::{Input, Outbox, Reply},
 };
 mod shutdown;
+mod startup;
 mod work;
 use shutdown::may_checkpoint;
 pub use work::Output;
@@ -117,12 +118,14 @@ pub struct Session {
     job_pool: crate::Pool,
     placement: Option<crate::jobs::Placement>,
     cpu_only: bool,
+    environment: crate::environment::Environment,
 }
 
 impl Session {
     pub fn new(opts: Options, events: SyncSender<Event>) -> Result<Self> {
         let mut out = Outbox::default();
-        let ready = json!({"type":"ready","protocol":1,"progress":2,"host":rustix::system::uname().nodename().to_string_lossy(),"home":std::env::var("HOME")?,"directory":std::env::current_dir()?,"jobs":opts.jobs,"pixel_credit":crate::wire::CREDIT,"capabilities":CAPABILITIES});
+        let environment = crate::environment::Environment::inspect(&opts.python);
+        let ready = json!({"type":"ready","protocol":1,"progress":2,"host":rustix::system::uname().nodename().to_string_lossy(),"home":std::env::var("HOME")?,"directory":std::env::current_dir()?,"jobs":opts.jobs,"pixel_credit":crate::wire::CREDIT,"capabilities":CAPABILITIES,"python":environment.python,"tomojax":environment.found});
         out.send(ready);
         let jobs = crate::jobs::service(&opts, crate::inline::Scripts::new(events.clone()))?;
         let placement = crate::jobs::Placement::new(opts.jobs)?;
@@ -161,6 +164,7 @@ impl Session {
             events,
             pool: crate::Pool::new(),
             planes: Default::default(),
+            environment,
         })
     }
 
@@ -168,78 +172,6 @@ impl Session {
         self.detail =
             json!({"type":"executor","state":state,"detail":detail,"generation":self.generation});
         self.out.send(self.detail.clone());
-    }
-
-    pub fn tick(&mut self) -> Result<()> {
-        if self.shutdown_deadline.is_none()
-            && let Some(placement) = &mut self.placement
-        {
-            let idle =
-                self.scripts.idle() && !self.active.values().any(|a| a.side == Side::Executor);
-            match placement.check(idle)? {
-                Some(crate::jobs::Move::ToCpu(lease)) => {
-                    self.restart(true, "the GPU was given to a job");
-                    drop(lease);
-                }
-                Some(crate::jobs::Move::ToGpu) => self.restart(false, "the GPU is available"),
-                None => {}
-            }
-        }
-        if self.shutdown_deadline.is_none()
-            && self.startup_enabled
-            && self.executor.is_none()
-            && Instant::now() >= self.retry
-        {
-            self.generation += 1;
-            self.state("starting", Value::Null);
-            match Executor::start(&self.opts, self.generation, &self.events, self.cpu_only) {
-                Ok(child) => self.executor = Some(child),
-                Err(e) => self.gone(self.generation, format!("{e:#}")),
-            }
-        }
-        Ok(())
-    }
-
-    pub fn gone(&mut self, generation: u64, reason: String) {
-        if generation != self.generation || self.detail["state"] == "gone" {
-            return;
-        }
-        self.executor.take();
-        self.root = None;
-        if self
-            .up
-            .take()
-            .is_some_and(|at| at.elapsed() >= Duration::from_secs(30))
-        {
-            self.delay = Duration::from_secs(1);
-        }
-        self.retry = Instant::now() + self.delay;
-        self.delay = (self.delay * 2).min(Duration::from_secs(300));
-        if self.shutdown_deadline.is_none() {
-            self.state("gone", json!(reason));
-        }
-        let failed = self
-            .active
-            .iter()
-            .filter(|(_, a)| {
-                a.side == Side::Executor
-                    || self.leases.get(&a.sequence).is_some_and(|l| !l.is_empty())
-            })
-            .map(|(k, _)| k.clone())
-            .collect::<Vec<_>>();
-        for id in failed {
-            self.cancel(&id, "input", &reason);
-        }
-        self.scripts = Default::default();
-        self.artifacts.clear();
-        self.deferred.clear();
-    }
-
-    /// Restart after changing GPU ownership. Existing generation leases end before the new start.
-    pub fn restart(&mut self, cpu_only: bool, reason: &str) {
-        self.gone(self.generation, reason.into());
-        self.cpu_only = cpu_only;
-        self.retry = Instant::now();
     }
 
     pub fn script(&mut self, action: crate::inline::Action) {
@@ -492,6 +424,7 @@ impl Session {
         let cmd = &r.command;
         let kind = cmd["type"].as_str().context("missing command type")?;
         let side = self.side(kind, cmd);
+        self.refuse_without_tomojax(kind, side)?;
         let channel = if let Some(name) = &r.channel {
             let (owner, rev) = self.channels.get(name).copied().unwrap_or((side, 0));
             ensure!(owner == side, "channel belongs to the other side");

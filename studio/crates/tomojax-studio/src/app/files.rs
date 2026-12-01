@@ -166,6 +166,8 @@ pub enum Action {
     Login,
     AnswerSsh,
     Retry,
+    /// Check the project connection's Python again and offer to install or choose TomoJAX.
+    SetUpTomojax,
     Browse(Purpose),
     List(Option<WorkerPath>),
     Output(WorkerPath),
@@ -446,6 +448,16 @@ impl AppState {
                 if let Some(owner) = self.engine.owner_mut() {
                     owner.retry_now();
                 }
+            }
+            Action::SetUpTomojax => {
+                let name = self
+                    .remote_project()
+                    .ok_or("This project runs on this computer")?
+                    .to_owned();
+                self.file_action(Action::Connections(false), tx)?;
+                self.edit_connection(Some(name))?;
+                let (name, profile) = self.connection_draft()?;
+                self.start_setup(name, profile, SetupStep::Discover, false)?;
             }
             Action::AnswerSsh => self.answer_ssh(tx)?,
             Action::Login => {

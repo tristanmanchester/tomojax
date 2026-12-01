@@ -200,7 +200,12 @@ impl AppState {
     pub(crate) fn connection_problem(&self) -> Option<&str> {
         self.engine
             .owner()
-            .filter(|owner| matches!(owner.state(), State::Blocked | State::Waiting(_)))
+            .filter(|owner| {
+                matches!(
+                    owner.state(),
+                    State::Blocked | State::WrongTomojax | State::Waiting(_)
+                )
+            })
             .map(Owner::diagnostic)
             .filter(|message| !message.is_empty())
     }

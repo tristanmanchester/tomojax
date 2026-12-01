@@ -3,7 +3,7 @@ use proptest::prelude::*;
 
 proptest! {
     #[test]
-    fn retries_require_time_or_user_action(events in prop::collection::vec((0u8..8, 0u64..40, 0u16..=1000), 1..180)) {
+    fn retries_require_time_or_user_action(events in prop::collection::vec((0u8..9, 0u64..40, 0u16..=1000), 1..180)) {
         let mut now = Instant::now();
         let mut retry = Retry::default();
         let mut blocked = false;
@@ -29,11 +29,12 @@ proptest! {
                 2 => 3,
                 3 => 5,
                 4 => 6,
+                5 => WRONG_TOMOJAX,
                 _ => 4,
             };
             let jitter = f64::from(random) / 1000.0;
             retry.exited(Some(code), now, jitter);
-            blocked = matches!(code, 3 | 5 | 6);
+            blocked = matches!(code, 3 | 5 | 6 | WRONG_TOMOJAX);
             if blocked {
                 prop_assert!(!retry.begin(now + Duration::from_secs(1000000)));
             } else {

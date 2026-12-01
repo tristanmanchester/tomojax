@@ -1254,7 +1254,7 @@
     },
     "WorkerReady": {
       "title": "WorkerReady",
-      "description": "The native worker can serve files immediately on connection.",
+      "description": "The native worker can serve files immediately on connection.\n\n    ``python`` is the interpreter for the executor and jobs, and ``tomojax`` the version\n    installed for it (null when none). The worker starts no executor and queues no job\n    unless that version equals its own.",
       "type": "object",
       "properties": {
         "type": {
@@ -1298,6 +1298,19 @@
         "pixel_credit": {
           "type": "integer",
           "exclusiveMinimum": 0
+        },
+        "python": {
+          "type": "string"
+        },
+        "tomojax": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1309,7 +1322,9 @@
         "home",
         "directory",
         "jobs",
-        "pixel_credit"
+        "pixel_credit",
+        "python",
+        "tomojax"
       ],
       "additionalProperties": false
     }

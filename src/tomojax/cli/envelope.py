@@ -142,7 +142,12 @@ class Ready(Record, tag="ready"):
 
 
 class WorkerReady(Record, tag="ready"):
-    """The native worker can serve files immediately on connection."""
+    """The native worker can serve files immediately on connection.
+
+    ``python`` is the interpreter for the executor and jobs, and ``tomojax`` the version
+    installed for it (null when none). The worker starts no executor and queues no job
+    unless that version equals its own.
+    """
 
     protocol: Literal[1]
     progress: Literal[2]
@@ -152,6 +157,8 @@ class WorkerReady(Record, tag="ready"):
     directory: str
     jobs: Literal["inline", "process", "slurm"]
     pixel_credit: Positive
+    python: str
+    tomojax: str | None
 
 
 class ExecutorEvent(Record, tag="executor"):

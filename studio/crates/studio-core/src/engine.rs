@@ -49,7 +49,7 @@ pub enum EngineEvent {
 }
 
 enum Incoming {
-    Response(Response),
+    Response(Box<Response>),
     Diagnostic(String),
     Fault(String),
     Exited {
@@ -555,6 +555,72 @@ impl Engine {
         (events, false)
     }
 
+    fn receive(&mut self, response: Response, events: &mut Vec<EngineEvent>) {
+        match response {
+            Response::Ready(ready) => {
+                if self.ready.is_some() || !ready.supported() {
+                    self.lifecycle =
+                        Lifecycle::Failed("Unsupported or repeated worker handshake".into());
+                    let _ = self.terminate.send(());
+                    return;
+                }
+                self.ready = Some(ready.clone());
+                if self.lifecycle == Lifecycle::Starting {
+                    self.lifecycle = Lifecycle::Ready;
+                    if matches!(ready.peer, Peer::Executor { .. })
+                        && ready.capabilities.iter().any(|tag| tag == "describe")
+                        && let Err(error) = self.request(json!({"type":"describe"}), None)
+                    {
+                        self.lifecycle = Lifecycle::Failed(error);
+                        let _ = self.terminate.send(());
+                    }
+                }
+                events.push(EngineEvent::Ready(ready));
+            }
+            Response::Executor(state) => {
+                self.catalog = None;
+                self.executor = match &state {
+                    ExecutorState::Ready(executor) if executor.supported() => {
+                        Some(executor.clone())
+                    }
+                    _ => None,
+                };
+                if self.executor.is_some()
+                    && self.lifecycle == Lifecycle::Ready
+                    && let Err(error) = self.request(json!({"type":"describe"}), None)
+                {
+                    events.push(EngineEvent::Diagnostic(error));
+                }
+                events.push(EngineEvent::Reply {
+                    response: Response::Executor(state),
+                    stale: false,
+                });
+            }
+            response => match self.requests.observe(&response) {
+                Ok(stale) => {
+                    if let Response::Result {
+                        result: ResultValue::Description { parameters },
+                        ..
+                    } = &response
+                    {
+                        match SchemaCatalog::new(parameters.clone()) {
+                            Ok(catalog) => self.catalog = Some(catalog),
+                            Err(error) => {
+                                self.lifecycle = Lifecycle::Failed(error);
+                                let _ = self.terminate.send(());
+                            }
+                        }
+                    }
+                    events.push(EngineEvent::Reply { response, stale });
+                }
+                Err(error) => {
+                    self.lifecycle = Lifecycle::Failed(error);
+                    let _ = self.terminate.send(());
+                }
+            },
+        }
+    }
+
     /// Drain without blocking the UI. All terminals survive stale display revisions.
     pub fn poll(&mut self) -> Vec<EngineEvent> {
         let messages: Vec<_> = self
@@ -565,67 +631,7 @@ impl Engine {
         let mut events = Vec::with_capacity(messages.len());
         for message in messages {
             match message {
-                Incoming::Response(Response::Ready(ready)) => {
-                    if self.ready.is_some() || !ready.supported() {
-                        self.lifecycle =
-                            Lifecycle::Failed("Unsupported or repeated worker handshake".into());
-                        let _ = self.terminate.send(());
-                        continue;
-                    }
-                    self.ready = Some(ready.clone());
-                    if self.lifecycle == Lifecycle::Starting {
-                        self.lifecycle = Lifecycle::Ready;
-                        if matches!(ready.peer, Peer::Executor { .. })
-                            && ready.capabilities.iter().any(|tag| tag == "describe")
-                            && let Err(error) = self.request(json!({"type":"describe"}), None)
-                        {
-                            self.lifecycle = Lifecycle::Failed(error);
-                            let _ = self.terminate.send(());
-                        }
-                    }
-                    events.push(EngineEvent::Ready(ready));
-                }
-                Incoming::Response(Response::Executor(state)) => {
-                    self.catalog = None;
-                    self.executor = match &state {
-                        ExecutorState::Ready(executor) if executor.supported() => {
-                            Some(executor.clone())
-                        }
-                        _ => None,
-                    };
-                    if self.executor.is_some()
-                        && self.lifecycle == Lifecycle::Ready
-                        && let Err(error) = self.request(json!({"type":"describe"}), None)
-                    {
-                        events.push(EngineEvent::Diagnostic(error));
-                    }
-                    events.push(EngineEvent::Reply {
-                        response: Response::Executor(state),
-                        stale: false,
-                    });
-                }
-                Incoming::Response(response) => match self.requests.observe(&response) {
-                    Ok(stale) => {
-                        if let Response::Result {
-                            result: ResultValue::Description { parameters },
-                            ..
-                        } = &response
-                        {
-                            match SchemaCatalog::new(parameters.clone()) {
-                                Ok(catalog) => self.catalog = Some(catalog),
-                                Err(error) => {
-                                    self.lifecycle = Lifecycle::Failed(error);
-                                    let _ = self.terminate.send(());
-                                }
-                            }
-                        }
-                        events.push(EngineEvent::Reply { response, stale });
-                    }
-                    Err(error) => {
-                        self.lifecycle = Lifecycle::Failed(error);
-                        let _ = self.terminate.send(());
-                    }
-                },
+                Incoming::Response(response) => self.receive(*response, &mut events),
                 Incoming::Diagnostic(message) => events.push(EngineEvent::Diagnostic(message)),
                 Incoming::Fault(message) => {
                     self.lifecycle = Lifecycle::Failed(message);
@@ -679,7 +685,7 @@ fn read_worker(
             |id, block| files.download_block(id, block),
         ) {
             Ok(Some(response)) => match files.route(response) {
-                Some(response) => Incoming::Response(response),
+                Some(response) => Incoming::Response(Box::new(response)),
                 None => continue,
             },
             Ok(None) => break,

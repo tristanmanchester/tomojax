@@ -1,4 +1,5 @@
 //! Worker process serving the files and TomoJAX executor on this machine.
+mod environment;
 mod executor;
 mod files;
 pub mod inline;

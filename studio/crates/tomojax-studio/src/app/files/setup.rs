@@ -114,6 +114,12 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         let name = review.name.clone();
         self.files.review = None;
+        // The project's own connection starts again with what was just saved.
+        if self.remote_project() == Some(name.as_str())
+            && let Some(owner) = self.engine.owner_mut()
+        {
+            owner.retry_now();
+        }
         self.after_login(name, tx)
     }
 

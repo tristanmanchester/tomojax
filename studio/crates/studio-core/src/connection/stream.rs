@@ -70,6 +70,11 @@ impl Handshake {
                 if !ready.supported() || !matches!(ready.peer, Peer::Worker { .. }) {
                     return Err(Failure::blocked("Unsupported worker protocol"));
                 }
+                if self.check
+                    && let Some(refusal) = super::supervisor::wrong_tomojax(&ready)
+                {
+                    return Err(Failure::blocked(refusal));
+                }
                 if !self.check {
                     let mut stdout = std::io::stdout().lock();
                     stdout.write_all(&self.line)?;

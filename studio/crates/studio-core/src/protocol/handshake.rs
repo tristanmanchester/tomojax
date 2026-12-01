@@ -36,6 +36,10 @@ pub enum Peer {
         home: String,
         directory: String,
         jobs: Value,
+        /// The interpreter the worker runs TomoJAX with.
+        python: String,
+        /// The TomoJAX installed for that interpreter, if any.
+        tomojax: Option<String>,
     },
     Executor {
         progress: u8,

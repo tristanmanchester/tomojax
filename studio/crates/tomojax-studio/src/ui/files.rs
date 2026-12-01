@@ -20,6 +20,23 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
         return None;
     }
     let problem = state.connection_problem()?;
+    let next = if state.connection_state() == Some(State::WrongTomojax) {
+        action(
+            "failure-tomojax",
+            "Set up TomoJAX…",
+            true,
+            true,
+            Action::SetUpTomojax,
+        )
+    } else {
+        action(
+            "failure-connections",
+            "Connections",
+            false,
+            true,
+            Action::Connections(false),
+        )
+    };
     Some(
         row()
             .key("connection-failure")
@@ -32,13 +49,7 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
             .fill(error_tint())
             .child(icon(Icon::Alert, 16., error()))
             .child(label(problem, 12., error()).wrap().grow(1.).min_w(0.))
-            .child(action(
-                "failure-connections",
-                "Connections",
-                false,
-                true,
-                Action::Connections(false),
-            )),
+            .child(next),
     )
 }
 
@@ -181,7 +192,7 @@ fn catalog(state: &AppState) -> El {
             let connection = state.connection_state();
             let tone = match connection {
                 Some(State::Connected(_)) => forest(),
-                Some(State::Blocked) => error(),
+                Some(State::Blocked | State::WrongTomojax) => error(),
                 _ => muted(),
             };
             status = Some((state.connection_status(), tone));
@@ -229,6 +240,13 @@ use crate::app::session::ResultsFolder;
 fn connection_action(state: &AppState, connection: Option<State>) -> Option<El> {
     Some(match connection? {
         State::LoginNeeded => action("login", "Log in…", true, true, Action::Login),
+        State::WrongTomojax => action(
+            "set-up-tomojax",
+            "Set up TomoJAX…",
+            true,
+            true,
+            Action::SetUpTomojax,
+        ),
         State::Blocked | State::Waiting(_) | State::Closed => {
             action("retry", "Retry now", true, true, Action::Retry)
         }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Studio stops a connection whose Python environment has another TomoJAX than Studio before anything runs there. The location chip reads **needs TomoJAX 1.0.0rc…**, the message names the environment and both versions, and **Set up TomoJAX…** checks the computer again and offers **Install matching TomoJAX** or another environment. Before, Studio 1.0.0rc14 ran a job with a 1.0.0rc13 environment, which failed with "Object contains unknown field `alignment`". The worker reports its interpreter and the TomoJAX installed there in its `ready` line, starts no executor and accepts no job when the version differs from its own, and says why.
+
 ## 1.0.0rc14 (2026-11-30)
 
 - A corrected scan path clears its error in the import browser. Project and connection settings, resource requests, TIFF stack imports, and export destinations also clear their errors when corrected.

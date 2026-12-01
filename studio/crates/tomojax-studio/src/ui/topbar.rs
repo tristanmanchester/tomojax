@@ -284,7 +284,7 @@ fn location_tone(state: &AppState) -> (Color, bool) {
         Some(State::Connected(_)) if state.results_folder_needed().is_some() => (warning(), true),
         Some(State::Connected(_)) if state.session_waiting().is_some() => (muted(), false),
         Some(State::Connected(_)) => (forest(), false),
-        Some(State::LoginNeeded | State::Blocked) => (warning(), true),
+        Some(State::LoginNeeded | State::Blocked | State::WrongTomojax) => (warning(), true),
         Some(_) => (muted(), false),
     }
 }
@@ -294,6 +294,9 @@ fn location_detail(state: &AppState) -> Option<String> {
     match state.connection_state() {
         Some(State::LoginNeeded) => return Some("log in needed".into()),
         Some(State::Blocked) => return Some("can't connect".into()),
+        Some(State::WrongTomojax) => {
+            return Some(format!("needs TomoJAX {}", studio_core::TOMOJAX_VERSION));
+        }
         Some(State::Waiting(_)) => return Some("reconnecting".into()),
         Some(State::Closed) => return Some("not connected".into()),
         _ => {}
@@ -525,6 +528,7 @@ pub fn location_menu(state: &AppState) -> El {
 fn needed_action(state: &AppState) -> Option<El> {
     let (key, title, action) = match state.connection_state()? {
         State::LoginNeeded => ("location-login", "Log in…", Action::Login),
+        State::WrongTomojax => ("location-tomojax", "Set up TomoJAX…", Action::SetUpTomojax),
         State::Blocked | State::Waiting(_) | State::Closed => {
             ("location-retry", "Retry now", Action::Retry)
         }

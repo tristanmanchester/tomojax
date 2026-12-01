@@ -82,11 +82,11 @@ exec sh -c "$1"
         );
         script(
             &root.path().join("worker ' ;"),
-            r#"#!/bin/sh
+            &r#"#!/bin/sh
 printf '%s\0' "$@" > "$ARGUMENTS"
-printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline"}'
+printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION"}'
 printf '\000\377abc\n'
-"#,
+"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
         );
         Self { root, config }
     }
@@ -288,13 +288,13 @@ fn a_check_whose_executor_cannot_start_reports_why() {
     let worker = f.root.path().join("worker without tomojax");
     script(
         &worker,
-        r#"#!/bin/sh
-printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline"}'
+        &r#"#!/bin/sh
+printf '%s\n' '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"test","capabilities":[],"jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION"}'
 printf '%s\n' '{"type":"executor","generation":1,"state":"starting","detail":null}'
 printf '%s\n' '{"type":"executor","generation":1,"state":"starting","detail":"/usr/bin/python3: No module named tomojax"}'
 printf '%s\n' '{"type":"executor","generation":1,"state":"gone","detail":"executor output ended"}'
 cat > /dev/null
-"#,
+"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
     );
     let result = f
         .command("here")
@@ -505,13 +505,13 @@ fn the_registry_keeps_each_named_connection_and_its_login_independent() {
     let b = f.root.path().join("b").to_string_lossy().into_owned();
     script(
         &worker,
-        r#"#!/bin/sh
+        &r#"#!/bin/sh
 case "$3" in --login) touch "$2.login"; exit 0;; esac
 echo start >> "$2"
 case "$2" in */b) test -f "$2.login" || exit 3;; esac
-echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"inline","capabilities":["status"]}'
+echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION","capabilities":["status"]}'
 echo '{"type":"executor","state":"gone","detail":"allocation unavailable"}'
-cat >/dev/null"#,
+cat >/dev/null"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
     );
     let (events, wake) = Wakes::new();
     let mut registry = Registry::new(worker, &["status"], wake);
@@ -538,6 +538,41 @@ cat >/dev/null"#,
     assert!(matches!(registry.open(&a).state(), State::Connected(_)));
     assert_eq!(fs::read_to_string(a).unwrap(), "start\n");
     assert_eq!(fs::read_to_string(b).unwrap(), "start\nstart\n");
+}
+
+#[test]
+fn a_connection_whose_python_has_another_tomojax_stops_and_says_which() {
+    use studio_core::connection::{Registry, State};
+    let f = Fixture::new();
+    let worker = f.root.path().join("connector");
+    let name = f.root.path().join("older").to_string_lossy().into_owned();
+    script(
+        &worker,
+        r#"#!/bin/sh
+echo start >> "$2"
+echo '{"type":"ready","protocol":1,"home":"/","directory":"/","host":"fixture","jobs":"slurm","python":"/envs/tomojax-1.0.0rc13/bin/python","tomojax":"1.0.0rc13","capabilities":["status"]}'
+cat >/dev/null"#,
+    );
+    let (events, wake) = Wakes::new();
+    let mut registry = Registry::new(worker, &["status"], wake);
+    registry.open(&name);
+    events.wait(|| {
+        registry.poll();
+        let state = registry.open(&name).state();
+        (state == State::WrongTomojax, registry.next_wake())
+    });
+    let owner = registry.open(&name);
+    let said = owner.diagnostic();
+    let needed = studio_core::TOMOJAX_VERSION;
+    assert!(
+        said.contains("/envs/tomojax-1.0.0rc13/bin/python has TomoJAX 1.0.0rc13")
+            && said.contains(&format!("install TomoJAX {needed} there")),
+        "{said}"
+    );
+    assert!(owner.engine().is_none());
+    // Nothing retries by itself: the same environment would be refused again.
+    assert_eq!(owner.next_wake(), None);
+    assert_eq!(fs::read_to_string(&name).unwrap(), "start\n");
 }
 
 #[test]

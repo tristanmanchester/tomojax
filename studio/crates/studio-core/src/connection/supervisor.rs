@@ -16,6 +16,9 @@ pub enum State {
     LoginNeeded,
     LoggingIn,
     Blocked,
+    /// The machine's Python has another TomoJAX than this Studio; nothing may run there
+    /// until the connection names an environment with the same release.
+    WrongTomojax,
 }
 
 #[derive(Default)]
@@ -59,6 +62,7 @@ impl Retry {
         self.state = match code {
             Some(3 | 6) => State::LoginNeeded,
             Some(5) => State::Blocked,
+            Some(WRONG_TOMOJAX) => State::WrongTomojax,
             Some(130) => State::Closed,
             _ => {
                 let delay = retry_delay(self.failures, jitter);
@@ -66,6 +70,30 @@ impl Retry {
                 State::Waiting(now + delay)
             }
         };
+    }
+}
+
+/// A stop code no worker process exits with: the owner sets it itself when it ends a
+/// session whose environment has another TomoJAX.
+const WRONG_TOMOJAX: i32 = -2;
+
+/// Why the worker's environment cannot run this Studio's work, in plain words.
+pub(super) fn wrong_tomojax(ready: &crate::protocol::Ready) -> Option<String> {
+    let crate::protocol::Peer::Worker {
+        python, tomojax, ..
+    } = &ready.peer
+    else {
+        return None;
+    };
+    let needed = crate::TOMOJAX_VERSION;
+    match tomojax.as_deref() {
+        Some(found) if found == needed => None,
+        Some(found) => Some(format!(
+            "The Python environment {python} has TomoJAX {found}, and this Studio is {needed}. Nothing runs until they match: install TomoJAX {needed} there, or choose an environment that has it."
+        )),
+        None => Some(format!(
+            "The Python environment {python} has no TomoJAX that Studio could find. Install TomoJAX {needed} there, or choose an environment that has it."
+        )),
     }
 }
 
@@ -128,6 +156,9 @@ impl Owner {
             State::LoggingIn => format!("Logging in to {}…", self.profile),
             // The diagnostic says why; the connections panel shows it under this line.
             State::Blocked => format!("Cannot connect to {}", self.profile),
+            State::WrongTomojax => {
+                format!("{} needs TomoJAX {}", self.profile, crate::TOMOJAX_VERSION)
+            }
         }
     }
     pub fn diagnostic(&self) -> &str {
@@ -245,6 +276,12 @@ impl Owner {
                             missing.join(", ")
                         );
                         self.stop_code = Some(5);
+                        engine.abort(&self.diagnostic);
+                        continue;
+                    }
+                    if let Some(refusal) = wrong_tomojax(ready) {
+                        self.diagnostic = refusal;
+                        self.stop_code = Some(WRONG_TOMOJAX);
                         engine.abort(&self.diagnostic);
                         continue;
                     }

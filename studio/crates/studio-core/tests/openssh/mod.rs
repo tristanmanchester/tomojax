@@ -128,12 +128,12 @@ esac"#
         );
         script(
             &d.join("worker ' ;"),
-            r#"#!/bin/sh
-printf '%s\n' '{"type":"ready","protocol":1,"host":"fixture","home":"/","directory":"/","capabilities":["status"],"jobs":"inline"}'
+            &r#"#!/bin/sh
+printf '%s\n' '{"type":"ready","protocol":1,"host":"fixture","home":"/","directory":"/","capabilities":["status"],"jobs":"inline","python":"python3","tomojax":"STUDIO_VERSION"}'
 printf '%s\n' '{"type":"executor","state":"starting","detail":"queued"}'
 printf '%s\n' '{"type":"executor","state":"ready","detail":{"protocol":1,"progress":2,"capabilities":[],"versions":{"tomojax":"test","jax":"test"},"devices":[]}}'
 cat >/dev/null
-"#,
+"#.replace("STUDIO_VERSION", studio_core::TOMOJAX_VERSION),
         );
         fs::write(f.config.join("connections.toml"),"[one]\nssh=['outer']\n[two]\nssh=['outer','inner']\n[silent]\nssh=['outer','silent']\n").unwrap();
         Some(Self {
