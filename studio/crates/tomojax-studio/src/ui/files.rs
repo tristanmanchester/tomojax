@@ -522,12 +522,18 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     let panel = &state.files;
     let selected = panel.selected.as_ref();
     let enabled = !panel.loading;
+    // Import takes the chosen file or folder, or with nothing chosen the folder shown.
+    let import = selected.map_or_else(
+        || "Import this folder".to_owned(),
+        |(path, _)| format!("Import {}", path.name()),
+    );
     let accept = match purpose {
         Purpose::Results | Purpose::Export { .. } => Some("Use this folder"),
         Purpose::Series => Some("Add series"),
         Purpose::FirstScan => Some("Use this scan"),
         Purpose::Relink(..) => Some("Reconnect"),
-        Purpose::Import | Purpose::Folder => Some("Import"),
+        Purpose::Import => Some(import.as_str()),
+        Purpose::Folder => Some("Import"),
         // Browsing ends with Close; there is nothing to accept.
         Purpose::Browse => None,
     };
