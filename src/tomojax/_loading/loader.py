@@ -692,7 +692,7 @@ def corrected_source(
         counts_steps=tuple(s for s in bound if s.domain == "counts"),
         flat_weights=flat_weights,
     )
-    return raw_source(
+    source, kept, records = raw_source(
         frames.counts,
         prepared,
         bound,
@@ -701,6 +701,10 @@ def corrected_source(
         views_per_batch=batch,
         linear_limit=frames.linear_limit,
     )
+    # Fingerprint the inputs and the transforms that produce these measurements.
+    # Sampling a corrected frame would fit every detector row of a whole-row step.
+    source.checkpoint_input = ("raw", prepared.keywords, bound, binning, kept)
+    return source, kept, records
 
 
 def load_frames(

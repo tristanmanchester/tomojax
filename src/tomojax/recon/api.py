@@ -453,8 +453,17 @@ def reconstruct_arrays(
     from .planning import hold_measurements
 
     out, selected_out = iterative_outputs(projections, geometry, grid, method, out, planes)
-    truncation = truncation_record(geometry, detector, projections)
+    requested = cfg
+    solver = None
+    section = slice(0, grid.nz)
+    if cfg.method == "fista":
+        from ._fista_axial import prepare
+
+        geometry, grid, detector, projections, cfg, solver, section = prepare(
+            geometry, grid, detector, projections, cfg, planes
+        )
     projections = hold_measurements(projections, cfg, grid, host_output=out is not None)
+    truncation = truncation_record(geometry, detector, projections)
     from tomojax import progress
     from tomojax.recon._exterior import Treatment, outside_data, subtract_background
 
@@ -473,37 +482,26 @@ def reconstruct_arrays(
         treatment = Treatment.record(cfg.method, share, applied=background is not None)
         if cfg.method != "mlem":
             background = None
-        if cfg.method == "fista" and planes is not None:
-            from functools import partial
-
-            from tomojax.recon.fista_tv import fista_planes
-
-            volume, record = _iterative_incore(
-                geometry,
-                grid,
-                detector,
-                projections,
-                cfg,
-                det_grid,
-                warm_start=warm_start,
-                warm_data=warm_data,
-                solver=partial(fista_planes, planes=planes),
-            )
-        else:
-            volume, record = _iterative_result(
-                geometry,
-                grid,
-                detector,
-                projections,
-                cfg,
-                det_grid,
-                warm_start=warm_start,
-                out=out,
-                background=background,
-                warm_data=warm_data,
-            )
-        if planes is not None and cfg.method != "fista":
-            volume = volume[slice(planes.start, planes.stop, planes.step)]
+        volume, record = _iterative_result(
+            geometry,
+            grid,
+            detector,
+            projections,
+            cfg,
+            det_grid,
+            warm_start=warm_start,
+            warm_data=warm_data,
+            out=out,
+            background=background,
+            solver=solver,
+        )
+        if planes is not None and (cfg.method != "fista" or "solved_planes" not in record):
+            if cfg.method == "fista":
+                record["solved_planes"] = [section.start, section.stop]
+            volume = volume[
+                planes.start - section.start : planes.stop - section.start : planes.step
+            ]
+        record["config"] = requested
         if selected_out is not None:
             selected_out[:] = volume
             volume = selected_out
@@ -522,6 +520,7 @@ def _iterative_result(
     background: np.ndarray | jnp.ndarray | None = None,
     warm_data: np.ndarray | jnp.ndarray | None = None,
     out: np.ndarray | None = None,
+    solver: Callable[..., tuple[jnp.ndarray | np.ndarray, dict[str, object]]] | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
     """Plan independent axial slabs before allocating a full warm initializer."""
     match cfg.method:
@@ -587,6 +586,7 @@ def _iterative_result(
         out=out,
         background=background,
         warm_data=warm_data,
+        solver=solver,
     )
 
 

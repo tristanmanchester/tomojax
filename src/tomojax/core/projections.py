@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 import math
 from typing import TYPE_CHECKING
 
@@ -11,6 +13,8 @@ import numpy as np
 from tomojax import progress
 
 if TYPE_CHECKING:
+    from contextvars import Context
+
     import jax
     from numpy.typing import NDArray
 
@@ -47,6 +51,15 @@ class ProjectionSource:
     ) -> None:
         self.shape = shape
         self.read = read
+        self.checkpoint_input: object | None = None
+        self.device_rows: Callable[[int, int], jax.Array] | None = None
+        self.row_batch: int | None = None
+        self.prefetch: Callable[[int, int], AbstractContextManager[Context | None]] = (
+            lambda _lo, _hi: nullcontext()
+        )
+        self.sampled: Callable[[np.ndarray, np.ndarray], AbstractContextManager[Context | None]] = (
+            lambda _rows, _views: nullcontext()
+        )
         self.batch = min(shape[0], batch or max(1, (64 << 20) // (4 * shape[1] * shape[2])))
 
     def __len__(self) -> int:
@@ -79,9 +92,23 @@ class ProjectionSource:
         """Hold once for repeated passes, reserving the consumer's estimated working set."""
         from tomojax.core.host_volume import discard_failed_outputs, mapped, store
 
-        starts = range(0, len(self), self.batch)
-        workspace = 3 * self.batch * self.shape[1] * self.shape[2] * self.itemsize
-        with progress.task("correction", "hold corrected projections", len(starts), "held batches"):
+        along_rows = self.row_batch is not None
+        batch = self.row_batch or self.batch
+        axis = int(along_rows)
+        size = self.shape[axis]
+        starts = range(0, size, batch)
+        workspace = 3 * self.nbytes // size * batch
+
+        def pixels(start: int) -> np.ndarray | jax.Array:
+            if along_rows:
+                stop = min(size, start + batch)
+                return (self.device_rows or self.rows)(start, stop)
+            return self.views(slice(start, start + batch))
+
+        with (
+            progress.task("correction", "hold corrected projections", len(starts), "held batches"),
+            self.prefetch(0, size) if along_rows else nullcontext(),
+        ):
             if device_bytes is not None:
                 from tomojax.core.devices import block_fits, current_device
 
@@ -92,20 +119,23 @@ class ProjectionSource:
                     and device_bytes + workspace <= stats["bytes_limit"] - stats["bytes_in_use"]
                     and block_fits(self.nbytes, stats)
                 ):
-                    from tomojax.core.host_transfer import allocate_device, update_device_views
+                    from tomojax.core.host_transfer import allocate_device, update_device_axis
 
                     held = allocate_device(self.shape, dtype=self.dtype, device=device)
                     for start in starts:
-                        pixels = self.views(slice(start, start + self.batch))
-                        held = update_device_views(held, pixels, start).block_until_ready()
+                        held = update_device_axis(
+                            held, pixels(start), start, axis
+                        ).block_until_ready()
                         progress.step("held batches")
                     return held
             with discard_failed_outputs() as owned:
                 result = owned.stack(self.shape, workspace=workspace)
                 for start in starts:
                     progress.check_canceled()
-                    part = slice(start, min(len(self), start + self.batch))
-                    store(result[part], self.views(part))
+                    part = slice(start, min(size, start + batch))
+                    store(
+                        result[:, part] if along_rows else result[part], np.asarray(pixels(start))
+                    )
                     progress.step("held batches")
                 array = mapped(result)
                 if isinstance(array, np.memmap):
@@ -129,7 +159,12 @@ class ProjectionSource:
             batch = max(1, self.batch * self.shape[1] // height)
             return read_batches(read, ids, first, stop, shape[2], batch)
 
-        return ProjectionSource(shape, bounded, batch=self.batch)
+        result = ProjectionSource(
+            shape, bounded if self.row_batch is None else read, batch=self.batch
+        )
+        if self.row_batch:
+            result.row_batch = max(1, self.row_batch // native_rows)
+        return result
 
     def subset(self, indices: np.ndarray | slice, rows: slice, cols: slice) -> ProjectionSource:
         """A logical selection that retains its upstream fits and reads only its window."""
@@ -143,7 +178,18 @@ class ProjectionSource:
                 return self.read(ids[selected], section.start, section.stop)[:, :, cols]
             return self[ids[selected], slice(section.start, section.stop, section.step), cols]
 
-        return self.transformed((len(ids), len(window), width), read)
+        result = self.transformed((len(ids), len(window), width), read)
+        result.checkpoint_input = ("subset", self, ids, rows, cols)
+        result.sampled = lambda rs, vs: self.sampled(
+            window.start + rs * window.step, np.unique(ids[vs])
+        )
+        if window.step == 1 and np.array_equal(ids, np.arange(len(self))):
+            result.prefetch = lambda lo, hi: self.prefetch(window.start + lo, window.start + hi)
+            if device_rows := self.device_rows:
+                result.device_rows = lambda lo, hi: device_rows(
+                    window.start + lo, window.start + hi
+                )[:, :, cols]
+        return result
 
     def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:
         raise TypeError("corrected projections are read on demand; call scan.held() for an array")
@@ -177,12 +223,7 @@ class ProjectionSource:
             )
         vi, ri = np.broadcast_arrays(vi, ri)
         if isinstance(cols, slice):
-            width = len(range(self.shape[2])[cols])
-            samples = np.empty((vi.size, width), self.dtype)
-            for row in np.unique(ri).astype(np.int64):
-                at = np.flatnonzero(ri.ravel() == row)
-                samples[at] = self.read(vi.ravel()[at], int(row), int(row) + 1)[:, 0, cols]
-            return samples.reshape((*vi.shape, width))
+            return self._sample_rows(vi, ri, cols)
         vi, ri, ci = np.broadcast_arrays(vi, ri, np.arange(self.shape[2])[cols])
         samples = np.empty(vi.size, self.dtype)
         for row in np.unique(ri).astype(np.int64):
@@ -191,3 +232,40 @@ class ProjectionSource:
             data = self.read(ids, int(row), int(row) + 1)
             samples[at] = data[inverse, 0, ci.ravel()[at]]
         return samples.reshape(vi.shape)
+
+    def _sample_rows(self, vi: NDArray[np.int64], ri: NDArray[np.int64], cols: slice) -> np.ndarray:
+        width = len(range(self.shape[2])[cols])
+        samples = np.empty((vi.size, width), self.dtype)
+
+        def gather(row: int) -> None:
+            at = np.flatnonzero(ri.ravel() == row)
+            samples[at] = self.read(vi.ravel()[at], row, row + 1)[:, 0, cols]
+
+        unique = np.unique(ri).astype(np.int64)
+        rows = memoryview(unique).tolist()
+        with self.sampled(unique, np.unique(vi)) if len(unique) > 1 else nullcontext() as binding:
+            if self.row_batch and len(unique) > 1:
+                import jax
+
+                from tomojax.core.devices import local_devices, shared_devices
+
+                devices = shared_devices() or local_devices()
+                if len(devices) > 1 and devices[0].platform == "gpu":
+
+                    def gather_on(index: int) -> None:
+                        with jax.default_device(devices[index % len(devices)]):
+                            gather(rows[index])
+
+                    def placed(index: int) -> None:
+                        if binding is None:
+                            gather_on(index)
+                        else:
+                            binding.copy().run(gather_on, index)
+
+                    with ThreadPoolExecutor(len(devices)) as pool:
+                        for _ in pool.map(placed, range(len(unique))):
+                            progress.check_canceled()
+                    return samples.reshape((*vi.shape, width))
+            for row in rows:
+                gather(row)
+        return samples.reshape((*vi.shape, width))

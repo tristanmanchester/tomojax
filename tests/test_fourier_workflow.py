@@ -36,17 +36,15 @@ def test_fourier_workflow_preserves_geometry_and_recovers_independent_gaussian(b
     assert actual.method == "fourier" and actual.grid == grid
     assert actual.scan.name == scan.name and actual.scan.detector == scan.detector
     if backend == "numpy":
-        device = "cpu:0"
+        devices = ("cpu:0",)
     else:
-        import cupy
-
-        device = f"gpu:{cupy.cuda.runtime.getDevice()}"
+        devices = tuple(f"gpu:{card.id}" for card in jax.local_devices()[: grid.nz])
     truncation = actual.info.pop("truncation")
     assert actual.info == {
         "config": cfg,
         "host_slabs": True,
         "backend": backend,
-        "placement": {"devices": (device,), "strategy": "slabbed", "retries": {}},
+        "placement": {"devices": devices, "strategy": "slabbed", "retries": {}},
     }
     # The Gaussian's tails reach the detector's edges at under a thousandth of its peak.
     assert abs(truncation["edge_ratio"]) < 1e-2 and truncation["outside_fraction"] < 1e-2

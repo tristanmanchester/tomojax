@@ -14,7 +14,7 @@ import numpy as np
 from tomojax.core.files import validate_virtual_pixels
 
 from ._frame_stack import FrameStack
-from ._hdf5_stored import read_stored
+from ._hdf5_stored import read_frame_rows, read_stored
 from ._io_acquisition import ROTATION_ANGLE_PATHS, angles_in_degrees, checked_image_key
 
 if TYPE_CHECKING:
@@ -63,6 +63,20 @@ class Hdf5Frames(FrameStack):
                 cols=cols,
                 dtype=np.dtype(data.dtype),
                 _efficient_row_windows=windows,
+            )
+
+    def sampled_rows(self, views: np.ndarray, rows: np.ndarray) -> np.ndarray | None:
+        """Read a sparse set of detector rows together when each stored frame is contiguous."""
+        if not self._efficient_row_windows:
+            return None
+        with h5py.File(self.path, "r") as file:
+            data = file[self.dataset]
+            assert isinstance(data, h5py.Dataset)
+            return read_frame_rows(
+                data,
+                self.frames[views],
+                self.first_row + rows,
+                slice(self.first_col, self.first_col + self.cols),
             )
 
     def _read(self, indices: np.ndarray, rows: slice, cols: slice) -> np.ndarray:

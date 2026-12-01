@@ -56,7 +56,7 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5165,
+    "reportAny": 5157,
     "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
     "reportUnknownArgumentType": 861,
@@ -123,7 +123,7 @@
     "src/tomojax/recon/fourier.py::C901::_run_host_pipeline"
   ],
   "single_use_helpers": {
-    "tiny": 62,
+    "tiny": 61,
     "forwarders": 8,
     "chained": 6
   },

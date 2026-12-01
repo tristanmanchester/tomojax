@@ -303,6 +303,7 @@ def _prepare_fista_runtime(
     init_x: jnp.ndarray | None,
     config: FISTAConfig | None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
+    metric: TVMetric | None = None,
 ) -> FistaRuntime:
     cfg = FISTAConfig() if config is None else config
     lower_bound, upper_bound = validate_fista_config(cfg)
@@ -338,7 +339,7 @@ def _prepare_fista_runtime(
     )
     poses = stack_view_poses(geometry, n_views)
     _ = validate_pose_stack(poses, n_views, context="fista_tv geometry")
-    projector = _batched_projector(cfg, n_views, det_grid, geometry, detector)
+    projector = batched_projector(cfg, n_views, det_grid, geometry, detector)
     split = view_split(cfg.devices, n_views)
     announce(None if split is None else split.mesh.devices.flat, array=projections)
     from tomojax.backends import device_free_memory_bytes
@@ -347,8 +348,8 @@ def _prepare_fista_runtime(
         grid, projections, cfg, device_free_memory_bytes, gpu=jax.default_backend() == "gpu"
     )
 
-    metric = (
-        resolve_tv_metric(
+    if metric is None and cfg.tv_weight != 0:
+        metric = resolve_tv_metric(
             geometry,
             grid,
             detector,
@@ -356,9 +357,6 @@ def _prepare_fista_runtime(
             tv_weight=1.0 if cfg.tv_weight is None else cfg.tv_weight,
             huber_delta=cfg.huber_delta if regularizer == "huber_tv" else 1.0,
         )
-        if cfg.tv_weight != 0
-        else None
-    )
     return FistaRuntime(
         config=cfg,
         regularizer=regularizer,
@@ -420,7 +418,7 @@ def fista_view_batch(config: FISTAConfig, views: int) -> int:
     return min(requested, views)
 
 
-def _batched_projector(
+def batched_projector(
     cfg: FISTAConfig,
     n_views: int,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
@@ -765,6 +763,32 @@ def fista(
         init_x=init_x,
         config=config,
         det_grid=det_grid,
+    )
+    return solve_runtime(geometry, grid, detector, projections, runtime, out=out)
+
+
+def calibrated_fista(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: np.ndarray | jax.Array,
+    *,
+    init_x: jax.Array | None,
+    config: FISTAConfig,
+    det_grid: None,
+    metric: TVMetric | None,
+    out: np.ndarray | None = None,
+) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+    """Use the acquisition's common TV calibration for a full or restricted axial solve."""
+    runtime = _prepare_fista_runtime(
+        geometry,
+        grid,
+        detector,
+        projections,
+        init_x=init_x,
+        config=config,
+        det_grid=det_grid,
+        metric=metric,
     )
     return solve_runtime(geometry, grid, detector, projections, runtime, out=out)
 

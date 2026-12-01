@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A full Fourier reconstruction through Studio now reuses each GPU's FFT plan across slabs and reads corrected rows as it goes. Checking a raw scan for checkpoint reuse no longer triggers a full detector-row fit.
+- Fixed-iteration axial FISTA with an explicit TV weight calibrates whole volumes and trial slices from the same acquisition-wide sample. A trial holds only its contributing band of detector rows and TV neighbors.
+
 ## 1.0.0rc16 (2026-12-01)
 
 - A Slurm job stopped before its work began, while it still waited for TomoJAX to start, runs again when Slurm requeues it. Before, it ended with the message about raising the time limit, which applies only to a job stopped after it began without saving progress.

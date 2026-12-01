@@ -148,8 +148,19 @@ def test_writable_dataset_mapping_uses_the_open_generation_without_procfs(tmp_pa
             map_output_dataset(dataset)
         with reading(source):
             assert host_volume.output_mapping(target, field="out") is target
-            assert host_volume.slab_file(target) is None
-            target[...] = 7
+            slab = host_volume.slab_file(target)
+            if slab is not None:
+                descriptor, offset = slab
+                try:
+                    assert os.path.samestat(os.fstat(descriptor), original.stat())
+                    assert offset == dataset.id.get_offset()
+                finally:
+                    os.close(descriptor)
+            expected = np.full(target.shape, 7, np.float32)
+            host_volume.store(target, expected)
+            observed = np.empty_like(expected)
+            host_volume.fetch(target, observed)
+            np.testing.assert_array_equal(observed, expected)
             target.flush()
             # The mapping still identifies the original when its name disappears.
             output.unlink()

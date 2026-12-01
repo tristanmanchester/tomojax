@@ -88,3 +88,68 @@ def test_stride_reads_disjoint_native_rows():
     scan = tj.Scan(ProjectionSource((12, 33, 7), read), geometry)
     tj.reconstruct(scan, "fourier", slices=8)
     assert rows == set(range(0, 33, 8))
+
+
+def test_axial_fista_calibrates_from_the_same_sample_and_holds_only_contributing_rows():
+    grid = tj.Grid(9, 9, 65, 1, 1, 1)
+    detector = tj.Detector(9, 65, 1, 1)
+    geometry = tj.ParallelGeometry(grid, detector, np.arange(20) * 9)
+    rng = np.random.default_rng(42)
+    pixels = rng.uniform(0.15, 1, (20, 65, 9)).astype(np.float32)
+    pixels[:, ::5, :] *= 3
+    config = FISTAConfig(iterations=2, tv_prox_iterations=2, tv_weight=0.003, backend="jax")
+    reference = tj.reconstruct(tj.Scan(pixels, geometry), "fista", config=config)
+    touched = set()
+
+    def read(ids, lo, hi):
+        touched.update(range(lo, hi))
+        return pixels[ids, lo:hi]
+
+    part = tj.reconstruct(
+        tj.Scan(ProjectionSource(pixels.shape, read), geometry),
+        "fista",
+        config=config,
+        slices=range(30, 35),
+    )
+    assert set(range(30, 35)) <= touched
+    assert len(touched) < grid.nz // 2 and min(touched) < 10 and max(touched) > 55
+    assert part.info["lipschitz"] == pytest.approx(reference.info["lipschitz"])
+    assert part.info["effective_tv_weight"] == pytest.approx(reference.info["effective_tv_weight"])
+    np.testing.assert_allclose(
+        part.volume,
+        np.asarray(reference.volume)[30:35],
+        atol=np.ptp(reference.volume) * 0.001,
+        rtol=0,
+    )
+
+
+@pytest.mark.gpu
+def test_shifted_fourier_trial_publishes_all_three_planes_from_corrected_device_slabs():
+    import jax
+
+    from tomojax import progress
+    from tomojax.corrections import Rings
+
+    if jax.default_backend() != "gpu":
+        pytest.skip("requires CUDA")
+    grid = tj.Grid(9, 8, 13, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, tj.Detector(11, 13, 1, 1), np.arange(24) * 7.5)
+    counts = np.random.default_rng(42).integers(20, 180, size=(24, 13, 11), dtype=np.uint16)
+    scan = tj.Frames(counts, geometry, white_level=200).corrected(Rings())
+    poses = np.zeros((24, 6), np.float32)
+    poses[:, 4] = np.sin(np.deg2rad(geometry.angles))
+    scan = scan.with_poses(poses)
+    expected = tj.reconstruct(scan.held(), "fourier", config=FourierConfig(backend="numpy"))
+    events = []
+    with progress.watch(events.append, previews=True):
+        trial = tj.reconstruct(
+            scan, "fourier", config=FourierConfig(backend="cupy"), slices=range(1, 12, 2)
+        )
+    np.testing.assert_allclose(
+        trial.volume, expected.volume[1:12:2], atol=np.ptp(expected.volume) * 1e-5, rtol=0
+    )
+    preview = [event for event in events if isinstance(event, progress.Preview)][-1]
+    for axis, name in enumerate("zyx"):
+        np.testing.assert_array_equal(
+            preview.arrays[name].data, np.take(trial.volume, trial.volume.shape[axis] // 2, axis)
+        )
