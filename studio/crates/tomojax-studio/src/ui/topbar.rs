@@ -282,6 +282,7 @@ fn location_tone(state: &AppState) -> (Color, bool) {
     match state.connection_state() {
         None => (forest(), false),
         Some(State::Connected(_)) if state.results_folder_needed().is_some() => (warning(), true),
+        Some(State::Connected(_)) if state.session_failed.is_some() => (warning(), true),
         Some(State::Connected(_)) if state.session_waiting().is_some() => (muted(), false),
         Some(State::Connected(_)) => (forest(), false),
         Some(State::LoginNeeded | State::Blocked | State::WrongTomojax) => (warning(), true),
@@ -313,6 +314,7 @@ fn location_detail(state: &AppState) -> Option<String> {
         Some(SessionWait::Queued(_)) => return Some("session queued".into()),
         Some(SessionWait::Starting) => return Some("starting".into()),
         Some(SessionWait::Stopped) => return Some("stopped".into()),
+        Some(SessionWait::Failed(_)) => return Some("session did not start".into()),
         None => {}
     }
     state.session_partition().or_else(|| {
@@ -555,6 +557,57 @@ fn needed_action(state: &AppState) -> Option<El> {
     )
 }
 
+/// A session that stopped before it was ready: why, and what to do. It would stop the same
+/// way again, so nothing starts it until asked.
+fn failed_session(why: &str) -> El {
+    col()
+        .key("session-failed")
+        .role("alert")
+        .gap(8.)
+        .w_full()
+        .child(
+            label(
+                format!(
+                    "The session stopped before TomoJAX was ready, so Studio is not starting it again: {why}"
+                ),
+                11.5,
+                warning(),
+            )
+            .wrap()
+            .w_full(),
+        )
+        .child(
+            label(
+                "Check the connection's Python environment, then start the session. Files and saved results stay available.",
+                11.5,
+                muted(),
+            )
+            .wrap()
+            .w_full(),
+        )
+        .child(
+            row()
+                .gap(8.)
+                .child(button(
+                    "session-set-up-tomojax",
+                    "Set up TomoJAX…",
+                    false,
+                    true,
+                    |s, tx| {
+                        s.ui.choice_menu = None;
+                        s.dispatch(UiAction::Files(Action::SetUpTomojax), tx)
+                    },
+                ))
+                .child(action_button(
+                    "session-start",
+                    "Start session",
+                    true,
+                    true,
+                    UiAction::SessionStartup(true),
+                )),
+        )
+}
+
 /// The interactive session: previews and file reads run there while you work.
 fn session_section(state: &AppState) -> El {
     let remote = state.remote_project().is_some();
@@ -595,7 +648,9 @@ fn session_section(state: &AppState) -> El {
             .wrap()
             .w_full(),
         );
-    if let Some(wait) = state.session_waiting() {
+    if let Some(SessionWait::Failed(why)) = state.session_waiting() {
+        section = section.child(failed_session(&why));
+    } else if let Some(wait) = state.session_waiting() {
         let text = match wait {
             SessionWait::Stopped if state.model.backend.status.ends_with("startup canceled") => {
                 "Session startup was canceled."

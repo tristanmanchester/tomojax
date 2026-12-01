@@ -86,6 +86,10 @@ pub struct AppState {
     last_connection_status: String,
     /// The executor's last line while starting: why it stopped if it never became ready.
     executor_said: Option<String>,
+    /// The current session became ready. The worker does not start again one that stopped
+    /// before that; `session_failed` then holds why it stopped.
+    executor_ran: bool,
+    pub(crate) session_failed: Option<String>,
     /// The banner's message when it is about a condition, which ends it (`conditions`).
     condition_message: Option<(conditions::Condition, String)>,
     /// Why the connection project's results folder failed its check, until one passes.
@@ -163,6 +167,8 @@ impl AppState {
             connection_epoch: 0,
             last_connection_status: String::new(),
             executor_said: None,
+            executor_ran: false,
+            session_failed: None,
             condition_message: None,
             results_problem: None,
             window_closing: None,

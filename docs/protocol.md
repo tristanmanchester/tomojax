@@ -135,7 +135,7 @@ The worker sends pending JSON replies first. For each block it selects the ready
 
 ## Durable jobs
 
-The native `session_startup` command takes `enabled`. Set it to false to cancel a pending interactive launcher and suspend retries, or true to start the session again. File operations and detached jobs remain available.
+When a session that was ready ends, the worker starts another, waiting longer after each quick failure. A session that ends before it was ready, such as one whose interpreter is missing or whose allocation was refused, would fail the same way, so the worker waits until it is asked to start one. The native `session_startup` command takes `enabled`: true starts the session now, and false cancels a pending interactive launcher and suspends restarts. File operations and detached jobs remain available.
 
 The `peek` result for a directory includes a boolean `record`. It reports whether the directory contains a checkpoint marker or a candidate export record. The executor can inspect those records.
 

@@ -47,12 +47,14 @@ impl Session {
         }
         self.executor.take();
         self.root = None;
-        if self
-            .up
-            .take()
-            .is_some_and(|at| at.elapsed() >= Duration::from_secs(30))
-        {
-            self.delay = Duration::from_secs(1);
+        match self.up.take() {
+            Some(at) if at.elapsed() >= Duration::from_secs(30) => {
+                self.delay = Duration::from_secs(1);
+            }
+            Some(_) => {}
+            // A session that never became ready (a missing interpreter, a refused
+            // allocation) fails the same way again: it waits until it is asked for.
+            None => self.startup_enabled = false,
         }
         self.retry = Instant::now() + self.delay;
         self.delay = (self.delay * 2).min(Duration::from_secs(300));
@@ -80,6 +82,7 @@ impl Session {
     pub fn restart(&mut self, cpu_only: bool, reason: &str) {
         self.gone(self.generation, reason.into());
         self.cpu_only = cpu_only;
+        self.startup_enabled = true;
         self.retry = Instant::now();
     }
 

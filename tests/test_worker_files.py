@@ -290,6 +290,14 @@ def test_session_root_and_failed_start_retry_leave_files_available(tmp_path):
                     break
             assert "session root is not visible" in row["detail"]
             check_files(client, signal_path, f"gone-{generation}")
+            if generation == 1:
+                # It never became ready, so it would fail the same way: it waits to be asked.
+                client.send("status", "status")
+                assert client.terminal("status")["result"]["executor"]["state"] == "gone"
+                time.sleep(3)
+                client.send("still", "status")
+                assert client.terminal("still")["result"]["executor"]["generation"] == 1
+                client.send("again", "session_startup", enabled=True)
         pids = [int(pid) for pid in launcher.with_suffix(".pids").read_text().splitlines()]
     assert all(not os.path.exists(f"/proc/{pid}") for pid in pids)
 

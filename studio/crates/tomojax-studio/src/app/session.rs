@@ -39,6 +39,8 @@ pub(crate) enum SessionWait {
     Starting,
     /// TomoJAX stopped; the worker starts it again.
     Stopped,
+    /// TomoJAX stopped before it was ready, for this reason; it starts again only when asked.
+    Failed(String),
 }
 
 /// How the backend status begins once TomoJAX has stopped.
@@ -149,7 +151,10 @@ impl AppState {
             return None;
         }
         if self.model.backend.status.starts_with(STOPPED) {
-            return Some(SessionWait::Stopped);
+            return Some(match &self.session_failed {
+                Some(why) => SessionWait::Failed(why.clone()),
+                None => SessionWait::Stopped,
+            });
         }
         Some(match self.executor_said.as_deref().and_then(srun_queued) {
             Some(job) => SessionWait::Queued(job.to_owned()),
@@ -179,6 +184,7 @@ impl AppState {
             }
             Some(SessionWait::Starting) => return format!("Starting TomoJAX on {name}…"),
             Some(SessionWait::Stopped) => return format!("TomoJAX stopped on {name}"),
+            Some(SessionWait::Failed(_)) => return format!("TomoJAX did not start on {name}"),
             None => {}
         }
         match self.results_folder_needed() {
@@ -314,14 +320,26 @@ impl AppState {
         match state {
             ExecutorState::Ready(ready) => {
                 self.executor_said = None;
+                self.executor_ran = true;
+                self.session_failed = None;
                 self.model.backend = ready.into()
             }
             ExecutorState::Starting(detail) => {
+                // A generation that is starting has not been ready, whatever came before it.
                 self.model.backend.ready = false;
-                self.executor_said = detail
-                    .as_str()
-                    .map(str::to_owned)
-                    .or(self.executor_said.take());
+                self.executor_ran = false;
+                self.session_failed = None;
+                // What the program said outlasts srun's own report of how it ended.
+                let program_said = self
+                    .executor_said
+                    .as_deref()
+                    .is_some_and(|line| !line.starts_with("srun: "));
+                match detail.as_str() {
+                    Some(line) if !(program_said && line.starts_with("srun: ")) => {
+                        self.executor_said = Some(line.to_owned());
+                    }
+                    _ => {}
+                }
                 self.model.backend.status = detail.as_str().map_or_else(
                     || "Starting TomoJAX".into(),
                     |message| format!("Starting TomoJAX · {}", launcher_news(message)),
@@ -335,7 +353,16 @@ impl AppState {
                     .executor_said
                     .take()
                     .or_else(|| detail.as_str().map(str::to_owned));
-                self.model.backend.status = if detail.as_str() == Some("Session startup canceled") {
+                let canceled = detail.as_str() == Some("Session startup canceled");
+                let ran = std::mem::replace(&mut self.executor_ran, false);
+                if !ran && !canceled {
+                    self.session_failed = Some(
+                        reason
+                            .clone()
+                            .unwrap_or_else(|| "it ended without saying why".into()),
+                    );
+                }
+                self.model.backend.status = if canceled {
                     format!("{STOPPED} · startup canceled")
                 } else {
                     format!("{STOPPED}: {}", reason.as_deref().unwrap_or("restarting"))

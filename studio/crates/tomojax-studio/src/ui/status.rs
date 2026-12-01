@@ -216,7 +216,7 @@ pub(super) fn statusbar(state: &AppState) -> El {
         };
         bar = bar.child(label(status, 11., muted()).shrink().min_w(0.).truncate());
     }
-    if state.model.backend.status.ends_with("startup canceled") {
+    if state.model.backend.status.ends_with("startup canceled") || state.session_failed.is_some() {
         bar = bar.child(
             action_button(
                 "start-session",

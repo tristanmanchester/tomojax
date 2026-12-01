@@ -285,6 +285,44 @@ fn a_stopped_executor_leaves_the_stored_planes_on_screen_and_readable() {
 }
 
 #[test]
+fn a_session_that_stops_before_it_is_ready_says_why_and_waits_to_be_asked() {
+    use crate::protocol::ExecutorState;
+    let mut state = AppState::init();
+    let event =
+        |state: &mut AppState, executor| state.worker_response(Response::Executor(executor), false);
+    // A session that ran before, as the local one does on the start page, does not count.
+    let ready = || {
+        serde_json::from_value(json!({"type":"ready","protocol":1,"progress":2,"versions":{"tomojax":"t","jax":"j"},"capabilities":[],"devices":[]})).unwrap()
+    };
+    event(&mut state, ExecutorState::Ready(ready()));
+    // As at Diamond, where the program's own line comes before srun's report of its end.
+    let missing = "/usr/bin/env: '/gone/bin/python': No such file or directory";
+    event(&mut state, ExecutorState::Starting(serde_json::Value::Null));
+    for line in [
+        "srun: job 808 has been allocated resources",
+        missing,
+        "srun: error: node: task 0: Exited with exit code 127",
+    ] {
+        event(&mut state, ExecutorState::Starting(json!(line)));
+    }
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("executor output ended")),
+    );
+    assert_eq!(state.session_failed.as_deref(), Some(missing));
+    // Starting it again clears the cause while the new attempt runs.
+    event(&mut state, ExecutorState::Starting(serde_json::Value::Null));
+    assert!(state.session_failed.is_none());
+    // A session that was ready and then ended is started again by the worker.
+    event(&mut state, ExecutorState::Ready(ready()));
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("executor output ended")),
+    );
+    assert!(state.session_failed.is_none());
+}
+
+#[test]
 fn window_fields_show_the_rendered_range_without_overwriting_unfinished_edits() {
     let (_directory, mut state) = registered_projection_fixture();
     let current = state.imaging.plane(4).unwrap().statistics.window;
