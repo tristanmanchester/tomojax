@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc16 (2026-12-01)
 
 - On macOS, the CLI and Studio can again reconstruct directly into a NeXus file. They identify the output from its open file descriptor when checking it against live inputs.
 
