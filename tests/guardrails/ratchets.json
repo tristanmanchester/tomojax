@@ -34,7 +34,7 @@
   "cli_flags": {
     "inspect": 7,
     "correct": 36,
-    "reconstruct": 21,
+    "reconstruct": 22,
     "align": 20,
     "export": 12,
     "simulate": 20,
@@ -56,12 +56,12 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5168,
+    "reportAny": 5166,
     "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
     "reportUnknownArgumentType": 861,
-    "reportUnknownMemberType": 1685,
-    "reportUnknownVariableType": 966,
+    "reportUnknownMemberType": 1678,
+    "reportUnknownVariableType": 965,
     "reportUnusedCallResult": 118
   },
   "explicit_any": 396,

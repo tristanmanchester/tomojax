@@ -139,6 +139,7 @@ _CLI_VOCABULARY: dict[str, dict[str, tuple[str, str] | str]] = {
         "--nonnegative": ("reconstruct", "nonnegative"),
         "--warm-start": ("reconstruct", "warm_start"),
         "--grid": ("reconstruct", "grid"),
+        "--slices": ("reconstruct", "slices"),
         "--region": ("reconstruct", "region"),
         "--apply-poses": ("load", "apply_poses"),
         "--include-scan": ("save", "include_scan"),

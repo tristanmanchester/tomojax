@@ -206,6 +206,8 @@ tj.save("middle.nxs", volume)
 ```
 
 Use `slices=5` for every fifth plane, or omit `slices` for the whole grid.
+On the command line, `--slices 10:30` saves planes 10 through 29, and
+`--slices 5` saves planes 0, 5, 10 and so on.
 The returned grid records the first selected voxel centre and the spacing
 between planes. Alignment uses its original acquisition. Use the same aligned
 scan for trial and full reconstructions.

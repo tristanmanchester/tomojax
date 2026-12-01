@@ -28,6 +28,7 @@ from tomojax.cli._options import (
     add_checkpoint,
     add_config,
     add_force,
+    add_grid,
     check_paths,
     checkpointed,
     hide_expert,
@@ -44,7 +45,6 @@ if TYPE_CHECKING:
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax.cli._watch import WatchDirectory
     from tomojax.cli.config import ConfigMetadata
-    from tomojax.geometry import ScanGeometry
     from tomojax.recon.api import MethodConfig
     from tomojax.wire.progress import Result
 
@@ -63,6 +63,7 @@ _PUBLIC = (
     "--nonnegative",
     "--warm-start",
     "--grid",
+    "--slices",
     "--region",
     "--apply-poses",
     "--include-scan",
@@ -159,13 +160,13 @@ def build_parser() -> ProgressParser:
     _ = p.add_argument(
         "--seed", type=int, default=None, metavar="N", help="Seed of spdhg's view order (default 0)"
     )
+    add_grid(p)
     _ = p.add_argument(
-        "--grid",
-        type=int,
-        nargs=3,
-        metavar=("NX", "NY", "NZ"),
-        default=None,
-        help="Resample the selected field of view to NX x NY x NZ voxels",
+        "--slices",
+        metavar="STRIDE|START:STOP[:STEP]",
+        type=str,
+        help="Select axial planes on the output grid. Use 5 for every fifth plane from zero, "
+        "or 10:30 for planes 10 through 29. The default is the whole volume.",
     )
     _ = p.add_argument("--region", choices=REGION_CHOICES, default=None, help=REGION_HELP)
     _ = p.add_argument(
@@ -186,6 +187,20 @@ def build_parser() -> ProgressParser:
     add_progress(p, watch_dir=True)
     hide_expert(p, _PUBLIC, settings=_SETTINGS)
     return p
+
+
+def _planes(text: str | None) -> slice | int | None:
+    if text is None:
+        return None
+    parts = text.split(":")
+    try:
+        if len(parts) == 1:
+            return int(text)
+        if len(parts) in (2, 3):
+            return slice(*(int(part) if part else None for part in parts))
+    except ValueError:
+        pass
+    raise ValueError(f"--slices expects a stride or START:STOP[:STEP], got {text!r}")
 
 
 def _settings(*, method: str | None = None) -> dict[str, object]:
@@ -238,6 +253,7 @@ class _Args(argparse.Namespace):
     warm_start: bool | None
     seed: int | None
     grid: list[int] | None
+    slices: str | None
     region: Region | None
     apply_poses: bool
     include_scan: bool
@@ -263,7 +279,7 @@ class _Args(argparse.Namespace):
         self,
         parser: ProgressParser,
         settings: Mapping[str, object],
-    ) -> MethodConfig | None:
+    ) -> tuple[MethodConfig | None, slice | int | None]:
         if self.grid is not None and min(self.grid) < 1:
             parser.error("--grid dimensions must be positive integers")
         if not Path(self.data).exists():
@@ -275,7 +291,7 @@ class _Args(argparse.Namespace):
         outputs = [] if self.dry_run else [self.out, self.preview]
         check_paths(parser, inputs=[self.data, self.config], outputs=outputs, force=self.force)
         try:
-            return self.method_config(settings)
+            return self.method_config(settings), _planes(self.slices)
         except (TypeError, ValueError) as exc:
             parser.error(str(exc))
 
@@ -308,8 +324,7 @@ def _resolved_settings(
     args: _Args,
     metadata: ConfigMetadata,
     scan: Scan,
-    geometry: ScanGeometry,
-    method: str,
+    work: ResolvedReconstruction,
     info: Mapping[str, object],
 ) -> dict[str, object]:
     """The command configuration and the solver result persisted with its pixels."""
@@ -322,17 +337,17 @@ def _resolved_settings(
         "explicit_cli_keys": metadata["explicit_cli_keys"],
         "effective_options": metadata["effective_options"],
         "settings": metadata["settings"],
-        "method": method,
+        "method": work.method,
         "input_projection_shape": list(np.shape(scan.projections)),
         "input_poses": scan.poses is not None,
         "region": {
             "requested": args.region,
-            "grid_changed": geometry.grid != scan.grid,
+            "grid_changed": work.scan.grid != scan.grid,
             "cylindrical_output_mask": args.region == "cyl",
         },
-        "reconstruction_grid": geometry.grid.to_dict(),
-        "detector": geometry.detector.to_dict(),
-        "volume_shape": list(geometry.grid.shape),
+        "reconstruction_grid": work.output_grid.to_dict(),
+        "detector": scan.detector.to_dict(),
+        "volume_shape": list(work.output_grid.shape),
         # The resolved configuration and the solver's record.
         "reconstruction": info,
     }
@@ -359,7 +374,7 @@ def _stream_volume(
     from tomojax.recon import FBPConfig, FourierConfig
 
     assert args.out is not None
-    cfg, grid, info = work.config, work.scan.grid, work.info
+    cfg, grid, info = work.config, work.output_grid, work.info
     assert isinstance(cfg, FBPConfig | FourierConfig)
     path = Path(args.out)
     write_volume(
@@ -393,7 +408,7 @@ def _run(
     import tomojax as tj
     from tomojax import progress
 
-    config = args.validate(parser, metadata["settings"])
+    config, planes = args.validate(parser, metadata["settings"])
     progress.check_canceled()
 
     scan = tj.load(args.data, apply_poses=args.apply_poses)
@@ -402,7 +417,7 @@ def _run(
         check_paths(parser, outputs=[args.out, args.preview], force=args.force)
     if watch is not None:
         watch.check_destinations()
-    work = partial(_solve, args, metadata, config, watch, scan)
+    work = partial(_solve, args, metadata, config, watch, scan, planes)
     return checkpointed(None if args.dry_run else args.checkpoint, work)
 
 
@@ -412,6 +427,7 @@ def _solve(
     config: MethodConfig | None,
     watch: WatchDirectory | None,
     scan: Scan,
+    planes: slice | int | None,
 ) -> Result | None:
     import tomojax as tj
     from tomojax import progress
@@ -425,6 +441,7 @@ def _solve(
         scan,
         args.method,
         region=args.region,
+        slices=planes,
         shape=shape,
         config=config,
         metadata_only=bool(args.dry_run),
@@ -448,9 +465,7 @@ def _solve(
         )
     if work.method in {"fbp", "fourier"} and not (args.include_scan or args.preview):
         with progress.previews() if watch is not None else nullcontext():
-            resolved = _resolved_settings(
-                args, metadata, scan, work.scan.geometry, work.method, work.info
-            )
+            resolved = _resolved_settings(args, metadata, scan, work, work.info)
             return _stream_volume(args, work, resolved)
     with progress.previews() if watch is not None else nullcontext():
         result = reconstruct_resolved(work, checkpoint=args.checkpoint)
@@ -458,7 +473,7 @@ def _solve(
     progress.check_canceled()
     from tomojax.cli._provenance import recording
 
-    resolved = _resolved_settings(args, metadata, scan, result.geometry, result.method, result.info)
+    resolved = _resolved_settings(args, metadata, scan, work, result.info)
     with recording("reconstruct", args, resolved):
         tj.save(args.out, result, include_scan=args.include_scan)
     if args.preview is not None:

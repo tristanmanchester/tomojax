@@ -145,10 +145,11 @@ def test_auto_fourier_handles_missing_cupy_without_hiding_errors(monkeypatch):
 
     scan = _scan()
     expected = tj.reconstruct(scan, "fourier", config=FourierConfig(backend="numpy"))
-    device = SimpleNamespace(
-        platform="gpu", client=SimpleNamespace(platform_version="CUDA"), local_hardware_id=0
+    device = SimpleNamespace(platform="gpu", local_hardware_id=0)
+    monkeypatch.setattr(jax, "local_devices", lambda **_: [device])
+    monkeypatch.setattr(
+        "jax.extend.backend.get_backend", lambda _: SimpleNamespace(platform_version="CUDA")
     )
-    monkeypatch.setattr(jax, "devices", lambda _: [device])
     monkeypatch.setitem(sys.modules, "cupy", None)
     np.testing.assert_array_equal(tj.reconstruct(scan, "fourier").volume, expected.volume)
     with pytest.raises(tj.InvalidParameter, match="requires") as error:
@@ -174,10 +175,12 @@ def test_explicit_host_workflow_does_not_import_jax():
 import sys, numpy as np
 import tomojax as tj
 from tomojax.recon import FourierConfig
-g, d = tj.Grid(4, 4, 1, 1, 1, 1), tj.Detector(4, 1, 1, 1)
-scan = tj.Scan(np.zeros((2, 1, 4), np.float32), tj.ParallelGeometry(g, d, [0., 90.]))
+g, d = tj.Grid(4, 4, 3, 1, 1, 1), tj.Detector(4, 3, 1, 1)
+scan = tj.Scan(np.zeros((2, 3, 4), np.float32), tj.ParallelGeometry(g, d, [0., 90.]))
 result = tj.reconstruct(scan, 'fourier', config=FourierConfig(backend='numpy'))
 assert 'jax' not in sys.modules and np.all(result.volume == 0)
 assert result.scan is scan and result.info['backend'] == 'numpy'
+part = tj.reconstruct(scan, 'fourier', config=FourierConfig(backend='numpy'), slices=2)
+assert 'jax' not in sys.modules and np.array_equal(part.volume, result.volume[::2])
 """
     subprocess.run([sys.executable, "-c", code], check=True)

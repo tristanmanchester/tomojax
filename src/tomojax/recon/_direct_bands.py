@@ -4,32 +4,33 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 import math
 from typing import TYPE_CHECKING
 
-import jax
 import numpy as np
 
 from tomojax import progress
 from tomojax.core import checkpoint
-from tomojax.core.devices import announce
 from tomojax.core.geometry.cone import is_cone_beam
-from tomojax.core.geometry.views import stack_view_poses
+from tomojax.core.geometry.views import host_view_poses
 from tomojax.core.projections import ProjectionSource
 from tomojax.geometry import grid_volume_origin
 from tomojax.recon._fbp_storage import fbp_volume
 from tomojax.recon._host_arrays import validate_host_arrays
 from tomojax.recon._truncation import truncation_record
-from tomojax.recon.fbp import FBPConfig
-from tomojax.recon.fbp_host import axial_depth
 from tomojax.recon.fourier import FourierConfig, fourier
 from tomojax.recon.planning import cuda_device, direct_devices
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    import jax
+
     from tomojax._typed_arrays import Device
     from tomojax.geometry import Detector, Grid, ScanGeometry
+    from tomojax.recon.fbp import FBPConfig
 
 type Samples = np.ndarray | jax.Array | ProjectionSource
 
@@ -61,20 +62,17 @@ def _solve(
     cfg: FBPConfig | FourierConfig,
     out: np.ndarray | None,
 ) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
-    if isinstance(cfg, FBPConfig):
+    if cfg.method == "fbp":
         return fbp_volume(geometry, grid, detector, data, cfg, None, out)
-    from tomojax.recon._fourier_backend import resolve_fourier_backend
-
-    backend = resolve_fourier_backend(cfg.backend)
     volume = fourier(
         geometry,
         grid,
         detector,
         data if isinstance(data, ProjectionSource) else np.asarray(data),
-        config=replace(cfg, backend=backend),
+        config=cfg,
         out=out,
     )
-    return volume, {"config": cfg, "host_slabs": True, "backend": backend}
+    return volume, {"config": cfg, "host_slabs": True, "backend": cfg.backend}
 
 
 type Band = tuple[int, int, Grid, int, int]
@@ -89,13 +87,19 @@ def _bands(
 ) -> tuple[list[Band], np.ndarray, bool]:
     """Output intervals and the union of measured rows contributing to their interpolation."""
     cone = is_cone_beam(geometry)
-    poses = np.asarray(stack_view_poses(geometry, len(geometry.angles)))
+    poses = host_view_poses(geometry, len(geometry.angles))
+    if poses is None:
+        poses = np.asarray(
+            [geometry.pose_matrix(i) for i in range(len(geometry.angles))], np.float32
+        )
     axial = not (cone or getattr(geometry, "detector_roll", 0)) and np.all(
         poses[:, 2, :3] == [0, 0, 1]
     )
     origin = grid_volume_origin(grid)
     depth = 1 if planes and planes.step > 1 else -(-grid.nz // workers)
     if workers > 1:
+        from tomojax.recon.fbp_host import axial_depth
+
         # Return to the coordinator to checkpoint, report progress and check for a stop.
         depth = min(depth, axial_depth(grid.nz, None))
     covered = np.zeros(detector.nv, bool)
@@ -135,9 +139,15 @@ def direct_volume(
 ) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
     """Schedule disjoint bands for each worker and sample diagnostics over their native rows."""
     workers = direct_devices(cfg, devices)
-    volume, record = _scheduled_volume(geometry, grid, detector, data, cfg, out, planes, workers)
+    execution = (
+        replace(cfg, backend="cupy" if workers else "numpy") if cfg.method == "fourier" else cfg
+    )
+    volume, record = _scheduled_volume(
+        geometry, grid, detector, data, execution, out, planes, workers
+    )
+    record["config"] = cfg
     if (
-        isinstance(cfg, FBPConfig)
+        cfg.method == "fbp"
         and planes is None
         and out is None
         and not isinstance(data, ProjectionSource)
@@ -148,8 +158,21 @@ def direct_volume(
 
         free = device_free_memory_bytes(device=workers[0])
         if free is None or volume.nbytes <= 0.4 * free:
+            import jax
+
             volume = jax.device_put(volume, workers[0])
     return volume, record
+
+
+@contextmanager
+def _placement(device: Device | None, cfg: FBPConfig | FourierConfig) -> Iterator[None]:
+    if device is None:
+        yield
+        return
+    import jax
+
+    with jax.default_device(device), cuda_device(device if cfg.method == "fourier" else None):
+        yield
 
 
 def _scheduled_volume(
@@ -163,26 +186,24 @@ def _scheduled_volume(
     workers: tuple[Device, ...],
 ) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
     """Fill independent slabs in output order and retain the acquisition's row coordinates."""
-    (primary, *_) = workers
+    count = max(1, len(workers))
+    primary = workers[0] if workers else None
     cone = is_cone_beam(geometry)
-    if planes is None and (len(workers) == 1 or cone):
-        if cone and isinstance(cfg, FBPConfig) and len(workers) > 1:
+    if planes is None and (count == 1 or cone):
+        if cone and cfg.method == "fbp" and len(workers) > 1:
             cfg = replace(cfg, devices=workers)
             out = validate_host_arrays(data, out, grid.shape, device_input=True)
-        with (
-            jax.default_device(primary),
-            cuda_device(primary if isinstance(cfg, FourierConfig) else None),
-        ):
+        with _placement(primary, cfg):
             volume, info = _solve(geometry, grid, detector, data, cfg, out)
         info["truncation"] = truncation_record(geometry, detector, data)
         return volume, info
 
     output = validate_host_arrays(data, out, grid.shape, device_input=True)
-    bands, rows, axial = _bands(geometry, grid, detector, planes, len(workers))
+    bands, rows, axial = _bands(geometry, grid, detector, planes, count)
 
     def solve(index: int) -> dict[str, object]:
         z, stop, slab, lo, hi = bands[index]
-        device = workers[index % len(workers)]
+        device = workers[index % count] if workers else None
         panel, pixels = detector, data
         if axial:
             panel = detector_band(detector, lo, hi)
@@ -191,10 +212,9 @@ def _scheduled_volume(
                 if isinstance(data, ProjectionSource)
                 else data[:, lo:hi]
             )
-        config = replace(cfg, devices=(device,)) if isinstance(cfg, FBPConfig) else cfg
+        config = replace(cfg, devices=(device,)) if cfg.method == "fbp" and device else cfg
         with (
-            jax.default_device(device),
-            cuda_device(device if isinstance(cfg, FourierConfig) else None),
+            _placement(device, cfg),
             checkpoint.suspended(),
         ):
             _, info = _solve(geometry, slab, panel, pixels, config, output[z:stop])
@@ -207,13 +227,15 @@ def _scheduled_volume(
         if parallel
         else nullcontext(),
         checkpoint.slabs(output) as finished,
-        ThreadPoolExecutor(len(workers)) if parallel else nullcontext() as pool,
+        ThreadPoolExecutor(count) if parallel else nullcontext() as pool,
     ):
         if parallel:
+            from tomojax.core.devices import announce
+
             announce(workers[: len(bands)])
-        for start in range(0, len(bands), len(workers)):
+        for start in range(0, len(bands), count):
             progress.check_canceled()
-            group = range(start, min(start + len(workers), len(bands)))
+            group = range(start, min(start + count, len(bands)))
             pending = [i for i in group if not finished.finished(*bands[i][:2])]
             results = map(solve, pending) if pool is None else pool.map(solve, pending)
             for i, record in zip(pending, results, strict=True):

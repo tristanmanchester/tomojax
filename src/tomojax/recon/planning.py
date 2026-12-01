@@ -68,54 +68,40 @@ def cuda_device(device: Device | None) -> Generator[None]:
 def direct_devices(
     config: FBPConfig | FourierConfig, requested: Sequence[Device] | None = None
 ) -> tuple[Device, ...]:
-    """Devices for independent output bands; respect an enclosing JAX device selection."""
-    import jax
-
+    """Devices assigned direct output bands, or an empty tuple for a NumPy Fourier solve."""
+    if config.method == "fourier" and config.backend == "numpy":
+        return ()
     from tomojax.core.devices import as_devices, local_devices, shared_devices
 
-    from .fbp import FBPConfig
-    from .fourier import FourierConfig
+    explicit = as_devices(config.devices) if config.method == "fbp" else None
+    named = explicit or as_devices(requested) or shared_devices()
+    devices = named or local_devices()
+    if config.method == "fourier":
+        from ._fourier_backend import resolve_fourier_backend
 
-    explicit = as_devices(config.devices) if isinstance(config, FBPConfig) else None
-    devices = explicit or as_devices(requested) or shared_devices()
-    if devices is None:
-        local = local_devices()
-        # Logical JAX CPU devices share the host thread pool. Use one host solver by default.
-        devices = local if local[0].platform == "gpu" else local[:1]
-    if isinstance(config, FourierConfig):
-        from tomojax.recon._fourier_backend import resolve_fourier_backend
-
-        with jax.default_device(devices[0]), cuda_device(devices[0]):
-            if resolve_fourier_backend(config.backend) == "numpy":
-                return devices[:1]
-    return devices
+        # Device discovery may leave CUDA on any of the local GPUs. An automatic
+        # run owns bands on all eligible devices, including that current ordinal.
+        with cuda_device(named[0] if named else None):
+            if resolve_fourier_backend(config.backend, devices=devices) == "numpy":
+                return ()
+    # Logical JAX CPU devices share the host thread pool.
+    return devices if named or devices[0].platform == "gpu" else devices[:1]
 
 
-def fourier_snapshot(
-    backend: str, devices: tuple[Device, ...] | None, clock: float
-) -> tuple[Snapshot, ...]:
+def fourier_snapshot(devices: tuple[Device, ...] | None, clock: float) -> tuple[Snapshot, ...]:
     """Sample the Fourier allocator on the same CUDA ordinals as the selected solvers."""
-    import jax
-
-    from tomojax._typed_arrays import device_id
     from tomojax.core.host_volume import host_available_memory_bytes
 
-    from ._fourier_backend import fourier_device_memory, resolve_fourier_backend
+    from ._fourier_backend import fourier_device_memory
 
-    primary = devices[0] if devices else jax.config.jax_default_device
-    with (
-        jax.default_device(primary),
-        cuda_device(devices[0] if devices and backend != "numpy" else None),
-    ):
-        if resolve_fourier_backend(backend) == "numpy":
-            return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
-        samples: list[Snapshot] = []
-        for device in devices or (None,):
-            with cuda_device(device):
-                ordinal, free = fourier_device_memory()
-            name = device_id(device) if device else f"gpu:{ordinal}"
-            samples.append(Snapshot(clock, name, "cuda_driver", None, None, free))
-        return tuple(samples)
+    if not devices:
+        return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
+    samples: list[Snapshot] = []
+    for device in devices:
+        with cuda_device(device):
+            ordinal, free = fourier_device_memory()
+        samples.append(Snapshot(clock, f"gpu:{ordinal}", "cuda_driver", None, None, free))
+    return tuple(samples)
 
 
 def _fourier_storage(

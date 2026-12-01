@@ -42,7 +42,7 @@ def sample(
         if plan.method == "fourier":
             from tomojax.recon.planning import fourier_snapshot
 
-            return fourier_snapshot(plan.config.backend, devices, clock)
+            return fourier_snapshot(devices, clock)
 
     result = []
     for device in devices or (current_device(),):

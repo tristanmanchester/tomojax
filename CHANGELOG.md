@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Select axial planes with `tj.reconstruct(scan, slices=...)` or the worker's
+- Select axial planes with `tj.reconstruct(scan, slices=...)`, the CLI flag
+  `tomojax reconstruct --slices`, or the worker's
   `reconstruct.slices`. FBP, FDK and Fourier distribute output bands over visible
   GPUs. The worker can write a NeXus volume directly with `reconstruct.path`
   and selected corrected rows with `save.slices`. This replaces the

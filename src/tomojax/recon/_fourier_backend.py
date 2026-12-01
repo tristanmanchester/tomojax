@@ -25,9 +25,11 @@ from ._fourier_rows import ProjectionRows, interpolate_projection_rows
 from ._pinned import PinnedPool
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import jax
 
-    from tomojax._typed_arrays import Float64Array
+    from tomojax._typed_arrays import Device, Float64Array
     from tomojax.core.cuda_types import CuPyValue
 
 
@@ -44,7 +46,9 @@ def _cupy_device() -> int:
     return cupy.cuda.runtime.getDevice()
 
 
-def resolve_fourier_backend(backend: str) -> Literal["numpy", "cupy"]:
+def resolve_fourier_backend(
+    backend: str, *, devices: Sequence[Device] | None = None
+) -> Literal["numpy", "cupy"]:
     """Resolve auto once, without falling back after reconstruction has started."""
     if backend == "cupy":
         _ = _cupy_device()
@@ -53,14 +57,14 @@ def resolve_fourier_backend(backend: str) -> Literal["numpy", "cupy"]:
         return "numpy"
     if backend != "auto":
         raise ValueError("fourier_reconstruct: backend must be 'auto', 'numpy' or 'cupy'")
-    import jax
+    from tomojax.core.backend_policy import cuda_backend
+    from tomojax.core.devices import current_device
 
-    device = jax.config.jax_default_device
-    if device is None or isinstance(device, str):
-        device = jax.devices(device)[0]
-    if device.platform == "gpu" and device.client.platform_version.lower().startswith("cuda"):
+    candidates = devices or (current_device(),)
+    if cuda_backend(candidates[0].platform):
         try:
-            if _cupy_device() == device.local_hardware_id:
+            ordinal = _cupy_device()
+            if any(device.local_hardware_id == ordinal for device in candidates):
                 return "cupy"
         except HardwareUnavailable:
             pass

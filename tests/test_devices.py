@@ -64,6 +64,26 @@ def test_projection_and_transpose_shared_among_devices_match_one_device(kind):
     assert _relative(backprojected, tj.backproject(geometry, images)) < 1e-6
 
 
+@pytest.mark.gpu
+def test_automatic_fourier_shares_bands_when_cupy_is_on_the_last_gpu():
+    import cupy
+
+    geometry = _geometry("parallel")
+    data = np.asarray(tj.project(geometry, _phantom()))
+    scan = tj.Scan(data, geometry)
+    devices = jax.local_devices()
+    with cupy.cuda.Device(devices[-1].local_hardware_id):
+        result = tj.reconstruct(scan, "fourier", slices=2)
+    assert result.info["backend"] == "cupy"
+    assert result.info["placement"]["devices"] == tuple(
+        f"gpu:{d.id}" for d in devices[: result.grid.nz]
+    )
+    reference = tj.reconstruct(scan, "fourier", config=tj.recon.FourierConfig(backend="numpy"))
+    np.testing.assert_allclose(
+        result.volume, reference.volume[::2], atol=np.ptp(reference.volume) * 0.001
+    )
+
+
 def test_the_shared_transpose_is_the_exact_adjoint():
     geometry, devices = _geometry("cone"), jax.devices()
     rng = np.random.default_rng(1)

@@ -313,8 +313,10 @@ backprojection.
 
 Install `tomojax[fourier-cuda12]` for the optional CuPy implementation on a host
 with a working CUDA 12 runtime/toolkit and NVIDIA driver. The default
-`backend="auto"` uses CUDA when it matches the selected JAX device, otherwise
-NumPy's portable double-precision FFT reference. CUDA uses single-precision
+`backend="auto"` uses CuPy when its current CUDA device is among the GPUs
+selected for reconstruction. The direct `fourier` call uses one device.
+`tj.reconstruct` can split the output planes across all selected GPUs.
+With no matching CUDA device, it uses NumPy's double-precision FFT. CUDA uses single-precision
 FFTs and a real inverse FFT to store only half the
 Cartesian spectrum. Angular interpolation fractions retain double-precision
 coordinates before FP32 accumulation. Both return FP32 host arrays and process fixed axial

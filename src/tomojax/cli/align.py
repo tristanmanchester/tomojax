@@ -23,6 +23,7 @@ from tomojax.cli._options import (
     add_checkpoint,
     add_config,
     add_force,
+    add_grid,
     check_paths,
     checkpointed,
 )
@@ -148,14 +149,7 @@ def build_parser() -> ProgressParser:
         "--resolution", type=int, help="The working detector's longest side, in pixels (320)"
     )
     _ = parser.add_argument("--region", choices=REGION_CHOICES, default=None, help=REGION_HELP)
-    _ = parser.add_argument(
-        "--grid",
-        type=int,
-        nargs=3,
-        metavar=("NX", "NY", "NZ"),
-        default=None,
-        help="Resample the selected field of view to NX x NY x NZ voxels",
-    )
+    add_grid(parser)
     _ = parser.add_argument(
         "--apply-poses",
         action=argparse.BooleanOptionalAction,

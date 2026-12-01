@@ -92,6 +92,52 @@ def test_raw_cli_streams_a_checkpointed_volume_with_automatic_settings(tmp_path,
     assert not checkpoint.exists()
 
 
+@pytest.mark.parametrize(
+    ("selection", "indices", "extra"),
+    [
+        ("1:5:2", [1, 3], []),
+        ("2", [0, 2, 4], ["--include-scan"]),
+    ],
+)
+def test_reconstruct_cli_saves_selected_planes_at_their_world_positions(
+    tmp_path, selection, indices, extra
+):
+    import tomojax as tj
+    from tomojax.geometry import grid_volume_origin
+
+    grid = tj.Grid(7, 7, 5, 1, 1, 0.8, vol_center=(0, 0, 2))
+    geometry = tj.ParallelGeometry(grid, tj.Detector(7, 5, 1, 0.8, (0, 2)), [0, 60, 120])
+    pixels = np.random.default_rng(42).uniform(size=(3, 5, 7)).astype(np.float32)
+    source, output = tmp_path / "scan.nxs", tmp_path / "selected.nxs"
+    tj.save(source, tj.Scan(pixels, geometry))
+    full = tj.reconstruct(tj.load(source), "fourier")
+    assert (
+        main(
+            [
+                "reconstruct",
+                str(source),
+                "-o",
+                str(output),
+                "--method",
+                "fourier",
+                "--slices",
+                selection,
+                *extra,
+            ]
+        )
+        == 0
+    )
+    selected = tj.load_reconstruction(output)
+    np.testing.assert_allclose(selected.volume, full.volume[indices], atol=1e-6)
+    assert selected.grid.vz == 2 * grid.vz
+    assert grid_volume_origin(selected.grid)[2] == pytest.approx(
+        grid_volume_origin(grid)[2] + indices[0] * grid.vz
+    )
+    resolved = tj.inspect(output)["record"]["provenance"]["resolved_config"]
+    assert resolved["volume_shape"] == list(selected.volume.shape)
+    assert resolved["reconstruction_grid"] == selected.grid.to_dict()
+
+
 def test_recon_cli_requires_a_method_for_expert_settings(tmp_path, capsys):
     path, output, config = tmp_path / "scan.nxs", tmp_path / "result.nxs", tmp_path / "expert.toml"
     write_projection_dataset(path)

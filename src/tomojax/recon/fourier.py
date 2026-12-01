@@ -50,7 +50,8 @@ class FourierConfig:
     """Choose a portable NumPy reference or CUDA execution with fixed axial slabs.
 
     ``auto`` uses CuPy when its current CUDA device matches the selected JAX
-    device and NumPy otherwise, including when CuPy is not installed. Explicit
+    device (any selected GPU for :func:`tomojax.reconstruct`). Otherwise it
+    uses NumPy, including when CuPy is unavailable. Explicit
     ``numpy`` and ``cupy`` never switch backends or change the current device.
     ``cupy`` uses single-precision FFTs and an original CUDA interpolation
     kernel. It requires the optional ``fourier-cuda12`` extra. ``numpy`` uses

@@ -46,6 +46,18 @@ def add_force(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_grid(parser: argparse.ArgumentParser) -> None:
+    """Resample the chosen physical field of view to user-supplied voxel counts."""
+    _ = parser.add_argument(
+        "--grid",
+        type=int,
+        nargs=3,
+        metavar=("NX", "NY", "NZ"),
+        default=None,
+        help="Resample the selected field of view to NX x NY x NZ voxels",
+    )
+
+
 def add_checkpoint(parser: argparse.ArgumentParser) -> None:
     """Add ``--checkpoint DIR``, the Python ``checkpoint`` keyword."""
     _ = parser.add_argument(
@@ -273,6 +285,7 @@ __all__ = [
     "EXPERT_EPILOG",
     "add_config",
     "add_force",
+    "add_grid",
     "add_output",
     "check_paths",
     "config_settings",

@@ -434,19 +434,20 @@ def reconstruct_arrays(
         geometry=geometry,
         context="warm_start projections" if warm_start else method,
     )
-    if isinstance(cfg, recon.FBPConfig | recon.FourierConfig):
-        from tomojax.recon._direct_bands import direct_volume
+    match cfg.method:
+        case "fbp" | "fourier":
+            from tomojax.recon._direct_bands import direct_volume
 
-        return direct_volume(
-            geometry,
-            grid,
-            detector,
-            projections,
-            cfg,
-            out,
-            planes=planes,
-            devices=devices,
-        )
+            return direct_volume(
+                geometry,
+                grid,
+                detector,
+                projections,
+                cfg,
+                out,
+                planes=planes,
+                devices=devices,
+            )
     from ._host_arrays import iterative_outputs
     from .planning import hold_measurements
 
@@ -471,7 +472,7 @@ def reconstruct_arrays(
         treatment = Treatment.record(cfg.method, share, applied=background is not None)
         if cfg.method != "mlem":
             background = None
-        if isinstance(cfg, recon.FISTAConfig) and planes is not None:
+        if cfg.method == "fista" and planes is not None:
             from functools import partial
 
             from tomojax.recon.fista_tv import fista_planes

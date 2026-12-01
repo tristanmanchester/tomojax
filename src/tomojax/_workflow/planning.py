@@ -197,10 +197,13 @@ def resolve_reconstruction(
         check_samples=not metadata_only and planes is None,
         axial_index=axial_index,
     )
-    from tomojax.core.devices import as_devices
+    if devices is not None:
+        from tomojax.core.devices import as_devices
+
+        devices = as_devices(devices)
 
     return ResolvedReconstruction(
-        scan, cfg, cylinder, tuple(reasons), info, bool(warm_start), planes, as_devices(devices)
+        scan, cfg, cylinder, tuple(reasons), info, bool(warm_start), planes, devices
     )
 
 
