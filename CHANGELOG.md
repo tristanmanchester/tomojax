@@ -10,6 +10,13 @@
 - Studio opens version 3 projects as version 4. Each distinct set of a scan's old settings becomes a recipe, a variant becomes its scan with that recipe, and each result of an old recipe run keeps a record of what made it. Studio no longer opens projects of version 2 or earlier.
 - Processing settings no longer preview as you edit them; run the middle slices in the session instead. The interactive previews of **One operation** stay.
 - The worker's `submit` takes `session: true` to run a job in the session's executor, and a script line marked `"publish": true` is a result of its own, listed under `results` in the receipt.
+- Studio starts a session only when something asks to compute: **Run** in the session, which now starts one and waits for it, or opening **One operation**. Reopening a project, on any page, holds no GPU.
+- After **Set up TomoJAX…** accepts a checked Python or launcher for the open project, **Start session** uses it straight away; before, Studio had to be reopened.
+- The Scans page says how long a run like the one asked took last time, and both it and the job resource form warn when the time limit would stop the run.
+- Studio's window picture for agents no longer comes back as one colour while the 3D view is timed.
+- The setup review describes the session the connection's own launcher asks for, rather than the site's default.
+- A path typed in the file browser while a folder is still loading stays as typed, and **Import** opens it first.
+- Times show in the computer's own time zone, and **Recent** lists a project made on a connection by its name.
 
 - Fourier slab reads on CUDA deliver progress to the calling thread. An exception raised by the observer stops the reconstruction, including an out-of-memory exception.
 
