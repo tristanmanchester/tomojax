@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager, nullcontext
-from contextvars import Context
-from functools import partial
+from contextlib import closing, nullcontext
 from typing import TYPE_CHECKING
 
 import jax
@@ -27,13 +25,13 @@ from .fourier import sampling_coordinates
 from .planning import cuda_device
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
     from concurrent.futures import Future
 
     from tomojax._typed_arrays import Device
     from tomojax.geometry import Detector, Grid, ScanGeometry
 
-    from ._fourier_backend import PendingSlab
+    from ._fourier_backend import FourierPlan, PendingSlab
     from .fourier import FourierConfig, FourierSampling
 
 type Completed = tuple[int, int, int | None]
@@ -67,7 +65,7 @@ def device_volume(
     with (
         progress.task("reconstruct", "fourier", None, "slabs"),
         checkpoint.slabs(output) as finished,
-        data.prefetch(lo, hi) if dense else nullcontext() as binding,
+        data.prefetch(lo, hi) if dense else nullcontext(),
     ):
         previews = SlabPlanes(grid) if progress.previewing() else None
         if previews is not None:
@@ -81,18 +79,19 @@ def device_volume(
             ]
             progress.remaining("slabs", len(pending))
             try:
-                solve = partial(
-                    _solve,
-                    depth=depth,
-                    grid=grid,
-                    cfg=cfg,
-                    sample=sample,
-                    data=data,
-                    output=output,
+                slabs = _solve(
+                    devices,
+                    pending,
+                    depth,
+                    grid,
+                    cfg,
+                    sample,
+                    data,
+                    output,
                     durable=durable,
                     previews=previews,
                 )
-                with closing(_distribute(devices, pending, solve, binding)) as done:
+                with closing(slabs) as done:
                     for first, stop, fingerprint in done:
                         finished.add(first, stop, fingerprint=fingerprint)
                         progress.step("slabs")
@@ -108,86 +107,86 @@ def device_volume(
 
 
 def _solve(
-    device: Device,
+    devices: tuple[Device, ...],
     starts: list[int],
     depth: int,
-    *,
     grid: Grid,
     cfg: FourierConfig,
     sample: FourierSampling,
     data: ProjectionSource,
     output: np.ndarray,
+    *,
     durable: bool,
     previews: SlabPlanes | None,
 ) -> Generator[Completed]:
-    pending: deque[tuple[int, PendingSlab]] = deque()
-    with jax.default_device(device), cuda_device(device):
-        plan = sample.plan(grid, cfg, depth, "cupy", overlap=True)
+    """Read on the caller, queue the FFTs on their devices and overlap independent writes."""
+    if not starts:
+        return
+    workers = devices[: len(starts)]
+    announce(workers)
+    plans: dict[Device, FourierPlan] = {}
+    pending: deque[Future[Completed]] = deque()
 
-        def write() -> Completed:
-            first, job = pending.popleft()
-            stop = min(first + depth, grid.nz)
-            volume = job.wait()[: stop - first]
-            if previews is not None:
-                previews.add(first, stop, volume)
-            store(output[first:stop], volume)
-            return first, stop, checkpoint.slab_fingerprint(volume) if durable else None
-
+    with ThreadPoolExecutor(len(workers)) as writers:
         try:
-            for start in starts:
+            for index, start in enumerate(starts):
+                device = workers[index % len(workers)]
+                section = slice(start, start + depth)
                 try:
-                    section = slice(start, start + depth)
-                    if data.device_rows is not None and sample.layout is None:
-                        positions = sample.coordinates(section)
-                        first, stop = sample.bounds(min_float(positions), max_float(positions))
-                        pixels = data.device_rows(first, stop)
-                        job = plan.enqueue_rows(pixels, sample.order, positions - first)
-                    else:
-                        staged = sample.sample(data, section, slice(None), depth, "cupy")
-                        job = plan.enqueue(staged, count=min(depth, grid.nz - start))
-                except (ValueError, MemoryError, RuntimeError):
-                    while pending:
-                        yield write()
+                    with jax.default_device(device), cuda_device(device):
+                        if device not in plans:
+                            plans[device] = sample.plan(grid, cfg, depth, "cupy", overlap=True)
+                        plan = plans[device]
+                        job = _enqueue(plan, sample, data, section, min(depth, grid.nz - start))
+                    pending.append(
+                        writers.submit(
+                            _write, device, output, start, job, previews, durable=durable
+                        )
+                    )
+                except (ValueError, MemoryError, RuntimeError) as error:
+                    if not progress.handler_failed(error):
+                        yield from (future.result() for future in pending)
                     raise
-                pending.append((start, job))
-                if len(pending) == 2:
-                    yield write()
-            while pending:
-                yield write()
+                if len(pending) == 2 * len(workers):
+                    yield pending.popleft().result()
+            yield from (future.result() for future in pending)
         finally:
-            plan.synchronize()
+            for device, plan in plans.items():
+                with cuda_device(device):
+                    plan.synchronize()
 
 
-def _distribute(
-    devices: tuple[Device, ...],
-    pending: list[int],
-    solve: Callable[[Device, list[int]], Generator[Completed]],
-    binding: Context | None,
-) -> Generator[Completed]:
-    """Keep each plan and its CUDA streams on one thread until outstanding copies drain."""
+def _enqueue(
+    plan: FourierPlan,
+    sample: FourierSampling,
+    data: ProjectionSource,
+    section: slice[int, int, None],
+    count: int,
+) -> PendingSlab:
+    """Gather the contributing detector rows on the plan's device and queue its FFT."""
+    if data.device_rows is not None and sample.layout is None:
+        positions = sample.coordinates(section)
+        first, stop = sample.bounds(min_float(positions), max_float(positions))
+        pixels = data.device_rows(first, stop)
+        return plan.enqueue_rows(pixels, sample.order, positions - first)
+    staged = sample.sample(data, section, slice(None), plan.depth, "cupy")
+    return plan.enqueue(staged, count=count)
 
-    @contextmanager
-    def worker(device: Device, assigned: list[int]) -> Generator[Callable[[], Future[Completed]]]:
-        context = binding.copy() if binding is not None else Context()
-        iterator = solve(device, assigned)
-        with ThreadPoolExecutor(1) as pool:
-            try:
-                yield partial(pool.submit, partial(context.run, iterator.__next__))
-            finally:
-                pool.submit(partial(context.run, iterator.close)).result()
 
-    with ExitStack() as stack:
-        workers = devices[: len(pending)]
-        if workers:
-            announce(workers)
-        queue: deque[tuple[Callable[[], Future[Completed]], int, Future[Completed]]] = deque()
-        for i, device in enumerate(workers):
-            assigned = pending[i :: len(workers)]
-            advance = stack.enter_context(worker(device, assigned))
-            queue.append((advance, len(assigned), advance()))
-        while queue:
-            advance, count, ready = queue.popleft()
-            slab = ready.result()
-            if count > 1:
-                queue.append((advance, count - 1, advance()))
-            yield slab
+def _write(
+    device: Device,
+    output: np.ndarray,
+    first: int,
+    job: PendingSlab,
+    previews: SlabPlanes | None,
+    *,
+    durable: bool,
+) -> Completed:
+    """Finish the download and store one output slab before publishing its checkpoint."""
+    with cuda_device(device):
+        volume = job.wait()[: len(output) - first]
+    stop = first + len(volume)
+    if previews is not None:
+        previews.add(first, stop, volume)
+    store(output[first:stop], volume)
+    return first, stop, checkpoint.slab_fingerprint(volume) if durable else None
