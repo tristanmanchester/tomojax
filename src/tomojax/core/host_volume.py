@@ -212,8 +212,8 @@ def mapping_owner(array: object) -> np.memmap | mmap.mmap | None:
     return owner
 
 
-class InputMapping(np.memmap):
-    """A file mapping whose original device and inode come from the open input."""
+class FileMapping(np.memmap):
+    """A NumPy mapping whose filesystem identity comes from the descriptor used to map it."""
 
     def __init__(self, stream: BinaryIO, *_args: object, **_kwargs: object) -> None:
         # NumPy creates the mapping in __new__ from this same descriptor.
@@ -631,7 +631,7 @@ def file_identity(array: np.memmap | mmap.mmap) -> tuple[int, int] | None:
     root = array
     while isinstance(root.base, np.memmap):
         root = root.base
-    if isinstance(root, InputMapping):
+    if isinstance(root, FileMapping):
         stat = root.opened
     elif (descriptor := _owned_descriptor(array)) is not None:
         stat = os.fstat(descriptor)
@@ -644,27 +644,31 @@ def file_identity(array: np.memmap | mmap.mmap) -> tuple[int, int] | None:
 def slab_file(array: np.ndarray) -> tuple[int, int] | None:
     """A new descriptor for a C-ordered memmap's file, and the offset of its first byte.
 
-    None for arrays that are not memory-mapped files. The caller closes the descriptor.
+    The caller closes the descriptor. Return None if the file cannot be verified.
     """
-    mapping = getattr(array, "_mmap", None)
-    kept, name = _owned_descriptor(array), getattr(array, "filename", None)
-    if (
-        not isinstance(mapping, mmap.mmap)
-        or not array.flags.c_contiguous
-        or getattr(array, "mode", None) == "c"
-    ):
+    owner = mapped_storage(array)
+    if owner is None or owner.mode == "c" or not array.flags.c_contiguous:
+        return None
+    mapping = getattr(owner, "_mmap", None)
+    if not isinstance(mapping, mmap.mmap):
         return None
     # Hand dirty shared pages to the file before the fd starts its slab reads.
     # A network filesystem may otherwise return the previous contents to preadv.
     mapping.flush()
-    if kept is not None:
+    if (kept := _owned_descriptor(array)) is not None:
         descriptor = os.dup(kept)
-    elif name is not None:
-        descriptor = os.open(name, os.O_RDWR)
+    elif owner.filename is not None:
+        try:
+            descriptor = os.open(owner.filename, os.O_RDWR)
+        except FileNotFoundError:
+            return None  # The mapping still addresses its original file.
+        stat = os.fstat(descriptor)
+        if file_identity(owner) != (stat.st_dev, stat.st_ino):
+            os.close(descriptor)
+            return None
     else:
         return None
-    offset = int(getattr(array, "offset", 0))
-    start = offset - offset % mmap.ALLOCATIONGRANULARITY
+    start = owner.offset - owner.offset % mmap.ALLOCATIONGRANULARITY
     return descriptor, start + array.ctypes.data - np.frombuffer(mapping, np.uint8).ctypes.data
 
 

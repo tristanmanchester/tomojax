@@ -53,10 +53,13 @@ def test_raw_cli_requires_a_native_volume_destination(tmp_path, capsys):
     assert not out.exists()
 
 
-def test_raw_cli_streams_a_checkpointed_volume_with_automatic_settings(tmp_path, capsys):
+def test_raw_cli_streams_a_checkpointed_volume_without_procfs(tmp_path, capsys, monkeypatch):
     import tomojax as tj
 
     raw, out, checkpoint = (tmp_path / name for name in ("raw.nxs", "recon.nxs", "checkpoint"))
+    from tomojax.core import host_volume
+
+    monkeypatch.setattr(host_volume, "_mapped_region", lambda *args, **kwargs: None)
     write_raw_nxtomo(raw)
     expected = tj.reconstruct(tj.load(raw))
     args = [

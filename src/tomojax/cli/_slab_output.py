@@ -10,6 +10,7 @@ import numpy as np
 from tomojax._scan.model import record_of
 from tomojax._scan.records import saved_info
 from tomojax.core.checkpoint import work_file
+from tomojax.core.files import map_output_dataset
 from tomojax.io.api import slab_volume
 
 if TYPE_CHECKING:
@@ -44,15 +45,7 @@ def write_volume(
         ) as dataset,
     ):
         if work.method in {"fbp", "fourier"}:
-            offset = dataset.id.get_offset()
-            assert offset is not None  # slab_volume allocates the contiguous dataset up front.
-            target = np.memmap(
-                dataset.file.filename,
-                mode="r+",
-                offset=offset,
-                shape=grid.shape,
-                dtype=np.float32,
-            )
+            target = map_output_dataset(dataset)
             result = reconstruct_resolved(work, out=target, checkpoint=checkpoint)
             target.flush()
         else:
