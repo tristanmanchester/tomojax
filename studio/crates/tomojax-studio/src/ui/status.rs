@@ -7,6 +7,8 @@ pub(super) struct Work<'a> {
     title: String,
     task: Option<std::borrow::Cow<'a, TaskProgress>>,
     action: Option<UiAction>,
+    /// A short warning after the time left, such as a job running past its time limit.
+    warning: Option<&'static str>,
 }
 
 impl<'a> Work<'a> {
@@ -19,6 +21,7 @@ impl<'a> Work<'a> {
             title: title.into(),
             task: task.map(std::borrow::Cow::Borrowed),
             action,
+            warning: None,
         }
     }
 
@@ -42,6 +45,9 @@ impl<'a> Work<'a> {
                 line_view =
                     line_view.child(label(format!("{} left", time_left(eta)), 11., muted()));
             }
+        }
+        if let Some(warning) = self.warning {
+            line_view = line_view.child(label(warning, 11., super::tokens::warning()));
         }
         if let Some(action) = self.action.clone() {
             line_view = line_view.child(
@@ -104,6 +110,7 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
             title: title.into(),
             task: task.map(std::borrow::Cow::Owned),
             action: Some(UiAction::CancelFileTask(id.into())),
+            warning: None,
         });
     }
     let mut reads: Vec<_> = state.imaging.pending_reads().collect();
@@ -156,11 +163,15 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
         } else {
             &job.stage
         };
-        work.push(Work::new(
+        let mut line = Work::new(
             format!("{} · {step}", job.name),
             task,
             Some(UiAction::CancelJob(job.id.clone())),
-        ));
+        );
+        if job.over_time_limit.is_some() {
+            line.warning = Some("past its time limit");
+        }
+        work.push(line);
     }
     if state.ui.workspace == Workspace::Jobs {
         work.rotate_left(interactive_count);

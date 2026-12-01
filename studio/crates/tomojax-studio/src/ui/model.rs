@@ -461,6 +461,8 @@ pub struct JobView {
     pub pause_requested: bool,
     pub can_resume: bool,
     pub waiting: bool,
+    /// Why the job will not finish within the time limit it asked the scheduler for.
+    pub over_time_limit: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -503,8 +503,38 @@ impl JobView {
                     .and_then(|s| s.checkpoint.as_ref())
                     .is_some_and(|c| c.usable),
             waiting,
+            over_time_limit: over_time_limit(job),
         }
     }
+}
+
+/// A running job whose time left reaches past the time limit it asked Slurm for, in words.
+fn over_time_limit(job: &Job) -> Option<String> {
+    if job.status != JobStatus::Running {
+        return None;
+    }
+    let limit = f64::from(job.script.as_ref()?.resources.as_ref()?.time_minutes?) * 60.;
+    let task = job.telemetry.current()?;
+    let left = task.eta?;
+    // Task times count from when this attempt's request began running, so the latest of
+    // them is how long the job has run; earlier requests are left out, which errs late.
+    let ran = job
+        .telemetry
+        .tasks
+        .iter()
+        .filter(|t| t.request == task.request)
+        .map(|t| t.time)
+        .fold(0., f64::max);
+    let remaining = (limit - ran).max(0.);
+    let time = crate::ui::time_left;
+    (left > remaining).then(|| {
+        format!(
+            "About {} left, but Slurm stops this job at its {} time limit in about {}. Stop it and run it again with a longer time limit.",
+            time(left),
+            time(limit),
+            time(remaining)
+        )
+    })
 }
 
 /// The status line once a job has ended, whichever path brought the news.

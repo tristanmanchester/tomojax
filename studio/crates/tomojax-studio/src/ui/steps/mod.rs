@@ -335,6 +335,9 @@ pub fn run_panel(state: &AppState) -> El {
         summary = summary.child(line(k, v.wrap()));
     }
     summary = summary.child(line("Runs on", runs_on(state, &resources, place)));
+    summary = summary.children(estimates::time_limit_warning(
+        state, scan, &steps, &resources,
+    ));
     let missing = state.geometry_missing(scan);
     let ready = !state.data_offline()
         && (state.model.backend.ready || state.detached_jobs())

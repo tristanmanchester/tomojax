@@ -26,15 +26,16 @@ pub(super) fn size(state: &AppState, steps: &[(Step, Value)]) -> Estimate {
     ))
 }
 
-pub(super) fn takes(
+/// How long the last completed run of the same recipe, input and resources took, in ms.
+pub(super) fn last_run_ms(
     state: &AppState,
     scan: &Asset,
     steps: &[(Step, Value)],
     resources: &Result<Option<Resources>, String>,
-) -> Estimate {
+) -> Option<u64> {
     let params = studio_core::recipe::run_parameters(steps);
     let opened = crate::app::recipe::effective_open(scan);
-    let duration = state
+    state
         .project
         .iter()
         .flat_map(|p| p.document.jobs.iter().rev())
@@ -50,8 +51,16 @@ pub(super) fn takes(
                 return None;
             }
             job.finished?.checked_sub(job.started?).filter(|ms| *ms > 0)
-        });
-    duration
+        })
+}
+
+pub(super) fn takes(
+    state: &AppState,
+    scan: &Asset,
+    steps: &[(Step, Value)],
+    resources: &Result<Option<Resources>, String>,
+) -> Estimate {
+    last_run_ms(state, scan, steps, resources)
         .map(|ms| {
             format!(
                 "About {}, as last time",
@@ -59,6 +68,43 @@ pub(super) fn takes(
             )
         })
         .ok_or("Known after a run like this")
+}
+
+/// The Run panel's warning row when a run like this outlasted the time limit asked for now.
+pub(super) fn time_limit_warning(
+    state: &AppState,
+    scan: &Asset,
+    steps: &[(Step, Value)],
+    resources: &Result<Option<Resources>, String>,
+) -> Option<El> {
+    let limit = over_time_limit(
+        last_run_ms(state, scan, steps, resources),
+        resources.as_ref().ok().and_then(Option::as_ref),
+    )?;
+    Some(
+        row()
+            .key("run-over-time-limit")
+            .role("alert")
+            .gap(7.)
+            .pt(4.)
+            .items_start()
+            .child(icon(Icon::Alert, 14., warning()).mt(1.))
+            .child(label(limit, 11.5, warning()).wrap().grow(1.).min_w(0.)),
+    )
+}
+
+/// A warning when the last run like this took longer than the time limit asked for now.
+fn over_time_limit(last_run_ms: Option<u64>, resources: Option<&Resources>) -> Option<String> {
+    let limit = f64::from(resources?.time_minutes?) * 60.;
+    let took = last_run_ms? as f64 / 1000.;
+    let time = crate::ui::format::time_left;
+    (took > limit).then(|| {
+        format!(
+            "The last run like this took about {}, longer than the {} time limit. Slurm would stop this run before it finishes; raise the time limit under Change.",
+            time(took),
+            time(limit)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -96,6 +142,25 @@ mod tests {
         assert_eq!(
             takes(&state, &scan, &[], &Ok(None)),
             Err("Known after a run like this")
+        );
+    }
+
+    #[test]
+    fn a_run_longer_than_its_time_limit_is_flagged_before_it_starts() {
+        let hour = Resources {
+            time_minutes: Some(60),
+            ..Default::default()
+        };
+        let warning = over_time_limit(Some(20 * 3600 * 1000), Some(&hour)).unwrap();
+        assert!(
+            warning.contains("about 20 h, longer than the 1.0 h time limit"),
+            "{warning}"
+        );
+        assert_eq!(over_time_limit(Some(59 * 60 * 1000), Some(&hour)), None);
+        assert_eq!(over_time_limit(None, Some(&hour)), None);
+        assert_eq!(
+            over_time_limit(Some(20 * 3600 * 1000), Some(&Resources::default())),
+            None
         );
     }
 }

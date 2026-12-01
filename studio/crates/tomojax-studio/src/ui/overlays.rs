@@ -307,6 +307,17 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
     } else if let Some(error) = &job.error {
         body = body.child(label(error, 11.5, job_color(job.status)).wrap());
     }
+    if let Some(limit) = &job.over_time_limit {
+        body = body.child(
+            row()
+                .key(format!("job-over-limit-{}", job.id))
+                .role("alert")
+                .gap(7.)
+                .items_start()
+                .child(icon(Icon::Alert, 14., warning()).mt(1.))
+                .child(label(limit, 11.5, warning()).wrap().grow(1.).min_w(0.)),
+        );
+    }
     if matches!(
         job.status,
         JobStatus::Interrupted | JobStatus::Failed | JobStatus::Canceled
