@@ -668,11 +668,15 @@ pub(crate) fn slug(name: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-/// "Complete", or the step a result stops after.
+/// How far through its recipe a result went, when it went through every step.
+pub(crate) const WHOLE_RECIPE: &str = "Whole recipe";
+
+/// "Whole recipe", or the step a result stops after.
 pub(crate) fn how_far(row: &ResultRow) -> String {
-    row.stopped_after
-        .as_ref()
-        .map_or_else(|| "Complete".into(), |step| format!("Stopped after {step}"))
+    row.stopped_after.as_ref().map_or_else(
+        || WHOLE_RECIPE.into(),
+        |step| format!("Stopped after {step}"),
+    )
 }
 
 /// A recipe step's title, as the sentence and the chips say it.
