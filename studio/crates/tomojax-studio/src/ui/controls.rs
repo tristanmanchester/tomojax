@@ -499,9 +499,10 @@ pub fn property_wrap(title: &str, value: impl Into<String>) -> El {
         .items_start()
         .child(label(title, 11., muted()))
         .child(
+            // Paths and other long values break anywhere, as they have no spaces.
             number(value, 11., ink())
                 .selectable(true)
-                .wrap()
+                .wrap_anywhere()
                 .grow(1.)
                 .min_w(0.),
         )

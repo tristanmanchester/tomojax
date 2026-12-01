@@ -355,7 +355,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             .map(|p| {
                 p.center.map_or_else(
                     || format!("Updating slice {}…", p.index + 1),
-                    |c| format!("Updating center {c:+.2} px…"),
+                    |c| format!("Updating centre {c:+.2} px…"),
                 )
             })
             .unwrap_or_default();

@@ -14,6 +14,8 @@ pub struct RecipeEditor {
     pub name: rune::TextEdit,
     /// The recipe whose name `name` holds.
     pub named: Option<String>,
+    /// Steps whose ways show every setting, not only those in use.
+    pub all_settings: std::collections::BTreeSet<String>,
     /// The menu of steps to add is open.
     pub adding: bool,
     /// Each way's name, by way id.

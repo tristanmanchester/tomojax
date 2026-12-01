@@ -269,6 +269,28 @@ impl Recipe {
             .retain(|c| !c.iter().any(|w| ways.contains(w)));
     }
 
+    /// Ways of one step, both on, that do the same: a run would make the same result twice.
+    /// Each is the step and the two ways' names.
+    pub fn same_ways(&self) -> Vec<(&RecipeStep, &str, &str)> {
+        let mut same = vec![];
+        for step in self.steps.iter().filter(|s| s.on) {
+            let ways: Vec<&Way> = step.ways.iter().filter(|w| w.on).collect();
+            for (i, a) in ways.iter().enumerate() {
+                for b in &ways[i + 1..] {
+                    let alike = match (&a.doing, &b.doing) {
+                        (Doing::Skip, Doing::Skip) => true,
+                        (Doing::Settings(x), Doing::Settings(y)) => super::same(x, y),
+                        _ => false,
+                    };
+                    if alike {
+                        same.push((step, a.name.as_str(), b.name.as_str()));
+                    }
+                }
+            }
+        }
+        same
+    }
+
     /// A copy under a new name, with new ids, so changing one leaves the other alone.
     pub fn duplicate(&self, name: &str) -> Self {
         let mut copy = self.clone();
@@ -394,6 +416,29 @@ fn step_with(operation: &str, settings: Value) -> RecipeStep {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_like_another_is_found_before_it_makes_the_same_result() {
+        let mut recipe = Recipe::usual();
+        let align = recipe
+            .steps
+            .iter_mut()
+            .find(|s| s.operation == "align")
+            .unwrap();
+        align
+            .ways
+            .push(Way::new("Way 2", Doing::Settings(json!({"fit": "center"}))));
+        let same = recipe.same_ways();
+        assert_eq!(same.len(), 1);
+        assert_eq!((same[0].1, same[0].2), ("Centre only", "Way 2"));
+        let align = recipe
+            .steps
+            .iter_mut()
+            .find(|s| s.operation == "align")
+            .unwrap();
+        align.ways[1].doing = Doing::Settings(json!({"fit": ["center", "translations"]}));
+        assert!(recipe.same_ways().is_empty());
+    }
 
     fn way(name: &str, settings: Value) -> Way {
         Way::new(name, Doing::Settings(settings))

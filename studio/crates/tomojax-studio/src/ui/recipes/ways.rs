@@ -1,5 +1,5 @@
-//! A step's ways, side by side: each with its switch, name and settings, and the controls to
-//! add a way, add Skip, or give one setting several values.
+//! A step's ways as a table to compare them: a column for each way, a row for each setting,
+//! and the controls to add a way, add Skip, or give one setting several values.
 use rune::{El, TextEdit, col, row};
 use serde_json::{Value, json};
 use studio_core::recipe::{Doing, RecipeStep, Way};
@@ -14,55 +14,151 @@ use super::act;
 use crate::AppState;
 use crate::app::recipes::{RecipeAction, definition, set_by_run, text_of};
 
+/// The width of the column that names each setting.
+const LABELS: f32 = 128.;
+
+/// A step's ways as a table to compare: a column for each way, a row for each setting. Only
+/// the settings some way sets are shown until all are asked for; a row whose ways differ is
+/// marked, as that is where the results will differ.
 pub(super) fn ways(state: &AppState, step: &RecipeStep) -> El {
-    let mut ways = row()
+    let all = fields(state, &step.operation);
+    let showing_all = state.ui.recipe.all_settings.contains(&step.id);
+    let set = |field: &str| {
+        step.ways.iter().any(|w| match &w.doing {
+            Doing::Settings(v) => v.get(field).is_some_and(|v| !v.is_null()),
+            Doing::Skip => false,
+        })
+    };
+    // The step's main choice stays in view even at its default.
+    let main = ["fit", "method"];
+    let shown: Vec<&String> = all
+        .iter()
+        .filter(|f| showing_all || set(f) || main.contains(&f.as_str()))
+        .collect();
+    let mut table = col()
         .key(format!("ways-{}", step.id))
-        .gap(10.)
-        .flex_wrap()
-        .w_full();
-    for way in &step.ways {
-        ways = ways.child(way_card(state, step, way));
+        .w_full()
+        .radius(8.)
+        .border(1., line())
+        .fill(background())
+        .child(header(state, step));
+    for field in &shown {
+        table = table
+            .child(separator())
+            .child(setting_row(state, step, field));
     }
-    let skip = step.ways.iter().any(|w| w.doing == Doing::Skip);
     let id = step.id.clone();
-    col().gap(10.).w_full().child(ways).child(
+    let hidden = all.len() - shown.len();
+    let more = if showing_all {
+        "Show only the settings in use".to_owned()
+    } else {
+        format!("Show all {} settings", all.len())
+    };
+    let skip = step.ways.iter().any(|w| w.doing == Doing::Skip);
+    let mut actions = row().gap(8.).items_center().w_full();
+    if hidden > 0 || showing_all {
+        let toggle_id = id.clone();
+        actions = actions.child(quiet_button(
+            &format!("all-settings-{id}"),
+            &more,
+            false,
+            move |s, _| {
+                if !s.ui.recipe.all_settings.remove(&toggle_id) {
+                    s.ui.recipe.all_settings.insert(toggle_id.clone());
+                }
+            },
+        ));
+    }
+    actions = actions
+        .child(rune::el().grow(1.))
+        .child(action_button_icon(
+            &format!("add-way-{id}"),
+            "Add another way",
+            Icon::Add,
+            false,
+            true,
+            act(RecipeAction::AddWay(id.clone())),
+        ))
+        .child(action_button(
+            &format!("add-skip-{id}"),
+            "Add skipping it as a way",
+            false,
+            !skip,
+            act(RecipeAction::AddSkip(id.clone())),
+        ));
+    let mut body = col().gap(10.).w_full();
+    if let Some(note) = state
+        .shown_recipe()
+        .and_then(|r| same_ways_note(r, Some(&step.id)))
+    {
+        body = body.child(note);
+    }
+    body.child(table).child(actions)
+}
+
+/// Ways that do the same, which a run would make the same result from twice, in words.
+pub(crate) fn same_ways_note(
+    recipe: &studio_core::recipe::Recipe,
+    step: Option<&str>,
+) -> Option<El> {
+    let same = recipe.same_ways();
+    let (_, a, b) = same
+        .iter()
+        .find(|(s, _, _)| step.is_none_or(|id| s.id == id))?;
+    Some(
         row()
-            .gap(8.)
-            .child(action_button_icon(
-                &format!("add-way-{id}"),
-                "Add another way",
-                Icon::Add,
-                false,
-                true,
-                act(RecipeAction::AddWay(id.clone())),
-            ))
-            .child(action_button(
-                &format!("add-skip-{id}"),
-                "Add skipping it as a way",
-                false,
-                !skip,
-                act(RecipeAction::AddSkip(id.clone())),
-            )),
+            .key("same-ways")
+            .role("alert")
+            .gap(7.)
+            .items_start()
+            .w_full()
+            .child(icon(Icon::Alert, 14., warning()).mt(1.))
+            .child(
+                label(
+                    format!(
+                        "{a} and {b} do the same, so a run would make the same result twice. Change one, or switch one off."
+                    ),
+                    11.5,
+                    warning(),
+                )
+                .wrap()
+                .grow(1.)
+                .min_w(0.),
+            ),
     )
 }
 
-fn way_card(state: &AppState, step: &RecipeStep, way: &Way) -> El {
+/// The row of way names: each way's switch, name and removal.
+fn header(state: &AppState, step: &RecipeStep) -> El {
+    let mut head = row()
+        .gap(10.)
+        .items_center()
+        .w_full()
+        .px(12.)
+        .py(10.)
+        .fill(panel())
+        .child(label("Ways", 11.5, muted()).w(LABELS));
+    for way in &step.ways {
+        head = head.child(way_head(state, step, way).w(0.).grow(1.).min_w(0.));
+    }
+    head
+}
+
+fn way_head(state: &AppState, step: &RecipeStep, way: &Way) -> El {
     let (step_id, way_id) = (step.id.clone(), way.id.clone());
     let several = step.ways.len() > 1;
-    let mut head = row().gap(8.).items_center().w_full();
+    let mut head = row().key(format!("way-{way_id}")).gap(4.).items_center();
     if several {
+        let (s_id, w_id, on) = (step_id.clone(), way_id.clone(), !way.on);
         head = head.child(bare_switch(
             &format!("way-on-{way_id}"),
-            "Use this way",
+            &format!("Use {}", way.name),
             way.on,
-            {
-                let (s_id, w_id, on) = (step_id.clone(), way_id.clone(), !way.on);
-                move |s, tx| {
-                    s.dispatch(
-                        act(RecipeAction::SwitchWay(s_id.clone(), w_id.clone(), on)),
-                        tx,
-                    )
-                }
+            move |s, tx| {
+                s.dispatch(
+                    act(RecipeAction::SwitchWay(s_id.clone(), w_id.clone(), on)),
+                    tx,
+                )
             },
         ));
     }
@@ -73,8 +169,7 @@ fn way_card(state: &AppState, step: &RecipeStep, way: &Way) -> El {
         .get(&way.id)
         .cloned()
         .unwrap_or_else(|| TextEdit::new(&way.name));
-    let name = way.name.clone();
-    let key = way.id.clone();
+    let (name, key) = (way.name.clone(), way.id.clone());
     head = head.child(
         input(
             &format!("way-name-{way_id}"),
@@ -92,39 +187,83 @@ fn way_card(state: &AppState, step: &RecipeStep, way: &Way) -> El {
         .min_w(0.),
     );
     if several {
-        head = head.child(icon_button(
-            &format!("way-remove-{way_id}"),
-            "Remove this way",
-            Icon::Remove,
-            true,
-            {
-                let (s_id, w_id) = (step_id.clone(), way_id.clone());
+        let (s_id, w_id) = (step_id, way_id.clone());
+        head = head.child(
+            icon_button(
+                &format!("way-remove-{way_id}"),
+                &format!("Remove {}", way.name),
+                Icon::Remove,
+                true,
                 move |s, tx| {
                     s.dispatch(act(RecipeAction::RemoveWay(s_id.clone(), w_id.clone())), tx)
-                }
-            },
-        ));
+                },
+            )
+            .size(24., 28.),
+        );
     }
-    let mut card = col()
-        .key(format!("way-{way_id}"))
+    head
+}
+
+/// One setting across the ways: its name, marked where the ways differ, and each way's value.
+fn setting_row(state: &AppState, step: &RecipeStep, field: &str) -> El {
+    let values: Vec<Option<&Value>> = step
+        .ways
+        .iter()
+        .filter(|w| w.on)
+        .filter_map(|w| match &w.doing {
+            Doing::Settings(v) => Some(v.get(field).filter(|v| !v.is_null())),
+            Doing::Skip => None,
+        })
+        .collect();
+    let differs = values.windows(2).any(|pair| pair[0] != pair[1]);
+    let title = crate::wording::label(definition(&step.operation), field);
+    let mut name = row().gap(6.).items_center().w(LABELS).pt(6.).items_start();
+    if differs {
+        name = name.child(status_dot(forest()).mt(5.));
+    }
+    name = name.child(
+        if differs {
+            strong(&title, 11.5, ink())
+        } else {
+            label(&title, 11.5, muted())
+        }
+        .wrap()
+        .grow(1.)
+        .min_w(0.),
+    );
+    let mut line = row()
+        .key(format!("setting-{}-{field}", step.id))
+        .label(if differs {
+            format!("{title}, different between ways")
+        } else {
+            title.clone()
+        })
         .gap(10.)
-        .padding(12.)
-        .radius(8.)
-        .w(330.)
-        .fill(if way.on { background() } else { panel() })
-        .border(1., line())
-        .child(head);
-    match &way.doing {
-        Doing::Skip => {
-            card = card.child(help("The step is left out of the results made this way."));
-        }
-        Doing::Settings(settings) => {
-            for field in fields(state, &step.operation) {
-                card = card.child(setting(state, step, way, settings, &field));
-            }
-        }
+        .items_start()
+        .w_full()
+        .px(12.)
+        .py(8.)
+        .fill(if differs {
+            sage().alpha(0.35)
+        } else {
+            background()
+        })
+        .child(name);
+    for way in &step.ways {
+        let cell = match &way.doing {
+            Doing::Skip => label("Skipped", 11.5, muted()).pt(6.),
+            Doing::Settings(settings) => setting(state, step, way, settings, field),
+        };
+        line = line.child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .min_w(0.)
+                .opacity(if way.on { 1. } else { 0.5 })
+                .child(cell),
+        );
     }
-    card
+    line
 }
 
 /// The settings a way shows: the step's schema fields that are a single value, without
@@ -183,7 +322,7 @@ fn setting(state: &AppState, step: &RecipeStep, way: &Way, settings: &Value, fie
         field,
         current: settings.get(field).cloned().unwrap_or(Value::Null),
     };
-    let body = col().gap(6.).w_full().child(label(&title, 11.5, muted()));
+    let body = col().gap(6.).w_full();
     if field == "fit" {
         return body.child(fit_parts(&setting));
     }

@@ -45,7 +45,7 @@ pub fn controls(state: &AppState) -> El {
                 "Centre of rotation, detector column",
                 format!("{column:.2}"),
             ),
-            None => ("Center offset", format!("{center:+.3} px")),
+            None => ("Centre offset", format!("{center:+.3} px")),
         };
         body = body
             .child(slider(

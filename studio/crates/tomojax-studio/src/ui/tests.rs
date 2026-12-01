@@ -1443,7 +1443,10 @@ fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
             tx,
         )
     });
-    rt.frame(1. / 60.);
+    settle(&mut rt);
+    // Settings no way uses yet are asked for first.
+    click(&mut rt, &format!("all-settings-{}", reconstruct.id));
+    settle(&mut rt);
     click(&mut rt, &format!("vary-{way}-iterations"));
     settle(&mut rt);
     rt.state.ui.recipe.vary_values = rune::TextEdit::new("20, 50");

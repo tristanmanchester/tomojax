@@ -78,6 +78,34 @@ pub const SCENES: &[Scene] = &[
             .map(|step| step.id.clone());
         s.ui.recipe.open_step = align;
     }),
+    ("recipe-four-ways", |s| {
+        branches(s);
+        let Some(recipe) = s
+            .project
+            .as_mut()
+            .and_then(|p| p.document.recipes.first_mut())
+        else {
+            return;
+        };
+        let Some(align) = recipe
+            .steps
+            .iter_mut()
+            .find(|step| step.operation == "align")
+        else {
+            return;
+        };
+        align.ways.push(Way::new(
+            "Everything",
+            Doing::Settings(serde_json::json!({
+                "fit": ["center", "tilt", "roll", "translations", "rotations"],
+                "motion": "smooth", "iterations": 40})),
+        ));
+        align.ways.push(Way::new(
+            "Opposite views",
+            Doing::Settings(serde_json::json!({"fit": "center", "method": "opposite-views"})),
+        ));
+        s.ui.recipe.open_step = Some(align.id.clone());
+    }),
     ("recipe-vary", |s| {
         branches(s);
         let reconstruct = s.shown_recipe().and_then(|r| {

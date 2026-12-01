@@ -24,7 +24,7 @@ mod overlays;
 mod plane_inspector;
 mod preview;
 mod progress;
-mod recipes;
+pub(crate) mod recipes;
 mod resources;
 pub(crate) mod scans;
 mod series;

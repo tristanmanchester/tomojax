@@ -79,7 +79,7 @@ pub const GROUPS: &[Group] = &[
             Operation {
                 id: "align",
                 title: "Alignment",
-                help: "Fit the rotation center, the axis and the sample's motion between views",
+                help: "Fit the rotation centre, the axis and the sample's motion between views",
             },
             Operation {
                 id: "region_preview",
@@ -88,8 +88,8 @@ pub const GROUPS: &[Group] = &[
             },
             Operation {
                 id: "center_sweep",
-                title: "Center sweep",
-                help: "Reconstruct a slice at several rotation centers to compare them",
+                title: "Centre sweep",
+                help: "Reconstruct a slice at several rotation centres to compare them",
             },
         ],
     },

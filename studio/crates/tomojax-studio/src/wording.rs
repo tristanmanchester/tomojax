@@ -64,7 +64,7 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "Simulate",
         "detector",
         "Detector",
-        "Size, pixel size and center offset of the simulated detector.",
+        "Size, pixel size and centre offset of the simulated detector.",
     ),
     (
         "Simulate",
@@ -88,7 +88,7 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "Open",
         "detector",
         "Detector",
-        "Replaces the detector size, pixel size and center recorded in the file.",
+        "Replaces the detector size, pixel size and centre recorded in the file.",
     ),
     (
         "Align",
@@ -100,7 +100,7 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "Align",
         "method",
         "Method",
-        "Leave blank to find the center from opposite views when the scan allows it, and to use joint alignment otherwise.",
+        "Leave blank to find the centre from opposite views when the scan allows it, and to use joint alignment otherwise.",
     ),
     (
         "Align",
@@ -279,7 +279,7 @@ const COMMON: &[(&str, &str, &str)] = &[
     (
         "apply_poses",
         "Apply motion corrections",
-        "Use the per-view position corrections saved with the scan. Turn off to see the scan as recorded; on a Zeiss scan this also leaves out the scanner's own shift and center corrections.",
+        "Use the per-view position corrections saved with the scan. Turn off to see the scan as recorded; on a Zeiss scan this also leaves out the scanner's own shift and centre corrections.",
     ),
     // Inspection
     (
@@ -372,7 +372,7 @@ const COMMON: &[(&str, &str, &str)] = &[
     (
         "fit",
         "What to fit",
-        "Leave blank to fit what the method fits by default: per-view shifts for joint alignment, the rotation center for opposite views.",
+        "Leave blank to fit what the method fits by default: per-view shifts for joint alignment, the rotation centre for opposite views.",
     ),
     (
         "motion",
@@ -458,8 +458,8 @@ const COMMON: &[(&str, &str, &str)] = &[
     ("index", "Slice", "Slice number in that direction, from 0."),
     (
         "centers",
-        "Center offsets",
-        "Offsets from the current rotation center to try, in detector pixels, for example [-2, -1, 0, 1, 2].",
+        "Centre offsets",
+        "Offsets from the current rotation centre to try, in detector pixels, for example [-2, -1, 0, 1, 2].",
     ),
     // Projection
     (
@@ -515,7 +515,7 @@ const CHOICES: &[(&str, &str, &str)] = &[
     ("geometry", "cone", "Cone beam"),
     ("flat_weights", "views", "By what the views show"),
     ("flat_weights", "position", "By position in the scan"),
-    ("fit", "center", "Rotation center"),
+    ("fit", "center", "Rotation centre"),
     ("fit", "tilt", "Axis tilt"),
     ("fit", "roll", "Axis roll"),
     ("fit", "translations", "Per-view shifts"),
@@ -561,7 +561,7 @@ const MISSING: &[(&str, &str)] = &[
     ("index", "Enter a slice number."),
     (
         "centers",
-        "Enter the center offsets to try, for example [-2, -1, 0, 1, 2].",
+        "Enter the centre offsets to try, for example [-2, -1, 0, 1, 2].",
     ),
     ("binning", "Enter a bin size."),
     (

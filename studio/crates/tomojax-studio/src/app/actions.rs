@@ -254,7 +254,7 @@ impl AppState {
             }
             UiAction::SetPreviewCenter(center) => {
                 if !center.is_finite() {
-                    return Err("Enter a number for the center offset".into());
+                    return Err("Enter a number for the centre offset".into());
                 }
                 self.ui
                     .parameter_edits

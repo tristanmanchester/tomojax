@@ -137,6 +137,7 @@ MENU_VIEWS = {
     "scans-lamino": "scans",
     "scans-cone": "scans",
     "recipe-ways": "recipes",
+    "recipe-four-ways": "recipes",
     "recipe-vary": "recipes",
     "recipe-add": "recipes",
     "volume-planes": "jobs",

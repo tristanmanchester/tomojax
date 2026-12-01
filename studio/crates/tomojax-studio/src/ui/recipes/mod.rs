@@ -14,7 +14,7 @@ use super::{
 use crate::AppState;
 use crate::app::recipes::{RecipeAction, definition, set_by_run, text_of};
 
-mod ways;
+pub(crate) mod ways;
 
 fn act(action: RecipeAction) -> UiAction {
     UiAction::Recipe(action)
@@ -400,7 +400,7 @@ fn makes(recipe: &Recipe) -> El {
         }
     }
     body = body.child(separator()).child(help(
-        "A scan picks its recipe on the Scans page, where a run says how much of each scan to \
+        "Each scan's recipe is chosen on the Scans page, where a run says how much of each scan to \
          make and how far through the recipe to go.",
     ));
     col()

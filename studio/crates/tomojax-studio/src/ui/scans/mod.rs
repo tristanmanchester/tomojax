@@ -45,7 +45,7 @@ pub fn page(state: &AppState) -> El {
     let ticked = state.run_scans();
     if ticked.len() > 1 {
         page = page.child(help(format!(
-            "Run applies to the {} ticked scans, each with the recipe it picks.",
+            "Run applies to the {} ticked scans, each with its own recipe.",
             ticked.len()
         )));
     }
@@ -73,12 +73,12 @@ fn heading(state: &AppState, scan: &crate::project::Asset) -> El {
     let mut facts = vec![];
     if let Some(centre) = state.found_centre(scan) {
         facts.push(format!(
-            "centre found at {}",
+            "centre found at column {}",
             crate::ui::compact_number(centre)
         ));
     }
     if let Some(recipe) = state.scan_recipe(scan) {
-        facts.push(format!("picks {}", recipe.name));
+        facts.push(format!("uses the {} recipe", recipe.name));
     }
     if !facts.is_empty() {
         line = line.child(label(facts.join(" · "), 12., muted()).pb(4.));
@@ -177,6 +177,9 @@ fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
     }
     if let Some(recipe) = recipe {
         card = card.child(chips(state, recipe));
+        if let Some(note) = crate::ui::recipes::ways::same_ways_note(recipe, None) {
+            card = card.child(note);
+        }
     }
     if draft.place == Where::Queue {
         card = card.child(crate::ui::resources::queue(state, studio_core::recipe::RUN));

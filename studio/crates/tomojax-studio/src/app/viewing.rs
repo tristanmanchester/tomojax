@@ -571,7 +571,7 @@ impl AppState {
                 (
                     "Distance",
                     format!("{distance:.4} {}", crate::ui::unit_name(&data.axes[0].unit)),
-                    "Measured between pixel centers".into(),
+                    "Measured between pixel centres".into(),
                 )
             }
             InspectTool::Region => {
