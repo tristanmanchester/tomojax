@@ -219,6 +219,21 @@ pub fn checkpoint_status(dir: &Path, launcher: Launcher) -> io::Result<Value> {
     Ok(status)
 }
 
+/// How many saves each of the job's checkpoints has made, so a runner can tell whether an
+/// attempt advanced: every save takes the next number in its checkpoint's manifest.
+pub fn checkpoint_saves(dir: &Path, launcher: Launcher) -> io::Result<Vec<u64>> {
+    prepare(dir, launcher, &mut read_script(dir)?)?
+        .into_iter()
+        .map(|(_, path)| {
+            let manifest = optional(fs::read(path.join("checkpoint.json")))?;
+            Ok(manifest
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|m| m["next"].as_u64())
+                .unwrap_or(0))
+        })
+        .collect()
+}
+
 pub fn mark(dir: &Path, name: &str) -> io::Result<()> {
     create_record(&dir.join(name), &true).map(|_| ())
 }

@@ -15,6 +15,7 @@
 
 - Published the worker contract for slice selection, durable result records, fit reuse and memory estimates for recipe runs.
 - Changing only a run's time limit keeps **Takes** and the warning that Slurm would stop the run before it finishes. Before, a shorter limit hid both, as the last run like this was looked up by the whole resource request.
+- A Slurm job stopped at its time limit runs again only when it saved progress in that attempt; one that saved nothing ends and says to raise the time limit. Before, a job with a one-minute limit requeued itself until cancelled, holding a GPU each time. Slurm's warning before the limit is now a fifth of a short limit rather than five minutes, so a short job is no longer stopped as it starts.
 
 ## 1.0.0rc15 (2026-12-01)
 

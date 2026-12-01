@@ -280,6 +280,15 @@ pub fn run_detached(dir: &Path, stored: &Stored<'_>) -> io::Result<i32> {
     status
 }
 
+/// Whether a job that was stopped must end instead of being requeued: Slurm stopped it (a
+/// person's cancel is a cancel) and no checkpoint saved anything during the attempt.
+fn stalled(launcher: Launcher, canceled: bool, saves_before: &[u64], saves_after: &[u64]) -> bool {
+    launcher == Launcher::Slurm && !canceled && saves_after == saves_before
+}
+
+/// Why a job Slurm stopped ends instead of running again.
+const STALLED: &str = "Slurm stopped this job before it saved any progress, as happens when its time limit is too short to finish one step of the work. Running it again would repeat that, so it has stopped. Raise the time limit and run it again.";
+
 pub fn run(
     dir: &Path,
     stop: &AtomicBool,
@@ -303,6 +312,7 @@ pub fn run(
         .transpose();
     let session = inline.map(|s| s.acquire(&stopping)).transpose();
     let mut log = Log::open(dir)?;
+    let saves = crate::script::checkpoint_saves(dir, claim.launcher)?;
     let number = read_files(dir)?.attempt + 1;
     log.append(&json!({"type":"attempt","number":number}))?;
     let work = (|| {
@@ -319,15 +329,29 @@ pub fn run(
         run_script(dir, &claim, stop, session, &mut log, number, stored)
     })();
     let cleanup = clear_work(dir);
-    let result = work.and(cleanup);
+    let stopped = |e: &io::Error| {
+        e.kind() == ErrorKind::Interrupted
+            || (e.kind() == ErrorKind::BrokenPipe && stop.load(Ordering::Acquire))
+    };
+    let result = match work.and(cleanup) {
+        // Slurm requeues a stopped job to continue from its checkpoint. One that saved
+        // nothing in this attempt would only repeat it, holding GPUs each time.
+        Err(e)
+            if stopped(&e)
+                && stalled(
+                    claim.launcher,
+                    dir.join("cancel").exists(),
+                    &saves,
+                    &crate::script::checkpoint_saves(dir, claim.launcher)?,
+                ) =>
+        {
+            Err(io::Error::other(STALLED))
+        }
+        result => result,
+    };
     let (status, outcome) = match &result {
         Ok(()) => (0, Outcome::Completed),
-        Err(e)
-            if e.kind() == ErrorKind::Interrupted
-                || (e.kind() == ErrorKind::BrokenPipe && stop.load(Ordering::Acquire)) =>
-        {
-            (130, Outcome::Stopped)
-        }
+        Err(e) if stopped(e) => (130, Outcome::Stopped),
         Err(_) => (1, Outcome::Failed),
     };
     log.append(
@@ -380,4 +404,22 @@ fn run_script(
     };
     let result = attempt.execute(&lines, claim.resources.as_ref(), stored);
     result.and(attempt.release())
+}
+
+#[cfg(test)]
+mod stalled_tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_slurm_job_runs_again_only_after_saving_progress() {
+        // Four attempts of a one-minute job, each stopped before its first save (rc15).
+        assert!(stalled(Launcher::Slurm, false, &[0], &[0]));
+        assert!(stalled(Launcher::Slurm, false, &[3], &[3]));
+        // A save during the attempt is progress the next attempt resumes from.
+        assert!(!stalled(Launcher::Slurm, false, &[3], &[4]));
+        assert!(!stalled(Launcher::Slurm, false, &[3, 0], &[3, 1]));
+        // A cancel stays a cancel, and other launchers never requeue.
+        assert!(!stalled(Launcher::Slurm, true, &[0], &[0]));
+        assert!(!stalled(Launcher::Process, false, &[0], &[0]));
+    }
 }

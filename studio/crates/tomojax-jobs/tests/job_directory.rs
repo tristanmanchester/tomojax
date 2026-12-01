@@ -4,7 +4,7 @@ use tomojax_jobs::{
     directory::read_files,
     log::{Log, page},
     publication::{self, Publication},
-    script::{Launcher, prepare, publish_script},
+    script::{Launcher, checkpoint_saves, prepare, publish_script},
     slurm::resources,
 };
 
@@ -148,6 +148,23 @@ fn publication_does_not_accept_an_in_memory_member_as_file_storage() {
         p.arrays(&mut json!({"storage":{"type":"member","handle":"a","member":"volume"}}))
             .is_err()
     );
+}
+
+#[test]
+fn a_checkpoints_saves_are_counted_from_its_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = dir.path().join("job");
+    let line = json!({"id":"job.r","command":{"type":"run","operation":{"type":"reconstruct"}}});
+    publish_script(&job, &[line]).unwrap();
+    assert_eq!(checkpoint_saves(&job, Launcher::Slurm).unwrap(), [0]);
+    let checkpoint = job.join("checkpoint");
+    fs::create_dir_all(&checkpoint).unwrap();
+    fs::write(
+        checkpoint.join("checkpoint.json"),
+        r#"{"next":4,"entries":{}}"#,
+    )
+    .unwrap();
+    assert_eq!(checkpoint_saves(&job, Launcher::Slurm).unwrap(), [4]);
 }
 
 #[test]

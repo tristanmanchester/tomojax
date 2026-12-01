@@ -114,6 +114,20 @@ pub fn check_allocation(allocation: &crate::resources::Resources) -> io::Result<
     .map_err(|e| io::Error::other(format!("Slurm would not accept these resources. {e}")))
 }
 
+/// How many seconds before its time limit Slurm warns a checkpointed job with TERM, so it
+/// saves: five minutes, or a fifth of a shorter limit so the job keeps most of its time.
+fn warning_seconds(limit_minutes: Option<u32>) -> u32 {
+    limit_minutes.map_or(300, |minutes| (minutes * 12).clamp(1, 300))
+}
+
+/// The checkpointed job's TERM warning and its requeue.
+fn checkpoint_options(limit_minutes: Option<u32>) -> [String; 2] {
+    [
+        format!("--signal=TERM@{}", warning_seconds(limit_minutes)),
+        "--requeue".into(),
+    ]
+}
+
 pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -> io::Result<u64> {
     let mut command = batch_command();
     command
@@ -122,7 +136,16 @@ pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -
         .arg(format!("--job-name={}", claim.name))
         .arg(format!("--output={}", dir.join("log.txt").display()));
     if checkpoint {
-        command.args(["--signal=TERM@300", "--requeue"]);
+        let limit = claim
+            .resources
+            .as_ref()
+            .and_then(|r| r.time_minutes)
+            .or_else(|| {
+                crate::resources::Resources::from_options(options)
+                    .ok()?
+                    .time_minutes
+            });
+        command.args(checkpoint_options(limit));
     }
     let mut script = format!(
         "#!/bin/sh\nsrun --ntasks=1 {} job {}\nstatus=$?\n",
@@ -177,7 +200,9 @@ pub fn submit_array(
         quote(&claim.worker)?
     ));
     if checkpoint {
-        command.args(["--signal=TERM@300", "--requeue"]);
+        command.args(checkpoint_options(
+            claim.resources.as_ref().and_then(|r| r.time_minutes),
+        ));
         script.push_str(concat!(
             "if [ \"$status\" -eq 130 ] && [ ! -e \"$dir/cancel\" ]; then\n",
             "  scontrol requeue \"${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}\" || exit 1\n",
@@ -481,6 +506,15 @@ pub fn withdraw(claim: &Claim, id: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_job_is_warned_late_enough_to_work_first() {
+        assert_eq!(warning_seconds(Some(1)), 12);
+        assert_eq!(warning_seconds(Some(10)), 120);
+        assert_eq!(warning_seconds(Some(60)), 300);
+        assert_eq!(warning_seconds(None), 300);
+        assert_eq!(checkpoint_options(Some(1))[0], "--signal=TERM@12");
+    }
 
     #[test]
     fn a_waiting_job_says_why_and_when_it_may_start() {
