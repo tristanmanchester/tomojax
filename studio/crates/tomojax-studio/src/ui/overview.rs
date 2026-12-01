@@ -107,8 +107,11 @@ fn run_card(state: &AppState) -> El {
                 "Makes {results} result{} over {scans} scan{}{}{}.",
                 if *results == 1 { "" } else { "s" },
                 if *scans == 1 { "" } else { "s" },
-                if array {
-                    format!(" as one Slurm array, {AT_ONCE} scans at a time")
+                if array && *scans > 1 {
+                    format!(
+                        " as one Slurm array, {} scans at a time",
+                        AT_ONCE.min(*scans)
+                    )
                 } else {
                     String::new()
                 },
@@ -172,30 +175,8 @@ fn requested(state: &AppState) -> El {
     let Some(resources) = state.job_resources(studio_core::recipe::RUN).ok().flatten() else {
         return el();
     };
-    let mut asked = vec![];
-    if let Some(partition) = &resources.partition {
-        asked.push(format!("partition {partition}"));
-    }
-    if let Some(gpus) = resources.gpus {
-        asked.push(format!("{gpus} GPU{}", if gpus == 1 { "" } else { "s" }));
-    }
-    if let Some(memory) = resources.memory_mib {
-        asked.push(format!(
-            "{} of memory",
-            super::files::file_size(memory * 1024 * 1024)
-        ));
-    }
-    if let Some(minutes) = resources.time_minutes {
-        asked.push(format!(
-            "{} at most",
-            super::time_left(f64::from(minutes) * 60.)
-        ));
-    }
-    if asked.is_empty() {
-        return el();
-    }
     label(
-        format!("Each scan's job asks for {}.", asked.join(", ")),
+        format!("Each scan's job asks for {}.", resources.summary()),
         11.5,
         muted(),
     )

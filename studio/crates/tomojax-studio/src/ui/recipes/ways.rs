@@ -336,7 +336,11 @@ fn setting(state: &AppState, step: &RecipeStep, way: &Way, settings: &Value, fie
         options = vec![json!(true), json!(false)];
     }
     if !options.is_empty() {
-        return body.child(choices(&setting, options));
+        let default = schema
+            .get("default")
+            .filter(|d| options.contains(d))
+            .cloned();
+        return body.child(choices(&setting, options, default));
     }
     let numeric = matches!(
         scalar.get("type").and_then(Value::as_str),
@@ -377,16 +381,21 @@ fn fit_parts(setting: &Setting<'_>) -> El {
     choices
 }
 
-/// A setting with named values: the default, then each value.
-fn choices(setting: &Setting<'_>, options: Vec<Value>) -> El {
-    let default = setting.set(Value::Null);
-    let mut choices = row().gap(4.).flex_wrap().w_full().child(chip(
-        &setting.key("-default"),
-        "Default",
-        setting.current.is_null(),
-        move |s, tx| s.dispatch(default.clone(), tx),
-    ));
+/// A setting with named values. When TomoJAX's default is one of them, that one stands for
+/// leaving the setting to TomoJAX; otherwise Default comes first.
+fn choices(setting: &Setting<'_>, options: Vec<Value>, default: Option<Value>) -> El {
+    let mut choices = row().gap(4.).flex_wrap().w_full();
+    if default.is_none() {
+        let unset = setting.set(Value::Null);
+        choices = choices.child(chip(
+            &setting.key("-default"),
+            "Default",
+            setting.current.is_null(),
+            move |s, tx| s.dispatch(unset.clone(), tx),
+        ));
+    }
     for option in options {
+        let is_default = default.as_ref() == Some(&option);
         let text = text_of(&option);
         let name = match &option {
             Value::Bool(true) => "Yes".to_owned(),
@@ -394,11 +403,16 @@ fn choices(setting: &Setting<'_>, options: Vec<Value>) -> El {
             _ => crate::wording::choice(setting.field, &text)
                 .map_or_else(|| text.clone(), str::to_owned),
         };
-        let action = setting.set(option.clone());
+        let action = setting.set(if is_default {
+            Value::Null
+        } else {
+            option.clone()
+        });
+        let chosen = setting.current == option || (is_default && setting.current.is_null());
         choices = choices.child(chip(
             &setting.key(&format!("-{text}")),
             &name,
-            setting.current == option,
+            chosen,
             move |s, tx| s.dispatch(action.clone(), tx),
         ));
     }

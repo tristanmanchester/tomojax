@@ -90,9 +90,12 @@ impl AppState {
                 let key = self.expansion(&run, scan, "find").ok()?.results.pop()?.key;
                 self.result_by_key(&key).map(|a| a.id.clone())
             });
-            self.model.status = "The whole scan is made like this already.".into();
-            if let Some(made) = made {
-                self.show_result(made);
+            match made {
+                Some(made) => {
+                    self.model.status = "The whole scan is made like this already.".into();
+                    self.show_result(made);
+                }
+                None => self.model.status = "The whole scan like this is being made.".into(),
             }
             return Ok(());
         }

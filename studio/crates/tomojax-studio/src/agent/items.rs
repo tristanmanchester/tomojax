@@ -64,9 +64,10 @@ pub(crate) fn items(state: &AppState) -> String {
         out.push_str(&format!("\nRuns ({})\n", doc.runs.len()));
         for run in doc.runs.iter().rev().take(20) {
             out.push_str(&format!(
-                "- {} on {} scans · {} · {}\n",
+                "- {} on {} scan{} · {} · {}\n",
                 run.recipe.name,
                 run.scans.len(),
+                if run.scans.len() == 1 { "" } else { "s" },
                 run.extent.words(false),
                 link(Target::Run(run.id.clone()))
             ));

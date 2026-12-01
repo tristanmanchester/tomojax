@@ -372,6 +372,11 @@ fn run_row(state: &AppState) -> El {
                 1 => words.push_str(" 1 is made already."),
                 n => words.push_str(&format!(" {n} are made already.")),
             }
+            match preview.coming {
+                0 => {}
+                1 => words.push_str(" 1 is being made."),
+                n => words.push_str(&format!(" {n} are being made.")),
+            }
             let bytes = (preview.bytes > 0).then_some(preview.bytes);
             (words, !preview.planned.is_empty(), bytes)
         }

@@ -79,7 +79,10 @@ pub enum RunAction {
 /// about how many bytes the new ones take.
 pub struct RunPreview {
     pub planned: Vec<Planned>,
+    /// Asked for and made already.
     pub existing: usize,
+    /// Asked for and being made by a job now.
+    pub coming: usize,
     pub bytes: u64,
 }
 
@@ -211,16 +214,25 @@ impl AppState {
             return Default::default();
         };
         let doc = &project.document;
-        let made = doc
-            .assets
-            .iter()
-            .filter_map(|a| a.made.as_ref().map(|m| m.key()));
         let coming = doc
             .jobs
             .iter()
             .filter(|j| j.status.active())
             .flat_map(|j| j.planned.iter().map(|p| p.key.clone()));
-        made.chain(coming).collect()
+        self.made_keys().into_iter().chain(coming).collect()
+    }
+
+    /// The keys of the results the project holds.
+    fn made_keys(&self) -> std::collections::BTreeSet<String> {
+        let Some(project) = &self.project else {
+            return Default::default();
+        };
+        project
+            .document
+            .assets
+            .iter()
+            .filter_map(|a| a.made.as_ref().map(|m| m.key()))
+            .collect()
     }
 
     /// The runs the sentence asks for: one for each recipe the scans it applies to pick.
@@ -334,19 +346,22 @@ impl AppState {
     /// The results a run of the sentence would make over the scans it applies to, and how
     /// many of those exist already.
     pub(crate) fn run_preview(&self) -> Result<RunPreview, String> {
-        let known = self.known_keys();
+        let (known, made) = (self.known_keys(), self.made_keys());
         let doc = &self.project.as_ref().ok_or("Open a project")?.document;
         let mut preview = RunPreview {
             planned: vec![],
             existing: 0,
+            coming: 0,
             bytes: 0,
         };
         for run in self.sentence()? {
             for id in &run.scans {
                 let scan = doc.asset(id).ok_or("A scan is missing")?;
                 for result in self.expansion(&run, scan, "preview")?.results {
-                    if known.contains(&result.key) {
+                    if made.contains(&result.key) {
                         preview.existing += 1;
+                    } else if known.contains(&result.key) {
+                        preview.coming += 1;
                     } else {
                         preview.bytes += result_bytes(scan, &result).unwrap_or(0);
                         preview.planned.push(result);

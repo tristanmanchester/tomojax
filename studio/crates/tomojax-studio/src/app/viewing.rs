@@ -780,7 +780,7 @@ impl AppState {
         self.ui.workspace = Workspace::ALL
             .into_iter()
             .find(|w| format!("{w:?}") == context.workspace)
-            .unwrap_or(Workspace::Explore);
+            .unwrap_or(Workspace::Scans);
         self.restore_submission_drafts(context);
         self.restore_view(context);
         self.set_operation(

@@ -9,13 +9,13 @@ pub use super::activity::Activity;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Workspace {
     /// A scan, its run and what its runs made.
+    #[default]
     Scans,
     /// The project's recipes, each a list of steps.
     Recipes,
     /// One operation on the selected items, set by its form.
     Reconstruct,
     /// A result's own page, or any item looked at closely.
-    #[default]
     Explore,
     /// Ticked results side by side.
     Compare,
