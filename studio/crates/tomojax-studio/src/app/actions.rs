@@ -223,13 +223,7 @@ impl AppState {
                     tx,
                 );
             }
-            UiAction::SetWorkspace(workspace) => {
-                self.set_workspace(workspace);
-                // One operation's form is checked by TomoJAX as it is filled in.
-                if workspace == Workspace::Reconstruct {
-                    self.want_session();
-                }
-            }
+            UiAction::SetWorkspace(workspace) => self.set_workspace(workspace),
             UiAction::SetMainView(plane) => self.show_view(plane, self.ui.volume_mode),
             UiAction::SetVolumeMode(mode) => self.show_view(self.ui.main_view, mode),
             UiAction::SetPreviewArray(key) => self.set_preview_array(key)?,
@@ -530,7 +524,6 @@ impl AppState {
     /// Show `operation`'s form in its workspace, keeping the draft when it is already open.
     fn open_operation(&mut self, operation: &str) {
         self.set_workspace(Workspace::Reconstruct);
-        self.want_session();
         self.ui.inspector_open = true;
         if self.ui.operation != operation {
             self.set_operation(operation, None);

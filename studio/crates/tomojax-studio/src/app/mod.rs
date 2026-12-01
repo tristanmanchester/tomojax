@@ -22,6 +22,7 @@ mod local;
 mod pixels;
 mod plane_box;
 mod previewing;
+mod recent;
 pub(crate) mod recipes;
 pub(crate) mod resources;
 pub(crate) mod scan_facts;
@@ -299,8 +300,12 @@ impl AppState {
         self.ui.workspace = workspace;
         self.ui.operation_menu = false;
         self.ui.choice_menu = None;
-        if workspace == Workspace::Reconstruct && self.ui.operation.is_empty() {
-            self.set_operation("reconstruct", None);
+        if workspace == Workspace::Reconstruct {
+            if self.ui.operation.is_empty() {
+                self.set_operation("reconstruct", None);
+            }
+            // One operation's form is checked by TomoJAX as it is filled in.
+            self.want_session();
         }
     }
 

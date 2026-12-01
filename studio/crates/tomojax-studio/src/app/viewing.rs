@@ -903,33 +903,7 @@ impl AppState {
             saving: p.dirty() && p.save_error.is_none(),
             save_error: p.save_error.clone(),
         });
-        let names = &mut self.recent_names;
-        let open = self
-            .project
-            .as_ref()
-            .map(|p| (p.root.clone(), p.document.name.clone()));
-        self.model.recent_projects = self
-            .preferences
-            .recent
-            .iter()
-            .map(|p| RecentProject {
-                // A name read from a manifest is kept; a project not saved yet is named by
-                // its folder until it is.
-                name: open
-                    .as_ref()
-                    .filter(|(root, _)| root == p)
-                    .map(|(_, name)| name.clone())
-                    .or_else(|| names.get(p).cloned())
-                    .or_else(|| {
-                        let name = project::manifest_name(p)?;
-                        names.insert(p.clone(), name.clone());
-                        Some(name)
-                    })
-                    .unwrap_or_else(|| p.file_name().unwrap_or_default().to_string_lossy().into()),
-                path: p.to_string_lossy().into(),
-                available: p.join(project::MANIFEST).is_file(),
-            })
-            .collect();
+        self.model.recent_projects = self.recent_projects();
         self.model.assets = self
             .project
             .as_ref()
