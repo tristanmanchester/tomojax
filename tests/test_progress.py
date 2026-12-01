@@ -835,16 +835,18 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry():
     grid = tj.Grid(6, 6, 11, 1, 1, 1)
     detector = tj.Detector(7, 11, 1, 1)
     geometry = tj.ParallelGeometry(grid, detector, np.arange(7))
-    events, reads = [], []
+    events, reads, owner = [], [], get_ident()
     error = jax.errors.JaxRuntimeError("RESOURCE_EXHAUSTED: out of memory")
 
     def read(ids, first, stop):
+        assert get_ident() == owner
         reads.append((first, stop))
         with progress.task("load", "read detector rows", stop - first, "rows"):
             progress.current_task.get().advance(stop - first, {})
         raise AssertionError("a failed reader cannot produce a slab")
 
     def observe(event):
+        assert get_ident() == owner
         events.append(event)
         if isinstance(event, progress.Advanced):
             raise error
@@ -855,6 +857,41 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry():
     validate_tree(events, interrupted=True)
     assert failure.value is error and reads == [(2, 4)]
     assert isinstance(events[-1], progress.Advanced)
+
+
+@pytest.mark.gpu
+def test_fourier_reads_each_gpus_slab_with_the_callers_observer():
+    from tomojax.core.projections import ProjectionSource
+    from tomojax.recon import FourierConfig
+
+    devices = jax.local_devices()[:2]
+    if len(devices) < 2:
+        pytest.skip("needs two GPUs")
+    grid = tj.Grid(6, 6, 5, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, tj.Detector(7, 5, 1, 1), np.arange(7))
+    owner = get_ident()
+    events, read_devices = [], set()
+
+    def read(ids, first, stop):
+        read_devices.add(jax.config.jax_default_device)
+        with progress.task("load", "read slab", stop - first, "rows"):
+            progress.step("rows")
+        return np.ones((len(ids), stop - first, 7), np.float32)
+
+    def observe(event):
+        assert get_ident() == owner
+        events.append(event)
+
+    scan = tj.Scan(ProjectionSource((7, 5, 7), read), geometry)
+    with progress.watch(observe):
+        result = tj.reconstruct(
+            scan, "fourier", config=FourierConfig(slices_per_batch=1), devices=devices
+        )
+    validate_tree(events)
+    assert set(devices) <= read_devices
+    assert np.isfinite(result.volume).all()
+    loads = [e.task for e in events if isinstance(e, progress.Started) and e.label == "read slab"]
+    assert sum(isinstance(e, progress.Advanced) and e.task in loads for e in events) >= grid.nz
 
 
 @pytest.mark.parametrize("at", ["first row batch", "last view batch"])
