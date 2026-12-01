@@ -103,7 +103,7 @@ A running Studio serves a second MCP server, on a local port, whose tools act on
 | Tool | What it does |
 | --- | --- |
 | `studio_snapshot` | What the window shows, as an indented outline: each control's role, its key in brackets, its words, value and state |
-| `studio_act` | Act on a control by its key: `click`, `focus`, `set_value`, `type`, `key` (such as `enter` or `ctrl+k`), `expand`, `collapse`, `increment`, `decrement` or `scroll_into_view` |
+| `studio_act` | Act on a control by its key: `click`, `focus`, `set_value`, `type`, `key` (such as `enter` or `mod+k`, where `mod` is ⌘ on macOS and Ctrl elsewhere), `expand`, `collapse`, `increment`, `decrement` or `scroll_into_view` |
 | `studio_wait` | Wait until text or a control appears, or with `gone`, until it disappears |
 | `studio_picture` | A PNG of the window once it has stopped moving |
 
