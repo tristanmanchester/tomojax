@@ -131,7 +131,7 @@ def test_capture_requires_a_fresh_png_even_if_the_renderer_exits_zero(
 
 
 @pytest.mark.skipif(STUDIO_BINARY is None, reason="set TOMOJAX_TEST_STUDIO to a Studio binary")
-def test_native_studio_captures_all_six_views(
+def test_native_studio_captures_every_view_and_scene(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TOMOJAX_STUDIO_SETTINGS", str(tmp_path / "user-settings.json"))
@@ -155,7 +155,7 @@ def test_native_studio_captures_all_six_views(
     )
     assert not (tmp_path / "user-settings.json").exists()
     assert not (tmp_path / "user-project").exists()
-    expected = {"start", "scans", "recipes", "reconstruct", "explore", "compare", "jobs"}
+    expected = {*verify_studio.VIEWS, *verify_studio.MENU_VIEWS}
     assert {p.name for p in output.iterdir()} == {
         "manifest.json",
         *(f"{key}.png" for key in expected),
@@ -165,10 +165,13 @@ def test_native_studio_captures_all_six_views(
     assert manifest["scale"] == 1.5
     assert isinstance(manifest["views"], dict)
     assert manifest["views"].keys() == expected
-    rendered: set[bytes] = set()
+    rendered: dict[str, bytes] = {}
     for name in expected:
         path = output / f"{name}.png"
         with Image.open(path) as frame:
             assert frame.size == (1772, 1172)
-            rendered.add(hashlib.sha256(frame.tobytes()).digest())
-    assert len(rendered) == 6
+            rendered[name] = hashlib.sha256(frame.tobytes()).digest()
+    alike: dict[bytes, list[str]] = {}
+    for name, digest in rendered.items():
+        alike.setdefault(digest, []).append(name)
+    assert [names for names in alike.values() if len(names) > 1] == []
