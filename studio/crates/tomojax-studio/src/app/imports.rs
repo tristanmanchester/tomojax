@@ -132,7 +132,7 @@ impl AppState {
                     let result =
                         local::copy_acquisition(files, &path, asset.folder, &inputs, &canceled);
                     LocalEvent::Copied {
-                        asset,
+                        asset: Box::new(asset),
                         result,
                         selection,
                     }

@@ -137,7 +137,7 @@ pub fn definition(operation: &str) -> String {
 
 fn plan_definition(operation: &str) -> Option<(&'static str, &'static str)> {
     match operation {
-        "reconstruct" | "plan" | "slice" | "center_sweep" => Some(("reconstruct", "Reconstruct")),
+        "reconstruct" | "plan" => Some(("reconstruct", "Reconstruct")),
         "align" => Some(("align", "Align")),
         _ => None,
     }
@@ -427,13 +427,11 @@ pub fn refresh_catalog(ui: &mut UiState, catalog: &SchemaCatalog) -> Vec<Paramet
 }
 
 pub fn method_setting(ui: &UiState, name: &str) -> bool {
-    matches!(
-        ui.operation.as_str(),
-        "reconstruct" | "plan" | "slice" | "center_sweep"
-    ) && matches!(
-        name,
-        "filter" | "iterations" | "tv_weight" | "nonnegative" | "warm_start"
-    )
+    matches!(ui.operation.as_str(), "reconstruct" | "plan")
+        && matches!(
+            name,
+            "filter" | "iterations" | "tv_weight" | "nonnegative" | "warm_start"
+        )
 }
 
 /// Alignment by opposite views fits the center alone, from paired views: it takes no fit
@@ -996,7 +994,7 @@ mod tests {
     }
 
     #[test]
-    fn full_grid_plan_uses_schema_intersection_and_does_not_change_on_slice_index() {
+    fn a_plan_keeps_the_reconstruction_settings_and_follows_their_edits() {
         let catalog = SchemaCatalog::new(
             serde_json::from_str(
                 // The description the worker sends: the wire schema with help, units and defaults.
@@ -1005,24 +1003,14 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let operation = serde_json::json!({"type":"center_sweep","source":{"type":"member","handle":"h1","member":"scan"},"method":"cgls","iterations":5,"axis":"x","index":2,"centers":[-1.0,0.0,1.0]});
+        let operation = serde_json::json!({"type":"reconstruct","source":{"type":"member","handle":"h1","member":"scan"},"method":"cgls","iterations":5});
         let plan = plan_operation(&operation, &catalog).unwrap();
         assert_eq!(plan["type"], "reconstruct");
         assert_eq!(plan["source"], operation["source"]);
         assert_eq!(plan["iterations"], 5);
-        assert!(
-            plan.get("axis").is_none()
-                && plan.get("index").is_none()
-                && plan.get("centers").is_none()
-        );
         let mut ui = UiState::default();
-        initialize(&mut ui, &catalog, "slice", Some(&operation));
+        initialize(&mut ui, &catalog, "reconstruct", Some(&operation));
         let before = plan_signature(&ui, &catalog);
-        ui.parameter_edits
-            .get_mut("index")
-            .unwrap()
-            .replace_text("9");
-        assert_eq!(plan_signature(&ui, &catalog), before);
         ui.parameter_edits
             .get_mut("iterations")
             .unwrap()

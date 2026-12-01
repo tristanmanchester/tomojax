@@ -426,7 +426,7 @@ fn explicit_source_refresh_reloads_a_replaced_file_at_the_same_path() {
 }
 
 #[test]
-fn split_and_difference_combine_pixels_only_on_a_shared_grid() {
+fn difference_takes_pixels_only_on_a_shared_grid() {
     let plane = |values: [f32; 4], unit: &str| super::PlaneData {
         lossless: true,
         id: 1,
@@ -454,32 +454,11 @@ fn split_and_difference_combine_pixels_only_on_a_shared_grid() {
     };
     let left = plane([1., 2., 3., 4.], "mm^-1");
     let right = plane([10., 20., 30., 40.], "mm^-1");
-    let same = [[0., 1.], [0., 1.]];
-    assert_eq!(
-        &*left.split(&right, 0.5, same).unwrap().values,
-        &[1., 2., 30., 40.]
-    );
-    assert_eq!(
-        &*left.split(&right, 0., same).unwrap().values,
-        &[10., 20., 30., 40.]
-    );
-    assert_eq!(
-        &*left.split(&right, 1., same).unwrap().values,
-        &[1., 2., 3., 4.]
-    );
-    // Each side keeps its own window: the right's [0, 40] maps onto the left's [0, 4].
-    assert_eq!(
-        &*left
-            .split(&right, 0.5, [[0., 4.], [0., 40.]])
-            .unwrap()
-            .values,
-        &[1., 2., 3., 4.]
-    );
     assert_eq!(
         &*left.difference(&right).unwrap().values,
         &[-9., -18., -27., -36.]
     );
-    // Both crops lie to the right of the curtain. Register it in the full source.
+    // Zoomed-in detail is subtracted too, registered in the full source.
     let cropped = |p: &super::PlaneData, start| {
         Arc::new(super::PlaneData {
             id: reader::identity(),
@@ -495,25 +474,17 @@ fn split_and_difference_combine_pixels_only_on_a_shared_grid() {
     left.detail = Some(cropped(&left, 2));
     right.detail = Some(cropped(&right, 2));
     assert_eq!(
-        left.split(&right, 0.5, same).unwrap().probe([0.625, 0.5]),
-        Some(([0, 2], 30.))
-    );
-    assert_eq!(
         left.difference(&right).unwrap().probe([0.875, 0.5]),
         Some(([0, 3], -36.))
     );
     right.detail = Some(cropped(&right, 1));
     assert!(left.difference(&right).unwrap().detail.is_none());
+    // Values in other units, or on a shifted grid, are not subtracted.
     let other_unit = plane([10., 20., 30., 40.], "1/scan_length");
-    // The correction curtain compares different value units on the same spatial grid.
-    assert_eq!(
-        left.split(&other_unit, 0.5, same).unwrap().values.as_ref(),
-        &[1., 2., 30., 40.]
-    );
-    let mut shifted = other_unit.clone();
-    shifted.axes[1].origin += 1.;
-    assert!(left.split(&shifted, 0.5, same).is_none());
     assert!(left.difference(&other_unit).is_none());
+    let mut shifted = plane([10., 20., 30., 40.], "mm^-1");
+    shifted.axes[1].origin += 1.;
+    assert!(left.difference(&shifted).is_none());
 }
 
 mod remote;

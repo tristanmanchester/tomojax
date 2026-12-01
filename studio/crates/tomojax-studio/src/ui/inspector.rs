@@ -30,7 +30,7 @@ pub fn view(state: &AppState) -> El {
         Workspace::Scans | Workspace::Recipes => el(),
         Workspace::Explore => explore(state),
         Workspace::Compare => comparison(state),
-        Workspace::Jobs => el(),
+        Workspace::Jobs | Workspace::Overview => el(),
     });
     frame("inspector", heading(state), body, footer(state))
 }
@@ -44,9 +44,6 @@ fn processing(state: &AppState) -> El {
         body = body.child(import_controls(state));
     }
     body = body.child(validation_summary(state));
-    if state.model.preview.is_some() {
-        body = body.child(super::preview::controls(state));
-    }
     let mut params = col().gap(15.);
     let mut advanced = 0;
     for parameter in &state.model.parameters {
@@ -325,19 +322,6 @@ fn parameter_choice(state: &AppState, parameter: &ParameterView) -> El {
 fn explore(state: &AppState) -> El {
     let kind = state.ui.main_view;
     let mut sections: Vec<El> = Vec::new();
-    if !state.model.preview_choices.is_empty() {
-        let mut choices = row().gap(6.).w_full();
-        for (value, title) in &state.model.preview_choices {
-            choices = choices.child(choice(
-                &format!("preview-array-{value}"),
-                title,
-                state.ui.preview_array == *value,
-                true,
-                UiAction::SetPreviewArray(value.clone()),
-            ));
-        }
-        sections.push(section("Correction preview", choices));
-    }
     // The view's own tools lead so they stay visible at the minimum window size.
     if volume::visible(state) {
         sections.extend(volume::sections(state));
@@ -361,6 +345,10 @@ fn explore(state: &AppState) -> El {
             sections.push(super::export::form(state));
         }
     }
+    // A result made by a run leads with what it is and what made it.
+    if let Some(result) = state.shown_result() {
+        sections.insert(0, super::result::panel(state, result));
+    }
     let mut content = col().gap(18.);
     for (index, section) in sections.into_iter().enumerate() {
         if index > 0 {
@@ -373,19 +361,18 @@ fn explore(state: &AppState) -> El {
 
 /// Navigate, measure a distance or a box, and the measurements on this image.
 fn measure_section(state: &AppState, kind: PlaneKind) -> El {
-    let enabled =
-        state.model.preview.is_none() && state.model.planes.get(&kind).is_some_and(|p| p.available);
+    let enabled = state.model.planes.get(&kind).is_some_and(|p| p.available);
     let mut measure = col().gap(12.);
     measure = measure
         .child(row().gap(4.)
             .child(choice("tool-navigate","Navigate",state.ui.inspect_tool==InspectTool::Navigate,enabled,UiAction::SetInspectTool(InspectTool::Navigate)))
             .child(choice("tool-distance","Distance",state.ui.inspect_tool==InspectTool::Distance,enabled,UiAction::SetInspectTool(InspectTool::Distance)))
             .child(choice("tool-region","Region",state.ui.inspect_tool==InspectTool::Region,enabled,UiAction::SetInspectTool(InspectTool::Region))))
-        .child(help(if state.model.preview.is_some() { "Keep the preview to measure it." } else { match state.ui.inspect_tool{
+        .child(help(match state.ui.inspect_tool{
             InspectTool::Navigate if state.model.active().is_some_and(|a|a.kind==AssetKind::Volume)&&[PlaneKind::Axial,PlaneKind::Coronal,PlaneKind::Sagittal].iter().all(|p|state.model.planes.get(p).is_some_and(|p|p.available))=>"Drag to place the linked crosshair. Middle-drag pans; the wheel moves through slices.",
             InspectTool::Navigate=>"Middle-drag pans; the wheel moves through the available planes.",
             InspectTool::Distance=>"Drag between two points in the slice to measure the distance between them.",
-            InspectTool::Region=>"Drag a box to see the statistics of its values."}}));
+            InspectTool::Region=>"Drag a box to see the statistics of its values."}));
     for measurement in state
         .model
         .measurements
@@ -458,7 +445,7 @@ fn measure_section(state: &AppState, kind: PlaneKind) -> El {
 fn display(state: &AppState) -> El {
     let comparison = state.ui.workspace == Workspace::Compare;
     let info = if comparison {
-        state.model.comparison_planes[0].as_ref()
+        state.model.comparison_planes.iter().flatten().next()
     } else {
         state.model.planes.get(&state.ui.main_view)
     };
@@ -526,113 +513,16 @@ fn display(state: &AppState) -> El {
             ready,
             |s, tx| s.dispatch(UiAction::SetInvert(!s.ui.display.invert), tx),
         ));
-    section(
-        if comparison && !state.ui.compare_linked {
-            "Left display window"
-        } else {
-            "Display window"
-        },
-        body,
-    )
+    section("Display window", body)
 }
 
 fn comparison(state: &AppState) -> El {
-    let mut pickers = col().gap(10.);
-    for (side, title, selected) in [
-        (0, "Left", &state.model.compare_left),
-        (1, "Right", &state.model.compare_right),
-    ] {
-        pickers = pickers.child(result_picker(state, side, title, selected.as_deref()));
-    }
-    pickers = pickers.child(
-        action_button(
-            "swap-comparison",
-            "Swap left and right",
-            false,
-            true,
-            UiAction::SwapComparison,
-        )
-        .w_full(),
-    );
-    let mut body = col().gap(18.).child(section("Results", pickers));
-    // A difference is drawn on its own window, symmetric about zero; the left
-    // result's histogram and window don't describe it.
+    let mut body = super::compare::inspector(state);
+    // A difference is drawn on its own window, symmetric about zero.
     if state.ui.compare_mode != CompareMode::Difference {
-        body = body
-            .child(separator())
-            .child(toggle(
-                "link-comparison",
-                "Share display window",
-                state.ui.compare_linked,
-                true,
-                |s, tx| s.dispatch(UiAction::SetCompareLinked(!s.ui.compare_linked), tx),
-            ))
-            .child(display(state));
+        body = body.child(separator()).child(display(state));
     }
     body
-}
-
-/// A compact picker for one side of the comparison; the list opens in place.
-fn result_picker(state: &AppState, side: usize, title: &str, selected: Option<&str>) -> El {
-    let key = if side == 0 { "left" } else { "right" };
-    let current = state
-        .model
-        .assets
-        .iter()
-        .find(|a| Some(a.id.as_str()) == selected)
-        .map_or("Choose a volume", |a| a.name.as_str());
-    let open = state.ui.compare_menu == Some(side);
-    let mut picker = col()
-        .w_full()
-        .gap(6.)
-        .child(label(title, 11., muted()))
-        .child(
-            button(
-                &format!("compare-{key}"),
-                current,
-                false,
-                true,
-                move |s, _| {
-                    s.ui.compare_menu = if s.ui.compare_menu == Some(side) {
-                        None
-                    } else {
-                        Some(side)
-                    }
-                },
-            )
-            .w_full()
-            .justify_between()
-            .child(icon(if open { Icon::Up } else { Icon::Down }, 14., muted())),
-        );
-    if open {
-        let mut options = col()
-            .gap(2.)
-            .padding(4.)
-            .radius(6.)
-            .border(1., line())
-            .fill(paper());
-        for asset in state
-            .model
-            .assets
-            .iter()
-            .filter(|a| a.kind == AssetKind::Volume && !a.missing)
-        {
-            let chosen = Some(asset.id.as_str()) == selected;
-            let action = if side == 0 {
-                UiAction::SetCompareLeft(asset.id.clone())
-            } else {
-                UiAction::SetCompareRight(asset.id.clone())
-            };
-            options = options.child(menu_option(
-                &format!("compare-{key}-{}", asset.id),
-                &asset.name,
-                chosen,
-                move |s, tx| s.dispatch(action.clone(), tx),
-            ));
-        }
-        picker = picker.child(options);
-    }
-    picker
 }
 
 mod display;
@@ -670,88 +560,6 @@ use heading::{frame, heading};
 mod validation;
 pub(super) use validation::field_errors;
 use validation::validation_summary;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rune::{Env, Runtime};
-
-    #[test]
-    fn temporary_preview_uses_keep_instead_of_queue_or_export_and_cannot_be_measured() {
-        let mut state = AppState::init();
-        state.model.project = Some(ProjectView {
-            name: "Preview UI test".into(),
-            ..Default::default()
-        });
-        state.model.backend.ready = true;
-        state.ui.workspace = Workspace::Reconstruct;
-        state.ui.main_view = PlaneKind::Axial;
-        state.set_operation("slice", None);
-        state.model.preview = Some(PreviewView {
-            operation: "slice".into(),
-            phase: crate::previews::PreviewPhase::Ready,
-            can_keep: true,
-            has_image: true,
-            count: Some(16),
-            ..Default::default()
-        });
-        state.model.planes.insert(
-            PlaneKind::Axial,
-            PlaneView {
-                available: true,
-                count: 16,
-                ..Default::default()
-            },
-        );
-        let mut runtime = Runtime::new(state, crate::ui::view, (1180., 780.), Env::new(false, 1.));
-        runtime.frame(0.);
-        runtime.frame(1. / 60.);
-        assert!(
-            runtime
-                .elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some("keep-preview") && element.focusable)
-        );
-        assert!(
-            !runtime
-                .elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some("queue-operation"))
-        );
-        assert!(
-            runtime
-                .elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some("interactive-preview-controls"))
-        );
-        runtime.state.ui.workspace = Workspace::Explore;
-        let mut runtime = Runtime::new(
-            runtime.state,
-            crate::ui::view,
-            (1180., 780.),
-            Env::new(false, 1.),
-        );
-        runtime.frame(0.);
-        runtime.frame(1. / 60.);
-        assert!(
-            !runtime
-                .elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some("export-result"))
-        );
-        for key in ["tool-distance", "tool-region"] {
-            let control = runtime
-                .elements()
-                .into_iter()
-                .find(|element| element.key.as_deref() == Some(key))
-                .unwrap();
-            assert!(
-                !control.focusable,
-                "temporary measurements have no durable asset context"
-            );
-        }
-    }
-}
 
 mod volume;
 fn colormaps(state: &AppState, ready: bool) -> El {

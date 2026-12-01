@@ -13,12 +13,12 @@ pub(crate) use volume::shows_volume;
 pub(super) mod wheel;
 use empty::empty_project;
 use fit::{Fit, drawn};
-use footer::image_footer;
+pub(crate) use footer::image_footer;
 use labels::{axes_label, plane_title};
-use marks::{cursor_lines, curtain, measurements};
+use marks::{cursor_lines, measurements};
 use rune::{El, PointerButton, Shape, canvas, col, el, row};
-use segments::{Segment, canvas_segments};
-use zoom::zoom_controls;
+pub(crate) use segments::{Segment, canvas_segments};
+pub(crate) use zoom::zoom_controls;
 
 use super::{controls::*, model::*, tokens::*};
 use crate::AppState;
@@ -28,7 +28,7 @@ pub fn workspace(state: &AppState) -> El {
         return empty_project(state);
     }
     if state.ui.workspace == Workspace::Compare {
-        return compare(state);
+        return super::compare::page(state);
     }
     let mut center = col()
         .key("image-workspace")
@@ -48,10 +48,6 @@ pub fn workspace(state: &AppState) -> El {
     }
     if shows_volume(state) {
         return center.child(volume::body(state));
-    }
-    // A form's preview speaks up while it works or when it fails.
-    if state.model.preview.is_some() {
-        center = center.child(super::preview::status_bar(state));
     }
     let kind = state.ui.main_view;
     let main = col()
@@ -156,6 +152,20 @@ fn linked_views(state: &AppState, kind: PlaneKind) -> Option<El> {
 /// What the heading says under an item's name: its method, size, voxel pitch.
 fn details(state: &AppState, asset: &AssetView) -> Vec<String> {
     let mut details = Vec::new();
+    // A run's result says how much of which scan it is, and how far it went.
+    if let Some(result) = state.shown_result().filter(|r| r.id == asset.id)
+        && let (Some(record), Some(scan)) = (&result.made, state.result_scan(result))
+    {
+        let row = state
+            .scan_results(scan)
+            .into_iter()
+            .find(|r| r.asset.as_deref() == Some(result.id.as_str()));
+        let rows = row.as_ref().is_some_and(|r| r.rows);
+        details.push(format!("{} of {}", record.extent.words(rows), scan.name));
+        if let Some(row) = &row {
+            details.push(crate::app::scans::how_far(row).to_lowercase());
+        }
+    }
     if let Some(method) = asset.method.as_deref().map(crate::operations::method_name)
         && !asset.name.split(" · ").any(|part| part == method)
     {
@@ -326,15 +336,23 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
 }
 
 pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) -> El {
-    let comparison = state.ui.workspace == Workspace::Compare && matches!(mark, 6 | 7 | 10 | 12);
+    let comparison =
+        state.ui.workspace == Workspace::Compare && (mark == 10 || mark >= COMPARE_SLOT);
+    // Difference reads its first result's slice.
+    let place = match mark {
+        10 => state.ui.compare_pair[0],
+        mark => mark.saturating_sub(COMPARE_SLOT) as usize,
+    };
     let info = if comparison {
-        state.model.comparison_planes[usize::from(mark == 7)].as_ref()
+        state
+            .model
+            .comparison_planes
+            .get(place)
+            .and_then(Option::as_ref)
     } else {
         state.model.planes.get(&kind)
     };
-    let available = info.is_some_and(|p| p.available)
-        && (mark != 10 || state.difference_ready())
-        && (mark != 12 || state.split_ready());
+    let available = info.is_some_and(|p| p.available) && (mark != 10 || state.difference_ready());
     let mut area = el()
         .key(format!("canvas-area-{mark}"))
         .grow(1.)
@@ -344,40 +362,11 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         .center()
         .fill(canvas_bg())
         .clip_rounded(0.);
-    if !available
-        && interactive
-        && let Some(old) = state.pending_preview_plane()
-    {
-        let update = state
-            .model
-            .preview
-            .as_ref()
-            .map(|p| {
-                p.center.map_or_else(
-                    || format!("Updating slice {}…", p.index + 1),
-                    |c| format!("Updating centre {c:+.2} px…"),
-                )
-            })
-            .unwrap_or_default();
-        return area
-            .child(
-                el().aspect_fit(old.aspect())
-                    .effect(11)
-                    .fill(canvas_bg())
-                    .child(el().w_full().h_full().fill(canvas_bg().alpha(0.45))),
-            )
-            .child(
-                label(update, 11., canvas_ink())
-                    .padding(7.)
-                    .fill(canvas_bg())
-                    .pin(Some(10.), Some(10.), None, None),
-            );
-    }
     if !available {
         let message = if state.data_offline() {
             "Not connected"
-        } else if state.model.preview.is_some() {
-            "Waiting for preview…"
+        } else if comparison && state.compared_slice_missing(place) {
+            "Not in this result"
         } else if state.model.render_loading || (comparison && info.is_some()) {
             "Loading image…"
         } else if state.model.active().is_some_and(|a| a.missing) {
@@ -424,7 +413,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         ),
         _ => Fit::WHOLE,
     };
-    surface = overlays(state, surface, kind, mark, fit, interactive, comparison);
+    surface = overlays(state, surface, kind, fit, interactive, comparison);
     surface = drag::attach(state, surface, (kind, mark, fit), comparison, interactive);
     area = area.child(surface);
     if shows_volume(state)
@@ -451,30 +440,10 @@ fn overlays(
     state: &AppState,
     mut surface: El,
     kind: PlaneKind,
-    mark: u32,
     fit: Fit,
     interactive: bool,
     comparison: bool,
 ) -> El {
-    if mark == 12 {
-        surface = surface.child(curtain(
-            fit,
-            state.ui.compare_split,
-            state.ui.display.zoom,
-            state.ui.display.pan,
-        ));
-    }
-    if mark == 12 && !comparison {
-        for (title, left, right) in [("Before", Some(8.), None), ("After", None, Some(8.))] {
-            surface = surface.child(
-                strong(title, 11., canvas_ink())
-                    .padding(5.)
-                    .fill(canvas_bg())
-                    .pin(left, Some(8.), right, None)
-                    .inert(),
-            );
-        }
-    }
     if comparison {
         surface = surface.child(cursor_lines(
             fit,
@@ -485,7 +454,6 @@ fn overlays(
         ));
     }
     if !comparison
-        && state.model.preview.is_none()
         && state.ui.display.crosshair
         && kind.axis().is_some()
         && state
@@ -495,7 +463,7 @@ fn overlays(
     {
         surface = surface.child(crosshair(state, fit, kind, interactive));
     }
-    if !comparison && kind.axis().is_some() && state.model.preview.is_none() {
+    if !comparison && kind.axis().is_some() {
         surface = surface.child(measurements(state, fit, kind, interactive));
     }
     surface
@@ -551,157 +519,6 @@ fn crosshair(state: &AppState, fit: Fit, kind: PlaneKind, interactive: bool) -> 
     };
     cursor_lines(fit, [fractions[x], fractions[y]], zoom, pan, [x, y])
 }
-/// The Split curtain, in the same zoomed and panned frame as the image.
-fn compare(state: &AppState) -> El {
-    let left = state
-        .model
-        .assets
-        .iter()
-        .find(|a| Some(&a.id) == state.model.compare_left.as_ref());
-    let right = state
-        .model
-        .assets
-        .iter()
-        .find(|a| Some(&a.id) == state.model.compare_right.as_ref());
-    let main = col()
-        .key("compare-workspace")
-        .padding(20.)
-        .gap(16.)
-        .min_h(0.)
-        .min_w(0.)
-        .w_full()
-        .h_full()
-        .child(col().gap(6.).child(strong("Compare results", 24., ink())));
-    let (Some(left), Some(right)) = (left, right) else {
-        return main.child(
-            el().grow(1.).min_h(0.).center().child(
-                col()
-                    .gap(16.)
-                    .max_w(390.)
-                    .center()
-                    .child(icon(Icon::Compare, 36., forest()))
-                    .child(strong("Choose two results", 20., ink()))
-                    .child(help("Select two volumes in the list on the left."))
-                    .child(action_button(
-                        "compare-selection",
-                        "Compare selection",
-                        true,
-                        state.model.selection_count() >= 2,
-                        UiAction::CompareSelection,
-                    )),
-            ),
-        );
-    };
-    let plane = state.ui.compare_plane;
-    let mode = state.ui.compare_mode;
-    let shared_grid = state.model.comparison_note.is_none();
-    let planes = [PlaneKind::Axial, PlaneKind::Coronal, PlaneKind::Sagittal]
-        .into_iter()
-        .map(|p| {
-            Segment::new(
-                format!("compare-plane-{}", p.title().to_lowercase()),
-                p.title(),
-                p == plane,
-                UiAction::ComparePlane(p),
-            )
-        })
-        .collect();
-    let modes = [
-        (CompareMode::Pair, "Side by side"),
-        (CompareMode::Split, "Split"),
-        (CompareMode::Difference, "Difference"),
-    ]
-    .into_iter()
-    .map(|(m, title)| {
-        Segment::new(
-            format!("compare-mode-{}", title.to_lowercase().replace(' ', "-")),
-            title,
-            m == mode,
-            UiAction::CompareMode(m),
-        )
-        .enabled(m == CompareMode::Pair || shared_grid)
-    })
-    .collect();
-    let mut toolbar = row()
-        .h(42.)
-        .w_full()
-        .px(14.)
-        .gap(12.)
-        .items_center()
-        .fill(canvas_bg())
-        .child(canvas_segments(planes))
-        .child(spacer())
-        .child(canvas_segments(modes))
-        .child(zoom_controls(state));
-    if let Some(note) = &state.model.comparison_note {
-        toolbar = toolbar.child(
-            label(note, 11., canvas_muted())
-                .truncate()
-                .max_w(260.)
-                .help(note),
-        );
-    }
-    let caption = |text: String| {
-        row().h(36.).px(12.).gap(12.).items_center().child(
-            strong(text, 12., canvas_ink())
-                .truncate()
-                .min_w(0.)
-                .shrink(),
-        )
-    };
-    let body = match mode {
-        CompareMode::Pair => {
-            let mut pair = row().gap(2.).grow(1.).min_h(0.).min_w(0.);
-            for (asset, mark) in [(left, 6), (right, 7)] {
-                pair = pair.child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .min_h(0.)
-                        .fill(canvas_bg())
-                        .child(caption(asset.name.clone()).help(&asset.name))
-                        .child(image(state, plane, mark, true)),
-                );
-            }
-            pair
-        }
-        CompareMode::Split => col()
-            .grow(1.)
-            .min_h(0.)
-            .min_w(0.)
-            .fill(canvas_bg())
-            .child(
-                caption(left.name.clone()).child(spacer()).child(
-                    strong(&right.name, 12., canvas_ink())
-                        .truncate()
-                        .min_w(0.)
-                        .shrink(),
-                ),
-            )
-            .child(image(state, plane, 12, true)),
-        CompareMode::Difference => col()
-            .grow(1.)
-            .min_h(0.)
-            .min_w(0.)
-            .fill(canvas_bg())
-            .child(caption(format!("{} − {}", left.name, right.name)))
-            .child(image(state, plane, 10, true)),
-    };
-    main.child(
-        col()
-            .key("compare-canvas")
-            .grow(1.)
-            .min_h(0.)
-            .min_w(0.)
-            .radius(10.)
-            .clip_rounded(10.)
-            .fill(canvas_bg())
-            .child(toolbar)
-            .child(body)
-            .child(image_footer(state, plane, true)),
-    )
-}
-
 /// A scan's frames as read from its file, with a slider through them.
 pub(crate) fn frames(state: &AppState) -> El {
     col()

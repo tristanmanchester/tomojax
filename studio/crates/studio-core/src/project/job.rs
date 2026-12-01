@@ -7,12 +7,6 @@ use serde_json::Value;
 use super::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KeptPreviewContext {
-    pub request: String,
-    pub revision: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series: Option<String>,
@@ -40,8 +34,6 @@ pub struct Job {
     pub progress: Option<f32>,
     #[serde(default)]
     pub telemetry: crate::progress::JobProgress,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kept_preview: Option<KeptPreviewContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<script::Script>,
     /// The run this job is one scan of.
@@ -152,7 +144,6 @@ impl Job {
             outputs: vec![],
             progress: None,
             telemetry: crate::progress::JobProgress::default(),
-            kept_preview: None,
             script: None,
             run: None,
             planned: vec![],

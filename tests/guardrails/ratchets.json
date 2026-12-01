@@ -69,28 +69,21 @@
   "broad_except": 22,
   "studio_allows": 1,
   "studio_long_files": {
-    "studio/crates/tomojax-studio/src/app/viewing.rs": 1071
+    "studio/crates/tomojax-studio/src/app/viewing.rs": 1052
   },
   "studio_long_functions": {
-    "studio/crates/studio-core/src/previews.rs::poll": 126,
-    "studio/crates/studio-core/src/previews/responses.rs::preview_response": 103,
     "studio/crates/studio-core/src/progress.rs::apply": 105,
     "studio/crates/tomojax-io/src/metadata.rs::projection_arrays": 136,
     "studio/crates/tomojax-io/src/metadata.rs::quick_metadata": 103,
-    "studio/crates/tomojax-studio/src/app/actions.rs::action": 398,
-    "studio/crates/tomojax-studio/src/app/jobs.rs::copy_kept_preview": 125,
-    "studio/crates/tomojax-studio/src/app/previewing.rs::poll_interactive": 208,
+    "studio/crates/tomojax-studio/src/app/actions.rs::action": 363,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 125,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_operation": 121,
-    "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_model": 150,
+    "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_model": 148,
     "studio/crates/tomojax-studio/src/forms.rs::initialize": 144,
-    "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 173,
+    "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 155,
     "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 112,
-    "studio/crates/tomojax-studio/src/ui/preview.rs::footer": 104,
     "studio/crates/tomojax-studio/src/ui/progress.rs::live": 255,
     "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 189,
-    "studio/crates/tomojax-studio/src/ui/viewer.rs::compare": 149,
-    "studio/crates/tomojax-studio/src/ui/viewer.rs::image": 121,
     "studio/crates/tomojax-worker/src/executor.rs::start": 107
   },
   "cuda_kernels": 48,

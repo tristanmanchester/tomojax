@@ -76,10 +76,10 @@ impl AppState {
         }
         self.pending.clear();
         self.imports.clear();
-        self.pane_edges = [1024; 8];
+        self.pane_edges = [1024; PANES];
         self.imaging.invalidate();
         if self.remote_project().is_some() || self.engine.owner().is_some() {
-            self.previews.disconnected();
+            self.opened.disconnected();
             self.live.disconnected();
             self.imaging.detach();
             self.model.backend = Default::default();
@@ -181,25 +181,6 @@ impl AppState {
         let data = match mark {
             9 => self.imaging.plane(kind.mark())?,
             10 => &self.difference.as_ref()?.1,
-            12 => {
-                let composite = &self.split.as_ref()?.1;
-                let layer = composite.layer_at(uv);
-                if !layer.lossless {
-                    return None;
-                }
-                let col = layer.texel(uv)[1];
-                let edge = layer.split_column(self.ui.compare_split);
-                let side = self.imaging.plane(if col < edge { 6 } else { 7 })?;
-                let samples = if std::ptr::eq(layer, composite.as_ref()) {
-                    side.as_ref()
-                } else {
-                    side.detail.as_deref()?
-                };
-                let [row, column] = samples.texel(uv);
-                let value = samples.sample(row, column)?;
-                let [r, c] = composite.displayed_index(uv);
-                return Some(probe_label(samples, [r, c], value, samples));
-            }
             slot => self.imaging.plane(slot)?,
         };
         let ([row, col], value) = data.probe(uv)?;
@@ -230,8 +211,8 @@ impl AppState {
     }
 
     pub fn render_panes(&mut self, sizes: &[(u32, f32)]) -> Vec<crate::volume::RenderItem> {
-        let mut edges = [0; 8];
-        let mut zoomed = [false; 8];
+        let mut edges = [0; PANES];
+        let mut zoomed = [false; PANES];
         let mut volume = 0;
         for &(mark, length) in sizes {
             let edge = (length.ceil().clamp(256., 2048.) as usize).next_power_of_two();
@@ -244,12 +225,14 @@ impl AppState {
             match mark {
                 // As many voxels a side as the 3D pane has pixels.
                 8 => volume = volume.max(edge),
-                1..=7 => pane(mark as usize, mark >= 6),
+                1..=5 => pane(mark as usize, false),
                 9 => pane(self.ui.main_view.mark() as usize, true),
                 10 => {
-                    pane(6, true);
-                    pane(7, true);
+                    for place in self.ui.compare_pair {
+                        pane(Self::compare_slot(place) as usize, true);
+                    }
                 }
+                mark if mark >= crate::ui::model::COMPARE_SLOT => pane(mark as usize, true),
                 _ => {}
             }
         }
@@ -411,10 +394,8 @@ impl AppState {
         let Some(engine) = self.engine.as_mut() else {
             return false;
         };
-        let mut windows = [self.window.applied(); 8];
-        if !self.ui.compare_linked {
-            windows[7] = None;
-        }
+        // Compared results share the display window.
+        let windows = [self.window.applied(); PANES];
         self.imaging.dispatch(engine, &windows, priority)
     }
 }

@@ -1,5 +1,5 @@
-//! The selected inputs as the open form sees them, shared by edit-time checks,
-//! interactive previews and submission.
+//! The selected inputs as the open form sees them, shared by edit-time checks and
+//! submission.
 use super::*;
 use crate::project::CapturedInput;
 

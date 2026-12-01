@@ -59,6 +59,39 @@ pub const SCENES: &[Scene] = &[
         scans(s);
         run_results(s);
     }),
+    ("result", |s| {
+        let made = made_results(s);
+        if let Some(id) = made.first() {
+            s.show_result(id.clone());
+        }
+    }),
+    ("result-record", |s| {
+        let made = made_results(s);
+        if let Some(id) = made.first() {
+            s.show_result(id.clone());
+        }
+        s.ui.result_record_open = true;
+    }),
+    ("compare-results", |s| {
+        let made = made_results(s);
+        let _ = s.compare_results(made);
+    }),
+    ("compare-flip", |s| {
+        let made = made_results(s);
+        let _ = s.compare_results(made);
+        s.ui.compare_mode = crate::ui::model::CompareMode::Flip;
+        s.ui.compare_flip = 1;
+    }),
+    ("compare-difference", |s| {
+        let made = made_results(s);
+        let _ = s.compare_results(made);
+        s.ui.compare_mode = crate::ui::model::CompareMode::Difference;
+    }),
+    ("overview", |s| {
+        series(s);
+        made_results(s);
+        s.set_workspace(Workspace::Overview);
+    }),
     ("scans-lamino", |s| {
         scans(s);
         s.ui.geometry.scan = "scan".into();
@@ -238,6 +271,23 @@ fn run_results(s: &mut AppState) {
     project.document.runs.push(run);
     project.document.jobs.extend(jobs);
     s.refresh_model();
+}
+
+/// The results a run of the middle slices made, as `run_results` leaves them.
+fn made_results(s: &mut AppState) -> Vec<String> {
+    scans(s);
+    run_results(s);
+    s.project
+        .as_ref()
+        .map(|p| {
+            p.document
+                .assets
+                .iter()
+                .filter(|a| a.made.is_some())
+                .map(|a| a.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The project's first recipe given two ways to align and two to reconstruct, which makes

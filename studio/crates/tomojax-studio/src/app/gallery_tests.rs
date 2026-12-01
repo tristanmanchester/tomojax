@@ -275,16 +275,7 @@ fn settle(rt: &mut Runtime<AppState>, what: &str, seconds: u64, done: impl Fn(&A
         );
         if Instant::now() >= report {
             report += Duration::from_secs(20);
-            let preview = rt
-                .state
-                .model
-                .preview
-                .as_ref()
-                .map(|p| (&p.operation, p.phase, p.has_image, &p.message));
-            eprintln!(
-                "gallery: waiting on {what}: {preview:?}; {}",
-                rt.state.model.status
-            );
+            eprintln!("gallery: waiting on {what}: {}", rt.state.model.status);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -386,11 +377,10 @@ fn explore(rt: &mut Runtime<AppState>, made: &Made, mode: VolumeMode) {
 
 /// Compare: the same slice before and after alignment, side by side.
 fn compare(rt: &mut Runtime<AppState>, made: &Made) {
-    act(rt, UiAction::SetWorkspace(Workspace::Compare));
-    act(rt, UiAction::SetCompareLeft(made.unaligned.clone()));
-    act(rt, UiAction::SetCompareRight(made.aligned.clone()));
+    let ids = vec![made.unaligned.clone(), made.aligned.clone()];
+    rt.update(move |s, _| s.compare_results(ids.clone()).unwrap());
     act(rt, UiAction::ComparePlane(PlaneKind::Axial));
-    act(rt, UiAction::CompareMode(CompareMode::Pair));
+    act(rt, UiAction::CompareMode(CompareMode::SideBySide));
     act(
         rt,
         UiAction::SetSlice {

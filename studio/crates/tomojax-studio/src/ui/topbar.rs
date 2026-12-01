@@ -123,18 +123,16 @@ fn workspaces(state: &AppState, narrow: bool) -> El {
         .h_full()
         .items_center()
         .pl(6.);
-    let tabs = [
-        Workspace::Scans,
-        Workspace::Recipes,
-        Workspace::Explore,
-        Workspace::Compare,
-        Workspace::Jobs,
-    ];
+    let tabs = [Workspace::Scans, Workspace::Recipes, Workspace::Overview];
     for workspace in tabs {
         let title = workspace.title();
-        // One operation's form is reached from a scan; its tab is the Scans tab.
+        // A scan's operations, its results and comparisons of them are under Scans.
         let selected = state.ui.workspace == workspace
-            || (workspace == Workspace::Scans && state.ui.workspace == Workspace::Reconstruct);
+            || (workspace == Workspace::Scans
+                && matches!(
+                    state.ui.workspace,
+                    Workspace::Reconstruct | Workspace::Explore | Workspace::Compare
+                ));
         let available = state.model.project.is_some();
         let mut tab = el()
             .key(format!("workspace-{}", title.to_lowercase()))

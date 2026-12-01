@@ -342,7 +342,7 @@ fn tool(params: &Value, send: &mpsc::Sender<Request>, wake: &Wake) -> Value {
     }
 }
 
-const INSTRUCTIONS: &str = "These tools act on the TomoJAX Studio window that is open on this computer, as a person at the screen would. Take a snapshot to see what is on screen: each control is listed with its role, its words and its key in brackets. Act on a control by its key; after acting, take another snapshot or wait for the text you expect. A picture shows the window as it looks. Items lists the project's scans, results, recipes and runs, each with a tomojax:// link; open takes such a link and shows what it points at. Write links in what you tell the person, as given: they open in Studio.";
+const INSTRUCTIONS: &str = "These tools act on the TomoJAX Studio window that is open on this computer, as a person at the screen would. Take a snapshot to see what is on screen: each control is listed with its role, its words and its key in brackets. Act on a control by its key; after acting, take another snapshot or wait for the text you expect. A picture shows the window as it looks. Items lists the project's scans, results, recipes and runs, each with a tomojax-studio:// link; open takes such a link and shows what it points at. Write links in what you tell the person, as given: they open in Studio.";
 
 fn tools() -> Value {
     json!([
@@ -359,12 +359,12 @@ fn tools() -> Value {
         },
         {
             "name": "studio_items",
-            "description": "What the open project holds: each scan with its recipe and its results (how much of the scan, how far through the recipe, made or being made), the recipes and the recent runs, each with a tomojax:// link to it.",
+            "description": "What the open project holds: each scan with its recipe and its results (how much of the scan, how far through the recipe, made or being made), the recipes and the recent runs, each with a tomojax-studio:// link to it.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
             "name": "studio_open",
-            "description": "Show what a tomojax:// link points at: a scan, a result (at the plane, slice and display window the link names), results side by side, a recipe (at a step), or a run. Says what it showed, or that the thing has since been deleted.",
+            "description": "Show what a tomojax-studio:// link points at: a scan, a result (at the plane, slice and display window the link names), results side by side, a recipe (at a step), or a run. Says what it showed, or that the thing has since been deleted.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"link": {"type": "string"}},

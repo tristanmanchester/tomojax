@@ -185,14 +185,6 @@ impl Remote {
             let Some(encoding) = pane.stream.next(request.generation) else {
                 continue;
             };
-            // Both halves of a computed curtain come from fresh artifacts. Read their
-            // common display grid once, without a separate JPEG pass over each file.
-            let encoding = if matches!(priority, PlanePriority::Curtain(pair) if pair.contains(&id))
-            {
-                Encoding::Float32
-            } else {
-                encoding
-            };
             let encoding = if encoding == Encoding::Float32
                 && pane.compact
                 && integer_detector(&request.descriptor.dtype)

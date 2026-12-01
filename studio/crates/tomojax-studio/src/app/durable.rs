@@ -141,8 +141,7 @@ impl AppState {
             })
             .cloned()
             .collect();
-        let mut inline_busy =
-            busy || self.previews.has_priority_work() || !self.model.backend.ready;
+        let mut inline_busy = busy || self.opened.opening() || !self.model.backend.ready;
         for job in jobs {
             if self
                 .pending
@@ -402,9 +401,8 @@ impl AppState {
         let job = p.document.jobs.iter().find(|j| j.id == id);
         let recipe = job.is_some_and(|j| j.operation == studio_core::recipe::RUN);
         // A run's results join the scan's results table; they do not take over the page.
-        let activate = !recipe
-            && job.is_some_and(|j| j.inputs.iter().map(|i| &i.asset).eq(selected.iter()))
-            && self.preview_context.active.is_none();
+        let activate =
+            !recipe && job.is_some_and(|j| j.inputs.iter().map(|i| &i.asset).eq(selected.iter()));
         let made_before = made_results(job);
         let focus = self.ui.selected_job.as_ref().or_else(|| {
             p.document

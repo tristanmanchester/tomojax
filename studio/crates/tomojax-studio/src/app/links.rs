@@ -1,18 +1,18 @@
 //! Links to things in a project, as an agent writes them in a message and a person clicks
-//! them: `tomojax://<project>/<kind>/<id>`, with a view in the query. They use the project's
+//! them: `tomojax-studio://<project>/<kind>/<id>`, with a view in the query. They use the project's
 //! stable ids (a result's key, not its name), so a link keeps pointing at the same thing
 //! after a rename, and a link to something since deleted says so.
 //!
 //! ```text
-//! tomojax://<project>/scan/<asset id>
-//! tomojax://<project>/result/<result key>?plane=axial&slice=1081&window=0.1,0.9
-//! tomojax://<project>/compare/<key>,<key>?plane=axial&slice=1081
-//! tomojax://<project>/recipe/<recipe id>?step=<step id>&way=<way id>
-//! tomojax://<project>/run/<run id>
+//! tomojax-studio://<project>/scan/<asset id>
+//! tomojax-studio://<project>/result/<result key>?plane=axial&slice=1081&window=0.1,0.9
+//! tomojax-studio://<project>/compare/<key>,<key>?plane=axial&slice=1081
+//! tomojax-studio://<project>/recipe/<recipe id>?step=<step id>&way=<way id>
+//! tomojax-studio://<project>/run/<run id>
 //! ```
 use super::*;
 
-const SCHEME: &str = "tomojax://";
+const SCHEME: &str = "tomojax-studio://";
 
 /// What a link points at, and the view to open it at.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,7 +98,7 @@ pub(crate) fn parse(text: &str) -> Result<(String, Target), String> {
     let rest = text
         .trim()
         .strip_prefix(SCHEME)
-        .ok_or("A Studio link starts with tomojax://")?;
+        .ok_or("A Studio link starts with tomojax-studio://")?;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut parts = path.splitn(3, '/');
     let (Some(project), Some(kind), Some(id)) = (parts.next(), parts.next(), parts.next()) else {
@@ -326,6 +326,6 @@ mod tests {
             assert_eq!(parse(&text), Ok(("project-9".into(), target)), "{text}");
         }
         assert!(parse("https://example.com").is_err());
-        assert!(parse("tomojax://p/potato/1").is_err());
+        assert!(parse("tomojax-studio://p/potato/1").is_err());
     }
 }

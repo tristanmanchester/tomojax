@@ -433,13 +433,13 @@ impl AppState {
         )?;
         Ok(())
     }
-    pub(crate) fn toggle_watch(&mut self) {
-        if let Some(s) = self.project.as_mut().and_then(|p| {
-            p.document
-                .series
-                .iter_mut()
-                .find(|s| Some(&s.id) == self.series.active.as_ref())
-        }) {
+    /// Start or stop watching a series' folder for new scans.
+    pub(crate) fn toggle_watch(&mut self, id: &str) {
+        if let Some(s) = self
+            .project
+            .as_mut()
+            .and_then(|p| p.document.series.iter_mut().find(|s| s.id == id))
+        {
             s.watch = !s.watch;
             self.series.next_watch = None;
             self.mark_dirty();

@@ -1,7 +1,7 @@
 //! Zoom out, the zoom level, zoom in and fit, over a dark image.
 use super::*;
 
-pub(super) fn zoom_controls(state: &AppState) -> El {
+pub(crate) fn zoom_controls(state: &AppState) -> El {
     row()
         .gap(10.)
         .items_center()

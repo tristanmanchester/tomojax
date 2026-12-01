@@ -52,27 +52,4 @@ pub(super) fn file_format(path: &str, folder: bool) -> &'static str {
     }
 }
 
-impl AppState {
-    /// The arrays a two-sided preview or item switches between: before and after.
-    pub(super) fn preview_choices(&self) -> Vec<(String, String)> {
-        use crate::previews::PreviewKind;
-        let what = match self.preview_context.active {
-            Some(PreviewKind::Align) => "alignment",
-            Some(PreviewKind::Corrections) => "correction",
-            _ if self
-                .model
-                .active_asset
-                .as_ref()
-                .and_then(|id| self.project.as_ref()?.document.asset(id))
-                .is_some_and(|asset| asset.kind == "correction_preview") =>
-            {
-                "correction"
-            }
-            _ => return Vec::new(),
-        };
-        vec![
-            ("before".into(), format!("Before {what}")),
-            ("after".into(), format!("After {what}")),
-        ]
-    }
-}
+impl AppState {}

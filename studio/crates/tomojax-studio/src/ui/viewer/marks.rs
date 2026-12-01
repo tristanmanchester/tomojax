@@ -1,14 +1,5 @@
 use super::*;
 
-pub(super) fn curtain(fit: Fit, split: f32, zoom: f32, pan: [f32; 2]) -> El {
-    let u = drawn(fit, [split, 0.5], zoom, pan)[0] * 100.;
-    let mut shape = Shape::new().view_box(100., 100.);
-    if (0.0..=100.).contains(&u) {
-        shape = shape.stroke(vec![[u, 0.], [u, 100.]], 0.35, canvas_ink().alpha(0.85));
-    }
-    canvas(shape).w_full().h_full().absolute(0., 0.).inert()
-}
-
 pub(super) fn cursor_lines(
     fit: Fit,
     point: [f32; 2],

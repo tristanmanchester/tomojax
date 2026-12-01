@@ -1,9 +1,6 @@
 use super::*;
 
 pub(super) fn footer(state: &AppState) -> El {
-    if state.model.preview.is_some() {
-        return crate::ui::preview::footer(state);
-    }
     if state.ui.workspace == Workspace::Reconstruct && super::waiting_for_a_scan(state) {
         return el();
     }
@@ -64,7 +61,11 @@ pub(super) fn footer(state: &AppState) -> El {
             }
             content = content.child(crate::ui::export::submit(state));
         }
-        Workspace::Scans | Workspace::Recipes | Workspace::Compare | Workspace::Jobs => {
+        Workspace::Scans
+        | Workspace::Recipes
+        | Workspace::Compare
+        | Workspace::Overview
+        | Workspace::Jobs => {
             return el();
         }
     }

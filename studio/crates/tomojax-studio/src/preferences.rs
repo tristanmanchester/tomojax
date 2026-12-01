@@ -78,10 +78,9 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("ask-agent", "Ask an agent", "Help", "mod+shift+a"),
     ("scans", "Scans", "Workspace", "mod+1"),
     ("recipes", "Recipes", "Workspace", "mod+2"),
-    ("explore", "Explore workspace", "Workspace", "mod+3"),
-    ("compare", "Compare workspace", "Workspace", "mod+4"),
-    ("jobs", "Jobs workspace", "Workspace", "mod+5"),
-    ("reconstruct", "One operation", "Workspace", "mod+6"),
+    ("overview", "Overview", "Workspace", "mod+3"),
+    ("jobs", "All jobs", "Workspace", "mod+4"),
+    ("reconstruct", "One operation", "Workspace", "mod+5"),
     (
         "previous-row",
         "Previous sidebar row",

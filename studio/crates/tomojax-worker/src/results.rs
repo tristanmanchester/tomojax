@@ -21,6 +21,11 @@ pub enum Results {
         path: String,
         project: String,
     },
+    /// Delete one file of the project's results: a result the person deleted.
+    Delete {
+        path: String,
+        project: String,
+    },
 }
 
 fn component(value: &str) -> Result<&str> {
@@ -47,10 +52,32 @@ fn belongs(path: &Path, marker: &str) -> bool {
 impl Results {
     pub fn run(self) -> Result<Value> {
         let project = match &self {
-            Self::Claim { project, .. } | Self::Verify { project, .. } => component(project)?,
+            Self::Claim { project, .. }
+            | Self::Verify { project, .. }
+            | Self::Delete { project, .. } => component(project)?,
         };
         let marker = format!(".tomojax-project-{project}");
         let path = match self {
+            Self::Delete { path, .. } => {
+                let path = files::resolve(&path)?;
+                // Only a file inside this project's results folder, never the folder itself.
+                ensure!(
+                    path.symlink_metadata().is_ok_and(|m| m.is_file()),
+                    "{} is not a file of this project's results.",
+                    path.display()
+                );
+                let path = path.canonicalize()?;
+                ensure!(
+                    path.ancestors()
+                        .skip(1)
+                        .any(|folder| belongs(folder, &marker)),
+                    "{} is not in this project's results folder.",
+                    path.display()
+                );
+                fs::remove_file(&path)
+                    .with_context(|| format!("Could not delete {}", path.display()))?;
+                path
+            }
             Self::Verify { path, .. } => {
                 let path = files::resolve(&path)?;
                 ensure!(
@@ -97,7 +124,7 @@ impl Results {
                             return Err(e).context("Could not create the project's results folder");
                         }
                     }
-                    for name in ["jobs", "kept", "inputs"] {
+                    for name in ["jobs", "inputs"] {
                         fs::create_dir_all(path.join(name))?;
                     }
                     claimed = Some(path);
@@ -116,6 +143,47 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_is_deleted_only_inside_its_project_results_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = Results::Claim {
+            parent: root.path().display().to_string(),
+            name: "Scan".into(),
+            exact: false,
+            project: "first".into(),
+        }
+        .run()
+        .unwrap()["path"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let result = Path::new(&folder)
+            .join("k11-1")
+            .join("Centre only · FBP.nxs");
+        fs::create_dir_all(result.parent().unwrap()).unwrap();
+        fs::write(&result, [0; 12]).unwrap();
+        let outside = root.path().join("other.nxs");
+        fs::write(&outside, [0; 4]).unwrap();
+        let delete = |path: &Path, project: &str| {
+            Results::Delete {
+                path: path.display().to_string(),
+                project: project.into(),
+            }
+            .run()
+        };
+        assert!(
+            delete(&result, "second").is_err(),
+            "another project's folder"
+        );
+        assert!(delete(&outside, "first").is_err(), "outside the folder");
+        assert!(
+            delete(Path::new(&folder), "first").is_err(),
+            "the folder itself"
+        );
+        delete(&result, "first").unwrap();
+        assert!(!result.exists() && outside.exists());
+    }
     #[test]
     fn same_name_gets_separate_claims_and_verification_is_read_only() {
         let root = tempfile::tempdir().unwrap();
@@ -136,7 +204,7 @@ mod tests {
         let second = claim("second");
         assert_ne!(first, second);
         assert_eq!(claim("first"), first);
-        assert!(Path::new(&second).join("kept").is_dir());
+        assert!(Path::new(&second).join("jobs").is_dir());
         assert!(
             Results::Verify {
                 path: first,

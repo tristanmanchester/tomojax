@@ -130,6 +130,12 @@ MENU_VIEWS = {
     "activity": "scans",
     "new-project": "scans",
     "shortcuts": "scans",
+    "overview": "scans",
+    "result": "scans",
+    "result-record": "scans",
+    "compare-results": "scans",
+    "compare-flip": "scans",
+    "compare-difference": "scans",
     "scans-recipe": "scans",
     "scans-stop": "scans",
     "scans-queue": "scans",
@@ -406,10 +412,9 @@ def capture_live(
         timeout=240,
     )
     views["export"] = {"file": path.name, **asdict(validate_png(path, expected))}
-    # Real recipe runs: one job aligns and reconstructs a scan, and each step previews.
+    # Real recipe runs: one job makes a result for each way, and a pinned centre holds.
     for test in (
-        "a_recipe_run_aligns_and_reconstructs_in_one_job",
-        "each_recipe_step_previews_its_settings",
+        "a_run_makes_one_result_per_way_in_one_job",
         "a_pinned_centre_opens_every_run_there_and_leaves_the_fit",
     ):
         _ = subprocess.run(

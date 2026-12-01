@@ -144,7 +144,7 @@ impl AppState {
         self.files.close_browser();
         if moved {
             self.connection_epoch += 1;
-            self.previews.reset();
+            self.opened.reset();
             self.validation.reset();
             self.live.clear();
             self.form_context = Default::default();

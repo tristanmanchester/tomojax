@@ -14,6 +14,22 @@ impl AppState {
         }
         if !extend {
             self.model.selected_assets.clear();
+        } else {
+            // Scans are ticked with scans and results with results: a tick of the other
+            // kind starts afresh.
+            let scan = |id: &String| {
+                self.project
+                    .as_ref()
+                    .and_then(|p| p.document.asset(id))
+                    .is_some_and(scan_runs_recipe)
+            };
+            let kind = scan(&id);
+            let ticked: Vec<String> = self.model.selected_assets.iter().cloned().collect();
+            for other in ticked {
+                if scan(&other) != kind {
+                    self.model.selected_assets.remove(&other);
+                }
+            }
         }
         // The active asset is always one of the selected ones: removing it
         // from the selection makes the next selected asset active.
@@ -23,12 +39,19 @@ impl AppState {
             self.model.selected_assets.insert(id.clone());
             self.activate(id);
         }
-        // A scan opens on its Scans page; a result from elsewhere opens in Explore.
-        if !extend {
+        // A scan opens on its Scans page and a result on its own page, ending a comparison;
+        // a tick compares.
+        if extend {
+            self.follow_ticks();
+        } else {
+            self.model.compared.clear();
+            self.ui.compare_playing = None;
             let scan = self.active_scan().is_some();
             match self.ui.workspace {
-                Workspace::Explore if scan => self.set_workspace(Workspace::Scans),
-                Workspace::Scans if self.page_scan().is_none() => {
+                Workspace::Explore | Workspace::Compare if scan => {
+                    self.set_workspace(Workspace::Scans)
+                }
+                Workspace::Scans | Workspace::Compare if self.page_scan().is_none() => {
                     self.set_workspace(Workspace::Explore);
                 }
                 _ => {}
@@ -40,8 +63,7 @@ impl AppState {
     pub fn dispatch(&mut self, action: UiAction, tx: &mut Tx) {
         let display_only = matches!(
             action,
-            UiAction::SetCompareSplit(_)
-                | UiAction::ApplyWindow
+            UiAction::ApplyWindow
                 | UiAction::StackRole(_)
                 | UiAction::AutoWindow
                 | UiAction::SetColormap(_)
@@ -73,9 +95,6 @@ impl AppState {
                 | UiAction::SetSinogramRow(_)
                 | UiAction::SetCrosshair { .. }
         );
-        // The split composite bakes in both display windows.
-        let window_change = matches!(action, UiAction::ApplyWindow | UiAction::AutoWindow);
-        let curtain_moved = matches!(action, UiAction::SetCompareSplit(_));
         let box_changed = matches!(
             action,
             UiAction::MeasureDrag { .. } | UiAction::CancelMeasurement
@@ -87,12 +106,6 @@ impl AppState {
         self.move_for_banners(banners, tx);
         if box_changed {
             self.refresh_box();
-        }
-        if curtain_moved {
-            self.refresh_split();
-        }
-        if window_change && self.ui.compare_mode == CompareMode::Split {
-            self.refresh_plane_model();
         }
         if !display_only {
             self.refresh_model();
@@ -198,13 +211,10 @@ impl AppState {
                 self.model
                     .measurements
                     .retain(|measurement| measurement.asset != id);
-                for side in [&mut self.model.compare_left, &mut self.model.compare_right] {
-                    if side.as_deref() == Some(id.as_str()) {
-                        *side = None;
-                    }
-                }
+                self.model.compared.retain(|c| *c != id);
                 self.model.selected_assets.remove(&id);
                 self.settle_active();
+                self.follow_ticks();
                 self.ui.confirm_remove = None;
                 self.imaging.invalidate();
                 self.image_key.clear();
@@ -226,43 +236,12 @@ impl AppState {
             UiAction::SetWorkspace(workspace) => self.set_workspace(workspace),
             UiAction::SetMainView(plane) => self.show_view(plane, self.ui.volume_mode),
             UiAction::SetVolumeMode(mode) => self.show_view(self.ui.main_view, mode),
-            UiAction::SetPreviewArray(key) => self.set_preview_array(key)?,
             UiAction::Simulate => self.open_operation("simulate"),
             UiAction::SetOperation(operation) => self.set_operation(&operation, None),
             UiAction::QueueOperation(operation) => self.queue_operation(&operation)?,
-            UiAction::RefreshPreview => {
-                let operation = self.ui.operation.clone();
-                if let Some(kind) = super::previewing::kind(&operation) {
-                    self.previews.retry(kind);
-                }
-                self.preview_context.signature.clear();
-                self.request_interactive(&operation)?;
-            }
-            UiAction::KeepPreview => self.keep_interactive()?,
             UiAction::CancelFileTask(id) => self.cancel_file_task(&id),
             UiAction::CancelImageRead(slot) => self.imaging.cancel_read(slot, self.engine.as_mut()),
             UiAction::SessionStartup(enabled) => self.session_startup(enabled)?,
-            UiAction::StopPreview(kind) => self.stop_preview(kind)?,
-            UiAction::CancelPreview => self.cancel_interactive(),
-            UiAction::SetPreviewIndex(index) => {
-                self.ui
-                    .parameter_edits
-                    .get_mut("index")
-                    .ok_or("This preview has no slice index")?
-                    .replace_text(index.to_string());
-                self.poll_interactive();
-            }
-            UiAction::SetPreviewCenter(center) => {
-                if !center.is_finite() {
-                    return Err("Enter a number for the centre offset".into());
-                }
-                self.ui
-                    .parameter_edits
-                    .get_mut("centers")
-                    .ok_or("This preview has no center sweep")?
-                    .replace_text(json!([center]).to_string());
-                self.poll_interactive();
-            }
             UiAction::Run(action) => self.run_action(action)?,
             UiAction::Recipe(action) => self.recipe_edit(action)?,
             UiAction::PinCentre(column) => self.pin_centre(column)?,
@@ -435,14 +414,41 @@ impl AppState {
             UiAction::SetOnlyBox(only_box) => self.ui.display.only_box = only_box,
             UiAction::SetDensity(value) => self.ui.display.density = value.clamp(0., 4.),
             UiAction::SetLighting(value) => self.ui.display.lighting = value.clamp(0., 1.),
-            UiAction::SwapComparison => {
-                std::mem::swap(&mut self.model.compare_left, &mut self.model.compare_right)
-            }
-            UiAction::CompareMode(mode) => self.ui.compare_mode = mode,
-            UiAction::SetCompareSplit(fraction) => {
-                if fraction.is_finite() {
-                    self.ui.compare_split = fraction.clamp(0., 1.);
+            UiAction::CompareMode(mode) => {
+                self.ui.compare_mode = mode;
+                if mode != CompareMode::Flip {
+                    self.ui.compare_playing = None;
                 }
+            }
+            UiAction::CompareFlip(place) => {
+                if place < self.model.compared.len() {
+                    self.ui.compare_flip = place;
+                }
+                self.ui.compare_playing = None;
+            }
+            UiAction::ComparePlay(play) => {
+                self.ui.compare_mode = CompareMode::Flip;
+                self.ui.compare_playing = play.then(Instant::now);
+                tx.wake_after(super::compare::FLIP_EVERY);
+            }
+            UiAction::CompareDifference(pair) => {
+                let count = self.model.compared.len();
+                if pair[0] == pair[1] || pair.iter().any(|&p| p >= count) {
+                    return Err("Difference takes two different results".into());
+                }
+                self.ui.compare_pair = pair;
+                self.ui.choice_menu = None;
+            }
+            UiAction::CompareName(name) => {
+                self.ui.compare_name = Some(name);
+                self.ui.choice_menu = None;
+                self.follow_ticks();
+            }
+            UiAction::OverviewRun => self.start_overview_run()?,
+            UiAction::ClearTicks => {
+                let active = self.model.active_asset.clone();
+                self.model.selected_assets = active.into_iter().collect();
+                self.follow_ticks();
             }
             UiAction::ComparePlane(plane) => {
                 if plane.axis().is_some() {
@@ -459,41 +465,13 @@ impl AppState {
                 .model
                 .measurements
                 .retain(|m| m.id != id || Some(&m.asset) != self.model.active_asset.as_ref()),
-            UiAction::SetCompareLeft(id) => {
-                self.model.compare_left = Some(id);
-                self.ui.compare_menu = None;
-            }
-            UiAction::SetCompareRight(id) => {
-                self.model.compare_right = Some(id);
-                self.ui.compare_menu = None;
-            }
-            UiAction::CompareSelection => {
-                let ids: Vec<_> = self.model.selected_assets.iter().cloned().collect();
-                if ids.len() != 2 {
-                    return Err("Select two results to compare".into());
-                }
-                self.model.compare_left = Some(ids[0].clone());
-                self.model.compare_right = Some(ids[1].clone());
-                self.ui.workspace = Workspace::Compare;
-            }
-            UiAction::SetCompareLinked(linked) => self.ui.compare_linked = linked,
-            UiAction::SetInspectTool(tool) => {
-                if self.model.preview.is_some() && tool != InspectTool::Navigate {
-                    return Err("Keep the preview first, then measure it".into());
-                }
-                self.ui.inspect_tool = tool;
-            }
+            UiAction::SetInspectTool(tool) => self.ui.inspect_tool = tool,
             UiAction::MeasureDrag {
                 plane,
                 start,
                 end,
                 finished,
-            } => {
-                if self.model.preview.is_some() {
-                    return Err("Keep the preview first, then measure it".into());
-                }
-                self.measure(plane, start, end, finished)?;
-            }
+            } => self.measure(plane, start, end, finished)?,
             UiAction::CancelMeasurement => {
                 self.model.measurements.retain(|m| m.id != "draft");
             }
@@ -576,9 +554,8 @@ impl AppState {
             "scans" => UiAction::SetWorkspace(Workspace::Scans),
             "recipes" => UiAction::SetWorkspace(Workspace::Recipes),
             "reconstruct" => UiAction::SetWorkspace(Workspace::Reconstruct),
-            "explore" => UiAction::SetWorkspace(Workspace::Explore),
-            "compare" => UiAction::SetWorkspace(Workspace::Compare),
             "jobs" => UiAction::SetWorkspace(Workspace::Jobs),
+            "overview" => UiAction::SetWorkspace(Workspace::Overview),
             "queue" => UiAction::QueueOperation(self.ui.operation.clone()),
             "simulate" => UiAction::Simulate,
             "export" => UiAction::Export(self.active_export_format().into()),
@@ -655,25 +632,6 @@ impl AppState {
             }
         };
         self.action(action, tx)
-    }
-
-    /// Show `plane` large, in a volume's `mode`: 3D alone shows the volume, the others a plane.
-    fn set_preview_array(&mut self, key: String) -> Result<(), String> {
-        if !self
-            .model
-            .preview_choices
-            .iter()
-            .any(|(value, _)| value == &key)
-        {
-            return Err("Choose an available preview array".into());
-        }
-        self.ui.preview_array = key;
-        self.ui.main_view = PlaneKind::Projection;
-        self.ui.display.projection_index = 0;
-        self.ui.display.sinogram_row = 0;
-        self.center_sinogram = true;
-        self.window.restore(None);
-        Ok(())
     }
 
     fn show_view(&mut self, plane: PlaneKind, mode: VolumeMode) {

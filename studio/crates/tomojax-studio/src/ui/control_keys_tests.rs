@@ -100,6 +100,8 @@ fn an_agent_reads_and_drives_the_window_over_mcp() {
             names,
             [
                 "studio_snapshot",
+                "studio_items",
+                "studio_open",
                 "studio_act",
                 "studio_wait",
                 "studio_picture"

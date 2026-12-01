@@ -5,16 +5,15 @@ use super::super::{model::*, tokens::*};
 use crate::AppState;
 
 /// One option of a segmented control drawn on the dark canvas.
-pub(super) struct Segment {
+pub(crate) struct Segment {
     key: String,
     title: String,
     selected: bool,
-    enabled: bool,
     action: UiAction,
 }
 
 impl Segment {
-    pub(super) fn new(
+    pub(crate) fn new(
         key: impl Into<String>,
         title: impl Into<String>,
         selected: bool,
@@ -24,24 +23,18 @@ impl Segment {
             key: key.into(),
             title: title.into(),
             selected,
-            enabled: true,
             action,
         }
     }
-    pub(super) fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
 }
 
-pub(super) fn canvas_segments(segments: Vec<Segment>) -> El {
+pub(crate) fn canvas_segments(segments: Vec<Segment>) -> El {
     let mut group = row().gap(2.).role("radiogroup");
     for segment in segments {
         let Segment {
             key,
             title,
             selected,
-            enabled,
             action,
         } = segment;
         group = group.child(
@@ -49,8 +42,7 @@ pub(super) fn canvas_segments(segments: Vec<Segment>) -> El {
                 .role("radio")
                 .label(&title)
                 .checked(selected)
-                .focusable(enabled)
-                .disabled(!enabled)
+                .focusable(true)
                 .focus_ring(1.5, 0., canvas_muted())
                 .h(28.)
                 .px(8.)
@@ -58,12 +50,7 @@ pub(super) fn canvas_segments(segments: Vec<Segment>) -> El {
                 .radius(4.)
                 .fill(if selected { forest() } else { canvas_bg() })
                 .hover(canvas_ink().alpha(0.06))
-                .opacity(if enabled { 1. } else { 0.4 })
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    if enabled {
-                        s.dispatch(action.clone(), tx)
-                    }
-                })
+                .on_press_tx(move |s: &mut AppState, tx| s.dispatch(action.clone(), tx))
                 .child(strong(title, 11., canvas_ink())),
         );
     }

@@ -149,30 +149,7 @@ impl PlaneData {
         if self.value_unit != right.value_unit || self.domain != right.domain {
             return None;
         }
-        self.combine_layers(right, |l, r| l.composite(r, |_, a, b| a - b))
-    }
-
-    /// Left samples up to `fraction` of the width, right samples after it, on a shared grid.
-    ///
-    /// The composite is drawn with the left window, so right samples are mapped from
-    /// `windows[1]` onto `windows[0]` to keep the right side's own contrast.
-    pub fn split(&self, right: &Self, fraction: f32, windows: [[f32; 2]; 2]) -> Option<Self> {
-        let [[left_low, left_high], [right_low, right_high]] = windows;
-        let scale = (left_high - left_low) / (right_high - right_low);
-        self.combine_layers(right, |l, r| {
-            let edge = l.split_column(fraction);
-            l.composite(r, |i, a, b| {
-                if i % l.shape[1] < edge {
-                    a
-                } else {
-                    left_low + (b - right_low) * scale
-                }
-            })
-        })
-    }
-
-    pub fn split_column(&self, fraction: f32) -> usize {
-        self.texture_position([fraction.clamp(0., 1.), 0.])[1].round() as usize
+        self.combine_layers(right, |l, r| l.composite(r, |a, b| a - b))
     }
 
     fn combine_layers(
@@ -203,7 +180,7 @@ impl PlaneData {
         [self.id, self.detail.as_ref().map_or(0, |d| d.id)]
     }
 
-    fn composite(&self, right: &Self, f: impl Fn(usize, f32, f32) -> f32) -> Option<Self> {
+    fn composite(&self, right: &Self, f: impl Fn(f32, f32) -> f32) -> Option<Self> {
         if !self.same_grid(right) {
             return None;
         }
@@ -211,8 +188,7 @@ impl PlaneData {
             .values
             .iter()
             .zip(right.values.iter())
-            .enumerate()
-            .map(|(i, (a, b))| f(i, *a, *b))
+            .map(|(a, b)| f(*a, *b))
             .collect();
         let statistics = super::reader::statistics(&values);
         Some(Self {

@@ -218,18 +218,11 @@ fn dropping_multiple_files_keeps_each_path_and_original() {
 
 #[test]
 fn comparison_uses_each_result_grid_when_the_active_asset_has_no_plane() {
-    let (_directory, mut state) = viewing_state();
-    state.ui.workspace = Workspace::Compare;
-    let mut second = state.model.assets[0].clone();
-    second.id = "second-result".into();
-    second.name = "Other registered result".into();
-    state.model.compare_left = Some(state.model.assets[0].id.clone());
-    state.model.compare_right = Some(second.id.clone());
-    state.model.assets.push(second);
+    let (_directory, mut state) = comparison_state(2);
     state.model.planes.clear();
     state.model.comparison_count = 32;
     state.model.comparison_index = 16;
-    state.model.comparison_planes = [
+    state.model.comparison_planes = vec![
         Some(PlaneView {
             available: true,
             pixel_shape: [20, 40],
@@ -250,9 +243,10 @@ fn comparison_uses_each_result_grid_when_the_active_asset_has_no_plane() {
         }),
     ];
     let runtime = runtime(state, (1180., 780.));
-    for (mark, aspect) in [(6, 1.), (7, 1.5)] {
+    for (place, aspect) in [(0, 1.), (1, 1.5)] {
+        let mark = AppState::compare_slot(place);
         let canvas = find(&runtime, &format!("scientific-canvas-{mark}"));
-        let side = runtime.state.model.comparison_planes[usize::from(mark == 7)]
+        let side = runtime.state.model.comparison_planes[place]
             .as_ref()
             .unwrap();
         assert!((side.aspect() - aspect).abs() < 0.01, "{canvas:?}");
@@ -488,7 +482,7 @@ fn processing_menu_routes_each_operation_to_one_workspace() {
     state.set_workspace(Workspace::Reconstruct);
     let mut rt = runtime(state, (1540., 980.));
     let mut seen = std::collections::BTreeSet::new();
-    for (tab, mandatory, excluded) in [("reconstruct", ["correct", "slice"], "explore")] {
+    for (tab, mandatory, excluded) in [("reconstruct", ["correct", "reconstruct"], "explore")] {
         click(&mut rt, "operation-selector");
         let keys = rt
             .elements()
@@ -673,31 +667,37 @@ fn job_row_shows_one_status_and_preserves_stage_detail() {
     );
 }
 
-fn comparison_state(note: Option<&str>) -> (TempDir, AppState) {
+/// `count` results of the viewed volume, compared.
+fn comparison_state(count: usize) -> (TempDir, AppState) {
     let (directory, mut state) = viewing_state();
     state.ui.workspace = Workspace::Compare;
-    let mut second = state.model.assets[0].clone();
-    second.id = "second-result".into();
-    second.name = "Other registered result".into();
-    state.model.compare_left = Some(state.model.assets[0].id.clone());
-    state.model.compare_right = Some(second.id.clone());
-    state.model.assets.push(second);
-    state.model.comparison_note = note.map(str::to_owned);
+    let asset = state.project.as_ref().unwrap().document.assets[0].clone();
+    let view = state.model.assets[0].clone();
+    for place in 0..count {
+        let mut result = asset.clone();
+        result.id = format!("result-{place}");
+        result.name = format!("Result {place}");
+        let mut row = view.clone();
+        row.id.clone_from(&result.id);
+        row.name.clone_from(&result.name);
+        state.model.compared.push(result.id.clone());
+        state.model.assets.push(row);
+        state.project.as_mut().unwrap().document.assets.push(result);
+    }
     (directory, state)
 }
 
 #[test]
 fn compare_switches_planes_and_modes_and_offers_no_export() {
-    let (_directory, state) = comparison_state(None);
+    let (_directory, state) = comparison_state(2);
     let rt = runtime(state, (1540., 980.));
     for key in [
         "compare-plane-axial",
         "compare-plane-coronal",
         "compare-plane-sagittal",
         "compare-mode-side-by-side",
-        "compare-mode-split",
+        "compare-mode-flip-through",
         "compare-mode-difference",
-        "swap-comparison",
     ] {
         assert!(find(&rt, key).focusable, "{key}");
     }
@@ -709,31 +709,57 @@ fn compare_switches_planes_and_modes_and_offers_no_export() {
 }
 
 #[test]
-fn split_and_difference_need_one_shared_grid() {
-    let (_directory, state) = comparison_state(Some(
-        "The volumes have different grids, so slices are paired by number, not by position",
-    ));
+fn eight_results_sit_side_by_side_in_two_rows_of_four() {
+    let (_directory, state) = comparison_state(8);
     let rt = runtime(state, (1540., 980.));
-    assert!(find(&rt, "compare-mode-side-by-side").focusable);
-    for key in ["compare-mode-split", "compare-mode-difference"] {
-        assert!(!find(&rt, key).focusable, "{key}");
+    let panes: Vec<_> = (0..8)
+        .map(|place| find(&rt, &format!("compare-pane-{place}")).rect)
+        .collect();
+    let rows: std::collections::BTreeSet<_> = panes.iter().map(|r| r[1] as i32).collect();
+    assert_eq!(rows.len(), 2, "{panes:?}");
+    for pane in &panes {
+        assert!(pane[2] > 150. && pane[3] > 150., "{pane:?}");
     }
+    assert_eq!(
+        find(&rt, "compare-title").text.as_deref(),
+        Some("8 results")
+    );
 }
 
 #[test]
-fn result_picker_lists_volumes_in_place_and_closes_on_choice() {
-    let (_directory, state) = comparison_state(None);
+fn flip_through_steps_along_its_strip_and_plays() {
+    let (_directory, mut state) = comparison_state(3);
+    state.ui.compare_mode = CompareMode::Flip;
     let mut rt = runtime(state, (1540., 980.));
-    click(&mut rt, "compare-right");
-    assert_eq!(rt.state.ui.compare_menu, Some(1));
-    rt.frame(0.5); // let the list finish appearing before pressing an option
-    let left_id = rt.state.model.compare_left.clone().unwrap();
-    click(&mut rt, &format!("compare-right-{left_id}"));
+    click(&mut rt, "compare-flip-2");
+    assert_eq!(rt.state.ui.compare_flip, 2);
+    let caption = rt.accessibility_json().to_string();
+    assert!(caption.contains("3 of 3"), "{caption}");
+    click(&mut rt, "compare-play");
+    assert!(rt.state.ui.compare_playing.is_some());
+    rt.update(|s, _| {
+        s.ui.compare_playing = Some(std::time::Instant::now() - crate::app::compare::FLIP_EVERY);
+        assert!(s.step_flip());
+    });
+    assert_eq!(rt.state.ui.compare_flip, 0, "playing wraps to the first");
+    click(&mut rt, "compare-flip-1");
     assert_eq!(
-        rt.state.model.compare_right.as_deref(),
-        Some(left_id.as_str())
+        rt.state.ui.compare_playing, None,
+        "choosing one stops playing"
     );
-    assert_eq!(rt.state.ui.compare_menu, None);
+}
+
+#[test]
+fn difference_takes_one_chosen_result_from_another() {
+    let (_directory, mut state) = comparison_state(3);
+    state.ui.compare_mode = CompareMode::Difference;
+    let mut rt = runtime(state, (1540., 980.));
+    assert_eq!(rt.state.ui.compare_pair, [0, 1]);
+    click(&mut rt, "difference-take-2");
+    assert_eq!(rt.state.ui.compare_pair, [0, 2]);
+    // Choosing the result already taken away swaps the two.
+    click(&mut rt, "difference-from-2");
+    assert_eq!(rt.state.ui.compare_pair, [2, 0]);
 }
 
 #[test]
@@ -1471,7 +1497,7 @@ fn an_agent_finds_a_result_by_its_name_and_opens_its_link() {
     assert!(items.contains(&planned.name), "{items}");
     let link = items
         .split_whitespace()
-        .find(|w| w.starts_with("tomojax://") && w.contains("/result/"))
+        .find(|w| w.starts_with("tomojax-studio://") && w.contains("/result/"))
         .unwrap_or_else(|| panic!("no result link in {items}"))
         .to_owned();
     // A wait scoped to a key looks for the text in that control only.
@@ -1643,4 +1669,72 @@ fn shortening_only_the_time_limit_keeps_the_estimate_and_warns() {
     assert_eq!(state.last_run_ms(Some(&other)), None);
     state.ui.run.first = rune::TextEdit::new("5");
     assert_eq!(state.last_run_ms(Some(&one_minute)), None);
+}
+
+#[test]
+fn a_trial_result_runs_the_whole_scan_like_it_lends_its_settings_and_deletes_with_its_file() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    let job = last_job(&rt);
+    let planned = job.planned[0].clone();
+    assert!(
+        !planned.extent.is_whole(),
+        "the Scans page starts with a trial"
+    );
+    // The job makes its result, a file in the project.
+    let file = rt
+        .state
+        .project
+        .as_ref()
+        .unwrap()
+        .data_root()
+        .join("trial.nxs");
+    std::fs::write(&file, b"result").unwrap();
+    rt.update(|s, _| {
+        let doc = &mut s.project.as_mut().unwrap().document;
+        let scan = doc.assets[0].clone();
+        let mut made = scan.clone();
+        made.id = "made-1".into();
+        made.name = format!("{} · {}", scan.name, planned.name);
+        made.path = file.clone().into();
+        made.parent = Some(scan.id.clone());
+        made.made = Some(job.record(&planned));
+        doc.job_mut(&job.id).unwrap().planned[0].asset = Some(made.id.clone());
+        doc.assets.push(made);
+        s.refresh_model();
+        s.show_result("made-1".into());
+    });
+    settle(&mut rt);
+    let panel = rt.accessibility_json().to_string();
+    assert!(panel.contains("Settings that made it"), "{panel}");
+    assert!(panel.contains(&planned.extent.words(false)), "{panel}");
+
+    // The whole scan like it: one more job, of the whole scan, through the same steps.
+    click(&mut rt, "run-whole-like");
+    assert_eq!(rt.state.model.error, None);
+    let whole = last_job(&rt);
+    assert_ne!(whole.id, job.id);
+    assert!(whole.planned[0].extent.is_whole());
+    assert_eq!(whole.planned[0].steps, planned.steps);
+
+    // Its settings as the recipe: the same steps as the scan's recipe, so that one.
+    click(&mut rt, "adopt-settings");
+    assert_eq!(rt.state.model.error, None);
+    assert!(
+        rt.state.model.status.contains("now runs the recipe"),
+        "{}",
+        rt.state.model.status
+    );
+
+    // Deleted after a second look, with its file.
+    click(&mut rt, "ask-delete-result");
+    settle(&mut rt);
+    find(&rt, "confirm-delete");
+    click(&mut rt, "delete-result");
+    assert_eq!(rt.state.model.error, None);
+    assert!(!file.exists());
+    let doc = &rt.state.project.as_ref().unwrap().document;
+    assert!(doc.asset("made-1").is_none());
 }

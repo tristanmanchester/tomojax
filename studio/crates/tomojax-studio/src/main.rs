@@ -17,7 +17,7 @@ mod wording;
 
 pub use app::AppState;
 use rune::{AppSpec, Key, KeyEvent, Tx};
-use studio_core::{engine, operations, previews, progress, project, protocol};
+use studio_core::{engine, operations, progress, project, protocol};
 use tomojax_studio::{imaging, live, volume};
 use ui::model::UiAction;
 
@@ -30,9 +30,12 @@ fn poll(state: &mut AppState, _: f64, tx: &mut Tx) -> bool {
         | state.step_closing(tx)
         | state.poll_connection_form(tx)
         | state.poll_ssh_prompt(tx)
-        | state.poll_asking();
+        | state.poll_asking()
+        | state.step_flip();
     state.move_for_banners(banners, tx);
-    if state.project.as_ref().is_some_and(|p| p.dirty()) || state.has_pending_work() {
+    if state.ui.compare_playing.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(50));
+    } else if state.project.as_ref().is_some_and(|p| p.dirty()) || state.has_pending_work() {
         tx.wake_after(std::time::Duration::from_millis(16));
     } else if state.project.is_some() {
         tx.wake_after(std::time::Duration::from_millis(450));
@@ -150,9 +153,6 @@ fn escape(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.ui.operation_menu || state.ui.choice_menu.is_some() {
         state.ui.operation_menu = false;
         state.ui.choice_menu = None;
-        return true;
-    }
-    if state.ui.compare_menu.take().is_some() {
         return true;
     }
     if state.ui.rename_asset.take().is_some() {

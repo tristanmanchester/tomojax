@@ -26,7 +26,10 @@ pub(in crate::ui) fn inspector(state: &AppState, series: &Series) -> El {
                     "Watch the folder",
                     series.watch,
                     true,
-                    |s, _| s.toggle_watch(),
+                    {
+                        let id = series.id.clone();
+                        move |s, _| s.toggle_watch(&id)
+                    },
                 ))
                 .child(help(format!(
                     "{} scans that appear in {} with this recipe while the project is open.",

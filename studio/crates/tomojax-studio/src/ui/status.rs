@@ -1,6 +1,5 @@
 //! Foreground work shares one line. Activity lists the other requests.
 use super::{progress::task_count, *};
-use crate::previews::{PreviewKind, PreviewPhase};
 use crate::progress::TaskProgress;
 
 pub(super) struct Work<'a> {
@@ -61,19 +60,6 @@ impl<'a> Work<'a> {
     }
 }
 
-fn preview_title(kind: PreviewKind, phase: PreviewPhase) -> &'static str {
-    if phase == PreviewPhase::Opening {
-        return "Opening the scan";
-    }
-    match kind {
-        PreviewKind::Slice => "Reconstructing a slice",
-        PreviewKind::Centers => "Previewing the centre",
-        PreviewKind::Corrections => "Previewing corrections",
-        PreviewKind::Align => "Previewing alignment",
-        PreviewKind::Region => "Finding the specimen",
-    }
-}
-
 fn interactive(state: &AppState) -> Vec<Work<'_>> {
     let mut work = Vec::new();
     if state.model.backend.status.starts_with("Starting TomoJAX") {
@@ -90,13 +76,8 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
                 .then_some(UiAction::SessionStartup(false)),
         ));
     }
-    let previews: Vec<_> = state.previews.activity().collect();
-    for (kind, phase, task) in previews {
-        let title = preview_title(kind, phase);
-        let title = task
-            .filter(|t| !t.label.is_empty() && !t.label.contains('_'))
-            .map_or_else(|| title.into(), |t| format!("{title} · {}", t.title()));
-        work.push(Work::new(title, task, Some(UiAction::StopPreview(kind))));
+    if state.opened.opening() {
+        work.push(Work::new("Opening the scan", None, None));
     }
     for (id, title, task) in state.file_activity() {
         work.push(Work {

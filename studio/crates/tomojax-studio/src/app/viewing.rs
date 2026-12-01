@@ -15,16 +15,12 @@ impl AppState {
             .unwrap_or(PlaneKind::Projection)
     }
     pub(super) fn spatial_preview(&self, plane: PlaneKind) -> Option<&ArrayDescriptor> {
-        let arrays = if self.preview_context.active.is_some() {
-            self.preview_context.shown.arrays()?
-        } else {
-            &self
-                .model
-                .active_asset
-                .as_ref()
-                .and_then(|id| self.project.as_ref()?.document.asset(id))?
-                .arrays
-        };
+        let arrays = &self
+            .model
+            .active_asset
+            .as_ref()
+            .and_then(|id| self.project.as_ref()?.document.asset(id))?
+            .arrays;
         let shows = |array: &&ArrayDescriptor| {
             let spatial = if array.shape.len() == 2 {
                 true
@@ -34,10 +30,7 @@ impl AppState {
             };
             spatial && registered_plane_kind(array) == Some(plane)
         };
-        arrays
-            .get(&self.ui.preview_array)
-            .filter(shows)
-            .or_else(|| arrays.values().find(shows))
+        arrays.values().find(shows)
     }
     pub(super) fn slice_count(&self, axis: usize) -> usize {
         self.volume_dimensions()
@@ -56,9 +49,6 @@ impl AppState {
             })
     }
     pub(super) fn active_volume(&self) -> Option<&ArrayDescriptor> {
-        if self.preview_context.active.is_some() {
-            return None;
-        }
         self.model
             .active_asset
             .as_ref()
@@ -67,7 +57,7 @@ impl AppState {
     pub(super) fn volume_dimensions(&self) -> Option<[usize; 3]> {
         self.active_volume()?.zyx_shape()
     }
-    /// Where asset `id`'s volume opens, whatever preview is showing: its middle slices.
+    /// Where asset `id`'s volume opens: its middle slices.
     fn middle_slices(&self, id: &str) -> [usize; 3] {
         let volume = self
             .project
@@ -78,27 +68,14 @@ impl AppState {
             .map_or([0; 3], |shape| shape.map(|n| n / 2))
     }
     pub(super) fn active_projections(&self) -> Option<&ArrayDescriptor> {
-        if self.preview_context.active == Some(crate::previews::PreviewKind::Corrections) {
-            return self
-                .preview_context
-                .shown
-                .arrays()?
-                .get(&self.ui.preview_array)
-                .filter(|a| a.axes.first().is_some_and(|axis| axis.name == "view"));
-        }
         let project = self.project.as_ref()?;
         let asset = project.document.asset(self.model.active_asset.as_ref()?)?;
-        asset
-            .arrays
-            .get(&self.ui.preview_array)
-            .filter(|array| array.axes.first().is_some_and(|axis| axis.name == "view"))
-            .or_else(|| asset.projections())
-            .or_else(|| {
-                asset
-                    .parent
-                    .as_ref()
-                    .and_then(|id| project.document.asset(id)?.projections())
-            })
+        asset.projections().or_else(|| {
+            asset
+                .parent
+                .as_ref()
+                .and_then(|id| project.document.asset(id)?.projections())
+        })
     }
 
     /// Makes `id` the asset being viewed and prepared: its view starts fresh (the
@@ -125,37 +102,68 @@ impl AppState {
         self.refresh_images();
     }
 
-    /// The two compared volumes, each with its stored axis for slice `axis`.
-    fn compared_volumes(&self, axis: usize) -> [Option<(ArrayDescriptor, usize)>; 2] {
-        [
-            self.model.compare_left.clone(),
-            self.model.compare_right.clone(),
-        ]
-        .map(|id| {
-            let descriptor = self
-                .project
-                .as_ref()?
-                .document
-                .asset(&id?)?
-                .volume()
-                .cloned()?;
-            let stored = descriptor
-                .axes
-                .iter()
-                .position(|a| a.name == ["z", "y", "x"][axis])
-                .unwrap_or(0);
-            Some((descriptor, stored))
-        })
+    /// The compared volumes, each with its stored axis for slice `axis`.
+    fn compared_volumes(&self, axis: usize) -> Vec<Option<(ArrayDescriptor, usize)>> {
+        self.model
+            .compared
+            .iter()
+            .map(|id| {
+                let descriptor = self
+                    .project
+                    .as_ref()?
+                    .document
+                    .asset(id)?
+                    .volume()
+                    .cloned()?;
+                let stored = descriptor
+                    .axes
+                    .iter()
+                    .position(|a| a.name == ["z", "y", "x"][axis])
+                    .unwrap_or(0);
+                Some((descriptor, stored))
+            })
+            .collect()
     }
 
-    /// How many slices along `axis` both compared volumes have, from their
-    /// registration (known before any image is read).
+    /// How many slices along `axis` the first compared volume has, from its registration
+    /// (known before any image is read): the slider steps through those.
     pub(super) fn compared_count(&self, axis: usize) -> Option<usize> {
-        self.compared_volumes(axis)
+        let first = self.compared_volumes(axis).into_iter().next()??;
+        Some(first.0.shape[first.1])
+    }
+
+    /// Each compared volume's slice at the first one's slice `index` along `axis`: the slice
+    /// at the same place in the scan where both say where their slices are (a trial of a few
+    /// slices beside the whole volume), otherwise the same slice number. `None` where a
+    /// volume holds no slice there.
+    pub(super) fn compared_slices(&self, axis: usize, index: usize) -> Vec<Option<usize>> {
+        let volumes = self.compared_volumes(axis);
+        let place = |volume: &(ArrayDescriptor, usize)| match &volume.0.axes[volume.1].coordinates {
+            Coordinates::Uniform { origin, spacing } if *spacing != 0. => {
+                Some((*origin, *spacing, volume.0.axes[volume.1].unit.clone()))
+            }
+            _ => None,
+        };
+        let first = volumes.first().cloned().flatten();
+        let at = first.as_ref().and_then(place);
+        volumes
             .iter()
-            .flatten()
-            .map(|(descriptor, stored)| descriptor.shape[*stored])
-            .min()
+            .map(|volume| {
+                let volume = volume.as_ref()?;
+                let count = volume.0.shape[volume.1];
+                let slice = match (&at, place(volume)) {
+                    (Some((origin, spacing, unit)), Some((own, step, own_unit)))
+                        if *unit == own_unit =>
+                    {
+                        let position = origin + index as f64 * spacing;
+                        let slice = ((position - own) / step).round();
+                        (slice >= 0.).then_some(slice as usize)?
+                    }
+                    _ => index,
+                };
+                (slice < count).then_some(slice)
+            })
+            .collect()
     }
 
     /// Restores the rule between selection and the active asset after the
@@ -275,9 +283,15 @@ impl AppState {
             }
         }
         self.refresh_projection_views();
-        // Both sides show the same index, so it is clamped to the shorter volume.
+        self.refresh_compared();
+        self.refresh_plane_model();
+    }
+
+    /// Ask for each compared result's slice at the shown place.
+    fn refresh_compared(&mut self) {
         let plane_axis = self.ui.compare_plane.axis().unwrap_or(0);
         let compared = self.compared_volumes(plane_axis);
+        // The slider steps through the first volume's slices.
         let index = self
             .compared_count(plane_axis)
             .map_or(self.ui.display.indices[plane_axis], |count| {
@@ -287,13 +301,20 @@ impl AppState {
         if self.ui.workspace == Workspace::Compare && compared.iter().any(Option::is_some) {
             self.ui.display.indices[plane_axis] = index;
         }
-        for (slot, compared) in [6, 7].into_iter().zip(compared) {
-            if let Some((descriptor, axis)) = compared {
+        let slices = self.compared_slices(plane_axis, index);
+        for place in 0..crate::ui::model::COMPARED {
+            let slot = Self::compare_slot(place);
+            let wanted = compared
+                .get(place)
+                .cloned()
+                .flatten()
+                .zip(slices.get(place).copied().flatten());
+            if let Some(((descriptor, axis), slice)) = wanted {
                 if let Err(error) = self.view_plane(
                     slot,
                     self.resolved(&descriptor),
                     axis,
-                    index,
+                    slice,
                     self.pane_edges[slot as usize],
                 ) {
                     self.model.error = Some(error);
@@ -302,7 +323,6 @@ impl AppState {
                 self.imaging.clear(slot);
             }
         }
-        self.refresh_plane_model();
     }
 
     pub(super) fn refresh_plane_model(&mut self) {
@@ -318,115 +338,103 @@ impl AppState {
                 self.model.planes.insert(kind, plane_view(plane));
             }
         }
-        // Both sides show the requested slice; a side still reading it is not
-        // shown, so the pair never mixes two slices under one number.
-        let requested = self.ui.display.indices[self.ui.compare_plane.axis().unwrap_or(0)];
-        self.model.comparison_planes = [6, 7].map(|slot| {
-            self.imaging.plane(slot).map(|plane| {
+        // Each compared result shows its slice at the requested place; one still reading it
+        // shows nothing, so the panes never mix two places under one slice number.
+        let axis = self.ui.compare_plane.axis().unwrap_or(0);
+        let requested = self.ui.display.indices[axis];
+        let slices = self.compared_slices(axis, requested);
+        self.model.comparison_planes = slices
+            .iter()
+            .enumerate()
+            .map(|(place, slice)| {
+                let slice = (*slice)?;
+                let plane = self.imaging.plane(Self::compare_slot(place))?;
                 let view = plane_view(plane);
-                if view.index == requested {
+                Some(if view.index == slice {
                     view
                 } else {
-                    // Nothing of the previous slice (pixels, coordinate, statistics)
-                    // is shown under the requested slice number.
                     PlaneView {
-                        index: requested,
+                        index: slice,
                         count: view.count,
                         ..PlaneView::default()
                     }
-                }
+                })
             })
-        });
-        for slot in 1..=7 {
-            if (slot < 6 || self.ui.workspace == Workspace::Compare)
-                && let ImagingStatus::Error(error) = self.imaging.status(slot)
-            {
+            .collect();
+        let compared = (0..self.model.compared.len()).map(Self::compare_slot);
+        for slot in (1..=5).chain(compared.filter(|_| self.ui.workspace == Workspace::Compare)) {
+            if let ImagingStatus::Error(error) = self.imaging.status(slot) {
                 self.model.error = Some(error.clone());
             }
         }
-        // From the registrations, so the slider's range is right before either
-        // side has loaded.
-        self.model.comparison_count = self
-            .compared_count(self.ui.compare_plane.axis().unwrap_or(0))
-            .unwrap_or(0);
+        // From the registrations, so the slider's range is right before any result has
+        // loaded.
+        self.model.comparison_count = self.compared_count(axis).unwrap_or(0);
         self.model.comparison_index = requested;
         if let Some(volume) = self.imaging.volume(8) {
             self.model
                 .planes
                 .insert(PlaneKind::Volume, super::pixels::volume_view(volume));
         }
-        self.model.render_loading = [1, 2, 3, 4, 5, 6, 7, 8].iter().any(|slot| {
+        let compared = (0..self.model.compared.len()).map(Self::compare_slot);
+        self.model.render_loading = (1..=8).chain(compared).any(|slot| {
             matches!(
-                self.imaging.status(*slot),
+                self.imaging.status(slot),
                 ImagingStatus::Loading | ImagingStatus::Refining
             )
         });
         if let ImagingStatus::Error(error) = self.imaging.status(8) {
             self.model.error = Some(error.clone());
         }
-        let descriptors = [
-            self.model.compare_left.as_ref(),
-            self.model.compare_right.as_ref(),
-        ]
-        .map(|id| id.and_then(|id| self.project.as_ref()?.document.asset(id)?.volume()));
-        self.model.comparison_note = match descriptors {
-            [Some(a), Some(b)]
-                if a.shape != b.shape
-                    || a.axes != b.axes
-                    || a.unit != b.unit
-                    || a.domain != b.domain =>
-            {
-                Some("The volumes have different grids, so slices are paired by number, not by position".into())
-            }
-            [Some(_), Some(_)] => None,
-            _ => Some("Choose two reconstructed volumes".into()),
-        };
-        // Split and Difference combine pixels, so they need one shared grid.
-        if self.model.comparison_note.is_some() && self.ui.compare_mode != CompareMode::Pair {
-            self.ui.compare_mode = CompareMode::Pair;
-        }
-        if self.ui.workspace == Workspace::Compare
-            && self.ui.compare_mode == CompareMode::Difference
-            && let (Some(left), Some(right)) = (self.imaging.plane(6), self.imaging.plane(7))
-        {
-            let ids = [left.content_id(), right.content_id()];
-            if self.difference.as_ref().is_none_or(|(old, _)| *old != ids) {
-                self.difference = left
-                    .difference(right)
-                    .map(|plane| (ids, std::sync::Arc::new(plane)));
-            }
-        } else {
-            self.difference = None;
-        }
-        self.refresh_split();
+        self.refresh_difference();
         self.refresh_box();
         self.window.follow(self.current_window());
     }
 
-    pub(crate) fn split_ready(&self) -> bool {
-        self.split.is_some()
+    /// Difference's image: the first of its pair minus the second, on their shared grid.
+    fn refresh_difference(&mut self) {
+        let [a, b] = self.ui.compare_pair.map(Self::compare_slot);
+        self.model.comparison_note = None;
+        if self.ui.workspace != Workspace::Compare
+            || self.ui.compare_mode != CompareMode::Difference
+        {
+            self.difference = None;
+            return;
+        }
+        let (Some(first), Some(second)) = (self.imaging.plane(a), self.imaging.plane(b)) else {
+            return;
+        };
+        let ids = [first.content_id(), second.content_id()];
+        if self.difference.as_ref().is_none_or(|(old, _)| *old != ids) {
+            self.difference = first
+                .difference(second)
+                .map(|plane| (ids, std::sync::Arc::new(plane)));
+        }
+        if self.difference.is_none() {
+            self.model.comparison_note = Some(
+                "These two results do not share a grid, so one cannot be taken from the other. \
+                 Compare them side by side instead."
+                    .into(),
+            );
+        }
     }
 
     pub(crate) fn difference_ready(&self) -> bool {
         self.difference.is_some()
     }
-    pub(crate) fn compare_window(&self, slot: u32) -> Option<[f32; 2]> {
-        let slot = if slot == 7 && self.ui.compare_linked {
-            6
-        } else {
-            slot
-        };
-        let data = self.imaging.plane(slot)?;
-        Some(if slot == 7 {
-            data.statistics.window
-        } else {
-            self.window.applied().unwrap_or(data.statistics.window)
+    /// The display window every compared result is drawn with: the one applied, or the
+    /// first loaded result's own.
+    pub(crate) fn compare_window(&self) -> Option<[f32; 2]> {
+        self.window.applied().or_else(|| {
+            (0..self.model.compared.len())
+                .find_map(|place| self.imaging.plane(Self::compare_slot(place)))
+                .map(|data| data.statistics.window)
         })
     }
 
     pub(crate) fn current_window(&self) -> Option<[f32; 2]> {
         if self.ui.workspace == Workspace::Compare {
-            return self.compare_window(6);
+            return self.compare_window();
         }
         self.window.applied().or_else(|| {
             if self.ui.main_view == PlaneKind::Volume {
@@ -455,29 +463,32 @@ impl AppState {
                 }
             }
         }
-        for slot in 1..=7 {
+        for slot in 1..=5 {
             if let Some(data) = self.imaging.plane(slot) {
-                let mut settings = display.clone();
-                if slot <= 5 {
-                    settings.zoom = 1.;
-                    settings.pan = [0.; 2];
-                }
-                if matches!(slot, 6 | 7) {
-                    settings.window = self.compare_window(slot);
-                }
                 items.push(RenderItem::Plane {
                     mark: slot,
                     data: data.clone(),
-                    display: settings,
+                    display: DisplaySettings {
+                        zoom: 1.,
+                        pan: [0.; 2],
+                        ..display.clone()
+                    },
                 });
             }
         }
-        if let Some(data) = self.pending_preview_plane() {
-            items.push(RenderItem::Plane {
-                mark: 11,
-                data: data.clone(),
-                display: display.clone(),
-            });
+        // Compared results share the zoom, pan and display window.
+        for place in 0..self.model.compared.len() {
+            let slot = Self::compare_slot(place);
+            if let Some(data) = self.imaging.plane(slot) {
+                items.push(RenderItem::Plane {
+                    mark: slot,
+                    data: data.clone(),
+                    display: DisplaySettings {
+                        window: self.compare_window(),
+                        ..display.clone()
+                    },
+                });
+            }
         }
         if let Some((_, data)) = &self.difference {
             // Symmetric about zero, in gray, so no change reads as mid-gray.
@@ -494,16 +505,6 @@ impl AppState {
                     window: Some([-reach, reach]),
                     colormap: crate::imaging::ColorMap::Gray,
                     invert: false,
-                    ..display.clone()
-                },
-            });
-        }
-        if let Some((_, data)) = &self.split {
-            items.push(RenderItem::Plane {
-                mark: 12,
-                data: data.clone(),
-                display: DisplaySettings {
-                    window: self.compare_window(6),
                     ..display.clone()
                 },
             });
@@ -638,11 +639,6 @@ impl AppState {
 
     pub(super) fn capture_workspace(&self) -> project::Workspace {
         let mut draft_choices = self.ui.parameter_choices.clone();
-        draft_choices.insert("studio:preview_array".into(), self.ui.preview_array.clone());
-        draft_choices.insert(
-            "studio:compare_linked".into(),
-            self.ui.compare_linked.to_string(),
-        );
         draft_choices.insert(
             "studio:compare_plane".into(),
             format!("{:?}", self.ui.compare_plane),
@@ -685,10 +681,7 @@ impl AppState {
         project::Workspace {
             active: self.model.active_asset.clone(),
             selected: self.model.selected_assets.clone(),
-            compare: [
-                self.model.compare_left.clone(),
-                self.model.compare_right.clone(),
-            ],
+            compare: self.model.compared.clone(),
             view: format!("{:?}", self.ui.main_view),
             workspace: format!("{:?}", self.ui.workspace),
             indices: self.ui.display.indices,
@@ -782,7 +775,7 @@ impl AppState {
     pub(super) fn restore_workspace(&mut self, context: &project::Workspace) {
         self.model.active_asset = context.active.clone();
         self.model.selected_assets = context.selected.clone();
-        [self.model.compare_left, self.model.compare_right] = context.compare.clone();
+        self.model.compared.clone_from(&context.compare);
         self.views = context.views.clone();
         self.ui.workspace = Workspace::ALL
             .into_iter()
@@ -824,9 +817,9 @@ impl AppState {
             .get("studio:compare_mode")
             .map(String::as_str)
         {
-            Some("Split") => CompareMode::Split,
+            Some("Flip") => CompareMode::Flip,
             Some("Difference") => CompareMode::Difference,
-            _ => CompareMode::Pair,
+            _ => CompareMode::SideBySide,
         };
         // Corrections edited as JSON stay in JSON, so its text is what runs.
         if context
@@ -844,16 +837,6 @@ impl AppState {
         }
         self.window
             .load(&context.draft_edits, &context.draft_choices);
-        if let Some(value) = context.draft_choices.get("studio:preview_array")
-            && matches!(value.as_str(), "before" | "after")
-        {
-            self.ui.preview_array = value.clone();
-        }
-        if let Some(value) = context.draft_choices.get("studio:compare_linked")
-            && let Ok(linked) = value.parse::<bool>()
-        {
-            self.ui.compare_linked = linked;
-        }
         self.model.measurements = context
             .measurements
             .iter()
@@ -895,7 +878,6 @@ impl AppState {
     }
 
     pub(crate) fn refresh_model(&mut self) {
-        self.model.preview_choices = self.preview_choices();
         self.model.project = self.project.as_ref().map(|p| ProjectView {
             name: p.document.name.clone(),
             path: p.root.to_string_lossy().into(),
@@ -1015,7 +997,6 @@ impl AppState {
                     .unwrap_or_default(),
                 enabled: match *id {
                     "queue" => self.project.is_some() && self.model.backend.ready,
-                    "compare" => self.project.is_some(),
                     "export" => self.model.active_asset.is_some(),
                     "import" | "folder" => self.project.is_some(),
                     _ => true,

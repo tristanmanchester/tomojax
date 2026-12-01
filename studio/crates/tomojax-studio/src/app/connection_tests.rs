@@ -517,7 +517,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         return snap(state, scene);
     }
     if scene.is_empty() {
-        exercise_kept_bundle(&mut state, root, &python);
+        exercise_copied_scan(&mut state, root, &python);
     }
     let project = state.project.as_ref().unwrap();
     let results = project.document.results.clone().unwrap();
@@ -564,7 +564,7 @@ fn transfer(state: AppState, action: Action, answer: &Path, title: &str) -> AppS
     rt.state
 }
 
-fn exercise_kept_bundle(state: &mut AppState, root: &Path, python: &str) {
+fn exercise_copied_scan(state: &mut AppState, root: &Path, python: &str) {
     let valid = root.join("synthetic.nxs");
     let output = Command::new(python).args(["-c", "import sys, tomojax as tj; tj.save(sys.argv[1], tj.simulate('shepp', size=16, n_views=24, seed=1).scan)"]).arg(&valid).output().unwrap();
     assert!(
@@ -634,44 +634,6 @@ fn exercise_kept_bundle(state: &mut AppState, root: &Path, python: &str) {
         project.document.asset(&id).unwrap().inspection["projection"]["found"],
         true
     );
-    state.set_operation(
-        "slice",
-        Some(&json!({"axis":"z","index":8,"method":"fourier"})),
-    );
-    state.request_interactive("slice").unwrap();
-    wait(state, "slice preview", |s| {
-        s.model.preview.as_ref().is_some_and(|p| p.can_keep) && s.imaging.plane(1).is_some()
-    });
-    state.keep_interactive().unwrap();
-    wait(state, "kept result", |s| {
-        s.model.active_asset.as_deref() != Some(&id)
-    });
-    let kept = state.current_form_input().unwrap();
-    let project = state.project.as_ref().unwrap();
-    assert!(
-        kept.path
-            .lexical()
-            .starts_with(project.data_root().join("kept"))
-    );
-    let bundle = root.join("Exported arrays");
-    state.queue_export(kept, bundle.clone(), "array").unwrap();
-    wait(state, "bundle export", |s| {
-        s.project
-            .as_ref()
-            .unwrap()
-            .document
-            .jobs
-            .last()
-            .is_some_and(|j| !j.status.active())
-    });
-    let metadata: Value =
-        serde_json::from_slice(&fs::read(bundle.join("arrays.json")).unwrap()).unwrap();
-    let arrays = metadata["arrays"].as_object().unwrap();
-    assert!(!arrays.is_empty());
-    for array in arrays.values() {
-        let dest = bundle.join(array["storage"]["path"].as_str().unwrap());
-        assert!(fs::read(dest).unwrap().starts_with(b"\x93NUMPY"));
-    }
 }
 
 #[test]

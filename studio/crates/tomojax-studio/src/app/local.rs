@@ -21,20 +21,15 @@ pub(super) enum LocalEvent {
     Resources(Result<(studio_core::resources::Site, Vec<String>, Vec<String>), String>),
     SessionAllocation(Result<(Vec<String>, Result<(), String>), String>),
     Identity(Result<(), String>),
+    /// A result's file was deleted, or could not be.
+    Deleted(String, Result<(), String>),
     Stack(String, u64, Result<local::HeaderMetadata, String>),
     FilePanel(files::FileReply),
     Copied {
-        asset: Asset,
+        asset: Box<Asset>,
         result: Result<PathBuf, String>,
         /// The selection when the copy started; the copy opens only if it stands.
         selection: Vec<String>,
-    },
-    Persisted {
-        job: String,
-        asset: Asset,
-        artifacts: Vec<String>,
-        handle: Option<String>,
-        result: Result<(), String>,
     },
     Metadata {
         inspect_if_unknown: bool,

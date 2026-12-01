@@ -4,6 +4,7 @@ mod asking;
 mod carbon;
 mod chip;
 mod closing;
+pub(crate) mod compare;
 #[cfg(test)]
 mod control_keys_tests;
 mod controls;
@@ -21,11 +22,12 @@ mod inspector;
 mod milestone_tests;
 pub mod model;
 mod overlays;
+mod overview;
 mod plane_inspector;
-mod preview;
 mod progress;
 pub(crate) mod recipes;
 mod resources;
+mod result;
 pub(crate) mod scans;
 mod series;
 mod shortcuts;
@@ -73,7 +75,10 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         && (creating || matches!(state.files.panel, crate::app::files::Panel::Closed))
         && state.resources.editor.target.is_none()
         && state.ui.inspector_open
-        && !matches!(state.ui.workspace, Workspace::Jobs | Workspace::Recipes)
+        && !matches!(
+            state.ui.workspace,
+            Workspace::Jobs | Workspace::Recipes | Workspace::Overview
+        )
     {
         body = body.child(el().w(1.).h_full().fill(line())).child(
             if let Some(series) = state.active_series() {
@@ -145,6 +150,8 @@ fn main_area(state: &AppState) -> El {
         welcome::welcome(state)
     } else if state.ui.workspace == Workspace::Jobs {
         overlays::jobs_workspace(state)
+    } else if state.ui.workspace == Workspace::Overview {
+        overview::page(state)
     } else if let Some(series) = state.active_series() {
         series::view(state, series)
     } else if state.ui.workspace == Workspace::Scans {
@@ -218,7 +225,7 @@ fn tree_header(state: &AppState) -> El {
 fn project_tree(state: &AppState) -> El {
     let mut tree = col()
         .key("project-tree")
-        .w(228.)
+        .w(256.)
         .h_full()
         .min_h(0.)
         .fill(paper());
@@ -254,40 +261,81 @@ fn project_tree(state: &AppState) -> El {
             })
             .child(listing),
     );
-    if state.model.selection_count() > 1 {
-        tree = tree.child(
-            col()
-                .padding(14.)
-                .gap(8.)
-                .fill(sage())
-                .child(strong(
-                    format!("{} items selected", state.model.selection_count()),
-                    12.,
-                    forest(),
-                ))
-                .child(
-                    action_button(
-                        "batch-run",
-                        "Run them",
-                        false,
-                        true,
-                        UiAction::SetWorkspace(Workspace::Scans),
-                    )
-                    .w_full(),
-                )
-                .child(
-                    action_button(
-                        "batch-reconstruct",
-                        "One operation on them",
-                        false,
-                        true,
-                        UiAction::SetWorkspace(Workspace::Reconstruct),
-                    )
-                    .w_full(),
-                ),
-        );
+    tree.child(ticks_footer(state))
+}
+
+/// What the ticks do: compare the ticked results, or the same result across ticked scans.
+fn ticks_footer(state: &AppState) -> El {
+    use crate::app::compare::Ticked;
+    let footer = col().key("ticks").padding(14.).gap(8.).w_full();
+    let (title, detail) = match state.ticked() {
+        Ticked::Nothing if state.model.assets.len() > 1 => {
+            return footer.child(help("Tick scans or results to compare them."));
+        }
+        Ticked::Nothing => return el(),
+        Ticked::Results(ids) => (format!("Comparing {} results", ids.len()), None),
+        Ticked::Scans(ids) => {
+            let shown = match &state.ui.compare_name {
+                _ if state.ui.workspace == Workspace::Overview => {
+                    Some("Overview shows these scans only.".to_owned())
+                }
+                Some(name) if state.ui.workspace == Workspace::Compare => {
+                    Some(format!("Showing each scan's {name}."))
+                }
+                _ => Some("None of them has a result to compare yet.".to_owned()),
+            };
+            (format!("{} scans ticked", ids.len()), shown)
+        }
+    };
+    let mut footer = footer.fill(sage()).child(
+        row()
+            .gap(8.)
+            .items_center()
+            .child(strong(title, 12., forest()).grow(1.).min_w(0.))
+            .child(
+                quiet_button("clear-ticks", "Clear ticks", false, |s, tx| {
+                    s.dispatch(UiAction::ClearTicks, tx)
+                })
+                .h(28.),
+            ),
+    );
+    if let Some(detail) = detail {
+        footer = footer.child(label(detail, 11.5, ink()).wrap());
     }
-    tree
+    footer
+}
+
+/// A row's tick: ticked rows are compared.
+fn tick_box(state: &AppState, asset: &AssetView) -> El {
+    let ticked =
+        state.model.selection_count() > 1 && state.model.selected_assets.contains(&asset.id);
+    let id = asset.id.clone();
+    el().key(format!("tick-{}", asset.id))
+        .role("checkBox")
+        .label(format!("Tick {}", asset.name))
+        .checked(ticked)
+        .focusable(true)
+        .focus_ring(1.5, 1., forest())
+        .size(18., 18.)
+        .radius(4.)
+        .center()
+        .fill(if ticked { forest() } else { paper() })
+        .border(1., if ticked { forest() } else { line() })
+        .hover(forest().alpha(0.1))
+        .on_press_tx(move |s: &mut AppState, tx| {
+            s.dispatch(
+                UiAction::SelectAsset {
+                    id: id.clone(),
+                    extend: true,
+                },
+                tx,
+            )
+        })
+        .child(if ticked {
+            icon(Icon::Check, 13., paper())
+        } else {
+            el()
+        })
 }
 
 fn asset_subtitle(state: &AppState, asset: &AssetView) -> String {
@@ -428,7 +476,11 @@ fn tree_selection(state: &AppState, id: &str) -> (bool, bool) {
 fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bool) -> El {
     let (active, selected) = tree_selection(state, &asset.id);
     let id = asset.id.clone();
-    let mut name = row().gap(7.).items_center().w_full();
+    let mut name = row()
+        .gap(7.)
+        .items_center()
+        .w_full()
+        .child(tick_box(state, asset));
     if has_children {
         name = name.child(expand_toggle(state, asset));
     }
@@ -504,8 +556,6 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
             true,
             move |s, _| s.ui.confirm_remove = Some(id.clone()),
         ));
-    } else if selected && !renaming && !confirming {
-        name = name.child(icon(Icon::Check, 13., forest()));
     }
     let subtitle = asset_subtitle(state, asset);
     let item = col()
@@ -547,30 +597,10 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
             label(subtitle, 11., if asset.missing { error() } else { muted() })
                 .min_w(0.)
                 .truncate()
-                .pl(if has_children { 47. } else { 22. }),
+                .pl(if has_children { 72. } else { 47. }),
         );
     if confirming {
-        return item.child(
-            row()
-                .gap(6.)
-                .pl(22.)
-                .child(
-                    action_button(
-                        "confirm-remove-asset",
-                        "Remove from project",
-                        true,
-                        true,
-                        UiAction::RemoveAsset(asset.id.clone()),
-                    )
-                    .h(30.),
-                )
-                .child(
-                    quiet_button("cancel-remove-asset", "Cancel", false, |s, _| {
-                        s.ui.confirm_remove = None
-                    })
-                    .h(30.),
-                ),
-        );
+        return item.child(confirm_removal(asset));
     }
     if renaming {
         let valid = !state.ui.rename_draft.text.trim().is_empty();
@@ -597,6 +627,29 @@ fn asset_row(state: &AppState, asset: &AssetView, depth: usize, has_children: bo
         );
     }
     item
+}
+
+/// Remove a row's item from the project, or keep it.
+fn confirm_removal(asset: &AssetView) -> El {
+    row()
+        .gap(6.)
+        .pl(22.)
+        .child(
+            action_button(
+                "confirm-remove-asset",
+                "Remove from project",
+                true,
+                true,
+                UiAction::RemoveAsset(asset.id.clone()),
+            )
+            .h(30.),
+        )
+        .child(
+            quiet_button("cancel-remove-asset", "Cancel", false, |s, _| {
+                s.ui.confirm_remove = None
+            })
+            .h(30.),
+        )
 }
 
 /// One word on the right of a tree row for what needs watching: a running job's progress, a

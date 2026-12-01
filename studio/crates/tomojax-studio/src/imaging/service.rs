@@ -124,7 +124,6 @@ struct Slot {
 pub enum PlanePriority {
     All,
     Main(u32),
-    Curtain([u32; 2]),
 }
 
 impl PlanePriority {
@@ -132,7 +131,6 @@ impl PlanePriority {
         match self {
             Self::All => true,
             Self::Main(main) => slot == main,
-            Self::Curtain(pair) => pair.contains(&slot),
         }
     }
 }

@@ -14,18 +14,23 @@ pub enum Workspace {
     Recipes,
     /// One operation on the selected items, set by its form.
     Reconstruct,
+    /// A result's own page, or any item looked at closely.
     #[default]
     Explore,
+    /// Ticked results side by side.
     Compare,
+    /// Every scan and its results as a table.
+    Overview,
     Jobs,
 }
 impl Workspace {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Scans,
         Self::Recipes,
         Self::Reconstruct,
         Self::Explore,
         Self::Compare,
+        Self::Overview,
         Self::Jobs,
     ];
     pub fn title(self) -> &'static str {
@@ -35,6 +40,7 @@ impl Workspace {
             Self::Reconstruct => "One operation",
             Self::Explore => "Explore",
             Self::Compare => "Compare",
+            Self::Overview => "Overview",
             Self::Jobs => "Jobs",
         }
     }
@@ -111,11 +117,19 @@ impl VolumeMode {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum CompareMode {
+    /// Every compared result at once, in a grid.
     #[default]
-    Pair,
-    Split,
+    SideBySide,
+    /// One result at a time, stepped along a strip or played.
+    Flip,
+    /// One result minus another.
     Difference,
 }
+
+/// The most results compared at once.
+pub const COMPARED: usize = 8;
+/// The imaging slot of the first compared result; the others follow it.
+pub const COMPARE_SLOT: u32 = 20;
 
 /// A scan's geometry as the Scans page edits it.
 #[derive(Default)]
@@ -137,8 +151,6 @@ pub struct UiState {
     pub(crate) stack: crate::app::stack::Draft,
     pub workspace: Workspace,
     pub main_view: PlaneKind,
-    pub preview_array: String,
-    pub preview_span: TextEdit,
     pub tree_open: bool,
     pub inspector_open: bool,
     pub activity: Activity,
@@ -155,15 +167,22 @@ pub struct UiState {
     pub recipe: crate::app::recipes::RecipeEditor,
     pub volume_mode: VolumeMode,
     pub import_copy: bool,
-    pub compare_linked: bool,
     pub compare_plane: PlaneKind,
     pub compare_mode: CompareMode,
+    /// The compared result Flip through shows, by its place in the comparison.
+    pub compare_flip: usize,
+    /// Since when Flip through has been playing.
+    pub compare_playing: Option<std::time::Instant>,
+    /// The two results Difference subtracts, by their places: the first minus the second.
+    pub compare_pair: [usize; 2],
+    /// Across ticked scans, the name of each scan's result to compare.
+    pub compare_name: Option<String>,
+    /// Whether a result's page shows its whole record.
+    pub result_record_open: bool,
+    /// Where Overview runs everything not yet made.
+    pub overview_place: studio_core::recipe::run::Where,
     pub probe: Option<(u32, [f32; 2])>,
     pub compare_cursor: [f32; 2],
-    /// Curtain position in Split mode, as a fraction of the image width from the left.
-    pub compare_split: f32,
-    /// The open result picker in Compare: 0 left, 1 right.
-    pub compare_menu: Option<usize>,
     pub worker_trace: Option<String>,
     pub asset_query: TextEdit,
     pub rename_asset: Option<String>,
@@ -202,8 +221,6 @@ impl Default for UiState {
             stack: Default::default(),
             workspace: Workspace::Explore,
             main_view: PlaneKind::Volume,
-            preview_array: "after".into(),
-            preview_span: TextEdit::new("8"),
             tree_open: true,
             inspector_open: true,
             activity: Activity::Closed,
@@ -216,13 +233,16 @@ impl Default for UiState {
             recipe: Default::default(),
             volume_mode: VolumeMode::Planes,
             import_copy: false,
-            compare_linked: true,
             compare_plane: PlaneKind::Axial,
-            compare_mode: CompareMode::Pair,
+            compare_mode: CompareMode::SideBySide,
+            compare_flip: 0,
+            compare_playing: None,
+            compare_pair: [0, 1],
+            compare_name: None,
+            result_record_open: false,
+            overview_place: studio_core::recipe::run::Where::Queue,
             probe: None,
             compare_cursor: [0.5; 2],
-            compare_split: 0.5,
-            compare_menu: None,
             worker_trace: None,
             asset_query: TextEdit::default(),
             rename_asset: None,
@@ -306,16 +326,15 @@ pub struct UiModel {
     pub jobs: Vec<JobView>,
     pub parameters: Vec<ParameterView>,
     pub validation: crate::app::validation::ValidationView,
-    pub preview: Option<PreviewView>,
     pub backend: BackendView,
     pub planes: BTreeMap<PlaneKind, PlaneView>,
-    pub preview_choices: Vec<(String, String)>,
-    pub compare_left: Option<String>,
-    pub compare_right: Option<String>,
+    /// The results compared, in order: at most `COMPARED`.
+    pub compared: Vec<String>,
     pub comparison_note: Option<String>,
     pub comparison_count: usize,
     pub comparison_index: usize,
-    pub comparison_planes: [Option<PlaneView>; 2],
+    /// Each compared result's shown slice, in the same order.
+    pub comparison_planes: Vec<Option<PlaneView>>,
     pub commands: Vec<CommandView>,
     pub shortcuts: Vec<ShortcutView>,
     pub shortcut_error: Option<String>,
@@ -456,19 +475,6 @@ pub struct JobView {
     pub over_time_limit: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PreviewView {
-    pub operation: String,
-    pub message: String,
-    pub phase: crate::previews::PreviewPhase,
-    pub revision: Option<u64>,
-    pub can_keep: bool,
-    pub has_image: bool,
-    pub index: usize,
-    pub count: Option<usize>,
-    pub center: Option<f64>,
-    pub error_path: Option<String>,
-}
 #[derive(Clone, Debug, Default)]
 pub struct BackendView {
     pub ready: bool,
@@ -628,19 +634,12 @@ pub enum UiAction {
     RemoveAsset(String),
     SetWorkspace(Workspace),
     SetMainView(PlaneKind),
-    SetPreviewArray(String),
     Simulate,
     SetOperation(String),
     QueueOperation(String),
-    RefreshPreview,
-    KeepPreview,
-    CancelPreview,
-    StopPreview(crate::previews::PreviewKind),
     CancelFileTask(String),
     CancelImageRead(u32),
     SessionStartup(bool),
-    SetPreviewIndex(usize),
-    SetPreviewCenter(f64),
     OpenStack,
     StackRole(bool),
     /// Something done on the Scans page: the run sentence, Run, a result.
@@ -712,17 +711,23 @@ pub enum UiAction {
     SetOnlyBox(bool),
     SetDensity(f32),
     SetLighting(f32),
-    SwapComparison,
     ComparePlane(PlaneKind),
     CompareMode(CompareMode),
-    SetCompareSplit(f32),
+    /// Show this compared result in Flip through.
+    CompareFlip(usize),
+    /// Play Flip through, or stop it.
+    ComparePlay(bool),
+    /// Subtract the second of these compared results from the first.
+    CompareDifference([usize; 2]),
+    /// Across ticked scans, compare each scan's result of this name.
+    CompareName(String),
+    /// Untick everything.
+    ClearTicks,
+    /// Run everything Overview shows as not yet made.
+    OverviewRun,
     SetExportFormat(String),
     QueueExport,
     RemoveMeasurement(String),
-    SetCompareLeft(String),
-    SetCompareRight(String),
-    CompareSelection,
-    SetCompareLinked(bool),
     SetInspectTool(InspectTool),
     /// Pointer positions within the fitted unzoomed image extent; root inverts display zoom/pan.
     MeasureDrag {

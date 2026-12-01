@@ -403,7 +403,6 @@ impl AppState {
                 // The worker still reads stored planes, so the panes keep their pictures and
                 // navigation goes on. Only what the executor made (previews, live frames) goes.
                 self.live.disconnected();
-                self.disconnect_interactive();
             }
             // The connection stops on this; its banner offers to set up TomoJAX.
             ExecutorState::Refused(detail) => {

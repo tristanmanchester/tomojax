@@ -63,8 +63,16 @@ pub enum RunAction {
     StopAfter(Option<String>),
     SetPlace(Where),
     Start,
-    /// Show a result in Explore.
+    /// Show a result on its page.
     Open(String),
+    /// Run the whole scan with the settings that made this result.
+    WholeLike(String),
+    /// Make the settings that made this result its scan's recipe.
+    AdoptSettings(String),
+    /// Ask whether to delete this result and its file; `None` keeps it.
+    AskDelete(Option<String>),
+    /// Delete this result and its file.
+    Delete(String),
 }
 
 /// What Run would make now: the new results, how many asked for are made already, and
@@ -107,10 +115,11 @@ impl AppState {
             RunAction::StopAfter(step) => self.ui.run.stop_after = step,
             RunAction::SetPlace(place) => self.ui.run.place = place,
             RunAction::Start => self.start_run()?,
-            RunAction::Open(id) => {
-                self.activate(id);
-                self.set_workspace(Workspace::Explore);
-            }
+            RunAction::Open(id) => self.show_result(id),
+            RunAction::WholeLike(id) => self.run_whole_like(&id)?,
+            RunAction::AdoptSettings(id) => self.adopt_settings(&id)?,
+            RunAction::AskDelete(id) => self.ui.confirm_remove = id,
+            RunAction::Delete(id) => self.delete_result(&id)?,
         }
         Ok(())
     }
@@ -197,7 +206,7 @@ impl AppState {
     }
 
     /// The keys of results that exist or are being made, so a run makes only what is new.
-    fn known_keys(&self) -> std::collections::BTreeSet<String> {
+    pub(super) fn known_keys(&self) -> std::collections::BTreeSet<String> {
         let Some(project) = &self.project else {
             return Default::default();
         };
@@ -217,18 +226,35 @@ impl AppState {
     /// The runs the sentence asks for: one for each recipe the scans it applies to pick.
     /// The step to stop after carries over to another recipe by its operation.
     fn sentence(&self) -> Result<Vec<Run>, String> {
-        let doc = &self.project.as_ref().ok_or("Open a project")?.document;
         let page = self.page_scan().and_then(|s| self.scan_recipe(s));
-        let stop_operation = self
+        let stop = self
             .ui
             .run
             .stop_after
             .as_ref()
             .and_then(|id| page?.step(id))
             .map(|s| s.operation.clone());
-        let extent = self.run_extent()?;
+        self.sentence_for(
+            self.run_scans(),
+            self.run_extent()?,
+            stop.as_deref(),
+            self.ui.run.place,
+        )
+    }
+
+    /// Runs over `scans`, one for each recipe they pick: `extent` of each, stopping after
+    /// the step that does `stop`, if any.
+    pub(super) fn sentence_for(
+        &self,
+        scans: Vec<String>,
+        extent: Extent,
+        stop: Option<&str>,
+        place: Where,
+    ) -> Result<Vec<Run>, String> {
+        let doc = &self.project.as_ref().ok_or("Open a project")?.document;
+        let stop_operation = stop;
         let mut runs: Vec<Run> = vec![];
-        for id in self.run_scans() {
+        for id in scans {
             let scan = doc.asset(&id).ok_or("A scan is missing")?;
             let recipe = self
                 .scan_recipe(scan)
@@ -237,14 +263,14 @@ impl AppState {
                 run.scans.push(id);
                 continue;
             }
-            let stop = stop_operation.as_ref().and_then(|op| {
+            let stop = stop_operation.and_then(|op| {
                 recipe
                     .steps
                     .iter()
-                    .find(|s| &s.operation == op)
+                    .find(|s| s.operation == op)
                     .map(|s| s.id.clone())
             });
-            runs.push(Run::new(recipe, vec![id], extent, stop, self.ui.run.place));
+            runs.push(Run::new(recipe, vec![id], extent, stop, place));
         }
         if runs.is_empty() {
             return Err("Select a scan to run".into());
@@ -273,7 +299,12 @@ impl AppState {
     }
 
     /// What `run` makes of one scan, under job `job`.
-    fn expansion(&self, run: &Run, scan: &Asset, job: &str) -> Result<Expansion, String> {
+    pub(super) fn expansion(
+        &self,
+        run: &Run,
+        scan: &Asset,
+        job: &str,
+    ) -> Result<Expansion, String> {
         let project = self.project.as_ref().ok_or("Open a project")?;
         if let Some(missing) = super::scan_facts::geometry_missing(scan) {
             return Err(format!("{}: {missing}", scan.name));
@@ -379,7 +410,7 @@ impl AppState {
                 continue;
             }
             job.name = format!("Run · {}", scan.name);
-            job.recipe_name = self.scan_recipe(scan).map(|r| r.name.clone());
+            job.recipe_name = Some(run.recipe.name.clone());
             job.run = Some(run.id.clone());
             job.planned = expansion.results;
             let session = run.place == Where::Session;
@@ -443,9 +474,7 @@ impl AppState {
                     asset: planned.asset.clone(),
                     job: (planned.asset.is_none() && job.status.active()).then(|| job.id.clone()),
                     made: asset.map(|a| a.created),
-                    bytes: asset
-                        .and_then(|a| a.volume().or(a.projections()))
-                        .map(|v| 4 * v.shape.iter().product::<usize>() as u64),
+                    bytes: asset.and_then(super::result::result_size),
                 });
             }
         }
@@ -473,9 +502,7 @@ impl AppState {
                 asset: Some(asset.id.clone()),
                 job: None,
                 made: Some(asset.created),
-                bytes: asset
-                    .volume()
-                    .map(|v| 4 * v.shape.iter().product::<usize>() as u64),
+                bytes: super::result::result_size(asset),
             });
         }
         let mut seen = std::collections::HashMap::<String, usize>::new();
@@ -566,7 +593,7 @@ fn ends_corrected(steps: &[studio_core::recipe::record::MadeStep]) -> bool {
 
 /// About how many bytes a planned result of `scan` takes as 32-bit values: detector rows of
 /// every view when it stops at a correction, else slices of the detector's width squared.
-fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
+pub(super) fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
     let shape = &scan.projections()?.shape;
     let [views, rows, columns] =
         [*shape.first()?, *shape.get(1)?, *shape.get(2)?].map(|n| n as u64);
@@ -584,7 +611,6 @@ fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
     Some(4 * rows * across)
 }
 
-/// "Complete", or the step a result stops after.
 /// A name as a key: lower case, with each run of other characters made one dash.
 pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
@@ -598,6 +624,7 @@ pub(crate) fn slug(name: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
+/// "Complete", or the step a result stops after.
 pub(crate) fn how_far(row: &ResultRow) -> String {
     row.stopped_after
         .as_ref()

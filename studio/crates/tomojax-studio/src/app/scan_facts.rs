@@ -29,27 +29,6 @@ impl AppState {
             .map_or(stored, |samples| samples as usize)
     }
 
-    /// A scan as a run opens it: the file's open settings with what describes the scan on top.
-    pub(super) fn opened_with_load(
-        &self,
-        mut input: project::CapturedInput,
-    ) -> project::CapturedInput {
-        if let Some(scan) = self
-            .project
-            .as_ref()
-            .and_then(|p| p.document.asset(&input.asset))
-        {
-            input.open_parameters = scan.opened();
-        }
-        input
-    }
-
-    /// The detector column a centre offset in pixels falls on for the active scan.
-    pub(crate) fn centre_column(&self, offset: f64) -> Option<f64> {
-        let (columns, _) = detector_columns(self.active_scan()?)?;
-        Some((columns as f64 - 1.) / 2. - offset)
-    }
-
     /// The detector column the latest run that aligned the scan found its centre of rotation
     /// at.
     pub(crate) fn found_centre(&self, scan: &Asset) -> Option<f64> {

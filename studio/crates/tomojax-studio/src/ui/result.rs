@@ -1,0 +1,324 @@
+//! A result's own panel: what it is, what made it, read from the result's record, and what
+//! to do next with it.
+use rune::{El, col, row};
+use serde_json::Value;
+use studio_core::recipe::record::Record;
+
+use super::controls::*;
+use super::model::*;
+use super::tokens::*;
+use crate::AppState;
+use crate::app::scans::{RunAction, step_title};
+use crate::project::Asset;
+
+fn act(action: RunAction) -> UiAction {
+    UiAction::Run(action)
+}
+
+/// The panel at the top of a result's inspector.
+pub(crate) fn panel(state: &AppState, result: &Asset) -> El {
+    let Some(record) = &result.made else {
+        return rune::el();
+    };
+    let size = crate::app::result::result_size(result);
+    let mut body = col()
+        .key("result-panel")
+        .gap(18.)
+        .w_full()
+        .child(section("This result", facts(state, result, record, size)))
+        .child(section("Settings that made it", settings(record)));
+    if state.ui.result_record_open {
+        body = body.child(everything(state, result, record));
+    }
+    body = body.child(
+        quiet_button(
+            "result-record",
+            if state.ui.result_record_open {
+                "Hide the full record"
+            } else {
+                "View everything that made this"
+            },
+            false,
+            |s, _| s.ui.result_record_open = !s.ui.result_record_open,
+        )
+        .w_full(),
+    );
+    if !record.extent.is_whole() {
+        body = body.child(whole_scan(state, result));
+    }
+    body.child(actions(state, result, size))
+}
+
+fn facts(state: &AppState, result: &Asset, record: &Record, size: Option<u64>) -> El {
+    let scan = state.result_scan(result);
+    let rows = state
+        .scan_results(scan.unwrap_or(result))
+        .into_iter()
+        .find(|r| r.asset.as_deref() == Some(result.id.as_str()));
+    let made = match record.took {
+        Some(ms) => format!(
+            "{}, in {}",
+            super::when(result.created),
+            super::time_left(ms as f64 / 1000.)
+        ),
+        None => super::when(result.created),
+    };
+    let mut facts = col()
+        .gap(8.)
+        .w_full()
+        .child(property(
+            "How much",
+            record.extent.words(rows.as_ref().is_some_and(|r| r.rows)),
+        ))
+        .child(property(
+            "How far",
+            rows.as_ref()
+                .map_or_else(|| "Complete".into(), crate::app::scans::how_far),
+        ))
+        .child(property("Made", made));
+    if let Some(on) = where_it_ran(record) {
+        facts = facts.child(property("On", on));
+    }
+    if let Some(size) = size {
+        facts = facts.child(property("Size", super::files::file_size(size)));
+    }
+    facts
+}
+
+/// Where a run happened, in words: the Slurm partition and GPUs, or the devices it used.
+fn where_it_ran(record: &Record) -> Option<String> {
+    if let Some(resources) = &record.resources {
+        let mut parts = vec![];
+        if let Some(partition) = &resources.partition {
+            parts.push(partition.clone());
+        }
+        match resources.gpus {
+            Some(1) => parts.push("1 GPU".into()),
+            Some(n) => parts.push(format!("{n} GPUs")),
+            None => {}
+        }
+        if !parts.is_empty() {
+            return Some(parts.join(" · "));
+        }
+    }
+    match record.devices.len() {
+        0 => None,
+        1 => Some(record.devices[0].clone()),
+        n => Some(format!("{n} devices")),
+    }
+}
+
+/// Each step the result went through and the way it was done.
+fn settings(record: &Record) -> El {
+    let mut list = col().gap(8.).w_full();
+    for step in &record.steps {
+        let way = if step.settings.is_null() {
+            "Skipped".to_owned()
+        } else {
+            step.way.clone()
+        };
+        list = list.child(property(&step_title(&step.operation), way));
+    }
+    list
+}
+
+/// The whole record: every setting of every step, what was found, the versions, where and
+/// when it ran, and the file.
+fn everything(state: &AppState, result: &Asset, record: &Record) -> El {
+    let mut body = col().key("result-everything").gap(14.).w_full();
+    for (place, step) in record.steps.iter().enumerate() {
+        let mut lines = col().gap(6.).w_full();
+        match &step.settings {
+            Value::Null => lines = lines.child(help("Skipped in this result.")),
+            Value::Object(fields) if fields.is_empty() => {
+                lines = lines.child(help("TomoJAX's own choices for this scan."));
+            }
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    lines = lines.child(property_wrap(&words(name), plain(value)));
+                }
+            }
+            other => lines = lines.child(property_wrap("Settings", plain(other))),
+        }
+        body = body.child(
+            col()
+                .gap(6.)
+                .w_full()
+                .child(strong(
+                    format!(
+                        "{} {} · {}",
+                        place + 1,
+                        step_title(&step.operation),
+                        step.way
+                    ),
+                    12.,
+                    ink(),
+                ))
+                .child(lines),
+        );
+    }
+    let found: Vec<(String, String)> = record
+        .found
+        .as_object()
+        .into_iter()
+        .flat_map(|by_line| by_line.values())
+        .filter_map(Value::as_object)
+        .flat_map(|summary| summary.iter())
+        .filter(|(_, v)| v.is_number() || v.is_string() || v.is_boolean())
+        .map(|(name, value)| (words(name), plain(value)))
+        .collect();
+    if !found.is_empty() {
+        let mut lines = col().gap(6.).w_full();
+        for (name, value) in found {
+            lines = lines.child(property(&name, value));
+        }
+        body = body.child(section("Found for this scan", lines));
+    }
+    let mut when = col().gap(6.).w_full();
+    if let Some(started) = record.started {
+        when = when.child(property("Started", super::when(started)));
+    }
+    if let Some(ms) = record.took {
+        when = when.child(property("Took", super::time_left(ms as f64 / 1000.)));
+    }
+    if let Some(on) = where_it_ran(record) {
+        when = when.child(property("On", on));
+    }
+    if let Some(version) = record.versions["tomojax"].as_str() {
+        when = when.child(property("TomoJAX", version));
+    }
+    if let Some(project) = &state.project {
+        when = when.child(property_wrap(
+            "File",
+            project
+                .resolve(&result.path)
+                .lexical()
+                .display()
+                .to_string(),
+        ));
+    }
+    body.child(section("Where and when", when))
+}
+
+/// A setting's name as words: `max_iterations` reads "Max iterations".
+fn words(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut chars = spaced.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// A value without JSON's quotes and brackets where it has none of its own.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(n) => n
+            .as_f64()
+            .map_or_else(|| n.to_string(), super::compact_number),
+        Value::Array(items) => items.iter().map(plain).collect::<Vec<_>>().join(", "),
+        other => other.to_string(),
+    }
+}
+
+/// For a trial: what the whole scan like it costs, and the button that runs it.
+fn whole_scan(state: &AppState, result: &Asset) -> El {
+    let (took, bytes) = state.whole_like_cost(&result.id);
+    let cost = match (took, bytes) {
+        (Some(ms), Some(bytes)) => format!(
+            "The whole scan with these settings takes about {} and writes about {}.",
+            super::time_left(ms as f64 / 1000.),
+            super::files::file_size(bytes)
+        ),
+        (None, Some(bytes)) => format!(
+            "The whole scan with these settings writes about {}.",
+            super::files::file_size(bytes)
+        ),
+        _ => "Runs the whole scan with exactly these settings.".to_owned(),
+    };
+    let id = result.id.clone();
+    col()
+        .key("whole-scan")
+        .gap(10.)
+        .w_full()
+        .padding(14.)
+        .radius(8.)
+        .fill(sage())
+        .child(label(cost, 12., ink()).wrap())
+        .child(
+            button(
+                "run-whole-like",
+                "Run the whole scan like this",
+                true,
+                true,
+                move |s, tx| s.dispatch(act(RunAction::WholeLike(id.clone())), tx),
+            )
+            .w_full(),
+        )
+}
+
+fn actions(state: &AppState, result: &Asset, size: Option<u64>) -> El {
+    let id = result.id.clone();
+    let delete = match size {
+        Some(size) => format!("Delete · {}", super::files::file_size(size)),
+        None => "Delete".to_owned(),
+    };
+    let mut actions = col().gap(8.).w_full().child(
+        button(
+            "adopt-settings",
+            "Use these settings as the recipe",
+            false,
+            true,
+            {
+                let id = id.clone();
+                move |s, tx| s.dispatch(act(RunAction::AdoptSettings(id.clone())), tx)
+            },
+        )
+        .w_full(),
+    );
+    if state.ui.confirm_remove.as_deref() == Some(result.id.as_str()) {
+        return actions.child(
+            col()
+                .key("confirm-delete")
+                .role("alertdialog")
+                .gap(8.)
+                .w_full()
+                .child(
+                    label(
+                        format!(
+                            "Delete {} and its file? This cannot be undone.",
+                            result.name
+                        ),
+                        12.,
+                        ink(),
+                    )
+                    .wrap(),
+                )
+                .child(
+                    row()
+                        .gap(8.)
+                        .child(
+                            button("delete-result", "Delete", true, true, {
+                                let id = id.clone();
+                                move |s, tx| s.dispatch(act(RunAction::Delete(id.clone())), tx)
+                            })
+                            .grow(1.),
+                        )
+                        .child(
+                            quiet_button("keep-result", "Keep it", false, |s, tx| {
+                                s.dispatch(act(RunAction::AskDelete(None)), tx)
+                            })
+                            .grow(1.),
+                        ),
+                ),
+        );
+    }
+    actions = actions.child(
+        quiet_button("ask-delete-result", &delete, false, move |s, tx| {
+            s.dispatch(act(RunAction::AskDelete(Some(id.clone()))), tx)
+        })
+        .w_full(),
+    );
+    actions
+}

@@ -53,10 +53,9 @@ impl AppState {
         self.imports.clear();
         self.imaging.invalidate();
         self.imaging.detach();
-        self.previews.reset();
+        self.opened.reset();
         self.live.clear();
         self.validation.reset();
-        self.preview_context = Default::default();
         self.image_key.clear();
         self.last_context = Value::Null;
         self.demo = Demo::Off;

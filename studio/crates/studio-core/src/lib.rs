@@ -9,9 +9,9 @@
 pub mod agents;
 pub mod connection;
 pub mod engine;
+pub mod opened;
 pub mod operations;
 pub mod pixels;
-pub mod previews;
 pub mod progress;
 pub mod project;
 pub mod protocol;

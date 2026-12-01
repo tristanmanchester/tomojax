@@ -2,7 +2,7 @@
 use super::*;
 
 /// `main` is the large, zoomable pane; others name their slider after their plane.
-pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El {
+pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El {
     let info = state.model.planes.get(&kind);
     if kind == PlaneKind::Volume {
         let progress = state.imaging.volume_progress(8);
@@ -39,8 +39,12 @@ pub(super) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
         0.
     };
     let caption = if state.ui.workspace == Workspace::Compare {
-        state.model.comparison_planes[0]
-            .as_ref()
+        state
+            .model
+            .comparison_planes
+            .iter()
+            .flatten()
+            .next()
             .map_or("", |p| p.quality.as_str())
     } else {
         info.map_or("", |p| p.quality.as_str())

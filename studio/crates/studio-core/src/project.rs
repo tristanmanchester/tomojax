@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::protocol::{ArrayDescriptor, Provenance};
 use crate::sync::Locked;
 use crate::worker_path::WorkerPath;
-pub use job::{Job, KeptPreviewContext};
+pub use job::Job;
 mod files;
 mod job;
 mod manifest;
@@ -337,11 +337,19 @@ impl CapturedInput {
     }
 }
 
+fn compared<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let ids: Vec<Option<String>> = Deserialize::deserialize(d)?;
+    Ok(ids.into_iter().flatten().collect())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Workspace {
     pub active: Option<String>,
     pub selected: BTreeSet<String>,
-    pub compare: [Option<String>; 2],
+    /// The results compared side by side, in order. A version 3 project saved two places,
+    /// either of them empty.
+    #[serde(deserialize_with = "compared")]
+    pub compare: Vec<String>,
     pub view: String,
     pub workspace: String,
     pub indices: [usize; 3],
@@ -1010,10 +1018,6 @@ mod tests {
             job.telemetry
                 .apply("alignment-request", &serde_json::from_value(value).unwrap());
         }
-        job.kept_preview = Some(KeptPreviewContext {
-            request: "preview-request".into(),
-            revision: 3,
-        });
         project.document.jobs.push(job);
         project.changed().unwrap();
         project.flush().unwrap();
@@ -1038,7 +1042,6 @@ mod tests {
             job.telemetry.notes[0].message,
             "Lengths are uncalibrated pixels"
         );
-        assert_eq!(job.kept_preview.as_ref().unwrap().revision, 3);
     }
 
     #[test]

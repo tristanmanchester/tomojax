@@ -56,13 +56,6 @@ fn draw_native_viewport(mut state: AppState, path: &Path, size: &str, scale: &st
         {
             tx.focus(control.clone(), true);
             tx.scroll_into_view(format!("validation-field-{control}"));
-        } else if state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.count.is_some())
-        {
-            tx.scroll_into_view("preview-index");
         }
         false
     });
@@ -89,52 +82,6 @@ fn draw_native_viewport(mut state: AppState, path: &Path, size: &str, scale: &st
     assert!(path.is_file(), "native evidence was not rendered");
 }
 use crate::project::JobStatus;
-
-#[test]
-fn preview_job_controls_target_the_worker_job_instead_of_a_local_keep_copy() {
-    let mut state = AppState::init();
-    state.model.jobs = vec![
-        JobView {
-            id: "keep-copy".into(),
-            status: crate::ui::model::JobStatus::Running,
-            ..Default::default()
-        },
-        JobView {
-            id: "device-run".into(),
-            status: crate::ui::model::JobStatus::Paused,
-            ..Default::default()
-        },
-    ];
-    state.model.jobs[1].can_pause = true;
-    assert_eq!(state.preview_blocker().unwrap().id, "device-run");
-    state.model.jobs[1].can_pause = false;
-    assert!(
-        state.preview_blocker().is_none(),
-        "a local copy does not hold the numerical device"
-    );
-}
-
-#[test]
-fn kept_preview_elapsed_identifies_save_time() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut state = AppState::init();
-    let mut project = Project::open(directory.path(), true).unwrap();
-    let mut job = crate::project::Job::new("slice", json!({}), vec![]);
-    job.started = Some(1000);
-    job.finished = Some(1120);
-    job.status = JobStatus::Completed;
-    let mut kept = job.clone();
-    kept.id = "kept-preview".into();
-    kept.kept_preview = Some(crate::project::KeptPreviewContext {
-        request: "preview-1".into(),
-        revision: 2,
-    });
-    project.document.jobs = vec![job, kept];
-    state.project = Some(project);
-    state.refresh_model();
-    assert_eq!(state.model.jobs[0].elapsed.as_deref(), Some("0.1 s"));
-    assert_eq!(state.model.jobs[1].elapsed.as_deref(), Some("save 0.1 s"));
-}
 
 fn registered_projection_fixture() -> (tempfile::TempDir, AppState) {
     use std::io::Write;
@@ -232,42 +179,6 @@ fn default_sinogram_uses_the_central_row_and_preserves_an_explicit_row() {
     state.restore_workspace(&context);
     state.refresh_images();
     assert_eq!(state.ui.display.sinogram_row, 0);
-}
-
-#[test]
-fn worker_disconnect_unbinds_temporary_preview_files() {
-    let (_directory, mut state) = registered_projection_fixture();
-    let array = state.project.as_ref().unwrap().document.assets[0]
-        .projections()
-        .unwrap()
-        .clone();
-    state.set_operation("correction_preview", None);
-    state.ui.workspace = Workspace::Reconstruct;
-    state.preview_context.active = Some(crate::previews::PreviewKind::Corrections);
-    state.preview_context.shown = super::previewing::Shown::Result {
-        request: "preview-1".into(),
-        arrays: [("after".into(), array)].into(),
-    };
-    state.preview_context.signature = "old-worker-session".into();
-    state.model.preview = Some(PreviewView {
-        operation: "correction_preview".into(),
-        has_image: true,
-        can_keep: true,
-        ..Default::default()
-    });
-    state.refresh_images();
-    state.engine_event(EngineEvent::Disconnected {
-        code: Some(1),
-        reason: "Test worker exited".into(),
-        unfinished: vec![],
-    });
-    assert!(state.preview_context.shown.arrays().is_none());
-    assert!(state.preview_context.signature.is_empty());
-    assert!(state.model.preview.is_none());
-    assert!(
-        state.imaging.plane(4).is_none(),
-        "navigation must not reuse a descriptor from the closed session"
-    );
 }
 
 #[test]
@@ -390,55 +301,51 @@ fn ramp_volume(directory: &Path, name: &str, depth: usize) -> Asset {
 }
 
 #[test]
-fn a_volume_chosen_while_a_step_previews_opens_on_its_middle_slices() {
+fn a_chosen_volume_opens_on_its_middle_slices() {
     let directory = tempfile::tempdir().unwrap();
     let volume = ramp_volume(directory.path(), "result", 6);
     let id = volume.id.clone();
     let mut state = AppState::init();
     state.project = Some(Project::open(directory.path(), true).unwrap());
     state.project.as_mut().unwrap().document.assets = vec![volume];
-    // Reconstruct's slice preview was showing when the result was chosen.
-    state.preview_context.active = Some(crate::previews::PreviewKind::Slice);
     state.activate(id);
     assert_eq!(state.ui.display.indices, [3, 2, 2]);
 }
 
 #[test]
-fn compared_volumes_of_different_depth_show_the_same_slice() {
+fn a_trial_beside_a_whole_volume_shows_the_same_place_in_the_scan() {
     let directory = tempfile::tempdir().unwrap();
-    let left = ramp_volume(directory.path(), "deep", 6);
-    let right = ramp_volume(directory.path(), "shallow", 3);
+    let whole = ramp_volume(directory.path(), "whole", 6);
+    let mut trial = ramp_volume(directory.path(), "trial", 3);
+    // The trial holds slices 2 to 4 of the scan.
+    trial.arrays.get_mut("volume").unwrap().axes[0].coordinates =
+        crate::protocol::Coordinates::Uniform {
+            origin: 2.,
+            spacing: 1.,
+        };
     let mut state = AppState::init();
     state.project = Some(Project::open(directory.path(), true).unwrap());
-    state.model.compare_left = Some(left.id.clone());
-    state.model.compare_right = Some(right.id.clone());
-    state.project.as_mut().unwrap().document.assets = vec![left, right];
+    state.model.compared = vec![whole.id.clone(), trial.id.clone()];
+    state.project.as_mut().unwrap().document.assets = vec![whole, trial];
     state.ui.workspace = Workspace::Compare;
-    // The shared slice count is known from the registrations before any image loads.
-    assert_eq!(state.compared_count(0), Some(3));
-    state.ui.display.indices[0] = 5;
+    // The slider steps through the first volume's slices, known before any image loads.
+    assert_eq!(state.compared_count(0), Some(6));
+    assert_eq!(state.compared_slices(0, 3), [Some(3), Some(1)]);
+    assert_eq!(state.compared_slices(0, 0), [Some(0), None]);
+    state.ui.display.indices[0] = 3;
     state.refresh_images();
+    let [whole, trial] = [0, 1].map(AppState::compare_slot);
     drive(&mut state, |state| {
-        state.imaging.plane(6).is_some_and(|p| p.lossless)
-            && state.imaging.plane(7).is_some_and(|p| p.lossless)
+        state.imaging.plane(whole).is_some_and(|p| p.lossless)
+            && state.imaging.plane(trial).is_some_and(|p| p.lossless)
     });
-    // The shared index stops at the shallower volume's last slice on both sides.
-    for slot in [6, 7] {
-        let plane = state.imaging.plane(slot).unwrap();
-        assert_eq!(plane.index, 2, "slot {slot}");
-        assert_eq!(plane.statistics.max, 2.);
-    }
-    assert_eq!(state.model.comparison_index, 2);
-    assert_eq!(state.model.comparison_count, 3);
-    assert_eq!(
-        state.ui.display.indices[0], 2,
-        "the next step starts from the shown slice"
-    );
-    // Outside Compare, the shorter compared volume no longer limits the slice.
-    state.ui.workspace = Workspace::Explore;
-    state.ui.display.indices[0] = 4;
+    assert_eq!(state.imaging.plane(whole).unwrap().index, 3);
+    assert_eq!(state.imaging.plane(trial).unwrap().index, 1);
+    // Away from the trial's slices its pane has nothing to show.
+    state.ui.display.indices[0] = 0;
     state.refresh_images();
-    assert_eq!(state.ui.display.indices[0], 4);
+    assert!(state.compared_slice_missing(1));
+    assert!(state.imaging.plane(trial).is_none());
 }
 
 #[test]
@@ -518,45 +425,6 @@ fn switching_projects_saves_the_latest_workspace_or_stays() {
 }
 
 #[test]
-fn a_finished_job_activates_its_result_only_while_its_inputs_are_selected() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut state = AppState::init();
-    state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
-    let first = ramp_volume(directory.path(), "first", 2);
-    let second = ramp_volume(directory.path(), "second", 2);
-    let project = state.project.as_mut().unwrap();
-    project.document.assets = vec![first.clone(), second.clone()];
-    let mut jobs = Vec::new();
-    for _ in 0..2 {
-        let job = project::Job::new(
-            "reconstruct",
-            json!({}),
-            vec![project.capture(&first.id).unwrap()],
-        );
-        jobs.push(job.id.clone());
-        project.document.jobs.push(job);
-    }
-    // The user has moved on to the second scan: its draft keeps its input.
-    state.model.selected_assets = [second.id.clone()].into();
-    state.model.active_asset = Some(second.id.clone());
-    state.complete_asset(&jobs[0], ramp_volume(directory.path(), "result-a", 2));
-    assert_eq!(
-        state.model.active_asset.as_deref(),
-        Some(second.id.as_str())
-    );
-    // While the job's own input is still selected, its result opens.
-    state.model.selected_assets = [first.id.clone()].into();
-    state.model.active_asset = Some(first.id.clone());
-    let result = ramp_volume(directory.path(), "result-b", 2);
-    let result_id = result.id.clone();
-    state.complete_asset(&jobs[1], result);
-    assert_eq!(
-        state.model.active_asset.as_deref(),
-        Some(result_id.as_str())
-    );
-}
-
-#[test]
 fn header_metadata_keeps_worker_registered_arrays() {
     let directory = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
@@ -600,22 +468,6 @@ fn header_metadata_keeps_worker_registered_arrays() {
     });
     let asset = state.project.as_ref().unwrap().document.asset(&id).unwrap();
     assert_eq!(asset.kind, "scan");
-}
-
-#[test]
-fn projects_are_not_switched_while_a_kept_preview_is_being_copied() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut state = AppState::init();
-    state
-        .open_project(&directory.path().join("first"), true)
-        .unwrap();
-    let mut job = project::Job::new("slice", json!({}), vec![]);
-    job.status = JobStatus::Running;
-    state.project.as_mut().unwrap().document.jobs.push(job);
-    let error = state
-        .open_project(&directory.path().join("second"), true)
-        .unwrap_err();
-    assert!(error.contains("active work"), "{error}");
 }
 
 #[test]
@@ -774,7 +626,7 @@ fn a_copied_import_opens_with_its_own_kind_and_a_fresh_window() {
     let id = scan.id.clone();
     let selection = state.selected_inputs();
     state.local_event(LocalEvent::Copied {
-        asset: scan,
+        asset: Box::new(scan),
         result: Ok(copy),
         selection,
     });
@@ -789,7 +641,7 @@ fn a_copied_import_opens_with_its_own_kind_and_a_fresh_window() {
     state.model.selected_assets.clear();
     state.model.active_asset = None;
     state.local_event(LocalEvent::Copied {
-        asset: Asset::input(other.clone(), true),
+        asset: Box::new(Asset::input(other.clone(), true)),
         result: Ok(other),
         selection: started,
     });
@@ -832,7 +684,7 @@ fn compare_reopens_on_its_plane_and_mode() {
     state.ui.compare_mode = CompareMode::Difference;
     let context = state.capture_workspace();
     state.ui.compare_plane = PlaneKind::Axial;
-    state.ui.compare_mode = CompareMode::Pair;
+    state.ui.compare_mode = CompareMode::SideBySide;
     state.restore_workspace(&context);
     assert_eq!(state.ui.compare_plane, PlaneKind::Coronal);
     assert_eq!(state.ui.compare_mode, CompareMode::Difference);
@@ -1109,148 +961,7 @@ fn real_application_submits_captured_jobs_persists_results_and_reopens_context()
     assert!(
         matches!(&volume.storage,crate::protocol::Storage::Hdf5{path,..} if !Path::new(path).is_absolute())
     );
-    let source_id = project.document.assets[0].id.clone();
     let volume_id = project.document.assets[1].id.clone();
-    // These products have no savable reconstruction handle. Their pixels and
-    // coordinate vectors must survive the worker session as registered arrays.
-    for (operation, parameters) in [
-        ("slice", json!({"axis":"y","index":8,"method":"fourier"})),
-        (
-            "center_sweep",
-            json!({"axis":"z","index":8,"centers":[-1.0,0.0,1.0],"method":"fourier"}),
-        ),
-        ("region_preview", json!({})),
-    ] {
-        let preview_source = if operation == "region_preview" {
-            state.set_operation("simulate",Some(&json!({"phantom":"lamino_disk","size":16,"n_views":24,"geometry":"lamino","tilt":36.0,"seed":5})));
-            state.queue_operation("simulate").unwrap();
-            drive(&mut state, |s| {
-                s.project
-                    .as_ref()
-                    .unwrap()
-                    .document
-                    .jobs
-                    .iter()
-                    .all(|job| !job.status.active())
-                    && s.metadata_pending == 0
-            });
-            let project = state.project.as_ref().unwrap();
-            let job = project.document.jobs.last().unwrap();
-            assert_eq!(
-                job.status,
-                JobStatus::Completed,
-                "laminography source: {:?}",
-                job.error
-            );
-            job.result.clone().unwrap()
-        } else {
-            source_id.clone()
-        };
-        state.model.active_asset = Some(preview_source.clone());
-        state.model.selected_assets = [preview_source].into_iter().collect();
-        state.set_operation(operation, Some(&parameters));
-        let jobs_before = state.project.as_ref().unwrap().document.jobs.len();
-        state.queue_operation(operation).unwrap();
-        drive(&mut state, |s| {
-            s.model
-                .preview
-                .as_ref()
-                .is_some_and(|preview| preview.can_keep)
-        });
-        assert_eq!(
-            state.project.as_ref().unwrap().document.jobs.len(),
-            jobs_before,
-            "interactive edits must not create durable jobs"
-        );
-        state.keep_interactive().unwrap();
-        drive(&mut state, |s| {
-            s.project
-                .as_ref()
-                .unwrap()
-                .document
-                .jobs
-                .iter()
-                .all(|job| !job.status.active())
-        });
-        let project = state.project.as_ref().unwrap();
-        let job = project.document.jobs.last().unwrap();
-        assert_eq!(
-            job.status,
-            JobStatus::Completed,
-            "{operation}: {:?}",
-            job.error
-        );
-        let asset = project
-            .document
-            .asset(job.result.as_ref().unwrap())
-            .unwrap();
-        assert!(project.resolve(&asset.path).lexical().is_file());
-        for array in asset.arrays.values() {
-            assert!(
-                matches!(&array.storage,crate::protocol::Storage::Npy{path,artifact:None} if !Path::new(path).is_absolute()&&project.resolve_storage(Path::new(path)).is_file())
-            );
-        }
-        let expected = if operation == "slice" {
-            PlaneKind::Coronal
-        } else {
-            PlaneKind::Axial
-        };
-        assert_eq!(state.ui.main_view, expected);
-        drive(&mut state, |s| s.imaging.plane(expected.mark()).is_some());
-        if operation == "center_sweep" {
-            assert_eq!(state.slice_count(0), 3);
-            state.ui.display.indices[0] = 2;
-            state.refresh_images();
-            drive(&mut state, |s| {
-                s.imaging.plane(1).is_some_and(|plane| plane.index == 2)
-            });
-            assert!(
-                state
-                    .imaging
-                    .plane(1)
-                    .unwrap()
-                    .fixed
-                    .iter()
-                    .any(|fixed| fixed.name == "center" && fixed.coordinate == 1.0)
-            );
-            let input = state
-                .project
-                .as_ref()
-                .unwrap()
-                .capture(state.model.active_asset.as_ref().unwrap())
-                .unwrap();
-            state
-                .queue_export(input, directory.path().join("registered-export"), "array")
-                .unwrap();
-            drive(&mut state, |s| {
-                s.project
-                    .as_ref()
-                    .unwrap()
-                    .document
-                    .jobs
-                    .iter()
-                    .all(|job| !job.status.active())
-            });
-            assert_eq!(
-                state
-                    .project
-                    .as_ref()
-                    .unwrap()
-                    .document
-                    .jobs
-                    .last()
-                    .unwrap()
-                    .status,
-                JobStatus::Completed
-            );
-            assert!(
-                directory
-                    .path()
-                    .join("registered-export/arrays.json")
-                    .is_file()
-            );
-        }
-    }
     state.model.active_asset = Some(volume_id.clone());
     state.model.selected_assets = [volume_id].into_iter().collect();
     state.set_operation(
@@ -1274,7 +985,7 @@ fn real_application_submits_captured_jobs_persists_results_and_reopens_context()
         reopened.document.workspace.draft_edits["iterations"],
         "unfinished draft"
     );
-    assert_eq!(reopened.document.assets.len(), 6);
+    assert_eq!(reopened.document.assets.len(), 2);
     assert!(
         reopened
             .document
@@ -1282,238 +993,6 @@ fn real_application_submits_captured_jobs_persists_results_and_reopens_context()
             .iter()
             .all(|j| j.status == JobStatus::Completed)
     );
-}
-
-#[test]
-#[ignore = "real worker and native preview interaction; set TOMOJAX_TEST_PYTHON"]
-fn real_preview_slider_replaces_pixels_without_creating_durable_jobs() {
-    let python = std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON");
-    let directory = tempfile::tempdir().unwrap();
-    let mut state = AppState::init();
-    state.project = Some(Project::open(directory.path(), true).unwrap());
-    state.project.as_mut().unwrap().document.name = "Interactive preview verification".into();
-    state.startup_input = None;
-    state.demo = crate::app::Demo::Off;
-    state.engine = crate::app::session::Session::local(
-        Engine::spawn_through(PathBuf::from(python), &[], std::sync::Arc::new(|| {})).unwrap(),
-    );
-    drive(&mut state, |state| state.model.backend.ready);
-    state.set_operation("simulate", Some(&json!({"size":64,"n_views":96,"seed":3})));
-    state.queue_operation("simulate").unwrap();
-    drive(&mut state, |state| {
-        state
-            .project
-            .as_ref()
-            .unwrap()
-            .document
-            .jobs
-            .iter()
-            .all(|job| !job.status.active())
-            && state.metadata_pending == 0
-    });
-    assert_eq!(
-        state.project.as_ref().unwrap().document.jobs[0].status,
-        JobStatus::Completed
-    );
-    let source = state.model.active_asset.clone();
-    let jobs = state.project.as_ref().unwrap().document.jobs.len();
-    state.set_operation(
-        "slice",
-        Some(&json!({"axis":"z","index":32,"method":"fourier"})),
-    );
-    state.request_interactive("slice").unwrap();
-    drive(&mut state, |state| {
-        state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.can_keep && preview.count == Some(64))
-            && state.imaging.plane(1).is_some()
-    });
-    // A normal text edit does not invoke a slider action or wait for poll().
-    // Keep must still refuse the result for the value that was just replaced.
-    state
-        .ui
-        .parameter_edits
-        .get_mut("index")
-        .unwrap()
-        .replace_text("33");
-    assert!(state.keep_interactive().is_err());
-    assert_eq!(state.project.as_ref().unwrap().document.jobs.len(), jobs);
-    assert!(!state.model.preview.as_ref().unwrap().has_image);
-    state
-        .ui
-        .parameter_edits
-        .get_mut("index")
-        .unwrap()
-        .replace_text("32");
-    drive(&mut state, |state| {
-        state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.can_keep && preview.index == 32)
-            && state.imaging.plane(1).is_some()
-    });
-    state.set_operation(
-        "center_sweep",
-        Some(&json!({"axis":"z","index":32,"centers":[0.0],"method":"fourier"})),
-    );
-    drive(&mut state, |state| {
-        state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.can_keep && preview.operation == "center_sweep")
-    });
-    state.set_operation(
-        "slice",
-        Some(&json!({"axis":"z","index":32,"method":"fourier"})),
-    );
-    state.model.active_asset = None;
-    state.model.selected_assets.clear();
-    assert!(
-        state.keep_interactive().is_err(),
-        "a cached result from the previous source must not be kept after switching control kinds"
-    );
-    assert_eq!(state.project.as_ref().unwrap().document.jobs.len(), jobs);
-    state.model.active_asset = source.clone();
-    state.model.selected_assets = source.iter().cloned().collect();
-    drive(&mut state, |state| {
-        state.model.preview.as_ref().is_some_and(|preview| {
-            preview.can_keep && preview.operation == "slice" && preview.count == Some(64)
-        }) && state.imaging.plane(1).is_some()
-    });
-    let first_request = state
-        .previews
-        .current(crate::previews::PreviewKind::Slice)
-        .unwrap()
-        .request
-        .clone();
-    let mut runtime = rune::Runtime::new(
-        state,
-        crate::ui::view,
-        (1440., 900.),
-        rune::Env::new(false, 1.),
-    );
-    runtime.frame(0.);
-    runtime.update(|state, tx| {
-        state
-            .ui
-            .parameter_edits
-            .get_mut("index")
-            .unwrap()
-            .replace_text("unfinished");
-        state.dispatch(UiAction::RefreshPreview, tx);
-    });
-    assert!(!runtime.state.model.preview.as_ref().unwrap().has_image);
-    assert!(
-        runtime.state.imaging.plane(1).is_none(),
-        "Update with invalid text must unbind the previous result even when its intent signature was reset"
-    );
-    runtime.update(|state, tx| {
-        state
-            .ui
-            .parameter_edits
-            .get_mut("index")
-            .unwrap()
-            .replace_text("32");
-        state.dispatch(UiAction::RefreshPreview, tx);
-    });
-    drive(&mut runtime.state, |state| {
-        state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.can_keep && preview.count == Some(64))
-            && state.imaging.plane(1).is_some()
-    });
-    runtime.invalidate();
-    runtime.frame(1. / 60.);
-    let first_view_slider = runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.key.as_deref() == Some("preview-index"))
-        .expect("slice slider before scrolling");
-    assert!(
-        first_view_slider.visible[3] > 0.,
-        "interactive control hidden below the form: {first_view_slider:?}"
-    );
-    runtime.update(|_, tx| tx.scroll_into_view("preview-index"));
-    runtime.frame(1. / 60.);
-    runtime.frame(1. / 60.);
-    let slider = runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.key.as_deref() == Some("preview-index"))
-        .expect("slice slider");
-    assert!(slider.focusable && slider.visible[3] > 0., "{slider:?}");
-    let x = slider.rect[0] + slider.rect[2] * 0.25;
-    let y = slider.rect[1] + slider.rect[3] * 0.5;
-    runtime.pointer_move(x, y);
-    runtime.pointer_down(x, y);
-    runtime.pointer_move(slider.rect[0] + slider.rect[2] * 0.75, y);
-    runtime.pointer_up(slider.rect[0] + slider.rect[2] * 0.75, y);
-    runtime.frame(1. / 60.);
-    let expected = runtime.state.ui.parameter_edits["index"]
-        .text
-        .parse::<usize>()
-        .unwrap();
-    assert_ne!(
-        expected, 32,
-        "the native slider did not update the worker parameter"
-    );
-    assert!(
-        !runtime.state.model.preview.as_ref().unwrap().has_image,
-        "old pixels must disappear as soon as a newer edit exists"
-    );
-    assert!(
-        runtime.state.imaging.plane(1).is_none(),
-        "a stale plane remained registered to the latest control value"
-    );
-    let mut state = std::mem::replace(&mut runtime.state, AppState::init());
-    drop(runtime);
-    drive(&mut state, |state| {
-        state
-            .model
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.can_keep && preview.index == expected)
-            && state.imaging.plane(1).is_some()
-    });
-    let latest = state
-        .previews
-        .current(crate::previews::PreviewKind::Slice)
-        .unwrap();
-    assert_ne!(latest.request, first_request);
-    assert_eq!(latest.parameters["index"], json!(expected));
-    assert_eq!(state.model.active_asset, source);
-    assert_eq!(
-        state.project.as_ref().unwrap().document.jobs.len(),
-        jobs,
-        "dragging must not queue durable jobs"
-    );
-    assert!(
-        state
-            .imaging
-            .plane(1)
-            .unwrap()
-            .fixed
-            .iter()
-            .any(|fixed| fixed.name == "z")
-    );
-    if let Some(evidence) = std::env::var_os("TOMOJAX_PREVIEW_UI_EVIDENCE") {
-        let evidence = PathBuf::from(evidence);
-        std::fs::create_dir_all(&evidence).unwrap();
-        std::fs::write(evidence.join("preview.json"),serde_json::to_vec_pretty(&json!({
-            "operation":latest.operation,"parameters":latest.parameters,"request":latest.request,"revision":latest.revision,
-            "output":latest.output,"input":latest.input,"durable_jobs_before":jobs,"durable_jobs_after":state.project.as_ref().unwrap().document.jobs.len(),
-            "snapshot_note":"Native slider input followed by an actual current worker result. Temporary artifacts belong to the test session."
-        })).unwrap()).unwrap();
-        capture_native(state, &evidence.join("preview.png"));
-    } else {
-        state.shutdown();
-    }
 }
 
 #[test]
@@ -2258,3 +1737,119 @@ fn an_operation_with_nothing_to_work_on_shows_no_errors() {
 }
 
 mod planes_tests;
+
+#[test]
+fn ticks_compare_results_or_the_same_result_across_scans() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut assets = vec![];
+    for scan in ["k11-1", "k11-2"] {
+        let mut asset = ramp_volume(directory.path(), scan, 2);
+        asset.kind = "scan".into();
+        asset.arrays.clear();
+        asset.id = scan.into();
+        asset.name = scan.into();
+        assets.push(asset);
+        for way in ["Centre only · FBP", "Drift · FBP"] {
+            let mut result = ramp_volume(directory.path(), &format!("{scan}-{way}"), 4);
+            result.kind = "volume".into();
+            result.id = format!("{scan}/{way}");
+            result.name = format!("{scan} · {way}");
+            result.parent = Some(scan.into());
+            assets.push(result);
+        }
+    }
+    let mut state = AppState::init();
+    state.project = Some(Project::open(directory.path(), true).unwrap());
+    state.project.as_mut().unwrap().document.assets = assets;
+    state.refresh_model();
+    let mut tx = rune::Tx::default();
+    let tick = |state: &mut AppState, id: &str, tx: &mut rune::Tx| {
+        state.dispatch(
+            UiAction::SelectAsset {
+                id: id.into(),
+                extend: true,
+            },
+            tx,
+        )
+    };
+    // Two results of one scan, ticked, are compared.
+    tick(&mut state, "k11-1/Centre only · FBP", &mut tx);
+    assert_ne!(state.ui.workspace, Workspace::Compare);
+    tick(&mut state, "k11-1/Drift · FBP", &mut tx);
+    assert_eq!(state.ui.workspace, Workspace::Compare);
+    assert_eq!(
+        state.model.compared,
+        ["k11-1/Centre only · FBP", "k11-1/Drift · FBP"]
+    );
+    // Ticking scans starts afresh and compares each scan's result of one name.
+    tick(&mut state, "k11-1", &mut tx);
+    assert_eq!(
+        state.model.selected_assets.len(),
+        1,
+        "results leave the ticks"
+    );
+    tick(&mut state, "k11-2", &mut tx);
+    assert_eq!(state.ui.compare_name.as_deref(), Some("Centre only · FBP"));
+    assert_eq!(
+        state.model.compared,
+        ["k11-1/Centre only · FBP", "k11-2/Centre only · FBP"]
+    );
+    state.dispatch(UiAction::CompareName("Drift · FBP".into()), &mut tx);
+    assert_eq!(
+        state.model.compared,
+        ["k11-1/Drift · FBP", "k11-2/Drift · FBP"]
+    );
+    // Clearing the ticks ends the comparison.
+    state.dispatch(UiAction::ClearTicks, &mut tx);
+    assert_ne!(state.ui.workspace, Workspace::Compare);
+    assert!(state.model.compared.is_empty());
+}
+
+#[test]
+fn overview_lists_every_scan_and_says_which_need_a_look() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(directory.path(), true).unwrap());
+    let (_, scene) = crate::scenes::SCENES
+        .iter()
+        .find(|(name, _)| *name == "series")
+        .unwrap();
+    scene(&mut state);
+    state.set_workspace(Workspace::Overview);
+    let scans = state.overview_scans();
+    assert_eq!(scans.len(), 7, "every scan, in the order taken");
+    let looks = state.needs_a_look(&scans);
+    // The fourth scan's centre is 11 columns off its neighbours'; the sixth stopped early.
+    assert!(
+        looks[&scans[3]].starts_with("Centre differs from nearby scans"),
+        "{looks:?}"
+    );
+    assert_eq!(looks[&scans[5]], "Acquisition stopped early");
+    assert_eq!(looks.len(), 2, "{looks:?}");
+    let columns = state.overview_columns(&scans);
+    assert!(!columns.is_empty(), "the recipe's results are its columns");
+    let scan = state
+        .project
+        .as_ref()
+        .unwrap()
+        .document
+        .asset(&scans[0])
+        .unwrap()
+        .clone();
+    assert_eq!(
+        state.overview_cell(&scan, &columns[0]),
+        crate::app::overview::Cell::NotMade
+    );
+    // Ticked scans narrow the table to them.
+    let mut tx = rune::Tx::default();
+    for id in &scans[..2] {
+        state.dispatch(
+            UiAction::SelectAsset {
+                id: id.clone(),
+                extend: true,
+            },
+            &mut tx,
+        );
+    }
+    assert_eq!(state.overview_scans(), scans[..2]);
+}

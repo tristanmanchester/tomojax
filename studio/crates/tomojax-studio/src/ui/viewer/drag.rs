@@ -150,10 +150,6 @@ pub(super) fn handle(
                 },
                 tx,
             );
-        } else if mark == 12 {
-            let u = position[0];
-            let split = (u - 0.5 - s.ui.display.pan[0]) / s.ui.display.zoom + 0.5;
-            s.dispatch(UiAction::SetCompareSplit(split), tx);
         } else if comparison {
             s.ui.compare_cursor = std::array::from_fn(|i| {
                 ((position[i] - 0.5 - s.ui.display.pan[i]) / s.ui.display.zoom + 0.5).clamp(0., 1.)

@@ -53,9 +53,7 @@ pub(super) fn surface(surface: El, kind: PlaneKind, mark: u32, comparison: bool)
                 });
                 s.ui.probe = Some((mark, pos));
                 let uv = s.display_settings().source_uv(pos).map(|v| v.clamp(0., 1.));
-                if mark == 12 {
-                    s.dispatch(UiAction::SetCompareSplit(uv[0]), tx);
-                } else if comparison {
+                if comparison {
                     s.ui.compare_cursor = uv;
                 } else if !measuring && kind.axis().is_some() && shows_volume(s) {
                     s.dispatch(

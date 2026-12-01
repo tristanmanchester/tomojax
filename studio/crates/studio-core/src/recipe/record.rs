@@ -58,6 +58,30 @@ impl Record {
             .collect();
         key(&self.source, &done, self.extent)
     }
+
+    /// A recipe that makes this result again: each step it went through, done the one way
+    /// it was done, or skipped where it was skipped. A run of the whole scan with it makes
+    /// the whole volume this result is a trial of.
+    pub fn recipe(&self, name: &str) -> super::Recipe {
+        let steps = self
+            .steps
+            .iter()
+            .map(|made| {
+                let doing = if made.settings.is_null() {
+                    super::Doing::Skip
+                } else {
+                    super::Doing::Settings(made.settings.clone())
+                };
+                super::RecipeStep::new(&made.operation, vec![super::Way::new(&made.way, doing)])
+            })
+            .collect();
+        super::Recipe {
+            id: crate::project::new_id("recipe"),
+            name: name.into(),
+            steps,
+            left_out: vec![],
+        }
+    }
 }
 
 /// A result's key: the scan as read, the settings of every step that ran, and the extent.
@@ -102,6 +126,43 @@ fn canonical(value: &Value) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_record_gives_back_the_recipe_that_made_it() {
+        let record = Record {
+            run_id: "run-1".into(),
+            steps: vec![
+                step("flat_dark", "Flats and darks", json!({})),
+                step("correct.Rings", "Rings left in", Value::Null),
+                step(
+                    "align",
+                    "Drift, tilt",
+                    json!({"fit": ["center", "shifts", "tilt"]}),
+                ),
+                step("reconstruct", "Fourier", json!({"method": "fourier"})),
+            ],
+            extent: Extent::Middle { count: 20 },
+            source: Source {
+                path: "/scan.nxs".into(),
+                name: "scan".into(),
+                open: Value::Null,
+            },
+            found: Value::Null,
+            versions: Value::Null,
+            devices: vec![],
+            resources: None,
+            started: None,
+            took: None,
+        };
+        let recipe = record.recipe("Drift, tilt · Fourier");
+        assert_eq!(recipe.combinations().len(), 1);
+        let ways: Vec<_> = recipe.steps.iter().map(|s| &s.ways[0]).collect();
+        assert_eq!(ways[1].doing, super::super::Doing::Skip);
+        assert_eq!(ways[2].name, "Drift, tilt");
+        // Its result is named as the trial was.
+        let combination = &recipe.combinations()[0];
+        assert_eq!(recipe.name(combination), "Drift, tilt · Fourier");
+    }
 
     fn step(op: &str, way: &str, settings: Value) -> MadeStep {
         MadeStep {

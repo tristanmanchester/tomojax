@@ -355,7 +355,7 @@ impl AppState {
                 }
             }
         }
-        if self.previews.has_priority_work() {
+        if self.opened.opening() {
             return self.validation.status(
                 Phase::Waiting,
                 self.validation_wait_message("Waiting for the preview…"),
@@ -451,12 +451,12 @@ impl AppState {
         })?;
         self.validation.input_context = Some(json!(input));
         if self.validating_export() {
-            self.previews
-                .ensure_input(input.clone())
+            self.opened
+                .ensure(input.clone())
                 .map_err(|e| DraftError::new("source", e))?;
             let product = self
-                .previews
-                .source_product(&input)
+                .opened
+                .product(&input)
                 .map_err(|e| DraftError::new("source", e))?;
             let Some(handle) = product.and_then(Product::handle) else {
                 return Ok(None);
@@ -493,12 +493,12 @@ impl AppState {
             for index in std::iter::once(roles.geometry).chain(roles.array) {
                 let input = &inputs[index];
                 if input.dataset() {
-                    self.previews
-                        .ensure_input(input.clone())
+                    self.opened
+                        .ensure(input.clone())
                         .map_err(|e| DraftError::new("source", e))?;
                     let Some(handle) = self
-                        .previews
-                        .source_product(input)
+                        .opened
+                        .product(input)
                         .map_err(|e| DraftError::new("source", e))?
                         .and_then(Product::handle)
                     else {
@@ -508,7 +508,7 @@ impl AppState {
                 }
             }
             let Some(source) = self
-                .previews
+                .opened
                 .source_ref(&inputs[roles.geometry])
                 .map_err(|e| DraftError::new("source", e))?
             else {
@@ -521,11 +521,11 @@ impl AppState {
         }
         let mut sources = Vec::new();
         for input in &inputs {
-            self.previews
-                .ensure_input(input.clone())
+            self.opened
+                .ensure(input.clone())
                 .map_err(|message| DraftError::new("source", message))?;
             let source = self
-                .previews
+                .opened
                 .source_ref(input)
                 .map_err(|message| DraftError::new("source", message))?;
             match source {

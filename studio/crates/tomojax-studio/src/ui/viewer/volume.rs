@@ -10,7 +10,6 @@ use crate::AppState;
 /// Whether the viewer shows the active item as a volume, with its view modes.
 pub(crate) fn shows_volume(state: &AppState) -> bool {
     state.ui.workspace == Workspace::Explore
-        && state.model.preview.is_none()
         && state
             .model
             .active()

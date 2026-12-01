@@ -46,11 +46,6 @@ pub const GROUPS: &[Group] = &[
                 help: "Flat-field correct raw frames, remove rings and zingers, and retrieve phase",
             },
             Operation {
-                id: "correction_preview",
-                title: "Correction preview",
-                help: "Compare detector rows before and after correction",
-            },
-            Operation {
                 id: "crop",
                 title: "Detector crop",
                 help: "Keep a range of detector rows and columns",
@@ -81,16 +76,6 @@ pub const GROUPS: &[Group] = &[
                 title: "Alignment",
                 help: "Fit the rotation centre, the axis and the sample's motion between views",
             },
-            Operation {
-                id: "region_preview",
-                title: "Object extent",
-                help: "Estimate where the object sits in the volume",
-            },
-            Operation {
-                id: "center_sweep",
-                title: "Centre sweep",
-                help: "Reconstruct a slice at several rotation centres to compare them",
-            },
         ],
     },
     Group {
@@ -106,11 +91,6 @@ pub const GROUPS: &[Group] = &[
                 id: "plan",
                 title: "Reconstruction plan",
                 help: "Show the method, grid, memory and GPUs a reconstruction would use, without running it",
-            },
-            Operation {
-                id: "slice",
-                title: "Slice preview",
-                help: "Reconstruct one slice to check the settings",
             },
         ],
     },

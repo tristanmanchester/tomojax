@@ -2,7 +2,7 @@
 mod actions;
 pub(crate) mod asking;
 mod closing;
-mod compare;
+pub(crate) mod compare;
 mod conditions;
 #[cfg(test)]
 #[cfg(unix)]
@@ -21,17 +21,17 @@ mod imports;
 mod jobs;
 pub(crate) mod links;
 mod local;
+pub(crate) mod overview;
 mod pixels;
 mod plane_box;
-mod previewing;
 mod recent;
 pub(crate) mod recipes;
 pub(crate) mod resources;
+pub(crate) mod result;
 pub(crate) mod scan_facts;
 pub(crate) mod scans;
 pub(crate) mod series;
 pub(crate) mod session;
-mod split;
 pub(crate) mod stack;
 #[cfg(test)]
 mod state_machine_tests;
@@ -62,9 +62,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// Plane ids of the two compared images, the split fraction and both windows, as bits.
+/// Plane ids of the two images a difference is taken between.
 type PlanePair = [[u64; 2]; 2];
-type SplitKey = (PlanePair, u32, Vec<u32>);
+/// Imaging slots that have a pane: the scan's planes, the 3D view and the compared results.
+const PANES: usize = crate::ui::model::COMPARE_SLOT as usize + crate::ui::model::COMPARED;
 
 /// The demo's progress: a demo project is created, then a scan simulated in it, never in
 /// a project the user opened.
@@ -84,10 +85,11 @@ pub struct AppState {
     pub project: Option<Project>,
     pub preferences: Preferences,
     pub imaging: Imaging,
-    pub(crate) previews: crate::previews::Previews,
+    /// Scans opened in the worker to check a form against, and worker handles Studio has
+    /// finished with.
+    pub(crate) opened: studio_core::opened::Opened,
     pub(crate) live: crate::live::LivePreviews,
     pub(crate) validation: validation::Controller,
-    preview_context: previewing::PreviewContext,
     engine: session::Session,
     connection_epoch: u64,
     last_connection_status: String,
@@ -106,7 +108,8 @@ pub struct AppState {
     window_closing: Option<closing::WindowClosing>,
     pub(crate) files: files::FilePanel,
     relay: Option<Vec<String>>,
-    pane_edges: [usize; 8],
+    /// Each imaging slot's longest edge in pixels, as its pane is drawn.
+    pane_edges: [usize; PANES],
     /// Voxels a side the 3D pane can show: its pixels on the longer side.
     volume_edge: usize,
     pub(crate) catalog: SchemaCatalog,
@@ -129,8 +132,6 @@ pub struct AppState {
     last_context: Value,
     difference: Option<(PlanePair, std::sync::Arc<crate::imaging::PlaneData>)>,
     pub(crate) plane_box: plane_box::PlaneBox,
-    /// The Split composite and the (left, right, curtain) it was built from.
-    split: Option<(SplitKey, std::sync::Arc<crate::imaging::PlaneData>)>,
     /// Project names read once from each recent project's manifest.
     recent_names: std::collections::HashMap<PathBuf, String>,
     pub(crate) window: window::DisplayWindow,
@@ -169,10 +170,9 @@ impl AppState {
             project: None,
             preferences: preference_result.unwrap_or_default(),
             imaging: Imaging::with_budget(512 * 1024 * 1024),
-            previews: crate::previews::Previews::default(),
+            opened: Default::default(),
             live: crate::live::LivePreviews::default(),
             validation: validation::Controller::default(),
-            preview_context: previewing::PreviewContext::default(),
             engine: session::Session::Closed,
             connection_epoch: 0,
             last_connection_status: String::new(),
@@ -185,7 +185,7 @@ impl AppState {
             window_closing: None,
             files: Default::default(),
             relay: None,
-            pane_edges: [1024; 8],
+            pane_edges: [1024; PANES],
             volume_edge: crate::imaging::INITIAL_VOLUME_EDGE,
             catalog,
             pending: HashMap::new(),
@@ -214,7 +214,6 @@ impl AppState {
             last_context: Value::Null,
             difference: None,
             plane_box: Default::default(),
-            split: None,
             recent_names: Default::default(),
             window: window::DisplayWindow::default(),
             center_sinogram: true,
@@ -281,7 +280,7 @@ impl AppState {
         !self.jobs.waiting.is_empty()
             || !self.pending.is_empty()
             || !self.local_tasks.is_empty()
-            || self.previews.has_work()
+            || self.opened.has_work()
             || self.live.loading()
             || self.validation_pending()
             || self.engine.as_ref().is_some_and(|e| e.ready().is_none())
@@ -362,15 +361,14 @@ impl AppState {
         }
         changed |= self.live.poll();
         changed |= self.poll_form_context();
-        changed |= self.poll_interactive();
         changed |= self.poll_validation();
         if self.ui.workspace == Workspace::Recipes {
             changed |= self.sync_recipe_text();
         }
         changed |= self.sync_scan_geometry();
         if let Some(engine) = self.engine.as_mut() {
-            self.previews
-                .collect_retired(engine, |tokens| self.imaging.artifacts_in_use(tokens));
+            self.opened
+                .poll(engine, |tokens| self.imaging.artifacts_in_use(tokens));
         }
         if self.model.backend.ready && !self.shutting_down {
             if self.demo == Demo::Create {
@@ -424,6 +422,7 @@ impl AppState {
             LocalEvent::Resources(result) => self.accept_resources(result),
             LocalEvent::Stack(id, intent, result) => self.stack_read(&id, intent, result),
             LocalEvent::Identity(result) => self.verified(result),
+            LocalEvent::Deleted(id, result) => self.deleted(id, result),
             LocalEvent::FilePanel(reply) => self.file_reply(reply),
             LocalEvent::Copied {
                 mut asset,
@@ -440,7 +439,7 @@ impl AppState {
                             asset.path = project.stored_path(&path);
                             asset.managed = true;
                             let id = asset.id.clone();
-                            project.document.assets.push(asset);
+                            project.document.assets.push(*asset);
                             if unchanged {
                                 self.model.selected_assets = [id.clone()].into();
                                 self.activate(id.clone());
@@ -452,24 +451,6 @@ impl AppState {
                     Err(error) if error == CANCELED => self.model.status = "Copy canceled".into(),
                     Err(error) => self.model.error = Some(error),
                 }
-            }
-            LocalEvent::Persisted {
-                job,
-                asset,
-                artifacts,
-                handle,
-                result,
-            } => {
-                match result {
-                    Ok(()) => self.complete_asset(&job, asset),
-                    Err(error) => {
-                        if !self.shutting_down {
-                            self.fail_job(&job, &error, error == CANCELED)
-                        }
-                    }
-                }
-                self.previews
-                    .retire_resources(artifacts.into_iter().collect(), handle);
             }
             LocalEvent::Exported { job, result } => match result {
                 Ok(()) => self.complete_job(&job, None),
@@ -525,7 +506,6 @@ impl AppState {
                     self.imaging.disconnected();
                 }
                 self.refresh_plane_model();
-                self.disconnect_interactive();
                 self.live.disconnected();
                 self.model.backend.ready = false;
                 self.model.backend.status = "Disconnected from TomoJAX".into();
@@ -543,7 +523,7 @@ impl AppState {
         let Some(response) = self.imaging.worker_reply(response, stale) else {
             return;
         };
-        let Some(response) = self.previews.consume(response, stale) else {
+        let Some(response) = self.opened.consume(response, stale) else {
             return;
         };
         if stale {
@@ -650,8 +630,7 @@ impl AppState {
         self.connection_epoch += 1;
         self.files = files::FilePanel::default();
         self.project = Some(project);
-        self.previews.reset();
-        self.preview_context = previewing::PreviewContext::default();
+        self.opened.reset();
         self.live.clear();
         self.validation.reset();
         self.imports.clear();
@@ -704,11 +683,11 @@ impl AppState {
                 self.local_event(message.event);
             }
         }
-        self.previews.reset();
+        self.opened.reset();
         self.imaging.shutdown();
         self.live.shutdown();
         if let Some(engine) = self.engine.as_mut() {
-            self.previews.collect_retired(engine, |_| false);
+            self.opened.poll(engine, |_| false);
         }
         if let Some(engine) = self.engine.as_mut() {
             let events = engine.drain_shutdown(Duration::from_secs(3));
