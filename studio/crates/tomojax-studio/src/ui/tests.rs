@@ -869,6 +869,30 @@ fn an_asset_used_by_a_queued_job_cannot_be_removed() {
 }
 
 #[test]
+fn ticking_the_open_item_then_another_ticks_both() {
+    let (directory, state) = viewing_state();
+    let mut rt = runtime(state, (1180., 780.));
+    let first = rt.state.model.active_asset.clone().unwrap();
+    let path = directory.path().join("second.nxs");
+    std::fs::write(&path, []).unwrap();
+    let second = Asset::input(path, false);
+    let second_id = second.id.clone();
+    rt.update(|s, _| {
+        s.project.as_mut().unwrap().document.assets.push(second);
+        s.refresh_model();
+    });
+    settle(&mut rt);
+    click(&mut rt, &format!("tick-{first}"));
+    assert_eq!(rt.state.model.active_asset.as_deref(), Some(first.as_str()));
+    click(&mut rt, &format!("tick-{second_id}"));
+    let selected = &rt.state.model.selected_assets;
+    assert!(
+        selected.contains(&first) && selected.contains(&second_id),
+        "{selected:?}"
+    );
+}
+
+#[test]
 fn the_active_asset_stays_in_the_selection() {
     let (directory, state) = viewing_state();
     let mut rt = runtime(state, (1180., 780.));
