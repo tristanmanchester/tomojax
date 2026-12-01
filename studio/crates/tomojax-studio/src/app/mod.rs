@@ -1,5 +1,6 @@
 //! Application ownership: persistent project, one official worker, independent viewer.
 mod actions;
+pub(crate) mod asking;
 mod closing;
 mod conditions;
 #[cfg(test)]
@@ -108,6 +109,7 @@ pub struct AppState {
     pub(crate) resources: resources::ResourceChoices,
     imports: VecDeque<(String, u64)>,
     wake: rune::Waker,
+    pub(crate) asking: asking::Asking,
     window_wake: std::sync::Arc<std::sync::OnceLock<rune::Waker>>,
     local_send: mpsc::Sender<LocalMessage>,
     local_receive: mpsc::Receiver<LocalMessage>,
@@ -190,6 +192,7 @@ impl AppState {
                 }
             }),
             window_wake,
+            asking: Default::default(),
             local_send,
             local_receive,
             local_tasks: HashMap::new(),

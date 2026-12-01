@@ -29,7 +29,8 @@ fn poll(state: &mut AppState, _: f64, tx: &mut Tx) -> bool {
     let changed = state.poll()
         | state.step_closing(tx)
         | state.poll_connection_form(tx)
-        | state.poll_ssh_prompt(tx);
+        | state.poll_ssh_prompt(tx)
+        | state.poll_asking();
     state.move_for_banners(banners, tx);
     if state.project.as_ref().is_some_and(|p| p.dirty()) || state.has_pending_work() {
         tx.wake_after(std::time::Duration::from_millis(16));
@@ -220,9 +221,14 @@ fn main() {
     let app = rune::App::new(app_spec());
     let handle = app.handle();
     // Agents reach this window through a local MCP server; a request wakes a frame to answer it.
-    let agents = agent::Server::start(std::sync::Arc::new(move || handle.update(|_, _| {})));
+    let wake = handle.clone();
+    let agents = agent::Server::start(std::sync::Arc::new(move || wake.update(|_, _| {})));
     let (server, bridge) = match agents {
-        Ok((server, bridge)) => (Some(server), Some(bridge)),
+        Ok((server, bridge)) => {
+            let access = server.access();
+            handle.update(move |s: &mut AppState, _| s.asking.access = Some(access));
+            (Some(server), Some(bridge))
+        }
         Err(error) => {
             eprintln!("Studio could not listen for agents: {error}");
             (None, None)

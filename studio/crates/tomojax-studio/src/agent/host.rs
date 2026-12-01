@@ -55,6 +55,7 @@ pub(crate) fn run(size: (f32, f32)) -> i32 {
     // Nobody watches the motion; actions and pictures settle at once.
     rt.set_system_reduced_motion(true);
     crate::setup(&mut rt.state, wake);
+    rt.state.asking.access = Some(server.access());
     let (w, h) = (size.0.round() as u32, size.1.round() as u32);
     let target = Offscreen::new(&gpu.device, w, h);
     let mut compositor = AgentCompositor::new(Some(bridge));

@@ -9,10 +9,10 @@ pub(crate) mod control;
 pub(crate) mod host;
 mod http;
 mod keys;
-mod tree;
+pub(crate) mod tree;
 
 pub(crate) use compositor::AgentCompositor;
-pub(crate) use http::Server;
+pub(crate) use http::{Access, Server};
 
 use crate::AppState;
 use rune::Runtime;

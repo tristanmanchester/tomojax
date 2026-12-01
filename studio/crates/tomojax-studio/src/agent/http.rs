@@ -54,18 +54,20 @@ impl Server {
     }
 
     pub(crate) fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/mcp", self.port)
+        self.access().url
     }
 
     /// A new bearer token, for one agent session.
     pub(crate) fn issue(&self) -> std::io::Result<String> {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.push(token.clone());
+        self.access().issue()
+    }
+
+    /// What the window keeps to give agents it opens a way in.
+    pub(crate) fn access(&self) -> Access {
+        Access {
+            url: format!("http://127.0.0.1:{}/mcp", self.port),
+            tokens: self.tokens.clone(),
         }
-        Ok(token)
     }
 
     /// Write `studio-<pid>.json` with the address and a token, readable by this account only,
@@ -97,6 +99,25 @@ impl Drop for Server {
         if let Some(file) = &self.file {
             let _ = std::fs::remove_file(file);
         }
+    }
+}
+
+/// The server's address and its token list: each agent Studio opens gets its own token.
+#[derive(Clone)]
+pub(crate) struct Access {
+    pub url: String,
+    tokens: Arc<Mutex<Vec<String>>>,
+}
+
+impl Access {
+    pub(crate) fn issue(&self) -> std::io::Result<String> {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        if let Ok(mut tokens) = self.tokens.lock() {
+            tokens.push(token.clone());
+        }
+        Ok(token)
     }
 }
 

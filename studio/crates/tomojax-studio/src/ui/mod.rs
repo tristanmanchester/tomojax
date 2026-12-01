@@ -1,5 +1,6 @@
 //! Terrarium: a persistent project around a live scientific image workspace.
 mod activity;
+mod asking;
 mod carbon;
 mod closing;
 #[cfg(test)]
@@ -111,6 +112,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if state.ui.shortcuts_open {
         result = result.child(shortcuts::shortcuts(state));
+    }
+    if let Some(dialog) = asking::dialog(state) {
+        result = result.child(dialog);
     }
     if let Some(panel) = closing::panel(state) {
         result = result.child(panel);

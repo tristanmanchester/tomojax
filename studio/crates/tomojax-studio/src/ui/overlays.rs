@@ -162,6 +162,15 @@ fn job_actions(job: &JobView, compact: bool) -> El {
                 actions = actions.child(control("resume", "Resume", UiAction::ResumeJob));
             }
             actions = actions.child(control("retry", "Retry job", UiAction::RetryJob));
+            if job.status == JobStatus::Failed {
+                actions = actions.child(
+                    super::asking::ask_button(
+                        &format!("ask-agent-job-{}", job.id),
+                        crate::app::asking::Ask::AboutJob(job.id.clone()),
+                    )
+                    .h(30.),
+                );
+            }
         }
         JobStatus::Completed => {
             if let Some(asset) = &job.result_asset {

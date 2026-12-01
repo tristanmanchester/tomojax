@@ -49,6 +49,10 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
             .fill(error_tint())
             .child(icon(Icon::Alert, 16., error()))
             .child(label(problem, 12., error()).wrap().grow(1.).min_w(0.))
+            .child(super::asking::ask_button(
+                "failure-ask-agent",
+                crate::app::asking::Ask::Open,
+            ))
             .child(next),
     )
 }
@@ -85,6 +89,9 @@ pub fn view(state: &AppState) -> El {
         }
         Panel::Closed => return col(),
     };
+    // Setting up a connection is where an agent helps most: it can look at the hosts itself.
+    let ask = matches!(panel.panel, Panel::Connections | Panel::Editor)
+        .then(|| super::asking::ask_button("connection-ask-agent", crate::app::asking::Ask::Open));
     col()
         .padding(24.)
         .gap(18.)
@@ -97,6 +104,7 @@ pub fn view(state: &AppState) -> El {
                 .items_center()
                 .gap(12.)
                 .child(strong(title, 23., ink()).grow(1.))
+                .children(ask)
                 .child(
                     action(
                         "close-files",

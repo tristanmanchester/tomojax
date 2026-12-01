@@ -101,6 +101,17 @@ pub const SCENES: &[Scene] = &[
         s.review_next();
     }),
     ("shortcuts", |s| s.ui.shortcuts_open = true),
+    ("ask-agent", |s| {
+        use studio_core::agents::{Agent, Readiness};
+        s.asking.open = Some(s.situation());
+        s.asking.readiness.insert(Agent::Claude, Readiness::Ready);
+        s.asking.readiness.insert(
+            Agent::Codex,
+            Readiness::NotReady(
+                "Codex is not signed in. Run `codex login` in a terminal, then try again.",
+            ),
+        );
+    }),
     ("closing", |s| {
         s.model.closing = Some(crate::ui::model::ClosingView {
             jobs: vec!["Reconstruct · SIRT".into()],

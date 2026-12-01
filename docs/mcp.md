@@ -120,6 +120,12 @@ tomojax-studio control picture --out studio.png
 
 `tomojax-studio --no-window` runs Studio without a screen, with the same state, keys and drawing, for an agent or a test on a machine with no display. It needs a GPU adapter, which can be a software one, and stops on Ctrl+C or SIGTERM.
 
+### Ask an agent from Studio
+
+**Ask an agent** opens your own Claude Code or Codex in a terminal window, set up with both servers for the open session: the window tools above, with a token issued for that agent alone, and `tomojax mcp` on the project's connection. Its first message says what you were doing and what Studio last reported as wrong, then asks what you would like. The button sits on the connection screens, beside a connection failure and on a failed job; the command palette and Ctrl+Shift+A open it anywhere.
+
+Studio reads whether each agent is installed and signed in from its own files (`~/.claude`, `~/.codex/auth.json`) or an API key in the environment. It runs neither program to find out and never signs in for you. The agent runs commands as you, on this computer and through the connection, and host names, file paths and what Studio shows go to the agent's provider. **Copy prompt** puts the same message on the clipboard with how to add both servers, for another agent.
+
 ## Tools
 
 | Tool | What it does |

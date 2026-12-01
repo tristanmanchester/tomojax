@@ -75,6 +75,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("palette", "Search commands", "Workspace", "mod+k"),
     ("shortcuts", "Keyboard shortcuts", "Workspace", "mod+comma"),
     ("documentation", "Open documentation", "Help", "f1"),
+    ("ask-agent", "Ask an agent", "Help", "mod+shift+a"),
     ("prepare", "Prepare workspace", "Workspace", "mod+1"),
     ("reconstruct", "Reconstruct workspace", "Workspace", "mod+2"),
     ("explore", "Explore workspace", "Workspace", "mod+3"),

@@ -610,6 +610,10 @@ impl AppState {
             "palette" => UiAction::ShowPalette,
             "shortcuts" => UiAction::ShowShortcuts,
             "documentation" => return open_docs("", tx),
+            "ask-agent" => {
+                self.ask(super::asking::Ask::Open, tx);
+                return Ok(());
+            }
             "prepare" => UiAction::SetWorkspace(Workspace::Prepare),
             "reconstruct" => UiAction::SetWorkspace(Workspace::Reconstruct),
             "explore" => UiAction::SetWorkspace(Workspace::Explore),
