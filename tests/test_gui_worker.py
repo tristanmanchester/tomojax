@@ -517,11 +517,15 @@ def test_simulation_transcript_artifact_lineage(worker):
     assert back["inputs"] == [sim, project]
 
 
-def test_raw_slabs_transcript_matches_worker(worker, tmp_path):
+def test_band_reconstruction_transcript_matches_worker(worker, tmp_path):
     from tests._helpers import write_raw_nxtomo
 
     write_raw_nxtomo(tmp_path / "raw.nxs")
-    lines = (DOCS / "transcripts/raw-slabs.jsonl").read_text().replace("/data/", f"{tmp_path}/")
+    lines = (
+        (DOCS / "transcripts/band-reconstruction.jsonl")
+        .read_text()
+        .replace("/data/", f"{tmp_path}/")
+    )
     rows = [json.loads(line) for line in lines.splitlines()]
     for request, expected in zip(rows[::2], rows[1::2], strict=True):
         command = request["command"]
@@ -530,6 +534,10 @@ def test_raw_slabs_transcript_matches_worker(worker, tmp_path):
         assert actual["type"] == "result", actual
         if request["id"] == "v":
             saved = expected["result"]["info"]["summary"]
+            # The transcript was recorded on CPU; the same request can use any local device.
+            devices = actual["result"]["info"]["summary"]["placement"]["devices"]
+            assert devices and all(device.startswith(("cpu:", "gpu:")) for device in devices)
+            saved["placement"]["devices"] = devices
             saved["truncation"] = pytest.approx(saved["truncation"])
         assert actual == expected
 

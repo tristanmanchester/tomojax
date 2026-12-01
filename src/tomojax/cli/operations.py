@@ -139,19 +139,6 @@ class AlignSettings(Record, tag="align", kw_only=True):
     config: w.AlignConfig | None = None
 
 
-class ReconstructSlabs(ReconstructSettings, tag="reconstruct_slabs", kw_only=True):
-    """Write the raw reconstruction in row bands, optionally fitting its center first."""
-
-    source: Source
-    path: Id
-    force: bool = False
-    corrections: tuple[Step, ...] = ()
-    epsilon: float = 1e-6
-    flat_weights: FlatWeighting = FLAT_WEIGHTS
-    alignment: AlignSettings | None = None
-    checkpoint: str | None = None
-
-
 class Align(AlignSettings, tag="align"):
     """Return geometry-corrected scan and fitted pose table."""
 
@@ -454,7 +441,6 @@ type Workflow = (
     Correct
     | Evaluate
     | Reconstruct
-    | ReconstructSlabs
     | Align
     | Simulate
     | Project

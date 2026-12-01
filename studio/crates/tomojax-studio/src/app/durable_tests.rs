@@ -126,8 +126,6 @@ fn script_products_and_projection_roles_survive_reopening() {
         );
     }
     let params = json!({"method":"fbp","config":{"type":"FBPConfig","backend":"jax","exterior":"zero"},"grid":{"nx":12,"ny":11,"nz":5,"vx":1.,"vy":1.,"vz":1.,"vol_origin":[-5.,-5.5,-2.]}});
-    let slabs = run(&mut state, "reconstruct_slabs", params.clone(), &[&raw_id]);
-    assert!(slabs.result.is_some());
     let _corrected_volume = run(&mut state, "reconstruct", params, &[&corrected])
         .result
         .unwrap();

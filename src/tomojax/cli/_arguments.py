@@ -69,6 +69,22 @@ def _decode_argument(
     return value
 
 
+def slice_extent(value: object, depth: int) -> slice | None:
+    """Translate a wire extent before running the shared library bounds check."""
+    from tomojax.wire.results import Every, Middle, SliceRange
+
+    match value:
+        case Middle(count=n):
+            first = (depth - n) // 2
+            return slice(first, first + n)
+        case Every(stride=step):
+            return slice(0, depth, step)
+        case SliceRange(start=start, stop=stop):
+            return slice(start, stop)
+        case _:
+            return None
+
+
 def _resolve_devices(ids: tuple[str, ...]) -> tuple[Device, ...] | None:
     inventory = {f"{d.platform}:{d.id}": d for d in jax.devices()}
     for device in ids:

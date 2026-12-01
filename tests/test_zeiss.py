@@ -594,12 +594,11 @@ def test_reconstructing_in_slabs_reports_the_same_counts_above_the_linear_range(
         [700], "<i4"
     ).tobytes()
     write_ole(tmp_path / "scan.txrm", streams)
-    with tj.reconstruct_slabs(tj.load_frames(tmp_path / "scan.txrm", darks=0), "fbp") as slabs:
-        for _, part in slabs:
-            (fields,) = [c for c in part.scan.corrections if c.name == "flat_dark"]
-            assert fields.settings["linear_limit"] == 700
-            assert fields.found["counts_above_linear_limit"] == pytest.approx(87 / 288)
-            assert fields.found["linear_limit_line_integral"] == pytest.approx(-np.log(700 / 2500))
+    part = tj.reconstruct(tj.load_frames(tmp_path / "scan.txrm", darks=0).corrected(), "fbp")
+    (fields,) = [c for c in part.scan.corrections if c.name == "flat_dark"]
+    assert fields.settings["linear_limit"] == 700
+    assert fields.found["counts_above_linear_limit"] == pytest.approx(87 / 288)
+    assert fields.found["linear_limit_line_integral"] == pytest.approx(-np.log(700 / 2500))
 
 
 def test_an_interrupted_scan_loads_its_stored_views_with_their_shifts(tmp_path):

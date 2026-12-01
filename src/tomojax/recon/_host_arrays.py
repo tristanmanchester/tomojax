@@ -12,6 +12,8 @@ from tomojax.core.projections import ProjectionSource
 if TYPE_CHECKING:
     import jax
 
+    from tomojax.geometry import Geometry, Grid
+
 
 @dataclass(frozen=True)
 class ProjectionRows:
@@ -111,6 +113,29 @@ def validate_host_arrays(
         if source is None or target is None or source == target:
             raise ValueError(f"{context}: memory-mapped input and output require separate files")
     return out
+
+
+def iterative_outputs(
+    data: np.ndarray | jax.Array | ProjectionSource,
+    geometry: Geometry,
+    grid: Grid,
+    method: str,
+    out: np.ndarray | None,
+    planes: range | None,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Validate caller storage before holding the data. A trial copies only selected planes."""
+    if out is None:
+        return None, None
+    if planes is not None:
+        shape = (len(planes), grid.ny, grid.nx)
+        return None, validate_host_arrays(data, out, shape, method, device_input=True)
+    from tomojax.core.geometry.cone import is_cone_beam
+
+    if method not in {"fista", "cgls", "sirt", "mlem"}:
+        raise ValueError(f"method {method!r} does not take out")
+    if method in {"sirt", "mlem"} and not is_cone_beam(geometry):
+        raise ValueError(f"method {method!r} takes out for cone-beam geometry only")
+    return validate_host_arrays(data, out, grid.shape, method, device_input=True), None
 
 
 def validate_host_views(array: np.ndarray, *, weights: np.ndarray | None = None) -> None:

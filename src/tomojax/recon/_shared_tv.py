@@ -71,6 +71,7 @@ class TVSlabs:
             lower_bound=constraints.lower_bound,
             upper_bound=constraints.upper_bound,
             gradient_scale_xyz=metric.gradient_scale_xyz,
+            tau=metric.proximal_step,
         )
         tile = jax.lax.dynamic_slice_in_dim(z, start, self.width, axis=self.axis)
         support = runtime.volume_mask

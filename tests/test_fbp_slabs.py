@@ -1,15 +1,13 @@
 """Owned detector-row FBP agrees with a full physical reconstruction."""
 
-from contextlib import closing
 from dataclasses import replace
 
-import jax
 import numpy as np
 import pytest
 
+import tomojax as tj
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 from tomojax.recon import FBPConfig, fbp
-from tomojax.recon.api import reconstruct_slabs
 
 BACKENDS = ["jax", pytest.param("cuda", marks=pytest.mark.gpu)]
 
@@ -34,42 +32,10 @@ def test_owned_fbp_slabs_keep_measured_rows_and_physical_geometry(kind, backend)
     cfg = FBPConfig(backend=backend, filter="hann", scale=0.41)
     expected = np.asarray(fbp(geometry, grid, detector, data, config=cfg))
 
-    def read(first, stop):
-        return jax.device_put(data[:, first:stop].copy()), (first, stop)
-
-    with closing(reconstruct_slabs(geometry, grid, detector, read, config=cfg)) as output:
-        collected = list(output)
-    actual = np.concatenate([item.volume for item in collected], axis=0)
-    np.testing.assert_allclose(actual, expected, atol=4e-6, rtol=5e-5)
-    assert collected[-1].stop == grid.nz
-    assert max(item.stop - item.start for item in collected) <= 8
-    for item in collected:
-        assert item.context == (item.rows.start, item.rows.stop)
-        np.testing.assert_array_equal(item.projections, data[:, item.rows])
-        assert item.volume.dtype == np.float32 and item.volume.flags.c_contiguous
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_owned_fbp_slabs_survive_early_context_closure(backend):
-    grid = Grid(11, 9, 23, 1, 1, 1)
-    detector = Detector(17, 23, 1, 1)
-    geometry = ParallelGeometry(grid, detector, [0, 41, 97, 154])
-
-    def read(first, stop):
-        return jax.numpy.full((4, stop - first, 17), first + 1, dtype="float32"), None
-
-    with closing(
-        reconstruct_slabs(geometry, grid, detector, read, config=FBPConfig(backend=backend))
-    ) as output:
-        first = next(output)
-        saved = first.volume.copy()
-        next(output)
-    with pytest.raises(StopIteration):
-        next(output)
-    np.testing.assert_array_equal(first.volume, saved)
-    np.testing.assert_array_equal(
-        first.projections, np.ones((4, first.rows.stop - first.rows.start, 17), np.float32)
-    )
+    scan = tj.Scan(data, geometry)
+    selection = slice(1, grid.nz, 2)
+    result = tj.reconstruct(scan, "fbp", config=cfg, slices=selection)
+    np.testing.assert_allclose(result.volume, expected[selection], atol=4e-6, rtol=5e-5)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -78,15 +44,9 @@ def test_fbp_rejects_nonfinite_input_even_outside_the_reconstructed_field(backen
     detector = Detector(65, 9, 1, 1)
     geometry = ParallelGeometry(grid, detector, [0, 90, 135])
 
-    def read(first, stop):
-        data = np.ones((3, stop - first, 65), np.float32)
-        data[0, 0, 0] = np.inf
-        return data, None
-
-    with (
-        closing(
-            reconstruct_slabs(geometry, grid, detector, read, config=FBPConfig(backend=backend))
-        ) as output,
-        pytest.raises(ValueError, match="projections must be finite"),
-    ):
-        next(output)
+    data = np.ones((3, 9, 65), np.float32)
+    data[0, 3, 0] = np.inf
+    with pytest.raises(ValueError, match="finite"):
+        tj.reconstruct(
+            tj.Scan(data, geometry), "fbp", slices=slice(3, 4), config=FBPConfig(backend=backend)
+        )

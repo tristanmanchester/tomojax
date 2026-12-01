@@ -84,8 +84,8 @@ class SIRTConfig:
     Parameters
     ----------
     exterior : {"cylinder", "zero"}, optional
-        Model for material beyond the detector in tj.reconstruct and
-        tj.reconstruct_slabs: "cylinder" estimates the exterior contribution from
+        Model for material beyond the detector in tj.reconstruct.
+        "cylinder" estimates the exterior contribution from
         a coarse fit to cylinder-continued detector rows and subtracts it before
         the solve; "zero" fits the measured data directly. An analytic warm start
         uses the same setting. Direct sirt() calls fit supplied data as given.
@@ -493,7 +493,7 @@ def sirt(
     """Matched FP32 SIRT/OS-SART; each iteration visits every subset once.
 
     This solver fits the supplied data as given, and the workflows ``tj.reconstruct``
-    and ``tj.reconstruct_slabs`` handle scans extending beyond the detector.
+    handles scans extending beyond the detector.
 
     Supports parallel, tilted and cone-beam scans on the existing matched
     projectors. Inputs and updates are FP32. An iteration is a complete sweep,

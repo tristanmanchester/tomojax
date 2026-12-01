@@ -39,7 +39,7 @@ from tomojax.cli.config import parse_args_with_config
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from tomojax import Frames, Scan
+    from tomojax import Scan
     from tomojax._workflow.operations import Region
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax.cli._watch import WatchDirectory
@@ -349,44 +349,23 @@ def main() -> int:
     return run_command("reconstruct", args.progress, work, watch=watch)
 
 
-def _raw_source(args: _Args) -> Frames | None:
-    """A raw axial source for a direct volume write, or None when the command needs the scan."""
-    from tomojax._loading.loader import projection_frames
-    from tomojax.geometry import ParallelGeometry
-
-    if args.method not in {"auto", "fourier", "fbp"} or any(
-        (args.include_scan, args.region, args.preview)
-    ):
-        return None
-    frames, raw = projection_frames(Path(args.data), apply_poses=args.apply_poses)
-    if not raw or type(frames.geometry) is not ParallelGeometry:
-        return None
-    return frames
-
-
 def _stream_volume(
-    args: _Args, frames: Frames, work: ResolvedReconstruction, resolved: Mapping[str, object]
+    args: _Args, work: ResolvedReconstruction, resolved: Mapping[str, object]
 ) -> Result | None:
     """Publish the raw axial reconstruction slab by slab, including its scan-wide diagnostics."""
-    import tomojax as tj
     from tomojax.cli._provenance import recording
     from tomojax.cli._runtime import beyond_detector, report_automatic
-    from tomojax.cli._slab_output import write_raw_volume
+    from tomojax.cli._slab_output import write_volume
     from tomojax.recon import FBPConfig, FourierConfig
 
     assert args.out is not None
     cfg, grid, info = work.config, work.scan.grid, work.info
     assert isinstance(cfg, FBPConfig | FourierConfig)
-    slabs = tj.reconstruct_slabs(
-        frames, cfg.method, config=cfg, grid=grid, checkpoint=args.checkpoint, info=info
-    )
     path = Path(args.out)
-    write_raw_volume(
+    write_volume(
         path,
-        frames,
-        grid,
-        cfg.method,
-        slabs,
+        work,
+        checkpoint=args.checkpoint,
         info=info,
         processing_record=recording("reconstruct", args, resolved),
     )
@@ -417,20 +396,13 @@ def _run(
     config = args.validate(parser, metadata["settings"])
     progress.check_canceled()
 
-    from tomojax.cli._arguments import scan_layout
-
-    frames = _raw_source(args)
-    scan = (
-        scan_layout(frames, raw=True)
-        if frames is not None
-        else tj.load(args.data, apply_poses=args.apply_poses)
-    )
+    scan = tj.load(args.data, apply_poses=args.apply_poses)
     progress.check_canceled()
     if not args.dry_run:
         check_paths(parser, outputs=[args.out, args.preview], force=args.force)
     if watch is not None:
         watch.check_destinations()
-    work = partial(_solve, args, metadata, config, watch, scan, frames)
+    work = partial(_solve, args, metadata, config, watch, scan)
     return checkpointed(None if args.dry_run else args.checkpoint, work)
 
 
@@ -440,7 +412,6 @@ def _solve(
     config: MethodConfig | None,
     watch: WatchDirectory | None,
     scan: Scan,
-    frames: Frames | None,
 ) -> Result | None:
     import tomojax as tj
     from tomojax import progress
@@ -456,16 +427,14 @@ def _solve(
         region=args.region,
         shape=shape,
         config=config,
-        metadata_only=frames is not None,
+        metadata_only=bool(args.dry_run),
         warm_start=args.warm_start,
         **args.settings(),
     )
     if args.dry_run:
-        return dry_run(
-            args.progress, args.data, plan_product(scan, work, frames=frames), scan, work
-        )
+        return dry_run(args.progress, args.data, plan_product(scan, work), scan, work)
     used = tuple(f for f, v in (("--region", args.region), ("--grid", args.grid)) if v is not None)
-    _ = announce("reconstruct", scan, work, used=used, frames=frames)
+    _ = announce("reconstruct", scan, work, used=used)
     assert args.out is not None
     source = scan.source
     if (
@@ -477,12 +446,12 @@ def _solve(
             "Fit one with tomojax align --fit center before reconstructing.",
             args.data,
         )
-    if frames is not None:
+    if work.method in {"fbp", "fourier"} and not (args.include_scan or args.preview):
         with progress.previews() if watch is not None else nullcontext():
             resolved = _resolved_settings(
                 args, metadata, scan, work.scan.geometry, work.method, work.info
             )
-            return _stream_volume(args, frames, work, resolved)
+            return _stream_volume(args, work, resolved)
     with progress.previews() if watch is not None else nullcontext():
         result = reconstruct_resolved(work, checkpoint=args.checkpoint)
     report_automatic(result.info)

@@ -113,16 +113,6 @@ pub fn publish_script(dir: &Path, script: &[Value]) -> io::Result<()> {
                 io::Error::other("script request ID must start with the job ID and a dot")
             })?;
         validate_inputs(&line["command"], &ids)?;
-        if let Some(candidate) = line.get("slabs") {
-            if candidate["type"] != "reconstruct_slabs"
-                || line.pointer("/command/operation/type") != Some(&json!("correct"))
-            {
-                return Err(io::Error::other(
-                    "a banded recipe must start with correction",
-                ));
-            }
-            validate_inputs(candidate, &ids)?;
-        }
         if !ids.insert(request) {
             return Err(io::Error::other("duplicate script request ID"));
         }
@@ -178,27 +168,22 @@ pub fn prepare(
         let Some(operation) = line.pointer_mut("/command/operation") else {
             continue;
         };
-        let slab = operation["type"] == "reconstruct_slabs";
-        if slab {
+        if runs
+            && operation["type"] == "reconstruct"
+            && (index + 1 == count || !operation["path"].is_null())
+        {
             let path = if index + 1 == count {
                 dir.join("work/result/result.nxs")
             } else {
-                dir.join("work").join(format!("slabs-{index}.nxs"))
+                dir.join("work").join(format!("volume-{index}.nxs"))
             };
             operation["path"] = json!(path);
-        }
-        if matches!(
-            operation["type"].as_str(),
-            Some("save" | "export" | "reconstruct_slabs")
-        ) {
             operation["force"] = json!(false);
         }
-        if runs
-            && matches!(
-                operation["type"].as_str(),
-                Some("reconstruct" | "align" | "reconstruct_slabs")
-            )
-        {
+        if matches!(operation["type"].as_str(), Some("save" | "export")) {
+            operation["force"] = json!(false);
+        }
+        if runs && matches!(operation["type"].as_str(), Some("reconstruct" | "align")) {
             if operation["checkpoint"].is_null() && launcher != Launcher::Inline {
                 let path = if checkpoints.is_empty() {
                     dir.join("checkpoint")

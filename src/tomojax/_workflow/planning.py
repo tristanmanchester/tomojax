@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, get_args
 
 import numpy as np
@@ -13,7 +13,10 @@ from tomojax.errors import InvalidParameter
 from tomojax.recon.api import MethodConfig, method_config, validate_reconstruction
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tomojax._parameters import RegionName
+    from tomojax._typed_arrays import Device
     from tomojax._workflow.field_of_view import Cylinder
     from tomojax._workflow.region import RegionEstimate
     from tomojax.geometry import Grid
@@ -35,6 +38,13 @@ class ResolvedReconstruction:
     reasons: tuple[str, ...]
     info: dict[str, Any]
     warm_start: bool
+    planes: range | None = None
+    devices: tuple[Device, ...] | None = None
+
+    @property
+    def output_grid(self) -> Grid:
+        """Physical coordinates of the output planes on the resolved volume grid."""
+        return selected_grid(self.scan.grid, self.planes)
 
     @property
     def iteration_budget(self) -> int | None:
@@ -48,6 +58,39 @@ class ResolvedReconstruction:
     def method(self) -> ReconMethod:
         """Reconstruction method, named by the configuration's class."""
         return self.config.method
+
+
+def selected_planes(depth: int, slices: range | slice | int | None) -> range | None:
+    """Resolve a positive stride or half-open plane interval without clipping its ends."""
+    if slices is None:
+        return None
+    if isinstance(slices, int):
+        slices = slice(None, None, slices)
+    start = 0 if slices.start is None else slices.start
+    stop = depth if slices.stop is None else slices.stop
+    step = 1 if slices.step is None else slices.step
+    if not 0 <= start < stop <= depth or step < 1:
+        raise InvalidParameter(
+            "slices", f"expected a nonempty forward interval within [0, {depth})"
+        )
+    planes = range(start, stop, step)
+    return None if planes == range(depth) else planes
+
+
+def selected_grid(grid: Grid, planes: range | None) -> Grid:
+    """Retain the world position of each selected voxel centre."""
+    from tomojax.geometry import grid_volume_origin
+
+    if planes is None:
+        return grid
+    ox, oy, oz = grid_volume_origin(grid)
+    return replace(
+        grid,
+        nz=len(planes),
+        vz=grid.vz * planes.step,
+        vol_origin=(ox, oy, oz + planes.start * grid.vz),
+        vol_center=None,
+    )
 
 
 def plane_dimension(grid: Grid, axis: str, index: int) -> int:
@@ -95,6 +138,7 @@ def resolve_reconstruction(
     warm_start: bool | None = None,
     devices: Any = None,
     plane: tuple[str, int] | None = None,
+    slices: range | slice | int | Callable[[int], slice | None] | None = None,
     metadata_only: bool = False,
     shape: tuple[int, int, int] | None = None,
     **settings: Any,
@@ -136,23 +180,28 @@ def resolve_reconstruction(
         reasons.insert(0, reason)
     else:
         reasons = ["Explicit method selection."]
-    if devices is not None:
+    if devices is not None and method != "fourier":
         settings["devices"] = devices
     cfg = method_config(method, config=config, warm_start=warm_start, **settings)
     scan = scan if grid is None else with_grid(scan, grid)
     axial_index = (
         plane[1] if plane is not None and plane_dimension(scan.grid, *plane) == 0 else None
     )
+    planes = selected_planes(scan.grid.nz, slices(scan.grid.nz) if callable(slices) else slices)
     validate_reconstruction(
         scan.geometry,
-        scan.grid,
+        selected_grid(scan.grid, planes) if method in {"fbp", "fourier"} else scan.grid,
         cfg,
         warm_start=bool(warm_start),
         projections=scan.projections,
-        check_samples=not metadata_only,
+        check_samples=not metadata_only and planes is None,
         axial_index=axial_index,
     )
-    return ResolvedReconstruction(scan, cfg, cylinder, tuple(reasons), info, bool(warm_start))
+    from tomojax.core.devices import as_devices
+
+    return ResolvedReconstruction(
+        scan, cfg, cylinder, tuple(reasons), info, bool(warm_start), planes, as_devices(devices)
+    )
 
 
 def _methods_taking(options: dict[str, Any]) -> list[str]:

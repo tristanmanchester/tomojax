@@ -139,14 +139,11 @@ def test_raw_iterative_slab_preview_contains_whole_sweep():
     counts = np.random.default_rng(3432).uniform(10, 500, (7, 5, 9)).astype(np.float32)
     frames = tj.Frames(counts, geometry, white_level=601)
     events = []
-    actual = np.empty(grid.shape, np.float32)
-    with (
-        progress.watch(events.append, previews=True),
-        tj.reconstruct_slabs(frames, "sirt", config=SIRTConfig(iterations=2)) as slabs,
-    ):
-        for section, slab in slabs:
-            actual[section] = slab.volume
-    (preview,) = [e for e in events if isinstance(e, progress.Preview)]
+    with progress.watch(events.append, previews=True):
+        actual = np.asarray(
+            tj.reconstruct(frames.corrected(), "sirt", config=SIRTConfig(iterations=2)).volume
+        )
+    preview = [e for e in events if isinstance(e, progress.Preview)][-1]
     for i, axis in enumerate("zyx"):
         np.testing.assert_array_equal(
             preview.arrays[axis].data, np.take(actual, actual.shape[i] // 2, axis=i)

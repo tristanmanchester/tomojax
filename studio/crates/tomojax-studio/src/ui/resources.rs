@@ -54,7 +54,6 @@ pub(super) fn queue(state: &AppState, operation: &str) -> El {
 fn job_noun(operation: &str) -> &'static str {
     match operation {
         "reconstruct" => "reconstruction",
-        "reconstruct_slabs" => "slab reconstruction",
         "correct" => "corrections job",
         "align" => "alignment",
         "simulate" => "simulation",

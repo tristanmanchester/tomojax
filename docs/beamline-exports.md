@@ -164,13 +164,11 @@ calibrated = tj.load_frames(
 )
 g = calibrated.geometry.grid  # or construct a smaller tj.Grid explicitly
 volume = np.lib.format.open_memmap("volume.npy", mode="w+", dtype=np.float32, shape=g.shape)
-with tj.reconstruct_slabs(calibrated, "fourier", corrections=[Rings()]) as slabs:
-    for z_slice, block in slabs:
-        volume[z_slice] = block.volume
+tj.reconstruct(calibrated.corrected(Rings()), "fourier", out=volume)
 volume.flush()
 ```
 
-On the CLI, pass `--detector-center U V` to `tomojax correct`; in the worker or MCP server, pass `geometry={"detector_center": [U, V]}` to `open` (with `kind="frames"`) before calling `reconstruct_slabs`. See [stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs) for disk and memory placement, and the [gallery](gallery.md#parallel-half-acquisition) for a coverage map and comparison against a full-width detector.
+On the CLI, pass `--detector-center U V` to `tomojax correct`; in the worker or MCP server, pass `geometry={"detector_center": [U, V]}` to `open` (with `kind="frames"`) before correcting and reconstructing the scan. See [stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs) for disk and memory placement, and the [gallery](gallery.md#parallel-half-acquisition) for a coverage map and comparison against a full-width detector.
 
 ## Diamond I13 NXtomo acquisition
 

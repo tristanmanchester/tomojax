@@ -479,9 +479,6 @@
               "$ref": "#/$defs/Reconstruct"
             },
             {
-              "$ref": "#/$defs/ReconstructSlabs"
-            },
-            {
               "$ref": "#/$defs/Align"
             },
             {
@@ -524,7 +521,6 @@
               "correct": "#/$defs/Correct",
               "evaluate": "#/$defs/Evaluate",
               "reconstruct": "#/$defs/Reconstruct",
-              "reconstruct_slabs": "#/$defs/ReconstructSlabs",
               "align": "#/$defs/Align",
               "simulate": "#/$defs/Simulate",
               "project": "#/$defs/Project",
@@ -2045,7 +2041,7 @@
             "zero"
           ],
           "default": "cylinder",
-          "description": "Model for material beyond the detector in tj.reconstruct and tj.reconstruct_slabs: \"cylinder\" estimates the exterior contribution from a coarse fit to cylinder-continued detector rows and subtracts it before the solve; \"zero\" fits the measured data directly. An analytic warm start uses the same setting. Direct sirt() calls fit supplied data as given. Default is 'cylinder'.",
+          "description": "Model for material beyond the detector in tj.reconstruct. \"cylinder\" estimates the exterior contribution from a coarse fit to cylinder-continued detector rows and subtracts it before the solve; \"zero\" fits the measured data directly. An analytic warm start uses the same setting. Direct sirt() calls fit supplied data as given. Default is 'cylinder'.",
           "x-choices": [
             "cylinder",
             "zero"
@@ -2180,7 +2176,7 @@
             "zero"
           ],
           "default": "cylinder",
-          "description": "Model for material beyond the detector in tj.reconstruct and tj.reconstruct_slabs: \"cylinder\" estimates the nonnegative exterior contribution from a coarse fit to cylinder-continued detector rows and adds it to the predicted counts in each update; \"zero\" fits the measured data directly. An analytic warm start uses the same setting. Direct mlem() calls fit supplied data as given. Default is 'cylinder'.",
+          "description": "Model for material beyond the detector in tj.reconstruct. \"cylinder\" estimates the nonnegative exterior contribution from a coarse fit to cylinder-continued detector rows and adds it to the predicted counts in each update; \"zero\" fits the measured data directly. An analytic warm start uses the same setting. Direct mlem() calls fit supplied data as given. Default is 'cylinder'.",
           "x-choices": [
             "cylinder",
             "zero"
@@ -2748,7 +2744,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Axial output planes on the resolved grid. Supply a half-open interval, a positive stride starting at plane zero, or None for the whole volume."
         },
         "path": {
           "type": "string",
@@ -2975,7 +2972,7 @@
             }
           ],
           "default": null,
-          "description": "Devices sharing views for supported methods; None uses the default device."
+          "description": "Devices sharing output bands for direct methods or views for CGLS and FISTA. None selects visible devices for direct methods and the default device otherwise."
         }
       },
       "required": [
@@ -2989,6 +2986,7 @@
           "method": "method",
           "grid": "grid",
           "region": "region",
+          "slices": "slices",
           "out": {
             "owner": "worker",
             "description": "Writable float32 output or memmap for fbp/fourier, CUDA Joseph fista, host-slab cgls, and cone sirt/mlem; must not overlap input."
@@ -3118,328 +3116,6 @@
         "settings"
       ],
       "additionalProperties": false
-    },
-    "ReconstructSlabs": {
-      "title": "ReconstructSlabs",
-      "description": "Write the raw reconstruction in row bands, optionally fitting its center first.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "enum": [
-            "reconstruct_slabs"
-          ]
-        },
-        "method": {
-          "enum": [
-            "auto",
-            "cgls",
-            "fbp",
-            "fista",
-            "fourier",
-            "mlem",
-            "sirt",
-            "spdhg"
-          ],
-          "default": "auto",
-          "description": "Slab reconstruction method.",
-          "x-choices": [
-            "fbp",
-            "fourier",
-            "sirt",
-            "mlem"
-          ]
-        },
-        "grid": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Grid"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Output grid; None uses the frames' grid."
-        },
-        "region": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "enum": [
-                    "auto",
-                    "bbox",
-                    "cube",
-                    "cyl"
-                  ]
-                },
-                {
-                  "$ref": "#/$defs/Member"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "config": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/FBPConfig"
-                },
-                {
-                  "$ref": "#/$defs/FourierConfig"
-                },
-                {
-                  "$ref": "#/$defs/CGLSConfig"
-                },
-                {
-                  "$ref": "#/$defs/FISTAConfig"
-                },
-                {
-                  "$ref": "#/$defs/SPDHGConfig"
-                },
-                {
-                  "$ref": "#/$defs/SIRTConfig"
-                },
-                {
-                  "$ref": "#/$defs/MLEMConfig"
-                }
-              ],
-              "discriminator": {
-                "propertyName": "type",
-                "mapping": {
-                  "FBPConfig": "#/$defs/FBPConfig",
-                  "FourierConfig": "#/$defs/FourierConfig",
-                  "CGLSConfig": "#/$defs/CGLSConfig",
-                  "FISTAConfig": "#/$defs/FISTAConfig",
-                  "SPDHGConfig": "#/$defs/SPDHGConfig",
-                  "SIRTConfig": "#/$defs/SIRTConfig",
-                  "MLEMConfig": "#/$defs/MLEMConfig"
-                }
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Method-specific settings, as for reconstruct."
-        },
-        "filter": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "iterations": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "tv_weight": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "nonnegative": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "warm_start": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Start SIRT/OSEM from FBP; None uses the method's default."
-        },
-        "seed": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "devices": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "source": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PathInput"
-            },
-            {
-              "$ref": "#/$defs/Member"
-            }
-          ],
-          "discriminator": {
-            "propertyName": "type",
-            "mapping": {
-              "path": "#/$defs/PathInput",
-              "member": "#/$defs/Member"
-            }
-          },
-          "description": "Raw detector frames for cone FDK or unposed axial parallel-beam geometry."
-        },
-        "path": {
-          "type": "string",
-          "minLength": 1
-        },
-        "force": {
-          "type": "boolean",
-          "default": false
-        },
-        "corrections": {
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/BeamHardening"
-              },
-              {
-                "$ref": "#/$defs/Paganin"
-              },
-              {
-                "$ref": "#/$defs/RadialDistortion"
-              },
-              {
-                "$ref": "#/$defs/RejectViews"
-              },
-              {
-                "$ref": "#/$defs/Rings"
-              },
-              {
-                "$ref": "#/$defs/Zingers"
-              }
-            ],
-            "discriminator": {
-              "propertyName": "type",
-              "mapping": {
-                "BeamHardening": "#/$defs/BeamHardening",
-                "Paganin": "#/$defs/Paganin",
-                "RadialDistortion": "#/$defs/RadialDistortion",
-                "RejectViews": "#/$defs/RejectViews",
-                "Rings": "#/$defs/Rings",
-                "Zingers": "#/$defs/Zingers"
-              }
-            }
-          },
-          "default": [],
-          "description": "Whole-row line-integral corrections applied before reconstruction."
-        },
-        "epsilon": {
-          "type": "number",
-          "default": 1e-06,
-          "description": "Positive finite lower bound for flat field and transmission."
-        },
-        "flat_weights": {
-          "enum": [
-            "position",
-            "views"
-          ],
-          "default": "views",
-          "description": "How a view between two flat sets blends them, as for tomojax.Frames.corrected.",
-          "x-choices": [
-            "views",
-            "position"
-          ]
-        },
-        "alignment": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AlignSettings"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "checkpoint": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Directory recording the finished slabs, created if absent; None records nothing."
-        }
-      },
-      "required": [
-        "type",
-        "source",
-        "path"
-      ],
-      "additionalProperties": false,
-      "x-python": {
-        "reconstruct_slabs": {
-          "frames": "source",
-          "method": "method",
-          "grid": "grid",
-          "corrections": "corrections",
-          "config": "config",
-          "warm_start": "warm_start",
-          "epsilon": "epsilon",
-          "flat_weights": "flat_weights",
-          "checkpoint": "checkpoint",
-          "info": {
-            "owner": "worker",
-            "description": "Whole-volume diagnostics, populated when the iterator finishes."
-          }
-        }
-      }
     },
     "Align": {
       "title": "Align",
@@ -5515,7 +5191,7 @@
             }
           ],
           "default": null,
-          "description": "Devices sharing views for supported methods; None uses the default device."
+          "description": "Devices sharing output bands for direct methods or views for CGLS and FISTA. None selects visible devices for direct methods and the default device otherwise."
         },
         "source": {
           "anyOf": [
@@ -5816,7 +5492,7 @@
             }
           ],
           "default": null,
-          "description": "Devices sharing views for supported methods; None uses the default device."
+          "description": "Devices sharing output bands for direct methods or views for CGLS and FISTA. None selects visible devices for direct methods and the default device otherwise."
         },
         "source": {
           "anyOf": [
@@ -6912,9 +6588,6 @@
                   "$ref": "#/$defs/Reconstruct"
                 },
                 {
-                  "$ref": "#/$defs/ReconstructSlabs"
-                },
-                {
                   "$ref": "#/$defs/Align"
                 },
                 {
@@ -6957,7 +6630,6 @@
                   "correct": "#/$defs/Correct",
                   "evaluate": "#/$defs/Evaluate",
                   "reconstruct": "#/$defs/Reconstruct",
-                  "reconstruct_slabs": "#/$defs/ReconstructSlabs",
                   "align": "#/$defs/Align",
                   "simulate": "#/$defs/Simulate",
                   "project": "#/$defs/Project",

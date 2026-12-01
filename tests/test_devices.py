@@ -178,13 +178,11 @@ def test_filtered_backprojection_shared_among_devices_matches_one_device(kind, o
     data = np.asarray(tj.project(geometry, _phantom()))
     scan = tj.Scan(data if on_host else jax.numpy.asarray(data), geometry)
 
-    one = tj.reconstruct(scan, "fbp").volume
+    one = tj.reconstruct(scan, "fbp", devices=jax.devices()[:1]).volume
     shared = tj.reconstruct(scan, "fbp", devices=jax.devices()).volume
 
     assert shared.devices() == {jax.devices()[0]}
-    # Weighted for the whole scan, summed in another order. CUDA FDK holds each
-    # batch of views as half floats scaled to the batch's peak, so other batches
-    # of views round otherwise.
+    # CUDA FDK scales half-float batches to their peak, which can vary by band.
     cuda_fdk = kind == "cone" and jax.default_backend() == "gpu"
     assert _relative(shared, one) < (3e-4 if cuda_fdk else 1e-6)
 

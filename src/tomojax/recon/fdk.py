@@ -66,14 +66,13 @@ from tomojax.recon._row_filter import filter_rows, filtered_profiles
 from tomojax.recon.filters import get_fbp_filter_np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Generator, Sequence
 
     from tomojax._parameters import Filter, ProjectorBackend
     from tomojax._typed_arrays import Device, Float64Array
     from tomojax.core.geometry.base import Detector, Geometry, Grid
     from tomojax.core.geometry.cone import ConeBeam
     from tomojax.core.projections import ProjectionSource
-    from tomojax.recon.types import ReconstructionSlab
 
     from ._fdk_oblique import Parts
 
@@ -385,7 +384,7 @@ def _prepare(
     du_iso = float(detector.du) / magnification
     padding = [_virtual_columns(beam, own) for _, beam, own in parts]
     if cfg.exterior == "cylinder":
-        padding.append(grid_columns(parts, grid, poses))
+        padding.append(grid_columns(parts, getattr(geometry, "grid", grid), poses))
     pad_lo, pad_hi = (max(p[i] for p in padding) for i in range(2))
     if fan is not None and not fan.permuted:
         empty = jax.device_put(np.empty((0, 0), np.float32))
@@ -702,79 +701,6 @@ def filter_band(
     return r0, r0 + rows
 
 
-def fdk_slabs[T](
-    geometry: Geometry,
-    grid: Grid,
-    detector: Detector,
-    read: Callable[[int, int], tuple[np.ndarray | jax.Array, T]],
-    *,
-    config: FDKConfig,
-) -> Generator[ReconstructionSlab[T], None, None]:
-    """Yield owned FDK slabs from corrected row bands without whole host arrays.
-
-    ``read(first, stop)`` supplies all views of those measured rows and its
-    retained context. Weights use the complete acquisition, not the row crop.
-    At most 32 output planes are reconstructed together on the first configured
-    device. Closing the iterator releases its inputs; completed slabs stay valid.
-
-    Parameters
-    ----------
-    geometry : Geometry
-        Cone-beam acquisition with view angles.
-    grid : Grid
-        Physical output grid.
-    detector : Detector
-        Full acquisition detector.
-    read : callable
-        Corrected row-band reader returning projections and retained context.
-    config : FDKConfig
-        Filter, batching and backend settings.
-
-    Yields
-    ------
-    ReconstructionSlab
-        Owned host volume with its measured rows and producer context.
-    """
-    from tomojax.backends import device_free_memory_bytes
-    from tomojax.recon.types import ReconstructionSlab
-
-    n_views = len(getattr(geometry, "angles", ()))
-    check_angular_coverage(geometry, detector, n_views)
-    devices = as_devices(config.devices)
-    device = devices[0] if devices else None
-    with jax.default_device(device):
-        free = device_free_memory_bytes() or 2 * 1024**3
-        depth = max(1, min(32, int(free // (3 * 4 * grid.nx * grid.ny))))
-        poses = np.asarray(stack_view_poses(geometry, n_views), np.float64)
-        prep = _prepare(geometry, grid, detector, poses, replace(config, devices=device))
-        coeff = prep.coefficients(geometry, grid, detector, jnp.asarray(poses, jnp.float32))
-        with checkpoint.slabs() as finished:
-            for start in range(finished.prefix, grid.nz, depth):
-                stop = min(start + depth, grid.nz)
-                r0, r1 = storage_rows(geometry, grid, detector, poses, start, stop)
-                projections, context = read(r0, r1)
-                f0, f1 = (
-                    (r0, r1)
-                    if prep.fan is None
-                    else filter_band(prep.fan.parts, grid, prep.detector, poses, start, stop)
-                )
-                slab = _slab_grid(grid, start, stop)
-                volume = _accumulate(
-                    slab,
-                    projections,
-                    prep.window(f0, f1),
-                    _window_coefficients(coeff, f0, start),
-                    None,
-                    native_row=r0,
-                )
-                owned = np.empty((stop - start, grid.ny, grid.nx), np.float32, order="C")
-                copy_to_host(volume, owned)
-                del volume
-                yield ReconstructionSlab(start, stop, slice(r0, r1), projections, owned, context)
-                del projections, owned, context
-                finished.add(start, stop)
-
-
 def host_slab_ranges(
     grid: Grid, devices: Sequence[Device | None], depth: int | None
 ) -> list[tuple[int, int]]:
@@ -784,6 +710,7 @@ def host_slab_ranges(
     if depth is None:
         free = min(device_free_memory_bytes(device=d) or 2 * 1024**3 for d in devices)
         depth = max(1, int(free // (3 * 4 * grid.nx * grid.ny)))
+    depth = min(depth, -(-grid.nz // len(devices)))
     return [(z, min(z + depth, grid.nz)) for z in range(0, grid.nz, depth)]
 
 
@@ -1002,4 +929,4 @@ class _RowView:
         return self.shape[0]
 
 
-__all__ = ["FDKConfig", "FDKHostConfig", "fdk", "fdk_host", "fdk_slabs", "view_weights"]
+__all__ = ["FDKConfig", "FDKHostConfig", "fdk", "fdk_host", "view_weights"]

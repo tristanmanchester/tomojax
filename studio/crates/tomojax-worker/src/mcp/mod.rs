@@ -81,7 +81,7 @@ impl Server {
                     ),
                     "superseded" => "Use the newer job.".into(),
                     "out_of_memory" => {
-                        "Try dry_run, slab reconstruction, binning or different devices.".into()
+                        "Try dry_run to see the memory estimate. Select fewer slices, increase binning or choose different devices.".into()
                     }
                     "canceled" => "Resubmit when ready.".into(),
                     "input" if name == "python" => {

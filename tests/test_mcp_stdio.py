@@ -362,8 +362,9 @@ def test_slab_destination_over_stdio(tmp_path, contained, method):
             geometry=dict(kind="parallel"),
         )
         ref = raw["structuredContent"]["handle"]
+        scan = c.call("correct", source=ref)["structuredContent"]["handle"]
         args = dict(
-            source=ref,
+            source=scan,
             path="slabs.nxs",
             method=method,
             config={
@@ -372,10 +373,10 @@ def test_slab_destination_over_stdio(tmp_path, contained, method):
                 **({"iterations": 2} if method == "sirt" else {}),
             },
         )
-        valid = c.call("reconstruct_slabs", dry_run=True, detail="full", **args)
-        assert valid["structuredContent"]["type"] == "validated"
+        valid = c.call("reconstruct", dry_run=True, detail="full", **args)
+        assert valid["structuredContent"]["type"] == "reconstruction_plan"
         assert not (tmp_path / "slabs.nxs").exists()
-        saved = c.call("reconstruct_slabs", **args)
+        saved = c.call("reconstruct", **args)
         assert not saved["isError"], saved
         assert saved["structuredContent"]["paths"] == [
             str(tmp_path / "slabs.nxs"),
@@ -389,11 +390,10 @@ def test_slab_destination_over_stdio(tmp_path, contained, method):
         assert ("beyond the detector" in text) == (not contained)
         if not contained:
             assert f"{fraction:.0%} of attenuation beyond the detector" in text
-        assert list(c.call("status")["structuredContent"]["handles"]) == [ref]
-        scan = c.call("correct", source=ref)["structuredContent"]["handle"]
+        assert list(c.call("status")["structuredContent"]["handles"]) == [ref, scan]
         projected = c.call("project", source=scan, volume="slabs.nxs")
         assert projected["structuredContent"]["shape"] == [12, 5, 8]
-        error = c.call("reconstruct_slabs", **args)
+        error = c.call("reconstruct", **args)
         assert error["isError"]
 
 

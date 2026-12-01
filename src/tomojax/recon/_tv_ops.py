@@ -226,6 +226,7 @@ def tv_proximal(
     gradient_scale_xyz: tuple[float, float, float] = (1.0, 1.0, 1.0),
     huber_delta: float | jax.Array | None = None,
     support: jax.Array | None = None,
+    tau: float | None = None,
 ) -> jnp.ndarray:
     """Approximate the isotropic TV proximal by projected gradient on its dual.
 
@@ -255,6 +256,9 @@ def tv_proximal(
         lower_bound,
         upper_bound,
         gradient_scale_xyz,
+        tau
+        if tau is not None
+        else 1.0 / (gradient_norm_squared(x.shape, gradient_scale_xyz=gradient_scale_xyz) or 1.0),
     )
 
 
@@ -284,6 +288,7 @@ def cuda_tv_proximal(
     lower_bound: float | None,
     upper_bound: float | None,
     gradient_scale_xyz: tuple[float, float, float],
+    tau: float | None = None,
 ) -> functools.partial[jax.Array]:
     """The CUDA tile update with bounds and derivative step from the full domain."""
     from ._cuda_tv import proximal
@@ -295,14 +300,16 @@ def cuda_tv_proximal(
     return functools.partial(
         proximal,
         iterations=iterations,
-        tau=1.0 / (gradient_norm_squared(shape, gradient_scale_xyz=gradient_scale_xyz) or 1.0),
+        tau=tau
+        if tau is not None
+        else 1.0 / (gradient_norm_squared(shape, gradient_scale_xyz=gradient_scale_xyz) or 1.0),
         lower=lower,
         upper=upper,
         gradient_scale_xyz=gradient_scale_xyz,
     )
 
 
-@functools.partial(jax.custom_jvp, nondiff_argnums=(4, 5, 6, 7, 8))
+@functools.partial(jax.custom_jvp, nondiff_argnums=(4, 5, 6, 7, 8, 9))
 def _tv_execution(
     x: jax.Array,
     lam: jax.Array,
@@ -313,6 +320,7 @@ def _tv_execution(
     lower_bound: float | None,
     upper_bound: float | None,
     gradient_scale_xyz: tuple[float, float, float],
+    tau: float,
 ) -> jax.Array:
     reference = functools.partial(
         _tv_proximal_jax,
@@ -321,6 +329,7 @@ def _tv_execution(
         lower_bound=lower_bound,
         upper_bound=upper_bound,
         gradient_scale_xyz=gradient_scale_xyz,
+        tau=tau,
     )
     if cuda_tv_workspace_bytes(x.shape, x.dtype, iterations) is None:
         return reference(x, lam, huber_delta, support)
@@ -331,6 +340,7 @@ def _tv_execution(
         lower_bound=lower_bound,
         upper_bound=upper_bound,
         gradient_scale_xyz=gradient_scale_xyz,
+        tau=tau,
     )
     return jax.lax.platform_dependent(x, lam, huber_delta, support, cuda=cuda, default=reference)
 
@@ -342,6 +352,7 @@ def _tv_execution_jvp(
     lower_bound: float | None,
     upper_bound: float | None,
     gradient_scale_xyz: tuple[float, float, float],
+    tau: float,
     primals: tuple[jax.Array, jax.Array, jax.Array | None, jax.Array | None],
     tangents: tuple[jax.Array, jax.Array, jax.Array | None, jax.Array | None],
 ) -> tuple[jax.Array, jax.Array]:
@@ -352,10 +363,11 @@ def _tv_execution_jvp(
         lower_bound=lower_bound,
         upper_bound=upper_bound,
         gradient_scale_xyz=gradient_scale_xyz,
+        tau=tau,
     )
     _, tangent = jax.jvp(reference, primals, tangents)
     return _tv_execution(
-        *primals, iterations, nonnegative, lower_bound, upper_bound, gradient_scale_xyz
+        *primals, iterations, nonnegative, lower_bound, upper_bound, gradient_scale_xyz, tau
     ), tangent
 
 
@@ -370,11 +382,14 @@ def _tv_proximal_jax(
     lower_bound: float | None = None,
     upper_bound: float | None = None,
     gradient_scale_xyz: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    tau: float | None = None,
 ) -> jnp.ndarray:
     """Reference finite-iteration TV algebra, also used for all derivatives."""
     lam = jax.lax.convert_element_type(lam_over_L, x.dtype)
-    tau = jnp.asarray(
-        1.0 / (gradient_norm_squared(x.shape, gradient_scale_xyz=gradient_scale_xyz) or 1.0),
+    step = jnp.asarray(
+        tau
+        if tau is not None
+        else 1.0 / (gradient_norm_squared(x.shape, gradient_scale_xyz=gradient_scale_xyz) or 1.0),
         dtype=x.dtype,
     )
 
@@ -394,10 +409,10 @@ def _tv_proximal_jax(
                 project(x + div3(*p, gradient_scale_xyz=gradient_scale_xyz)),
                 gradient_scale_xyz=gradient_scale_xyz,
             )
-            q1, q2, q3 = p[0] + tau * gx, p[1] + tau * gy, p[2] + tau * gz
+            q1, q2, q3 = p[0] + step * gx, p[1] + step * gy, p[2] + step * gz
             if huber_delta is None:
                 return project_tv_duals(q1, q2, q3, radius=lam_val), None
-            return prox_huber_tv_conj(q1, q2, q3, sigma=tau, lam=lam_val, delta=huber_delta), None
+            return prox_huber_tv_conj(q1, q2, q3, sigma=step, lam=lam_val, delta=huber_delta), None
 
         zeros = jnp.zeros_like(x)
         p, _ = jax.lax.scan(body, (zeros, zeros, zeros), None, length=int(iterations))

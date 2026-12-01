@@ -570,6 +570,31 @@ def combined_geometry(scans: Sequence[Scan]) -> ConeSegments:
     return ConeSegments(tuple(parts), trajectory_lengths=tuple(trajectories))
 
 
+def selected_rows(scan: Scan, rows: range) -> Scan:
+    """A detector sampling of the saved row extent, in its original physical coordinates."""
+    if rows.step == 1:
+        return scan.cropped(slice(rows.start, rows.stop), slice(None))
+
+    def sample(panel: Detector) -> Detector:
+        u, v = panel.center
+        center = (u, v + (rows[0] + rows[-1] - (panel.nv - 1)) * panel.dv / 2)
+        return replace(panel, nv=len(rows), dv=panel.dv * rows.step, center=center)
+
+    section = slice(rows.start, rows.stop, rows.step)
+    data = scan.projections
+    return replace(
+        scan,
+        geometry=frame_output_grid(rebuild(scan.geometry, detector=sample), scan.source),
+        projections=data.subset(slice(None), section, slice(None))
+        if isinstance(data, ProjectionSource)
+        else data[:, section],
+        corrections=(
+            *scan.corrections,
+            cut("selected_rows", start=rows.start, stop=rows.stop, stride=rows.step),
+        ),
+    )
+
+
 def detector_window(rows: slice, cols: slice, detector: Detector) -> Callable[[Detector], Detector]:
     """The map from a detector to its block of ``rows`` and ``cols``, its center moved to match."""
     r0, r1, rstep = rows.indices(detector.nv)
@@ -793,21 +818,16 @@ def scan_from_record(
     )
 
 
-def _source_provenance(metadata: Mapping[str, object]) -> dict[str, object]:
-    """Metadata carried over when the scan supplies new geometry and view records."""
-    return {
-        k: v
-        for k, v in metadata.items()
-        if k not in GEOMETRY_KEYS and k not in ("corrections", "view_positions")
-    }
-
-
 def _acquisition_origins(record: ProjectionDataset) -> list[dict[str, object]]:
     """Original acquisition metadata, in input order for a combined scan."""
     meta = record.geometry_metadata
     if "original_acquisitions" in meta:
         return meta["original_acquisitions"]
-    original = _source_provenance(meta)
+    original = {
+        k: v
+        for k, v in meta.items()
+        if k not in GEOMETRY_KEYS and k not in ("corrections", "view_positions")
+    }
     return [original] if original else []
 
 

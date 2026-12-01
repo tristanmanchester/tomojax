@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 import math
 import operator
@@ -17,7 +16,7 @@ from tomojax import progress
 from tomojax.backends import device_free_memory_bytes
 from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
-from tomojax.core.devices import announce, as_devices
+from tomojax.core.devices import announce
 from tomojax.core.geometry.cone import require_parallel_beam
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.host_transfer import copy_to_host, upload_host
@@ -25,13 +24,11 @@ from tomojax.core.validation import (
     validate_angles,
     validate_projection_stack,
 )
-from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, grid_volume_origin
-from tomojax.geometry.coverage import full_parallel_turn
+from tomojax.geometry import Detector, Geometry, Grid, grid_volume_origin
 
 from ._backend import reconstruction_backend
 from ._fbp_filter import horizontal_projections
 from ._host_arrays import ProjectionRows, validate_host_arrays
-from ._slab_dispatch import dispatch_slabs
 from .fbp import (
     FBPConfig,
     _fbp_from_host,  # pyright: ignore[reportPrivateUsage]
@@ -39,15 +36,12 @@ from .fbp import (
     _filter_detector,  # pyright: ignore[reportPrivateUsage]
     _parallel_filter_detector,  # pyright: ignore[reportPrivateUsage]
     _view_weights,  # pyright: ignore[reportPrivateUsage]
-    finite_projections,
-    parallel_filter_batch_size,
     row_filter,
     supports_parallel_fbp_z_integer,
 )
-from .types import ReconstructionSlab
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
 
     from tomojax.core.projections import ProjectionSource
 
@@ -111,13 +105,16 @@ def axial_row_starts(
 
 
 def slab_layout(
-    grid: Grid, detector: Detector, depth: int
+    grid: Grid, detector: Detector, depth: int, shifts: np.ndarray | None = None
 ) -> tuple[Grid, Detector, float, float, bool]:
     """Choose a fixed local coordinate system and interpolation support."""
     ox, oy, oz = grid_volume_origin(grid)
     integer = supports_parallel_fbp_z_integer(grid, detector)
     first = (oz - detector.center[1]) / detector.dv + (detector.nv - 1) / 2
+    low, span = (0.0, 0.0) if shifts is None else (float(np.min(shifts)), float(np.ptp(shifts)))
+    first += low / detector.dv
     step = grid.vz / detector.dv
+    integer &= low == 0 and span == 0
     if integer:
         first, step = round(first), round(step)
     integer &= first >= 0 and first + (grid.nz - 1) * step < detector.nv
@@ -125,7 +122,7 @@ def slab_layout(
     rows = (
         int((depth - 1) * step + 1)
         if integer
-        else min(detector.nv, math.ceil((depth - 1) * step) + 2)
+        else min(detector.nv, math.ceil((depth - 1) * step + span / detector.dv) + 2)
     )
     local_grid = replace(grid, nz=depth, vol_origin=(ox, oy, 0.0), vol_center=None)
     local_detector = replace(
@@ -254,9 +251,9 @@ def fbp_host(
     Supports every parallel-beam geometry (axial, laminography, arbitrary axis,
     rolled detectors, and posed scans), with the same angular and offset-detector
     full-turn overlap weights as :func:`fbp`; cone-beam geometries use
-    :func:`fdk_host`. Built-in unrolled axial parallel scans read only the
-    detector rows each slab needs; laminography, rolled, and posed scans stream
-    views per slab. Anisotropic spacing, detector offsets, and shifted volume
+    :func:`fdk_host`. Unrolled axial scans read the rows each slab needs,
+    including the range of fitted vertical shifts. Laminography and oblique
+    views stream detector frames per slab. Anisotropic spacing, detector offsets, and shifted volume
     origins are supported. Row continuation and filtered tails follow
     ``config.fbp.exterior``, matching :func:`fbp`.
 
@@ -310,7 +307,7 @@ def fbp_host(
     backend = reconstruction_backend(
         fbp_cfg.backend, cone=False, context="fbp_host", devices=poses.devices()
     )
-    if type(geometry) is not ParallelGeometry:
+    if not np.all(np.asarray(poses)[:, 2, :3] == [0, 0, 1]):
         return _general_slabs(
             poses,
             grid,
@@ -322,15 +319,50 @@ def fbp_host(
             slices,
             views,
             full_turn=rectangular,
+            reference=getattr(geometry, "grid", grid),
         )
+    return _axial_slabs(
+        poses,
+        grid,
+        detector,
+        projections,
+        fbp_cfg,
+        output,
+        backend,
+        slices,
+        views,
+        full_turn=rectangular,
+    )
+
+
+def _axial_slabs(
+    poses: jax.Array,
+    grid: Grid,
+    detector: Detector,
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    fbp_cfg: FBPConfig,
+    output: np.ndarray,
+    backend: str,
+    slices: int | None,
+    views: int,
+    *,
+    full_turn: bool,
+) -> np.ndarray:
+    """Filter contributing rows in a fixed local frame, including fitted shifts."""
+    n_views = len(projections)
+    host_poses = np.asarray(poses, np.float32)
     view_scale = _view_weights(poses, fbp_cfg.scale)[0]
     depth = axial_depth(grid.nz, slices)
-    local_grid, local_detector, first, step, integer = slab_layout(grid, detector, depth)
+    shifts = host_poses[:, 2, 3]
+    local_grid, local_detector, first, step, integer = slab_layout(grid, detector, depth, shifts)
+    if np.any(host_poses[:, 0, 3]):
+        padded = _filter_detector(grid, detector, host_poses, pad_v=False)
+        local_detector = replace(local_detector, nu=padded.nu)
     rows = local_detector.nv
     ramp = row_filter(
-        fbp_cfg.filter, local_detector, projections, fbp_cfg.exterior, full_turn=rectangular
+        fbp_cfg.filter, local_detector, projections, fbp_cfg.exterior, full_turn=full_turn
     )
-    host_poses = np.asarray(poses, np.float32)
+    low = float(np.min(shifts))
     params = np.zeros((n_views, 6), np.float32)
     slab_bytes = 4 * grid.nx * grid.ny * depth
     # Bound the previous result, its packed transfer and the current result;
@@ -352,7 +384,7 @@ def fbp_host(
             # fractional row phase changes, passed as a dynamic pose translation.
             local_poses = host_poses.copy()
             if not integer:
-                local_poses[:, 2, 3] = phase * detector.dv
+                local_poses[:, 2, 3] += phase * detector.dv - low
             volume = _fbp_from_host(
                 local_poses,
                 _device_rows(projections, v_start, rows)
@@ -366,7 +398,7 @@ def fbp_host(
                 detector=local_detector,
                 backend=backend,
                 batch_size=min(views, n_views),
-                z_mode="integer" if integer else "fixed",
+                z_mode="integer" if integer else ("general" if np.any(shifts != low) else "fixed"),
                 separable=True,
                 check_finite=True,
             )
@@ -390,11 +422,12 @@ def _general_slabs(
     views: int,
     *,
     full_turn: bool,
+    reference: Grid,
 ) -> np.ndarray:
     """Reconstruct z-slabs, streaming every view batch once per slab."""
     view_scale, params, arc_length, separable = _view_weights(poses, cfg.scale)
     host_poses = np.asarray(poses, np.float32)
-    detector_f = _filter_detector(grid, detector, host_poses, pad_v=not separable)
+    detector_f = _filter_detector(reference, detector, host_poses, pad_v=not separable)
     spectrum = row_filter(
         cfg.filter,
         detector_f,
@@ -461,170 +494,3 @@ def _general_slabs(
             start += count
             progress.step("slabs", remaining=-(-(grid.nz - start) // depth))
     return output
-
-
-def fbp_slabs[T](
-    geometry: ParallelGeometry,
-    grid: Grid,
-    detector: Detector,
-    read: Callable[[int, int], tuple[np.ndarray | jax.Array, T]],
-    *,
-    config: FBPConfig,
-) -> Generator[ReconstructionSlab[T], None, None]:
-    """Yield independent axial FBP slabs without downloading corrected projections.
-
-    ``read`` supplies all views of a measured detector-row interval and an opaque
-    context retained until that output completes. The output and source arrays
-    remain valid after advancing or closing the iterator. Inputs must not change.
-    Slabs use at most eight output rows and reduce depth on OOM. Aligned CUDA slabs
-    retain filtered rows for one all-view gather. Filtering uses bounded view batches.
-    Shared CUDA devices own interleaved z-slabs, yielded in global order.
-    Closing the generator drains all pending downloads before releasing inputs.
-
-    Parameters
-    ----------
-    geometry : ParallelGeometry
-        Unposed axial parallel-beam scan geometry.
-    grid : Grid
-        Reconstruction grid, with physical spacing in ``(x, y, z)`` order.
-    detector : Detector
-        Detector shape and placement in the same length unit as the grid.
-    read : callable
-        Reader accepting a half-open measured row interval ``(first, stop)`` and
-        returning ``(projections, context)``. Projections contain every view of
-        those rows; context is retained until the slab completes.
-    config : FBPConfig
-        Reconstruction settings.
-
-    Yields
-    ------
-    ReconstructionSlab
-        Owned float32 host volume slab, its output z interval, measured row
-        interval, source projections and producer context.
-
-    Raises
-    ------
-    ValueError
-        If geometry is not unposed axial parallel geometry, or shapes, sampling
-        or settings are incompatible with this reconstruction.
-    """
-    if type(geometry) is not ParallelGeometry:
-        raise ValueError("reconstruct_slabs requires unposed axial ParallelGeometry")
-    validate_angles(geometry, "reconstruct_slabs")
-    if config.backend not in {"auto", "jax", "cuda"}:
-        raise ValueError("FBP backend must be 'auto', 'jax' or 'cuda'")
-    depth = axial_depth(grid.nz, None, maximum=8)
-    devices = as_devices(config.devices)
-    context = jax.default_device(devices[0]) if devices else nullcontext()
-    with context:
-        announce()
-        poses = stack_view_poses(geometry, len(geometry.angles))
-        backend = reconstruction_backend(
-            config.backend, cone=False, context="fbp", devices=poses.devices()
-        )
-        host_poses = np.asarray(poses, np.float32)
-        scale = np.asarray(_view_weights(poses, config.scale)[0], np.float32)
-
-        full_turn = full_parallel_turn(geometry)
-
-        def run(depth: int, starts: range) -> Generator[ReconstructionSlab[T], None, None]:
-            yield from _run_slabs(
-                grid,
-                detector,
-                host_poses,
-                scale,
-                read,
-                config,
-                backend,
-                depth,
-                starts,
-                full_turn=full_turn,
-            )
-
-        yield from dispatch_slabs(grid.nz, depth, run, cuda=backend == "cuda")
-
-
-def _finish[T](item: tuple[ReconstructionSlab[T], jax.Array, jax.Array]) -> ReconstructionSlab[T]:
-    slab, packed, finite = item
-    slab.volume = np.asarray(packed)
-    if not bool(finite):
-        raise ValueError("fbp_host: projections must be finite in FP32")
-    if not np.isfinite(slab.volume).all():
-        raise ValueError("FBP reconstruction must be finite in FP32")
-    return slab
-
-
-def _run_slabs[T](
-    grid: Grid,
-    detector: Detector,
-    poses: np.ndarray,
-    scale: np.ndarray,
-    read: Callable[[int, int], tuple[np.ndarray | jax.Array, T]],
-    config: FBPConfig,
-    backend: str,
-    depth: int,
-    starts: range,
-    *,
-    full_turn: bool,
-) -> Generator[ReconstructionSlab[T], None, None]:
-    local_grid, local_detector, first, step, integer = slab_layout(grid, detector, depth)
-    rows = local_detector.nv
-    params = np.zeros((len(poses), 6), np.float32)
-    pending: list[tuple[ReconstructionSlab[T], jax.Array, jax.Array]] = []
-    try:
-        for at in starts:
-            stop = min(at + depth, grid.nz)
-            v = first + at * step
-            source_start = math.floor(v)
-            if not integer:
-                source_start = max(0, min(source_start, detector.nv - rows))
-            source_stop = min(source_start + rows, detector.nv)
-            data, context = read(source_start, source_stop)
-            source = jnp.asarray(data, jnp.float32)
-            if source_stop - source_start < rows:
-                source = jnp.pad(source, ((0, 0), (0, rows - source.shape[1]), (0, 0)))
-            local_poses = poses.copy()
-            if not integer:
-                local_poses[:, 2, 3] = (v - source_start) * detector.dv
-            finite = finite_projections(source)
-            finite.copy_to_host_async()
-            ramp = row_filter(
-                config.filter, local_detector, source, config.exterior, full_turn=full_turn
-            )
-            cache = backend == "cuda" and integer
-            batch = (
-                parallel_filter_batch_size(len(poses), rows, 2 * (ramp.measured.size - 1))
-                if cache
-                else min(32, len(poses))
-            )
-            volume = _fbp_from_host(
-                local_poses,
-                source,
-                scale,
-                params,
-                ramp,
-                0.0,
-                grid=local_grid,
-                detector=local_detector,
-                backend=backend,
-                batch_size=batch,
-                z_mode="integer" if integer else "fixed",
-                separable=True,
-                check_finite=False,
-                cache_filtered=cache,
-            )
-            packed = volume[: stop - at]
-            packed.copy_to_host_async()
-            slab = ReconstructionSlab(
-                at, stop, slice(source_start, source_stop), data, np.empty(0), context
-            )
-            pending.append((slab, packed, finite))
-            if len(pending) >= 2:
-                yield _finish(pending.pop(0))
-        for item in pending:
-            yield _finish(item)
-    finally:
-        for _, packed, finite in pending:
-            _ = np.asarray(packed)
-            _ = np.asarray(finite)
-        pending.clear()

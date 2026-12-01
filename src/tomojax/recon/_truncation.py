@@ -83,7 +83,13 @@ class ChordSample:
 
     @classmethod
     def for_band(
-        cls, geometry: Geometry, detector: Detector, n_views: int, first: int, height: int
+        cls,
+        geometry: Geometry,
+        detector: Detector,
+        n_views: int,
+        first: int,
+        height: int,
+        rows_used: np.ndarray | None = None,
     ) -> ChordSample | None:
         parts = cone_parts(geometry, detector)
         parallel_roll = float(getattr(geometry, "detector_roll", 0.0))
@@ -106,7 +112,14 @@ class ChordSample:
             lower, upper = layout.native_bounds(horizontal, np.arange(horizontal.nv))
             # A file window does not move the panel or create new cylinder
             # edges. Sample complete physical chords supported by this window.
-            available = np.flatnonzero((lower >= first) & (upper <= first + height))
+            supported = (lower >= first) & (upper <= first + height)
+            if rows_used is not None:
+                # A rolled chord needs every native row between its endpoints.
+                covered = np.zeros(own.nv, bool)
+                covered[rows_used] = True
+                missing = np.r_[0, np.cumsum(~covered)]
+                supported &= missing[upper] == missing[lower]
+            available = np.flatnonzero(supported)
             _, selected = _record_indices(n_views, len(available))
             local = available[selected]
             rows = np.union1d(global_rows, local)
@@ -250,7 +263,11 @@ class ScanSample:
 
 
 def truncation_record(
-    geometry: Geometry, detector: Detector, projections: np.ndarray | jax.Array | ProjectionSource
+    geometry: Geometry,
+    detector: Detector,
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    *,
+    rows: np.ndarray | None = None,
 ) -> dict[str, float]:
     """How far a scan's rows run past the detector, and what the continuation does about it.
 
@@ -262,6 +279,8 @@ def truncation_record(
         Detector of the projections.
     projections : numpy.ndarray or jax.Array
         Line integrals, shape ``(views, nv, nu)``.
+    rows : numpy.ndarray or None, optional
+        Native detector rows contributing to a selected volume extent.
 
     Returns
     -------
@@ -286,7 +305,7 @@ def truncation_record(
     background of the order of a fraction of ``interior_shift``, while edges,
     contrast between neighboring regions and fine detail do not depend on it.
     """
-    return record_values(truncation_values(geometry, detector, projections))
+    return record_values(truncation_values(geometry, detector, projections, rows=rows))
 
 
 def record_values(values: np.ndarray | jax.Array) -> dict[str, float]:
@@ -300,16 +319,20 @@ def truncation_values(
     detector: Detector,
     projections: np.ndarray | jax.Array | ProjectionSource,
     *,
-    first: int = 0,
+    rows: np.ndarray | None = None,
 ) -> np.ndarray | jax.Array:
     """Submit the record on the source device; only the five scalars travel to the host."""
-    sample = ChordSample.for_band(geometry, detector, len(projections), first, projections.shape[1])
+    sample = ChordSample.for_band(
+        geometry, detector, len(projections), 0, projections.shape[1], rows
+    )
     if sample is not None:
         sample.add(0, projections)
         return sample.values()
-    if isinstance(projections, ProjectionSource):
-        view, row = _record_indices(*projections.shape[:2])
-        selected = projections[view[:, None], row]
+    if isinstance(projections, ProjectionSource) or rows is not None:
+        view, row = _record_indices(
+            len(projections), projections.shape[1] if rows is None else len(rows)
+        )
+        selected = np.asarray(projections[view[:, None], row if rows is None else rows[row]])
         distance = axis_distance(geometry, detector, continued_columns(detector.nu))
         stats = _measure(
             distance.tobytes(), host=True, edge=scan_outer_edge(geometry, detector), by_row=True

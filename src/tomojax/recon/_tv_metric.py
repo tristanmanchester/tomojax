@@ -33,6 +33,7 @@ class TVMetric:
     weight_sum: float | jax.Array
     observed_count: float | jax.Array
     noise_score_rms: float | jax.Array | None = None
+    proximal_step: float | None = field(default=None, metadata={"static": True})
 
 
 if TYPE_CHECKING:
@@ -149,6 +150,8 @@ def resolve_tv_metric(
             count += float(observed)
         scale = math.sqrt(energy / total) if total else 0.0
     factor = tv_weight * total * dv / (length * h)
+    from ._tv_ops import gradient_norm_squared
+
     return TVMetric(
         scales,
         factor * scale,
@@ -158,6 +161,7 @@ def resolve_tv_metric(
         scale,
         total,
         count,
+        proximal_step=1.0 / (gradient_norm_squared(grid.shape, gradient_scale_xyz=scales) or 1.0),
     )
 
 

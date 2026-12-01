@@ -505,6 +505,7 @@ def _fista_proximal(
         support=runtime.volume_mask,
         gradient_scale_xyz=runtime.metric.gradient_scale_xyz,
         iterations=int(cfg.tv_prox_iterations),
+        tau=runtime.metric.proximal_step,
         nonnegative=False,
         lower_bound=constraints.lower_bound,
         upper_bound=constraints.upper_bound,
@@ -765,6 +766,105 @@ def fista(
         config=config,
         det_grid=det_grid,
     )
+    return solve_runtime(geometry, grid, detector, projections, runtime, out=out)
+
+
+def fista_planes(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: jnp.ndarray | np.ndarray,
+    *,
+    planes: range,
+    init_x: jnp.ndarray | None,
+    config: FISTAConfig,
+    det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
+) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+    """Restrict fixed-budget axial updates to the dependency cone of the requested planes.
+
+    The finite TV proximal propagates one plane per inner update. An axial Joseph
+    ray interpolates between neighbouring planes; allow two neighbours for each
+    forward/transpose pair. Per-view contrast and automatic stopping reduce over
+    the entire image, so their dependency domain is the whole grid.
+    """
+    from tomojax.core import checkpoint
+    from tomojax.core.geometry.base import grid_volume_origin
+    from tomojax.core.geometry.cone import is_cone_beam
+
+    runtime = _prepare_fista_runtime(
+        geometry, grid, detector, projections, init_x=init_x, config=config, det_grid=det_grid
+    )
+    first, stop = 0, grid.nz
+    local = (
+        config.tv_weight is not None
+        and config.data_term == "absolute"
+        and not ((config.tolerance or 0) > 0 and config.patience > 0)
+        and not is_cone_beam(geometry)
+        and det_grid is None
+        and not getattr(geometry, "detector_roll", 0)
+        and np.all(np.asarray(runtime.poses)[:, 2, :3] == [0, 0, 1])
+    )
+    if local:
+        reach = 2 + (config.tv_prox_iterations if config.tv_weight else 0)
+        halo = reach * config.iterations
+        first, stop = max(0, planes[0] - halo), min(grid.nz, planes[-1] + 1 + halo)
+    if first or stop < grid.nz:
+        limit = runtime.lipschitz
+        if limit is None:
+            # The power iteration starts from the measured full-volume backprojection.
+            # Use the same memory policy and estimator before releasing that workspace.
+            with checkpoint.suspended():
+                initial, calibration = solve_runtime(
+                    geometry,
+                    grid,
+                    detector,
+                    projections,
+                    replace(runtime, config=replace(config, iterations=0)),
+                )
+                del initial
+            limit = calibration["lipschitz"]
+            assert isinstance(limit, float)
+        mask = runtime.volume_mask
+        if mask is not None and mask.ndim == 3 and mask.shape[0] != 1:
+            mask = mask[first:stop]
+        origin = grid_volume_origin(grid)
+        grid = replace(
+            grid,
+            nz=stop - first,
+            vol_origin=(*origin[:2], origin[2] + first * grid.vz),
+            vol_center=None,
+        )
+        # Every axial ray samples trilinearly between neighbouring voxel centres.
+        # Only rows within one voxel pitch of the block can contribute to its adjoint.
+        from tomojax.recon._direct_bands import axial_window, detector_band
+
+        shifts = np.asarray(runtime.poses)[:, 2, 3]
+        bounds = np.array([shifts.min() - grid.vz, shifts.max() + grid.vz])
+        lo, hi = axial_window(grid, detector, bounds)
+        projections = projections[:, lo:hi]
+        detector = detector_band(detector, lo, hi)
+        runtime = replace(
+            runtime,
+            lipschitz=limit,
+            volume_mask=mask,
+            config=replace(config, support=mask, lipschitz=float(limit)),
+            x0=None if init_x is None else init_x[first:stop],
+        )
+    volume, record = solve_runtime(geometry, grid, detector, projections, runtime)
+    record["solved_planes"] = [first, stop]
+    return volume[planes.start - first : planes.stop - first : planes.step], record
+
+
+def solve_runtime(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: jnp.ndarray | np.ndarray,
+    runtime: FistaRuntime,
+    *,
+    out: np.ndarray | None = None,
+) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+    """Run on the selected domain using the acquisition's calibrated data and TV steps."""
     from ._fista_host import solve_on_host
 
     hosted = solve_on_host(geometry, grid, detector, projections, runtime, out=out)

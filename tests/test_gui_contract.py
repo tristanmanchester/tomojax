@@ -43,7 +43,7 @@ def schemas():
         "simulation",
         "edit-combine",
         "evaluate-python",
-        "raw-slabs",
+        "band-reconstruction",
         "session",
     ],
 )
@@ -75,7 +75,7 @@ def test_fixed_client_transcripts(schemas, scenario):
     if scenario == "simulation":
         parents = results["b"]["manifest"]["inputs"]
         assert parents == [results["s"]["manifest"], results["p"]["manifest"]]
-    if scenario == "raw-slabs":
+    if scenario == "band-reconstruction":
         assert results["v"]["value"]["paths"][0] == "/data/slabs.nxs"
     if scenario == "saved-volume":
         assert results["open"]["value"]["scan"] is None

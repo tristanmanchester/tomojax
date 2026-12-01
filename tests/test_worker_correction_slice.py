@@ -226,13 +226,25 @@ def test_banded_recipe_records_the_raw_corrections(worker, tmp_path):
     source = dict(type="member", handle=handle, member="self")
     volume = tmp_path / "volume.nxs"
     corrections = [dict(type="Rings")]
+    corrected = output(
+        worker("run", operation=dict(type="correct", source=source, corrections=corrections))
+    )["value"]["handle"]
+    aligned_handle = output(
+        worker(
+            "run",
+            operation=dict(
+                type="align",
+                method="opposite-views",
+                fit=["center"],
+                source={**source, "handle": corrected},
+            ),
+        )
+    )["value"]["handle"]
     run = dict(
-        type="reconstruct_slabs",
+        type="reconstruct",
         method="fourier",
-        alignment=dict(type="align", method="opposite-views", fit=["center"]),
         path=str(volume),
-        source=source,
-        corrections=corrections,
+        source=dict(type="member", handle=aligned_handle, member="scan"),
     )
     output(worker("validate", operation=run))
     output(worker("run", operation=run))
@@ -250,8 +262,8 @@ def test_banded_recipe_records_the_raw_corrections(worker, tmp_path):
         ]
 
 
-@pytest.mark.parametrize(("step", "banded"), [("Rings", True), ("Zingers", True)])
-def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_path, step, banded):
+@pytest.mark.parametrize("step", ["Rings", "Zingers"])
+def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_path, step):
     import json
     import time
 
@@ -267,7 +279,6 @@ def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_pa
         dict(
             id="run.correct",
             command=dict(type="run", operation=dict(type="correct", source=source, **settings)),
-            slabs=dict(type="reconstruct_slabs", source=source, method="fourier", **settings),
         ),
         dict(
             id="run.result",
@@ -294,4 +305,4 @@ def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_pa
         assert step.lower() in [c["name"] for c in record["geometry"]["meta"]["corrections"]]
     lines = (directory / "replies.jsonl").read_text().splitlines()
     ran_correct = any(json.loads(line).get("request") == "run.correct" for line in lines)
-    assert ran_correct != banded
+    assert ran_correct

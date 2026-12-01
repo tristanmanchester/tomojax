@@ -118,23 +118,22 @@ def check_host_fbp_samples(
     from tomojax.core.geometry.cone import is_cone_beam
     from tomojax.core.geometry.views import stack_view_poses
     from tomojax.core.host_volume import gather_views
-    from tomojax.geometry import ParallelGeometry
 
     from ._axial_slabs import independent_planes
     from ._host_arrays import check_measurements
     from .fbp_host import axial_depth, axial_row_starts, slab_layout
 
+    poses = np.asarray(stack_view_poses(geometry, projections.shape[0]), np.float64)
     if is_cone_beam(geometry):
         from .fdk import host_slab_ranges, storage_rows
 
-        poses = np.asarray(stack_view_poses(geometry, projections.shape[0]), np.float64)
         slabs = host_slab_ranges(grid, as_devices(cfg.devices) or (None,), None)
         windows = [storage_rows(geometry, grid, detector, poses, lo, hi) for lo, hi in slabs]
-    elif type(geometry) is ParallelGeometry:
+    elif not getattr(geometry, "detector_roll", 0) and np.all(poses[:, 2, :3] == [0, 0, 1]):
         if axial_index is not None and independent_planes(geometry, grid, detector):
             grid, _ = selected_slab(grid, axial_index)
         depth = axial_depth(grid.nz, None)
-        _, local, first, step, integer = slab_layout(grid, detector, depth)
+        _, local, first, step, integer = slab_layout(grid, detector, depth, poses[:, 2, 3])
         starts = axial_row_starts(
             grid.nz, depth, detector.nv, local.nv, first, step, integer=integer
         )

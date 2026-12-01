@@ -236,10 +236,13 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
     opened = output(worker("open", **opening))["value"]
     assert opened["counts"]["domain"] == "counts"
     root = dict(type="member", handle=opened["handle"], member="self")
+    corrected = output(worker("run", operation=dict(type="correct", source=root)))["value"][
+        "handle"
+    ]
     recipe = dict(
-        type="reconstruct_slabs",
+        type="reconstruct",
         path=str(tmp_path / "slabs.nxs"),
-        source=root,
+        source={**root, "handle": corrected},
         method=method,
         grid=dict(nx=12, ny=11, nz=5, vx=1, vy=1, vz=1, vol_origin=[-5.0, -5.5, -2.0]),
         config=dict(
@@ -260,7 +263,7 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
         assert file.attrs["file_name"] == "slabs.nxs"
         provenance = json.loads(file["entry/record"][()])["provenance"]
         assert provenance["resolved_config"]["config"]["exterior"] == "zero"
-        assert provenance["lineage"]["operation"] == "reconstruct_slabs"
+        assert provenance["lineage"]["operation"] == "reconstruct"
     actual = saved.volume
     frames = tj.load_frames(raw, detector=tj.Detector(13, 5, 1, 1), flats=1000, darks=10)
 
@@ -276,9 +279,30 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
     np.testing.assert_allclose(actual, expected.volume, rtol=2e-5, atol=3e-6)
     for command in ("validate", "run"):
         failed = worker(
-            command, operation={**recipe, "force": True, "corrections": [dict(type="RejectViews")]}
+            command, operation={**recipe, "force": True, "slices": dict(type="middle", count=99)}
         )
-        assert failed["error"]["path"] == "corrections[0]"
+        assert failed["error"]["path"] == "slices"
+
+
+def test_save_selected_rows_preserves_pixels_and_detector_coordinates(worker, simulation, tmp_path):
+    source = simulation["value"]["scan"]
+    full = tj.simulate("sphere", size=8, n_views=12).scan
+    for extent, rows in [
+        (dict(type="every", stride=3), range(0, 8, 3)),
+        (dict(type="middle", count=4), range(2, 6)),
+    ]:
+        path = tmp_path / (extent["type"] + ".nxs")
+        operation = dict(type="save", source=source, slices=extent, path=str(path))
+        assert output(worker("run", operation=operation))["value"]["paths"] == [str(path)]
+        saved = tj.load(path)
+        np.testing.assert_array_equal(saved.projections, full.projections[:, list(rows)])
+        panel = saved.detector
+        coordinates = panel.center[1] + (np.arange(panel.nv) - (panel.nv - 1) / 2) * panel.dv
+        original = full.detector
+        np.testing.assert_allclose(
+            coordinates,
+            original.center[1] + (np.asarray(rows) - (original.nv - 1) / 2) * original.dv,
+        )
 
 
 def test_reconstructing_raw_frames_says_how_to_get_a_scan(worker, tmp_path):

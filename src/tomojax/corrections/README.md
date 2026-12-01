@@ -77,11 +77,11 @@ chooses how it is weighted: `"views"` (the default) measures local texture
 weights from a sample of the scan's views while interpolating the common row
 gain by position, and `"position"` interpolates both level and structure
 linearly in each view's position between the sets. Pass `flat_weights` in Python
-on `Frames.corrected`, `tj.reconstruct_slabs`,
+on `Frames.corrected`,
 `tomojax.interactive.correction_preview`, `correct_frames`, and
 `corrected_row_source`; on the CLI with `tomojax correct --flat-weights position`
 (or `flat_weights = "position"` in `--config`); and in the worker and MCP server
-on `correct`, `reconstruct_slabs`, and `correction_preview`. The `flat_dark`
+on `correct`, and `correction_preview`. The `flat_dark`
 record's `flat_weights` setting records which mode was used.
 
 Two flat sets differ either because the beam or detector changed between them,
@@ -180,7 +180,7 @@ level have nothing to blend.
 
 `Rings()` is the library's ring-artifact correction (`tomojax correct --rings` on
 the CLI). It takes no width or tuning parameters. `Frames.corrected`,
-`Scan.corrected`, `tj.reconstruct_slabs`, and `tomojax correct --rings` bind the
+`Scan.corrected`, and `tomojax correct --rings` bind the
 scan's geometry automatically when `geometry=None`, and `tomojax correct --rings`
 runs with the selected and cropped geometry before view rejection and detector
 binning.
@@ -225,8 +225,7 @@ every view directly when sample structure moves across columns within a bin. On
 an 8,000-view 2160 × 2560 streamed Fourier reconstruction on one V100S, `Rings()`
 adds about 10 s on a half turn and 20 s on a full turn, with ~15 MiB extra GPU
 memory ([ring measurements](../../../docs/measurements.md#automatic-corrections)).
-Because it acts on whole detector rows, it runs inside `tj.reconstruct_slabs`
-on bands of rows. Studio shows its effect in **Sinogram** and **Slice**. **Frames** shows the whole detector with the per-frame corrections.
+Ring amplitudes are fitted on the requested detector rows.
 
 `Frames.corrected` fits ring suppression on blocks of rows and then
 corrects view by view ([correction timing](../../../docs/measurements.md#correcting-a-raw-scan-on-its-own)).

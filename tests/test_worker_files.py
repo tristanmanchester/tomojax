@@ -426,23 +426,30 @@ def test_direct_executor_dies_with_worker(tmp_path, phase):
 
 def test_a_python_that_never_answers_holds_nothing_up(tmp_path):
     # The interpreter never says which TomoJAX it has, and ignores TERM.
+    lifetime = tmp_path / "lifetime"
+    os.mkfifo(lifetime)
     executable = tmp_path / "python"
     executable.write_text(
         f"#!{sys.executable}\n"
         "import os, signal, sys\n"
         "from pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "signal.alarm(30)\n"
+        f"lifetime = open({str(lifetime)!r}, 'wb')\n"
         "Path(sys.argv[0]).with_suffix('.asked').write_text(str(os.getpid()))\n"
         "signal.pause()\n"
     )
     executable.chmod(0o700)
     path = tmp_path / "signal.npy"
     np.save(path, np.arange(16))
-    with subprocess.Popen(
-        command("--python", str(executable), "--results", str(tmp_path)),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as process:
+    with (
+        os.fdopen(os.open(lifetime, os.O_RDONLY | os.O_NONBLOCK), "rb") as reader,
+        subprocess.Popen(
+            command("--python", str(executable), "--results", str(tmp_path)),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as process,
+    ):
         try:
             client = Client(process)
             assert client.read()["type"] == "ready"
@@ -452,18 +459,14 @@ def test_a_python_that_never_answers_holds_nothing_up(tmp_path):
             while not (marker.exists() and marker.read_text()):
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
-            pidfd = os.pidfd_open(int(marker.read_text()))
-            try:
-                poller = select.poll()
-                poller.register(pidfd, select.POLLIN)
-                # The worker served files while the question was still open.
-                assert not poller.poll(0)
-                process.stdin.close()
-                assert process.wait(10) == 0
-                assert poller.poll(3000), "the interpreter outlived the worker"
-            finally:
-                if not poller.poll(0):
-                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                os.close(pidfd)
+            poller = select.poll()
+            poller.register(reader, select.POLLHUP)
+            # The worker served files while the question was still open.
+            assert not poller.poll(0)
+            process.stdin.close()
+            assert process.wait(10) == 0
+            assert poller.poll(3000) == [(reader.fileno(), select.POLLHUP)], (
+                "the interpreter outlived the worker"
+            )
         finally:
             process.kill()

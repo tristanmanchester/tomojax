@@ -117,10 +117,10 @@ def test_raw_fourier_samples_rows_without_a_reordered_copy(monkeypatch):
         return contiguous(array, *args, **kwargs)
 
     monkeypatch.setattr(cp, "ascontiguousarray", no_reordered_copy)
-    with tj.reconstruct_slabs(
-        frames, "fourier", config=FourierConfig(backend="cupy", slices_per_batch=2)
-    ) as slabs:
-        assert [section.stop for section, _ in slabs] == [2, 4, 6]
+    result = tj.reconstruct(
+        frames.corrected(), "fourier", config=FourierConfig(backend="cupy", slices_per_batch=2)
+    )
+    assert result.volume.shape == grid.shape
 
 
 @pytest.mark.parametrize(

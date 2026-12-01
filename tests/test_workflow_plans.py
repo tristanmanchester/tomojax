@@ -41,6 +41,29 @@ def test_snapshot_controls_estimate_while_run_reports_actual():
     assert len(actual.info["placement"]["devices"]) == 1
 
 
+@pytest.mark.parametrize("method", ["fbp", "fourier"])
+def test_corrected_band_estimate_includes_fitted_vertical_motion(method):
+    from tomojax.core.projections import ProjectionSource
+
+    grid = tj.Grid(9, 9, 5, 1, 1, 1)
+    detector = tj.Detector(11, 33, 1, 1)
+    geometry = tj.ParallelGeometry(grid, detector, np.arange(12) * 15)
+
+    def unread(*args):
+        pytest.fail("estimating a band read measured pixels")
+
+    scan = tj.Scan(ProjectionSource((12, 33, 11), unread), geometry)
+    snapshot = (Snapshot(0, "cpu:0", "host", None, None, 1 << 30),)
+    shifts = np.zeros((12, 6))
+    shifts[:, 4] = np.linspace(-4, 4, len(shifts))
+
+    def host_bytes(source):
+        work = resolve_reconstruction(source, method, metadata_only=True)
+        return plan_product(source, work, snapshot=snapshot).placement.host_bytes
+
+    assert host_bytes(scan.with_poses(shifts)) > host_bytes(scan)
+
+
 def _summary(capsys):
     """The plan a ``--dry-run --progress json`` stream ends with."""
     result = json.loads(capsys.readouterr().out.splitlines()[-1])

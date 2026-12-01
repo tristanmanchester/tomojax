@@ -143,6 +143,7 @@ def test_worker_preserves_frames_and_calibrations(worker, tmp_path, kind):
 def test_worker_protects_an_independent_open_input_and_checkpoint(worker, simulation, tmp_path):
     master, source = acquisition(tmp_path, "external")
     frames = member(worker("open", kind="frames", path=str(master)))
+    corrected = member(worker("run", operation=dict(type="correct", source=frames)))
     before = hashes(tmp_path)
     sim = simulation["value"]
     for force in (False, True):
@@ -158,16 +159,11 @@ def test_worker_protects_an_independent_open_input_and_checkpoint(worker, simula
         )
         refused(
             worker,
-            dict(
-                type="reconstruct_slabs", method="fbp", source=frames, path=str(source), force=force
-            ),
+            dict(type="reconstruct", method="fbp", source=corrected, path=str(source), force=force),
             source,
         )
-    corrected = member(worker("run", operation=dict(type="correct", source=frames)))
-    for op in ("align", "reconstruct", "reconstruct_slabs"):
+    for op in ("align", "reconstruct"):
         settings = dict(source=corrected, checkpoint=str(tmp_path))
-        if op == "reconstruct_slabs":
-            settings.update(method="fbp", path=str(tmp_path / "out.h5"), source=frames)
         refused(worker, dict(type=op, **settings), master, field="checkpoint")
     assert hashes(tmp_path) == before
 
@@ -185,7 +181,7 @@ def test_mcp_and_python_name_the_input_and_a_safe_next_step(tmp_path):
             for name, options in [
                 ("save", dict(source=scan, path=source.name)),
                 ("export", dict(source=sim, path=str(tmp_path))),
-                ("reconstruct_slabs", dict(source=frames, method="fbp", path=source.name)),
+                ("reconstruct", dict(source=scan, method="fbp", path=source.name)),
             ]:
                 for dry in (True, False):
                     reply = client.call(name, **options, dry_run=dry, force=force)

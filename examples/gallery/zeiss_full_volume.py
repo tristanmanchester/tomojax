@@ -4,7 +4,7 @@
 
 The scan is 3201 views of 2028 x 2028 pixels; its native grid is 2028³ voxels
 of 1.13 micrometers, 31 GiB in FP32. It is loaded with the center and per-view
-image shifts the file records, and no alignment is run. ``tj.reconstruct_slabs(frames, "fbp")``
+image shifts the file records, and no alignment is run. ``tj.reconstruct(scan, "fbp", out=volume)``
 corrects only the detector rows each slab of the volume needs and the blocks
 are written to a memmap ``VOLUME.npy`` on disk, so neither the corrected
 projections (52 GB) nor the volume is held in memory. The figure shows the
@@ -29,15 +29,13 @@ CROPS = ((900, 900, 400), (800, 900, 400))  # row, column, side for each slice
 
 def reconstruct(path: Path, volume_path: Path) -> float:
     """Write the FDK volume to ``volume_path``; return the seconds it took."""
-    frames = tj.load_frames(path)
-    grid = frames.geometry.grid
+    scan = tj.load(path)
+    grid = scan.grid
     volume = np.lib.format.open_memmap(
         volume_path, mode="w+", dtype=np.float32, shape=(grid.nz, grid.ny, grid.nx)
     )
     start = time.perf_counter()
-    with tj.reconstruct_slabs(frames, "fbp") as slabs:
-        for z_slice, block in slabs:
-            volume[z_slice] = block.volume
+    tj.reconstruct(scan, "fbp", out=volume)
     volume.flush()
     return time.perf_counter() - start
 

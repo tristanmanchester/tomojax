@@ -127,42 +127,6 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "Progress is saved here so the job can resume after a stop. Leave blank to save none.",
     ),
     (
-        "ReconstructSlabs",
-        "alignment",
-        "Rotation center fit",
-        "Settings for fitting the rotation center before reconstruction. Leave blank to use the scan's current center.",
-    ),
-    (
-        "ReconstructSlabs",
-        "checkpoint",
-        "Checkpoint folder",
-        "Finished slabs are recorded here so the job can resume after a stop. Leave blank to record none.",
-    ),
-    (
-        "ReconstructSlabs",
-        "method",
-        "Method",
-        "Slab reconstruction works with FBP, Fourier, SIRT and MLEM.",
-    ),
-    (
-        "ReconstructSlabs",
-        "corrections",
-        "Corrections",
-        "Row corrections applied before reconstruction, in order.",
-    ),
-    (
-        "ReconstructSlabs",
-        "warm_start",
-        "Start from FBP",
-        "SIRT and MLEM start from an FBP reconstruction. Leave blank for the method's default.",
-    ),
-    (
-        "ReconstructSlabs",
-        "grid",
-        "Output grid",
-        "Size and spacing of the reconstructed volume. Leave blank to use the scan's grid.",
-    ),
-    (
         "Project",
         "grid",
         "Voxel grid",

@@ -177,16 +177,8 @@ def test_resumed_offset_slabs_keep_their_physical_field_and_repeated_exposures(t
     counts = (1000 * np.exp(-np.stack(attenuation, axis=1))).astype(np.float32)
     frames = tj.Frames(counts, tj.ParallelGeometry(grid, det, angles), white_level=1000)
     settings = {"config": FourierConfig(slices_per_batch=2), "checkpoint": tmp_path / "resume"}
-    output = np.zeros(grid.shape)
-    with tj.reconstruct_slabs(frames, "fourier", **settings) as slabs:
-        z, first = next(slabs)
-        output[z] = first.volume
-        next(slabs)
-    info = {}
-    with tj.reconstruct_slabs(frames, "fourier", info=info, **settings) as slabs:
-        for z, remaining in slabs:
-            assert z.start >= 2
-            output[z] = remaining.volume
+    result = tj.reconstruct(frames.corrected(), "fourier", **settings)
+    output, info = result.volume, result.info
     for actual, expected in zip(output, truth, strict=True):
         assert np.linalg.norm(actual - expected) < 0.035 * np.linalg.norm(expected)
     assert info["truncation"]["field_of_view_radius"] == pytest.approx(32.75)
@@ -249,9 +241,8 @@ def test_rolled_offset_panel_recovers_the_join_and_outer_detail(method, exterior
     rec = tj.reconstruct(tj.Scan(data, geometry), method, config=config)
     image = np.asarray(rec.volume)
     frames = tj.Frames(1000 * np.exp(-data), geometry, white_level=1000)
-    with tj.reconstruct_slabs(frames, method, config=config) as slabs:
-        streamed = np.concatenate([np.asarray(slab.volume) for _, slab in slabs])
-    np.testing.assert_allclose(streamed, image, rtol=3e-4, atol=3e-5)
+    streamed = tj.reconstruct(frames.corrected(), method, slices=2, config=config).volume
+    np.testing.assert_allclose(streamed, image[::2], rtol=3e-4, atol=3e-5)
     radius = np.hypot(x, y)[0]
     for region in (radius < 6, (radius > 16) & (radius < 23)):
         assert np.linalg.norm((image - truth)[:, region]) < 0.05 * np.linalg.norm(truth[:, region])

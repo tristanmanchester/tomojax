@@ -14,7 +14,7 @@
     "SimConfig": 32
   },
   "exported_names": {
-    "tomojax": 30,
+    "tomojax": 29,
     "tomojax.geometry": 13,
     "tomojax.evaluation": 2,
     "tomojax.progress": 13,
@@ -27,7 +27,7 @@
     "tomojax.datasets": 14,
     "tomojax.geometry.api": 12,
     "tomojax.corrections.api": 9,
-    "tomojax.recon.api": 14,
+    "tomojax.recon.api": 12,
     "tomojax.io.api": 40,
     "tomojax.alignment.api": 5
   },
@@ -56,17 +56,17 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5195,
+    "reportAny": 5168,
     "reportMissingImports": 63,
     "reportMissingTypeStubs": 28,
-    "reportUnknownArgumentType": 865,
-    "reportUnknownMemberType": 1689,
-    "reportUnknownVariableType": 972,
-    "reportUnusedCallResult": 119
+    "reportUnknownArgumentType": 861,
+    "reportUnknownMemberType": 1685,
+    "reportUnknownVariableType": 966,
+    "reportUnusedCallResult": 118
   },
-  "explicit_any": 398,
+  "explicit_any": 396,
   "type_casts": 75,
-  "broad_except": 24,
+  "broad_except": 22,
   "studio_allows": 1,
   "studio_long_files": {
     "studio/crates/tomojax-studio/src/app/viewing.rs": 1130
@@ -132,5 +132,5 @@
   "string_normalizers": 0,
   "first_device_probes": 0,
   "jaxlib_private_imports": 0,
-  "test_private_imports": 139
+  "test_private_imports": 138
 }

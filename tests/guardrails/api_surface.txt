@@ -257,6 +257,7 @@ def tomojax.reconstruct(
         *,
         grid: 'Grid | None' = None,
         region: 'Region | None' = None,
+        slices: 'range | slice | int | None' = None,
         out: 'np.ndarray | None' = None,
         config: 'MethodConfig | None' = None,
         filter: 'Filter | None' = None,
@@ -268,19 +269,6 @@ def tomojax.reconstruct(
         devices: 'Device | Sequence[Device] | None' = None,
         checkpoint: 'str | PathLike[str] | None' = None,
     ) -> 'Reconstruction'
-def tomojax.reconstruct_slabs(
-        frames: 'Frames',
-        method: "Literal['fbp', 'fourier', 'sirt', 'mlem']",
-        *,
-        grid: 'Grid | None' = None,
-        corrections: 'Sequence[corrections.Step]' = (),
-        config: 'recon.FBPConfig | recon.FourierConfig | recon.SIRTConfig | recon.MLEMConfig | None' = None,
-        warm_start: 'bool | None' = None,
-        epsilon: 'float' = 1e-06,
-        flat_weights: 'FlatWeighting' = 'views',
-        checkpoint: 'str | PathLike[str] | None' = None,
-        info: 'dict[str, object] | None' = None,
-    ) -> 'AbstractContextManager[ReconstructionSlabs]'
 def tomojax.save(
         path: 'str | PathLike[str]',
         item: 'Scan | Reconstruction | Alignment | Simulation',

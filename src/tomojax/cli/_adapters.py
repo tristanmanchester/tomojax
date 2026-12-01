@@ -20,7 +20,7 @@ from tomojax._loading.loader import (
     projection_frames,
 )
 from tomojax._loading.registration import unit_of
-from tomojax._scan.model import combined_geometry, describe
+from tomojax._scan.model import combined_geometry, describe, selected_rows
 from tomojax._scan.simulation import build_sim_config, simulate_config
 from tomojax._typed_arrays import object_mapping
 from tomojax._workflow.operations import (
@@ -36,7 +36,7 @@ from tomojax._workflow.planning import ResolvedReconstruction, resolve_reconstru
 from tomojax._workflow.resources import sample
 from tomojax._workflow.smooth_alignment import resolve_alignment
 from tomojax.cli import execution as ex, operations as op, products as p
-from tomojax.cli._arguments import arguments, scan_layout, scan_source, source
+from tomojax.cli._arguments import arguments, scan_layout, scan_source, slice_extent, source
 from tomojax.cli._browse import check_input_grid, source_array
 from tomojax.cli._handles import Root, handle, stage_array
 from tomojax.cli._inputs import check_scan_calibration
@@ -84,13 +84,8 @@ EXECUTABLE = (
 
 
 def check_recipe_fields(operation: Record) -> None:
-    """Reject reserved E3/E4 fields until their executor implementations land."""
-    for name in (
-        "slices",
-        "result",
-        "fit_directory",
-        *(("path", "force") if isinstance(operation, op.Reconstruct) else ()),
-    ):
+    """Reject persistent records and fit directories until the fit store lands."""
+    for name in ("result", "fit_directory"):
         if getattr(operation, name, msgspec.UNSET) is not msgspec.UNSET:
             raise InvalidParameter(name, f"this executor does not yet support {name}")
 
@@ -146,8 +141,9 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
             from tomojax.cli._provenance import runtime_provenance
             from tomojax.io.api import provenance as file_provenance
 
-            writes_file = isinstance(command, op.Run) and isinstance(
-                operation, op.Save | op.Export | op.ReconstructSlabs
+            writes_file = isinstance(command, op.Run) and (
+                isinstance(operation, op.Save | op.Export)
+                or (isinstance(operation, op.Reconstruct) and operation.path is not msgspec.UNSET)
             )
             with file_provenance(
                 {
@@ -508,8 +504,10 @@ class Admission:
             compute = partial(slice_product, operation, plans, self.context, registered=registered)
             work = plans[0]
         else:
-            work = resolve_reconstruction(scan, **options)
-            compute = partial(reconstruct_resolved, work, checkpoint=checkpoint)
+            work = resolve_reconstruction(
+                scan, slices=partial(slice_extent, operation.slices), **options
+            )
+            compute = self.reconstruct(operation, work)
         if isinstance(work, ResolvedReconstruction):
             self.check_support(operation.config, work.scan.grid, unit_of(scan))
         snapshots = sample(work)
@@ -573,11 +571,33 @@ class Admission:
             raise InvalidParameter("poses", str(err)) from err
         return lambda: posed
 
-    @prepare.register
-    def slabs(self, operation: op.ReconstructSlabs) -> Work:
-        from tomojax.cli._raw_run import raw_run
+    def reconstruct(self, operation: op.Reconstruct, work: ResolvedReconstruction) -> Work:
+        if operation.path is msgspec.UNSET:
+            if operation.force is not msgspec.UNSET:
+                raise InvalidParameter("force", "force requires an output path")
+            return partial(reconstruct_resolved, work, checkpoint=operation.checkpoint)
+        from tomojax.cli._slab_output import write_volume
+        from tomojax.core.input_files import check_output
+        from tomojax.io.api import provenance
+        from tomojax.io.dataset_paths import check_native_destination
 
-        return raw_run(operation, self)
+        path = Path(operation.path)
+        force = operation.force is True
+        check_output(path)
+        check_native_destination(path)
+        self.durable_paths(path, [path], force=force)
+
+        def write() -> p.Files:
+            write_volume(
+                self.context.staging.output(path, force=force),
+                work,
+                checkpoint=operation.checkpoint,
+                info=self.details,
+                processing_record=provenance({"resolved_config": self.details}),
+            )
+            return p.Files((str(path),))
+
+        return write
 
     @prepare.register
     def correct(self, operation: op.Correct) -> Work:
@@ -632,6 +652,12 @@ class Admission:
     def save(self, operation: op.Save) -> Work:
         held = self.context.leases[operation.source].value
         path = Path(operation.path)
+        if (
+            operation.slices is not None
+            and operation.slices is not msgspec.UNSET
+            and not isinstance(held, tj.Scan)
+        ):
+            raise InvalidParameter("slices", "a saved detector-row extent requires a scan")
         if isinstance(held, ex.Feature):
             from tomojax.cli._features import save_feature
             from tomojax.io.dataset_paths import check_native_destination
@@ -644,6 +670,14 @@ class Admission:
                 self.context,
                 kinds=(tj.Scan, tj.Reconstruction, tj.Alignment, tj.Simulation),
             )
+            if isinstance(value, tj.Scan):
+                from tomojax._workflow.planning import selected_planes
+
+                rows = selected_planes(
+                    value.detector.nv, slice_extent(operation.slices, value.detector.nv)
+                )
+                if rows is not None:
+                    value = selected_rows(value, rows)
             validate_save(path, value, include_scan=operation.include_scan)
             feature = None
         paths = self.durable_paths(path, [path], force=operation.force)

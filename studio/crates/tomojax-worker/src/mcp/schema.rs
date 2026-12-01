@@ -180,6 +180,6 @@ pub fn output(name: &str) -> Value {
 
 pub fn annotations(name: &str) -> Value {
     json!({"readOnlyHint":matches!(name,"status"|"inspect"|"describe"|"view"|"preview"|"jobs"),
-           "destructiveHint":matches!(name,"save"|"export"|"reconstruct_slabs"|"control"|"python"|"cancel_job"),
+           "destructiveHint":matches!(name,"save"|"export"|"reconstruct"|"control"|"python"|"cancel_job"),
            "openWorldHint":false})
 }

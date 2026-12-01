@@ -22,13 +22,7 @@ struct Job {
     offset: u64,
 }
 
-pub const OPERATIONS: [&str; 5] = [
-    "correct",
-    "reconstruct",
-    "reconstruct_slabs",
-    "align",
-    "simulate",
-];
+pub const OPERATIONS: [&str; 4] = ["correct", "reconstruct", "align", "simulate"];
 
 pub fn path(inventory: &Inventory, name: &str) -> Result<PathBuf> {
     let path = Path::new(name);

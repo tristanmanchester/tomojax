@@ -179,13 +179,9 @@ def test_raw_oblique_cone_slabs_follow_reindexed_rays_and_share_the_whole_scan_r
     swapped = replace(panel, nu=panel.nv, nv=panel.nu, du=panel.dv, dv=panel.du)
     rolled = replace(geometry, detector=swapped, beam=replace(geometry.beam, detector_roll=105))
     frames = tj.Frames(np.rot90(counts, axes=(1, 2)), rolled, white_level=1000)
-    info = {}
-    with tj.reconstruct_slabs(frames, "fbp", info=info) as slabs:
-        parts = [r.volume for _, r in slabs]
-    assert len(parts) > 1
-    assert np.linalg.norm(np.concatenate(parts) - expected.volume) < 0.001 * np.linalg.norm(
-        expected.volume
-    )
+    result = tj.reconstruct(frames.corrected(), "fbp", out=np.empty(grid.shape, np.float32))
+    info = result.info
+    assert np.linalg.norm(result.volume - expected.volume) < 0.001 * np.linalg.norm(expected.volume)
     for name, value in expected.info["truncation"].items():
         assert info["truncation"][name] == pytest.approx(value, rel=2e-5, abs=1e-7)
 

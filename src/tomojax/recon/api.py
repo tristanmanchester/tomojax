@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any, cast
 from tomojax import recon
 from tomojax.core.projections import ProjectionSource
 from tomojax.errors import InvalidParameter
-from tomojax.recon._fbp_storage import fbp_volume, fdk_config
+from tomojax.recon._fbp_storage import fdk_config
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
 
     import jax.numpy as jnp
     import numpy as np
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from tomojax.recon.mlem import MLEMConfig
     from tomojax.recon.sirt import SIRTConfig
     from tomojax.recon.spdhg_tv import SPDHGConfig
-    from tomojax.recon.types import ReconstructionSlab
 
 type MethodConfig = (
     recon.FBPConfig
@@ -355,263 +354,6 @@ def _check_solver_inputs(
         _ = resolve_fourier_backend(config.backend)
 
 
-def validate_slab_grid(
-    config: MethodConfig, geometry: Geometry, grid: Grid, detector: Detector
-) -> None:
-    """Check that iterative raw reconstruction uses independent axial planes.
-
-    Parameters
-    ----------
-    config : MethodConfig
-        Settings of the slab method.
-    geometry : Geometry
-        Acquisition geometry.
-    grid : Grid
-        Requested output grid.
-    detector : Detector
-        Detector measuring the raw projections.
-
-    Raises
-    ------
-    InvalidParameter
-        If a voxel plane depends on multiple detector rows in an iterative solve.
-    """
-    if config.method in {"sirt", "mlem"} and not getattr(geometry, "detector_roll", 0):
-        from tomojax.recon._axial_slabs import independent_planes
-
-        if not independent_planes(geometry, grid, detector):
-            raise InvalidParameter(
-                "grid",
-                "iterative slabs require independent axial Joseph planes "
-                "(matching grid and detector rows)",
-            )
-
-
-def raw_slab_devices(geometry: ScanGeometry, cfg: MethodConfig) -> tuple[Device, ...] | None:
-    """Devices for parallel raw rows. A caller's device context takes precedence over discovery."""
-    from tomojax.core.devices import as_devices, local_devices
-    from tomojax.geometry import ParallelGeometry
-
-    if type(geometry) is not ParallelGeometry or geometry.detector_roll:
-        return None
-    if isinstance(cfg, recon.FBPConfig) and cfg.devices is not None:
-        return as_devices(cfg.devices)
-    if cfg.method in {"fbp", "fourier"}:
-        devices = local_devices()
-        return devices if devices[0].platform == "gpu" else None
-    return None
-
-
-def reconstruct_slabs[T](
-    geometry: ScanGeometry,
-    grid: Grid,
-    detector: Detector,
-    read: Callable[[int, int], tuple[jnp.ndarray | np.ndarray, T]],
-    *,
-    config: MethodConfig,
-    warm_start: bool = False,
-    info: dict[str, object] | None = None,
-) -> Generator[ReconstructionSlab[T], None, None]:
-    """Reconstruct owned axial slabs from bounded corrected detector-row reads.
-
-    Parameters
-    ----------
-    geometry : Geometry
-        Cone-beam FDK or unposed axial parallel-beam geometry.
-    grid : Grid
-        Output grid.
-    detector : Detector
-        Detector of the corrected rows.
-    read : callable
-        ``read(first_row, stop_row)`` returning corrected rows and the producer's
-        context for that interval.
-    config : MethodConfig
-        Configuration of an FBP, Fourier, SIRT or MLEM reconstruction, as for
-        ``tomojax.reconstruct``; its class names the method.
-    warm_start : bool, optional
-        Start SIRT/OSEM from FBP. Default is False.
-    info : dict or None, optional
-        Destination for the completed solver diagnostics.
-
-    Yields
-    ------
-    ReconstructionSlab
-        Owned slabs in z order, each with its source interval and context.
-
-    Raises
-    ------
-    ValueError
-        If the method or a setting does not support slabs.
-    """
-    from ._truncation import ChordSample, ScanSample
-
-    if info is None:
-        yield from _solve_slabs(
-            geometry, grid, detector, read, config, warm_start=warm_start, info=None
-        )
-        return
-
-    from threading import Lock
-
-    sample = ChordSample.for_band(
-        geometry, detector, len(geometry.angles), 0, detector.nv
-    ) or ScanSample(geometry, detector)
-    sample_lock = Lock()
-
-    def sampled(first: int, stop: int) -> tuple[np.ndarray | jnp.ndarray, T]:
-        data, context = read(first, stop)
-        with sample_lock:
-            sample.add(first, data)
-        return data, context
-
-    diagnostics: dict[str, object] = {}
-    yield from _solve_slabs(
-        geometry, grid, detector, sampled, config, warm_start=warm_start, info=diagnostics
-    )
-    truncation = sample.record(lambda first, stop: read(first, stop)[0])
-    treatment = {
-        key: diagnostics.pop(key)
-        for key in ("outside_grid", "data_model", "background_treatment")
-        if key in diagnostics
-    }
-    info.update(truncation={**truncation, **treatment}, config=config, host_slabs=True)
-    info.update(diagnostics)
-
-
-def _solve_slabs[T](
-    geometry: Geometry,
-    grid: Grid,
-    detector: Detector,
-    read: Callable[[int, int], tuple[jnp.ndarray | np.ndarray, T]],
-    config: MethodConfig,
-    *,
-    warm_start: bool,
-    info: dict[str, object] | None,
-) -> Generator[ReconstructionSlab[T], None, None]:
-    cfg = method_config(config.method, config=config, warm_start=warm_start or None)
-    from tomojax.geometry import ParallelGeometry
-
-    if (
-        cfg.method in {"fbp", "sirt", "mlem"}
-        and isinstance(geometry, ParallelGeometry)
-        and geometry.detector_roll
-    ):
-        return _coupled_detector_volume(
-            geometry, grid, detector, read, cfg, warm_start=warm_start, diagnostics=info
-        )
-
-    def measured(
-        first: int, stop: int
-    ) -> tuple[np.ndarray | jnp.ndarray, tuple[T, np.ndarray | jnp.ndarray]]:
-        from ._truncation import truncation_values
-
-        data, context = read(first, stop)
-        return data, (context, truncation_values(geometry, detector, data, first=first))
-
-    match cfg.method:
-        case "fbp":
-            from tomojax.core.geometry.cone import is_cone_beam
-
-            if is_cone_beam(geometry):
-                from .fdk import fdk_slabs
-
-                slabs = fdk_slabs(geometry, grid, detector, measured, config=fdk_config(cfg))
-                return _with_truncation(slabs)
-            from .fbp_host import fbp_slabs
-
-            slabs = fbp_slabs(_parallel(geometry), grid, detector, measured, config=cfg)
-            return _with_truncation(slabs)
-        case "fourier":
-            from ._fourier_stream import fourier_slabs
-
-            slabs = fourier_slabs(
-                _parallel(geometry), grid, detector, measured, config=cfg, info=info
-            )
-            return _with_truncation(slabs)
-        case "sirt" | "mlem":
-            from ._iterative_slabs import iterative_slabs
-
-            return iterative_slabs(
-                _parallel(geometry),
-                grid,
-                detector,
-                read,
-                config=cfg,
-                warm_start=warm_start,
-                diagnostics=info,
-            )
-        case _:
-            raise ValueError("reconstruct_slabs supports FBP/Fourier/SIRT/MLEM")
-
-
-def _with_truncation[T](
-    slabs: Generator[ReconstructionSlab[tuple[T, np.ndarray | jnp.ndarray]], None, None],
-) -> Generator[ReconstructionSlab[T], None, None]:
-    """Give each analytic slab the truncation record of its rows, as a whole volume has."""
-    from contextlib import closing
-
-    from ._truncation import record_values
-    from .types import ReconstructionSlab
-
-    with closing(slabs):
-        for slab in slabs:
-            context, values = slab.context
-            slab.info["truncation"] = record_values(values)
-            yield ReconstructionSlab(
-                slab.start, slab.stop, slab.rows, slab.projections, slab.volume, context, slab.info
-            )
-
-
-def _parallel(geometry: Geometry) -> ParallelGeometry:
-    from tomojax.geometry import ParallelGeometry
-
-    if not isinstance(geometry, ParallelGeometry):
-        raise ValueError("reconstruct_slabs requires unposed axial ParallelGeometry")
-    return geometry
-
-
-def _coupled_detector_volume[T](
-    geometry: ParallelGeometry,
-    grid: Grid,
-    detector: Detector,
-    read: Callable[[int, int], tuple[jnp.ndarray | np.ndarray, T]],
-    config: MethodConfig,
-    *,
-    warm_start: bool,
-    diagnostics: dict[str, object] | None,
-) -> Generator[ReconstructionSlab[T], None, None]:
-    """Oblique filter lines cross rows. Joseph updates couple neighboring voxel planes."""
-    import numpy as np
-
-    from tomojax.core import checkpoint
-
-    from .types import ReconstructionSlab
-
-    with checkpoint.slabs() as finished:
-        if finished.prefix == grid.nz:
-            if diagnostics is not None:
-                diagnostics.update(finished.reports[0, grid.nz])
-            return
-        data, context = read(0, detector.nv)
-        with checkpoint.scope("z0"):
-            volume, info = reconstruct_arrays(
-                config.method, geometry, grid, detector, data, config=config, warm_start=warm_start
-            )
-        yield ReconstructionSlab(
-            0, grid.nz, slice(0, detector.nv), data, np.asarray(volume), context, info
-        )
-        truncation = info["truncation"]
-        assert isinstance(truncation, dict)
-        treatment = {
-            k: truncation[k]
-            for k in ("outside_grid", "data_model", "background_treatment")
-            if k in truncation
-        }
-        finished.add(0, grid.nz, info={**info, **treatment})
-        if diagnostics is not None:
-            diagnostics.update(finished.reports[0, grid.nz])
-
-
 def reconstruct_arrays(
     method: str,
     geometry: ScanGeometry,
@@ -622,6 +364,8 @@ def reconstruct_arrays(
     config: MethodConfig | None = None,
     warm_start: bool = False,
     out: np.ndarray | None = None,
+    planes: range | None = None,
+    devices: tuple[Device, ...] | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
     """Reconstruct projection arrays and return their solver record.
 
@@ -662,6 +406,11 @@ def reconstruct_arrays(
         CUDA Joseph FISTA, or cone-beam CGLS, SIRT and MLEM. None selects storage;
         other methods do not accept out.
 
+    planes : range or None, optional
+        Original output indices when the supplied grid describes selected direct planes.
+    devices : tuple of devices or None, optional
+        Devices assigned to independent direct reconstruction bands.
+
     Returns
     -------
     volume : jax.Array or numpy.ndarray
@@ -685,43 +434,29 @@ def reconstruct_arrays(
         geometry=geometry,
         context="warm_start projections" if warm_start else method,
     )
-    truncation = truncation_record(geometry, detector, projections)
-    if cfg.method == "fourier":
-        import numpy as np
+    if isinstance(cfg, recon.FBPConfig | recon.FourierConfig):
+        from tomojax.recon._direct_bands import direct_volume
 
-        from tomojax.recon._fourier_backend import resolve_fourier_backend
-
-        backend = resolve_fourier_backend(cfg.backend)
-        volume = recon.fourier(
+        return direct_volume(
             geometry,
             grid,
             detector,
-            projections if isinstance(projections, ProjectionSource) else np.asarray(projections),
-            config=replace(cfg, backend=backend),
-            out=out,
+            projections,
+            cfg,
+            out,
+            planes=planes,
+            devices=devices,
         )
-        record = {"config": cfg, "host_slabs": True, "backend": backend}
-        return volume, {**record, "truncation": truncation}
-    if out is not None and method not in {"fbp", "fista", "cgls", "sirt", "mlem"}:
-        raise ValueError(f"method {method!r} does not take out")
-    if out is not None and method not in {"fbp", "fista", "cgls"}:
-        from tomojax.core.geometry.cone import is_cone_beam
-
-        if not is_cone_beam(geometry):
-            raise ValueError(f"method {method!r} takes out for cone-beam geometry only")
-    if cfg.method == "fbp":
-        volume, record = fbp_volume(geometry, grid, detector, projections, cfg, None, out)
-        return volume, {**record, "truncation": truncation}
+    from ._host_arrays import iterative_outputs
     from .planning import hold_measurements
 
+    out, selected_out = iterative_outputs(projections, geometry, grid, method, out, planes)
+    truncation = truncation_record(geometry, detector, projections)
     projections = hold_measurements(projections, cfg, grid, host_output=out is not None)
     from tomojax import progress
     from tomojax.recon._exterior import Treatment, outside_data, subtract_background
-    from tomojax.recon._host_arrays import validate_host_arrays
 
     det_grid = _detector_grid(geometry, detector)
-    if out is not None:
-        _ = validate_host_arrays(projections, out, grid.shape, method, device_input=True)
     with progress.task(
         "reconstruct", method, 50 if cfg.iterations is None else cfg.iterations, "iterations"
     ):
@@ -736,18 +471,40 @@ def reconstruct_arrays(
         treatment = Treatment.record(cfg.method, share, applied=background is not None)
         if cfg.method != "mlem":
             background = None
-        volume, record = _iterative_result(
-            geometry,
-            grid,
-            detector,
-            projections,
-            cfg,
-            det_grid,
-            warm_start=warm_start,
-            out=out,
-            background=background,
-            warm_data=warm_data,
-        )
+        if isinstance(cfg, recon.FISTAConfig) and planes is not None:
+            from functools import partial
+
+            from tomojax.recon.fista_tv import fista_planes
+
+            volume, record = _iterative_incore(
+                geometry,
+                grid,
+                detector,
+                projections,
+                cfg,
+                det_grid,
+                warm_start=warm_start,
+                warm_data=warm_data,
+                solver=partial(fista_planes, planes=planes),
+            )
+        else:
+            volume, record = _iterative_result(
+                geometry,
+                grid,
+                detector,
+                projections,
+                cfg,
+                det_grid,
+                warm_start=warm_start,
+                out=out,
+                background=background,
+                warm_data=warm_data,
+            )
+        if planes is not None and cfg.method != "fista":
+            volume = volume[slice(planes.start, planes.stop, planes.step)]
+        if selected_out is not None:
+            selected_out[:] = volume
+            volume = selected_out
         return volume, {**record, "truncation": {**truncation, **treatment._asdict()}}
 
 
@@ -1016,8 +773,6 @@ __all__ = [
     "predict_projections",
     "project",
     "reconstruct_arrays",
-    "reconstruct_slabs",
     "solver_name",
     "validate_reconstruction",
-    "validate_slab_grid",
 ]

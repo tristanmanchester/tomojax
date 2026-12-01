@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 from typing import TYPE_CHECKING
 
@@ -11,10 +12,12 @@ from tomojax.core.projections import ProjectionSource
 from tomojax.wire.resources import Placement, Snapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Generator, Sequence
+
     import jax
 
     from tomojax._typed_arrays import Device
-    from tomojax.geometry import Detector, Grid, ParallelGeometry, ScanGeometry
+    from tomojax.geometry import Detector, Grid, ScanGeometry
     from tomojax.recon.api import MethodConfig
 
     from .cgls import CGLSConfig
@@ -43,17 +46,67 @@ def prediction_block_views(geometry: ScanGeometry, config: MethodConfig) -> int 
     return PROJECTOR_BLOCK_VIEWS * (len(devices) if devices else 1)
 
 
+@contextmanager
+def cuda_device(device: Device | None) -> Generator[None]:
+    """Use the same CUDA ordinal for CuPy planning and execution as for JAX rows."""
+    if device is None or device.platform != "gpu":
+        yield
+        return
+    from importlib.util import find_spec
+
+    from tomojax.core.backend_policy import cuda_backend
+
+    if not cuda_backend(device.platform) or find_spec("cupy") is None:
+        yield
+        return
+    from cupy.cuda import Device as CudaDevice
+
+    with CudaDevice(device.local_hardware_id):
+        yield
+
+
+def direct_devices(
+    config: FBPConfig | FourierConfig, requested: Sequence[Device] | None = None
+) -> tuple[Device, ...]:
+    """Devices for independent output bands; respect an enclosing JAX device selection."""
+    import jax
+
+    from tomojax.core.devices import as_devices, local_devices, shared_devices
+
+    from .fbp import FBPConfig
+    from .fourier import FourierConfig
+
+    explicit = as_devices(config.devices) if isinstance(config, FBPConfig) else None
+    devices = explicit or as_devices(requested) or shared_devices()
+    if devices is None:
+        local = local_devices()
+        # Logical JAX CPU devices share the host thread pool. Use one host solver by default.
+        devices = local if local[0].platform == "gpu" else local[:1]
+    if isinstance(config, FourierConfig):
+        from tomojax.recon._fourier_backend import resolve_fourier_backend
+
+        with jax.default_device(devices[0]), cuda_device(devices[0]):
+            if resolve_fourier_backend(config.backend) == "numpy":
+                return devices[:1]
+    return devices
+
+
 def fourier_snapshot(
     backend: str, devices: tuple[Device, ...] | None, clock: float
 ) -> tuple[Snapshot, ...]:
     """Sample the Fourier allocator on the same CUDA ordinals as the selected solvers."""
+    import jax
+
     from tomojax._typed_arrays import device_id
     from tomojax.core.host_volume import host_available_memory_bytes
 
     from ._fourier_backend import fourier_device_memory, resolve_fourier_backend
-    from ._slab_dispatch import cuda_device
 
-    with cuda_device(devices[0] if devices and backend != "numpy" else None):
+    primary = devices[0] if devices else jax.config.jax_default_device
+    with (
+        jax.default_device(primary),
+        cuda_device(devices[0] if devices and backend != "numpy" else None),
+    ):
         if resolve_fourier_backend(backend) == "numpy":
             return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
         samples: list[Snapshot] = []
@@ -84,18 +137,21 @@ def _fourier_storage(
     return depth, depth * (16 * math.prod(shape) + 4 * views * detector.nu)
 
 
-def raw_slab_storage(
+def _source_slab_storage(
     cfg: FBPConfig | FourierConfig,
-    geometry: ParallelGeometry,
-    host_inputs: int,
-    raw_itemsize: int,
+    geometry: ScanGeometry,
     snapshot: tuple[Snapshot, ...],
 ) -> Placement:
-    """Count raw blocks, queued output slabs and the working arrays of one axial solver."""
-    from .fbp_host import axial_depth, slab_layout
+    """Estimate the corrected detector bands and solver buffers in flight on each worker."""
+    from tomojax.core.geometry.views import stack_view_poses
+
+    from .fbp_host import FBPHostConfig, axial_depth, slab_layout
     from .fourier import FourierConfig
 
     grid, detector, views = geometry.grid, geometry.detector, len(geometry.angles)
+    poses = np.asarray(stack_view_poses(geometry, views))
+    shifts = poses[:, 2, 3]
+    axial = np.all(poses[:, 2, :3] == [0, 0, 1])
     cpu = all(s.scope == "host" for s in snapshot)
     if isinstance(cfg, FourierConfig):
         depth, working = _fourier_storage(
@@ -106,18 +162,26 @@ def raw_slab_storage(
             cpu=cpu,
             room=snapshot[0].available if snapshot else None,
         )
-        rows = min(detector.nv, math.ceil((depth - 1) * grid.vz / detector.dv) + 2)
+        span = ((depth - 1) * grid.vz + float(np.ptp(shifts))) / detector.dv
+        rows = min(detector.nv, math.ceil(span) + 2)
     else:
-        depth = axial_depth(grid.nz, None, maximum=8)
-        _, local, _, _, _ = slab_layout(grid, detector, depth)
-        rows = local.nv
-        working = 4 * views * rows * local.nu  # filtered views for the slab
-    cards = tuple(dict.fromkeys(s.device for s in snapshot))[: math.ceil(grid.nz / depth)]
+        depth = axial_depth(grid.nz, None)
+        _, local, _, _, _ = slab_layout(grid, detector, depth, shifts)
+        rows = local.nv if axial else detector.nv
+        # An oblique FBP slab filters batches of whole views.
+        if not axial:
+            views = min(views, FBPHostConfig().views_per_batch)
+        working = 4 * views * rows * local.nu
+    if getattr(geometry, "detector_roll", 0):
+        # A horizontal filtering chord can span the height of the native panel.
+        rows = detector.nv
+    cards = tuple(dict.fromkeys(s.device for s in snapshot))[: grid.nz]
     plane_stack = 4 * depth * grid.nx * grid.ny
     # Two corrected inputs and output slabs can be in flight on each worker.
-    working += (raw_itemsize + 8) * views * rows * detector.nu + 2 * plane_stack
+    row_buffers = 8 * views * rows * detector.nu
+    working += 2 * plane_stack
     writers = len(cards) if len(cards) > 1 else 0
-    host = host_inputs + (1 + 2 * max(1, len(cards)) + writers) * plane_stack
+    host = max(1, len(cards)) * row_buffers + (1 + 2 * max(1, len(cards)) + writers) * plane_stack
     return Placement(
         cards, "slabbed", host + (working if cpu else 0), 0 if cpu else working, snapshot
     )
@@ -135,6 +199,13 @@ def inversion_storage(
     grid, detector = geometry.grid, geometry.detector
     views, rows, cols = map(int, data.shape)
     if isinstance(data, ProjectionSource):
+        from tomojax.core.geometry.cone import is_cone_beam
+
+        from .fbp import FBPConfig
+        from .fourier import FourierConfig
+
+        if isinstance(cfg, FBPConfig | FourierConfig) and not is_cone_beam(geometry):
+            return _source_slab_storage(cfg, geometry, snapshot)
         data = np.broadcast_to(np.float32(0), data.shape)
     hosts = data.nbytes
     projections = 4 * views * rows * cols

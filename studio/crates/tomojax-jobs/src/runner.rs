@@ -207,28 +207,9 @@ impl Attempt<'_> {
         }
         let mut output = Value::Null;
         let last = lines.last().expect("validated nonempty script");
-        let mut command = last["command"].clone();
+        let command = &last["command"];
         for line in lines {
-            if let Some(mut operation) = line.get("slabs").cloned() {
-                operation["path"] = json!(self.dir.join("work/result/result.nxs"));
-                operation["force"] = json!(false);
-                operation["checkpoint"] = command["operation"]["checkpoint"].clone();
-                let check = self.internal(json!({"type":"validate", "operation": operation}))?;
-                match self.terminal(&json!(check), true) {
-                    Ok(_) => {
-                        command["operation"] = operation;
-                        output = self.line(&json!({"id":last["id"],"command":command}))?;
-                        break;
-                    }
-                    Err(e) if e.kind() == ErrorKind::InvalidInput => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            let mut request = line.clone();
-            if let Some(fields) = request.as_object_mut() {
-                fields.remove("slabs");
-            }
-            output = self.line(&request)?;
+            output = self.line(line)?;
         }
         let product = &output["value"];
         if publication::needs_dataset_save(product) {
@@ -244,7 +225,7 @@ impl Attempt<'_> {
                 return Err(io::Error::other("save did not return files"));
             }
         }
-        let mut receipt = publication::receipt(self.dir, &command, output, stored)?;
+        let mut receipt = publication::receipt(self.dir, command, output, stored)?;
         if self.stopping() {
             return Err(stopped());
         }

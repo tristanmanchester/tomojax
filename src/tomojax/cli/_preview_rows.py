@@ -35,7 +35,7 @@ class DetectorPreview:
     def __init__(
         self,
         item: tj.Frames | tj.Scan,
-        command: op.CorrectionPreview | op.Slice | op.ReconstructSlabs,
+        command: op.CorrectionPreview | op.Slice,
         steps: tuple[Step, ...],
         context: ExecutionContext,
     ) -> None:

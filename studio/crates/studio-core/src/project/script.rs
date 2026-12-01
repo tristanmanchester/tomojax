@@ -67,7 +67,7 @@ fn step_words(line: &Value) -> Option<&'static str> {
         "open" => "Opening the scan",
         "correct" => "Correcting",
         "align" => "Aligning",
-        "reconstruct" | "reconstruct_slabs" => "Reconstructing",
+        "reconstruct" => "Reconstructing",
         "save" | "export" => "Saving",
         _ => return None,
     })
@@ -321,11 +321,6 @@ fn pipeline(
         .as_array()
         .filter(|steps| !steps.is_empty())
         .ok_or("A run needs at least one step")?;
-    let candidate = if job.inputs[0].kind == "frames" {
-        banded_recipe(steps, &source)
-    } else {
-        None
-    };
     let mut last = Value::Null;
     for (i, step) in steps.iter().enumerate() {
         let op = step["operation"]
@@ -342,52 +337,13 @@ fn pipeline(
             break;
         }
         let id = format!("{}.{op}", job.id);
-        let mut line = json!({"id":id,"command":{"type":"run","operation":operation,"previews":previews && op == "align"}});
-        if i == 0
-            && let Some(candidate) = &candidate
-        {
-            line["slabs"] = candidate.clone();
-        }
-        lines.push(line);
+        lines.push(json!({"id":id,"command":{"type":"run","operation":operation,"previews":previews && op == "align"}}));
         source = json!({"type":"member","handle":id,"member":crate::recipe::handed_on(op)});
     }
     Ok(last)
 }
 
 /// The worker validates the proposed route against the opened geometry before running it.
-fn banded_recipe(steps: &[Value], source: &Value) -> Option<Value> {
-    let (correct, align, reconstruct) = match steps {
-        [c, r] => (c, None, r),
-        [c, a, r] if a["operation"] == "align" && a["parameters"]["checkpoint"].is_null() => {
-            (c, Some(a), r)
-        }
-        _ => return None,
-    };
-    let settings = &correct["parameters"];
-    if correct["operation"] != "correct"
-        || reconstruct["operation"] != "reconstruct"
-        || settings["binning"].as_u64().unwrap_or(1) != 1
-        || !settings["views_per_batch"].is_null()
-        || !reconstruct["parameters"]["region"].is_null()
-    {
-        return None;
-    }
-    let mut operation = reconstruct["parameters"].clone();
-    operation["type"] = json!("reconstruct_slabs");
-    operation["source"] = source.clone();
-    for key in ["corrections", "epsilon", "flat_weights"] {
-        if let Some(value) = settings.get(key) {
-            operation[key] = value.clone();
-        }
-    }
-    if let Some(align) = align {
-        let mut settings = align["parameters"].clone();
-        settings["type"] = json!("align");
-        operation["alignment"] = settings;
-    }
-    Some(operation)
-}
-
 fn registered_grid(volume: &ArrayDescriptor) -> Option<Value> {
     let names: Vec<_> = volume.axes.iter().map(|axis| axis.name.as_str()).collect();
     if names != ["z", "y", "x"] || volume.shape.len() != 3 {

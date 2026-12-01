@@ -141,15 +141,10 @@ def test_raw_slab_uses_the_same_exterior_as_the_whole_scan(method) -> None:
     config = SIRTConfig(iterations=3) if method == "sirt" else MLEMConfig(iterations=3)
     options = {"warm_start": True, "config": config}
     resident = tj.reconstruct(frames.corrected(), method, **options)
-    whole = {}
-    with tj.reconstruct_slabs(frames, method, info=whole, **options) as slabs:
-        sections = list(slabs)
-    assert whole["truncation"] == pytest.approx(resident.info["truncation"])
-    assert len(sections) > 1
-    for section, result in sections:
-        assert result.info["truncation"]["outside_grid"] > 0
-        assert result.info["truncation"] == pytest.approx(resident.info["truncation"])
-        np.testing.assert_allclose(result.volume, resident.volume[section], atol=2e-6, rtol=3e-5)
+    result = tj.reconstruct(frames.corrected(), method, slices=3, **options)
+    assert result.info["truncation"]["outside_grid"] > 0
+    assert result.info["truncation"] == pytest.approx(resident.info["truncation"])
+    np.testing.assert_allclose(result.volume, resident.volume[::3], atol=2e-6, rtol=3e-5)
 
 
 def test_checkpoint_preserves_the_exterior_during_the_final_fit(tmp_path) -> None:

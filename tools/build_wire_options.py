@@ -132,7 +132,6 @@ def description() -> dict[str, Any]:
         op.Inspect: (tj.inspect,),
         op.Correct: (tj.Scan.corrected, tj.Frames.corrected),
         op.Reconstruct: (tj.reconstruct,),
-        op.ReconstructSlabs: (tj.reconstruct_slabs,),
         op.Align: (tj.align,),
         op.Simulate: (tj.simulate,),
         op.Project: (tj.project,),
@@ -157,7 +156,7 @@ def description() -> dict[str, Any]:
                 if operation is op.Export and name == "dry_run":
                     by_name[name] = {"owner": "python", **info}
                     continue
-                if (operation, name) in {(op.Reconstruct, "out"), (op.ReconstructSlabs, "info")}:
+                if operation is op.Reconstruct and name == "out":
                     by_name[name] = {"owner": "worker", **info}
                     continue
                 if name not in props:

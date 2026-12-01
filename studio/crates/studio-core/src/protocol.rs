@@ -787,7 +787,7 @@ mod tests {
             include_str!("../../../../docs/protocol/transcripts/simulation.jsonl"),
             include_str!("../../../../docs/protocol/transcripts/saved-volume.jsonl"),
             include_str!("../../../../docs/protocol/transcripts/alignment-scan.jsonl"),
-            include_str!("../../../../docs/protocol/transcripts/raw-slabs.jsonl"),
+            include_str!("../../../../docs/protocol/transcripts/band-reconstruction.jsonl"),
             include_str!("../../../../docs/protocol/transcripts/edit-combine.jsonl"),
         ] {
             for line in transcript.lines() {

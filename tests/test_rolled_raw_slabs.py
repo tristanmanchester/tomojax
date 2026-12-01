@@ -1,6 +1,5 @@
 """Rolled raw detectors measured against the complete calibrated public reconstruction."""
 
-import jax
 import numpy as np
 import pytest
 
@@ -27,13 +26,6 @@ def test_rolled_raw_slabs_match_full_calibrated_reconstruction(method):
         "mlem": recon.MLEMConfig(iterations=3, backend="jax"),
     }[method]
     full = np.asarray(tj.reconstruct(frames.corrected(), method, config=config).volume)
-    with tj.reconstruct_slabs(frames, method, config=config) as slabs:
-        parts = [result for _, result in slabs]
-    actual = np.concatenate([part.volume for part in parts])
+    actual = tj.reconstruct(frames.corrected(), method, slices=slice(1, 16, 3), config=config)
     assert np.linalg.norm(full - truth) < np.linalg.norm(truth)
-    if jax.default_backend() == "cpu" and method != "fbp":
-        np.testing.assert_array_equal(actual, full)
-    else:
-        np.testing.assert_allclose(actual, full, atol=8e-7, rtol=1e-5)
-    if method == "fourier":
-        assert all(part.scan.detector.nv < detector.nv for part in parts)
+    np.testing.assert_allclose(actual.volume, full[1:16:3], atol=8e-7, rtol=1e-5)

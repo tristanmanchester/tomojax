@@ -157,7 +157,7 @@ recon = tj.reconstruct(calibrated, "cgls")
 tj.save("part-recon.nxs", recon)
 ```
 
-For volumes larger than host RAM, pass a writable memmap via `out=` or stream raw frames with `tj.reconstruct_slabs` ([large scans and several GPUs](large-scans.md)).
+For volumes larger than host RAM, pass a writable memmap via `out=` or stream raw frames with `tj.reconstruct` ([large scans and several GPUs](large-scans.md)).
 
 ## Coming from ASTRA
 

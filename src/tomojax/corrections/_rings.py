@@ -574,8 +574,8 @@ class Rings(Step):
     ``q + a + b (1 - exp(-q))`` instead of the line integral ``q``: a stripe in
     the sinogram, a ring in the volume, stronger where the sample absorbs more
     when ``b`` is not zero. The fit runs in two passes (one pass on binned
-    non-mirror scans). ``Frames.corrected``, ``Scan.corrected``, and
-    ``tj.reconstruct_slabs`` bind ``geometry`` automatically when it is None,
+    non-mirror scans). ``Frames.corrected`` and ``Scan.corrected`` bind
+    ``geometry`` automatically when it is None,
     so callers normally pass ``Rings()`` with no arguments.
 
     This step removes stationary column errors only. Artifacts that vary with

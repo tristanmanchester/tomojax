@@ -39,7 +39,6 @@ if TYPE_CHECKING:
         load_simulation,
         project,
         reconstruct,
-        reconstruct_slabs,
         save,
     )
     from tomojax._workflow.region import RegionEstimate, estimate_region
@@ -91,7 +90,6 @@ _SOURCES = {
     "load_reconstruction": "tomojax._workflow.operations",
     "project": "tomojax._workflow.operations",
     "reconstruct": "tomojax._workflow.operations",
-    "reconstruct_slabs": "tomojax._workflow.operations",
     "save": "tomojax._workflow.operations",
     "ConeBeam": "tomojax.geometry",
     "ConeGeometry": "tomojax.geometry",
@@ -129,7 +127,6 @@ __all__ = [
     "load_simulation",
     "project",
     "reconstruct",
-    "reconstruct_slabs",
     "save",
     "simulate",
 ]

@@ -104,8 +104,8 @@ class MLEMConfig:
     Parameters
     ----------
     exterior : {"cylinder", "zero"}, optional
-        Model for material beyond the detector in tj.reconstruct and
-        tj.reconstruct_slabs: "cylinder" estimates the nonnegative exterior
+        Model for material beyond the detector in tj.reconstruct.
+        "cylinder" estimates the nonnegative exterior
         contribution from a coarse fit to cylinder-continued detector rows and
         adds it to the predicted counts in each update; "zero" fits the measured
         data directly. An analytic warm start uses the same setting. Direct
@@ -424,7 +424,7 @@ def mlem(
     """MLEM or OSEM with the exact transpose; see :class:`MLEMConfig`.
 
     This solver fits the supplied data as given, and the workflows ``tj.reconstruct``
-    and ``tj.reconstruct_slabs`` handle scans extending beyond the detector.
+    handles scans extending beyond the detector.
 
     Returns the FP32 volume and an iteration record, without a convergence
     claim. Wholly unobserved voxels are zero; zero measurements drive

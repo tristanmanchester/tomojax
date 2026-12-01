@@ -779,59 +779,6 @@ def test_corrections_report_each_executed_group_on_the_caller(monkeypatch):
         ] == [1, 2, 3, 4]
 
 
-@pytest.mark.parametrize("end", ["early", "cancel", "last", "failed"])
-def test_slab_task_spans_the_open_iterator(end):
-    from dataclasses import replace
-
-    from tomojax.recon import SIRTConfig
-
-    grid = tj.Grid(6, 6, 11, 1, 1, 1)
-    geometry = tj.ParallelGeometry(grid, tj.Detector(7, 11, 1, 1), np.arange(7))
-    frames = tj.Frames(np.full((7, 11, 7), 500, np.uint16), geometry, white_level=1000)
-    events, token = [], progress.Control()
-
-    def observe(event):
-        events.append(event)
-        if isinstance(event, progress.Advanced) and (
-            end == "cancel" or (end == "last" and event.done == 2)
-        ):
-            token.cancel()
-
-    target = replace(grid, vz=0.7) if end == "failed" else grid
-    with progress.watch(observe, control=token):
-        context = tj.reconstruct_slabs(
-            frames, "sirt", grid=target, config=SIRTConfig(backend="jax", iterations=2)
-        )
-        assert events == []
-        with context as slabs:
-            assert len(events) == 1 and events[0].name == "reconstruct"
-            if end == "failed":
-                with pytest.raises(ValueError, match="independent axial"):
-                    next(slabs)
-            else:
-                first, _ = next(slabs)
-                assert first == slice(0, 8)
-                update = next(e for e in events if isinstance(e, progress.Advanced))
-                assert (update.done, update.total) == (1, 2)
-                assert update.eta is not None
-                if end == "cancel":
-                    with pytest.raises(progress.Canceled):
-                        next(slabs)
-                elif end == "last":
-                    assert [part for part, _ in slabs] == [slice(8, 11)]
-            assert not any(
-                isinstance(e, progress.Finished) and e.task == events[0].task for e in events
-            )
-        validate_tree(events)
-    assert [e.done for e in events if isinstance(e, progress.Advanced)] == {
-        "cancel": [1],
-        "early": [1],
-        "last": [1, 2],
-        "failed": [],
-    }[end]
-    assert events[-1].status == {"cancel": "canceled", "failed": "failed"}.get(end, "done")
-
-
 def test_correct_cli_emits_only_json_and_preserves_usage_errors(tmp_path, capsys):
     import json
 
@@ -882,24 +829,19 @@ def test_correct_cli_emits_only_json_and_preserves_usage_errors(tmp_path, capsys
     validate_tree([kinds[r.pop("event")](**r) for r in records])
 
 
-def test_observer_oom_during_a_slab_read_reaches_caller_without_retry(tmp_path):
-    from contextlib import closing
+def test_observer_oom_during_a_slab_read_reaches_caller_without_retry():
+    from tomojax.core.projections import ProjectionSource
 
-    from tomojax.recon import SIRTConfig, api
-
-    from ._helpers import write_raw_nxtomo
-
-    path = tmp_path / "raw.nxs"
-    write_raw_nxtomo(path)
     grid = tj.Grid(6, 6, 11, 1, 1, 1)
     detector = tj.Detector(7, 11, 1, 1)
     geometry = tj.ParallelGeometry(grid, detector, np.arange(7))
     events, reads = [], []
     error = jax.errors.JaxRuntimeError("RESOURCE_EXHAUSTED: out of memory")
 
-    def read(first, stop):
+    def read(ids, first, stop):
         reads.append((first, stop))
-        tj.load(path).held()
+        with progress.task("load", "read detector rows", stop - first, "rows"):
+            progress.current_task.get().advance(stop - first, {})
         raise AssertionError("a failed reader cannot produce a slab")
 
     def observe(event):
@@ -907,11 +849,11 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry(tmp_path):
         if isinstance(event, progress.Advanced):
             raise error
 
-    slabs = api.reconstruct_slabs(geometry, grid, detector, read, config=SIRTConfig())
-    with progress.watch(observe), closing(slabs), pytest.raises(RuntimeError) as failure:
-        next(slabs)
+    scan = tj.Scan(ProjectionSource((7, 11, 7), read), geometry)
+    with progress.watch(observe), pytest.raises(RuntimeError) as failure:
+        tj.reconstruct(scan, "fourier", slices=slice(2, 4), devices=jax.local_devices()[:1])
     validate_tree(events, interrupted=True)
-    assert failure.value is error and reads == [(0, 8)]
+    assert failure.value is error and reads == [(2, 4)]
     assert isinstance(events[-1], progress.Advanced)
 
 
@@ -1343,15 +1285,16 @@ def test_numpy_fourier_placement_uses_the_host():
     ] == [("cpu:0",)]
 
 
-def test_direct_view_shares_report_only_devices_with_assigned_views():
+def test_direct_bands_report_devices_with_assigned_planes():
     machines = jax.local_devices()
     if len(machines) < 2:
         pytest.skip("two devices required")
     source = scan().selected([0])
     with progress.watch((events := []).append):
         tj.reconstruct(source, "fbp", devices=(machines[1], machines[0]))
+    validate_tree(events)
     assert [event.devices for event in events if isinstance(event, progress.Placed)] == [
-        (f"{machines[1].platform}:{machines[1].id}",)
+        tuple(f"{d.platform}:{d.id}" for d in (machines[1], machines[0]))
     ]
 
 

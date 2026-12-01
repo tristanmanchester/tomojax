@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Select axial planes with `tj.reconstruct(scan, slices=...)` or the worker's
+  `reconstruct.slices`. FBP, FDK and Fourier distribute output bands over visible
+  GPUs. The worker can write a NeXus volume directly with `reconstruct.path`
+  and selected corrected rows with `save.slices`. This replaces the
+  `reconstruct_slabs` Python function and worker operation.
+
 - Raw scans now correct projections on demand. Alignment, direct reconstruction and saving can read detector bands or view batches. An iterative reconstruction holds the corrected input once. Use `scan.held().projections` in Python when you need a full array.
 
 - Studio validates reconstruction settings against the selected scan. Ring correction previews reuse the detector rows read for a new fit.

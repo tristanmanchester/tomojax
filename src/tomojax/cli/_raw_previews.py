@@ -28,6 +28,10 @@ NOT_OPTIONS = (
     "index",
     "centers",
     "checkpoint",
+    "slices",
+    "path",
+    "force",
+    "result",
     "binning",
     "corrections",
     "epsilon",
@@ -124,7 +128,7 @@ def preview_plane(
 
 
 def correction_steps(
-    operation: op.Slice | op.AlignPreview | op.ReconstructSlabs, context: ex.ExecutionContext
+    operation: op.Slice | op.AlignPreview, context: ex.ExecutionContext
 ) -> tuple[Step, ...]:
     """The preview's corrections as library steps, decoded as Correct decodes them."""
     names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")

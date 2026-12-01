@@ -21,9 +21,8 @@ keywords such as `iterations=` replace the fields of the same name. The same
 fields are the keys of a `tomojax reconstruct --config` TOML file
 (`tomojax reconstruct --method NAME --config-keys` lists them).
 
-Checkpoint and resume (`checkpoint=DIR` on `tj.reconstruct` and
-`tj.reconstruct_slabs`, `--checkpoint DIR` on `tomojax reconstruct`, or `checkpoint` on
-the worker's and MCP server's `reconstruct` and `reconstruct_slabs`) covers
+Checkpoint and resume (`checkpoint=DIR` on `tj.reconstruct`, `--checkpoint DIR` on `tomojax reconstruct`, or `checkpoint` on
+the worker's and MCP server's `reconstruct`) covers
 the iterative solvers (`cgls`, `fista`, `sirt`, `spdhg`, `mlem`) and the host-slab
 and raw-slab loops (`fbp`, `fdk`, `fourier`, `sirt`, `mlem`). Calling the lower-level
 functions in `tomojax.recon` directly (`cgls`, `cgls_multires`, `fista`, `fbp_host`,
@@ -207,13 +206,9 @@ non-cylindrical exteriors (such as a square bar) retain partial cupping and rim
 error. `info["truncation"]` records `edge_ratio`, `outside_fraction`,
 `interior_shift`, `radius` and `field_of_view_radius` (the nearer edge, or the
 far edge on an offset axial parallel full turn, and the median over sampled
-horizontal chords on a rolled detector) for every method (each
-slab of `reconstruct_slabs` carries the record of its own rows, and passing
-`info={}` collects the whole-scan record and iterative stopping diagnostics
-once the iterator finishes).
+horizontal chords on a rolled detector).
 
-The numerical primitives fit the data they receive, and `tj.reconstruct` and
-`tj.reconstruct_slabs` handle a scan extending beyond the detector.
+The numerical primitives fit the data they receive, and `tj.reconstruct` handle a scan extending beyond the detector.
 
 For iterative reconstruction a coarse fit to the completed rows estimates the
 exterior contribution to each measured ray (skipped when the detector edges are

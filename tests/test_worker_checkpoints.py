@@ -51,7 +51,6 @@ class Worker:
         """Run ``operation``; ``stop`` ("cancel" or "sigterm") ends it once its solve advances."""
         self.send(rid, {"type": "run", "operation": operation})
         solve = None
-        solved_slabs = 0
         while True:
             row = self.read()
             if row.get("request") != rid:
@@ -61,16 +60,7 @@ class Worker:
             record = row["record"]
             if record["event"] == "started" and record["unit"] in ("iterations", "slabs", "steps"):
                 solve = record["task"]
-            if record["event"] == "advanced" and record["task"] == solve:
-                solved_slabs = record["done"]
             if (
-                stop == "second_slab"
-                and solved_slabs == 1
-                and record.get("label") == "first update"
-            ):
-                self.send("c", {"type": "control", "action": "cancel", "target": rid})
-                stop = None
-            elif (
                 stop in {"cancel", "sigterm"}
                 and record["event"] == "advanced"
                 and record["task"] == solve
@@ -153,7 +143,7 @@ def test_slabs_from_raw_frames_resume_into_their_output(tmp_path: Path) -> None:
     code = (
         "scan = tj.simulate('shepp', size=16, n_views=24, seed=2).scan\n"
         "counts = (1000 * np.exp(-np.asarray(scan.projections))).astype(np.float32)\n"
-        "register(tj.Frames(counts, scan.geometry, white_level=1000))"
+        "register(tj.Frames(counts, scan.geometry, white_level=1000).corrected())"
     )
     worker = Worker(tmp_path)
     try:
@@ -166,7 +156,7 @@ def test_slabs_from_raw_frames_resume_into_their_output(tmp_path: Path) -> None:
 
         def slabs(path: str, checkpoint: Path | None = None) -> dict[str, Any]:
             operation = {
-                "type": "reconstruct_slabs",
+                "type": "reconstruct",
                 "source": source,
                 "path": str(tmp_path / path),
                 "method": "sirt",
@@ -175,7 +165,7 @@ def test_slabs_from_raw_frames_resume_into_their_output(tmp_path: Path) -> None:
             return operation if checkpoint is None else {**operation, "checkpoint": str(checkpoint)}
 
         assert worker.run("w", slabs("whole.nxs"))["type"] == "result"
-        stopped = worker.run("s", slabs("part.nxs", run), stop="second_slab")
+        stopped = worker.run("s", slabs("part.nxs", run), stop="cancel")
         assert stopped["type"] == "error", stopped
         assert stopped["error"]["checkpoint"] == str(run)
         assert not (tmp_path / "part.nxs").exists()
@@ -192,7 +182,6 @@ def test_slabs_from_raw_frames_resume_into_their_output(tmp_path: Path) -> None:
     assert resumed == whole
     assert resumed["termination"] == "iteration_limit"
     assert resumed["effective_iterations"] == 300
-    assert len(resumed["slab_stopping"]) == 2
     assert "truncation" in resumed
     assert not run.exists()
 

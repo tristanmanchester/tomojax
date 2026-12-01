@@ -78,7 +78,6 @@ impl AppState {
         let label = match operation {
             "open" => "Open selected scans",
             "reconstruct" => "Queue reconstruction",
-            "reconstruct_slabs" => "Queue slabs",
             "correct" => "Queue corrections",
             "align" => "Queue alignment",
             "simulate" => "Queue simulation",

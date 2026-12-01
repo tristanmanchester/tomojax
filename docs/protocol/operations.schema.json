@@ -396,9 +396,6 @@
               "$ref": "#/$defs/Reconstruct"
             },
             {
-              "$ref": "#/$defs/ReconstructSlabs"
-            },
-            {
               "$ref": "#/$defs/Align"
             },
             {
@@ -441,7 +438,6 @@
               "correct": "#/$defs/Correct",
               "evaluate": "#/$defs/Evaluate",
               "reconstruct": "#/$defs/Reconstruct",
-              "reconstruct_slabs": "#/$defs/ReconstructSlabs",
               "align": "#/$defs/Align",
               "simulate": "#/$defs/Simulate",
               "project": "#/$defs/Project",
@@ -2689,292 +2685,6 @@
         "operation",
         "way",
         "settings"
-      ],
-      "additionalProperties": false
-    },
-    "ReconstructSlabs": {
-      "title": "ReconstructSlabs",
-      "description": "Write the raw reconstruction in row bands, optionally fitting its center first.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "enum": [
-            "reconstruct_slabs"
-          ]
-        },
-        "method": {
-          "enum": [
-            "auto",
-            "cgls",
-            "fbp",
-            "fista",
-            "fourier",
-            "mlem",
-            "sirt",
-            "spdhg"
-          ],
-          "default": "auto"
-        },
-        "grid": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Grid"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "region": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "enum": [
-                    "auto",
-                    "bbox",
-                    "cube",
-                    "cyl"
-                  ]
-                },
-                {
-                  "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Member"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "config": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/FBPConfig"
-                },
-                {
-                  "$ref": "#/$defs/FourierConfig"
-                },
-                {
-                  "$ref": "#/$defs/CGLSConfig"
-                },
-                {
-                  "$ref": "#/$defs/FISTAConfig"
-                },
-                {
-                  "$ref": "#/$defs/SPDHGConfig"
-                },
-                {
-                  "$ref": "#/$defs/SIRTConfig"
-                },
-                {
-                  "$ref": "#/$defs/MLEMConfig"
-                }
-              ],
-              "discriminator": {
-                "propertyName": "type",
-                "mapping": {
-                  "FBPConfig": "#/$defs/FBPConfig",
-                  "FourierConfig": "#/$defs/FourierConfig",
-                  "CGLSConfig": "#/$defs/CGLSConfig",
-                  "FISTAConfig": "#/$defs/FISTAConfig",
-                  "SPDHGConfig": "#/$defs/SPDHGConfig",
-                  "SIRTConfig": "#/$defs/SIRTConfig",
-                  "MLEMConfig": "#/$defs/MLEMConfig"
-                }
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "filter": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "iterations": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "tv_weight": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "nonnegative": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "warm_start": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "seed": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "devices": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "source": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PathInput"
-            },
-            {
-              "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Member"
-            }
-          ],
-          "discriminator": {
-            "propertyName": "type",
-            "mapping": {
-              "path": "#/$defs/PathInput",
-              "member": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Member"
-            }
-          }
-        },
-        "path": {
-          "type": "string",
-          "minLength": 1
-        },
-        "force": {
-          "type": "boolean",
-          "default": false
-        },
-        "corrections": {
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/BeamHardening"
-              },
-              {
-                "$ref": "#/$defs/Paganin"
-              },
-              {
-                "$ref": "#/$defs/RadialDistortion"
-              },
-              {
-                "$ref": "#/$defs/RejectViews"
-              },
-              {
-                "$ref": "#/$defs/Rings"
-              },
-              {
-                "$ref": "#/$defs/Zingers"
-              }
-            ],
-            "discriminator": {
-              "propertyName": "type",
-              "mapping": {
-                "BeamHardening": "#/$defs/BeamHardening",
-                "Paganin": "#/$defs/Paganin",
-                "RadialDistortion": "#/$defs/RadialDistortion",
-                "RejectViews": "#/$defs/RejectViews",
-                "Rings": "#/$defs/Rings",
-                "Zingers": "#/$defs/Zingers"
-              }
-            }
-          },
-          "default": []
-        },
-        "epsilon": {
-          "type": "number",
-          "default": 1e-06
-        },
-        "flat_weights": {
-          "enum": [
-            "position",
-            "views"
-          ],
-          "default": "views"
-        },
-        "alignment": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AlignSettings"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "checkpoint": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "type",
-        "source",
-        "path"
       ],
       "additionalProperties": false
     },
@@ -6010,9 +5720,6 @@
                   "$ref": "#/$defs/Reconstruct"
                 },
                 {
-                  "$ref": "#/$defs/ReconstructSlabs"
-                },
-                {
                   "$ref": "#/$defs/Align"
                 },
                 {
@@ -6055,7 +5762,6 @@
                   "correct": "#/$defs/Correct",
                   "evaluate": "#/$defs/Evaluate",
                   "reconstruct": "#/$defs/Reconstruct",
-                  "reconstruct_slabs": "#/$defs/ReconstructSlabs",
                   "align": "#/$defs/Align",
                   "simulate": "#/$defs/Simulate",
                   "project": "#/$defs/Project",

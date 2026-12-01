@@ -134,13 +134,16 @@ class ProjectionSource:
     def subset(self, indices: np.ndarray | slice, rows: slice, cols: slice) -> ProjectionSource:
         """A logical selection that retains its upstream fits and reads only its window."""
         ids = np.arange(len(self))[indices]
-        first, stop, _ = rows.indices(self.shape[1])
+        window = range(self.shape[1])[rows]
         width = len(range(self.shape[2])[cols])
 
         def read(selected: np.ndarray, lower: int, upper: int) -> np.ndarray:
-            return self.read(ids[selected], first + lower, first + upper)[:, :, cols]
+            section = window[lower:upper]
+            if section.step == 1:
+                return self.read(ids[selected], section.start, section.stop)[:, :, cols]
+            return self[ids[selected], slice(section.start, section.stop, section.step), cols]
 
-        return self.transformed((len(ids), stop - first, width), read)
+        return self.transformed((len(ids), len(window), width), read)
 
     def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:
         raise TypeError("corrected projections are read on demand; call scan.held() for an array")

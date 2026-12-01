@@ -138,20 +138,21 @@ pub fn receipt(
         .as_str()
         .ok_or_else(|| io::Error::other("executor output missing product"))?;
     let mut result = json!({"product":kind,"info":info,"manifest":output["manifest"]});
-    let slabs = command["type"] == "run"
-        && command.pointer("/operation/type") == Some(&json!("reconstruct_slabs"));
-    if needs_dataset_save(product) || slabs {
+    let written_volume = kind == "files"
+        && command["type"] == "run"
+        && command.pointer("/operation/type") == Some(&json!("reconstruct"));
+    if needs_dataset_save(product) || written_volume {
         let mut arrays = stored(&stage.join("result.nxs"))?;
         files.arrays(&mut arrays)?;
         result["type"] = json!("dataset");
-        result["method"] = if slabs {
+        result["method"] = if written_volume {
             info["summary"]["method"].clone()
         } else {
             product["method"].clone()
         };
         result["path"] = json!(dest.join("result.nxs"));
         result["arrays"] = arrays;
-        if slabs {
+        if written_volume {
             result["product"] = json!("reconstruction");
         }
     } else if kind == "frames" && command["type"] == "open" {

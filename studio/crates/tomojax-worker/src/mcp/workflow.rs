@@ -15,7 +15,6 @@ pub const OPERATIONS: &[&str] = &[
     "correct",
     "align",
     "reconstruct",
-    "reconstruct_slabs",
     "evaluate",
     "simulate",
     "project",

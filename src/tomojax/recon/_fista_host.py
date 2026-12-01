@@ -279,7 +279,9 @@ class HostFista:
             (0.0 if metric is None else float(metric.weight)) / limit,
             gradient_scale_xyz=scales,
             iterations=cfg.tv_prox_iterations,
-            tau=1 / (gradient_norm_squared(self.shape, gradient_scale_xyz=scales) or 1),
+            tau=metric.proximal_step
+            if metric and metric.proximal_step
+            else 1 / (gradient_norm_squared(self.shape, gradient_scale_xyz=scales) or 1),
             lower=self.lower,
             upper=self.upper,
         )

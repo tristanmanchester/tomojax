@@ -155,16 +155,10 @@ fn only_checkpointed_lines_and_resource_options_reach_the_launcher() {
     let tmp = tempfile::tempdir().unwrap();
     let line =
         |name: &str| json!({"id":"job.r","command":{"type":"run","operation":{"type":name}}});
-    for op in [
-        "align",
-        "reconstruct",
-        "reconstruct_slabs",
-        "correct",
-        "simulate",
-    ] {
+    for op in ["align", "reconstruct", "correct", "simulate"] {
         let mut script = vec![line(op)];
         let checkpoint = prepare(tmp.path(), Launcher::Slurm, &mut script).unwrap();
-        let expected = matches!(op, "align" | "reconstruct" | "reconstruct_slabs");
+        let expected = matches!(op, "align" | "reconstruct");
         assert_eq!(!checkpoint.is_empty(), expected);
         assert_eq!(
             script[0]["command"]["operation"]
@@ -241,18 +235,18 @@ fn polling_never_contends_with_launch_or_with_other_readers() {
 }
 
 #[test]
-fn intermediate_slabs_and_a_final_plan_publish_only_the_report() {
+fn intermediate_volume_and_a_final_plan_publish_only_the_report() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     let mut lines = [
-        json!({"command":{"type":"run","operation":{"type":"reconstruct_slabs"}}}),
-        json!({"command":{"type":"plan","operation":{"type":"reconstruct_slabs","checkpoint":"/some/checkpoint"}}}),
+        json!({"command":{"type":"run","operation":{"type":"reconstruct","path":"intermediate.nxs"}}}),
+        json!({"command":{"type":"plan","operation":{"type":"reconstruct","checkpoint":"/some/checkpoint"}}}),
     ];
     let checkpoint = prepare(dir, Launcher::Process, &mut lines).unwrap();
     assert_eq!(checkpoint, vec![(0, dir.join("checkpoint"))]);
     assert_eq!(
         lines[0]["command"]["operation"]["path"],
-        json!(dir.join("work/slabs-0.nxs"))
+        json!(dir.join("work/volume-0.nxs"))
     );
     let result = json!({"value":{"type":"reconstruction_plan"}});
     let receipt = publication::receipt(dir, &lines[1]["command"], result, &|_| {

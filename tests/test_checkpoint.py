@@ -554,55 +554,6 @@ SLABS = [
 ]
 
 
-@pytest.mark.parametrize(("method", "config"), SLABS)
-def test_slabs_from_frames_continue_after_the_last_finished_slab(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, config: Any
-) -> None:
-    from tomojax.recon import _iterative_slabs  # check-public-imports: allow-private
-
-    monkeypatch.setattr(_iterative_slabs, "device_free_memory_bytes", lambda: 1)  # 1-plane slabs
-    scan = tj.simulate("shepp", size=32, n_views=24, geometry="parallel").scan  # 4 FBP slabs
-    counts = 1000 * np.exp(-np.asarray(scan.projections))
-    frames = tj.Frames(counts.astype(np.float32), scan.geometry, white_level=1000)
-    path = tmp_path / "run"
-    with tj.reconstruct_slabs(frames, method, config=config) as slabs:
-        whole = np.concatenate([recon.volume for _, recon in slabs])
-    written = np.full(whole.shape, np.nan, np.float32)
-
-    def run() -> list[int]:
-        starts = []
-        with tj.reconstruct_slabs(frames, method, config=config, checkpoint=path) as slabs:
-            for z, recon in slabs:
-                written[z] = recon.volume
-                starts.append(z.start)
-        return starts
-
-    with monkeypatch.context() as patched:
-        _terminate_after(patched, 2)
-        with pytest.raises(Canceled):
-            run()
-    finished = int(np.isfinite(written[:, 0, 0]).sum())
-    if isinstance(config, SIRTConfig) and config.iterations is None:
-        monkeypatch.setattr(_iterative_slabs, "device_free_memory_bytes", lambda: 2**35)
-    starts = run()
-
-    assert starts[0] == finished > 0  # the first slab after the finished ones
-    np.testing.assert_array_equal(written, whole)
-    assert not path.exists()
-
-
-def test_slabs_from_frames_left_early_keep_their_checkpoint(tmp_path: Path) -> None:
-    scan = tj.simulate("shepp", size=16, n_views=24, geometry="parallel").scan
-    counts = 1000 * np.exp(-np.asarray(scan.projections))
-    frames = tj.Frames(counts.astype(np.float32), scan.geometry, white_level=1000)
-    config = FourierConfig(backend="numpy", slices_per_batch=4)
-    with tj.reconstruct_slabs(frames, "fourier", config=config, checkpoint=tmp_path / "run") as s:
-        next(s)
-        next(s)
-    with tj.reconstruct_slabs(frames, "fourier", config=config, checkpoint=tmp_path / "run") as s:
-        assert next(s)[0].start == 4  # the first slab was finished; the second was not
-
-
 @pytest.mark.slow
 @pytest.mark.usefixtures("every_boundary")
 @pytest.mark.parametrize(

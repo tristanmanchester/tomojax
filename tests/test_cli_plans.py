@@ -43,9 +43,14 @@ def test_raw_dry_run_needs_only_metadata_and_bounded_slabs(tmp_path, monkeypatch
             data=np.r_[0, 0, np.arange(views) * 180 / views],
         )
         rotation.attrs["units"] = "degree"
-    monkeypatch.setattr(
-        tj, "load", lambda *a, **kw: pytest.fail("raw dry run materialized the scan")
-    )
+    from tomojax.core.projections import ProjectionSource
+
+    def forbid_pixels(*args, **kwargs):
+        pytest.fail("raw dry run read corrected projections")
+
+    monkeypatch.setattr(ProjectionSource, "views", forbid_pixels)
+    monkeypatch.setattr(ProjectionSource, "__getitem__", forbid_pixels)
+    monkeypatch.setattr(ProjectionSource, "held", forbid_pixels)
     assert (
         main(["reconstruct", str(raw), "--method", method, "--dry-run", "--progress", "json"]) == 0
     )

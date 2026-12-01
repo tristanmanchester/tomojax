@@ -14,10 +14,9 @@ results can be reconstructed, aligned again or saved without restating it::
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
-from contextlib import AbstractContextManager, closing, contextmanager
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from dataclasses import replace
-import inspect
 import logging
 import os
 from os import PathLike
@@ -26,44 +25,38 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
-from tomojax import _typed_arrays, progress, recon
-from tomojax._loading.loader import Frames, load
+from tomojax import _typed_arrays, progress
+from tomojax._loading.loader import load
 from tomojax._parameters import (
-    FLAT_WEIGHTS,
     AlignMethod,
     AnnotationModule,
     Filter,
     Fit,
-    FlatWeighting,
     Method,
     RegionName,
-    flat_weighting,
     method_fit,
 )
 from tomojax._scan.model import (
     Alignment,
     Reconstruction,
     Scan,
-    bind_step_geometry,
-    cropped_record,
     frame_output_grid,
     geometry_of,
     rebuild,
 )
 from tomojax._scan.simulation import Simulation
 from tomojax._typed_arrays import Device
-from tomojax._workflow.slab_output import ReconstructionSlabs
 from tomojax.alignment import AlignConfig
 from tomojax.core.input_files import check_output, reading
 from tomojax.core.projections import ProjectionSource
-from tomojax.core.registration import SlabPlanes, recorded_length_unit, registration
+from tomojax.core.registration import recorded_length_unit, registration
 from tomojax.errors import explain_cuda_failure
 from tomojax.geometry import Grid, ScanGeometry
 from tomojax.progress import warn
 from tomojax.recon.api import MethodConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
 
     import jax
 
@@ -72,10 +65,8 @@ if TYPE_CHECKING:
     from tomojax._workflow import region as _region
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
-    from tomojax.corrections.api import CorrectedRows
     from tomojax.geometry import Detector
     from tomojax.io import ProjectionDataset
-    from tomojax.recon.types import ReconstructionSlab
 else:
     corrections = AnnotationModule("tomojax.corrections")
     _region = AnnotationModule("tomojax._workflow.region")
@@ -461,6 +452,7 @@ def reconstruct(
     *,
     grid: Grid | None = None,
     region: Region | None = None,
+    slices: range | slice | int | None = None,
     out: np.ndarray | None = None,
     config: MethodConfig | None = None,
     filter: Filter | None = None,
@@ -568,16 +560,13 @@ def reconstruct(
     ``config`` is from :mod:`tomojax.recon`; keywords replace its fields.
     Mismatched config classes or unknown keywords raise ``ValueError``.
 
-    ``devices`` (``fbp``, ``cgls`` and ``fista``; one or several,
-    ``jax.devices()`` for all) splits views across the devices: each projects
-    its share against a full copy of the volume and reduces backprojections
-    across devices. In ``fista``, automatic TV calibration is shared across
-    devices, and resident float32 CUDA volumes of at least 64 MiB split the
-    gradient reduction and CUDA TV proximal into overlapping slabs when each
-    device gets a proper subvolume. The returned volume, on the first device,
-    matches the one-device result up to cross-device reduction order. Automatic
-    FDK slabs distribute z-slabs across devices; other host-slab paths use the
-    first device only.
+    Fourier, FBP and FDK assign independent volume bands to the visible devices.
+    Use ``devices=`` to select a subset. CGLS and FISTA can share views across
+    the requested devices, each projecting its share against the full volume.
+    FISTA also shares automatic TV calibration. For resident float32 CUDA volumes
+    of at least 64 MiB it can distribute its gradient reduction and TV update
+    in overlapping slabs. The returned volume matches a single-device result
+    up to floating-point reduction order.
 
     :attr:`Reconstruction.info` holds ``config`` and solver records (iterations,
     termination, losses). Fourier's ``backend`` records the actual selected
@@ -654,6 +643,9 @@ def reconstruct(
         warning, when there is none), its largest cube, or its largest cylinder
         about the axis ("cyl", which also zeros the volume outside it); a
         :class:`RegionEstimate` gives its own grid. None keeps the scan's grid.
+    slices : range, slice, int or None, optional
+        Axial output planes on the resolved grid. Supply a half-open interval, a
+        positive stride starting at plane zero, or None for the whole volume.
     out : numpy.ndarray or None, optional
         Writable float32 output or memmap for fbp/fourier, CUDA Joseph fista,
         host-slab cgls, and cone sirt/mlem;
@@ -676,7 +668,8 @@ def reconstruct(
     seed : int or None, optional
         Random seed for stochastic view ordering where supported.
     devices : jax.Device or sequence of jax.Device or None, optional
-        Devices sharing views for supported methods; None uses the default device.
+        Devices sharing output bands for direct methods or views for CGLS and FISTA.
+        None selects visible devices for direct methods and the default device otherwise.
     checkpoint : str or path-like or None, optional
         Directory of the run's saved state, created if absent; None saves nothing.
 
@@ -711,6 +704,7 @@ def reconstruct(
         method,
         grid=grid,
         region=region,
+        slices=slices,
         config=config,
         filter=filter,
         iterations=iterations,
@@ -737,6 +731,10 @@ def reconstruct_resolved(
     scan, method = plan.scan, plan.method
     if method not in {"fbp", "fourier"}:
         _suggest_binning(scan, "iterative reconstruction")
+    output_grid = plan.output_grid
+    direct = method in {"fourier", "fbp"}
+    working_grid = output_grid if direct else scan.grid
+    selected = plan.planes
     radius = None if plan.cylinder is None else plan.cylinder.radius
     with (
         checkpointing(
@@ -747,7 +745,13 @@ def reconstruct_resolved(
                 "source": scan.source.source_path if scan.source else None,
             },
             operation="reconstruct",
-            settings=(plan.config, plan.warm_start, plan.cylinder, scan.geometry),
+            settings=(
+                plan.config,
+                plan.warm_start,
+                plan.cylinder,
+                scan.geometry,
+                None if selected is None else (selected.start, selected.stop, selected.step),
+            ),
             input=scan.projections,
             projection_model=_EXTERIOR_MODEL,
         ),
@@ -757,12 +761,14 @@ def reconstruct_resolved(
         volume, info = reconstruct_arrays(
             method,
             scan.geometry,
-            scan.grid,
+            working_grid,
             scan.detector,
             scan.projections,
             config=plan.config,
             warm_start=plan.warm_start,
             out=out,
+            planes=selected,
+            devices=plan.devices,
         )
     slabbed = bool(info.get("host_slabs") or info.get("host_volume"))
     info["placement"] = actual.record(slabbed=slabbed)
@@ -776,361 +782,10 @@ def reconstruct_resolved(
     if plan.cylinder is not None:
         from tomojax._workflow.field_of_view import zero_outside_cylinder
 
-        volume = zero_outside_cylinder(volume, scan.grid, plan.cylinder, in_place=True)
-    return Reconstruction(volume, scan.geometry, method, {**info, **plan.info}, scan)
-
-
-def reconstruct_slabs(
-    frames: Frames,
-    method: Literal["fbp", "fourier", "sirt", "mlem"],
-    *,
-    grid: Grid | None = None,
-    corrections: Sequence[corrections.Step] = (),
-    config: recon.FBPConfig
-    | recon.FourierConfig
-    | recon.SIRTConfig
-    | recon.MLEMConfig
-    | None = None,
-    warm_start: bool | None = None,
-    epsilon: float = 1e-6,
-    flat_weights: FlatWeighting = FLAT_WEIGHTS,
-    checkpoint: str | PathLike[str] | None = None,
-    info: dict[str, object] | None = None,
-) -> AbstractContextManager[ReconstructionSlabs]:
-    """Correct raw frames and reconstruct bounded z slabs.
-
-    Use ``with reconstruct_slabs(frames, "fbp", ...) as slabs:`` and iterate
-    over ``(z_slice, reconstruction)``. The slice indexes the requested output
-    grid; each reconstruction retains its physical global grid, genuine corrected
-    source rows (including interpolation neighbors), and correction records.
-    ``slabs.write_to(target)`` consumes the remaining slabs into a writable
-    array of the output grid shape. Multiple GPUs write disjoint z intervals
-    concurrently. Volumes are owned float32 host arrays. Write or consume each slab as it
-    arrives: accumulating every yielded :class:`Reconstruction` retains both its
-    volume and its corrected source rows in memory.
-
-    This supports cone-beam FDK, unposed axial parallel beams and corrections that
-    work on whole detector rows, which is Rings (geometry-dependent steps bind to
-    ``frames.geometry`` automatically), not Zingers, BeamHardening, Paganin,
-    RadialDistortion or RejectViews. As each slab finishes, progress updates
-    report the completed slab count, the expected total, and the estimated time
-    left. SIRT/OSEM
-    also require matching detector and voxel planes; ``warm_start=True`` uses FBP.
-    Method configurations retain the same meaning as in ``reconstruct``.
-    Pass ``FourierConfig(filter="ramp")`` (or ``"hann"`` or ``"shepp-logan"``)
-    to match FBP's detector response in streamed Fourier reconstruction.
-    ``fbp`` (parallel and cone FDK) and ``fourier`` continue detector rows with
-    ``exterior="cylinder"`` by default; ``sirt`` and ``mlem`` fit the continued
-    rows per slab to estimate the contribution from outside the grid (subtracting
-    it for SIRT and adding its nonnegative estimate to predicted counts for
-    MLEM). Pass ``exterior="zero"`` in ``FBPConfig``, ``FourierConfig``,
-    ``SIRTConfig``, or ``MLEMConfig`` to assume zero beyond the detector. Each
-    yielded slab carries ``info["truncation"]`` (``edge_ratio``,
-    ``outside_fraction``, ``interior_shift``, ``radius``, and
-    ``field_of_view_radius``, plus ``outside_grid``, ``data_model``, and
-    ``background_treatment`` for SIRT and MLEM) computed from that slab's
-    detector rows. Passing a dictionary as ``info=`` collects the whole-scan
-    record once the iterator finishes: ``info["truncation"]`` matches an
-    in-memory reconstruction over the full detector (each sampled detector row
-    counted once, including where slabs overlap, with iterative ``outside_grid``
-    weighted by slab attenuation), alongside ``corrections`` (ordered correction
-    records including flat/dark calibration and ring suppression), ``config``,
-    ``host_slabs=True``, the resolved Fourier ``backend``, and iterative stopping
-    diagnostics (``termination``, ``early_stop``, ``effective_iterations``, and
-    per-slab ``slab_stopping`` on independent planes). Bracketing multi-frame
-    flat sets default to ``flat_weights="views"`` (see
-    :meth:`tomojax.Frames.corrected`); pass ``flat_weights="position"`` to blend
-    by position alone.
-    CUDA consumes corrected rows without a corrected-projection host round trip.
-    Unfiltered HDF5 stacks use parallel positional reads with cached chunk
-    offsets. Raw row blocks target 1 MiB per view (at least 1 GiB per block,
-    capped at 1/24 of available host memory).
-    The first block prefetches while calibration runs, and calibration is reused
-    across slabs. Unrolled axial FBP and Fourier assign successive output slabs to
-    the visible CUDA devices in rotation. A JAX device context selects one card.
-    The context drains pending work on normal completion, early exit or failure.
-    Raw frames and calibration arrays must remain unchanged inside the context.
-    Cone FDK corrects host row bands in device-sized view batches and retains
-    the complete acquisition's weights while reconstructing each slab. On a rolled
-    detector, Fourier reads the rotated row footprint with its interpolation
-    neighbors. The oblique FBP filter and iterative projector couple the rows;
-    these methods read the complete detector and return the coupled volume in one slab.
-
-    ``checkpoint`` names a directory recording which slabs are finished, so a
-    killed run resumes when called again with the same directory, frames, and
-    settings. A slab counts as finished once the body of the loop receiving it
-    returns; a resumed run yields only the slabs after the last finished one,
-    so write and flush each slab to persistent storage (for example a memmap
-    opened with ``mode="r+"`` when it exists). SIRT and MLEM also save the
-    in-progress slab state once both 10 minutes and 20 times the previous save
-    duration have passed (at most 5% overhead). On SIGTERM in the main thread,
-    or when canceled through :meth:`tomojax.progress.Control.cancel`, the run
-    stops after the current slab (or SIRT/MLEM iteration), saves, and raises
-    :class:`tomojax.errors.Canceled` whose ``checkpoint`` attribute names the
-    directory. Leaving the ``with`` block early
-    keeps the directory for a later run; finishing the last slab deletes it.
-    Another run's checkpoint, unrelated files, an incompatible format, or a
-    locked directory is refused with :class:`tomojax.errors.InvalidParameter`.
-
-    Parameters
-    ----------
-    frames : Frames
-        Raw detector frames for cone FDK or unposed axial parallel-beam geometry.
-    method : {'fbp', 'fourier', 'sirt', 'mlem'}
-        Slab reconstruction method.
-    grid : Grid or None, optional
-        Output grid; None uses the frames' grid.
-    corrections : sequence of Step, optional
-        Whole-row line-integral corrections applied before reconstruction.
-    config : FBPConfig or FourierConfig or SIRTConfig or MLEMConfig or None, optional
-        Method-specific settings, as for ``reconstruct``.
-    warm_start : bool or None, optional
-        Start SIRT/OSEM from FBP; None uses the method's default.
-    epsilon : float, optional
-        Positive finite lower bound for flat field and transmission.
-    flat_weights : {'views', 'position'}, optional
-        How a view between two flat sets blends them, as for
-        :meth:`tomojax.Frames.corrected`.
-    checkpoint : str or path-like or None, optional
-        Directory recording the finished slabs, created if absent; None records nothing.
-    info : dict or None, optional
-        Whole-volume diagnostics, populated when the iterator finishes.
-
-    Returns
-    -------
-    contextlib.AbstractContextManager
-        Context manager yielding owned slabs paired with their z slices in the requested grid.
-
-    Raises
-    ------
-    ValueError
-        If geometry, method, corrections, or configuration do not support slabs,
-        or if ``checkpoint`` holds another run's state, unrelated files, an
-        incompatible format, or an active lock (``InvalidParameter``).
-    tomojax.errors.Canceled
-        If canceled through a :class:`tomojax.progress.Control`, or if SIGTERM
-        stops a checkpointed run on the main thread; when ``checkpoint`` is set,
-        ``Canceled.checkpoint`` names the directory after saving.
-
-    Examples
-    --------
-    >>> import tomojax as tj
-    >>> frames = tj.load_frames("raw_scan.nxs")  # doctest: +SKIP
-    >>> with tj.reconstruct_slabs(frames, "fbp") as slabs:  # doctest: +SKIP
-    ...     for z_slice, recon in slabs:
-    ...         print(z_slice, recon.volume.shape)
-    """
-    return _reconstruct_slabs_context(
-        frames,
-        method,
-        grid=grid,
-        corrections=corrections,
-        config=config,
-        warm_start=warm_start,
-        epsilon=epsilon,
-        flat_weights=flat_weights,
-        checkpoint=checkpoint,
-        info=info,
+        volume = zero_outside_cylinder(volume, output_grid, plan.cylinder, in_place=True)
+    return Reconstruction(
+        volume, rebuild(scan.geometry, grid=output_grid), method, {**info, **plan.info}, scan
     )
-
-
-def slab_settings(
-    frames: Frames,
-    method: str,
-    *,
-    grid: Grid | None,
-    config: MethodConfig | None,
-    warm_start: bool | None,
-    corrections: Sequence[corrections.Step],
-    epsilon: float,
-    flat_weights: FlatWeighting,
-) -> tuple[
-    Grid,
-    recon.FBPConfig | recon.FourierConfig | recon.SIRTConfig | recon.MLEMConfig,
-    tuple[corrections.Step, ...],
-]:
-    """Resolve method, geometry and supported corrections before opening a raw row source."""
-    from tomojax.corrections.api import positive_finite, slab_steps
-    from tomojax.errors import InvalidParameter
-    from tomojax.geometry import ParallelGeometry
-    from tomojax.geometry.api import is_cone_beam
-    from tomojax.recon.api import method_config, validate_reconstruction
-
-    cone = is_cone_beam(frames.geometry)
-    cfg = method_config(method, config=config, warm_start=warm_start)
-    if not isinstance(
-        cfg, recon.FBPConfig | recon.FourierConfig | recon.SIRTConfig | recon.MLEMConfig
-    ) or not (type(frames.geometry) is ParallelGeometry or (cone and cfg.method == "fbp")):
-        raise InvalidParameter(
-            "method", "reconstruct_slabs requires cone FBP or unposed axial FBP/Fourier/SIRT/MLEM"
-        )
-    target = frames.geometry.grid if grid is None else grid
-    validate_reconstruction(frames.geometry, target, cfg, warm_start=bool(warm_start))
-    bound = bind_step_geometry(corrections, frames.geometry)
-    slab_steps(bound)
-    positive_finite(epsilon, "epsilon")
-    _ = flat_weighting(flat_weights)
-    return target, cfg, bound
-
-
-@contextmanager
-def _reconstruct_slabs_context(
-    frames: Frames,
-    method: Literal["fbp", "fourier", "sirt", "mlem"],
-    *,
-    grid: Grid | None,
-    corrections: Sequence[corrections.Step],
-    config: MethodConfig | None,
-    warm_start: bool | None,
-    epsilon: float,
-    flat_weights: FlatWeighting,
-    checkpoint: str | PathLike[str] | None,
-    info: dict[str, object] | None,
-) -> Iterator[ReconstructionSlabs]:
-    from tomojax.core.checkpoint import checkpointing, keep_checkpoint
-    from tomojax.core.devices import sharing
-    from tomojax.corrections.api import corrected_row_source
-    from tomojax.geometry.api import is_cone_beam
-    from tomojax.recon.api import raw_slab_devices, reconstruct_slabs as array_slabs, solver_name
-
-    cone = is_cone_beam(frames.geometry)
-    with (
-        explain_cuda_failure(),
-        progress.task("reconstruct", solver_name(method, frames.geometry), None, "slabs"),
-    ):
-        target, cfg, bound = slab_settings(
-            frames,
-            method,
-            grid=grid,
-            config=config,
-            warm_start=warm_start,
-            corrections=corrections,
-            epsilon=epsilon,
-            flat_weights=flat_weights,
-        )
-        applied = list(frames.corrections)
-        raw = (frames.flats, frames.darks, frames.flat_positions, frames.white_level)
-        timing = (frames.view_positions, frames.exposure_times, frames.flat_exposure_times)
-        with (
-            sharing(raw_slab_devices(frames.geometry, cfg)),
-            checkpointing(
-                checkpoint,
-                described={
-                    "method": method,
-                    "config": cfg,
-                    "source": frames.source.source_path if frames.source else None,
-                },
-                operation="reconstruct_slabs",
-                settings=(cfg, target, bound, epsilon, flat_weights, warm_start, frames.geometry),
-                input=(frames.counts, *raw, *timing, frames.dark_source, frames.linear_limit),
-                projection_model=_EXTERIOR_MODEL,
-            ),
-            corrected_row_source(
-                frames.counts,
-                flats=frames.flats,
-                flat_positions=frames.flat_positions,
-                darks=frames.darks,
-                white_level=frames.white_level,
-                steps=bound,
-                epsilon=epsilon,
-                view_positions=frames.view_positions,
-                exposure_times=frames.exposure_times,
-                flat_exposure_times=frames.flat_exposure_times,
-                host=cone or bool(getattr(frames.geometry, "detector_roll", 0)),
-                dark_source=frames.dark_source,
-                linear_limit=frames.linear_limit,
-                flat_weights=flat_weights,
-                applied=applied,
-            ) as source,
-        ):
-            if info is not None:
-                info["corrections"] = [step.to_dict() for step in applied]
-
-            def read(
-                first: int, stop: int
-            ) -> tuple[jax.Array | np.ndarray, CorrectedRows | corrections.Corrected]:
-                corrected = source(first, stop)
-                return corrected.projections, corrected
-
-            completed = array_slabs(
-                frames.geometry,
-                target,
-                frames.geometry.detector,
-                read,
-                config=cfg,
-                warm_start=bool(warm_start),
-                info=info,
-            )
-            with (
-                closing(completed),
-                closing(_slab_results(completed, frames, target, method, cfg)) as output,
-            ):
-                yield ReconstructionSlabs(output, target.shape)
-                if inspect.getgeneratorstate(output) != inspect.GEN_CLOSED:
-                    keep_checkpoint()  # the caller stopped early: later slabs remain
-
-
-def _slab_results(
-    prepared: Iterator[ReconstructionSlab[Any]],
-    frames: Frames,
-    target: Grid,
-    method: str,
-    cfg: MethodConfig,
-) -> Generator[tuple[slice, Reconstruction]]:
-    """Assemble the scan and reconstruction for each completed, owned output slab."""
-    from tomojax._scan.model import detector_window, rebuild
-    from tomojax.geometry import grid_volume_origin
-
-    origin = grid_volume_origin(target)
-    previews = (
-        SlabPlanes(target) if progress.previewing() and getattr(cfg, "iterations", 0) != 0 else None
-    )
-    with registration(frames), progress.outcome():
-        progress.check_canceled()
-        for slab in prepared:
-            block = replace(
-                target,
-                nz=slab.stop - slab.start,
-                vol_center=None,
-                vol_origin=(origin[0], origin[1], origin[2] + slab.start * target.vz),
-            )
-            geometry = rebuild(
-                frames.geometry,
-                grid=block,
-                detector=detector_window(slab.rows, slice(None), frames.geometry.detector),
-            )
-            cropped = cropped_record(slab.rows, slice(None), frames.geometry.detector)
-            scan = Scan(
-                slab.projections,
-                geometry,
-                frames.name,
-                (*frames.corrections, cropped, *slab.context.records),
-                frames.source,
-                input_files=frames.input_files,
-                view_positions=frames.view_positions,
-            )
-            info = {
-                "config": cfg,
-                "host_slabs": True,
-                "source_rows": (slab.rows.start, slab.rows.stop),
-                **slab.info,
-            }
-            result = (
-                slice(slab.start, slab.stop),
-                Reconstruction(slab.volume, scan.geometry, method, info, scan),
-            )
-            last = slab.stop == target.nz
-            if previews is not None:
-                previews.add(slab.start, slab.stop, slab.volume)
-                if last:
-                    progress.preview(previews.images, final=True)
-            depth = slab.stop - slab.start
-            progress.step("slabs", remaining=-((slab.stop - target.nz) // depth))
-            yield result
-            del result
-            if not last:
-                progress.check_canceled()
-            del slab, scan  # Do not retain device rows while preparing the next slab.
 
 
 def estimate_center(

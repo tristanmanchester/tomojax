@@ -103,11 +103,6 @@ pub const GROUPS: &[Group] = &[
                 help: "Reconstruct the scan as a volume",
             },
             Operation {
-                id: "reconstruct_slabs",
-                title: "Slab reconstruction",
-                help: "Reconstruct a large volume a slab at a time, so it never has to fit in memory at once",
-            },
-            Operation {
                 id: "plan",
                 title: "Reconstruction plan",
                 help: "Show the method, grid, memory and GPUs a reconstruction would use, without running it",

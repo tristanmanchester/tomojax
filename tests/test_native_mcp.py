@@ -103,7 +103,9 @@ def remote_filesystem(tmp_path, monkeypatch):
         'while [ "$1" != "--" ]; do shift; done\nshift 2\n'
         "unset SLURM_JOB_ID\n"  # SSH does not forward the submitting process's allocation.
         'export HOME="$FIXTURE_HOME"\ncd "$HOME"\n'
-        'exec bwrap --bind / / --dev /dev --bind "$REMOTE_DATA" "$LOCAL_DATA" -- sh -c "$1"\n'
+        # Give the remote machine its own GPU leases, independent of workstation jobs.
+        'exec bwrap --bind / / --dev /dev --tmpfs /tmp --bind "$FIXTURE_HOME" "$FIXTURE_HOME" '
+        '--bind "$REMOTE_DATA" "$LOCAL_DATA" -- sh -c "$1"\n'
     )
     ssh.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])

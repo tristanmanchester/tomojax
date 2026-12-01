@@ -10,7 +10,6 @@ from tomojax._typed_arrays import device_id
 from tomojax.wire.resources import Placement, Snapshot
 
 if TYPE_CHECKING:
-    from tomojax._loading.loader import Frames
     from tomojax._scan.model import Scan
     from tomojax._typed_arrays import Device
     from tomojax._workflow.planning import ResolvedReconstruction
@@ -33,7 +32,12 @@ def sample(
     if isinstance(plan, CenterSelection):
         return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
     if isinstance(plan, ResolvedReconstruction):
-        if devices is None:
+        from tomojax.recon import FBPConfig, FourierConfig
+        from tomojax.recon.planning import direct_devices
+
+        if isinstance(plan.config, FBPConfig | FourierConfig):
+            devices = direct_devices(plan.config, devices or plan.devices)
+        elif devices is None:
             devices = as_devices(getattr(plan.config, "devices", None))
         if plan.method == "fourier":
             from tomojax.recon.planning import fourier_snapshot
@@ -74,42 +78,6 @@ def sample(
                             )
                         )
     return tuple(result)
-
-
-def raw_placement(
-    frames: Frames, plan: ResolvedReconstruction, snapshot: tuple[Snapshot, ...] | None
-) -> Placement:
-    """Estimate the direct raw-file solve with the same device and row limits it will use."""
-    import numpy as np
-
-    from tomojax.core.backend_policy import cuda_backend
-    from tomojax.corrections.api import raw_cache_bytes
-    from tomojax.geometry import ParallelGeometry
-    from tomojax.recon import FBPConfig, FourierConfig
-    from tomojax.recon.api import raw_slab_devices
-    from tomojax.recon.planning import raw_slab_storage
-
-    geometry, cfg = plan.scan.geometry, plan.config
-    assert isinstance(geometry, ParallelGeometry)
-    assert isinstance(cfg, FBPConfig | FourierConfig)
-    if geometry.detector_roll:
-        return estimate(plan.scan, plan, sample(plan) if snapshot is None else snapshot)
-    if snapshot is None:
-        devices = raw_slab_devices(geometry, cfg)
-        if (
-            devices
-            and isinstance(cfg, FBPConfig)
-            and (cfg.backend == "jax" or not cuda_backend(devices[0].platform))
-        ):
-            devices = devices[:1]
-        snapshot = sample(plan, devices=devices)
-    counts = frames.counts
-    sets = 1 if frames.flat_positions is None else len(np.unique(frames.flat_positions))
-    # Float32 flat sets and dark image, plus the usable-pixel mask.
-    fields = (4 * (sets + 1) + 1) * geometry.detector.nv * geometry.detector.nu
-    return raw_slab_storage(
-        cfg, geometry, raw_cache_bytes(counts) + fields, np.dtype(counts.dtype).itemsize, snapshot
-    )
 
 
 def estimate(
@@ -165,9 +133,14 @@ def estimate(
 
     from tomojax.recon.planning import inversion_storage
 
+    geometry = plan.scan.geometry
+    if plan.planes is not None and plan.method in {"fbp", "fourier"}:
+        from tomojax._scan.model import rebuild
+
+        geometry = rebuild(geometry, grid=plan.output_grid)
     return inversion_storage(
         plan.config,
-        plan.scan.geometry,
+        geometry,
         scan.projections,
         snapshot,
         warm_start=plan.warm_start,

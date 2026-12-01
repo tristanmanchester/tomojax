@@ -66,7 +66,7 @@ HDF5 and TIFF sample, flat, and dark stacks are read lazily during correction, s
 
 Use `Rings()` in Python or `--rings` on the CLI to remove fine and wide detector
 rings. The step needs no width or tuning parameters; `frames.corrected`,
-`scan.corrected`, `tj.reconstruct_slabs`, and `tomojax correct --rings` bind the
+`scan.corrected`, and `tomojax correct --rings` bind the
 scan geometry automatically.
 
 ```bash
@@ -183,7 +183,7 @@ By default, reconstruction keeps the scan's recorded grid (matching `region=None
 
 `--method fourier` (or `tj.reconstruct(scan, "fourier")`) runs a fast Fourier-slice inverse in host slabs for axial parallel scans (half turns and full turns), including offset-detector full-turn overlap weighting, rolled detectors (exact axis permutation at 90° multiples, cubic resampling onto horizontal lines otherwise), per-view rotations about `z`, and per-view translations. It uses CuPy on CUDA when available (`tomojax[cuda12]` or `tomojax[fourier-cuda12]`) and NumPy otherwise; force a backend with `FourierConfig(backend="cupy")` or `"numpy"`.
 
-By default (`filter=None`), Fourier uses its native response with a detector-Nyquist disk cutoff: edges stay sharper than in FBP, while high-frequency noise is higher. Pass `filter="ramp"` (`tj.reconstruct(scan, "fourier", filter="ramp")`, `--method fourier --filter ramp`, or `config=FourierConfig(filter="ramp")` in `tj.reconstruct_slabs`) for resolution and noise close to default FBP at Fourier's speed and GPU memory. On a scan with fewer views than detector columns the match is close near the rotation axis and weakens towards the edge of the field of view, as the figure below shows. The same option accepts `"hann"` and `"shepp-logan"` for stronger high-frequency smoothing.
+By default (`filter=None`), Fourier uses its native response with a detector-Nyquist disk cutoff: edges stay sharper than in FBP, while high-frequency noise is higher. Pass `filter="ramp"` (`tj.reconstruct(scan, "fourier", filter="ramp")`, `--method fourier --filter ramp`, or `config=FourierConfig(filter="ramp")` in `tj.reconstruct`) for resolution and noise close to default FBP at Fourier's speed and GPU memory. On a scan with fewer views than detector columns the match is close near the rotation axis and weakens towards the edge of the field of view, as the figure below shows. The same option accepts `"hann"` and `"shepp-logan"` for stronger high-frequency smoothing.
 
 ![Three enlargements of one region of a sandstone slice from Diamond I12, reconstructed by FBP, by Fourier with its default response and by Fourier with filter="ramp", above the whole FBP slice and each Fourier slice minus FBP. The default Fourier slice is grainier than FBP and differs from it by strong fine-grained noise; the filter="ramp" slice looks like FBP and its difference is fainter.](images/fourier-response.png)
 
@@ -202,7 +202,7 @@ All seven reconstruction methods model material beyond the detector by default (
 - **Analytic methods (`fourier`, `fbp`, and cone-beam FDK):** continue each detector row past its outer edges before filtering as the projection of a uniform cylinder about the rotation axis fitted to the row's edge values. Rows ending at zero continue as zero, so contained objects reconstruct unchanged.
 - **Iterative methods (`cgls`, `sirt`, `fista`, `spdhg`, and `mlem`):** run one coarse 50-iteration fit on the cylinder-continued rows to estimate how much of each measured ray comes from outside the reconstruction grid. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once before the fine solve. MLEM adds its nonnegative estimate to the predicted counts at every update. The scan keeps its original measurements, and an FBP or FDK warm start uses the same `exterior` setting. When the detector edges are zero (a contained scan) or every extended ray intersects the grid, iterative solvers skip the coarse fit and fit the measured rays directly.
 
-Direct solver functions in `tomojax.recon` (`cgls`, `sirt`, `fista`, `spdhg`, `mlem`) fit the arrays they receive without running the exterior estimate; use `tj.reconstruct` or `tj.reconstruct_slabs` for automatic exterior handling.
+Direct solver functions in `tomojax.recon` (`cgls`, `sirt`, `fista`, `spdhg`, `mlem`) fit the arrays they receive without running the exterior estimate; use `tj.reconstruct` for automatic exterior handling.
 
 To compare the default against assuming zero beyond the detector on a small truncated scan:
 
@@ -224,7 +224,7 @@ The selected setting is saved in `recon.info["config"]` (`info["config"].exterio
 
 To turn exterior modeling off, set `exterior="zero"` in the method configuration:
 
-- **Python:** pass the method's config class to `tj.reconstruct` (`FBPConfig`, `FourierConfig`, `CGLSConfig`, `SIRTConfig`, `FISTAConfig`, `SPDHGConfig`, or `MLEMConfig`) or `tj.reconstruct_slabs` (`FBPConfig`, `FourierConfig`, `SIRTConfig`, or `MLEMConfig`). Cone-beam FDK takes `FBPConfig` through the workflow and `FDKConfig` in direct `tomojax.recon.fdk` calls.
+- **Python:** pass the method's config class to `tj.reconstruct` (`FBPConfig`, `FourierConfig`, `CGLSConfig`, `SIRTConfig`, `FISTAConfig`, `SPDHGConfig`, or `MLEMConfig`). Cone-beam FDK takes `FBPConfig` through the workflow and `FDKConfig` in direct `tomojax.recon.fdk` calls.
 - **CLI:** put `exterior = "zero"` in a `--config` TOML file alongside an explicit `--method`:
 
   ```bash
@@ -232,11 +232,11 @@ To turn exterior modeling off, set `exterior="zero"` in the method configuration
   tomojax reconstruct corrected.nxs -o recon.nxs --method cgls --config zero-exterior.toml
   ```
 
-- **Worker and MCP:** pass `{"type": "CGLSConfig", "exterior": "zero"}` (using the chosen method's config tag) in the worker, or `{"exterior": "zero"}` alongside an explicit `method` in MCP `reconstruct` or `reconstruct_slabs`.
+- **Worker and MCP:** pass `{"type": "CGLSConfig", "exterior": "zero"}` (using the chosen method's config tag) in the worker, or `{"exterior": "zero"}` alongside an explicit `method` in MCP `reconstruct`.
 
 Turn `exterior="zero"` on when you know the specimen fits inside the detector and nonzero edge readings come from background or scatter you do not want modeled as an outer cylinder, when you want to compare against a zero-padded solver, or when a strongly non-cylindrical exterior makes you prefer the uncorrected fit or a wider grid.
 
-Every reconstruction carries `recon.info["truncation"]`, computed from the measured projections regardless of `exterior` or method (per slab on yielded blocks of `tj.reconstruct_slabs`, and whole-scan in `info=` once the iterator finishes):
+Every reconstruction carries `recon.info["truncation"]`, computed from the measured projections regardless of `exterior` or method:
 
 | Key | Applies to | Meaning |
 | --- | --- | --- |
@@ -249,7 +249,7 @@ Every reconstruction carries `recon.info["truncation"]`, computed from the measu
 | `data_model` | Iterative methods | `"continued_exterior"` when the coarse exterior fit ran, or `"measured"` when the solver fitted the original data |
 | `background_treatment` | Iterative methods | `"subtracted"` (CGLS, SIRT, FISTA, SPDHG), `"additive_poisson"` (MLEM), or `"none"` |
 
-When `outside_fraction` rounds to at least 1% (0.5% or above), `tomojax reconstruct` and MCP `reconstruct` / `reconstruct_slabs` append `N% of attenuation beyond the detector` to their summary line. When an iterative exterior fit ran, they also append `modeled exterior subtracted from fit data` (CGLS, SIRT, FISTA, SPDHG) or `modeled exterior added to the Poisson mean` (MLEM).
+When `outside_fraction` rounds to at least 1% (0.5% or above), `tomojax reconstruct` and MCP `reconstruct` append `N% of attenuation beyond the detector` to their summary line. When an iterative exterior fit ran, they also append `modeled exterior subtracted from fit data` (CGLS, SIRT, FISTA, SPDHG) or `modeled exterior added to the Poisson mean` (MLEM).
 
 How to read the reconstruction and its cost:
 
@@ -417,9 +417,6 @@ Solver updates count full iterations, including a full sweep for subset methods.
 Alignment reports each completed Gauss–Newton step with its diagnostics.
 A raw scan can report views read while its correction group reports batches
 written. A single-dispatch read or solve can finish with no advances.
-For `tj.reconstruct_slabs`, the task spans the `with` block. Each yielded slab
-counts once, and leaving the block early closes the task.
-
 `progress.to_json(event)` returns the same dictionary that the CLI writes in
 JSON mode. Missing metrics and non-finite numbers become JSON null.
 See the [command-line guide](../src/tomojax/cli/README.md#follow-or-cancel-a-command)

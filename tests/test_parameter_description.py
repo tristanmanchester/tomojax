@@ -60,7 +60,6 @@ def test_every_public_workflow_parameter_has_a_wire_field_or_owner(description):
         "Correct": [tj.Frames.corrected, tj.Scan.corrected],
         "Simulate": [tj.simulate],
         "Reconstruct": [tj.reconstruct],
-        "ReconstructSlabs": [tj.reconstruct_slabs],
         "Align": [tj.align],
         "Project": [tj.project],
         "Backproject": [tj.backproject],
@@ -79,7 +78,7 @@ def test_every_public_workflow_parameter_has_a_wire_field_or_owner(description):
             assert set(mapping) == names
             assert set(get_type_hints(func)) >= names
             for name, target in mapping.items():
-                if (func, name) in {(tj.reconstruct, "out"), (tj.reconstruct_slabs, "info")}:
+                if (func, name) == (tj.reconstruct, "out"):
                     assert target["owner"] == "worker"
                 elif (func, name) == (tj.export, "dry_run"):
                     assert target["owner"] == "python"

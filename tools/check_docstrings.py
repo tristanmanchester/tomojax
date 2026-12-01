@@ -74,7 +74,6 @@ MAIN_ENTRY_POINTS = frozenset(
         "project",
         "backproject",
         "reconstruct",
-        "reconstruct_slabs",
         "align",
         "estimate_region",
     )
