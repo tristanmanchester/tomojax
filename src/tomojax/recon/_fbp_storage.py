@@ -6,6 +6,8 @@ from contextlib import AbstractContextManager, nullcontext
 import logging
 from typing import TYPE_CHECKING
 
+from tomojax.core.projections import ProjectionSource
+
 if TYPE_CHECKING:
     import jax.numpy as jnp
     import numpy as np
@@ -20,7 +22,7 @@ def fbp_volume(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     config: FBPConfig,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     out: np.ndarray | None,
@@ -35,7 +37,11 @@ def fbp_volume(
 
     if out is not None and det_grid is not None:
         raise ValueError("host output does not support explicit detector grids")
-    if out is not None or (det_grid is None and too_large_for_the_device(geometry, grid, config)):
+    if (
+        isinstance(projections, ProjectionSource)
+        or out is not None
+        or (det_grid is None and too_large_for_the_device(geometry, grid, config))
+    ):
         volume = _host_fbp(
             geometry, grid, detector, projections, config, out=out, slab_planes=slab_planes
         )
@@ -97,7 +103,7 @@ def check_host_fbp_samples(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     cfg: FBPConfig,
     *,
     axial_index: int | None,
@@ -175,7 +181,7 @@ def _host_fbp(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     cfg: FBPConfig,
     *,
     out: np.ndarray | None = None,
@@ -192,7 +198,11 @@ def _host_fbp(
     if is_cone_beam(geometry):
         from .fdk import FDKHostConfig, fdk_host
 
-        data = np.asarray(projections, np.float32)
+        data = (
+            projections
+            if isinstance(projections, ProjectionSource)
+            else np.asarray(projections, np.float32)
+        )
         host = FDKHostConfig(slices_per_batch=slab_planes, fdk=fdk_config(cfg))
         return fdk_host(geometry, grid, detector, data, config=host, out=out)
     from .fbp_host import FBPHostConfig, fbp_host

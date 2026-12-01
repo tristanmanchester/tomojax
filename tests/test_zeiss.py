@@ -219,7 +219,7 @@ def test_zeiss_content_geometry_and_raw_calibration(tmp_path, declared_count):
     crop = frames.selected([1, 2]).cropped(slice(2, 6), slice(3, 9))
     np.testing.assert_array_equal(np.asarray(crop.counts), along_u[1:, 2:6, 3:9])
     scan = tj.load_frames(path, darks=0).corrected()
-    np.testing.assert_allclose(scan.projections, -np.log(along_u / reference), rtol=2e-6)
+    np.testing.assert_allclose(scan.held().projections, -np.log(along_u / reference), rtol=2e-6)
     np.testing.assert_array_equal(scan.angles, [180, 90, 0])
     assert scan.grid.vx == pytest.approx(0.01)
     assert scan.detector.du == pytest.approx(0.015)
@@ -355,7 +355,9 @@ def test_external_zeiss_reference_is_lazy_and_needs_no_sample_geometry(tmp_path,
     assert not isinstance(frames.flats, np.ndarray)
     np.testing.assert_array_equal(frames.flats[:], reference)
     small = frames.selected([1]).cropped(slice(2, 6), slice(3, 9)).corrected()
-    np.testing.assert_allclose(small.projections, -np.log(counts[1:, 2:6, 3:9] / 2500), rtol=2e-6)
+    np.testing.assert_allclose(
+        small.held().projections, -np.log(counts[1:, 2:6, 3:9] / 2500), rtol=2e-6
+    )
     with pytest.raises(ValueError, match="not detector frames"):
         tj.load_frames(path, darks=0)
 
@@ -401,7 +403,7 @@ def test_multireferences_use_recorded_times_and_exposures(tmp_path):
     frames = tj.load_frames(path, geometry=geometry, darks=0)
     np.testing.assert_array_equal(frames.flat_positions, [-1, 9])
     np.testing.assert_array_equal(frames.view_positions, [0, 4, 8])
-    np.testing.assert_allclose(frames.corrected().projections, -np.log(0.5), atol=2e-7)
+    np.testing.assert_allclose(frames.corrected().held().projections, -np.log(0.5), atol=2e-7)
     reference = tmp_path / "reference.xrm"
     fields.update(NoOfImages=1, DataType=10, AcquisitionMode=14)
     separate = {f"ImageInfo/{k}": np.array([v], "<u4").tobytes() for k, v in fields.items()}
@@ -519,7 +521,7 @@ def test_a_cone_scan_without_a_center_shift_loads_with_the_middle_as_its_center(
     np.testing.assert_allclose(
         np.subtract(recorded.detector.center, scan.detector.center), [-0.125 * 0.015, 0]
     )
-    np.testing.assert_array_equal(scan.projections, recorded.projections)
+    np.testing.assert_array_equal(scan.held().projections, recorded.held().projections)
     np.testing.assert_array_equal(scan.angles, recorded.angles)
 
 
@@ -541,7 +543,7 @@ def test_a_dark_the_instrument_removed_is_declared_by_the_file(tmp_path, flag):
             tj.load(path)
         return
     scan = tj.load(path)
-    np.testing.assert_array_equal(scan.projections, zero.projections)
+    np.testing.assert_array_equal(scan.held().projections, zero.held().projections)
     (fields,) = [c for c in scan.corrections if c.name == "flat_dark"]
     assert fields.settings["darks"] == 0
     assert "AcquisitionSettings/CameraStaticBackground" in fields.settings["dark_removed_by"]
@@ -564,12 +566,12 @@ def test_counts_above_the_cameras_stated_linear_range_are_reported_not_changed(
     stream = "ConfigureBackup/ConfigCamera/Camera 1/MaxLinearRange"
     path = tmp_path / "scan.txrm"
     write_ole(path, streams)
-    plain = tj.load(path, darks=0)
+    plain = tj.load(path, darks=0).held()
     if limit is not None:
         streams[stream] = np.array([limit], "<i4").tobytes()
     write_ole(path, streams)
     with caplog.at_level(logging.WARNING, logger="tomojax"):
-        scan = tj.load(path, darks=0)
+        scan = tj.load(path, darks=0).held()
     np.testing.assert_array_equal(scan.projections, plain.projections)
     (fields,) = [c for c in scan.corrections if c.name == "flat_dark"]
     if limit is None:
@@ -683,7 +685,7 @@ def test_detector_override_preserves_saved_rays_and_poses(tmp_path, shifted_zeis
     path = tmp_path / "edited.nxs"
     tj.save(path, before)
     after = tj.load(path, detector=before.detector)
-    np.testing.assert_array_equal(after.projections, before.projections)
+    np.testing.assert_array_equal(after.held().projections, before.held().projections)
     np.testing.assert_allclose(after.poses, before.poses, atol=1e-7)
     assert after.grid == before.grid
     for i in range(len(before.angles)):

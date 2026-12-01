@@ -11,6 +11,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
 from tomojax import recon
+from tomojax.core.projections import ProjectionSource
 from tomojax.errors import InvalidParameter
 from tomojax.recon._fbp_storage import fbp_volume, fdk_config
 
@@ -209,7 +210,7 @@ def validate_reconstruction(
     *,
     warm_start: bool = False,
     axial_index: int | None = None,
-    projections: jnp.ndarray | np.ndarray | None = None,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource | None = None,
     check_samples: bool = True,
 ) -> None:
     """Check resolved solver settings against the actual acquisition before dispatch.
@@ -301,7 +302,7 @@ def validate_reconstruction(
 def _check_solver_inputs(
     geometry: ScanGeometry,
     config: MethodConfig,
-    projections: jnp.ndarray | np.ndarray | None,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource | None,
     *,
     check_samples: bool,
 ) -> None:
@@ -339,7 +340,12 @@ def _check_solver_inputs(
             if method == "fbp" and isinstance(projections, jax.Array)
             else None,
         )
-    if method not in {"fourier", "fbp"} and projections is not None and check_samples:
+    if (
+        method not in {"fourier", "fbp"}
+        and projections is not None
+        and check_samples
+        and not isinstance(projections, ProjectionSource)
+    ):
         from tomojax.recon._host_arrays import check_measurements
 
         check_measurements(projections, method)
@@ -611,7 +617,7 @@ def reconstruct_arrays(
     geometry: ScanGeometry,
     grid: Grid,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     *,
     config: MethodConfig | None = None,
     warm_start: bool = False,
@@ -690,7 +696,7 @@ def reconstruct_arrays(
             geometry,
             grid,
             detector,
-            np.asarray(projections),
+            projections if isinstance(projections, ProjectionSource) else np.asarray(projections),
             config=replace(cfg, backend=backend),
             out=out,
         )
@@ -706,6 +712,9 @@ def reconstruct_arrays(
     if cfg.method == "fbp":
         volume, record = fbp_volume(geometry, grid, detector, projections, cfg, None, out)
         return volume, {**record, "truncation": truncation}
+    from .planning import hold_measurements
+
+    projections = hold_measurements(projections, cfg, grid, host_output=out is not None)
     from tomojax import progress
     from tomojax.recon._exterior import Treatment, outside_data, subtract_background
     from tomojax.recon._host_arrays import validate_host_arrays
@@ -871,7 +880,7 @@ def axial_fbp_plane(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: np.ndarray | jnp.ndarray,
+    projections: np.ndarray | jnp.ndarray | ProjectionSource,
     cfg: FBPConfig,
     index: int,
 ) -> jnp.ndarray | np.ndarray | None:

@@ -45,7 +45,7 @@ def test_nonfinite_statistic_is_rejected_without_poisoning_good_views(value, bad
         actual = scan.corrected(RejectViews(), views_per_batch=4)
     assert not emitted
     np.testing.assert_array_equal(actual.angles, expected.angles)
-    np.testing.assert_array_equal(actual.projections, expected.projections)
+    np.testing.assert_array_equal(actual.held().projections, expected.held().projections)
     found = actual.corrections[-1].found
     assert found["rejected"] == sorted([3, bad_view])
     assert found["nonfinite"] == [bad_view]
@@ -63,7 +63,7 @@ def test_consecutive_missing_views_keep_original_indices_and_saved_record(tmp_pa
     expected = scan.selected(valid).corrected(RejectViews())
     actual = scan.corrected(RejectViews(), views_per_batch=3)
     np.testing.assert_array_equal(actual.angles, expected.angles)
-    np.testing.assert_array_equal(actual.projections, expected.projections)
+    np.testing.assert_array_equal(actual.held().projections, expected.held().projections)
     assert actual.corrections[-1].found == {
         "rejected": [0, 1, 4, 5, 8, 12],
         "step_limit": expected.corrections[-1].found["step_limit"],
@@ -72,7 +72,7 @@ def test_consecutive_missing_views_keep_original_indices_and_saved_record(tmp_pa
     tj.save(tmp_path / "cleaned.nxs", actual)
     restored = tj.load(tmp_path / "cleaned.nxs")
     assert restored.corrections == actual.corrections
-    np.testing.assert_array_equal(restored.projections, actual.projections)
+    np.testing.assert_array_equal(restored.projections, actual.held().projections)
 
 
 def test_one_finite_view_is_retained_without_a_nonfinite_step_limit() -> None:
@@ -81,7 +81,7 @@ def test_one_finite_view_is_retained_without_a_nonfinite_step_limit() -> None:
     with warnings.catch_warnings(record=True) as emitted:
         actual = _scan(projections).corrected(RejectViews(), views_per_batch=3)
     assert not emitted
-    np.testing.assert_array_equal(actual.projections, projections[4:5])
+    np.testing.assert_array_equal(actual.held().projections, projections[4:5])
     np.testing.assert_array_equal(actual.angles, [80.0])
     invalid = [0, 1, 2, 3, 5, 6, 7, 8]
     assert actual.corrections[-1].found == {

@@ -396,6 +396,8 @@ def write_record(
             unit,
             path,
         )
+        if meta.streamed_corrections is not None:
+            record["geometry"]["meta"]["corrections"] = meta.streamed_corrections()
     if volume is not None:
         value_unit, domain = volume_values(volume.dtype, unit, geom)
         axes = spatial_axes(meta, tuple(volume.shape), unit)

@@ -250,7 +250,7 @@ def test_banded_recipe_records_the_raw_corrections(worker, tmp_path):
         ]
 
 
-@pytest.mark.parametrize(("step", "banded"), [("Rings", True), ("Zingers", False)])
+@pytest.mark.parametrize(("step", "banded"), [("Rings", True), ("Zingers", True)])
 def test_recipe_job_publishes_the_volume_from_its_supported_route(worker, tmp_path, step, banded):
     import json
     import time

@@ -33,7 +33,7 @@ def test_frames_opened_by_a_relative_path_still_read_after_a_directory_change(
     monkeypatch.chdir(elsewhere)
     # Frames are read lazily. Dark 1 and flat 11 leave samples 5 and 9 at 4/10 and 8/10.
     expected = -np.log(np.array([0.4, 0.8]))[:, None, None] * np.ones((2, 2, 2))
-    np.testing.assert_allclose(frames.corrected().projections, expected, rtol=1e-6)
+    np.testing.assert_allclose(frames.corrected().held().projections, expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize(("geometry_type", "axis"), [("parallel", [0, 0, 1]), ("cone", None)])

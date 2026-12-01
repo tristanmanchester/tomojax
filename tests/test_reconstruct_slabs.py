@@ -82,7 +82,9 @@ def test_raw_slabs_match_corrected_scan_and_remain_reconstructible(tmp_path, met
         np.testing.assert_allclose(origin, (-7, -8, -3 + section.start * 0.6))
         rows = slice(*item.info["source_rows"])
         independent = frames.cropped(rows, slice(None)).corrected(step)
-        np.testing.assert_allclose(item.scan.projections, independent.projections, rtol=0, atol=0)
+        np.testing.assert_allclose(
+            item.scan.projections, independent.held().projections, rtol=0, atol=0
+        )
         assert item.scan.corrections == independent.corrections
         again = tj.reconstruct(item.scan, method, config=cfg)
         np.testing.assert_allclose(again.volume, item.volume, rtol=3e-5, atol=2e-6)
@@ -240,7 +242,9 @@ def test_cone_raw_slabs_preserve_acquisition_weights_and_owned_rows(backend):
         rows = slice(*recon.info["source_rows"])
         independent = eager.cropped(rows, slice(None)).corrected(step)
         assert isinstance(recon.scan.projections, np.ndarray)
-        np.testing.assert_allclose(recon.scan.projections, independent.projections, atol=1e-6)
+        np.testing.assert_allclose(
+            recon.scan.projections, independent.held().projections, atol=1e-6
+        )
         assert recon.scan.corrections == independent.corrections
         # A slab's record is of its own rows, over the scan's detector as its FDK is.
         record = recon.info["truncation"]

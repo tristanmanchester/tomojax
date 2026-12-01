@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.projections import ProjectionSource
 from tomojax.errors import InvalidParameter
 from tomojax.geometry import Detector, Grid, grid_volume_origin
 from tomojax.geometry.coverage import REPEAT_TOLERANCE, group_repeats
@@ -101,7 +102,7 @@ def check_samples(samples: np.ndarray) -> None:
 
 
 def sample_projection_rows(
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSource,
     order: np.ndarray,
     positions: np.ndarray,
 ) -> np.ndarray:
@@ -148,7 +149,7 @@ def sample_projection_rows(
 
 
 def gather_per_view_rows(
-    projections: np.ndarray | jax.Array, order: np.ndarray, positions: np.ndarray
+    projections: np.ndarray | jax.Array | ProjectionSource, order: np.ndarray, positions: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """Copy at most two contributing rows per slice/view, with zero extension."""
     nv = projections.shape[1]

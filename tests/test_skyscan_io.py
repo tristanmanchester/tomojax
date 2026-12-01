@@ -51,14 +51,14 @@ def test_skyscan_log_drives_geometry_and_selects_only_sample_tiffs(tmp_path: Pat
     cropped = frames.cropped(slice(1, 5), slice(2, 7)).selected([1])
     np.testing.assert_array_equal(cropped.counts[:], counts[1:2, ::-1, :][:, 1:5, 2:7])
     scan = frames.corrected()
-    np.testing.assert_allclose(scan.projections, -np.log(counts[:, ::-1] / 65536), rtol=2e-6)
+    np.testing.assert_allclose(scan.held().projections, -np.log(counts[:, ::-1] / 65536), rtol=2e-6)
 
     assert frames.source.geometry_metadata["acquisition"]["resize"] is None
     path.write_text(path.read_text().replace("Rotation Direction=CC\n", ""))
     with pytest.raises(ValueError, match="angles="):
         tj.load_frames(path, detector=detector, flats=65536, darks=0)
     explicit = tj.load_frames(path, detector=detector, angles=[0, 0.2], flats=65536, darks=0)
-    np.testing.assert_allclose(explicit.corrected().projections, scan.projections)
+    np.testing.assert_allclose(explicit.corrected().held().projections, scan.held().projections)
 
 
 def test_the_logged_voxel_is_kept_and_the_grid_follows_binning(tmp_path: Path) -> None:
@@ -106,7 +106,7 @@ def test_skyscan_quarter_turn_ray_passes_through_marker(tmp_path, direction, row
     frames = tj.load_frames(path, detector=tj.Detector(17, 17, 1, 1), flats=60000, darks=0)
     geometry = frames.geometry
     assert isinstance(geometry, ConeGeometry)
-    for i, frame in enumerate(np.asarray(frames.corrected().projections)):
+    for i, frame in enumerate(np.asarray(frames.corrected().held().projections)):
         v, u = np.unravel_index(np.argmax(frame), frame.shape)
         origin, ray = geometry.rays_for_view(i)
         marker = np.asarray(geometry.pose_matrix(i)) @ [2, 0, 2, 1]

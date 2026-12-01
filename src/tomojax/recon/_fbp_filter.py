@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax._parameters import DEFAULT_EXTERIOR, Exterior
+from tomojax.core.projections import ProjectionSource
 from tomojax.geometry.coverage import conjugate_weights, full_parallel_turn, outer_edge
 
 from ._continuation import Continuation, continued_columns, parallel_axis_distance
@@ -24,12 +25,12 @@ if TYPE_CHECKING:
 
 
 def horizontal_projections(
-    data: np.ndarray | jnp.ndarray,
+    data: np.ndarray | jnp.ndarray | ProjectionSource,
     geometry: Geometry,
     detector: Detector,
     roll: float,
     cfg: FBPConfig,
-) -> tuple[np.ndarray | jnp.ndarray, Detector, FBPConfig, bool]:
+) -> tuple[np.ndarray | jnp.ndarray | ProjectionSource, Detector, FBPConfig, bool]:
     """Return physical rows and whether their uniform-width ramp needs conjugate weights."""
     from ._detector_rows import DetectorRows
 
@@ -38,8 +39,23 @@ def horizontal_projections(
     if not roll:
         return data, detector, cfg, full_turn
     layout = DetectorRows(detector, roll, full_turn)
-    rows = layout.parallel_band(data, 0, layout.horizontal.nv, native=0, exterior=cfg.exterior)
     panel = layout.filter_detector(cfg.exterior)
+    if isinstance(data, ProjectionSource):
+
+        def read(ids: np.ndarray, first: int, stop: int) -> np.ndarray:
+            # Oblique continuation fits each chord across the scan. Use all
+            # views for that chord, then take the requested views.
+            shared = cfg.exterior == "cylinder" and not layout.quarter_turn
+            source = data if shared else data.subset(ids, slice(None), slice(None))
+            out = np.empty((len(ids), stop - first, panel.nu), np.float32)
+            for i in range(first, stop):
+                chord = layout.parallel_band(source, i, i + 1, native=0, exterior=cfg.exterior)
+                out[:, i - first] = chord[ids if shared else slice(None), 0]
+            return out
+
+        rows = ProjectionSource((len(data), panel.nv, panel.nu), read)
+    else:
+        rows = layout.parallel_band(data, 0, layout.horizontal.nv, native=0, exterior=cfg.exterior)
     if layout.quarter_turn:
         return rows, panel, cfg, full_turn
     # Each oblique chord already carries its own weights and fitted tails.
@@ -75,7 +91,7 @@ class RowFilter(NamedTuple):
 def row_filter(
     filter: Filter,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     exterior: Exterior = DEFAULT_EXTERIOR,
     *,
     separable: bool = True,

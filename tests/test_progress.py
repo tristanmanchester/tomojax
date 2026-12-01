@@ -656,7 +656,7 @@ def test_alignment_keeps_image_poses_and_stops(alignment_scan, tolerance, counts
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
-def test_load_reports_completed_views_and_fused_corrections(tmp_path, monkeypatch, interrupt):
+def test_holding_raw_projections_reports_completed_batches(tmp_path, monkeypatch, interrupt):
     import threading
 
     from ._helpers import write_raw_nxtomo
@@ -676,32 +676,19 @@ def test_load_reports_completed_views_and_fused_corrections(tmp_path, monkeypatc
     with progress.watch(observe, control=token):
         if interrupt:
             with pytest.raises(progress.Canceled):
-                tj.load(path)
+                tj.load(path).held()
         else:
-            result = tj.load(path)
+            result = tj.load(path).held()
             np.testing.assert_allclose(result.projections[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6)
     validate_tree(events)
-    load, correction = [e for e in work_events(events) if isinstance(e, progress.Started)]
-    assert (load.name, load.label, load.total, load.unit) == ("load", path.name, 2, "views")
-    assert (correction.name, correction.label, correction.total, correction.parent) == (
-        "correction",
-        "flat dark, log",
-        2,
-        load.task,
+    (task,) = [
+        e for e in work_events(events) if isinstance(e, progress.Started) and e.name == "correction"
+    ]
+    assert (task.label, task.total, task.unit) == ("hold corrected projections", 2, "held batches")
+    assert [e.done for e in events if isinstance(e, progress.Advanced)] == (
+        [1] if interrupt else [1, 2]
     )
-    reads = [
-        (e.done, e.total)
-        for e in events
-        if isinstance(e, progress.Advanced) and e.task == load.task
-    ]
-    writes = [
-        e.done for e in events if isinstance(e, progress.Advanced) and e.task == correction.task
-    ]
-    assert reads == ([(1, 2)] if interrupt else [(1, 2), (2, 2)])
-    assert writes == ([] if interrupt else [1, 2])
-    assert [e.status for e in work_events(events) if isinstance(e, progress.Finished)] == [
-        "canceled" if interrupt else "done"
-    ] * 2
+    assert events[-1].status == ("canceled" if interrupt else "done")
     assert set(threading.enumerate()) <= workers
 
 
@@ -759,6 +746,7 @@ def test_psi_reads_report_written_batches_and_release_owned_mapping(
 
 
 def test_corrections_report_each_executed_group_on_the_caller(monkeypatch):
+    from tests._helpers import eager_correction
     from tomojax.corrections import BeamHardening, RejectViews, Rings
 
     grid = tj.Grid(8, 8, 4, 1, 1, 1)
@@ -773,7 +761,7 @@ def test_corrections_report_each_executed_group_on_the_caller(monkeypatch):
         events.append(event)
 
     with progress.watch(observe):
-        result = frames.corrected(*steps, views_per_batch=3)
+        result = eager_correction(frames, steps, batch=3)
     np.testing.assert_allclose(result.projections, np.log(2), rtol=1e-6)
     validate_tree(events)
     groups = [e for e in work_events(events) if isinstance(e, progress.Started)]
@@ -873,14 +861,12 @@ def test_correct_cli_emits_only_json_and_preserves_usage_errors(tmp_path, capsys
     result = records.pop()
     assert result["event"] == "result" and result["outputs"] == [str(output)]
     assert result["info"]["summary"]["corrections"] == [
-        c.to_dict() for c in tj.load(source).corrections
+        c.to_dict() for c in tj.load(output).corrections
     ]
     events = [kinds[r.pop("event")](**r) for r in records]
     validate_tree(events)
     assert [e.name for e in work_events(events) if isinstance(e, progress.Started)] == [
         "metadata",
-        "load",
-        "correction",
         "save",
         "write",
     ]
@@ -913,7 +899,7 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry(tmp_path):
 
     def read(first, stop):
         reads.append((first, stop))
-        tj.load(path)
+        tj.load(path).held()
         raise AssertionError("a failed reader cannot produce a slab")
 
     def observe(event):
@@ -933,6 +919,7 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry(tmp_path):
 def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkeypatch, at):
     import threading
 
+    from tests._helpers import eager_correction
     from tomojax.corrections import Rings
 
     grid = tj.Grid(8, 8, 4, 1, 1, 1)
@@ -957,9 +944,9 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
     with progress.watch(observe, control=token):
         if at == "first row batch":
             with pytest.raises(progress.Canceled):
-                frames.corrected(Rings())
+                eager_correction(frames, (Rings(),))
         else:
-            result = frames.corrected(Rings())
+            result = eager_correction(frames, (Rings(),))
             np.testing.assert_allclose(result.projections, np.log(2), rtol=1e-6)
     validate_tree(events)
     groups = [e for e in work_events(events) if isinstance(e, progress.Started)]
@@ -1276,13 +1263,12 @@ def test_metadata_and_pixel_reads_have_distinct_lifetimes(tmp_path):
     assert not any(isinstance(e, progress.Advanced) for e in events)
     events.clear()
     with progress.watch(events.append):
-        result = frames.corrected(views_per_batch=1)
-    load, correction = [e for e in work_events(events) if isinstance(e, progress.Started)]
-    assert (load.label, load.total, correction.parent) == (path.name, 2, load.task)
-    assert [e.done for e in events if isinstance(e, progress.Advanced) and e.task == load.task] == [
-        1,
-        2,
-    ]
+        scan = frames.corrected(views_per_batch=1)
+        assert events == []
+        result = scan.held()
+    (task,) = [e for e in work_events(events) if isinstance(e, progress.Started)]
+    assert (task.label, task.total) == ("hold corrected projections", 2)
+    assert [e.done for e in events if isinstance(e, progress.Advanced)] == [1, 2]
     np.testing.assert_allclose(result.projections[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6)
 
 

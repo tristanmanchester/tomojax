@@ -161,7 +161,7 @@ def test_dataset_loads_as_a_diad_scan_and_corrects_to_the_line_integrals(tmp_pat
     np.testing.assert_allclose(scan.angles, truth.acquisition.angles, atol=1e-9)
     rays = {i: truth.rays(name) for i, name in enumerate(ss.FRAMES)}
     clean = ss.Renderer(truth.primitives(), rays, 40, 24).integrals(np.arange(30))
-    difference = np.asarray(scan.projections) - clean
+    difference = np.asarray(scan.held().projections) - clean
     assert clean.max() > 0.3
     assert np.abs(np.median(difference)) < 1e-3
     assert np.std(difference) < 0.02  # Poisson noise at 60,000 counts

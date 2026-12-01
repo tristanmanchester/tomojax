@@ -59,7 +59,7 @@ def test_explicit_calibration_has_the_same_domain_in_every_storage_dtype(tmp_pat
         ):
             np.testing.assert_allclose(scan.projections[:, 0, 0], expected, rtol=1e-6)
             assert [c.name for c in scan.corrections] == ["flat_dark", "log"]
-            records.append(scan.corrections)
+            records.append(scan.held().corrections)
         tj.save(tmp_path / "logged.nxs", scan)
         for load in (tj.load, tj.load_frames, projection_frames):
             with pytest.raises(ValueError, match="flats.*line integrals"):
@@ -95,7 +95,10 @@ def test_saved_selections_control_eager_and_lazy_pixels_angles_and_views(
     lazy, raw = projection_frames(path, **options)
     np.testing.assert_array_equal(lazy.view_positions, np.array([0.5, 1.5, 4.5])[kept])
     assert not raw and not isinstance(lazy.counts, np.ndarray)
-    for pixels, geometry in ((scan.projections, scan.geometry), (lazy.counts, lazy.geometry)):
+    for pixels, geometry in (
+        (scan.held().projections, scan.geometry),
+        (lazy.counts, lazy.geometry),
+    ):
         np.testing.assert_array_equal(geometry.angles, expected_angles)
         np.testing.assert_array_equal(pixels[:], np.full((len(kept), 2, 4), 7 if data else 1))
     np.testing.assert_allclose(scan.poses[:, 3], np.array([0.0, 0.2, 0.4])[kept])
@@ -123,7 +126,7 @@ def test_selected_saved_zeiss_views_keep_effective_geometry(tmp_path):
     eager = tj.load(path, **options)
     lazy, raw = projection_frames(path, **options)
     assert not raw
-    for item, pixels in ((eager, eager.projections), (lazy, lazy.counts[:])):
+    for item, pixels in ((eager, eager.held().projections), (lazy, lazy.counts[:])):
         np.testing.assert_array_equal(pixels[:, 0, 0], [0, 2])
         np.testing.assert_array_equal(item.view_positions, [0.5, 10.5])
         for i, original in enumerate((0, 2)):
@@ -260,7 +263,7 @@ def test_load_arguments_by_input_family(tmp_path, family):
         scan = tj.load(path, **fields, **options)
         lazy, raw = projection_frames(path, **fields, **options)
         assert raw == (not logged)
-        np.testing.assert_allclose(scan.projections, expected, rtol=2e-5, atol=1e-6)
+        np.testing.assert_allclose(scan.held().projections, expected, rtol=2e-5, atol=1e-6)
         np.testing.assert_allclose(lazy.counts[:], counts)
         geometries = [scan.geometry, lazy.geometry]
         assert scan.poses is None
@@ -313,7 +316,7 @@ def check_alternative_datasets(path, shape, fields, detector):
         if isinstance(item, tj.Frames):
             np.testing.assert_array_equal(item.counts[:], 31.0)
         else:
-            np.testing.assert_allclose(item.projections, -np.log(30 / 200), rtol=1e-6)
+            np.testing.assert_allclose(item.held().projections, -np.log(30 / 200), rtol=1e-6)
 
 
 def test_correct_cli_and_mcp_worker_use_the_selected_frames(tmp_path):
@@ -379,13 +382,17 @@ def test_inspection_and_saved_results_reject_scan_options(tmp_path):
     from tomojax.cli import operations
 
     options = set(inspect.signature(tj.load).parameters)
-    assert options == {f.name for f in msgspec.structs.fields(operations.Open)} - {"kind"}
+    assert options == {f.name for f in msgspec.structs.fields(operations.Open)} - {
+        "kind",
+        "fit_directory",
+    }
     with connection(tmp_path) as client:
         listing = client.rpc("tools/list", {})["result"]["tools"]
         opened = next(t for t in listing if t["name"] == "open")
     assert options == set(opened["inputSchema"]["properties"]) - {
         "kind",
         "dry_run",
+        "fit_directory",
         "detail",
     }
     for load in (tj.inspect, tj.load_reconstruction):

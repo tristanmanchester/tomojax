@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import importlib
 from typing import TYPE_CHECKING, Any
 
 import h5py
@@ -60,7 +59,7 @@ def test_load_corrects_a_raw_nxtomo_file_and_says_so(tmp_path: Path) -> None:
     assert scan.projections.shape == (2, 2, 2)
     np.testing.assert_allclose(scan.angles, [0.0, 90.0])
     np.testing.assert_allclose(
-        np.asarray(scan.projections)[:, 0, 0], -np.log([4 / 10, 8 / 10]), rtol=1e-6
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log([4 / 10, 8 / 10]), rtol=1e-6
     )
     assert [c.name for c in scan.corrections] == ["flat_dark", "log"]
     assert scan.corrections[0].settings == {"flats": 1, "darks": 1, "flat_sets": 1}
@@ -133,7 +132,9 @@ def test_flats_before_and_after_are_interpolated_by_position(tmp_path: Path) -> 
     _write_frames(tmp_path / "scan.nxs", frames, [1, 0, 0, 0, 0, 1, 2], [0, 0, 45, 90, 135, 0, 0])
     scan = tj.load(tmp_path / "scan.nxs")
     flats = 10 + 10 * (np.arange(4) + 0.5) / 4
-    np.testing.assert_allclose(np.asarray(scan.projections)[:, 0, 0], -np.log(8 / flats), rtol=1e-5)
+    np.testing.assert_allclose(
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log(8 / flats), rtol=1e-5
+    )
     settings = scan.corrections[0].settings
     assert settings["flat_sets"] == 2 and settings["flat_positions"] == [0.0, 4.0]
 
@@ -145,7 +146,7 @@ def test_missing_dark_requires_explicit_calibration(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="darks="):
             load(tmp_path / "scan.nxs")
     scan = tj.load_frames(tmp_path / "scan.nxs", darks=0).corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections), np.log(2.0), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), np.log(2.0), rtol=1e-6)
     assert scan.corrections[0].settings["darks"] == 1
 
 
@@ -158,7 +159,7 @@ def test_counts_without_flats_are_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="No flat fields: pass flats"):
         tj.load_frames(tmp_path / "scan.nxs").corrected()
     scan = tj.load_frames(tmp_path / "scan.nxs", flats=200, darks=0).corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections), np.log(2.0), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), np.log(2.0), rtol=1e-6)
     assert scan.corrections[0].settings == {"white_level": 200.0, "darks": 1}
 
 
@@ -179,7 +180,7 @@ def test_tiff_stacks_go_through_load_frames(tmp_path: Path, suffix: str) -> None
     with pytest.raises(ValueError, match="pass angles="):
         tj.load(views)
     loaded = tj.load(views, angles=[0, 90], flats=flat, darks=dark, detector=tiny_detector(nu=3))
-    np.testing.assert_allclose(np.asarray(loaded.projections)[:, 0, 0], -np.log([0.5, 0.25]))
+    np.testing.assert_allclose(np.asarray(loaded.held().projections)[:, 0, 0], -np.log([0.5, 0.25]))
     with pytest.raises(ValueError, match="angles"):
         tj.load_frames(views / "view_0000.tif")
     frames = tj.load_frames(
@@ -187,7 +188,7 @@ def test_tiff_stacks_go_through_load_frames(tmp_path: Path, suffix: str) -> None
     )
     assert not any(isinstance(field, np.ndarray) for field in (frames.flats, frames.darks))
     scan = frames.corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections)[:, 0, 0], -np.log([0.5, 0.25]))
+    np.testing.assert_allclose(np.asarray(scan.held().projections)[:, 0, 0], -np.log([0.5, 0.25]))
     assert scan.detector.nu == 3 and scan.detector.nv == 2
 
 
@@ -200,7 +201,9 @@ def test_corrections_are_saved_with_the_scan(tmp_path: Path) -> None:
     assert again.corrections[-1] == Correction(
         "beam_hardening", {"rates": [0.4, 1.6], "weights": [0.5, 0.5], "energy_kev": None}
     )
-    np.testing.assert_allclose(np.asarray(again.projections), np.asarray(scan.projections))
+    np.testing.assert_allclose(
+        np.asarray(again.held().projections), np.asarray(scan.held().projections)
+    )
 
 
 def test_a_scan_records_how_it_was_cut_down(tmp_path: Path) -> None:
@@ -226,7 +229,7 @@ def test_a_processed_file_loads_as_it_is(tmp_path: Path) -> None:
     dataset = write_projection_dataset(tmp_path / "scan.nxs")
     scan = tj.load(tmp_path / "scan.nxs")
     assert scan.corrections == ()
-    np.testing.assert_array_equal(np.asarray(scan.projections), dataset.projections)
+    np.testing.assert_array_equal(np.asarray(scan.held().projections), dataset.projections)
 
 
 def test_batches_give_the_same_result(tmp_path: Path) -> None:
@@ -240,7 +243,7 @@ def test_batches_give_the_same_result(tmp_path: Path) -> None:
     whole = frames.corrected(HARD)
     batched = frames.corrected(HARD, views_per_batch=2)
     np.testing.assert_allclose(
-        np.asarray(batched.projections), np.asarray(whole.projections), rtol=1e-6
+        np.asarray(batched.held().projections), np.asarray(whole.held().projections), rtol=1e-6
     )
 
 
@@ -260,9 +263,9 @@ def test_automatic_batch_budget_preserves_workspace_steps() -> None:
 def test_beam_hardening_is_the_polynomial(tmp_path: Path) -> None:
     write_raw_nxtomo(tmp_path / "raw.nxs")
     scan = tj.load(tmp_path / "raw.nxs")
-    p = np.asarray(scan.projections)
+    p = np.asarray(scan.held().projections)
     hardened = scan.corrected(HARD)
-    np.testing.assert_allclose(np.asarray(hardened.projections), HARD.inverse(p), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(hardened.held().projections), HARD.inverse(p), rtol=1e-6)
 
 
 def test_scan_corrected_refuses_steps_before_the_log(tmp_path: Path) -> None:
@@ -284,7 +287,7 @@ def test_scan_corrected_refuses_steps_before_the_log(tmp_path: Path) -> None:
     # On the frames a gain on the counts cancels against nothing: 2 I / F.
     scan = tj.load_frames(tmp_path / "raw.nxs").corrected(Gain())
     np.testing.assert_allclose(
-        np.asarray(scan.projections)[:, 0, 0], -np.log([9 / 10, 17 / 10]), rtol=1e-6
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log([9 / 10, 17 / 10]), rtol=1e-6
     )
     assert [c.name for c in scan.corrections] == ["gain", "flat_dark", "log"]
 
@@ -305,7 +308,7 @@ def test_a_nikon_scan_is_corrected_with_its_white_level(tmp_path: Path) -> None:
     scan = frames.corrected()
     # Nikon's top-right origin reverses both detector axes, including lazy crops.
     np.testing.assert_allclose(
-        np.asarray(scan.projections)[0, :, 0], -np.log([0.2, 0.4]), rtol=1e-6
+        np.asarray(scan.held().projections)[0, :, 0], -np.log([0.2, 0.4]), rtol=1e-6
     )
     assert scan.corrections[0] == Correction(
         "flat_dark", {"white_level": 60000.0, "darks": 1}, {"pixels_without_light": 0}
@@ -360,7 +363,7 @@ def test_big_endian_counts_are_corrected_like_native_ones() -> None:
     flats, darks = np.full((1, 3, 4), 950, ">u2"), np.full((1, 3, 4), 20, ">u2")
     scan = tj.Frames(counts, geometry, flats=flats, darks=darks).corrected(views_per_batch=1)
     expected = -np.log((counts.astype(np.float64) - 20) / (950 - 20))
-    np.testing.assert_allclose(scan.projections, expected, rtol=2e-6)
+    np.testing.assert_allclose(scan.held().projections, expected, rtol=2e-6)
 
 
 def test_rings_removes_pixel_offsets_the_flats_miss(tmp_path: Path) -> None:
@@ -382,9 +385,9 @@ def test_rings_removes_pixel_offsets_the_flats_miss(tmp_path: Path) -> None:
         darks=0,
         detector=tj.Detector(nu, nv, 1, 1),
     )
-    plain = np.asarray(frames.corrected().projections)
+    plain = np.asarray(frames.corrected().held().projections)
     cleaned = frames.corrected(Rings())
-    error = np.asarray(cleaned.projections) - truth
+    error = np.asarray(cleaned.held().projections) - truth
     damaged = [10, 31, 45]
     assert np.sqrt(np.mean(error[..., damaged] ** 2)) < 0.1 * np.sqrt(
         np.mean((plain - truth)[..., damaged] ** 2)
@@ -394,8 +397,10 @@ def test_rings_removes_pixel_offsets_the_flats_miss(tmp_path: Path) -> None:
     assert cleaned.corrections[-1] == Rings(frames.geometry).record()
     # A step after a whole-row step runs on its result.
     both = frames.corrected(Rings(), HARD, views_per_batch=7)
-    p = np.asarray(cleaned.projections)
-    np.testing.assert_allclose(np.asarray(both.projections), HARD.inverse(p), rtol=1e-5, atol=1e-6)
+    p = np.asarray(cleaned.held().projections)
+    np.testing.assert_allclose(
+        np.asarray(both.held().projections), HARD.inverse(p), rtol=1e-5, atol=1e-6
+    )
     with pytest.raises(ValueError, match="at least 2"):
         Rings(views=1)
 
@@ -415,7 +420,7 @@ def test_reject_views_drops_outliers_and_their_geometry(tmp_path: Path) -> None:
     assert scan.projections.shape == (8, 2, 3)
     np.testing.assert_allclose(scan.angles, np.linspace(0, 180, views, endpoint=False)[keep])
     p = -np.log(counts[keep] / 1000.0)
-    np.testing.assert_allclose(np.asarray(scan.projections), HARD.inverse(p), rtol=1e-5)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), HARD.inverse(p), rtol=1e-5)
     rejected = scan.corrections[-2]
     assert rejected.name == "reject_views" and rejected.found["rejected"] == [0, 4, 8, 11]
     # A scan of line integrals rejects views the same way, numbered in that scan.
@@ -437,12 +442,12 @@ def test_selected_views_keep_their_geometry_and_flats(tmp_path: Path) -> None:
     np.testing.assert_allclose(picked.geometry.angles, [0, 135])
     flats = 10 + 10 * np.asarray([0.5, 3.5]) / 4  # interpolated at their places in the scan
     np.testing.assert_allclose(
-        np.asarray(picked.corrected().projections)[:, 0, 0], -np.log(8 / flats), rtol=1e-5
+        np.asarray(picked.corrected().held().projections)[:, 0, 0], -np.log(8 / flats), rtol=1e-5
     )
     whole = loaded.corrected()
     by_mask = whole.selected(np.asarray([True, False, False, True]))
     np.testing.assert_allclose(
-        np.asarray(by_mask.projections), np.asarray(picked.corrected().projections)
+        np.asarray(by_mask.held().projections), np.asarray(picked.corrected().held().projections)
     )
     with pytest.raises(ValueError, match="increasing"):
         whole.selected([3, 0])
@@ -483,7 +488,7 @@ def test_zingers_are_replaced_by_their_neighbors_median() -> None:
     counts[0, 2, 3] = 1000.0  # a zinger
     counts[1, 1:4, 1:4] = 520.0  # a faint patch: not a zinger
     scan = _frames(counts, 1000.0).corrected(Zingers())
-    p = np.asarray(scan.projections)
+    p = np.asarray(scan.held().projections)
     np.testing.assert_allclose(p[0], np.log(2.0), rtol=1e-6)
     np.testing.assert_allclose(p[1], -np.log(counts[1] / 1000.0), rtol=1e-6)
     assert scan.corrections[1] == Correction("zingers", {"threshold": 0.1, "size": 3})
@@ -506,7 +511,7 @@ def test_paganin_recovers_the_attenuation_of_a_phase_contrast_image() -> None:
     frames = _frames((1000.0 * image)[None].astype(np.float32), 1000.0)
     step = Paganin(delta_beta=delta_beta, distance=distance, energy_kev=energy, pixel_size=pixel)
     scan = frames.corrected(step)
-    np.testing.assert_allclose(np.asarray(scan.projections)[0], mu_t, atol=2e-3)
+    np.testing.assert_allclose(np.asarray(scan.held().projections)[0], mu_t, atol=2e-3)
     assert [c.name for c in scan.corrections] == ["flat_dark", "paganin", "log"]
     with pytest.raises(ValueError, match="positive"):
         Paganin(delta_beta=0, distance=1, energy_kev=1, pixel_size=1)
@@ -526,8 +531,8 @@ def test_cropping_reads_a_block_and_moves_the_detector(tmp_path: Path) -> None:
     assert part.geometry.detector.center == (0.5, -0.5)
     whole = frames.corrected()
     np.testing.assert_allclose(
-        np.asarray(part.corrected().projections),
-        np.asarray(whole.cropped(slice(1, 4), slice(2, 7)).projections),
+        np.asarray(part.corrected().held().projections),
+        np.asarray(whole.cropped(slice(1, 4), slice(2, 7)).held().projections),
     )
     with pytest.raises(ValueError, match="non-empty block"):
         whole.cropped(slice(3, 3), slice(None))
@@ -546,7 +551,7 @@ def test_frames_are_found_in_other_hdf5_layouts(tmp_path: Path) -> None:
     scan = tj.load_frames(tmp_path / "beamline.nxs", detector=tiny_detector(nu=3)).corrected()
     np.testing.assert_allclose(scan.angles, [0.0, 90.0])
     np.testing.assert_allclose(
-        np.asarray(scan.projections)[:, 0, 0], -np.log([0.5, 0.25]), rtol=1e-6
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log([0.5, 0.25]), rtol=1e-6
     )
     assert scan.detector.nu == 3 and scan.detector.du == 1.0
     named = tj.load_frames(
@@ -660,7 +665,7 @@ def test_gda_unit_correction_does_not_accept_other_linear_axes(tmp_path):
 def test_constant_flat_and_dark_levels(tmp_path: Path) -> None:
     _write_frames(tmp_path / "scan.nxs", np.full((2, 2, 2), 600, np.uint16), [0, 0], [0, 90])
     scan = tj.load_frames(tmp_path / "scan.nxs", flats=1100, darks=100).corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections), np.log(2.0), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), np.log(2.0), rtol=1e-6)
     assert scan.corrections[0].settings == {"white_level": 1100.0, "darks": 1}
 
 
@@ -675,7 +680,9 @@ def test_tiff_frames_take_a_measured_geometry(tmp_path: Path) -> None:
     )
     scan = tj.load_frames(tmp_path, flats=100, darks=0, geometry=geometry).corrected()
     assert scan.geometry is geometry and scan.detector.du == 0.65
-    np.testing.assert_allclose(np.asarray(scan.projections)[:, 0, 0], -np.log([0.5, 0.25, 0.4]))
+    np.testing.assert_allclose(
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log([0.5, 0.25, 0.4])
+    )
 
 
 def test_aps_data_exchange_files_load_with_their_flats_and_darks(tmp_path: Path) -> None:
@@ -690,7 +697,7 @@ def test_aps_data_exchange_files_load_with_their_flats_and_darks(tmp_path: Path)
         handle.create_dataset("defaults/NDArrayUniqueId", data=np.arange(5))
     scan = tj.load_frames(tmp_path / "aps.h5", detector=tiny_detector(nu=3)).corrected()
     np.testing.assert_allclose(
-        np.asarray(scan.projections)[:, 0, 0], -np.log([0.5, 0.125]), rtol=1e-6
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log([0.5, 0.125]), rtol=1e-6
     )
     np.testing.assert_allclose(scan.angles, [0.0, 90.0])
     assert scan.corrections[0].settings == {"flats": 3, "darks": 2, "flat_sets": 1}
@@ -705,7 +712,7 @@ def test_no_illuminated_pixels_require_calibration_not_zero_attenuation() -> Non
     geometry = tj.ParallelGeometry(tiny_grid(), tiny_detector(), [0, 90])
     counts = np.full((2, geometry.detector.nv, geometry.detector.nu), 100.0)
     with pytest.raises(ValueError, match="illuminated flats=.*matching darks="):
-        tj.Frames(counts, geometry, flats=counts, darks=counts).corrected()
+        tj.Frames(counts, geometry, flats=counts, darks=counts).corrected().held()
 
 
 def test_pixels_without_a_resolved_flat_take_no_absorption() -> None:
@@ -722,7 +729,7 @@ def test_pixels_without_a_resolved_flat_take_no_absorption() -> None:
         np.arange(views) * 45.0,
     )
     scan = tj.Frames(counts, geometry, flats=flats, darks=darks).corrected()
-    projections = np.asarray(scan.projections)
+    projections = np.asarray(scan.held().projections)
     np.testing.assert_array_equal(projections[..., :2], 0.0)
     lit = np.s_[..., 2:]
     expected = -np.log((counts - darks.mean(0))[lit] / (flats.mean(0) - darks.mean(0))[lit])
@@ -753,9 +760,9 @@ def test_unmeasured_interior_pixels_keep_interpolated_angular_variation(
     )
     scan = frames.corrected(*steps, views_per_batch=views_per_batch, binning=factor)
     transmission[:, 1, :2] = transmission[:, 2] = 1.0
-    expected = tj.Scan(-np.log(transmission), geometry).corrected(*steps).projections
+    expected = tj.Scan(-np.log(transmission), geometry).corrected(*steps).held().projections
     expected = expected.reshape(3, 4 // factor, factor, 8 // factor, factor).mean((2, 4))
-    np.testing.assert_allclose(scan.projections, expected, rtol=2e-6, atol=2e-7)
+    np.testing.assert_allclose(scan.held().projections, expected, rtol=2e-6, atol=2e-7)
 
 
 @pytest.mark.parametrize("source", ["array", "hdf5", "tiff"])
@@ -780,28 +787,21 @@ def test_row_slabs_match_view_batches_and_optional_binning(
     elif source == "tiff":
         tifffile.imwrite(tmp_path / "counts.tif", counts, photometric="minisblack")
         frames = replace(frames, counts=read_tiff_frames(tmp_path / "counts.tif", lazy=True))
-    expected = frames.corrected(*steps, views_per_batch=3).binned(factor)
+    from tests._helpers import eager_correction
 
-    # A small budget makes the row-by-row path take several slabs where it applies.
-    engine = importlib.import_module("tomojax.corrections._engine")
+    eager = eager_correction(frames, steps, batch=3, binning=factor)
     monkeypatch.setattr("tomojax.corrections._row_slabs.SLAB_BYTES", 4 * views * cols * 4)
-    fused: list[int] = []
-    correct_slabs = engine._correct_fitted_rows
-
-    def spy(*args: Any, **kwargs: Any) -> Any:
-        fused.append(1)
-        return correct_slabs(*args, **kwargs)
-
-    monkeypatch.setattr(engine, "_correct_fitted_rows", spy)
     actual = frames.corrected(*steps, binning=factor)
 
-    np.testing.assert_allclose(actual.projections, expected.projections, rtol=1e-5, atol=1e-6)
-    assert actual.detector == expected.detector
+    np.testing.assert_allclose(actual.held().projections, eager.projections, rtol=1e-5, atol=1e-6)
+    assert actual.detector == frames.corrected().binned(factor).detector
     # The two paths sum a statistic in different orders: its float32 value agrees to rounding.
-    assert [(c.name, c.settings) for c in actual.corrections] == [
-        (c.name, c.settings) for c in expected.corrections
-    ]
-    for ours, theirs in zip(actual.corrections, expected.corrections, strict=True):
+    records = actual.corrections
+    if factor > 1:
+        assert records[-1] == Correction("binned", {"binning": factor})
+        records = records[:-1]
+    assert [(c.name, c.settings) for c in records] == [(c.name, c.settings) for c in eager.records]
+    for ours, theirs in zip(records, eager.records, strict=True):
         assert ours.found.keys() == theirs.found.keys()
         for key, value in ours.found.items():
             assert value == (
@@ -809,8 +809,7 @@ def test_row_slabs_match_view_batches_and_optional_binning(
                 if isinstance(value, float)
                 else theirs.found[key]
             )
-    np.testing.assert_array_equal(actual.angles, expected.angles)
-    assert fused == ([1] if steps == (Rings(),) else [])
+    np.testing.assert_array_equal(actual.angles, frames.geometry.angles[eager.kept])
 
 
 def test_cropping_reads_lazy_flats_and_darks_as_a_block(tmp_path: Path) -> None:
@@ -988,7 +987,7 @@ def test_only_detector_derived_output_grids_follow_crop_and_bin(tmp_path, explic
     frames = tj.load_frames(path, flats=1000, darks=0)
     scan = frames.cropped(slice(2, 6), slice(1, 7)).corrected(binning=2)
     assert scan.projections.shape == (3, 2, 3)
-    np.testing.assert_allclose(scan.projections, np.log(2), atol=1e-7)
+    np.testing.assert_allclose(scan.held().projections, np.log(2), atol=1e-7)
     if explicit:
         assert scan.grid == frames.geometry.grid
     elif tilted:
@@ -1060,4 +1059,6 @@ def test_rings_after_rejected_views_is_planned_for_the_views_that_remain() -> No
     corrected = scan.corrected(RejectViews(), Rings(geometry))
     assert corrected.projections.shape[0] == 179
     reference = expected.corrected(Rings(expected.geometry))
-    np.testing.assert_allclose(np.asarray(corrected.projections), np.asarray(reference.projections))
+    np.testing.assert_allclose(
+        np.asarray(corrected.held().projections), np.asarray(reference.held().projections)
+    )

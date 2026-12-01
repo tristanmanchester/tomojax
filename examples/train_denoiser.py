@@ -171,7 +171,8 @@ def train(
     inputs = [volume / scale for volume in inputs]
     operators = [Projector(part.geometry) for part in (first, second)]
     targets = [
-        torch.as_tensor(np.asarray(part.projections), device="cuda") for part in (first, second)
+        torch.as_tensor(np.asarray(part.held().projections), device="cuda")
+        for part in (first, second)
     ]
     normalization = torch.stack([target.square().mean() for target in targets]).mean()
     projection_weight = projection_loss_weight(inputs, operators, targets, scale, normalization)
@@ -207,7 +208,7 @@ def train(
         # Average predictions in the same input distribution used for fitting.
         denoised = (model(inputs[0]) + model(inputs[1])) * (scale / 2)
         held_out = Projector(test.geometry)
-        measured = torch.as_tensor(np.asarray(test.projections), device="cuda")
+        measured = torch.as_tensor(np.asarray(test.held().projections), device="cuda")
         norm = torch.linalg.vector_norm(measured)
         metrics = {
             "train_seconds": train_seconds,

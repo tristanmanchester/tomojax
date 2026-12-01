@@ -228,5 +228,5 @@ def test_valid_corrections_match_independent_flat_interpolation_and_log(batch):
     corrected = frames.corrected(step, views_per_batch=batch)
     p = step.inverse(-np.log(transmission))
     reference = np.broadcast_to(p[:, None, None], (6, 4, 4))
-    np.testing.assert_allclose(corrected.projections, reference, rtol=2e-6)
+    np.testing.assert_allclose(corrected.held().projections, reference, rtol=2e-6)
     assert corrected.corrections[0].settings["flat_sets"] == 2

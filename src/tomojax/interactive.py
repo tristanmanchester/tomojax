@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from tomojax import progress
-from tomojax._loading.loader import corrected_data
+from tomojax._loading.loader import corrected_source
 from tomojax._parameters import FLAT_WEIGHTS
 from tomojax._scan.model import Scan, bind_step_geometry, binned_geometry, shifted_center
 from tomojax._workflow.operations import reconstruct, reconstruct_resolved
@@ -348,28 +348,24 @@ def correction_preview(
     low, high = rows
     native = slice(low * binning, high * binning)
     result_detector = binned_geometry(source.geometry, binning).detector
-    if isinstance(source, Scan):
-        from tomojax.core.array_ops import check_binning, mean_detector_pixels
-        from tomojax.corrections import correct_projections
-        from tomojax.corrections.api import check_rows, check_scan_steps, preview_window
+    from tomojax.corrections.api import check_rows
+    from tomojax.corrections.source import binned_source, line_source
 
-        projections = np.asarray(source.projections)
-        _, height, width = projections.shape
-        check_binning(binning, height, width)
-        check_rows(rows, height, binning)
-        check_scan_steps(steps)
-        bound = bind_step_geometry(steps, source.geometry)  # as Scan.corrected binds them
-        band, local = preview_window(bound, (height, width), low, high, binning)
-        done = correct_projections(projections[:, band], local, views_per_batch=views_per_batch)
-        first = band.start // binning
-        binned = mean_detector_pixels(done.projections, binning)[:, low - first : high - first]
-        before = np.array(projections[:, native], copy=True)
-        return CorrectionBand(before, binned, done.kept, result_detector, "line_integrals")
-    done = corrected_data(
-        source, steps, epsilon, views_per_batch, binning, flat_weights, output_rows=rows
+    check_rows(rows, source.geometry.detector.nv, binning)
+    if isinstance(source, Scan):
+        projections, kept, _ = line_source(
+            source.projections, bind_step_geometry(steps, source.geometry), views_per_batch
+        )
+        after = binned_source(projections, binning).rows(low, high)
+        before = np.array(source.projections[:, native], copy=True)
+        return CorrectionBand(before, after, kept, result_detector, "line_integrals")
+    projections, kept, _ = corrected_source(
+        source, steps, epsilon, views_per_batch, binning, flat_weights
     )
     counts = source.counts
     before = (
         counts.window(native, slice(None))[:] if hasattr(counts, "window") else counts[:, native, :]
     )
-    return CorrectionBand(np.array(before, copy=True), done.projections, done.kept, result_detector)
+    return CorrectionBand(
+        np.array(before, copy=True), projections.rows(low, high), kept, result_detector
+    )

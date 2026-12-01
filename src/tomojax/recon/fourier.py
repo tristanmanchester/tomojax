@@ -16,6 +16,7 @@ from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import require_parallel_beam
 from tomojax.core.host_volume import gather_views, host_available_memory_bytes, usable_cores
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.validation import validate_projection_stack
 from tomojax.errors import InvalidParameter
 from tomojax.geometry import grid_volume_origin
@@ -116,7 +117,7 @@ def fourier(
     geometry: ScanGeometry,
     grid: Grid,
     detector: Detector,
-    projections: np.ndarray,
+    projections: np.ndarray | ProjectionSource,
     *,
     config: FourierConfig | None = None,
     out: np.ndarray | None = None,
@@ -217,7 +218,7 @@ def fourier(
     budget = min(4 << 30, (host_available_memory_bytes() or 0) // 16)
     bands = (
         _RowBands(projections, sampling.order, sampling.detector, budget)
-        if isinstance(projections, np.ndarray) and sampling.layout is None
+        if isinstance(projections, np.ndarray | ProjectionSource) and sampling.layout is None
         else None
     )
 
@@ -295,7 +296,11 @@ class _RowBands:
     """
 
     def __init__(
-        self, projections: np.ndarray, order: np.ndarray, detector: Detector, budget: int
+        self,
+        projections: np.ndarray | ProjectionSource,
+        order: np.ndarray,
+        detector: Detector,
+        budget: int,
     ) -> None:
         self.projections, self.order, self.nv = projections, order, detector.nv
         self.rows = max(1, budget // (len(order) * detector.nu * projections.itemsize))
@@ -330,7 +335,7 @@ class _Sampling:
 
     def sample(
         self,
-        projections: np.ndarray | jax.Array,
+        projections: np.ndarray | ProjectionSource | jax.Array,
         slabs: slice,
         views: slice,
         depth: int,
@@ -347,7 +352,7 @@ class _Sampling:
             lo, hi = self.layout.band(self.layout.horizontal, first, stop)
             band = (
                 gather_views(projections, order, slice(lo, hi))
-                if isinstance(projections, np.ndarray)
+                if isinstance(projections, np.ndarray | ProjectionSource)
                 else np.asarray(projections[order, lo:hi])
             )
             projections = self.layout.parallel_band(
@@ -355,7 +360,7 @@ class _Sampling:
             )
             positions = positions - first
             order = np.arange(len(order))
-        elif isinstance(projections, np.ndarray):
+        elif isinstance(projections, np.ndarray | ProjectionSource):
             # The detector rows this slab samples, for every view in one parallel read:
             # gathered a few rows at a time, a stack mapped from a file stalls.
             nv = self.detector.nv
@@ -376,7 +381,7 @@ class _Sampling:
 def check_fourier_inputs(
     geometry: ScanGeometry,
     grid: Grid,
-    projections: np.ndarray | jax.Array | None,
+    projections: np.ndarray | ProjectionSource | jax.Array | None,
     *,
     check_samples: bool,
 ) -> None:
@@ -466,7 +471,7 @@ def _sampling_coordinates(
 
 
 def _prepare_slab(
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | ProjectionSource | jax.Array,
     order: np.ndarray,
     positions: np.ndarray,
     depth: int,

@@ -121,7 +121,9 @@ _PARTITION_BYTES = 32 << 20
 
 def _select_views(data: tj.Scan | tj.Frames, ids: np.ndarray, *, raw: bool) -> tj.Scan | tj.Frames:
     source = data.counts if isinstance(data, tj.Frames) else data.projections
-    if raw and hasattr(source, "frames_at"):
+    from tomojax.core.projections import ProjectionSource
+
+    if isinstance(source, ProjectionSource) or (raw and hasattr(source, "frames_at")):
         return data.selected(ids)
     target = selected_stack(source, ids, batch_bytes=_PARTITION_BYTES)
     if isinstance(data, tj.Scan):
@@ -152,6 +154,7 @@ def partition_layout(
     from tomojax.corrections.calibration import check_calibration_layout
 
     if raw:
+        assert isinstance(data, tj.Frames)
         check_calibration_layout(data)
     else:
         check_scan_steps(steps)

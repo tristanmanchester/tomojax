@@ -55,6 +55,7 @@ from tomojax._typed_arrays import Device
 from tomojax._workflow.slab_output import ReconstructionSlabs
 from tomojax.alignment import AlignConfig
 from tomojax.core.input_files import check_output, reading
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import SlabPlanes, recorded_length_unit, registration
 from tomojax.errors import explain_cuda_failure
 from tomojax.geometry import Grid, ScanGeometry
@@ -394,7 +395,7 @@ def project(
 
 def backproject(
     geometry: ScanGeometry,
-    projections: np.ndarray | _typed_arrays.JaxArray,
+    projections: np.ndarray | _typed_arrays.JaxArray | ProjectionSource,
     *,
     grid: Grid | None = None,
     devices: Device | Sequence[Device] | None = None,
@@ -405,7 +406,7 @@ def backproject(
     ----------
     geometry : ScanGeometry
         Per-view geometry defining the matched projector.
-    projections : numpy.ndarray or jax.Array
+    projections : numpy.ndarray, jax.Array or corrected projection source
         Line integrals in (view, v, u) order, or (view, u) for a single slice.
     grid : Grid or None, optional
         Voxel grid; None uses the geometry's grid.
@@ -432,6 +433,25 @@ def backproject(
     from tomojax.recon.api import backproject as _backproject
 
     with progress.task("backproject", "backproject", None, ""):
+        if isinstance(projections, ProjectionSource):
+            from tomojax._data import views_of
+            from tomojax._scan.model import check_shape
+
+            check_shape("backproject", projections.shape, geometry)
+            ids = np.arange(len(projections))
+            result = None
+            for first in range(0, len(ids), projections.batch):
+                batch = slice(first, first + projections.batch)
+                volume = _backproject(
+                    views_of(geometry, ids[batch]),
+                    projections.views(batch),
+                    grid=grid,
+                    devices=devices,
+                )
+                result = volume if result is None else result + volume
+                _ = result.block_until_ready()
+            assert result is not None
+            return result
         return _backproject(geometry, projections, grid=grid, devices=devices)
 
 

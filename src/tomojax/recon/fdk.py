@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from tomojax._typed_arrays import Device, Float64Array
     from tomojax.core.geometry.base import Detector, Geometry, Grid
     from tomojax.core.geometry.cone import ConeBeam
+    from tomojax.core.projections import ProjectionSource
     from tomojax.recon.types import ReconstructionSlab
 
     from ._fdk_oblique import Parts
@@ -791,7 +792,7 @@ def fdk_host(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: np.ndarray,
+    projections: np.ndarray | ProjectionSource,
     *,
     config: FDKHostConfig | None = None,
     out: np.ndarray | None = None,
@@ -888,7 +889,7 @@ class _Slabs:
     geometry: Geometry
     grid: Grid
     detector: Detector
-    projections: np.ndarray
+    projections: np.ndarray | ProjectionSource
     poses: np.ndarray
     result: np.ndarray
 
@@ -982,7 +983,7 @@ class _Slabs:
 class _RowView:
     """Lazy ``projections[:, r0:r1]`` that slices views first, so memmaps stay on disk."""
 
-    def __init__(self, projections: np.ndarray, r0: int, r1: int) -> None:
+    def __init__(self, projections: np.ndarray | ProjectionSource, r0: int, r1: int) -> None:
         self.projections, self.r0, self.r1 = projections, r0, r1
         self.shape = (projections.shape[0], r1 - r0, projections.shape[2])
         self.dtype = np.dtype(np.float32)

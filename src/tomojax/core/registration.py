@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 from typing import TYPE_CHECKING, Any, get_args
 
 import numpy as np
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from tomojax.core.geometry.base import Detector, Grid
+    from tomojax.core.projections import ProjectionSource
 
 
 length_unit = ContextVar("tomojax_preview_length", default="scan_length")
@@ -208,9 +210,28 @@ class SlabPlanes:
         }
 
 
+def preview_sinograms(
+    before: object,
+    after: np.ndarray | ProjectionSource,
+    kept: np.ndarray,
+    factor: int,
+    domain: str,
+    first: int,
+) -> None:
+    """Publish the two central rows when a progress observer requests images."""
+    if progress.previewing():
+        with progress.task("correction", "central sinograms", None, ""):
+            progress.preview(
+                partial(
+                    correction_images, before, after, kept, factor, domain, first_output_row=first
+                ),
+                final=True,
+            )
+
+
 def correction_images(
     before: Any,
-    after: np.ndarray,
+    after: np.ndarray | ProjectionSource,
     kept: np.ndarray,
     factor: int,
     domain: str,

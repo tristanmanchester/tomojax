@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, TypedDict, cast
@@ -125,6 +125,8 @@ class NXTomoMetadata:
         Radiation source type.
     source_probe : str or None, optional
         Probe label; defaults to x-ray.
+    streamed_corrections : callable or None, optional
+        Supplies the final correction records once the detector pixels have been written.
     history : list of dict, optional
         Provenance of saved source generations in chronological order.
     projection_domain : str or None, optional
@@ -133,6 +135,9 @@ class NXTomoMetadata:
         Reported alignment result in detector coordinates, with rotations in degrees.
     """
 
+    streamed_corrections: Callable[[], list[JsonObject]] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     history: list[JsonObject] = field(default_factory=list, repr=False, kw_only=True)
     projection_domain: str | None = field(default=None, kw_only=True)
     alignment_poses: np.ndarray | None = field(default=None, kw_only=True)

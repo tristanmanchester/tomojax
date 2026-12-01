@@ -10,8 +10,8 @@ Xradia acquisitions, or TIFFs.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from contextlib import nullcontext
 from dataclasses import KW_ONLY, dataclass, field, fields, replace
+from functools import partial
 import logging
 import numbers
 import os
@@ -29,7 +29,7 @@ from tomojax._loading.frame_sources import (
     tiff_frames,
 )
 from tomojax._loading.geometry import center_of, centered, frame_geometry
-from tomojax._parameters import FLAT_WEIGHTS, AnnotationModule, FlatWeighting
+from tomojax._parameters import FLAT_WEIGHTS, AnnotationModule, FlatWeighting, flat_weighting
 from tomojax._scan.model import (
     Scan,
     bind_step_geometry,
@@ -46,7 +46,7 @@ from tomojax._scan.model import (
 )
 from tomojax.core.host_volume import discard_failed_outputs
 from tomojax.core.input_files import InputFiles, current_inputs, reading
-from tomojax.core.registration import registration
+from tomojax.core.registration import preview_sinograms, registration
 from tomojax.core.validation import view_indices
 from tomojax.geometry import Detector, Grid, ScanGeometry
 from tomojax.io.projection_layout import ProjectionStorage, select_storage
@@ -54,6 +54,7 @@ from tomojax.io.projection_layout import ProjectionStorage, select_storage
 if TYPE_CHECKING:
     from tomojax import corrections
     from tomojax._loading.geometry import DeclaredGeometry
+    from tomojax.core.projections import ProjectionSource
     from tomojax.corrections import Correction
     from tomojax.io import ProjectionDataset
     from tomojax.io.projection_layout import ProjectionPixels, SelectedStorage
@@ -377,15 +378,9 @@ def resolve_measurements(
 
 
 def _corrected_on_load(frames: Frames, file: Path) -> Scan:
-    from tomojax.core.host_volume import scratch_directory
-
     scan = frames.corrected()
     LOG.info("%s: corrected detector frames to line integrals: %s", file.name,
-             ", ".join(str(c) for c in scan.corrections))  # fmt: skip
-    directory = scratch_directory(scan.projections)
-    if directory is not None:
-        LOG.info("%s: the corrected stack (%.1f GiB) is held in a temporary file in %s", file.name,
-                 scan.projections.nbytes / 2**30, directory)  # fmt: skip
+             ", ".join(c.name for c in scan.corrections))  # fmt: skip
     return scan
 
 
@@ -509,22 +504,17 @@ class Frames:
         Steps run by the data they act on: counts steps first, then the flat
         and dark fields, transmission steps, the log, and line-integral steps,
         each in the order given (see :mod:`tomojax.corrections`). ``epsilon``
-        must be finite and positive; it bounds the flat field and transmission
-        below. Views are corrected in batches of ``views_per_batch``, a positive
-        integer, four at a time on each local GPU; each device keeps the bracketing
-        flat sets across consecutive batches that share them. Automatic view batches target
-        32 MiB for simple pipelines, or 256 MiB including additional workspace
-        such as the padded FFT arrays needed for Paganin phase retrieval.
-        Unfiltered HDF5 stacks are read in parallel positional blocks, and
-        calibration means and host output copies run across multiple CPU threads.
+        must be finite and positive. The returned scan corrects detector rows
+        or views when a consumer reads them. It reuses the flat-field fit and
+        any fitted ring coefficients. A view selection such as ``RejectViews``
+        reads the per-view statistics before returning the selected geometry.
+        Whole-frame steps such as Paganin read full frames in view batches.
 
-        ``binning`` averages blocks of ``binning`` x ``binning`` detector pixels of
-        the line integrals, as :meth:`Scan.binned` does, without holding the
-        unbinned stack on the host unless a step such as ``RejectViews`` or a
-        non-row step needs it. Pixels where the flat does not exceed the dark by
-        three standard errors of their means take no absorption; the flat-field
-        record counts them. Detector-derived output grids follow this resolution;
-        grids supplied by the file or caller remain unchanged.
+        ``binning`` averages complete detector blocks after correction. Pixels
+        where the flat does not exceed the dark by three standard errors of
+        their means take no absorption. The flat-field record counts them.
+        Detector-derived output grids follow this resolution. Use
+        :meth:`Scan.held` to obtain all the corrected pixels as an array.
 
         With ``flat_weights="views"`` (the default), bracketing multi-frame flat
         sets are weighted for local texture from a sample of views while common
@@ -564,19 +554,23 @@ class Frames:
         ValueError
             If calibration, correction settings or batch dimensions are invalid.
         """
-        done = corrected_data(self, steps, epsilon, views_per_batch, binning, flat_weights)
-        everything = len(done.kept) == self.views
-        geometry = self.geometry if everything else views_of(self.geometry, done.kept)
+        source, kept, records = corrected_source(
+            self, steps, epsilon, views_per_batch, binning, flat_weights
+        )
+        with registration(self):
+            preview_sinograms(self.counts, source, kept, binning, "counts", 0)
+        everything = len(kept) == self.views
+        geometry = self.geometry if everything else views_of(self.geometry, kept)
         geometry = binned_geometry(geometry, binning) if binning > 1 else geometry
         geometry = frame_output_grid(geometry, self.source, binning=binning)
         at = np.arange(self.views) + 0.5 if self.view_positions is None else self.view_positions
-        positions = self.view_positions if everything else np.asarray(at, np.float64)[done.kept]
+        positions = self.view_positions if everything else np.asarray(at, np.float64)[kept]
         binned = (cut("binned", binning=binning),) if binning > 1 else ()
         return Scan(
-            done.projections,
+            source,
             geometry,
             self.name,
-            (*self.corrections, *done.records, *binned),
+            (*self.corrections, *records, *binned),
             self.source,
             input_files=self.input_files,
             view_positions=positions,
@@ -653,47 +647,57 @@ class Frames:
         return selected_frames(self, kept, counts)
 
 
-def corrected_data(
+def corrected_source(
     frames: Frames,
     steps: Sequence[corrections.Step],
     epsilon: float,
     views_per_batch: int | None,
     binning: int,
     flat_weights: FlatWeighting,
-    *,
-    output_rows: tuple[int, int] | None = None,
-) -> corrections.Corrected:
-    """Run the shared correction pipeline and retain its original acquisition indices."""
-    from tomojax.corrections import correct_frames
+) -> tuple[ProjectionSource, np.ndarray, tuple[Correction, ...]]:
+    """Attach the acquisition calibration and return the retained input view indices."""
+    from tomojax.core.array_ops import check_binning
+    from tomojax.corrections.api import positive_finite, validated_views_per_batch
+    from tomojax.corrections.calibration import calibration, check_calibration_layout
+    from tomojax.corrections.source import raw_source
 
     progress.check_canceled()
     bound = bind_step_geometry(steps, frames.geometry)
-    source = frames.source.source_path if frames.source is not None else None
-    reading = not isinstance(frames.counts, np.ndarray)
-    with (
-        registration(frames),
-        progress.task("load", Path(source).name, frames.views, "views")
-        if reading and source is not None
-        else nullcontext(),
-    ):
-        return correct_frames(
-            frames.counts,
-            flats=frames.flats,
-            flat_positions=frames.flat_positions,
-            view_positions=frames.view_positions,
-            exposure_times=frames.exposure_times,
-            flat_exposure_times=frames.flat_exposure_times,
-            darks=frames.darks,
-            dark_source=frames.dark_source,
-            linear_limit=frames.linear_limit,
-            white_level=frames.white_level,
-            steps=bound,
-            epsilon=epsilon,
-            views_per_batch=views_per_batch,
-            binning=binning,
-            output_rows=output_rows,
-            flat_weights=flat_weights,
-        )
+    epsilon = positive_finite(epsilon, "epsilon")
+    batch = validated_views_per_batch(views_per_batch)
+    shape = (frames.geometry.detector.nv, frames.geometry.detector.nu)
+    check_binning(binning, *shape)
+
+    flat_weights = flat_weighting(flat_weights)
+    check_calibration_layout(frames)
+    if frames.flats is None and frames.white_level is None:
+        raise ValueError("No flat fields: pass flats=... or a white level")
+    prepared = partial(
+        calibration,
+        frames.views,
+        shape,
+        flats=frames.flats,
+        flat_positions=frames.flat_positions,
+        darks=frames.darks,
+        white_level=frames.white_level,
+        epsilon=epsilon,
+        view_positions=frames.view_positions,
+        exposure_times=frames.exposure_times,
+        flat_exposure_times=frames.flat_exposure_times,
+        dark_source=frames.dark_source,
+        counts=frames.counts,
+        counts_steps=tuple(s for s in bound if s.domain == "counts"),
+        flat_weights=flat_weights,
+    )
+    return raw_source(
+        frames.counts,
+        prepared,
+        bound,
+        epsilon=epsilon,
+        binning=binning,
+        views_per_batch=batch,
+        linear_limit=frames.linear_limit,
+    )
 
 
 def load_frames(

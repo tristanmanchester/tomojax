@@ -43,4 +43,4 @@ def test_exposure_dark_and_temporal_interpolation_match_physical_counts():
         flat_exposure_times=flat_times,
     )
     selected = frames.selected([0, 2]).cropped(slice(1, 3), slice(2, 5)).corrected()
-    np.testing.assert_allclose(selected.projections, truth[[0, 2], 1:3, 2:5], atol=2e-7)
+    np.testing.assert_allclose(selected.held().projections, truth[[0, 2], 1:3, 2:5], atol=2e-7)

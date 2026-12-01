@@ -181,12 +181,12 @@ def test_processed_load_keeps_only_sample_frames_and_their_saved_poses(tmp_path,
     with h5py.File(path, "a") as file:
         file["entry/sample/rotation_angle"][[0, 2]] = np.nan
     loaded = tj.load(path, apply_poses=poses)
-    np.testing.assert_array_equal(loaded.projections, values[[1, 3]])
+    np.testing.assert_array_equal(loaded.held().projections, values[[1, 3]])
     np.testing.assert_array_equal(loaded.angles, [-34.0, 106.0] if poses else [-37.0, 113.0])
     assert (loaded.poses is not None) == poses
     saved = tmp_path / "samples.nxs"
     tj.save(saved, loaded)
-    np.testing.assert_array_equal(tj.load(saved).projections, values[[1, 3]])
+    np.testing.assert_array_equal(tj.load(saved).held().projections, values[[1, 3]])
     np.testing.assert_array_equal(tj.load(saved).angles, loaded.angles)
 
 
@@ -258,7 +258,7 @@ def test_radian_file_recovers_the_same_volume_and_pose_geometry(tmp_path):
     scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
     path = tmp_path / "radians.nxs"
     write_projection_dataset(
-        path, projections=scan.projections, angles=angles, grid=grid, detector=detector
+        path, projections=scan.held().projections, angles=angles, grid=grid, detector=detector
     )
     with h5py.File(path, "a") as handle:
         stored = handle["entry/sample/rotation_angle"]
@@ -368,7 +368,7 @@ def test_data_exchange_angles_take_priority_over_unmatched_rotation_datasets(tmp
         handle.create_dataset("unrelated/rotation_angle", data=[0, 45, 90])
     scan = tj.load_frames(path, detector=tj.Detector(2, 2, 1, 1), darks=0).corrected()
     np.testing.assert_allclose(scan.angles, [0, 90], atol=1e-5)
-    np.testing.assert_allclose(scan.projections, np.log(2.0))
+    np.testing.assert_allclose(scan.held().projections, np.log(2.0))
 
 
 def test_missing_angles_are_not_replaced_by_zero_views(tmp_path):

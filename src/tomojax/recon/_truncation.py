@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from tomojax.core.geometry.cone import cone_parts
+from tomojax.core.projections import ProjectionSource
 from tomojax.geometry.coverage import (
     conjugate_weights,
     full_parallel_turn,
@@ -144,7 +145,7 @@ class ChordSample:
             chords, float(np.median(list(field.values()))) if field else 0.0, full_turn=full_turn
         )
 
-    def add(self, first: int, data: np.ndarray | jax.Array) -> None:
+    def add(self, first: int, data: np.ndarray | jax.Array | ProjectionSource) -> None:
         pending: dict[tuple[bytes, bool], list[_Chord]] = {}
         for chord in self.chords:
             lo, hi = chord.native
@@ -219,13 +220,13 @@ class ScanSample:
         self.statistics = np.empty((len(self.rows), 7), np.float64)
         self.present = np.zeros(len(self.rows), bool)
 
-    def add(self, first: int, data: np.ndarray | jax.Array) -> None:
+    def add(self, first: int, data: np.ndarray | jax.Array | ProjectionSource) -> None:
         indices = np.flatnonzero(
             ~self.present & (self.rows >= first) & (self.rows < first + data.shape[1])
         )
         if indices.size:
             selected = self.rows[indices] - first
-            if isinstance(data, np.ndarray):
+            if isinstance(data, np.ndarray | ProjectionSource):
                 self.statistics[indices] = _measure(
                     self.coordinates, edge=self.edge, host=True, by_row=True
                 )(data[self.views[:, None], selected])
@@ -249,7 +250,7 @@ class ScanSample:
 
 
 def truncation_record(
-    geometry: Geometry, detector: Detector, projections: np.ndarray | jax.Array
+    geometry: Geometry, detector: Detector, projections: np.ndarray | jax.Array | ProjectionSource
 ) -> dict[str, float]:
     """How far a scan's rows run past the detector, and what the continuation does about it.
 
@@ -295,13 +296,25 @@ def record_values(values: np.ndarray | jax.Array) -> dict[str, float]:
 
 
 def truncation_values(
-    geometry: Geometry, detector: Detector, projections: np.ndarray | jax.Array, *, first: int = 0
+    geometry: Geometry,
+    detector: Detector,
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    *,
+    first: int = 0,
 ) -> np.ndarray | jax.Array:
     """Submit the record on the source device; only the five scalars travel to the host."""
     sample = ChordSample.for_band(geometry, detector, len(projections), first, projections.shape[1])
     if sample is not None:
         sample.add(0, projections)
         return sample.values()
+    if isinstance(projections, ProjectionSource):
+        view, row = _record_indices(*projections.shape[:2])
+        selected = projections[view[:, None], row]
+        distance = axis_distance(geometry, detector, continued_columns(detector.nu))
+        stats = _measure(
+            distance.tobytes(), host=True, edge=scan_outer_edge(geometry, detector), by_row=True
+        )(selected)
+        return _combine(stats)
     distance = axis_distance(geometry, detector, continued_columns(projections.shape[-1]))
     host = isinstance(projections, np.ndarray)
     measure = _measure(

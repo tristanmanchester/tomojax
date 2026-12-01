@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.projections import ProjectionSource
+
 if TYPE_CHECKING:
     import jax
 
@@ -15,7 +17,7 @@ if TYPE_CHECKING:
 class ProjectionRows:
     """A zero-extended detector-row window, read only for requested view batches."""
 
-    projections: np.ndarray
+    projections: np.ndarray | ProjectionSource
     start: int
     rows: int
 
@@ -43,13 +45,13 @@ class ProjectionRows:
         return data
 
 
-def check_measurements(projections: np.ndarray | jax.Array, method: str) -> None:
+def check_measurements(projections: np.ndarray | jax.Array | ProjectionSource, method: str) -> None:
     """Check measured line integrals on their own device or in bounded host blocks."""
     from tomojax.core.host_volume import check_rows
     from tomojax.errors import InvalidParameter
 
     poisson = method == "mlem"
-    if isinstance(projections, np.ndarray):
+    if isinstance(projections, np.ndarray | ProjectionSource):
         check_rows(projections, method, nonnegative=poisson)
     else:
         from ._solver_validation import valid_measurements
@@ -60,7 +62,7 @@ def check_measurements(projections: np.ndarray | jax.Array, method: str) -> None
 
 
 def validate_host_arrays(
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSource,
     out: np.ndarray | None,
     shape: tuple[int, int, int],
     context: str = "fbp_host",
@@ -80,8 +82,8 @@ def validate_host_arrays(
     # Host-only inverses must not initialize the JAX import stack merely to
     # reject device arrays. Device callers already have JAX loaded.
     host_input = isinstance(projections, np.ndarray)
-    valid = host_input
-    if device_input and not host_input:
+    valid = host_input or isinstance(projections, ProjectionSource)
+    if device_input and not valid:
         import jax
 
         valid = isinstance(projections, jax.Array)

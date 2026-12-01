@@ -22,9 +22,11 @@ from tomojax.core.geometry.transforms import rot_x, rot_y, rot_z
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from tomojax.core.geometry import ConeSegments
     from tomojax.core.geometry.base import (
         Angles,
         DetectorDict,
+        Geometry,
         GridDict,
         PoseMatrix,
         RayPair,
@@ -476,3 +478,58 @@ def views_of(geometry: ScanGeometry, kept: np.ndarray) -> ScanGeometry:
     if "base" in fields:
         return replace(geometry, base=views_of(fields["base"], kept))
     return replace(geometry, angles=np.asarray(fields["angles"])[kept])
+
+
+def describe(
+    geometry: Geometry,
+) -> tuple[str, dict[str, object], tuple[np.ndarray, str] | None, Geometry]:
+    """Geometry type, metadata and per-view poses of ``geometry``, and its base geometry."""
+    from tomojax.core.geometry import ConeSegments
+
+    if isinstance(geometry, ConeSegments):
+        return _describe_segments(geometry)
+    if isinstance(geometry, AugmentedGeometry):
+        kind, meta, inner_poses, base = describe(geometry.base)
+        # One update keeps its saved frame; nested updates need one table
+        # relative to the truly nominal geometry, not an already-posed base.
+        table = (
+            np.asarray(geometry.align_params) if inner_poses is None else detector_poses(geometry)
+        )
+        assert table is not None
+        poses = (table, str(geometry.translation_frame) if inner_poses is None else "detector")
+        return kind, meta, poses, base
+    meta: dict[str, object] = {}
+    if isinstance(geometry, ConeGeometry):
+        kind, meta = "cone", geometry.geometry_metadata()
+    elif isinstance(geometry, LaminographyGeometry):
+        kind = "lamino"
+        meta = {"tilt": float(geometry.tilt), "tilt_about": str(geometry.tilt_about)}
+    elif isinstance(geometry, RotationAxisGeometry):
+        kind = "lamino"
+        meta["axis_unit_lab"] = [float(x) for x in geometry.axis_unit]
+    elif isinstance(geometry, ParallelGeometry):
+        kind = "parallel"
+    else:
+        raise TypeError(f"cannot describe a {type(geometry).__name__} geometry")
+    if not isinstance(geometry, ConeGeometry) and geometry.detector_roll:
+        meta["detector_roll"] = float(geometry.detector_roll)
+    return kind, meta, None, geometry
+
+
+def _describe_segments(
+    geometry: ConeSegments,
+) -> tuple[str, dict[str, object], tuple[np.ndarray, str] | None, Geometry]:
+    """:func:`describe` for segments: each segment's arrangement under ``cone_segments``."""
+    entries = []
+    for segment in geometry.segments:
+        _, meta, _, _ = describe(segment)
+        detector = segment.detector.to_dict()
+        entries.append({"views": len(segment.angles), "detector": detector, **meta})
+    meta: dict[str, object] = {
+        "cone_beam": entries[0]["cone_beam"],
+        "cone_segments": entries,
+        "trajectory_lengths": list(geometry.trajectory_lengths),
+    }
+
+    table = detector_poses(geometry)  # one frame for every segment's poses
+    return "cone", meta, None if table is None else (table, "detector"), geometry

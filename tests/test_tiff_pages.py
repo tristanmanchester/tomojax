@@ -84,9 +84,9 @@ def test_raw_multipage_calibration_matches_in_memory_frames(tmp_path: Path) -> N
         darks=tmp_path / "darks.tif",
         detector=tj.Detector(7, 5, 1, 1),
     )
-    reference = tj.Frames(counts, frames.geometry, flats=flats, darks=darks).corrected()
+    reference = tj.Frames(counts, frames.geometry, flats=flats, darks=darks).corrected().held()
 
-    actual = frames.corrected()
+    actual = frames.corrected().held()
     np.testing.assert_array_equal(actual.projections, reference.projections)
     np.testing.assert_allclose(actual.projections, -np.log(40.0 / 90.0), rtol=1e-6)
     assert actual.corrections == reference.corrections

@@ -154,7 +154,7 @@ def test_loading_keeps_an_unrecorded_center_at_the_middle(tmp_path, monkeypatch)
     assert loaded.source.geometry_metadata["detector_center_status"] == "not_recorded"
     result = frames.cropped(slice(2, 4), slice(None)).corrected()
     expected = -np.log(counts[:, 2:4].astype(np.float64) / 10000)
-    np.testing.assert_allclose(result.projections, expected, atol=2e-7)
+    np.testing.assert_allclose(result.held().projections, expected, atol=2e-7)
     saved = tmp_path / "saved.nxs"
     tj.save(saved, loaded)
     again = tj.load(saved)

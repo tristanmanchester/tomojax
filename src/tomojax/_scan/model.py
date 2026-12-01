@@ -16,19 +16,19 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from tomojax._data import views_of
+from tomojax._data.geometry_meta import describe
 from tomojax._parameters import AnnotationModule
 from tomojax._typed_arrays import object_mapping
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.host_volume import selected_stack
 from tomojax.core.input_files import InputFiles, current_inputs
-from tomojax.core.registration import recorded_length_unit, registration
+from tomojax.core.projections import ProjectionSource
+from tomojax.core.registration import preview_sinograms, recorded_length_unit, registration
 from tomojax.core.validation import view_indices
 from tomojax.geometry import (
     ConeGeometry,
     Grid,
-    LaminographyGeometry,
     ParallelGeometry,
-    RotationAxisGeometry,
 )
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
     from tomojax import corrections
     from tomojax.corrections import Correction
-    from tomojax.geometry import ConeBeam, ConeSegments, Detector, Geometry, ScanGeometry
+    from tomojax.geometry import ConeBeam, ConeSegments, Detector, ScanGeometry
     from tomojax.io import ProjectionDataset
 else:
     corrections = AnnotationModule("tomojax.corrections")
@@ -81,9 +81,11 @@ class Scan:
 
     Parameters
     ----------
-    projections : numpy.ndarray or jax.Array
+    projections : numpy.ndarray, jax.Array or ProjectionSource
         Line integrals, not intensities, shaped (views, rows, columns).
         A single-row sinogram (views, columns) is stored with a singleton row.
+        A raw scan reads corrected pixels through ``projections.rows(first, stop)``
+        and ``projections.views(batch)``. Use ``scan.held().projections`` for a NumPy array.
     geometry : ScanGeometry
         Per-view geometry carrying the reconstruction grid and detector.
     name : str, optional
@@ -113,7 +115,7 @@ class Scan:
     >>> scan = tj.Scan(np.zeros((2, 1, 8), dtype=np.float32), geometry)
     """
 
-    projections: np.ndarray | jax.Array
+    projections: np.ndarray | jax.Array | ProjectionSource
     geometry: ScanGeometry
     name: str = "sample"
     corrections: tuple[Correction, ...] = ()
@@ -132,6 +134,26 @@ class Scan:
         if self.corrections:
             text += ", corrections: " + ", ".join(str(c) for c in self.corrections)
         return text + ")"
+
+    def held(self) -> Scan:
+        """Return a scan with its line integrals held in an array.
+
+        Returns
+        -------
+        Scan
+            The same geometry and corrections, with projections in memory or a
+            temporary file when the stack exceeds the available host memory.
+            A scan already backed by an array is returned directly.
+        """
+        if isinstance(self.projections, ProjectionSource):
+            from tomojax.corrections import Correction
+
+            pixels = self.projections.held()
+            records = tuple(
+                Correction(c.name, dict(c.settings), dict(c.found)) for c in self.corrections
+            )
+            return replace(self, projections=pixels, corrections=records)
+        return self
 
     def corrected(self, *steps: corrections.Step, views_per_batch: int | None = None) -> Scan:
         """The scan with line-integral ``steps`` applied (see :mod:`tomojax.corrections`).
@@ -158,20 +180,19 @@ class Scan:
         ValueError
             If a step needs raw counts or transmission, or settings are invalid.
         """
-        from tomojax import progress
-        from tomojax.corrections import correct_projections
-
-        progress.check_canceled()
+        from tomojax.corrections.source import line_source
 
         bound = bind_step_geometry(steps, self.geometry)
+        source, kept, records = line_source(self.projections, bound, views_per_batch)
+        if not records:
+            return self
         with registration(self):
-            done = correct_projections(self.projections, bound, views_per_batch=views_per_batch)
-        everything = len(done.kept) == self.projections.shape[0]
+            preview_sinograms(self.projections, source, kept, 1, "line_integrals", 0)
         return replace(
             self,
-            projections=done.projections,
-            corrections=(*self.corrections, *done.records),
-            **({} if everything else _view_fields(self, done.kept)),
+            projections=source,
+            corrections=(*self.corrections, *records),
+            **({} if len(kept) == len(self.projections) else _view_fields(self, kept)),
         )
 
     def cropped(self, rows: slice, cols: slice) -> Scan:
@@ -201,7 +222,9 @@ class Scan:
         window = detector_window(rows, cols, self.detector)
         return replace(
             self,
-            projections=np.asarray(self.projections)[:, rows, cols],
+            projections=self.projections.subset(slice(None), rows, cols)
+            if isinstance(self.projections, ProjectionSource)
+            else self.projections[:, rows, cols],
             geometry=frame_output_grid(rebuild(self.geometry, detector=window), self.source),
             corrections=(*self.corrections, cropped_record(rows, cols, self.detector)),
         )
@@ -225,10 +248,16 @@ class Scan:
             If indices are empty, unordered, repeated or out of bounds.
         """
         kept = view_indices(views, self.projections.shape[0])
-        return selected_scan(self, kept, selected_stack(self.projections, kept))
+        data = self.projections
+        selected = (
+            data.subset(kept, slice(None), slice(None))
+            if isinstance(data, ProjectionSource)
+            else selected_stack(data, kept)
+        )
+        return selected_scan(self, kept, selected)
 
     def __post_init__(self) -> None:
-        if self.projections.ndim == 2:
+        if not isinstance(self.projections, ProjectionSource) and self.projections.ndim == 2:
             object.__setattr__(self, "projections", self.projections[:, None, :])
         check_shape("Scan: projections", self.projections.shape, self.geometry)
         if self.view_positions is not None:
@@ -414,7 +443,22 @@ class Scan:
             If scans are empty or their geometry and detector counts are incompatible.
         """
         geometry = combined_geometry(scans)
-        projections = np.concatenate([np.asarray(s.projections) for s in scans])
+        stacks = tuple(s.projections for s in scans)
+        if any(isinstance(stack, ProjectionSource) for stack in stacks):
+            offsets = np.cumsum([0, *(len(stack) for stack in stacks)])
+            nv, nu = scans[0].detector.nv, scans[0].detector.nu
+
+            def read(ids: np.ndarray, first: int, stop: int) -> np.ndarray:
+                values = np.empty((len(ids), stop - first, nu), np.float32)
+                for i, stack in enumerate(stacks):
+                    at = (ids >= offsets[i]) & (ids < offsets[i + 1])
+                    if at.any():
+                        values[at] = np.asarray(stack[ids[at] - offsets[i], first:stop])
+                return values
+
+            projections = ProjectionSource((int(offsets[-1]), nv, nu), read)
+        else:
+            projections = np.concatenate([np.asarray(stack) for stack in stacks])
         # Each scan keeps its own acquisition times; a restart marks the break.
         positions = np.concatenate([_positions(s) for s in scans])
         origins = [
@@ -465,7 +509,13 @@ class Scan:
         check_binning(binning, self.detector.nv, self.detector.nu)
         if binning == 1:
             return self
-        binned = mean_detector_pixels(np.asarray(self.projections, np.float32), binning)
+        from tomojax.corrections.source import binned_source
+
+        binned = (
+            binned_source(self.projections, binning)
+            if isinstance(self.projections, ProjectionSource)
+            else mean_detector_pixels(np.asarray(self.projections, np.float32), binning)
+        )
         geometry = frame_output_grid(
             binned_geometry(self.geometry, binning), self.source, binning=binning
         )
@@ -494,7 +544,9 @@ class Scan:
         """
         from tomojax._scan.astra import to_astra
 
-        return to_astra(np.asarray(self.projections), self.geometry, self.grid, self.detector)
+        return to_astra(
+            np.asarray(self.held().projections), self.geometry, self.grid, self.detector
+        )
 
 
 def combined_geometry(scans: Sequence[Scan]) -> ConeSegments:
@@ -588,61 +640,6 @@ def _with_corrections(geometry: ConeGeometry, poses: np.ndarray) -> ScanGeometry
     return AugmentedGeometry(geometry, poses, translation_frame="detector")
 
 
-def describe(geometry: Geometry) -> tuple[str, dict[str, object], Any, Geometry]:
-    """Geometry type, metadata and per-view poses of ``geometry``, and its base geometry."""
-    from tomojax._data.geometry_meta import AugmentedGeometry, detector_poses
-    from tomojax.geometry import ConeSegments
-
-    if isinstance(geometry, ConeSegments):
-        return _describe_segments(geometry)
-    if isinstance(geometry, AugmentedGeometry):
-        kind, meta, inner_poses, base = describe(geometry.base)
-        # One update keeps its saved frame; nested updates need one table
-        # relative to the truly nominal geometry, not an already-posed base.
-        poses = (
-            (np.asarray(geometry.align_params), str(geometry.translation_frame))
-            if inner_poses is None
-            else (detector_poses(geometry), "detector")
-        )
-        return kind, meta, poses, base
-    meta: dict[str, object] = {}
-    if isinstance(geometry, ConeGeometry):
-        kind, meta = "cone", geometry.geometry_metadata()
-    elif isinstance(geometry, LaminographyGeometry):
-        kind = "lamino"
-        meta = {"tilt": float(geometry.tilt), "tilt_about": str(geometry.tilt_about)}
-    elif isinstance(geometry, RotationAxisGeometry):
-        kind = "lamino"
-        meta["axis_unit_lab"] = [float(x) for x in geometry.axis_unit]
-    elif isinstance(geometry, ParallelGeometry):
-        kind = "parallel"
-    else:
-        raise TypeError(f"cannot describe a {type(geometry).__name__} geometry")
-    if not isinstance(geometry, ConeGeometry) and geometry.detector_roll:
-        meta["detector_roll"] = float(geometry.detector_roll)
-    return kind, meta, None, geometry
-
-
-def _describe_segments(
-    geometry: ConeSegments,
-) -> tuple[str, dict[str, object], Any, Geometry]:
-    """:func:`describe` for segments: each segment's arrangement under ``cone_segments``."""
-    entries = []
-    for segment in geometry.segments:
-        _, meta, _, _ = describe(segment)
-        detector = segment.detector.to_dict()
-        entries.append({"views": len(segment.angles), "detector": detector, **meta})
-    meta: dict[str, object] = {
-        "cone_beam": entries[0]["cone_beam"],
-        "cone_segments": entries,
-        "trajectory_lengths": list(geometry.trajectory_lengths),
-    }
-    from tomojax._data.geometry_meta import detector_poses
-
-    table = detector_poses(geometry)  # one frame for every segment's poses
-    return "cone", meta, None if table is None else (table, "detector"), geometry
-
-
 def bind_step_geometry(
     steps: Sequence[corrections.Step], geometry: ScanGeometry
 ) -> tuple[corrections.Step, ...]:
@@ -679,6 +676,9 @@ def record_of(
     # A Scan holds only sample-view line integrals, not the acquisition's raw
     # frame labels. Keep the other provenance without reusing a stale view axis.
     metadata = record.to_nxtomo_metadata()
+    if include_projections and isinstance(scan.projections, ProjectionSource):
+        corrections = scan.corrections
+        metadata.streamed_corrections = lambda: [c.to_dict() for c in corrections]
     metadata.image_key = None
     metadata.alignment_poses = alignment_poses
     metadata.projection_domain = "line_integrals"
@@ -1133,7 +1133,7 @@ class Alignment:
 __all__ = ["Alignment", "Reconstruction", "Scan"]
 
 
-def selected_scan(scan: Scan, kept: np.ndarray, projections: np.ndarray) -> Scan:
+def selected_scan(scan: Scan, kept: np.ndarray, projections: np.ndarray | ProjectionSource) -> Scan:
     """Pair selected projections with their original geometry, positions and history."""
     return replace(
         scan,

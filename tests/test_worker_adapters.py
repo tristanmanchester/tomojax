@@ -1450,3 +1450,19 @@ def test_align_preview_fits_a_binned_copy_and_shows_a_plane_before_and_after(wor
     assert np.isfinite(np.load(after["storage"]["path"])).all()
     assert set(value["fitted"]) == {"center", "shift", "rotation"}
     assert np.isfinite(list(value["fitted"].values())).all()
+
+
+def test_worker_reads_sampled_rows_and_columns_in_view_batches(tmp_path):
+    from tomojax.core.projections import ProjectionSource
+
+    data = np.arange(7 * 9 * 13, dtype=np.float32).reshape(7, 9, 13)
+    calls = []
+
+    def read(ids, first, stop):
+        calls.append((ids.tolist(), first, stop))
+        return data[ids, first:stop]
+
+    source = ProjectionSource(data.shape, read, batch=2)
+    result = read_frames(source, data.shape, ((0, 7), (1, 8), (2, 13)), (2, 3, 4), tmp_path)
+    np.testing.assert_array_equal(result, data[::2, 1:8:3, 2::4])
+    assert calls == [(ids, r, r + 1) for ids in ([0, 2], [4, 6]) for r in (1, 4, 7)]

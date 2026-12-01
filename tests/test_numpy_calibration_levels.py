@@ -50,7 +50,7 @@ def test_numpy_real_levels_preserve_python_calibration(
     actual = tj.load_frames(
         path, detector=tj.Detector(4, 2, 1, 1), angles=[0.0, 90.0], **levels
     ).corrected()
-    np.testing.assert_array_equal(actual.projections, reference.projections)
+    np.testing.assert_array_equal(actual.held().projections, reference.held().projections)
     np.testing.assert_allclose(
         actual.projections[:, 0, 0], -np.log(np.asarray([40.0, 60.0]) / 90.0), rtol=1e-6
     )

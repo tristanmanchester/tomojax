@@ -634,7 +634,7 @@ def test_worker_protects_selected_external_pixels_keys_and_angles(worker, tmp_pa
     after = hashes(tmp_path)
     assert all(after[name] == digest for name, digest in before.items())
     for reopened in (tj.load(copy), direct):
-        np.testing.assert_allclose(reopened.projections, expected)
+        np.testing.assert_allclose(reopened.held().projections, expected)
         np.testing.assert_array_equal(reopened.angles, [15.0, 135.0])
 
 

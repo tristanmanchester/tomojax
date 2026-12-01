@@ -12,6 +12,7 @@ from tomojax import progress
 from tomojax.core import checkpoint
 from tomojax.core.host_volume import close_work_file, host_volume, scratch_directory
 from tomojax.core.operator_norm import bounds_settled
+from tomojax.core.projections import ProjectionSource
 from tomojax.errors import InvalidParameter
 from tomojax.wire.metrics import Metric
 
@@ -419,7 +420,7 @@ def host_objective_error(cfg: FISTAConfig) -> InvalidParameter | None:
 def check_fista_storage(
     geometry: ScanGeometry,
     grid: Grid,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSource,
     cfg: FISTAConfig,
     *,
     warm_start: bool,
@@ -427,6 +428,8 @@ def check_fista_storage(
     """Check resident-only objectives against the same placement decision as the CUDA solver."""
     from tomojax.backends import device_free_memory_bytes
 
+    if isinstance(projections, ProjectionSource):
+        projections = np.broadcast_to(np.float32(0), projections.shape)
     error = host_objective_error(cfg)
     if error is not None and fista_host_required(
         geometry, grid, projections, cfg, device_free_memory_bytes(), warm_start=warm_start

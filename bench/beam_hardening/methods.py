@@ -51,7 +51,7 @@ def image(scan: Any) -> np.ndarray:
 def uncorrected(frames: Any, metadata: dict, truth: dict | None = None) -> Result:  # noqa: ARG001
     """Flat, dark and log only; its image is in the slope gauge for small path lengths."""
     scan = frames.corrected()
-    return Result(image(scan), ("slope",), np.asarray(scan.projections))
+    return Result(image(scan), ("slope",), np.asarray(scan.held().projections))
 
 
 def oracle(frames: Any, metadata: dict, truth: dict | None = None) -> Result:  # noqa: ARG001
@@ -65,7 +65,7 @@ def oracle(frames: Any, metadata: dict, truth: dict | None = None) -> Result:  #
     q = -np.log(np.exp(-np.multiply.outer(lengths, mu)) @ weights)
     slope = mu @ weights
     scan = frames.corrected()
-    measured = np.asarray(scan.projections, np.float64)
+    measured = np.asarray(scan.held().projections, np.float64)
     # Beyond the table the true curve is linear with the hardest component's slope.
     p = np.where(
         measured <= q[-1],
@@ -116,7 +116,7 @@ def spectrum(frames: Any, metadata: dict, truth: dict | None = None) -> Result: 
     energy = float(np.dot(energies, weights) / np.sum(weights))
     step = BeamHardening.from_spectrum(energies, weights, metadata["material"], energy_kev=energy)
     corrected = frames.corrected().corrected(step)
-    return Result(image(corrected), ("energy", energy), np.asarray(corrected.projections))
+    return Result(image(corrected), ("energy", energy), np.asarray(corrected.held().projections))
 
 
 METHODS: dict[str, Callable[..., Result]] = {

@@ -147,7 +147,7 @@ def mono(names: list[str], figures: Path | None = None) -> list[dict]:
         # Pixel units: neither file records a pixel pitch.
         detector = tj.Detector(nu=nu, nv=nv, du=1.0, dv=1.0, center=(spec["center"], 0.0))
         frames = tj.load_frames(spec["path"], detector=detector)
-        measured = np.asarray(frames.corrected().projections)
+        measured = np.asarray(frames.corrected().held().projections)
         record: dict = {"case": key}
         for name in names:
             parts = []

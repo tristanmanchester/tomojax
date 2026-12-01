@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Raw scans now correct projections on demand. Alignment, direct reconstruction and saving can read detector bands or view batches. An iterative reconstruction holds the corrected input once. Use `scan.held().projections` in Python when you need a full array.
+
 - Published the worker contract for slice selection, durable result records, fit reuse and memory estimates for recipe runs.
 
 ## 1.0.0rc15 (2026-12-01)

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.projections import ProjectionSource
+
 from ._fourier_grid import check_samples, gather_per_view_rows, sample_projection_rows
 
 if TYPE_CHECKING:
@@ -27,7 +29,7 @@ class ProjectionRows:
 
 
 def prepare_projection_rows(
-    projections: np.ndarray | jax.Array, order: np.ndarray, positions: np.ndarray
+    projections: np.ndarray | jax.Array | ProjectionSource, order: np.ndarray, positions: np.ndarray
 ) -> np.ndarray | ProjectionRows:
     """Stage at most two measured rows per requested slice, without interpolation.
 

@@ -39,7 +39,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
     from tomojax._data import FrameStack
-    from tomojax._typed_arrays import Device
 
 
 @dataclass(frozen=True)
@@ -52,7 +51,7 @@ class _RadialWindow(RadialDistortion):
 
 def preview_window(
     steps: Sequence[Step], shape: tuple[int, int], lower: int, upper: int, factor: int
-) -> tuple[slice, tuple[Step, ...]]:
+) -> tuple[slice[int, int, None], tuple[Step, ...]]:
     """Propagate complete native output blocks backwards across the ordered corrections.
 
     Parameters
@@ -248,10 +247,10 @@ def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
     from tomojax.errors import InvalidParameter
 
     for i, step in enumerate(steps):
-        if step.domain == "counts" or not step.whole_rows or step.selects_views:
+        if step.domain == "counts" or step.row_reach() is None or step.selects_views:
             raise InvalidParameter(
                 f"corrections[{i}]",
-                "streamed corrections require whole-row transmission or line-integral steps "
+                "streamed corrections require row-local transmission or line-integral steps "
                 "without view selection",
             )
     return ordered_steps(steps)
@@ -279,8 +278,8 @@ def corrected_row_source(
     """Read corrected detector-row intervals without a materialized projection stack.
 
     Each request returns owned projections, independent of later reads and
-    context closure. Only whole-row transmission and line-integral steps without view
-    selection are supported; operations requiring neighboring rows must run on full frames.
+    context closure. Transmission and line-integral steps with finite row reach
+    read their native halo. View selection and full-frame steps use the scan source.
     Raw inputs must be NumPy arrays or support lazy detector windows. The source
     and calibration arrays must remain unchanged until this context closes.
 
@@ -346,15 +345,15 @@ def corrected_row_source(
         raise TypeError("streamed counts must be NumPy arrays or support detector windows")
     epsilon = positive_finite(epsilon, "epsilon")
     views, rows, cols = counts.shape
-    # The first raw rows are read while the calibration is computed.
     reader = None if host else _RowReader(counts)
     try:
-        fields, records, interpolation, view_scales = calibration(
+        prepared = calibration(
             views, (rows, cols), flats=flats, flat_positions=flat_positions, darks=darks,
             white_level=white_level, epsilon=epsilon, view_positions=view_positions,
             exposure_times=exposure_times, flat_exposure_times=flat_exposure_times,
             dark_source=dark_source, counts=counts, flat_weights=flat_weights,
         )  # fmt: skip
+        fields, records, interpolation, view_scales = prepared
         limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
         edge = (
             None
@@ -362,10 +361,7 @@ def corrected_row_source(
             else linear_limit_edge(records[0], linear_limit, fields, view_scales)
         )
         read_lock = Lock()
-
-        @cache
-        def device_interpolation(device: Device) -> tuple[jax.Array, ...]:
-            return tuple(jax.device_put(v, device) for v in interpolation)
+        device_interpolation = cache(prepared.device_interpolation)
 
         line_steps = tuple(s for domain, s in ordered if domain == "line integrals")
         transmission_steps = tuple(s for domain, s in ordered if domain == "transmission")
@@ -374,46 +370,51 @@ def corrected_row_source(
             applied.extend(_applied(records, steps, Correction("log", {"epsilon": epsilon})))
 
         def correct(first: int, stop: int) -> CorrectedRows | Corrected:
+            band, local = preview_window(steps, (rows, cols), first, stop, 1)
+            output = slice(first - band.start, stop - band.start)
             if host:
-                return _correct_host_rows(
+                corrected = _correct_host_rows(
                     counts,
                     fields,
                     interpolation,
                     records[0],
-                    first,
-                    stop,
-                    tuple(steps),
+                    band,
+                    local,
                     epsilon,
                     limit,
                     edge,
                 )
+                return corrected._replace(projections=corrected.projections[:, output])
             assert reader is not None
             with read_lock:
-                raw = reader.read(first, stop)
+                raw = reader.read(band.start, band.stop)
             device = current_device()
             raw = raw.astype(raw.dtype.newbyteorder("="), copy=False)
-            selected = (
-                fields.flats[:, first:stop],
-                fields.dark[first:stop],
-                fields.usable[first:stop],
-            )
-            between = fields.weights
+            selected = fields.window(band)
             projections, nonpositive, nonfinite, above = first_pass(
                 upload_host(raw, device),
                 *device_interpolation(device),
-                *(jax.device_put(np.ascontiguousarray(value)) for value in selected),
-                weights=None if between is None else between.at(slice(first, stop)),
+                selected.flats,
+                selected.dark,
+                selected.usable,
+                weights=None if selected.weights is None else selected.weights.at(slice(None)),
                 epsilon=epsilon,
                 line_steps=line_steps,
                 transmission_steps=transmission_steps,
-                fill_gaps=not bool(selected[2].all()),
+                fill_gaps=not bool(selected.usable.all()),
                 limit=limit,
             )
+            nonpositive, above = nonpositive.sum(), above.sum()
             nonpositive.copy_to_host_async()
             nonfinite.copy_to_host_async()
-            flat = _band_calibration(records[0], selected[2], above, raw.size, edge)
+            flat = _band_calibration(records[0], selected.usable, above, raw.size, edge)
             return CorrectedRows(
-                projections, flat, tuple(steps), epsilon, (nonpositive, nonfinite), raw
+                projections[:, output],
+                flat,
+                tuple(steps),
+                epsilon,
+                (nonpositive, nonfinite),
+                raw[:, output],
             )
 
         yield correct
@@ -437,15 +438,13 @@ def _correct_host_rows(
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
     flat_record: Correction,
-    first: int,
-    stop: int,
+    rows: slice,
     steps: tuple[Step, ...],
     epsilon: float,
     limit: np.float32,
     edge: float | None,
 ) -> Corrected:
     """Correct a host band with bounded raw reads and device workspaces."""
-    rows = slice(first, stop)
     raw = counts[:, rows] if isinstance(counts, np.ndarray) else counts.window(rows, slice(None))
     selected = fields.window(rows)
     output = np.empty(raw.shape, np.float32)

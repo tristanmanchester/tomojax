@@ -31,7 +31,7 @@ def test_rolled_raw_slabs_match_full_calibrated_reconstruction(method):
         parts = [result for _, result in slabs]
     actual = np.concatenate([part.volume for part in parts])
     assert np.linalg.norm(full - truth) < np.linalg.norm(truth)
-    if jax.default_backend() == "cpu":
+    if jax.default_backend() == "cpu" and method != "fbp":
         np.testing.assert_array_equal(actual, full)
     else:
         np.testing.assert_allclose(actual, full, atol=8e-7, rtol=1e-5)

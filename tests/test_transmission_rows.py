@@ -163,3 +163,19 @@ def test_owned_row_source_preserves_transmission_phase_order_and_records(host):
         done.projections, -2 * np.log(t[:, 1:4] / t[:, 1:4].mean(0)), atol=1e-6
     )
     assert [r.name for r in done.records] == ["flat_dark", "normalize_rows", "log", "phase_rows"]
+
+
+@pytest.mark.parametrize("host", [False, True])
+def test_finite_reach_steps_match_whole_detector_through_a_band_boundary(host):
+    from tomojax.corrections import BeamHardening, Zingers
+
+    raw, _, calibration = inputs()
+    raw[:, 2, 3] = 900
+    steps = (Zingers(), NormalizeRows(), BeamHardening((0.6, 1.4), (0.5, 0.5)))
+    expected = correct_frames(raw, **calibration, steps=steps)
+    with corrected_row_source(raw, **calibration, steps=steps, host=host) as read:
+        for lo, hi in ((0, 2), (2, 3), (3, 5)):
+            result = read(lo, hi)
+            np.testing.assert_allclose(
+                result.projections, expected.projections[:, lo:hi], atol=1e-6
+            )

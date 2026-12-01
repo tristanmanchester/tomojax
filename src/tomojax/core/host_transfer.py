@@ -12,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from tomojax._typed_arrays import Device
 
@@ -55,6 +55,12 @@ def _pitched_rows(array: np.ndarray) -> tuple[int, int, int] | None:
 def _allocate(value: jax.Array, *, shape: tuple[int, ...]) -> jax.Array:
     # A dynamic parameter makes this a fresh output, not a reusable constant.
     return jnp.broadcast_to(value, shape)
+
+
+# The consumer owns the destination exclusively until all its view batches are ready.
+update_device_views: Callable[[jax.Array, np.ndarray, int], jax.Array] = jax.jit(
+    partial(jax.lax.dynamic_update_slice_in_dim, axis=0), donate_argnums=(0,)
+)
 
 
 def allocate_device(

@@ -1,6 +1,6 @@
 # Large scans and several GPUs
 
-TomoJAX automatically streams projections from host memory and reconstructs volumes in slabs when a scan exceeds GPU memory, and backs large host arrays with temporary files when their working set will not fit in RAM. Streaming applies to projections held as NumPy arrays or memmaps (what `tj.load` returns); JAX arrays already on the GPU stay resident. For long runs on a cluster, pass `checkpoint=` in Python, `--checkpoint DIR` on the CLI, or `checkpoint` to the worker or MCP server to save state to disk and [resume after a kill](#resume-a-run-after-a-kill).
+TomoJAX automatically streams projections from host memory and reconstructs volumes in slabs when a scan exceeds GPU memory, and backs large host arrays with temporary files when their working set will not fit in RAM. Loading raw data attaches a correction source. Direct reconstructions and alignment read its detector rows or view batches on demand. An iterative solver requests the full corrected input once and holds it on the GPU, in host memory, or in a work file according to available space. For NumPy code, `scan.held().projections` gives the host array. For long runs on a cluster, pass `checkpoint=` in Python, `--checkpoint DIR` on the CLI, or `checkpoint` to the worker or MCP server to save state to disk and [resume after a kill](#resume-a-run-after-a-kill).
 
 ## GPU allocator
 
@@ -14,13 +14,13 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 
 | Array | Spills to a temporary file when |
 | --- | --- |
-| Raw counts corrected by `tj.load` or `Frames.corrected` | The output would leave less room than the batch workspace or one eighth of available RAM, whichever is larger. Stages that need a full intermediate stack retain the half-RAM limit. |
+| Corrected projections explicitly held in host memory | The output would leave less room than the batch workspace or one eighth of available RAM, whichever is larger. |
 | Host-slab volume (FBP, FDK, Fourier, MLEM, SIRT) | Volume exceeds half of available RAM |
 | Multi-volume solver state (host-slab CGLS, FISTA-TV, accelerated SIRT) | Combined output and work volumes exceed half of available RAM |
 
 During raw-frame slab reconstruction (`tj.reconstruct_slabs`), raw row blocks target 1 MiB per view (at least 1 GiB per block, capped at 1/24 of available host RAM). The reader caches the two most recently fetched blocks and prefetches the next block. In-flight slabs can retain an older block until their transfers finish.
 
-`tj.load` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected. Save it with `tj.save`, or pass your own writable memmap as `out=` so the volume is written straight to a named file (an explicit `out=` array is never moved, and solver work files are placed beside it when `out=` is a memmap).
+`scan.held()` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected. Save it with `tj.save`, or pass your own writable memmap as `out=` so the volume is written straight to a named file (an explicit `out=` array is never moved, and solver work files are placed beside it when `out=` is a memmap).
 
 The file goes in Python's standard temporary directory. A cluster job whose `TMPDIR` points to node-local disk uses that disk automatically. To choose another disk, set `TMPDIR` before starting Python. If the directory lacks enough free space, TomoJAX raises `MemoryError` listing the required size and free space. On Linux systems where `/tmp` is `tmpfs` (RAM-backed), point `TMPDIR` to a fast local disk before loading, or reduce size with `binning=` or `Frames.selected(...)`.
 

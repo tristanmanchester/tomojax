@@ -49,7 +49,7 @@ def test_calibration_means_match_independent_host_interpolation(
     actual = tj.Frames(
         counts, geometry, flats=flats, darks=darks, flat_positions=where if several_sets else None
     ).corrected(views_per_batch=3)
-    np.testing.assert_allclose(actual.projections, expected, rtol=2e-6, atol=2e-7)
+    np.testing.assert_allclose(actual.held().projections, expected, rtol=2e-6, atol=2e-7)
     assert actual.corrections[0].settings["flat_sets"] == len(positions)
     # Sets that differ by noise leave the views nothing to weigh them by.
     weighed = {"flat_weights_from_views": 0.0} if several_sets else {}
@@ -72,7 +72,7 @@ def test_float32_calibration_accumulates_small_frames_in_float64() -> None:
     )
     actual = tj.Frames(counts, geometry, flats=flats).corrected()
     np.testing.assert_allclose(
-        actual.projections, -np.log(float(counts[0, 0, 0]) / mean), rtol=2e-6
+        actual.held().projections, -np.log(float(counts[0, 0, 0]) / mean), rtol=2e-6
     )
     assert actual.corrections[-1].found == {"nonpositive_transmission": 0}
 
@@ -91,7 +91,7 @@ def test_nonfinite_counts_are_rejected_not_read_as_zero_absorption(views_per_bat
         darks=np.zeros((1, 2, 3), np.float32),
     )
     with pytest.raises(ValueError, match="not finite"):
-        frames.corrected(views_per_batch=views_per_batch)
+        frames.corrected(views_per_batch=views_per_batch).held()
 
 
 @pytest.mark.parametrize("views_per_batch", [1, 3])
@@ -110,7 +110,7 @@ def test_each_view_divides_by_the_flat_sets_either_side_of_it(views_per_batch: i
     ).corrected(views_per_batch=views_per_batch)
     expected = -np.log(500.0 / flat_at)[:, None, None]
     np.testing.assert_allclose(
-        actual.projections, np.broadcast_to(expected, counts.shape), rtol=2e-6, atol=2e-7
+        actual.held().projections, np.broadcast_to(expected, counts.shape), rtol=2e-6, atol=2e-7
     )
 
 

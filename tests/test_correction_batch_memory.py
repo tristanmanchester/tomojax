@@ -40,13 +40,15 @@ def test_phase_retrieval_limits_automatic_batches_and_preserves_explicit_ones(
     steps = [Paganin(300.0, 0.001, 20.0, 1e-6)] if phase else []
     events: list[progress.Event] = []
     with progress.watch(events.append):
-        actual = tj.Frames(counts, geometry, white_level=1000.0).corrected(
-            *steps, views_per_batch=batch
+        actual = (
+            tj.Frames(counts, geometry, white_level=1000.0)
+            .corrected(*steps, views_per_batch=batch)
+            .held()
         )
 
     # Reads come in blocks of whole batches, so the batches show in the reported work.
     batches = next(
-        e.total for e in events if isinstance(e, progress.Started) and e.unit == "view batches"
+        e.total for e in events if isinstance(e, progress.Started) and e.unit == "held batches"
     )
     if batch is not None:
         assert batches == -(-counts.shape[0] // batch)

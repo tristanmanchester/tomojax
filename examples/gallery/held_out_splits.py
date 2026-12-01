@@ -36,7 +36,7 @@ def main() -> None:
         sample = np.asarray(source["entry/instrument/EtherCAT/image_key"]) == 0
         angles = np.asarray(source["entry/imaging_sum/smaract_zrot"], np.float64)[sample]
     frames = tj.load_frames(args.input).cropped(slice(ROW, ROW + 1), slice(None))
-    sinogram = np.asarray(frames.corrected().projections, np.float32)[:, 0]
+    sinogram = np.asarray(frames.corrected().projections[:, 0], np.float32)
     shape = (sinogram.shape[0], 1, sinogram.shape[1])
     splits = {
         "Split.interleaved(stride=6)": Split.interleaved(shape, stride=6),

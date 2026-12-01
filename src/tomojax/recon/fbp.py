@@ -19,6 +19,7 @@ from tomojax.core.geometry import Detector, Geometry, Grid, grid_volume_origin
 from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.parallel import ParallelGeometry
 from tomojax.core.geometry.views import stack_view_poses
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.validation import (
     validate_angles,
     validate_detector_grid,
@@ -457,7 +458,7 @@ def _fbp_from_resident(
 
 def _fbp_from_host(
     poses: np.ndarray,
-    projections: np.ndarray | jax.Array | ProjectionRows,
+    projections: np.ndarray | jax.Array | ProjectionRows | ProjectionSource,
     view_scale: np.ndarray,
     params: np.ndarray,
     filter: RowFilter,
@@ -518,7 +519,7 @@ def _fbp_from_host(
 
 def _host_batches(
     poses: np.ndarray,
-    projections: np.ndarray | ProjectionRows,
+    projections: np.ndarray | ProjectionRows | ProjectionSource,
     view_scale: np.ndarray,
     params: np.ndarray,
     filter: RowFilter,
@@ -664,7 +665,7 @@ class _Plan:
     """One scan's FBP: its exact view weights, filter and backprojector (see :func:`_plan`)."""
 
     poses: jnp.ndarray
-    projections: jnp.ndarray | np.ndarray  # host arrays stream batch by batch
+    projections: jnp.ndarray | np.ndarray | ProjectionSource  # host arrays stream batch by batch
     view_scale: np.ndarray
     params: np.ndarray
     arc_length: float
@@ -741,7 +742,7 @@ def _plan(
     grid: Grid,
     detector: Detector,
     poses: jnp.ndarray,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     cfg: FBPConfig,
     *,
     backend: str,
@@ -886,7 +887,7 @@ def parallel_fbp(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
     cfg: FBPConfig,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     *,

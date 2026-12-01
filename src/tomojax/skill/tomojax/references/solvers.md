@@ -75,7 +75,7 @@ single pose direction is a derivative of translation per geometry length unit.
 import jax.numpy as jnp
 from tomojax import forward, geometry
 poses = geometry.stack_view_poses(scan.geometry, len(scan.angles))
-target = jnp.asarray(scan.projections)
+target = jnp.asarray(scan.held().projections)
 inputs = (x, poses, scan.grid, scan.detector)
 predicted = forward.project_joseph(*inputs)
 loss, gradients = forward.joseph_l2_value_and_grad(x, poses, target, scan.grid, scan.detector)

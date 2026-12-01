@@ -155,7 +155,7 @@ def correct_host_views(
 
     def work(first: int, stop: int, values: np.ndarray) -> list[int]:
         done = run(values)
-        sums = [int(value) for value in done[1:]]
+        sums = [int(value.sum()) for value in done[1:]]
         copies.into(target[first:stop], done[0])
         return sums
 

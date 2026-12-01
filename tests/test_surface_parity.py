@@ -325,7 +325,7 @@ def read(scenario: Scenario, path: Path) -> dict[str, Any]:
 
 def _scan(scan: tj.Scan) -> dict[str, Any]:
     return {
-        "projections": np.asarray(scan.projections),
+        "projections": np.asarray(scan.held().projections),
         "geometry": type(scan.geometry).__name__,
         "grid": scan.grid,
         "detector": scan.detector,

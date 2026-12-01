@@ -64,7 +64,7 @@ def main() -> None:
         scan = tj.align(scan, fit="center").scan
     print("detector center:", scan.detector.center)
     middle = (rows.stop - rows.start) // 2
-    sinogram = np.asarray(scan.projections, np.float32)[:, middle]
+    sinogram = np.asarray(scan.projections[:, middle], np.float32)
     image = np.asarray(tj.reconstruct(scan, "fbp").volume, np.float32)[middle]
 
     style()

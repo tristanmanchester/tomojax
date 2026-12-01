@@ -131,7 +131,7 @@ def _noise(truth: np.ndarray, flat: np.ndarray) -> float:
 def test_a_flat_set_taken_through_an_obstruction_is_left_out() -> None:
     frames, truth, flat = _frames("first set shadowed")
     scan = frames.corrected()
-    error = np.asarray(scan.projections, np.float64) - truth
+    error = np.asarray(scan.held().projections, np.float64) - truth
     assert _rms(_by_position(frames) - truth) > 5 * _noise(truth, flat)
     assert _rms(error) < 1.25 * _noise(truth, flat)
     found = scan.corrections[0].found
@@ -144,7 +144,7 @@ def test_a_flat_set_taken_through_an_obstruction_is_left_out() -> None:
 def test_sets_that_differ_by_noise_or_level_stay_interpolated_by_position(case: str) -> None:
     frames, _, _ = _frames(case)
     scan = frames.corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections), _by_position(frames), atol=1e-5)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), _by_position(frames), atol=1e-5)
     assert scan.corrections[0].found == {"pixels_without_light": 0, "flat_weights_from_views": 0.0}
 
 
@@ -168,9 +168,10 @@ def test_structure_in_one_region_does_not_transfer_a_beam_wide_decay(unlit_margi
         )
     region = np.s_[:12, :, : COLS // 4]
     baseline = (
-        np.asarray(frames.corrected(flat_weights="position").projections)[region] - truth[region]
+        np.asarray(frames.corrected(flat_weights="position").held().projections)[region]
+        - truth[region]
     )
-    error = np.asarray(frames.corrected().projections)[region] - truth[region]
+    error = np.asarray(frames.corrected().held().projections)[region] - truth[region]
     assert abs(error.mean()) < 0.005
     assert _rms(error) < 0.6 * _rms(baseline)
 
@@ -178,7 +179,7 @@ def test_structure_in_one_region_does_not_transfer_a_beam_wide_decay(unlit_margi
 def test_sets_of_one_frame_have_no_measured_noise_and_stay_interpolated_by_position() -> None:
     frames, _, _ = _frames("first set shadowed", flats=1)
     scan = frames.corrected()
-    np.testing.assert_allclose(np.asarray(scan.projections), _by_position(frames), atol=1e-5)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), _by_position(frames), atol=1e-5)
     assert "flat_weights_from_views" not in scan.corrections[0].found
 
 
@@ -190,7 +191,7 @@ def test_structure_that_drifts_through_the_scan_is_followed_through_it() -> None
     assert found["flat_weights_from_views"] > 0.9
     np.testing.assert_allclose(found["later_flat_weight"], [0.0, 1.0], atol=0.05)
     assert found["flat_structure_unmatched"] < 2e-3
-    assert _rms(np.asarray(scan.projections, np.float64) - truth) < 1.1 * _noise(truth, flat)
+    assert _rms(np.asarray(scan.held().projections, np.float64) - truth) < 1.1 * _noise(truth, flat)
 
 
 def test_the_level_carries_across_an_edge_that_only_one_set_has() -> None:
@@ -199,7 +200,7 @@ def test_the_level_carries_across_an_edge_that_only_one_set_has() -> None:
     scan, (warning,) = _warnings(frames)
     assert "shadow covers both flat sets" in warning
     assert "clean flats" in warning and "flats=" in warning
-    error = np.asarray(scan.projections, np.float64) - truth
+    error = np.asarray(scan.held().projections, np.float64) - truth
     blended = _by_position(frames) - truth
     assert abs(blended[..., beyond].mean()) > 0.15
     assert abs(error[..., beyond].mean()) < 0.04
@@ -209,7 +210,7 @@ def test_the_level_carries_across_an_edge_that_only_one_set_has() -> None:
 def test_each_interval_between_three_sets_is_weighted_on_its_own() -> None:
     frames, truth, flat = _frames("clean", middle_set=True)
     scan = frames.corrected(views_per_batch=40)  # batches that straddle the middle set
-    error = np.asarray(scan.projections, np.float64) - truth
+    error = np.asarray(scan.held().projections, np.float64) - truth
     assert _rms(error) < 1.2 * _noise(truth, flat)
     np.testing.assert_allclose(scan.corrections[0].found["later_flat_weight"], [0.5, 0.5], atol=0.1)
 
@@ -217,11 +218,13 @@ def test_each_interval_between_three_sets_is_weighted_on_its_own() -> None:
 @pytest.mark.parametrize("middle_set", [False, True])
 def test_rows_corrected_alone_and_in_slabs_equal_the_whole_detector(middle_set: bool) -> None:
     frames, _, _ = _frames("edge", middle_set=middle_set)
-    whole = np.asarray(frames.corrected().projections)
+    whole = np.asarray(frames.corrected().held().projections)
     band = correction_preview(frames, (16, 24))
     np.testing.assert_allclose(band.after, whole[:, 16:24], atol=1e-5)
-    with_rings = np.asarray(frames.corrected(Rings()).projections)  # corrected in slabs of rows
-    staged = np.asarray(frames.corrected().corrected(Rings()).projections)
+    with_rings = np.asarray(
+        frames.corrected(Rings()).held().projections
+    )  # corrected in slabs of rows
+    staged = np.asarray(frames.corrected().corrected(Rings()).held().projections)
     np.testing.assert_allclose(with_rings, staged, atol=2e-4)
 
 
@@ -229,14 +232,17 @@ def test_views_sampled_in_several_batches_give_the_weights_of_one_batch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     frames, _, _ = _frames("first set shadowed")
-    whole = frames.corrected()
+    whole = frames.corrected().held()
     # Real detectors fill a batch with a few views; here 5 views make one.
     monkeypatch.setattr("tomojax.corrections._flat_weights._VIEW_BYTES", 5 * 4 * ROWS * COLS)
     batched = frames.corrected()
     assert batched.corrections[0].found == whole.corrections[0].found
     # Batches of another size sum in another order: equal to float32 rounding.
     np.testing.assert_allclose(
-        np.asarray(batched.projections), np.asarray(whole.projections), rtol=1e-5, atol=1e-6
+        np.asarray(batched.held().projections),
+        np.asarray(whole.held().projections),
+        rtol=1e-5,
+        atol=1e-6,
     )
 
 
@@ -244,7 +250,7 @@ def _warnings(frames: tj.Frames, **options: str) -> tuple[tj.Scan, list[str]]:
     """The corrected scan and the warnings a watching client (the worker, MCP) receives."""
     events: list[progress.Event] = []
     with progress.watch(events.append):
-        scan = frames.corrected(**options)  # pyright: ignore[reportArgumentType]
+        scan = frames.corrected(**options).held()  # pyright: ignore[reportArgumentType]
     notes = [e.message for e in events if isinstance(e, progress.Note) and e.level == "warning"]
     return scan, notes
 
@@ -252,7 +258,7 @@ def _warnings(frames: tj.Frames, **options: str) -> tuple[tj.Scan, list[str]]:
 def test_position_blends_the_flat_sets_by_position_alone_and_says_so() -> None:
     frames, _, _ = _frames("first set shadowed")
     scan, notes = _warnings(frames, flat_weights="position")
-    np.testing.assert_allclose(np.asarray(scan.projections), _by_position(frames), atol=1e-5)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), _by_position(frames), atol=1e-5)
     record = scan.corrections[0]
     assert record.settings["flat_weights"] == "position"
     assert record.found == {"pixels_without_light": 0}
@@ -333,7 +339,7 @@ def test_zero_photons_in_an_opaque_inclusion_do_not_corrupt_illuminated_rows() -
     raw[::3, 12:28, 50:77] = DARK
     scan = replace(frames, counts=raw).corrected()
     measured = raw > DARK
-    line = np.asarray(scan.projections)
+    line = np.asarray(scan.held().projections)
     assert np.isfinite(line).all()
     assert _rms(line[measured] - truth[measured]) < 0.012
 
@@ -357,7 +363,7 @@ def test_widespread_changing_specks_leave_a_narrow_reference_for_beam_growth() -
         flat_positions=np.repeat([0, VIEWS], FLATS),
     )
     ideal = -np.log((raw - DARK) / incident)
-    error = np.asarray(frames.corrected().projections) - ideal
+    error = np.asarray(frames.corrected().held().projections) - ideal
     assert abs(error[:16, :, : COLS // 2].mean()) < 0.005
 
 
@@ -390,7 +396,7 @@ def test_broad_shadow_and_changing_texture_have_distinct_observability(
         darks=np.full((2, ROWS, COLS), DARK, np.float32),
         flat_positions=np.repeat([0, VIEWS], 4),
     )
-    line = np.asarray(frames.corrected().projections)
+    line = np.asarray(frames.corrected().held().projections)
     # Both true objects lack the early flat's speckles. Constrain the
     # identifiable fine detail while allowing the unresolved broad offset.
     for obj in (truth, truth + chord):
@@ -420,7 +426,7 @@ def test_thin_truncated_sample_excludes_a_deep_full_width_shadow() -> None:
         flat_positions=np.repeat([0, VIEWS], FLATS),
     )
     ideal = -np.log((raw - DARK) / beam)
-    line = np.asarray(frames.corrected().projections)
+    line = np.asarray(frames.corrected().held().projections)
     assert _rms(line - ideal) < 0.4 * _rms(_by_position(frames) - ideal)
     assert np.min(line.mean(axis=(1, 2))) > -0.01
 
@@ -481,5 +487,5 @@ def test_sweep_tail_flat_estimate_against_the_incident_field(case: int, limit: f
         )
         scored = data["scored_rows"]
         ideal = -np.log(raw[:, scored] / incident[:, scored])
-        line = np.asarray(frames.corrected().projections)[:, scored]
+        line = np.asarray(frames.corrected().held().projections)[:, scored]
         assert _rms(line - ideal) < limit

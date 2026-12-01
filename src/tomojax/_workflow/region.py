@@ -148,9 +148,9 @@ def _focus_evidence(scan: Scan, voxel_budget: float) -> _Evidence:
     grid = _broad_grid(small, pitch, voxel_budget)
     window = (tukey(d.nv, 1)[:, None] * tukey(d.nu, 1)[None]).astype(np.float32)
     volume = np.asarray(
-        reconstruct_arrays("fbp", small.geometry, grid, small.detector, small.projections * window)[
-            0
-        ]
+        reconstruct_arrays(
+            "fbp", small.geometry, grid, small.detector, small.projections[:] * window
+        )[0]
     )
     xy = (np.arange(grid.nx) - (grid.nx - 1) / 2) * grid.vx
     disk = xy[:, None] ** 2 + xy[None, :] ** 2 < (d.nu * d.du / 4) ** 2
@@ -180,7 +180,7 @@ def _score_supports(scan: Scan, evidence: _Evidence) -> list[_Score]:
     pitch, span = grid.vz, grid.nz * grid.vz
     z = (np.arange(grid.nz) - (grid.nz - 1) / 2) * pitch
     center = pitch * round(evidence.height / pitch)
-    data, target = jnp.asarray(fit.projections), np.asarray(validation.projections)
+    data, target = jnp.asarray(fit.held().projections), np.asarray(validation.held().projections)
     sigma = (0, 1.5 * pitch / validation.detector.dv, 1.5 * pitch / validation.detector.du)
 
     def high(a: np.ndarray) -> np.ndarray:

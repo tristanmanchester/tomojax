@@ -211,7 +211,7 @@ The CLI prints shared corrections (such as `center` in native pixels or angles i
        candidate = scan.with_poses(table)
        volume = tj.reconstruct(candidate.selected(train), "fbp").volume
        error = np.asarray(tj.project(candidate.selected(test).geometry, volume))
-       error = error - np.asarray(scan.projections)[test]
+       error = error - scan.projections[test]
        rows = np.linspace(-1, 1, error.shape[1]).repeat(error.shape[2])
        basis = np.stack([np.ones_like(rows), rows], 1)
        flat = error.reshape(len(error), -1).T

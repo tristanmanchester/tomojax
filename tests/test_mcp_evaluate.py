@@ -419,6 +419,7 @@ def test_host_volume_projection_only_transfers_slabs(monkeypatch, geometry, inte
 
 def test_saved_scan_streamed_into_budgeted_partitions(tmp_path, monkeypatch):
     from tests.test_worker_adapters import trace_detector_reads
+    from tomojax.core.projections import ProjectionSource
 
     data = tj.simulate(size=8, n_views=24)
     path = tmp_path / "saved.nxs"
@@ -441,7 +442,7 @@ def test_saved_scan_streamed_into_budgeted_partitions(tmp_path, monkeypatch):
     def check_storage(scan, *args, **kwargs):
         assert isinstance(scan.projections, np.memmap)
         result = corrected(scan, *args, **kwargs)
-        assert isinstance(result.projections, np.memmap)
+        assert isinstance(result.projections, ProjectionSource)
         return result
 
     monkeypatch.setattr(tj.Scan, "corrected", check_storage)
@@ -477,7 +478,8 @@ def test_candidate_and_alignment_image_lifetimes(tmp_path, monkeypatch):
 
 
 def test_raw_partitions_stage_counts_and_only_transfer_bracketing_flats(tmp_path, monkeypatch):
-    import jax
+    from tomojax.core.projections import ProjectionSource
+    from tomojax.corrections import source
 
     scan = tj.simulate(size=8, n_views=24).scan
     positions = np.arange(24, dtype=float)
@@ -495,27 +497,25 @@ def test_raw_partitions_stage_counts_and_only_transfer_bracketing_flats(tmp_path
     plane = data[0].nbytes
     monkeypatch.setattr("tomojax._workflow.evaluation._PARTITION_BYTES", plane)
     monkeypatch.setattr("tomojax.corrections._engine._BATCH_BYTES", plane)
-    transfer = jax.device_put
+    first_pass = source.first_pass
     corrected = tj.Frames.corrected
+    transferred = []
 
-    def check_transfer(array, *args, **kwargs):
-        if isinstance(array, np.ndarray) and array.ndim == 3:
-            assert len(array) <= 2
-        return transfer(array, *args, **kwargs)
+    def check_flats(raw, a, b, t, scale, flats, *args, **kwargs):
+        np.testing.assert_array_equal(np.union1d(a, b), np.arange(len(flats)))
+        transferred.append(flats.nbytes)
+        return first_pass(raw, a, b, t, scale, flats, *args, **kwargs)
 
     def check_partition(frames, *steps):
         assert isinstance(frames.counts, np.memmap)
         result = corrected(frames, *steps)
-        assert isinstance(result.projections, np.memmap)
+        assert isinstance(result.projections, ProjectionSource)
         return result
 
-    def run(frames, *steps):
-        with monkeypatch.context() as transfers:
-            transfers.setattr(jax, "device_put", check_transfer)
-            return check_partition(frames, *steps)
-
-    monkeypatch.setattr(tj.Frames, "corrected", run)
+    monkeypatch.setattr(source, "first_pass", check_flats)
+    monkeypatch.setattr(tj.Frames, "corrected", check_partition)
     actual = evaluate(frames, tmp_path)
+    assert transferred and max(transferred) <= 2 * plane
     assert actual.scores[0]["mse"] == pytest.approx(reference.scores[0]["mse"], rel=3e-6)
 
 

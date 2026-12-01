@@ -76,7 +76,7 @@ def test_a_scan_band_equals_the_same_rows_corrected_then_binned(steps, binning):
         band.after, full.projections[:, rows[0] : rows[1]], rtol=1e-6, atol=1e-6
     )
     np.testing.assert_array_equal(
-        band.before, np.asarray(scan.projections)[:, rows[0] * binning : rows[1] * binning]
+        band.before, scan.projections[:, rows[0] * binning : rows[1] * binning]
     )
     assert band.domain == "line_integrals"
 

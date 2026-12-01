@@ -50,6 +50,7 @@ from tomojax import progress
 from tomojax.core.files import replaced_when_complete
 from tomojax.core.host_volume import mapped_storage
 from tomojax.core.input_files import check_checkpoint, publishing
+from tomojax.core.projections import ProjectionSource
 from tomojax.errors import Canceled, InvalidParameter
 
 if TYPE_CHECKING:
@@ -661,11 +662,20 @@ def _array_digest(value: _Array) -> str:
     """The shape, type and contents of an array, large ones by a sample of eight slices."""
     shape = tuple(value.shape)
     digest = hashlib.sha256(f"{shape}{np.dtype(value.dtype).str}".encode())
+    if isinstance(value, ProjectionSource) and value.size <= 4 * _SAMPLE:
+        # Match the stride of the flattened array even when a view ends mid-stride.
+        stride = max(1, value.size // _SAMPLE)
+        frame = math.prod(shape[1:])
+        for i in range(len(value)):
+            sampled = value[i].reshape(-1)[(-i * frame) % stride :: stride]
+            digest.update(np.ascontiguousarray(sampled).tobytes())
+        return digest.hexdigest()
     if not shape or math.prod(shape) <= 4 * _SAMPLE:
-        rows: list[object] = [value]
+        rows: Iterable[object] = (value,)
     else:
         count = min(shape[0], 8)
-        rows = [value[i] for i in sorted({(shape[0] - 1) * k // (count - 1) for k in range(count)})]
+        indices = np.linspace(0, shape[0] - 1, count, dtype=np.intp)
+        rows = (value[i] for i in indices.tolist())
     for row in rows:
         flat = _host(row).reshape(-1)
         digest.update(np.ascontiguousarray(flat[:: max(1, flat.size // _SAMPLE)]).tobytes())

@@ -52,7 +52,7 @@ def test_a_distortion_step_normalizes_first_and_is_recorded() -> None:
     step = RadialDistortion(center=(15.5, 11.5), coefficients=(1.01, -2e-4))
     scan = tj.Frames(counts, geometry, flats=np.broadcast_to(flat, (1, rows, cols))).corrected(step)
     unwarped = step.apply(jnp.asarray(transmission, jnp.float32))
-    np.testing.assert_allclose(scan.projections, -np.log(unwarped), rtol=2e-6, atol=2e-6)
+    np.testing.assert_allclose(scan.held().projections, -np.log(unwarped), rtol=2e-6, atol=2e-6)
     assert scan.corrections[1] == Correction(
         "radial_distortion", {"center": [15.5, 11.5], "coefficients": [1.01, -2e-4]}
     )

@@ -51,7 +51,7 @@ def prepare(raw: Path, work: Path) -> None:
 
     frames = tj.load_frames(raw)
     scan = frames.corrected()
-    np.save(work / "lines.npy", np.asarray(scan.projections, np.float32))
+    np.save(work / "lines.npy", np.asarray(scan.held().projections, np.float32))
     np.save(work / "angles.npy", np.asarray(scan.geometry.angles, np.float64))
     with h5py.File(raw) as source, h5py.File(work / "dx.h5", "w") as target:
         detector = source["entry/instrument/detector"]

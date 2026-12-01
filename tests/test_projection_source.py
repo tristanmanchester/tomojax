@@ -1,0 +1,159 @@
+"""Access to native rows, retained fits and actual eager/lazy reconstruction paths."""
+
+from dataclasses import dataclass
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import tomojax as tj
+from tomojax.core.projections import ProjectionSource
+from tomojax.corrections import Rings, Step, Zingers, correct_frames
+
+
+@dataclass(frozen=True, kw_only=True)
+class LoggedFrames:
+    data: np.ndarray
+    requests: list
+
+    first: int = 0
+
+    @property
+    def shape(self):
+        return self.data.shape
+
+    def window(self, rows, cols):
+        return LoggedFrames(data=self.data[:, rows, cols], requests=self.requests, first=rows.start)
+
+    def __getitem__(self, views):
+        indices = np.arange(len(self.data))[views]
+        self.requests.append((indices.tolist(), self.first, self.first + self.shape[1]))
+        return self.data[views]
+
+
+def test_reads_native_halos_and_fits_each_requested_row_once(monkeypatch):
+    geometry = tj.ParallelGeometry(
+        tj.Grid(12, 12, 9, 1, 1, 1), tj.Detector(12, 9, 1, 1), np.arange(24) * 7.5
+    )
+    counts = np.random.default_rng(42).integers(50, 200, (24, 9, 12), dtype=np.uint16)
+    raw = LoggedFrames(data=counts, requests=[])
+    fits = []
+    original = Rings.fit
+
+    def fit(step, pixels):
+        fits.append(pixels.shape)
+        return original(step, pixels)
+
+    monkeypatch.setattr(Rings, "fit", fit)
+    source = tj.Frames(raw, geometry, white_level=200).corrected(Zingers(), Rings()).projections
+    assert raw.requests == [] and fits == []
+    with pytest.raises(TypeError, match=r"scan.held\(\)"):
+        np.asarray(source)
+    first = source.views(np.array([7, 3, 7]), 2, 5)
+    assert fits == [(24, 3, 12)]
+    assert all(lo == 1 and hi == 6 for _, lo, hi in raw.requests)
+    second = source.views(np.array([3, 7]), 4, 6)
+    assert fits == [(24, 3, 12), (24, 1, 12)]
+    np.testing.assert_array_equal(first[[1, 0], -1], second[:, 0])
+
+
+def test_binning_and_cropping_bound_each_native_read():
+    from tomojax.corrections.source import binned_source
+
+    data = np.arange(11 * 8 * 12, dtype=np.float32).reshape(11, 8, 12)
+
+    def read(ids, first, stop):
+        assert len(ids) * (stop - first) <= 2 * 8
+        return data[ids, first:stop]
+
+    source = ProjectionSource(data.shape, read, batch=2)
+    crop = source.subset(slice(None), slice(1, 7), slice(2, 10))
+    result = binned_source(crop, 2).rows(0, 3)
+    expected = data[:, 1:7, 2:10].reshape(11, 3, 2, 4, 2).mean((2, 4))
+    np.testing.assert_array_equal(result, expected)
+
+
+def test_transmission_fit_and_overlapping_partial_counts_are_recorded_once():
+    @dataclass(frozen=True)
+    class RemoveMean(Step):
+        domain = "transmission"
+        whole_rows = True
+
+        def fit(self, rows):
+            return jnp.mean(rows, axis=0)
+
+        def apply_fit(self, batch, fit):
+            return batch - fit
+
+    counts = np.arange(6 * 5 * 8, dtype=np.float32).reshape(6, 5, 8)
+    geometry = tj.ParallelGeometry(
+        tj.Grid(8, 8, 5, 1, 1, 1), tj.Detector(8, 5, 1, 1), np.arange(6) * 30
+    )
+    frames = tj.Frames(counts, geometry, white_level=256, linear_limit=(200, "camera"))
+    scan = frames.corrected(RemoveMean())
+    source = scan.projections
+    source.views(np.array([1, 1]), 1, 3)
+    source.rows(0, 3)
+    assert "nonpositive_transmission" not in scan.corrections[-1].found
+    source.rows(2, 5)
+    expected = correct_frames(
+        counts,
+        flats=None,
+        darks=None,
+        flat_positions=None,
+        white_level=256,
+        steps=(RemoveMean(),),
+        epsilon=1e-6,
+        linear_limit=(200, "camera"),
+    )
+    assert scan.corrections == expected.records
+    np.testing.assert_allclose(scan.held().projections, expected.projections, atol=1e-6)
+    assert scan.corrections == expected.records
+
+
+@pytest.mark.parametrize("kind", ["parallel", "cone", "lamino"])
+def test_direct_volume_and_joint_fit_match_eager_calibration(kind, monkeypatch, tmp_path):
+    simulated = tj.simulate("cube", geometry=kind, size=16, n_views=36, translation_sigma=0.25)
+    geometry = simulated.scan.geometry
+    counts = 1024 * np.exp(-0.1 * np.asarray(simulated.scan.projections))
+    frames = tj.Frames(counts, geometry, white_level=1024)
+    scan = frames.corrected(Zingers(), Rings())
+    reference = correct_frames(
+        counts,
+        flats=None,
+        darks=None,
+        flat_positions=None,
+        white_level=1024,
+        steps=(Zingers(), Rings(geometry)),
+        epsilon=1e-6,
+    )
+    eager = tj.Scan(reference.projections, geometry)
+
+    def unexpected_hold(*args, **kwargs):
+        pytest.fail("one-pass consumer requested a held projection stack")
+
+    monkeypatch.setattr(ProjectionSource, "held", unexpected_hold)
+    tj.save(tmp_path / "corrected.nxs", scan)
+    np.testing.assert_allclose(
+        tj.load(tmp_path / "corrected.nxs").projections, eager.projections, atol=1e-6
+    )
+    # The worker also accepts the projections member as input to the matched transpose.
+    adjoint = frames.corrected(Zingers(), Rings(), views_per_batch=7)
+    np.testing.assert_allclose(
+        tj.backproject(geometry, adjoint.projections),
+        tj.backproject(geometry, eager.projections),
+        rtol=2e-5,
+        atol=2e-6,
+    )
+    for method in ("fbp", "fourier") if kind == "parallel" else ("fbp",):
+        expected = np.asarray(tj.reconstruct(eager, method).volume)
+        actual = np.asarray(tj.reconstruct(scan, method).volume)
+        contrast = np.ptp(np.percentile(expected, [1, 99]))
+        assert np.max(np.abs(actual - expected)) <= 0.001 * contrast
+    settings = dict(fit="translations", iterations=2, image_iterations=3)
+    actual = tj.align(scan, **settings).poses
+    expected = tj.align(eager, **settings).poses
+    delta = (actual[:, 3:5] - expected[:, 3:5]) / (scan.detector.du, scan.detector.dv)
+    assert np.sqrt(np.mean(np.sum(delta**2, axis=1))) <= 0.01
+    jax.clear_caches()

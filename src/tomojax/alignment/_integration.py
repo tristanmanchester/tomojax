@@ -13,6 +13,7 @@ from tomojax.alignment._joint._disturbance import disturbed_report
 from tomojax.alignment._joint._fit import FitSchedule, fit_poses, fit_schedule
 from tomojax.alignment._joint._parameters import parse_fit
 from tomojax.core.geometry.cone import cone_parts, segments_of
+from tomojax.core.projections import ProjectionSource
 from tomojax.geometry import ParallelGeometry
 
 if TYPE_CHECKING:
@@ -43,7 +44,9 @@ def trajectory_positions(positions: np.ndarray | None, segments: np.ndarray) -> 
 
 
 def initial_center_change(
-    geometry: ScanGeometry, projections: np.ndarray | jax.Array, positions: np.ndarray | None
+    geometry: ScanGeometry,
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    positions: np.ndarray | None,
 ) -> float:
     """Measure the starting correction in native pixels using opposing ray constraints."""
     if type(geometry) is not ParallelGeometry or geometry.detector_roll:

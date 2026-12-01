@@ -49,7 +49,7 @@ def test_a_raw_nxtomo_file_becomes_a_scan_that_records_its_corrections(tmp_path,
     assert _preprocess(tmp_path / "raw.nxs", "-o", out, "--binning", binning) == 0
     scan = tj.load(tmp_path / "scan.nxs")
     np.testing.assert_allclose(
-        np.asarray(scan.projections)[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
+        np.asarray(scan.held().projections)[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
     )
     np.testing.assert_allclose(scan.angles, [0.0, 90.0])
     binned = ["binned"] if binning > 1 else []
@@ -98,7 +98,7 @@ def test_another_scans_file_supplies_its_flats_and_darks(tmp_path: Path) -> None
     )
     assert len(borrowed.flats) == len(borrowed.darks) == 1
     np.testing.assert_allclose(
-        np.asarray(borrowed.corrected().projections)[:, 0, 0], expected, rtol=1e-6
+        np.asarray(borrowed.corrected().held().projections)[:, 0, 0], expected, rtol=1e-6
     )
     out = tmp_path / "corrected.nxs"
     other = tmp_path / "other.nxs"
@@ -160,7 +160,7 @@ def test_views_and_a_detector_block(tmp_path: Path) -> None:
     out = tmp_path / "part.nxs"
     assert _preprocess(tmp_path / "raw.nxs", "-o", out, "--views", "1", "--crop", "0:1,0:1") == 0
     scan = tj.load(out)
-    np.testing.assert_allclose(np.asarray(scan.projections), [[[-np.log(0.8)]]], rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(scan.held().projections), [[[-np.log(0.8)]]], rtol=1e-6)
     np.testing.assert_allclose(scan.angles, [90.0])
     assert (scan.detector.nu, scan.detector.nv, scan.detector.center) == (1, 1, (9.0, 18.5))
     del scan  # Release the open destination before checking the out-of-bounds view range.
@@ -189,7 +189,7 @@ def test_steps_from_the_command_line(tmp_path: Path, rings: bool) -> None:
         assert scan.corrections[3].settings == {"mirror_axis": (nu - 1) / 2, "views": 512}
         names.remove("rings")
     assert names == ["flat_dark", "zingers", "log", "reject_views"]
-    assert np.isfinite(np.asarray(scan.projections)).all()
+    assert np.isfinite(np.asarray(scan.held().projections)).all()
 
 
 def test_correct_on_a_dataset_takes_only_its_line_integral_steps(tmp_path, capsys):

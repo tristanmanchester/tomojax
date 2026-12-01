@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.projections import ProjectionSource
 from tomojax.wire.resources import Placement, Snapshot
 
 if TYPE_CHECKING:
@@ -125,7 +126,7 @@ def raw_slab_storage(
 def inversion_storage(
     cfg: MethodConfig,
     geometry: ScanGeometry,
-    data: np.ndarray | jax.Array,
+    data: np.ndarray | jax.Array | ProjectionSource,
     snapshot: tuple[Snapshot, ...],
     *,
     warm_start: bool,
@@ -133,6 +134,8 @@ def inversion_storage(
     """Estimate host and device bytes from the arrays and the current placement policy."""
     grid, detector = geometry.grid, geometry.detector
     views, rows, cols = map(int, data.shape)
+    if isinstance(data, ProjectionSource):
+        data = np.broadcast_to(np.float32(0), data.shape)
     hosts = data.nbytes
     projections = 4 * views * rows * cols
     devices = tuple(dict.fromkeys(s.device for s in snapshot))
@@ -328,3 +331,25 @@ def _recon_bytes(
             return (4 + 4 * (config.tv_weight != 0)) * volume + 2 * projections
         case "fbp" | "fourier":
             return volume + 2 * projections
+
+
+def hold_measurements(
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    cfg: MethodConfig,
+    grid: Grid,
+    *,
+    host_output: bool,
+) -> np.ndarray | jax.Array:
+    """Hold corrected data once when the repeated-pass solver has requested it."""
+    if not isinstance(projections, ProjectionSource):
+        return projections
+    from ._fbp_storage import first_device
+    from ._host_arrays import check_measurements
+
+    size = _recon_bytes(cfg, 4 * math.prod(grid.shape), projections.nbytes, grid, projections.shape)
+    with first_device(cfg):
+        data = projections.held(
+            device_bytes=None if host_output or getattr(cfg, "stream", False) else size
+        )
+    check_measurements(data, cfg.method)
+    return data

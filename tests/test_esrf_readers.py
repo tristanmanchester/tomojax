@@ -85,7 +85,7 @@ def test_edf_acquisition_metadata_calibration_and_lazy_windows(tmp_path, capsys,
     )
     _check_inspection(metadata, frames, tmp_path / "previews", capsys, missing_angles=True)
     scan = frames.corrected()
-    np.testing.assert_allclose(scan.projections, 0.2, atol=2e-7)
+    np.testing.assert_allclose(scan.held().projections, 0.2, atol=2e-7)
     np.testing.assert_allclose(scan.detector.du, 0.0125)
     np.testing.assert_array_equal(scan.angles, [0, -45, -90, -135])
     # XML discovery uses content too, without needing the original suffix/name.
@@ -167,7 +167,7 @@ def test_bliss_raw_sequence_units_keys_and_virtual_pixels(tmp_path, capsys, rota
     _check_inspection(path, frames, tmp_path / "previews", capsys)
     scan = frames.corrected()
     # Dark 10, flat 110: each view's own pixels, in acquisition order.
-    np.testing.assert_allclose(scan.projections, -np.log((pixels - 10) / 100), rtol=1e-6)
+    np.testing.assert_allclose(scan.held().projections, -np.log((pixels - 10) / 100), rtol=1e-6)
     np.testing.assert_array_equal(scan.angles, [0, -45, -90, -135])
     meta = frames.source.geometry_metadata["acquisition"]
     assert meta["sample_detector_distance"] == 130
@@ -216,7 +216,7 @@ def test_pyhst_file_owns_geometry_calibrations_and_projection_sampling(tmp_path)
     np.testing.assert_array_equal(frames.flat_positions, [0, 4])
     np.testing.assert_array_equal(frames.view_positions, [0, 2])
     np.testing.assert_allclose(
-        tj.load(path).projections, np.broadcast_to(q, (2, *shape)), atol=2e-7
+        tj.load(path).held().projections, np.broadcast_to(q, (2, *shape)), atol=2e-7
     )
     path.write_text(path.read_text().replace("'N'", "'Y'"))
     assert tj.load_frames(path).geometry.grid.vol_center == (0, 0, -0.015)

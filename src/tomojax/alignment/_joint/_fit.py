@@ -31,6 +31,7 @@ from tomojax.alignment._config import AlignConfig, resolve_align_config
 from tomojax.core.devices import announce
 from tomojax.core.geometry.base import Detector, Grid, grid_volume_origin
 from tomojax.core.host_volume import release_planes
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import scaled_images
 from tomojax.core.validation import validate_physical_poses
 from tomojax.recon.fista_tv import resolve_tv_metric, voxel_noise_weight
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import ArrayLike
 
-    from ._noise import ProjectionSource
+    from ._noise import ProjectionSource as ViewReader
     from ._parameters import CalibrationCorrections
     from ._refine import RefinementRecord
     from ._report import AlignmentReport
@@ -158,7 +159,7 @@ def _padded(grid: Grid, bins: Sequence[int], margin: float) -> tuple[Grid, int]:
 
 
 def _read(
-    measured: ProjectionSource,
+    measured: ViewReader,
     bins: Sequence[int],
     views_per_batch: int = 16,
     *,
@@ -423,7 +424,7 @@ def fit_schedule(
 
 
 def _calibrated_levels(
-    measured: np.ndarray | jax.Array,
+    measured: np.ndarray | jax.Array | ProjectionSource,
     bins: Sequence[int],
     config: AlignConfig,
     positions: ArrayLike | None,
@@ -475,10 +476,16 @@ def _physical_frame(
 
 
 def _fit_inputs(
-    projections: ArrayLike | jax.Array, nominal_poses: ArrayLike | jax.Array, detector: Detector
-) -> tuple[np.ndarray | jax.Array, np.ndarray]:
+    projections: ArrayLike | jax.Array | ProjectionSource,
+    nominal_poses: ArrayLike | jax.Array,
+    detector: Detector,
+) -> tuple[np.ndarray | jax.Array | ProjectionSource, np.ndarray]:
     """Read the projection stack without copying it and validate the matching pose table."""
-    y0 = projections if isinstance(projections, jax.Array) else np.asanyarray(projections)
+    y0 = (
+        projections
+        if isinstance(projections, jax.Array | ProjectionSource)
+        else np.asanyarray(projections)
+    )
     poses = np.asarray(nominal_poses, np.float32)
     if y0.ndim != 3 or y0.shape[1:] != (detector.nv, detector.nu):
         raise ValueError("projection shape does not match the detector")
@@ -503,7 +510,7 @@ def _fit_detector(
 
 
 def fit_poses(
-    projections: ArrayLike | jax.Array,
+    projections: ArrayLike | jax.Array | ProjectionSource,
     nominal_poses: ArrayLike | jax.Array,
     grid: Grid,
     detector: Detector,

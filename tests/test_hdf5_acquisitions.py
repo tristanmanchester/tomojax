@@ -46,7 +46,7 @@ def test_data_exchange_preserves_syrmep_units_and_leaves_an_unrecorded_center_at
     ).corrected()
     assert scan.detector == detector
     assert scan.projections.shape == (2, detector.nv, 4) and scan.grid.nz == detector.nv
-    np.testing.assert_allclose(scan.projections, np.log(2), atol=1e-7)
+    np.testing.assert_allclose(scan.held().projections, np.log(2), atol=1e-7)
 
 
 def test_external_nxtomo_entry_and_explicit_angle_path_keep_calibration_order(tmp_path):

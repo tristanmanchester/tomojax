@@ -55,7 +55,7 @@ def load_case(args: argparse.Namespace) -> tuple[Any, Any, np.ndarray]:
     else:
         grid = None
     frames = tj.load_frames(args.path, darks=0, grid=grid)
-    scan = frames.corrected(binning=4 if args.case == "cuo" else 2)
+    scan = frames.corrected(binning=4 if args.case == "cuo" else 2).held()
     if grid is None:
         # The output grid is the scan's native grid at a quarter of its sampling;
         # the binned scan's own grid is already coarser.

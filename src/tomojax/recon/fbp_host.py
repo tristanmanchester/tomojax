@@ -49,6 +49,8 @@ from .types import ReconstructionSlab
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+    from tomojax.core.projections import ProjectionSource
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FBPHostConfig:
@@ -215,7 +217,7 @@ class _VolumeWriter:
                 self.pool.shutdown(wait=True, cancel_futures=True)
 
 
-def _output_memory(projections: np.ndarray | jax.Array, poses: jax.Array) -> int:
+def _output_memory(projections: np.ndarray | jax.Array | ProjectionSource, poses: jax.Array) -> int:
     """Budget the device that will actually produce a resident-input slab.
 
     Host input follows the pose/default device. Resident input is reconstructed
@@ -234,7 +236,7 @@ def fbp_host(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSource,
     *,
     config: FBPHostConfig | None = None,
     out: np.ndarray | None = None,
@@ -380,7 +382,7 @@ def _general_slabs(
     poses: jnp.ndarray,
     grid: Grid,
     detector: Detector,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSource,
     cfg: FBPConfig,
     output: np.ndarray,
     backend: str,

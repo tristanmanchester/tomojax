@@ -10,20 +10,13 @@ and steps on line integrals. `tomojax.Scan.corrected(*steps)` runs line-integral
 that is already corrected. Views are corrected on the device a batch at a time.
 Each step is recorded in `Scan.corrections` and saved with the scan.
 
-HDF5 and TIFF sample and calibration frames stay lazy until correction, so
-`Frames.cropped` reads only that detector window of all three. Unfiltered HDF5
-frames (chunked or contiguous, including external links) are read at their stored
-byte offsets with up to 32 parallel positional reads in blocks of at least 256 MiB,
-with chunk offsets cached while the file size and modification time stay unchanged.
-Flat and dark means accumulate in float64 across row bands on up to 8 CPU threads.
-Batches of views and slabs of rows run four at a time on every GPU of the run
-(each local GPU, or the devices `tomojax.core.devices.sharing` names), and each
-device keeps the bracketing flat sets while consecutive batches share them.
-A corrected stack larger than the host's memory is kept in a temporary file,
-written and read with positional file I/O while the corrections run and mapped
-only when the scan is returned: on a parallel file system, writing through a
-mapping is ten times slower, and writing a file the process also maps is half
-as fast. On the CPU, batches run one at a time.
+A corrected scan retains the original acquisition. Read a half-open detector
+band with `scan.projections.rows(first, stop)`, or a batch of frames with
+`scan.projections.views(slice(first, stop))`. The first request fits the
+calibration, including the sampled views used to weight multiple flat sets.
+Subsequent requests share that fit. HDF5 and TIFF readers can select native
+detector windows. Flat and dark means accumulate in float64.
+
 A pixel whose flat does
 not exceed the dark by `epsilon` and three standard errors of their means (or
 whose calibration is not finite) is unmeasured. Interior gaps are interpolated
@@ -32,19 +25,19 @@ or the log; pixels outside the row's measured span take no absorption. The
 `flat_dark` record counts unmeasured pixels. Interpolation cannot recover features
 narrower than the missing span.
 
-`Frames.corrected(..., binning=f)` averages blocks of the corrected line
-integrals on the device, so no unbinned stack reaches the host.
+`Frames.corrected(..., binning=f)` averages complete blocks of the corrected
+line integrals. Zingers reads the extra detector rows required by its median
+filter. BeamHardening acts pixel by pixel. Rings fits offsets and responses
+over the views of each requested row and reuses them on overlapping reads.
+Paganin needs a complete detector image and reads it in view batches.
+RejectViews makes one pass for per-view statistics so the scan has the
+correct geometry as soon as it is returned. Acquisition-wide counts in the
+correction record appear once every contributing detector row has been read.
 
-A step that needs every view of a detector row (`Rings`) runs in two passes.
-The first reads blocks of rows, a megabyte or more of each view at a time, and
-fits what the step needs on slabs of them; it writes nothing. The second
-corrects batches of views with that fit and writes each batch whole, which is
-how the stack is stored: on a parallel file system, writing a view-major
-stack a slab of rows at a time is several times slower. When only whole-row
-steps follow the flat and dark fields and the source reads row windows cheaply
-(NumPy, uncompressed TIFF, unfiltered HDF5), both passes read the raw counts
-and no uncorrected stack is kept; otherwise the steps before the whole-row
-step correct a stack first, and both passes read it.
+Use `scan.held().projections` when you need the full corrected array. It
+streams into RAM or an unlinked temporary file. Iterative reconstruction
+requests a hold and can keep it on the GPU when its working set fits.
+Saving a corrected scan streams the projections into the output file.
 
 `tomojax correct` is a thin layer over these: its options build the same
 steps.
@@ -70,8 +63,8 @@ Also exported:
   rows and an `apply_fit` correcting any views of those rows; a step that
   selects views has a `statistic` and a `select`.
 - `Correction`: the record of one step, its `settings` and what it `found`.
-- `correct_frames` and `correct_projections`: the array-level engines behind
-  `Frames.corrected` and `Scan.corrected`, returning a `Corrected` (the line
+- `correct_frames` and `correct_projections`: eager array-level entry points
+  returning a `Corrected` (the line
   integrals, the records and the indices of the views kept).
 
 See the [quickstart](../../../docs/quickstart.md#correct-raw-detector-frames)

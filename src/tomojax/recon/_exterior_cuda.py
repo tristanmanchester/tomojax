@@ -116,8 +116,9 @@ class DeviceRows:
             horizontal = (
                 self.cp.rot90(self.buffer, -self.turns, axes=(1, 2)) if self.turns else self.buffer
             )
-            horizontal[part, rows] = block
-            self.removed += self.cp.sum(self.cp.asarray(block), dtype=np.float64)
+            values = self.cp.asarray(block)
+            horizontal[part, rows] = values
+            self.removed += self.cp.sum(values, dtype=np.float64)
 
     def result(self) -> tuple[jax.Array | None, float]:
         if self.buffer is None:

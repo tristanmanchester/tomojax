@@ -35,7 +35,7 @@ from tomojax.core.host_volume import (
     mapped,
     store,
 )
-from tomojax.core.registration import correction_images
+from tomojax.core.registration import preview_sinograms
 
 from ._batches import (
     HostCopies,
@@ -202,7 +202,7 @@ def correct_frames(
         linear_limit=linear_limit,
     )
     first = 0 if output_rows is None else output_rows[0]
-    _preview_sinograms(counts, result.projections, result.kept, binning, "counts", first)
+    preview_sinograms(counts, result.projections, result.kept, binning, "counts", first)
     return result
 
 
@@ -357,26 +357,8 @@ def correct_projections(
     )
     out = mapped(out)
     if steps:
-        _preview_sinograms(projections, out, kept, 1, "line_integrals", 0)
+        preview_sinograms(projections, out, kept, 1, "line_integrals", 0)
     return Corrected(out, records, kept)
-
-
-def _preview_sinograms(
-    before: CalibrationFrames,
-    after: np.ndarray,
-    kept: np.ndarray,
-    factor: int,
-    domain: str,
-    first: int,
-) -> None:
-    if progress.previewing():
-        with progress.task("correction", "central sinograms", None, ""):
-            progress.preview(
-                partial(
-                    correction_images, before, after, kept, factor, domain, first_output_row=first
-                ),
-                final=True,
-            )
 
 
 def frame_batch_size(views: int, rows: int, cols: int, steps: Sequence[Step]) -> int:
@@ -439,7 +421,7 @@ def _first_pass(
     transmission_fits, line_fits = fits[: len(transmission_steps)], fits[len(transmission_steps) :]
     x = raw.astype(jnp.float32)
     # Recorded counts above the camera's stated linear range: counted, never changed.
-    above = jnp.sum(x > limit)
+    above = jnp.sum(x > limit, axis=2)
     for step in counts_steps:
         x = step.apply(x)
     weight = t[:, None, None]
@@ -458,16 +440,16 @@ def _first_pass(
         transmission = _interpolate_unmeasured(transmission, usable)
     transmission = run_steps(transmission, transmission_steps, transmission_fits)
     if not take_log:
-        return transmission, jnp.asarray(0), jnp.asarray(0), above
+        return transmission, jnp.zeros_like(above), jnp.asarray(0), above
     return (
-        *_log_transmission(
+        *log_transmission(
             transmission, epsilon=epsilon, line_steps=line_steps, factor=factor, fits=line_fits
         ),
         above,
     )
 
 
-first_pass = jax.jit(
+first_pass: Callable[..., tuple[jax.Array, jax.Array, jax.Array, jax.Array]] = jax.jit(
     _first_pass,
     static_argnames=(
         "epsilon",
@@ -488,7 +470,6 @@ def run_steps(batch: jax.Array, steps: Sequence[Step], fits: Sequence[Fit | None
     return batch
 
 
-@partial(jax.jit, static_argnames=("epsilon", "line_steps", "factor"))
 def _log_transmission(
     transmission: jax.Array,
     *,
@@ -502,11 +483,16 @@ def _log_transmission(
     Non-finite results are counted, not replaced: an unknown measurement is not
     zero absorption, and the batch loops reject them.
     """
-    nonpositive = jnp.sum(transmission <= 0)
+    nonpositive = jnp.sum(transmission <= 0, axis=2)
     p = -jnp.log(jnp.maximum(transmission, epsilon))
     p = run_steps(p, line_steps, (None,) * len(line_steps) if fits is None else fits)
     bad = jnp.sum(~jnp.isfinite(p))
     return (mean_detector_pixels(p, factor) if factor > 1 else p), nonpositive, bad
+
+
+log_transmission: Callable[..., tuple[jax.Array, jax.Array, jax.Array]] = jax.jit(
+    _log_transmission, static_argnames=("epsilon", "line_steps", "factor")
+)
 
 
 def _interpolate_unmeasured(transmission: jax.Array, usable: jax.Array) -> jax.Array:
@@ -587,7 +573,7 @@ def correct_view_batches(
             held.flats, held.dark, held.usable, weights=held.weights, fill_gaps=fill_gaps,
             fits=held.fits, **settings,
         )  # fmt: skip
-        found = [int(b) for b in done[1:]]
+        found = [int(b.sum()) for b in done[1:]]
         copies.into(out[start:stop], done[0])
         reject_nonfinite(found[1], start, stop)
         return found
@@ -633,7 +619,7 @@ def log_batches(
     batch = views_per_batch or frame_batch_size(views, rows, cols, steps)
 
     def run(values: np.ndarray) -> tuple[jax.Array, ...]:
-        return _log_transmission(
+        return log_transmission(
             upload_host(values, current_device()), epsilon=epsilon, line_steps=steps
         )
 

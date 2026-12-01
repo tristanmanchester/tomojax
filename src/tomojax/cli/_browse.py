@@ -142,6 +142,22 @@ def indexed(storage: Storage, data: Any) -> Array:
 
 
 def pixels(data: Any, ranges: tuple[range, ...]) -> np.ndarray:
+    from tomojax.core.projections import ProjectionSource
+
+    if isinstance(data, ProjectionSource):
+        views, rows, cols = ranges
+        out = np.empty(tuple(map(len, ranges)), data.dtype)
+        column = slice(cols.start, cols.stop, cols.step)
+        for start in range(0, len(views), data.batch):
+            at = slice(start, start + data.batch)
+            group = views[at]
+            batch = slice(group.start, group.stop, group.step)
+            if rows.step == 1:
+                out[at] = data.views(batch, rows.start, rows.stop)[:, :, column]
+            else:
+                for index, row in enumerate(rows):
+                    out[at, index] = data.views(batch, row, row + 1)[:, 0, column]
+        return out
     if windowed(data):
         return frame_pixels(data, ranges, READ_BYTES)
     keys = tuple(slice(r.start, r[-1] + 1, r.step) for r in ranges)

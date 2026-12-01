@@ -133,7 +133,7 @@ class tomojax.Reconstruction(
 class tomojax.RegionEstimate(scan: 'Scan', info: 'Mapping[str, object]') -> None
     .grid
 class tomojax.Scan(
-        projections: 'np.ndarray | jax.Array',
+        projections: 'np.ndarray | jax.Array | ProjectionSource',
         geometry: 'ScanGeometry',
         name: 'str' = 'sample',
         corrections: 'tuple[Correction, ...]' = (),
@@ -162,6 +162,7 @@ class tomojax.Scan(
         name: 'str' = 'sample',
     ) -> 'Scan'
     .grid
+    .held(self) -> 'Scan'
     .poses
     .selected(self, views: 'slice | Sequence[int] | np.ndarray') -> 'Scan'
     .to_astra(self) -> 'tuple[np.ndarray, dict[str, Any], dict[str, Any]]'
@@ -187,7 +188,7 @@ def tomojax.align(
     ) -> 'Alignment'
 def tomojax.backproject(
         geometry: 'ScanGeometry',
-        projections: 'np.ndarray | _typed_arrays.JaxArray',
+        projections: 'np.ndarray | _typed_arrays.JaxArray | ProjectionSource',
         *,
         grid: 'Grid | None' = None,
         devices: 'Device | Sequence[Device] | None' = None,
@@ -848,7 +849,7 @@ def tomojax.recon.fbp_host(
         geometry: 'Geometry',
         grid: 'Grid',
         detector: 'Detector',
-        projections: 'np.ndarray | jax.Array',
+        projections: 'np.ndarray | jax.Array | ProjectionSource',
         *,
         config: 'FBPHostConfig | None' = None,
         out: 'np.ndarray | None' = None,
@@ -865,7 +866,7 @@ def tomojax.recon.fdk_host(
         geometry: 'Geometry',
         grid: 'Grid',
         detector: 'Detector',
-        projections: 'np.ndarray',
+        projections: 'np.ndarray | ProjectionSource',
         *,
         config: 'FDKHostConfig | None' = None,
         out: 'np.ndarray | None' = None,
@@ -885,7 +886,7 @@ def tomojax.recon.fourier(
         geometry: 'ScanGeometry',
         grid: 'Grid',
         detector: 'Detector',
-        projections: 'np.ndarray',
+        projections: 'np.ndarray | ProjectionSource',
         *,
         config: 'FourierConfig | None' = None,
         out: 'np.ndarray | None' = None,

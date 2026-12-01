@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.projections import ProjectionSource
 from tomojax.geometry.coverage import detector_axes, horizontal_detector
 
 if TYPE_CHECKING:
@@ -141,7 +142,7 @@ class DetectorRows:
 
     def parallel_band(
         self,
-        projections: np.ndarray | jax.Array,
+        projections: np.ndarray | jax.Array | ProjectionSource,
         first: int,
         stop: int,
         *,
@@ -159,7 +160,11 @@ class DetectorRows:
             # Native is a row band in the measured array; slicing after a full
             # permutation requires its offset along the permuted axis.
             k = -int(self.roll // 90)
-            if native == 0 and projections.shape[1] == self.measured.nv:
+            if (
+                not isinstance(projections, ProjectionSource)
+                and native == 0
+                and projections.shape[1] == self.measured.nv
+            ):
                 return np.rot90(projections, k=k, axes=(1, 2))[:, first:stop]
         wide = self.filter_detector(exterior)
         result = host_array((projections.shape[0], stop - first, wide.nu))
@@ -252,7 +257,10 @@ class RowSamples:
         ]
 
     def read(
-        self, frames: np.ndarray | jax.Array, offset: int, views: NDArray[np.int64] | None = None
+        self,
+        frames: np.ndarray | jax.Array | ProjectionSource,
+        offset: int,
+        views: NDArray[np.int64] | None = None,
     ) -> Float32Array:
         rows = self.taps(self.v - offset, frames.shape[1])
         columns = self.taps(self.u, frames.shape[2])

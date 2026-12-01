@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
+import jax
 import numpy as np
 
 from tomojax._data import FrameStack
@@ -16,16 +17,51 @@ from ._validation import positive_finite
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from tomojax._typed_arrays import Device
+
     from ._engine import Corrected
     from ._records import Correction
     from ._steps import Step
 
 
-def check_calibration_layout(frames: Any) -> None:
+class _CalibrationLayout(Protocol):
+    """The detector arrays and acquisition metadata needed to prepare flat fields."""
+
+    @property
+    def counts(self) -> CalibrationFrames: ...
+
+    @property
+    def flats(self) -> CalibrationFrames | None: ...
+
+    @property
+    def darks(self) -> CalibrationFrames | None: ...
+
+    @property
+    def flat_positions(self) -> np.ndarray | None: ...
+
+    @property
+    def white_level(self) -> float | None: ...
+
+    @property
+    def exposure_times(self) -> np.ndarray | float | None: ...
+
+    @property
+    def flat_exposure_times(self) -> np.ndarray | float | None: ...
+
+    @property
+    def views(self) -> int: ...
+
+
+def check_calibration_layout(frames: _CalibrationLayout) -> None:
     """Check calibration dimensions and exposure metadata before reading any counts."""
-    for name in ("flats", "darks"):
-        if (stack := getattr(frames, name)) is not None:
-            check_stack(stack, frames.counts.shape[1:], name)
+    _, rows, cols = frames.counts.shape
+    for name, stack in (("flats", frames.flats), ("darks", frames.darks)):
+        if stack is not None:
+            check_stack(stack, (rows, cols), name)
+    if frames.flat_positions is not None and frames.flats is not None:
+        where = np.asarray(frames.flat_positions, np.float64)
+        if where.shape != (len(frames.flats),) or not np.isfinite(where).all():
+            raise ValueError("flat_positions needs one finite position per flat frame")
     if frames.white_level is not None:
         _ = positive_finite(frames.white_level, "white_level")
     _ = exposure_scales(
@@ -51,6 +87,10 @@ class Calibration(NamedTuple):
     records: tuple[Correction, ...]
     interpolation: tuple[np.ndarray, ...]
     view_scales: np.ndarray
+
+    def device_interpolation(self, device: Device) -> tuple[jax.Array, ...]:
+        """Upload each view's bracketing sets, blend and exposure factor."""
+        return tuple(jax.device_put(v, device) for v in self.interpolation)
 
     def correct(
         self,
@@ -136,7 +176,7 @@ def exposure_scales(
         raise ValueError(
             "Exposure correction needs both exposure_times=... and flat_exposure_times=..."
         )
-    rates = []
+    rates: list[np.ndarray] = []
     for name, value, count in (
         ("exposure_times", sample, views),
         ("flat_exposure_times", flat, len(flats)),

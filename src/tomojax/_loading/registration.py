@@ -10,6 +10,7 @@ import numpy as np
 from tomojax._loading.loader import Frames
 from tomojax._scan.model import Alignment, Reconstruction, Scan
 from tomojax._scan.simulation import Simulation
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import (
     projection_values,
     recorded_length_unit,
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class RegisteredMember:
     name: str
-    pixels: np.ndarray | jax.Array
+    pixels: np.ndarray | jax.Array | ProjectionSource
     axes: tuple[Axis, ...]
     unit: str
     domain: str

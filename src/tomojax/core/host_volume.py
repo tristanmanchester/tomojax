@@ -23,6 +23,7 @@ import weakref
 import numpy as np
 
 from tomojax import progress
+from tomojax.core.projections import ProjectionSource
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -780,7 +781,9 @@ _GATHER_IN_FLIGHT = 256 << 20
 
 
 def gather_views(
-    stack: np.ndarray, views: Sequence[int] | np.ndarray, rows: slice | None = None
+    stack: np.ndarray | ProjectionSource,
+    views: Sequence[int] | np.ndarray,
+    rows: slice | None = None,
 ) -> np.ndarray:
     """``stack[views, rows]`` (every row when ``rows`` is None) as a new array.
 
@@ -790,6 +793,8 @@ def gather_views(
     stalls on a parallel file system.
     """
     rows = slice(None) if rows is None else rows
+    if isinstance(stack, ProjectionSource):
+        return stack[np.asarray(views, np.int64), rows]
     ids = list(map(int, np.asarray(views, np.int64)))
     nv = np.size(stack, 1)
     window = rows.indices(nv)
@@ -840,7 +845,7 @@ def gather_views(
     return out
 
 
-def release(array: np.ndarray, start: int = 0, stop: int | None = None) -> None:
+def release(array: object, start: int = 0, stop: int | None = None) -> None:
     """Unmap the pages of bytes ``[start, stop)`` of a memmap's mapping from this process.
 
     The page cache keeps their contents; this only stops them counting as this
@@ -895,7 +900,9 @@ def fill(target: Any, initial: Any, *, depth: int = 32) -> Any:
     return target
 
 
-def check_rows(data: np.ndarray, context: str, *, nonnegative: bool = False) -> None:
+def check_rows(
+    data: np.ndarray | ProjectionSource, context: str, *, nonnegative: bool = False
+) -> None:
     """Raise unless every measurement is finite in FP32 (and nonnegative), a few views at a time.
 
     A memory-mapped stack's pages are released as they are checked.

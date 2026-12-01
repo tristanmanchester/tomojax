@@ -80,7 +80,7 @@ def _cuo(args: argparse.Namespace, record: dict, memory: _Memory) -> None:
     config = SIRTConfig(iterations=args.iterations, subsets=args.subsets)
     if args.scratch is None:
         start = time.perf_counter()
-        scan = frames.corrected(binning=args.binning)
+        scan = frames.corrected(binning=args.binning).held()
         grid = scan.grid.resampled(shape=(scan.detector.nu,) * 3)
         record["correct_s"] = time.perf_counter() - start
         start = time.perf_counter()

@@ -113,3 +113,25 @@ def write_raw_nxtomo(path: Path) -> None:
         transformations = sample.create_group("transformations")
         rotation_angle = transformations.create_dataset("rotation_angle", data=angles)
         rotation_angle.attrs["units"] = "degree"
+
+
+def eager_correction(frames, steps, *, batch=None, binning=1):
+    """Reference correction using the array API on the same acquisition."""
+    from tomojax.corrections import Rings, correct_frames
+
+    bound = tuple(
+        Rings(frames.geometry, views=s.views) if isinstance(s, Rings) and s.geometry is None else s
+        for s in steps
+    )
+    return correct_frames(
+        frames.counts,
+        flats=frames.flats,
+        darks=frames.darks,
+        flat_positions=frames.flat_positions,
+        view_positions=frames.view_positions,
+        white_level=frames.white_level,
+        epsilon=1e-6,
+        steps=bound,
+        views_per_batch=batch,
+        binning=binning,
+    )

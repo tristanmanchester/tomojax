@@ -41,14 +41,14 @@ def test_a_corrected_stack_too_large_for_memory_is_held_in_a_temporary_file(
     # filled an in-memory stack and the kernel killed the process with no message.
     path = tmp_path / "raw.nxs"
     _raw_nxtomo(path)
-    expected = tj.load(path)
+    expected = tj.load(path).held()
     assert host_volume.scratch_directory(expected.projections) is None  # small: in memory
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     monkeypatch.setattr(host_volume, "host_available_memory_bytes", lambda: 1024)
     with caplog.at_level(logging.INFO, logger="tomojax"):
-        actual = tj.load(path)
+        actual = tj.load(path).held()
     assert host_volume.scratch_directory(actual.projections) == scratch
     assert not list(scratch.iterdir())  # unlinked: removed when released
     np.testing.assert_array_equal(np.asarray(actual.projections), expected.projections)
@@ -68,8 +68,8 @@ def test_corrected_output_shares_job_memory_with_its_batches(tmp_path, monkeypat
 
     # The FP32 output takes 64 frames' worth of memory and the uint8 read block
     # takes another 16. The remaining 16 fit two batches of 2 and cannot fit two of 12.
-    resident = frames.corrected(views_per_batch=2)
-    spilled = frames.corrected(views_per_batch=12)
+    resident = frames.corrected(views_per_batch=2).held()
+    spilled = frames.corrected(views_per_batch=12).held()
     assert host_volume.scratch_directory(resident.projections) is None
     assert host_volume.scratch_directory(spilled.projections) == tmp_path
     np.testing.assert_array_equal(resident.projections, spilled.projections)
@@ -87,7 +87,7 @@ def test_a_temporary_file_is_refused_with_a_plain_error_when_its_directory_has_n
     usage = namedtuple("usage", "total used free")
     monkeypatch.setattr(host_volume.shutil, "disk_usage", lambda _: usage(1000, 900, 100))
     with pytest.raises(MemoryError, match=r"needs 0\.0 GiB.*TMPDIR.*binning=.*selected"):
-        tj.load(path)
+        tj.load(path).held()
     with pytest.raises(MemoryError, match=str(tmp_path)):
         host_volume.host_volume((4, 4, 4), tmp_path)
 

@@ -390,7 +390,7 @@ def test_single_sinogram_load_infers_one_slice_and_saves_fixed_rank(tmp_path):
     np.testing.assert_allclose(scan.projections[1:], -np.log(data[1:, None] / 100))
     target = tmp_path / "slice.nxs"
     tj.save(target, scan)
-    np.testing.assert_array_equal(tj.load(target).projections, scan.projections)
+    np.testing.assert_array_equal(tj.load(target).projections, scan.held().projections)
 
 
 def _labeled_dataset(values, key):
@@ -411,9 +411,7 @@ def test_saved_image_keys_split_raw_frames_in_every_container(tmp_path: Path) ->
     path = tmp_path / "raw.nxs"
     save_dataset(path, _labeled_dataset([5, 11, 9, 1], [0, 1, 0, 2]))
     scan = tj.load(path)
-    np.testing.assert_allclose(
-        np.asarray(scan.projections)[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
-    )
+    np.testing.assert_allclose(scan.projections[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6)
     np.testing.assert_allclose(scan.geometry.angles, [0.0, 90.0])
     frames = tj.load_frames(path)
     assert frames.views == 2 and frames.flats is not None and frames.darks is not None
@@ -423,7 +421,7 @@ def test_saved_image_keys_drop_invalid_processed_frames(tmp_path: Path) -> None:
     path = tmp_path / "processed.nxs"
     save_dataset(path, _labeled_dataset([0.5, 7.0, 0.25], [0, 3, 0]))
     scan = tj.load(path)
-    np.testing.assert_allclose(np.asarray(scan.projections)[:, 0, 0], [0.5, 0.25])
+    np.testing.assert_allclose(scan.projections[:, 0, 0], [0.5, 0.25])
     np.testing.assert_allclose(scan.geometry.angles, [0.0, 90.0])
 
 

@@ -269,10 +269,7 @@ def _automatic_axial_setup(scan: Scan, *, method: Method, reasons: list[str]) ->
     status = (
         None if scan.source is None else scan.source.geometry_metadata.get("detector_center_status")
     )
-    if method == "fourier" and any(step.name == "log" for step in scan.corrections):
-        reasons.append(
-            "Use reconstruct_slabs on raw Frames to avoid storing all corrected projections."
-        )
-        if not any(step.name == "rings" for step in scan.corrections):
-            reasons.append("Apply Rings() if detector rings appear in the reconstruction.")
+    names = {step.name for step in scan.corrections}
+    if method == "fourier" and "log" in names and "rings" not in names:
+        reasons.append("Apply Rings() if detector rings appear in the reconstruction.")
     return status
