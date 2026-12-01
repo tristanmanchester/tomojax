@@ -12,7 +12,6 @@ import jax.numpy as jnp
 from tomojax.core._cuda_axial import (
     axial_coefficients,
     forward_dispatch_cuda,
-    transpose_axial_cuda,
     transpose_axial_vu_cuda,
 )
 from tomojax.core._cuda_joseph import gather_transpose_cuda, use_cuda_gather
@@ -119,11 +118,6 @@ def adjoint_cuda(
         def dispatch(c: jax.Array, y: jax.Array, x: jax.Array) -> jax.Array:
             def native(args: tuple[jax.Array, jax.Array, jax.Array]) -> jax.Array:
                 c, y, x = args
-                if interpolation == "cubic":
-                    y = generic.swap_detector_axes(y)
-                    return transpose_axial_cuda(
-                        c, y, x, grid=grid, interpolation=interpolation, z_fast=z_fast
-                    ).reshape(shape)
                 return transpose_axial_vu_cuda(
                     c,
                     y,

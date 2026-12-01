@@ -51,7 +51,7 @@ from tomojax.core.host_volume import close_work_file, host_array
 from tomojax.errors import device_out_of_memory
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from jax.stages import Wrapped
     from numpy.typing import DTypeLike
@@ -188,6 +188,11 @@ def _in_use() -> int | None:
 def fits(size: int) -> bool:
     """Whether one block of ``size`` bytes can be had on the device (always, off the GPU)."""
     return block_fits(size, _device_stats())
+
+
+def into_buffer[**P, R](function: Callable[P, R], index: int = 0) -> Callable[P, R]:
+    """Compile an update that writes its result into the donated buffer at `index`."""
+    return jax.jit(function, donate_argnums=(index,), keep_unused=True)
 
 
 class LevelStacks:

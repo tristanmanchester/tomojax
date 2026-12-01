@@ -6,6 +6,7 @@ Coarsened observations average finite pixels and weight each block by its observ
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import numpy as np
 import pytest
 
@@ -72,18 +73,23 @@ def test_the_native_detector_window_is_released_after_binning(tmp_path, sparse_c
     assert resident_bytes() < projections[0].nbytes
 
 
+@pytest.mark.parametrize("on_device", [False, True])
 @pytest.mark.parametrize("missing_columns", [False, True])
-def test_one_pass_gives_each_binning_the_scale_and_the_noise_of_separate_reads(missing_columns):
+def test_one_pass_gives_each_binning_the_scale_and_the_noise_of_separate_reads(
+    missing_columns, on_device
+):
     # More windows than the noise estimate samples, so they are drawn at random and fall in
     # every slab; with every fourth column missing no fourth-order window is whole and the
     # estimate falls back to lower orders.
-    values = np.random.default_rng(83).normal(1.0, 0.1, size=(40, 52, 56))
+    values = np.random.default_rng(83).normal(1.0, 0.1, size=(40, 53, 57))
     if missing_columns:
         values[:, :, ::4] = np.nan
-    binned, scale, sd = _fit._read(values, [2, 4], views_per_batch=3)
+    src = jax.device_put(values.astype(np.float32)) if on_device else values
+    binned, scale, sd = _fit._read(src, [2, 4], views_per_batch=3)
     for b, (y, precision) in zip([2, 4], binned, strict=True):
         [(alone, alone_precision)], _, _ = _fit._read(values, [b], views_per_batch=7)
         np.testing.assert_array_equal(y, alone)
+        np.testing.assert_array_equal(precision, alone_precision)
         assert (precision is None) is (alone_precision is None) is not missing_columns
     sample = values[:: len(values) // 16].astype(np.float32)
     peak = np.max(np.abs(sample[np.isfinite(sample)]))

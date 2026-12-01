@@ -110,6 +110,8 @@ def correction_group(
 
 def views_per_read(frames: CalibrationFrames, batch: int = 1) -> int:
     """Whole views in a positional read block, rounded to a multiple of the batch."""
+    if not hasattr(frames, "dtype"):
+        return batch  # a custom reader can report only its shape
     view_bytes = math.prod(frames.shape[1:]) * np.dtype(frames.dtype).itemsize
     return max(1, _READ_BYTES // max(1, view_bytes * batch)) * batch
 

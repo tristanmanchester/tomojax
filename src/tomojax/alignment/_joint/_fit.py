@@ -30,7 +30,6 @@ from tomojax import progress
 from tomojax.alignment._config import AlignConfig, resolve_align_config
 from tomojax.core.devices import announce
 from tomojax.core.geometry.base import Detector, Grid, grid_volume_origin
-from tomojax.core.host_volume import release_planes
 from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import scaled_images
 from tomojax.core.validation import validate_physical_poses
@@ -38,7 +37,7 @@ from tomojax.recon.fista_tv import resolve_tv_metric, voxel_noise_weight
 
 from ._columns import ColumnNoise, calibrate_columns
 from ._disturbance import disturbance_score
-from ._noise import MAX_SAMPLES, Windows, estimate_noise
+from ._noise import MAX_SAMPLES
 from ._operators import Operators
 from ._parameters import Parameters
 from ._pose import MotionPrior, ViewOrder
@@ -52,6 +51,7 @@ from ._projection import (
 )
 from ._refine import refine
 from ._report import axial as axial_geometry, build as build_report
+from ._sampling import Binned as _Binned, read_levels as _read
 from ._solver import Budget, solve
 
 if TYPE_CHECKING:
@@ -59,7 +59,6 @@ if TYPE_CHECKING:
 
     from numpy.typing import ArrayLike
 
-    from ._noise import ProjectionSource as ViewReader
     from ._parameters import CalibrationCorrections
     from ._refine import RefinementRecord
     from ._report import AlignmentReport
@@ -100,7 +99,6 @@ if TYPE_CHECKING:
         seconds: float
 
 
-type _Binned = tuple[np.ndarray, np.ndarray | None]
 type _DataScale = float | np.float64
 
 
@@ -156,70 +154,6 @@ def _padded(grid: Grid, bins: Sequence[int], margin: float) -> tuple[Grid, int]:
         vol_center=grid.vol_center,
     )
     return extended, cells
-
-
-def _read(
-    measured: ViewReader,
-    bins: Sequence[int],
-    views_per_batch: int = 16,
-    *,
-    window: tuple[int, int] | None = None,
-) -> tuple[list[_Binned], _DataScale, float]:
-    """What the levels take from the frames, in one front-to-back pass over them.
-
-    Returns each binning's block means over complete b x b pixel blocks and observed
-    fraction, the power of two bringing the observations near one, and the native-pixel
-    noise SD (``estimate_noise``). Each slab of views is converted to FP32 once and gives
-    all of them: a block mean uses only its finite pixels and its precision is their
-    fraction, None when every pixel is finite; the scale comes from about 16 evenly spaced
-    views and the noise windows are gathered from the same slab. If every sampled
-    contrast intersects a mask, lower-order windows are sampled after the sweep.
-    """
-    n, nv, nu = measured.shape
-    if window is not None:
-        nv, nu = window
-    means = [np.empty((n, nv // b, nu // b), np.float32) for b in bins]
-    weights: list[np.ndarray | None] = [None] * len(bins)
-    step = max(1, n // 16)
-    peak = np.float32(0)
-    noise = Windows((n, nv, nu))
-    for s in range(0, n, views_per_batch):
-        progress.check_canceled()
-        block = measured[s : s + views_per_batch]
-        src = np.asarray(block[:, :nv, :nu], np.float32)
-        finite = np.isfinite(src)
-        complete = finite.all()
-        filled = src if complete else np.where(finite, src, 0)
-        for i, (b, y) in enumerate(zip(bins, means, strict=True)):
-            blocks = (len(src), nv // b, b, nu // b, b)
-            target = y[s : s + len(src)]
-            if complete:
-                # Accumulate whole rows contiguously before reducing short column blocks.
-                rows = np.sum(filled.reshape(blocks), axis=2, dtype=np.float64)
-                _ = np.divide(np.sum(rows, axis=-1), b * b, out=target)
-                del rows
-            else:
-                count = np.sum(finite.reshape(blocks), axis=(2, 4))
-                total = np.sum(filled.reshape(blocks), axis=(2, 4), dtype=np.float64)
-                _ = np.divide(total, np.maximum(count, 1), out=target)
-                w = weights[i]
-                if w is None:
-                    w = weights[i] = np.ones_like(y)
-                w[s : s + len(src)] = count / (b * b)
-        sample = src[-s % step :: step]
-        peak = max(peak, np.max(np.abs(sample[np.isfinite(sample)]), initial=0.0))
-        noise.gather(src, start=s)
-        if isinstance(block, np.ndarray):
-            release_planes(block, 0, len(src))
-        del src, finite, filled, sample, block
-    scale = 2.0 ** -np.round(np.log2(peak)) if peak > 0 else 1.0
-    sd = noise.sd()
-    if sd is None:  # no first-order window wholly finite: lower orders, gathered directly
-        sd = estimate_noise(measured, dtype=np.float32, window=window)
-        if isinstance(measured, np.ndarray):
-            release_planes(measured, 0, n)
-    binned = list(zip(means, weights, strict=True))
-    return binned, scale, sd
 
 
 def _capped_contrast(y: np.ndarray, rms: float, precision: np.ndarray | None) -> float:

@@ -40,6 +40,11 @@ if TYPE_CHECKING:
 VIEWS = "views"  # the mesh axis the views are split along
 
 
+def place_arrays[T](arrays: T, device: Device | NamedSharding) -> T:
+    """Copy a tree of array leaves to a device or mesh, retaining its registered containers."""
+    return jax.device_put(arrays, device)
+
+
 @dataclass(frozen=True)
 class ViewSplit:
     """``n`` views shared evenly among the devices of ``mesh``.
@@ -100,7 +105,7 @@ class ViewSplit:
 
     def everywhere[T](self, arrays: T) -> T:
         """``arrays`` (an array or a pytree of them) whole on every device, wherever they were."""
-        return jax.device_put(arrays, NamedSharding(self.mesh, PartitionSpec()))
+        return place_arrays(arrays, NamedSharding(self.mesh, PartitionSpec()))
 
     def take(self, stack: jax.Array | np.ndarray) -> jax.Array:
         """The ``n`` real views of a :meth:`place`-d stack, on :attr:`first`."""

@@ -58,6 +58,30 @@ def test_reads_native_halos_and_fits_each_requested_row_once(monkeypatch):
     np.testing.assert_array_equal(first[[1, 0], -1], second[:, 0])
 
 
+def test_prefetched_raw_batches_match_selected_views_across_flat_intervals():
+    n, nv, nu = 11, 6, 8
+    nominal = tj.ParallelGeometry(
+        tj.Grid(nu, nu, nv, 1, 1, 1), tj.Detector(nu, nv, 1, 1), np.arange(n) * 15
+    )
+    counts = np.arange(n * nv * nu).reshape(n, nv, nu).astype(">u2")
+    flats = np.stack([np.full((nv, nu), v, np.float32) for v in (510, 640, 800)])
+    flats[:, :, 2] = 0
+    frames = tj.Frames(
+        LoggedFrames(data=counts, requests=[]),
+        nominal,
+        flats=flats,
+        flat_positions=np.array([0, 5, 10]),
+    )
+    source = frames.corrected(views_per_batch=4).projections
+    with pytest.raises(ValueError, match="positive"):
+        list(source.batches(0))
+    batches = list(source.batches(3))
+    assert [start for start, _ in batches] == [0, 3, 6, 9]
+    np.testing.assert_array_equal(
+        np.concatenate([block for _, block in batches]), source.views(slice(None))
+    )
+
+
 def test_binning_and_cropping_bound_each_native_read():
     from tomojax.corrections.source import binned_source
 

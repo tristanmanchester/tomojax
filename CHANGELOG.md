@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Joint alignment bins raw projections on the device as they are corrected.
+  CUDA fits reuse the working volume across view batches. Larger fits can
+  distribute the cubic backprojection by voxel slab and use a second GPU
+  during linearization, line search and pose refinement.
+
 ## 1.0.0rc16 (2026-12-01)
 
 - Fourier slab reads on CUDA deliver progress to the calling thread. An exception raised by the observer stops the reconstruction, including an out-of-memory exception.

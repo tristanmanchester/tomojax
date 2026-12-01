@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import jax
+from jax import device_put
 import numpy as np
 
 from tomojax._data import FrameStack
@@ -88,9 +89,26 @@ class Calibration(NamedTuple):
     interpolation: tuple[np.ndarray, ...]
     view_scales: np.ndarray
 
+    def device_fields(
+        self, first: int, stop: int, indices: tuple[int, ...]
+    ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array | None, bool]:
+        """Upload selected calibration rows and flat intervals to the active device."""
+        fields = self.fields
+        band = slice(first, stop)
+        usable = fields.usable[band]
+        sets = np.asarray(indices, np.intp)
+        weights = None if fields.weights is None else device_put(fields.weights.at(band, sets[:-1]))
+        return (
+            device_put(fields.flats[sets, band]),
+            device_put(fields.dark[band]),
+            device_put(usable),
+            weights,
+            not bool(usable.all()),
+        )
+
     def device_interpolation(self, device: Device) -> tuple[jax.Array, ...]:
         """Upload each view's bracketing sets, blend and exposure factor."""
-        return tuple(jax.device_put(v, device) for v in self.interpolation)
+        return tuple(device_put(v, device) for v in self.interpolation)
 
     def correct(
         self,
