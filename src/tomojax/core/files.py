@@ -15,6 +15,26 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     import h5py
+    import numpy as np
+
+
+def map_output_dataset(dataset: h5py.Dataset) -> np.memmap:
+    """Map the allocated pixels of a contiguous NeXus volume into a writable array.
+
+    Use a separate open descriptor so NumPy can seek without moving HDF5's file
+    position or retaining its write lock. Check the descriptor before NumPy can
+    extend or write the file.
+    """
+    from tomojax.core.host_volume import FileMapping
+
+    file = dataset.file
+    offset = dataset.id.get_offset()
+    assert file.driver == "sec2"
+    assert offset is not None
+    with Path(file.filename).open("r+b") as stream:
+        if not os.path.samestat(os.fstat(stream.fileno()), os.fstat(file.id.get_vfd_handle())):
+            raise OSError(f"{file.filename}: the reconstruction file was replaced before mapping")
+        return FileMapping(stream, dataset.dtype, "r+", offset=offset, shape=dataset.shape)
 
 
 def virtual_mappings(data: Any) -> Iterator[Any]:

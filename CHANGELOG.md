@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On macOS, the CLI and Studio can again reconstruct directly into a NeXus file. They identify the output from its open file descriptor when checking it against live inputs.
+
 - Select axial planes with `tj.reconstruct(scan, slices=...)`, the CLI flag
   `tomojax reconstruct --slices`, or `slices` on worker and MCP `reconstruct`.
   FBP, FDK, and Fourier read only the contributing detector rows and distribute

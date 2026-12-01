@@ -127,3 +127,39 @@ def test_slabs_can_write_python_mmap_without_changing_live_input(storage_directo
         np.testing.assert_array_equal(
             np.fromfile(path, counts.dtype).reshape(counts.shape), expected
         )
+
+
+def test_writable_dataset_mapping_uses_the_open_generation_without_procfs(tmp_path, monkeypatch):
+    from tomojax.core import host_volume
+    from tomojax.core.files import map_output_dataset
+    from tomojax.core.input_files import reading
+
+    monkeypatch.setattr(host_volume, "_mapped_region", lambda *args, **kwargs: None)
+    source, output = tmp_path / "input.h5", tmp_path / "output.h5"
+    with h5py.File(source, "w") as file:
+        file["data"] = np.ones((2, 3, 4), np.float32)
+    with h5py.File(output, "w") as file:
+        dataset = file.create_dataset("data", data=np.zeros((2, 3, 4), np.float32))
+        file.flush()
+        target = map_output_dataset(dataset)
+        original = output.rename(tmp_path / "original.h5")
+        output.hardlink_to(source)
+        with pytest.raises(OSError, match="replaced before mapping"):
+            map_output_dataset(dataset)
+        with reading(source):
+            assert host_volume.output_mapping(target, field="out") is target
+            assert host_volume.slab_file(target) is None
+            target[...] = 7
+            target.flush()
+            # The mapping still identifies the original when its name disappears.
+            output.unlink()
+            assert host_volume.output_mapping(target, field="out") is target
+            with (
+                reading(original),
+                pytest.raises(tj.InvalidParameter, match="different destination"),
+            ):
+                host_volume.output_mapping(target, field="out")
+    with h5py.File(original) as file:
+        np.testing.assert_array_equal(file["data"][...], 7)
+    with h5py.File(source) as file:
+        np.testing.assert_array_equal(file["data"][...], 1)

@@ -184,7 +184,7 @@ def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
 
 def mapped_identity(pixels: object) -> tuple[int, ...] | None:
     """Identify the mapped bytes, including a sliced view's actual offset and strides."""
-    from tomojax.core.host_volume import InputMapping, mapped_file_offset, mapped_storage
+    from tomojax.core.host_volume import FileMapping, mapped_file_offset, mapped_storage
 
     mapping = mapped_storage(pixels)
     if (
@@ -202,7 +202,7 @@ def mapped_identity(pixels: object) -> tuple[int, ...] | None:
     root = mapping
     while isinstance(root.base, np.memmap):
         root = root.base
-    if isinstance(root, InputMapping):
+    if isinstance(root, FileMapping):
         if not os.path.samestat(stat, root.opened):
             return None
         offset = root.offset + pixels.ctypes.data - root.ctypes.data

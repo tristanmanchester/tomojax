@@ -180,6 +180,8 @@ recon = tj.reconstruct(scan, "fbp", out=volume)  # FDK for cone, FBP for paralle
 volume.flush()
 ```
 
+On macOS, use `tomojax reconstruct scan.nxs -o volume.nxs` or a Studio reconstruction job to write directly into a NeXus volume. These routes open the mapping themselves and can verify its file identity. A writable mapping created outside TomoJAX can be refused when the operating system cannot identify its backing file and a live scan needs protection.
+
 Input projections and `out=` must not overlap (including separate mappings of the same file). Completed slabs are written as they finish, so an interrupted run can leave partial data on disk (pass `checkpoint=` to resume from the last finished slab). `Reconstruction.info["host_slabs"]` is `True` whenever host slabs are used. Host-slab routes are not differentiable.
 
 Geometry-specific slab behavior:
