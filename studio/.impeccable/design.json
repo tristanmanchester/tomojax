@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-23T17:49:48Z",
+  "generatedAt": "2026-12-01T08:31:53Z",
   "title": "Design System: TomoJAX Terrarium",
   "extensions": {
     "colorMeta": {
@@ -239,8 +239,20 @@
         "purpose": "Current contextual workspace."
       },
       "numeric": {
-        "displayName": "Tabular value",
-        "purpose": "Stable alignment while values change."
+        "displayName": "Data",
+        "purpose": "Numbers, readouts, field values, scan IDs and file paths, in the wordmark face."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Controls and technical context."
+      },
+      "action": {
+        "displayName": "Action",
+        "purpose": "Buttons, selected navigation and short headings."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Field labels and secondary context, from 11 points."
       }
     },
     "shadows": [
@@ -289,7 +301,7 @@
       "refersTo": "button-primary",
       "description": "Native queue and project actions. Preview represents the visual primitive.",
       "html": "<button class=\"ds-action ds-primary\">Queue reconstruction</button>",
-      "css": ".ds-action{font:600 12px Inter,sans-serif;height:36px;padding:0 12px;border-radius:6px;cursor:pointer}.ds-action:focus-visible{outline:2px solid #315D46;outline-offset:2px}.ds-action:active{filter:brightness(.93)}.ds-primary{background:#315D46;color:#FCFDF9;border:0}.ds-primary:hover{background:#426A55}"
+      "css": ".ds-action{font:600 12px 'Atkinson Hyperlegible Next',sans-serif;height:36px;padding:0 12px;border-radius:6px;cursor:pointer}.ds-action:focus-visible{outline:2px solid #315D46;outline-offset:2px}.ds-action:active{filter:brightness(.93)}.ds-primary{background:#315D46;color:#FCFDF9;border:0}.ds-primary:hover{background:#426A55}"
     },
     {
       "name": "Secondary action",
@@ -297,7 +309,7 @@
       "refersTo": "button-secondary",
       "description": "Supporting actions beside the primary workflow.",
       "html": "<button class=\"ds-action ds-secondary\">Add scans</button>",
-      "css": ".ds-action{font:600 12px Inter,sans-serif;height:36px;padding:0 12px;border-radius:6px;cursor:pointer}.ds-action:focus-visible{outline:2px solid #315D46;outline-offset:2px}.ds-action:active{filter:brightness(.93)}.ds-secondary{background:#FCFDF9;color:#24382D;border:1px solid #DCE3D8}.ds-secondary:hover{background:#EFF2EB}"
+      "css": ".ds-action{font:600 12px 'Atkinson Hyperlegible Next',sans-serif;height:36px;padding:0 12px;border-radius:6px;cursor:pointer}.ds-action:focus-visible{outline:2px solid #315D46;outline-offset:2px}.ds-action:active{filter:brightness(.93)}.ds-secondary{background:#FCFDF9;color:#24382D;border:1px solid #DCE3D8}.ds-secondary:hover{background:#EFF2EB}"
     },
     {
       "name": "Numeric field",
@@ -305,21 +317,21 @@
       "refersTo": "text-field",
       "description": "Persistent label, tabular value and explicit unit.",
       "html": "<label class=\"ds-field\">Pixel size at sample<span class=\"ds-input\"><input aria-label=\"Pixel size at sample\" placeholder=\"Enter value\"><span>m</span></span></label>",
-      "css": ".ds-field{display:grid;gap:7px;font:400 11px Inter,sans-serif;color:#66776A;width:230px}.ds-input{display:flex;align-items:center;gap:5px;height:36px;padding:0 10px;border-radius:5px;border:1px solid #DCE3D8;background:#FCFDF9}.ds-input:focus-within{outline:1.5px solid #315D46}.ds-input input{width:100%;min-width:0;background:transparent;border:0;outline:0;color:#24382D;font:450 12px Inter,sans-serif;font-variant-numeric:tabular-nums}.ds-input:hover{border-color:#66776A}"
+      "css": ".ds-field{display:grid;gap:7px;font:400 11px 'Atkinson Hyperlegible Next',sans-serif;color:#66776A;width:230px}.ds-input{display:flex;align-items:center;gap:5px;height:36px;padding:0 10px;border-radius:5px;border:1px solid #DCE3D8;background:#FCFDF9}.ds-input:focus-within{outline:1.5px solid #315D46}.ds-input input{width:100%;min-width:0;background:transparent;border:0;outline:0;color:#24382D;font:400 12px 'Azeret Mono',monospace;font-variant-numeric:tabular-nums}.ds-input:hover{border-color:#66776A}"
     },
     {
       "name": "Workspace navigation",
       "kind": "nav",
       "description": "Five stable workspaces within one project.",
       "html": "<nav class=\"ds-nav\" aria-label=\"Workspaces\"><button>Prepare</button><button>Reconstruct</button><button aria-current=\"page\">Explore</button><button>Compare</button><button>Jobs</button></nav>",
-      "css": ".ds-nav{display:flex;gap:7px;background:#FCFDF9;height:64px}.ds-nav button{position:relative;padding:0 12px;border:0;background:transparent;font:600 12px Inter,sans-serif;color:#66776A;cursor:pointer}.ds-nav button[aria-current]{color:#315D46}.ds-nav button[aria-current]:after{content:'';position:absolute;bottom:0;left:10px;right:10px;height:3px;border-radius:1.5px;background:#688E6E}.ds-nav button:hover{background:#F4F6F1}.ds-nav button:focus-visible{outline:2px solid #315D46;outline-offset:-3px}"
+      "css": ".ds-nav{display:flex;gap:7px;background:#FCFDF9;height:64px}.ds-nav button{position:relative;padding:0 12px;border:0;background:transparent;font:600 12px 'Atkinson Hyperlegible Next',sans-serif;color:#66776A;cursor:pointer}.ds-nav button[aria-current]{color:#315D46}.ds-nav button[aria-current]:after{content:'';position:absolute;bottom:0;left:10px;right:10px;height:3px;border-radius:1.5px;background:#688E6E}.ds-nav button:hover{background:#F4F6F1}.ds-nav button:focus-visible{outline:2px solid #315D46;outline-offset:-3px}"
     },
     {
       "name": "Processing record",
       "kind": "card",
       "description": "A bordered native job row with status and captured settings.",
       "html": "<section class=\"ds-job\"><header><strong>Reconstruction</strong><span>Queued</span></header><p>Captured inputs and settings</p><button>Show captured settings</button></section>",
-      "css": ".ds-job{width:320px;padding:17px;background:#FCFDF9;border:1px solid #DCE3D8;border-radius:7px;font:400 11px Inter,sans-serif;color:#66776A}.ds-job header{display:flex;justify-content:space-between;gap:12px}.ds-job strong{font-size:12px;color:#24382D}.ds-job button{height:30px;border:1px solid #DCE3D8;border-radius:6px;background:#FCFDF9;color:#24382D;font:600 12px Inter,sans-serif}.ds-job button:hover{background:#F0F3EC}.ds-job button:focus-visible{outline:2px solid #315D46;outline-offset:2px}"
+      "css": ".ds-job{width:320px;padding:17px;background:#FCFDF9;border:1px solid #DCE3D8;border-radius:7px;font:400 11px 'Atkinson Hyperlegible Next',sans-serif;color:#66776A}.ds-job header{display:flex;justify-content:space-between;gap:12px}.ds-job strong{font-size:12px;color:#24382D}.ds-job button{height:30px;border:1px solid #DCE3D8;border-radius:6px;background:#FCFDF9;color:#24382D;font:600 12px 'Atkinson Hyperlegible Next',sans-serif}.ds-job button:hover{background:#F0F3EC}.ds-job button:focus-visible{outline:2px solid #315D46;outline-offset:2px}"
     },
     {
       "name": "Linked scientific view",
@@ -327,7 +339,7 @@
       "refersTo": "selected-view",
       "description": "A fitted scientific viewport with an axis label; data are supplied by the native compositor.",
       "html": "<button class=\"ds-linked\" aria-label=\"Explore axial view\"><span class=\"ds-canvas\"></span><span class=\"ds-caption\">X · Y<span>Axial</span></span></button>",
-      "css": ".ds-linked{display:flex;flex-direction:column;width:220px;height:142px;padding:0;overflow:hidden;border:2px solid #315D46;border-radius:7px;background:#111A17;cursor:pointer}.ds-canvas{flex:1}.ds-caption{display:flex;justify-content:space-between;gap:6px;align-items:center;height:29px;padding:0 10px;background:#E2EADF;color:#315D46;font:600 10.5px Inter,sans-serif}.ds-caption span{color:#66776A;font-weight:400}.ds-linked:hover{border-color:#688E6E}.ds-linked:focus-visible{outline:2px solid #315D46;outline-offset:2px}"
+      "css": ".ds-linked{display:flex;flex-direction:column;width:220px;height:142px;padding:0;overflow:hidden;border:2px solid #315D46;border-radius:7px;background:#111A17;cursor:pointer}.ds-canvas{flex:1}.ds-caption{display:flex;justify-content:space-between;gap:6px;align-items:center;height:29px;padding:0 10px;background:#E2EADF;color:#315D46;font:600 10.5px 'Atkinson Hyperlegible Next',sans-serif}.ds-caption span{color:#66776A;font-weight:400}.ds-linked:hover{border-color:#688E6E}.ds-linked:focus-visible{outline:2px solid #315D46;outline-offset:2px}"
     }
   ],
   "narrative": {
