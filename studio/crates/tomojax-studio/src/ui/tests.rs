@@ -1674,6 +1674,49 @@ fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
 }
 
 #[test]
+fn a_failed_run_says_why_on_the_scan_and_counts_as_no_result() {
+    let (_dir, mut state) = scans_state();
+    state
+        .run_action(crate::app::scans::RunAction::Start)
+        .unwrap();
+    let job = state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .jobs
+        .last_mut()
+        .unwrap();
+    assert!(!job.planned.is_empty());
+    job.status = crate::project::JobStatus::Failed;
+    job.error = Some("the detector rows could not be read".into());
+    let id = job.id.clone();
+    let mut rt = runtime(state, (1540., 1100.));
+    rt.frame(1. / 60.);
+    let scan = rt.state.page_scan().unwrap().clone();
+    assert!(rt.state.scan_results(&scan).is_empty());
+    let texts: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "None yet. Run the recipe to make some."),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "The last run failed: the detector rows could not be read"),
+        "{texts:?}"
+    );
+    click(&mut rt, "run-failed-details");
+    assert!(rt.state.ui.activity.tracks(&id));
+}
+
+#[test]
 fn shortening_only_the_time_limit_keeps_the_estimate_and_warns() {
     use studio_core::resources::Resources;
     let (_dir, mut state) = scans_state();

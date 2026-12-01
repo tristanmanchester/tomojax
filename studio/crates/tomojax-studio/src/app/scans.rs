@@ -479,6 +479,10 @@ impl AppState {
                     // A result that was deleted is gone from the list.
                     continue;
                 }
+                if planned.asset.is_none() && !job.status.active() {
+                    // A run that ended without making it made nothing; the run card says why.
+                    continue;
+                }
                 let rows_of = ends_corrected(&planned.steps);
                 rows.push(ResultRow {
                     key: String::new(),
@@ -487,7 +491,7 @@ impl AppState {
                     rows: rows_of,
                     stopped_after: planned.stopped_after.clone(),
                     asset: planned.asset.clone(),
-                    job: (planned.asset.is_none() && job.status.active()).then(|| job.id.clone()),
+                    job: planned.asset.is_none().then(|| job.id.clone()),
                     made: asset.map(|a| a.created),
                     bytes: asset.and_then(super::result::result_size),
                 });
@@ -535,6 +539,31 @@ impl AppState {
 }
 
 impl AppState {
+    /// The scan's last run, by job id, and why it ended without making its results, when
+    /// it did.
+    pub(crate) fn last_run_failure(&self, scan: &Asset) -> Option<(String, String)> {
+        let job = self
+            .project
+            .as_ref()?
+            .document
+            .jobs
+            .iter()
+            .rev()
+            .filter(|j| !j.planned.is_empty())
+            .find(|j| j.inputs.first().is_some_and(|i| i.asset == scan.id))?;
+        matches!(
+            job.status,
+            project::JobStatus::Failed | project::JobStatus::Interrupted
+        )
+        .then(|| {
+            let reason = job
+                .error
+                .clone()
+                .unwrap_or_else(|| "it stopped before it finished".into());
+            (job.id.clone(), reason)
+        })
+    }
+
     /// How long the last finished run like the sentence's took for the page's scan, in ms:
     /// one that asked for the same results on the same resources, the time limit aside. The
     /// time limit decides when Slurm stops a run, not how fast it goes, and changing it is

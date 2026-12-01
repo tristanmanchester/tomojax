@@ -185,6 +185,34 @@ fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
         card = card.child(crate::ui::resources::queue(state, studio_core::recipe::RUN));
     }
     card.child(run_row(state))
+        .children(failure_note(state, scan))
+}
+
+/// Why the scan's last run made nothing, and where its log is, when it failed.
+fn failure_note(state: &AppState, scan: &crate::project::Asset) -> Option<El> {
+    let (job, reason) = state.last_run_failure(scan)?;
+    let note = row()
+        .key("run-failed")
+        .role("alert")
+        .gap(8.)
+        .items_center()
+        .w_full()
+        .child(icon(Icon::Alert, 14., error()))
+        .child(
+            label(format!("The last run failed: {reason}"), 12., error())
+                .wrap()
+                .grow(1.)
+                .min_w(0.),
+        )
+        .child(quiet_button(
+            "run-failed-details",
+            "Details",
+            false,
+            move |s, _| {
+                s.ui.activity.show(vec![job.clone()]);
+            },
+        ));
+    Some(note)
 }
 
 /// A word of the sentence that opens its choices.
