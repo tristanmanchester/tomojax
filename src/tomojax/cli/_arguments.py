@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import h5py
 import jax
@@ -43,11 +43,35 @@ def arguments(
     """Construct option objects at their enclosing field and resolve bulk inputs."""
     return {
         field.name: _decode_argument(
-            field.name, getattr(record, field.name), context, layout_only=layout_only
+            field.name,
+            getattr(record, field.name),
+            context,
+            layout_only=layout_only,
         )
         for field in msgspec.structs.fields(record)
         if field.name not in omit and getattr(record, field.name) is not msgspec.UNSET
     }
+
+
+def open_arguments(
+    operation: op.Open,
+    context: ex.ExecutionContext,
+    *,
+    purpose: Literal["load", "validate", "plan"],
+) -> Arguments:
+    """Resolve the same acquisition declaration for loading, validation and planning."""
+    options = arguments(
+        operation,
+        context,
+        omit=("path", "kind", "fit_directory", "angles"),
+        layout_only=purpose != "load",
+    )
+    # An alignment plan uses the measured orbit. Open validation checks only the table shape.
+    options["angles"] = _decode_argument(
+        "angles", operation.angles, context, layout_only=purpose == "validate"
+    )
+    options["declared"] = options.pop("geometry")
+    return options
 
 
 def _decode_argument(

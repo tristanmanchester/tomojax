@@ -34,7 +34,14 @@ from tomojax._workflow.planning import ResolvedReconstruction, resolve_reconstru
 from tomojax._workflow.resources import sample
 from tomojax._workflow.smooth_alignment import resolve_alignment
 from tomojax.cli import execution as ex, operations as op, products as p
-from tomojax.cli._arguments import arguments, scan_layout, scan_source, slice_extent, source
+from tomojax.cli._arguments import (
+    arguments,
+    open_arguments,
+    scan_layout,
+    scan_source,
+    slice_extent,
+    source,
+)
 from tomojax.cli._browse import check_input_grid, source_array
 from tomojax.cli._handles import Root, handle, stage_array
 from tomojax.cli._inputs import check_scan_calibration
@@ -234,24 +241,19 @@ class Admission:
     @prepare.register
     def open(self, operation: op.Open) -> Work:
         if operation.kind in ("scan", "frames"):
-            options = arguments(
-                operation,
-                self.context,
-                omit=("path", "kind", "fit_directory"),
-                layout_only=self.validating,
+            options = open_arguments(
+                operation, self.context, purpose="validate" if self.validating else "load"
             )
-            declared = options.pop("geometry")
             loader = (
                 load_scan_with_declaration
                 if operation.kind == "scan"
                 else load_raw_frames_with_declaration
             )
-            work = partial(loader, operation.path, declared=declared, **options)
+            work = partial(loader, operation.path, **options)
             if self.validating:
                 item, _ = projection_frames(
                     Path(operation.path),
                     require_raw=operation.kind == "frames",
-                    declared=declared,
                     **options,
                 )
         else:

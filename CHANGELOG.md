@@ -8,7 +8,8 @@
 - Results written with a Studio recipe carry the scan, steps, selected slices,
   alignment findings, devices and run times in their processing record.
   `plan` reports host and device memory for each recipe branch and the largest
-  requirement in each memory space.
+  requirement in each memory space. It can plan directly from acquisition headers
+  and the settings used at import, without reading detector pixels.
 - Studio jobs pass their reserved GPUs to FISTA and CGLS. A recipe that selects
   specific devices keeps that choice. After a recipe job publishes its results,
   the worker writes side views for each large volume.

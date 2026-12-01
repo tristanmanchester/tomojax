@@ -5822,6 +5822,9 @@
             "items": {
               "anyOf": [
                 {
+                  "$ref": "#/$defs/Open"
+                },
+                {
                   "$ref": "#/$defs/Correct"
                 },
                 {
@@ -5834,6 +5837,7 @@
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
+                  "open": "#/$defs/Open",
                   "correct": "#/$defs/Correct",
                   "align": "#/$defs/Align",
                   "reconstruct": "#/$defs/Reconstruct"

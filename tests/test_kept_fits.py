@@ -194,6 +194,25 @@ def test_branch_memory_and_records_through_worker(worker, tmp_path):
     assert peak["host_bytes"] == max(x["host_bytes"] for x in peak["branches"].values())
     assert peak["device_bytes"] == max(x["device_bytes"] for x in peak["branches"].values())
     assert peak["branches"]["native"]["host_bytes"] > peak["branches"]["binned"]["host_bytes"]
+    path_ref = {"type": "path", "path": str(path)}
+    angle_path = tmp_path / "angles.npy"
+    np.save(angle_path, np.arange(72) * 5.0)
+    declaration = {
+        "type": "open",
+        "kind": "frames",
+        "path": str(path),
+        "angles": {"type": "npy", "path": str(angle_path)},
+        "geometry": {"kind": "parallel"},
+        "fit_directory": str(directory),
+    }
+    from_paths = {
+        key: [declaration, *({**step, "source": path_ref} for step in steps)]
+        for key, steps in branches.items()
+    }
+    assert (
+        output(worker("plan", operation={"type": "branches", "branches": from_paths}))["value"]
+        == peak
+    )
     assert not directory.exists()
     corrected = output(worker("run", operation=correction))["value"]["handle"]
     aligned_reply = worker("run", operation={**align, "source": {**original, "handle": corrected}})
@@ -206,7 +225,11 @@ def test_branch_memory_and_records_through_worker(worker, tmp_path):
         "run_id": "job",
         "key": "f" * 64,
         "steps": settings,
-        "source": {"path": str(path), "name": "Test", "open": None},
+        "source": {
+            "path": str(path),
+            "name": "Test",
+            "open": {"geometry": {"kind": "parallel", "tilt": None}, "pixel_size": [1, 1]},
+        },
         "extent": {"type": "middle", "count": 3},
     }
     rows = tmp_path / "corrected-rows.nxs"
@@ -229,7 +252,7 @@ def test_branch_memory_and_records_through_worker(worker, tmp_path):
         "value"
     ]
     made = result["made"]
-    assert made == tj.inspect(volume)["record"]["made"]
+    assert made == output(worker("inspect", path=str(volume)))["value"]["report"]["record"]["made"]
     assert all(made[key] == value for key, value in labels.items())
     assert (
         made["started"] > 0 and made["took"] > 0 and made["devices"] and made["versions"]["tomojax"]
@@ -268,3 +291,44 @@ def test_branch_memory_and_records_through_worker(worker, tmp_path):
             )
         )
         assert tj.inspect(dest)["record"]["made"] == reply["value"]["made"]
+
+
+def test_overview_reads_one_layout_per_declaration_and_no_detector_pixels(tmp_path, monkeypatch):
+    import h5py
+
+    from tomojax import progress
+    from tomojax.cli import execution, operations as op, wire_options
+
+    from .worker_adapter import Stage, execute
+
+    path = _raw_band_file(tmp_path)
+    angle_reads = []
+    original = h5py.Dataset.__getitem__
+
+    def read(field, key):
+        if field.name.endswith("/rotation_angle"):
+            angle_reads.append(key)
+        return original(field, key)
+
+    def unexpected(*args):
+        pytest.fail("Overview read detector pixels")
+
+    monkeypatch.setattr(type(tj.load_frames(path).counts), "__getitem__", unexpected)
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", read)
+    first = op.Open(str(path), "frames")
+    wider = op.Open(str(path), "frames", grid=wire_options.Grid(48, 48, 20, 1, 1, 1))
+    source = op.PathInput(str(path))
+    steps = op.Correct(source), op.Reconstruct(source, method="fbp")
+    branches = op.Branches(
+        {"one": (first, *steps), "same": (first, *steps), "wider": (wider, *steps)}
+    )
+    context = execution.ExecutionContext(
+        {}, progress.Control(), lambda _: None, lambda _: None, Stage(tmp_path)
+    )
+    execute(op.Plan(op.Branches({"one": (first, *steps)})), context)
+    reads_per_scan = len(angle_reads)
+    angle_reads.clear()
+    result = execute(op.Plan(branches), context).value
+    assert reads_per_scan > 0 and len(angle_reads) == 2 * reads_per_scan
+    assert result.branches["one"] == result.branches["same"]
+    assert result.branches["wider"] != result.branches["one"]

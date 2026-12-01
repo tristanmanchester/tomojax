@@ -56,7 +56,7 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "pyright_warnings": {
-    "reportAny": 5131,
+    "reportAny": 5130,
     "reportMissingImports": 61,
     "reportMissingTypeStubs": 28,
     "reportUnknownArgumentType": 859,

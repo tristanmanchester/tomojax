@@ -27,7 +27,7 @@ Columns below name accepted input kinds in addition to the options defined by th
 | `open` | Path and kind. Scan and frames accept loader geometry, calibration (`flats` and `darks` identify unlabeled counts in any storage dtype and accept another scan's file to take its flat or dark frames), dataset paths (on raw and saved HDF5 scans, plus `data_path` for Bliss sequences), and `apply_poses` (omitted by default; rejected on saved non-scan kinds). Saved results use their recorded metadata. | Session handle. Scan exposes projections, frames exposes counts. Reconstruction exposes volume, actual method and nullable scan. Alignment exposes scan, poses and nullable image. Simulation exposes scan and phantom. |
 | `close`, `release` | Handle ID or session-issued artifact ID, respectively | `ack`. Release accepts an ID issued by this session. |
 | `validate` | An open, workflow or interactive operation with its exact parameters | `validated` or typed error with the nested parameter path. |
-| `plan` | A reconstruct or align operation | `reconstruction_plan`, `joint_plan`, `sinogram_focus_plan` or `opposite_views_plan`. Placement is an estimate against the included snapshot. |
+| `plan` | A reconstruct or align operation, or an ordered operation list for each branch | A single-operation plan reports its placement against the included snapshot. A `branches` result gives host and device memory for each branch and their maxima. |
 | `run.correct` | Path, scan or frames, ordered corrections and batch size. Frames also take binning, epsilon and `flat_weights` (`"views"` default or `"position"`). | Scan handle with projections and the ordered correction records in `info.summary.corrections`. |
 | `run.reconstruct` | Path or scan, method, grid/region, optional `slices`, config or public solver options, optional `checkpoint` directory, optional NeXus `path` and `force` | Without `path`, a reconstruction handle with registered volume, actual method, and scan (owner-managed storage supplies the Python output buffer). With a NeXus `path`, writes the volume in bands to that file and returns `files`. |
 | `run.align` | Path or scan, fit, method, grid/region, fit options (`AlignConfig` includes `exclude_views`, `detector_columns`, `image_tv_weight`) and optional `checkpoint` directory | Alignment handle with corrected scan, pose table and optional working image. `fit: "center"` on an unposed, unrolled, well-sampled axial parallel scan runs direct half-turn sinogram focus or full-turn opposing-ray overlap estimation (`image: null`) unless `method: "joint"`, a grid/region or joint options are supplied; `method: "opposite-views"` selects pair-only estimation. Joint fits report `disturbed_views` (and `fit_views` when views are excluded) in `info`. |
@@ -134,7 +134,10 @@ Here whole extent is null. Each executed step contributes the pair
 keys with null-valued object fields removed recursively. Array order is
 preserved. The executed prefix identifies where the branch stopped. Renaming a
 way, scan or result leaves the key alone. The executor preserves this key
-verbatim in the file and reply.
+verbatim in the file and reply. It also copies `result.source.open` as the
+same JSON value, including explicit nulls, omitted keys, array order and
+nested settings. Defaults used to open the scan do not change this record.
+JSON whitespace and object key order carry no meaning.
 
 The `files.made` reply and the result's portable processing record under
 `made` contain these five fields plus `found`, `versions`, `devices`,
@@ -145,14 +148,24 @@ Resources contain the job allocation when supplied, otherwise null.
 through result production. A job supplies its allocation as `result.resources`.
 A saved volume, including one written band by band, can be inspected on its
 own. Exports use the format's existing record location, including the companion
-JSON file for raw formats.
+JSON file for raw formats. To read a result outside its project, send
+`{"type":"inspect","path":"<result file>"}`. Read
+`result.value.report.record.made` from the terminal reply. A result written
+without a processing record has no `made` there.
 
 ### Memory for several branches
 
 Studio expands the recipe. A `plan` with `operation.type = "branches"` accepts
 `operation.branches`, an object keyed by Studio's branch or result ID.
-Each value is an ordered list of numerical operations with the usual
-`source` reference to the original opened scan or frames. Include the
+Each value is an ordered list of operations. A live scan or frames handle
+can supply the `source` of each numerical step. Overview can instead use
+`{"type":"path","path":"<scan>"}` throughout that branch. When import
+supplied settings such as the geometry, angle table or dataset path, prepend
+the captured `open` command to the list and use its path as the source of
+each following step. The worker reads the detector layout and acquisition
+metadata once per distinct input declaration in the request. This needs
+access to the source files, reads no sample frames, creates no handle and
+fits no calibration. Several scans can share one request. Include the
 `correct` operation when the branch bins the input, then its `align` and
 `reconstruct` operations with their actual settings and slice choices.
 Planning carries the detector layout forward without fitting or reconstructing.

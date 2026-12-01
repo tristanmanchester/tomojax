@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from tomojax import Frames, Scan
+from tomojax._loading.loader import projection_frames
 from tomojax._workflow.resources import estimate, sample
 from tomojax._workflow.smooth_alignment import JointSelection
 from tomojax.cli import operations as op, products as p
-from tomojax.cli._arguments import arguments, scan_layout, source
+from tomojax.cli._arguments import arguments, open_arguments, scan_layout, source
 from tomojax.cli._raw_previews import (
     NOT_OPTIONS,
     alignment_plan,
@@ -22,6 +25,8 @@ from tomojax.core.projections import ProjectionSource
 from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tomojax.cli.execution import ExecutionContext
 
 
@@ -50,31 +55,76 @@ def _corrected_layout(
             scan = replace(scan, projections=ProjectionSource(shape, _no_pixels))
     else:
         _ = positive_finite(step.epsilon, "epsilon")
-        positions = frames.flat_positions
-        sets = len(np.unique(positions)) if positions is not None else 1
-        retained = scan.detector.nv * scan.detector.nu * (8 * sets + 5)
+        retained = _calibration_bytes(frames)
     return scan.binned(step.binning), retained, correction_storage(shape, steps, batch)
 
 
-def _memory(
-    steps: tuple[op.Correct | op.Align | op.Reconstruct, ...], ctx: ExecutionContext
-) -> p.Memory:
-    if not steps:
-        raise InvalidParameter("branches", "a branch needs a numerical operation")
-    original = steps[0].source
-    item: Frames | Scan = source(original, ctx, kinds=(Frames, Scan), raw=None, layout_only=True)
-    frames = item if isinstance(item, Frames) else None
-    scan = scan_layout(item, raw=True) if isinstance(item, Frames) else item
-    if frames is not None or isinstance(original, op.PathInput):
-        scan = replace(
-            scan,
-            projections=ProjectionSource(
-                (len(scan.angles), scan.detector.nv, scan.detector.nu), _no_pixels
-            ),
+type Layout = tuple[Scan, Frames | None, int]
+type Step = op.Open | op.Correct | op.Align | op.Reconstruct
+
+
+def _layout(original: op.Source, opened: op.Open | None, ctx: ExecutionContext) -> Layout:
+    if isinstance(original, op.PathInput):
+        options = {}
+        kind = None
+        if opened is not None:
+            if opened.kind not in ("scan", "frames") or opened.path != original.path:
+                raise InvalidParameter(
+                    "source", "expected the path of the branch's scan or frames open"
+                )
+            kind = opened.kind
+            options = open_arguments(opened, ctx, purpose="plan")
+        frames, raw = projection_frames(
+            Path(original.path), require_raw=kind == "frames", **options
         )
-    host = device = retained = 0
+        scan = scan_layout(frames, raw=raw)
+        if not raw:
+            return scan, None, 0
+    else:
+        if opened is not None:
+            raise InvalidParameter("source", "use a path following the branch's open")
+        item: Frames | Scan = source(
+            original, ctx, kinds=(Frames, Scan), raw=None, layout_only=True
+        )
+        if isinstance(item, Scan):
+            return item, None, 0
+        frames = item
+        scan = scan_layout(frames, raw=True)
+        kind = "frames"
+    shape = (len(scan.angles), scan.detector.nv, scan.detector.nu)
+    scan = replace(scan, projections=ProjectionSource(shape, _no_pixels))
+    if kind == "scan":
+        # Opening counts as a scan includes the standard flat/dark correction.
+        return scan, None, _calibration_bytes(frames)
+    return scan, frames, 0
+
+
+def _calibration_bytes(frames: Frames) -> int:
+    positions = frames.flat_positions
+    sets = len(np.unique(positions)) if positions is not None else 1
+    detector = frames.geometry.detector
+    return detector.nv * detector.nu * (8 * sets + 5)
+
+
+def _memory(
+    steps: tuple[Step, ...],
+    ctx: ExecutionContext,
+    layout: Callable[[op.Source, op.Open | None], Layout],
+) -> p.Memory:
+    opened = steps[0] if steps and isinstance(steps[0], op.Open) else None
+    if opened is not None:
+        steps = steps[1:]
+    if not steps or isinstance(steps[0], op.Open):
+        raise InvalidParameter(
+            "branches", "a branch needs a numerical operation after its optional open"
+        )
+    original = steps[0].source
+    scan, frames, retained = layout(original, opened)
+    host = device = 0
     gpu = any(s.scope != "host" for s in sample())
     for step in steps:
+        if isinstance(step, op.Open):
+            raise InvalidParameter("branches", "only the first operation of a branch can be open")
         if step.source != original:
             raise InvalidParameter("source", "each step in a branch must name the same acquisition")
         if isinstance(step, op.Correct):
@@ -103,7 +153,12 @@ def _memory(
 
 def branch_plan(operation: op.Branches, context: ExecutionContext) -> p.BranchPlan:
     """Return each branch's peak and the job's largest requirement in each memory space."""
-    branches = {key: _memory(steps, context) for key, steps in operation.branches.items()}
+
+    @cache
+    def layout(original: op.Source, opened: op.Open | None) -> Layout:
+        return _layout(original, opened, context)
+
+    branches = {key: _memory(steps, context, layout) for key, steps in operation.branches.items()}
     return p.BranchPlan(
         max((p.host_bytes for p in branches.values()), default=0),
         max((p.device_bytes for p in branches.values()), default=0),

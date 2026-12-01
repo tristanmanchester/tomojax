@@ -467,7 +467,7 @@ class Run(Record, tag="run"):
 class Branches(Record, tag="branches"):
     """Estimate each ordered branch supplied by Studio."""
 
-    branches: dict[Id, tuple[Correct | Align | Reconstruct, ...]]
+    branches: dict[Id, tuple[Open | Correct | Align | Reconstruct, ...]]
 
 
 class Plan(Record, tag="plan"):
