@@ -18,9 +18,9 @@ pub fn live(state: &AppState, compact: bool) -> El {
     let running =
         job.is_some_and(|job| matches!(job.status, JobStatus::Running | JobStatus::Paused));
     let title = if running {
-        "Live preview"
+        "Latest slices"
     } else {
-        "Last preview"
+        "Last slices"
     };
     let mut section = col()
         .key(if compact {
