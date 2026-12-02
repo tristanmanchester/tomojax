@@ -29,6 +29,8 @@ pub(super) enum Pending {
     Inspect(String, u64, Box<Reading>),
     Control(String),
     Resume(String),
+    /// Planning Overview's run, by the request's fingerprint.
+    Memory(u64),
 }
 
 impl AppState {
@@ -301,6 +303,20 @@ impl AppState {
     }
     pub(super) fn job_reply(&mut self, pending: Pending, result: ResultValue) {
         match (pending, result) {
+            (Pending::Memory(asked), ResultValue::Output(output)) => {
+                let answer = match output.value {
+                    crate::protocol::Product::Branches {
+                        host_bytes,
+                        device_bytes,
+                        ..
+                    } => Ok(crate::protocol::Memory {
+                        host_bytes,
+                        device_bytes,
+                    }),
+                    _ => Err("TomoJAX answered the memory plan with something else.".into()),
+                };
+                self.overview_memory_answered(asked, answer);
+            }
             (Pending::SeriesPause(id, paused), ResultValue::Jobs { .. }) => {
                 if let Some(series) = self
                     .project
@@ -516,6 +532,7 @@ impl AppState {
 
     pub(super) fn job_request_failed(&mut self, pending: Pending, error: String) {
         match pending {
+            Pending::Memory(asked) => self.overview_memory_answered(asked, Err(error)),
             Pending::List => {
                 self.jobs.list_after = Some(Instant::now() + Duration::from_secs(2));
                 self.model.error = Some(error);

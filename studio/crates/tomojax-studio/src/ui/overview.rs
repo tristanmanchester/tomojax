@@ -165,6 +165,7 @@ fn run_card(state: &AppState) -> El {
                 ),
         )
         .child(requested(state))
+        .child(memory(state))
 }
 
 /// What each queued job asks of the computer, next to how to change it.
@@ -182,6 +183,55 @@ fn requested(state: &AppState) -> El {
     )
     .key("overview-asks")
     .wrap()
+}
+
+/// What the largest scan of the run needs in memory, beside what its job asks for.
+fn memory(state: &AppState) -> El {
+    use crate::app::overview::Need;
+    let (words, tone) = match state.overview_need() {
+        // Nothing left to make needs nothing.
+        Need::Known(need) if need.host_bytes == 0 && need.device_bytes == 0 => return el(),
+        Need::Known(need) => {
+            let asked = (state.ui.overview_place == Where::Queue)
+                .then(|| state.job_resources(studio_core::recipe::RUN).ok().flatten())
+                .flatten()
+                .and_then(|r| r.memory_mib)
+                .map(|mib| mib << 20);
+            let mut words = format!(
+                "The largest scan needs about {} of memory and {} on one GPU.",
+                gigabytes(need.host_bytes),
+                gigabytes(need.device_bytes)
+            );
+            let short = asked.is_some_and(|asked| need.host_bytes > asked);
+            if short {
+                words.push_str(" That is more than the job asks for: raise its memory.");
+            }
+            (words, if short { warning() } else { muted() })
+        }
+        Need::Working => (
+            "Working out how much memory each scan needs…".into(),
+            muted(),
+        ),
+        Need::Failed(why) => (
+            format!("Studio could not work out the memory: {why}"),
+            warning(),
+        ),
+        Need::NoSession => (
+            "How much memory each scan needs shows while a session is open.".into(),
+            muted(),
+        ),
+    };
+    label(words, 11.5, tone).key("overview-memory").wrap()
+}
+
+/// Bytes as gigabytes, as a job's memory is asked for.
+fn gigabytes(bytes: u64) -> String {
+    let gb = bytes as f64 / f64::from(1u32 << 30);
+    if gb < 10. {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{gb:.0} GB")
+    }
 }
 
 fn table(

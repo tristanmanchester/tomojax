@@ -292,3 +292,41 @@ fn a_runs_results_become_assets_with_their_records() {
     assert_eq!(job.planned[1].asset.as_deref(), Some(made[1].id.as_str()));
     assert_eq!(job.result.as_deref(), Some(made[1].id.as_str()));
 }
+
+#[test]
+fn a_result_added_from_elsewhere_keeps_the_record_of_what_made_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut p = Project::open(tmp.path(), true).unwrap();
+    let file = Asset::input("elsewhere.nxs".into(), false);
+    let asset = file.id.clone();
+    p.document.assets.push(file);
+    let inspect = submit(&mut p, "inspect", json!({}), std::slice::from_ref(&asset));
+    let open = json!({"geometry": {"kind": "parallel", "tilt": null}, "pixel_size": [1, 1]});
+    let made = json!({
+        "run_id": "run-1",
+        "key": "f".repeat(64),
+        "steps": [{"operation": "reconstruct", "way": "Fourier", "settings": {"method": "fbp"}}],
+        "extent": {"type": "whole"},
+        "source": {"path": "/dls/k11/k11-52567.nxs", "name": "k11-52567", "open": open},
+        "found": {}, "versions": {"tomojax": "1.0.0"}, "devices": ["cuda:0"],
+        "resources": null, "started": 1, "took": 2,
+    });
+    let reading = row(
+        &p,
+        &inspect,
+        json!({"type": "report", "product": "inspection",
+            "report": {"report": {"record": {"made": made}}}}),
+    );
+    p.apply_job(&inspect, 0, &reading, None).unwrap();
+    let record = p
+        .document
+        .asset(&asset)
+        .unwrap()
+        .made
+        .clone()
+        .expect("its record");
+    assert_eq!(record.source.name, "k11-52567");
+    // The settings the scan was opened with come back exactly, explicit nulls included.
+    assert_eq!(record.source.open, open);
+    assert_eq!(record.devices, ["cuda:0"]);
+}

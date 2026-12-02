@@ -19,6 +19,8 @@ mod forms;
 mod input_tests;
 mod inspector;
 #[cfg(test)]
+mod memory_and_record_tests;
+#[cfg(test)]
 mod milestone_tests;
 pub mod model;
 mod overlays;
