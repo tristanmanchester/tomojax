@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio's **Overview** says how much memory the largest scan of its run needs, on the computer and on one GPU, and warns when a queued job asks for less. It shows while a session is open.
+- A result added to a project from elsewhere shows what made it, read from the record in its file, and names the scan it was made from.
 - A worker job can keep flat calibrations, ring corrections by detector row,
   rejected views and fitted alignment for the next run. A trial and a whole
   volume share fits through their last common processing step.

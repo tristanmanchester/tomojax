@@ -43,6 +43,17 @@ pub(crate) fn panel(state: &AppState, result: &Asset) -> El {
         )
         .w_full(),
     );
+    // A result made in another project is described by its record; its scan is not here
+    // to run again.
+    if state.result_scan(result).is_none() {
+        return body.child(
+            help(format!(
+                "Made from {}, which is not in this project. Open that scan's project to run it again or use its settings.",
+                record.source.name
+            ))
+            .key("result-from-elsewhere"),
+        );
+    }
     if !record.extent.is_whole() {
         body = body.child(whole_scan(state, result));
     }

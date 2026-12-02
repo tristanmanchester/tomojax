@@ -138,6 +138,8 @@ A result opens on its own page under **Scans**. The heading says how much of whi
 - **Use these settings as the recipe** makes these settings the recipe the scan runs: a recipe already in the project with the same steps, or a new one.
 - **Delete** removes the result and its file, after you confirm. On a remote computer, its TomoJAX deletes the file, and only inside the project's results folder.
 
+A result added from another project or folder keeps the record TomoJAX wrote into its file. Its page shows what made it and names the scan it came from; to run that scan again, open the scan's own project.
+
 ![A result's page: the aligned watch movement on its axial plane, and beside it what the result is, the settings that made it, and the actions that follow from it.](../docs/images/studio-result.webp)
 
 A volume shows as **Planes**, **3D**, or **Both**:
@@ -182,7 +184,7 @@ Tick results in the sidebar to compare them: two or more ticked results open sid
 
 **Overview** shows every scan as a row and every result its recipe makes as a column, with when each scan was added and the centre found for it. A cell says **Ready** (click to open the result), the progress of the job making it, **Waiting**, **Failed** with what the job said, how much of the scan a trial covers (**20 slices only**), or **Not made**.
 
-The sentence above the table runs each scan's recipe on the whole scan, through every step, for everything not yet made, in the queue or the open session. In the queue at a Slurm site, the scans run as one Slurm array, four at a time, and the line under the sentence says what each scan's job asks for. Tick scans in the sidebar to show and run only those.
+The sentence above the table runs each scan's recipe on the whole scan, through every step, for everything not yet made, in the queue or the open session. In the queue at a Slurm site, the scans run as one Slurm array, four at a time, and the line under the sentence says what each scan's job asks for. While a session is open, the next line says how much memory the largest scan needs, on the computer and on one GPU, and warns when that is more than the job asks for. TomoJAX works this out from the scans' headers and the recipe, without reading their frames. Tick scans in the sidebar to show and run only those.
 
 A scan **Needs a look** when its run did not finish, when it stopped early or turned through less than the scans taken before and after it, or when its centre is unlike theirs. Each series is listed below the table with how many of its scans are done, how many need a look, a switch to watch its folder for new scans, and **Review** to step through them.
 

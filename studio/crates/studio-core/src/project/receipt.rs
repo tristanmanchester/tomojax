@@ -334,6 +334,12 @@ impl Product {
                         asset.register_read(&kind, arrays, root);
                     }
                     asset.inspection = report["report"].clone();
+                    // A result TomoJAX wrote carries the record of what made it, which
+                    // stays with it in any project it is added to.
+                    if asset.made.is_none() {
+                        asset.made =
+                            serde_json::from_value(asset.inspection["record"]["made"].clone()).ok();
+                    }
                     asset.issue = asset.inspection["issues"]
                         .as_array()
                         .filter(|v| !v.is_empty())

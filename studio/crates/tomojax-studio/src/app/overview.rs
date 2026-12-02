@@ -6,6 +6,25 @@ use std::collections::HashMap;
 use studio_core::recipe::run::{Extent, Where};
 use studio_core::series::{Member, Series};
 
+/// What the largest branch of Overview's run needs, as the executor planned it: kept with
+/// the request it answers, so a changed run asks again.
+#[derive(Default)]
+pub(crate) struct OverviewMemory {
+    /// The request on its way, by its fingerprint.
+    pub(crate) asked: Option<u64>,
+    pub(crate) answer: Option<(u64, Result<crate::protocol::Memory, String>)>,
+}
+
+/// Where Overview's memory line stands.
+pub(crate) enum Need {
+    /// The largest branch's host and one-GPU bytes.
+    Known(crate::protocol::Memory),
+    Working,
+    Failed(String),
+    /// No executor that plans branches is open.
+    NoSession,
+}
+
 /// How many scans of an Overview run Slurm runs at once.
 pub(crate) const AT_ONCE: usize = 4;
 
@@ -204,6 +223,101 @@ impl AppState {
             None,
             self.ui.overview_place,
         )
+    }
+
+    /// Each result Overview's run would make, as the steps to plan its memory: keyed by scan
+    /// and result key, so several scans go in one request.
+    fn overview_branches(&self) -> Result<std::collections::BTreeMap<String, Vec<Value>>, String> {
+        let known = self.known_keys();
+        let doc = &self.project.as_ref().ok_or("Open a project")?.document;
+        let mut out = std::collections::BTreeMap::new();
+        for run in self.overview_runs()? {
+            for id in &run.scans {
+                let scan = doc.asset(id).ok_or("A scan is missing")?;
+                for (key, steps) in self.expansion(&run, scan, "memory")?.branches() {
+                    if !known.contains(&key) {
+                        out.insert(format!("{id}/{key}"), steps);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn plans_branches(&self) -> bool {
+        let capabilities = &self.model.backend.capabilities;
+        self.model.backend.ready
+            && ["plan", "fit_store"]
+                .iter()
+                .all(|c| capabilities.iter().any(|have| have == c))
+    }
+
+    /// Ask the executor what Overview's run needs, once for each run it would be.
+    pub(crate) fn poll_overview_memory(&mut self) -> bool {
+        if self.ui.workspace != Workspace::Overview
+            || self.overview_memory.asked.is_some()
+            || !self.plans_branches()
+        {
+            return false;
+        }
+        let Ok(branches) = self.overview_branches() else {
+            return false;
+        };
+        let request =
+            json!({"type": "plan", "operation": {"type": "branches", "branches": branches}});
+        let fingerprint = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            request.to_string().hash(&mut hasher);
+            hasher.finish()
+        };
+        if self
+            .overview_memory
+            .answer
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == fingerprint)
+        {
+            return false;
+        }
+        if branches.is_empty() {
+            let nothing = crate::protocol::Memory {
+                host_bytes: 0,
+                device_bytes: 0,
+            };
+            self.overview_memory.answer = Some((fingerprint, Ok(nothing)));
+            return true;
+        }
+        let pending = durable::Pending::Memory(fingerprint);
+        match self.send(request, pending) {
+            Ok(_) => self.overview_memory.asked = Some(fingerprint),
+            Err(error) => self.overview_memory.answer = Some((fingerprint, Err(error))),
+        }
+        true
+    }
+
+    /// The executor's answer about Overview's run.
+    pub(crate) fn overview_memory_answered(
+        &mut self,
+        fingerprint: u64,
+        answer: Result<crate::protocol::Memory, String>,
+    ) {
+        if self.overview_memory.asked == Some(fingerprint) {
+            self.overview_memory.asked = None;
+        }
+        self.overview_memory.answer = Some((fingerprint, answer));
+    }
+
+    /// What the largest branch of Overview's run needs, or where finding out stands.
+    pub(crate) fn overview_need(&self) -> Need {
+        if !self.plans_branches() {
+            return Need::NoSession;
+        }
+        match &self.overview_memory.answer {
+            _ if self.overview_memory.asked.is_some() => Need::Working,
+            Some((_, Ok(memory))) => Need::Known(*memory),
+            Some((_, Err(error))) => Need::Failed(error.clone()),
+            None => Need::Working,
+        }
     }
 
     /// What an Overview run would make: how many results over how many scans, and about how

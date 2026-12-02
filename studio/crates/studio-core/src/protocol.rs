@@ -279,10 +279,23 @@ pub enum Product {
         registration: CenterRegistrationPlan,
     },
     OppositeViewsPlan(CenterRegistrationPlan),
+    /// Memory for several branches planned at once: each branch's, and the largest of each.
+    Branches {
+        host_bytes: u64,
+        device_bytes: u64,
+        branches: BTreeMap<String, Memory>,
+    },
     Validated {
         #[serde(default)]
         details: Value,
     },
+}
+
+/// Working memory a branch needs: on the host, and on one of the devices it runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memory {
+    pub host_bytes: u64,
+    pub device_bytes: u64,
 }
 
 impl Product {
@@ -318,6 +331,7 @@ impl Product {
             Self::JointPlan { .. } => "joint_plan",
             Self::SinogramFocusPlan { .. } => "sinogram_focus_plan",
             Self::OppositeViewsPlan(_) => "opposite_views_plan",
+            Self::Branches { .. } => "branches",
             Self::Validated { .. } => "validated",
         }
     }

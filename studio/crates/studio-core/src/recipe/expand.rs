@@ -70,6 +70,49 @@ impl Expansion {
     }
 }
 
+impl Expansion {
+    /// Each result's numerical steps in order, for planning its memory without opening the
+    /// scan: the scan's open command first, then each step reading from the scan's path.
+    /// Saving and exporting take no working memory, so they are left out.
+    pub fn branches(&self) -> BTreeMap<String, Vec<Value>> {
+        let line = |id: &str| self.lines.iter().find(|l| l["id"] == id);
+        let mut out = BTreeMap::new();
+        for result in &self.results {
+            let mut steps = vec![];
+            let mut next = Some(result.line.clone());
+            while let Some(id) = next.take() {
+                let Some(found) = line(&id) else { break };
+                let command = &found["command"];
+                if command["type"] == "open" {
+                    let path = json!({"type": "path", "path": command["path"]});
+                    for step in &mut steps {
+                        let step: &mut Value = step;
+                        step["source"] = path.clone();
+                    }
+                    steps.push(command.clone());
+                    break;
+                }
+                let operation = &command["operation"];
+                next = operation["source"]["handle"].as_str().map(str::to_owned);
+                if matches!(
+                    operation["type"].as_str(),
+                    Some("correct" | "align" | "reconstruct")
+                ) {
+                    let mut step = operation.clone();
+                    if let Some(fields) = step.as_object_mut() {
+                        fields.remove("path");
+                        fields.remove("result");
+                    }
+                    steps.push(step);
+                }
+            }
+            steps.reverse();
+            out.insert(result.key.clone(), steps);
+        }
+        out
+    }
+}
+
 /// What an expansion needs besides the run: the job, the scan as captured, where results go,
 /// and whether the executor keeps fits and records (protocol E4).
 pub struct Target<'a> {
@@ -747,6 +790,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn each_result_plans_from_the_scan_path_through_its_own_steps() {
+        let recipe = usual_with_branches();
+        let run = Run::new(
+            &recipe,
+            vec!["scan-1".into()],
+            Extent::Middle { count: 20 },
+            None,
+            Where::Queue,
+        );
+        let e = expanded(&run, "frames", true);
+        let branches = e.branches();
+        assert_eq!(branches.len(), e.results.len());
+        let path = json!({"type": "path", "path": "/dls/k11/nexus/k11-52567.nxs"});
+        for (key, steps) in &branches {
+            let kinds: Vec<_> = steps.iter().map(|s| s["type"].as_str().unwrap()).collect();
+            assert_eq!(kinds, ["open", "correct", "align", "reconstruct"], "{key}");
+            // The open command keeps what import supplied, and every step reads the path.
+            assert_eq!(steps[0]["geometry"], "parallel");
+            assert!(steps[1..].iter().all(|s| s["source"] == path), "{steps:?}");
+            // Planning writes nothing.
+            assert!(steps[3].get("path").is_none() && steps[3].get("result").is_none());
+            assert_eq!(steps[3]["slices"], json!({"type": "middle", "count": 20}));
+        }
+        // Branches that differ only after Align still differ in their reconstruction.
+        let distinct: std::collections::BTreeSet<String> = branches
+            .values()
+            .map(|s| Value::Array(s.clone()).to_string())
+            .collect();
+        assert_eq!(distinct.len(), branches.len());
     }
 
     #[test]
