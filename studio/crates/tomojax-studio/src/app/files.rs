@@ -61,6 +61,8 @@ pub(crate) struct FilePanel {
     pub path: TextEdit,
     pub listing: Option<Listing>,
     pub selected: Option<(WorkerPath, u64)>,
+    /// The members of the selected HDF5 file that could not be opened, each with why.
+    pub unreadable: Option<(WorkerPath, std::collections::BTreeMap<String, String>)>,
     pub transfer: Option<Result<String, String>>,
     pub loading: bool,
     pub first_scan: Option<(WorkerPath, bool)>,
@@ -113,6 +115,7 @@ impl Default for FilePanel {
             path: Default::default(),
             listing: None,
             selected: None,
+            unreadable: None,
             transfer: None,
             loading: false,
             first_scan: None,
@@ -144,6 +147,10 @@ impl FilePanel {
 
 pub(super) enum FileReply {
     Listed(u64, bool, Result<Listing, String>),
+    Peeked(
+        WorkerPath,
+        Result<std::collections::BTreeMap<String, String>, String>,
+    ),
     Claimed(WorkerPath, Result<WorkerPath, String>),
     Transferred(Result<(String, Option<WorkerPath>), String>),
     Series(String, bool, Result<super::series::Discovery, String>),
@@ -301,6 +308,32 @@ impl AppState {
             LocalEvent::FilePanel(FileReply::Listed(revision, append, read()))
         });
     }
+    /// Select a file; one being added as a scan is peeked at, so the members it cannot open
+    /// yet (a detector file still being written, say) are named before it is added.
+    fn select_file(&mut self, path: WorkerPath, size: u64) {
+        self.files.selected = Some((path.clone(), size));
+        self.files.unreadable = None;
+        let adding = matches!(
+            self.files.panel,
+            Panel::Browser(Purpose::FirstScan | Purpose::Import)
+        );
+        let hdf5 = self.files.listing.as_ref().is_some_and(|list| {
+            list.entries
+                .iter()
+                .any(|e| e.hdf5 && (!list.directory || list.path.join(&e.name) == path))
+        });
+        if !adding || !hdf5 {
+            return;
+        }
+        let Ok(files) = self.browsing_files() else {
+            return;
+        };
+        self.spawn_local(None, move |_| {
+            let result = files.unreadable(&path);
+            LocalEvent::FilePanel(FileReply::Peeked(path, result))
+        });
+    }
+
     fn list_folder(
         &mut self,
         path: Option<WorkerPath>,
@@ -333,16 +366,30 @@ impl AppState {
                     old.entries.append(&mut list.entries);
                     old.after = list.after;
                 } else {
-                    if !list.directory
-                        && let Some(file) = list.entries.first()
-                    {
-                        self.files.selected = Some((list.path.clone(), file.size));
-                    }
+                    let file = (!list.directory)
+                        .then(|| list.entries.first().map(|f| (list.path.clone(), f.size)))
+                        .flatten();
                     self.files.listing = Some(list);
+                    if let Some((path, size)) = file {
+                        self.select_file(path, size);
+                    }
                 }
                 Ok(())
             }
             FileReply::Listed(..) => return,
+            FileReply::Peeked(path, result) => {
+                // A file that cannot be peeked at all says why when it is added.
+                if let Ok(unreadable) = result
+                    && self
+                        .files
+                        .selected
+                        .as_ref()
+                        .is_some_and(|(p, _)| *p == path)
+                {
+                    self.files.unreadable = Some((path, unreadable));
+                }
+                return;
+            }
             FileReply::Claimed(parent, result) => {
                 self.files.loading = false;
                 if let Err(error) = result {
@@ -504,7 +551,7 @@ impl AppState {
                 let list = self.files.listing.as_ref().ok_or("Choose a folder")?;
                 self.list_folder(Some(list.path.clone()), list.after.clone())?;
             }
-            Action::Select(path, size) => self.files.selected = Some((path, size)),
+            Action::Select(path, size) => self.select_file(path, size),
             Action::Accept => self.accept_file()?,
             Action::Download | Action::Upload => self.transfer_dialog(action, tx)?,
         }

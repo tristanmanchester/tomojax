@@ -32,6 +32,7 @@ fn poll(state: &mut AppState, _: f64, tx: &mut Tx) -> bool {
         | state.poll_ssh_prompt(tx)
         | state.poll_asking()
         | state.poll_overview_memory()
+        | state.poll_agent_panel()
         | state.step_flip();
     state.move_for_banners(banners, tx);
     if state.ui.compare_playing.is_some() {

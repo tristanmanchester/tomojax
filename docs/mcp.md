@@ -138,11 +138,19 @@ tomojax-studio control open '{"link":"tomojax-studio://…/result/…?plane=axia
 
 `tomojax-studio --no-window` runs Studio without a screen, with the same state, keys and drawing, for an agent or a test on a machine with no display. It needs a GPU adapter, which can be a software one, and stops on Ctrl+C or SIGTERM.
 
-### Ask an agent from Studio
+### The agent panel
 
-**Ask an agent** opens your own Claude Code or Codex in a terminal window, set up with both servers for the open session: the window tools above, with a token issued for that agent alone, and `tomojax mcp` on the project's connection. Its first message says what you were doing and what Studio last reported as wrong, then asks what you would like. The button sits on the connection screens, beside a connection failure and on a failed job; the command palette and Ctrl+Shift+A open it anywhere.
+**Ask about this** in Studio's top bar opens the agent panel beside the page, with what the page shows already named in the message box. The panel holds one conversation per project with your own Claude Code or Codex. Studio starts the program you have installed, on your own sign-in, and keeps the conversation in the project's `agent` folder, so it carries on when the project opens again. **New conversation** starts afresh.
 
-Studio reads whether each agent is installed and signed in from its own files (`~/.claude`, `~/.codex/auth.json`) or an API key in the environment. It runs neither program to find out and never signs in for you. The agent runs commands as you, on this computer and through the connection, and host names, file paths and what Studio shows go to the agent's provider. **Copy prompt** puts the same message on the clipboard with how to add both servers, for another agent.
+The agent in the panel has Studio's window tools and nothing else: it cannot run commands, read or change files, or use other MCP servers. Claude Code runs with no tools of its own, none of your settings, hooks or servers, and its permission requests answered by Studio, which allows only Studio's tools. Codex runs in a read-only sandbox with its shell tool off, and Studio declines every command or file change it asks to make. Reading the window, listing the project, opening a link, waiting and taking a picture run straight away. An action in the window (a click, typing, a key) waits in the panel for **Approve** or **Decline**, and **Approve every action in this conversation** stops asking until the conversation ends.
+
+Messages arrive whole. Each tool call is a row with its name, its arguments and how it went; pressing a row shows the tool's answer and its pictures. A `tomojax-studio://` link that a tool gave shows as a chip with the thing's name and kind, which opens it at the view the link names; a link to something deleted says so, and a link no tool gave stays as text. In the message box, `@` picks a scan, result or run to refer to. **Stop** ends the agent's turn and declines what it was waiting to do. Under the conversation, the panel says what the conversation has cost (Claude Code) or how many tokens it has used (Codex), as the program reports it.
+
+Host names, file paths and what Studio shows go to the agent's provider. Studio reads whether each agent is installed and signed in from its own files (`~/.claude`, `~/.codex/auth.json`) or an API key in the environment, and never signs in for you.
+
+### Ask an agent in a terminal
+
+Before a project is open, on the connection screens, beside a connection failure and on a failed job, **Ask an agent** opens your own Claude Code or Codex in a terminal window, set up with both servers for the open session: the window tools above, with a token issued for that agent alone, and `tomojax mcp` on the project's connection. Its first message says what you were doing and what Studio last reported as wrong, then asks what you would like. That agent runs commands as you, on this computer and through the connection. **Copy prompt** puts the same message on the clipboard with how to add both servers, for another agent. Ctrl+Shift+A opens the agent panel in a project and this dialog outside one.
 
 ## Tools
 

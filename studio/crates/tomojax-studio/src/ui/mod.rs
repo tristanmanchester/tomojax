@@ -1,5 +1,8 @@
 //! Terrarium: a persistent project around a live scientific image workspace.
 mod activity;
+mod agent_panel;
+#[cfg(test)]
+mod agent_panel_tests;
 mod asking;
 mod carbon;
 mod chip;
@@ -77,6 +80,8 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         && (creating || matches!(state.files.panel, crate::app::files::Panel::Closed))
         && state.resources.editor.target.is_none()
         && state.ui.inspector_open
+        // Where the window is narrow, the agent panel takes the inspector's place.
+        && !(narrow && state.agent_panel.open)
         && !matches!(
             state.ui.workspace,
             Workspace::Jobs | Workspace::Recipes | Workspace::Overview
@@ -91,6 +96,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
                 inspector::view(state)
             },
         );
+    }
+    if state.model.project.is_some() && state.agent_panel.open {
+        body = body
+            .child(el().w(1.).h_full().fill(line()))
+            .child(agent_panel::view(state));
     }
     let mut result = col()
         .key("studio-root")

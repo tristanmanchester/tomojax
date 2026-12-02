@@ -1570,7 +1570,12 @@ fn ask(
     call: crate::agent::Call,
 ) -> Result<String, String> {
     let (reply, answer) = std::sync::mpsc::channel();
-    send.send(crate::agent::Request { call, reply }).unwrap();
+    send.send(crate::agent::Request {
+        call,
+        holder: crate::agent::Holder::Outside,
+        reply,
+    })
+    .unwrap();
     for _ in 0..4 {
         rt.frame(1. / 60.);
         bridge.serve(rt);

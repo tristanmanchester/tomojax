@@ -88,6 +88,17 @@ pub fn view(state: &AppState, narrow: bool, leading: f32) -> El {
             true,
             |s, tx| s.dispatch(UiAction::ShowShortcuts, tx),
         ));
+    if state.model.project.is_some() {
+        bar = bar.child(
+            quiet_button(
+                "ask-about-this",
+                if narrow { "Ask" } else { "Ask about this" },
+                state.agent_panel.open,
+                |s, tx| s.panel(crate::app::agent_panel::PanelAction::AskAboutThis, tx),
+            )
+            .help("Ask your own Claude Code or Codex about what this page shows"),
+        );
+    }
     if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
         let title = activity_title(state);
         bar = bar

@@ -547,6 +547,12 @@ impl AppState {
             "palette" => UiAction::ShowPalette,
             "shortcuts" => UiAction::ShowShortcuts,
             "documentation" => return open_docs("", tx),
+            // In a project the panel asks about the page; before one, the agent opens in a
+            // terminal.
+            "ask-agent" if self.project.is_some() => {
+                self.panel(super::agent_panel::PanelAction::AskAboutThis, tx);
+                return Ok(());
+            }
             "ask-agent" => {
                 self.ask(super::asking::Ask::Open, tx);
                 return Ok(());

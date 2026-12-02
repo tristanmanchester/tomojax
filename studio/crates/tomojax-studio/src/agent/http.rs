@@ -1,6 +1,7 @@
 //! MCP over HTTP on 127.0.0.1, one JSON reply per request (the Streamable HTTP transport
 //! without a server stream). Each agent session gets its own bearer token; the token for a
-//! person's own scripts is in a file only their account can read.
+//! person's own scripts is in a file only their account can read. An agent in Studio's own
+//! panel gets a token whose actions wait for the person to approve them there.
 use super::{Bridge, Reply, Request, call};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -15,11 +16,22 @@ const BODY_LIMIT: usize = 1 << 20;
 
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Who a token was issued to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// An agent the person runs themselves, or their own scripts.
+    Outside,
+    /// The agent in Studio's panel: its actions wait for the person's approval.
+    Panel,
+}
+
+type Tokens = Arc<Mutex<Vec<(String, Holder)>>>;
+
 /// The listening end. Dropping it removes the connection file; the listener thread ends with
 /// the process.
 pub(crate) struct Server {
     pub port: u16,
-    tokens: Arc<Mutex<Vec<String>>>,
+    tokens: Tokens,
     file: Option<PathBuf>,
 }
 
@@ -30,7 +42,7 @@ impl Server {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let (send, requests) = mpsc::channel::<Request>();
-        let tokens = Arc::new(Mutex::new(Vec::new()));
+        let tokens: Tokens = Arc::new(Mutex::new(Vec::new()));
         let shared = tokens.clone();
         std::thread::Builder::new()
             .name("studio-agent".into())
@@ -59,7 +71,7 @@ impl Server {
 
     /// A new bearer token, for one agent session.
     pub(crate) fn issue(&self) -> std::io::Result<String> {
-        self.access().issue()
+        self.access().issue(Holder::Outside)
     }
 
     /// What the window keeps to give agents it opens a way in.
@@ -99,23 +111,31 @@ impl Drop for Server {
         if let Some(file) = &self.file {
             let _ = std::fs::remove_file(file);
         }
+        // The agent panel's server settings hold its token; it ends with this Studio.
+        let _ = std::fs::remove_dir_all(panel_dir());
     }
+}
+
+/// Where the agent panel keeps the files its agent reads at start, such as its server
+/// settings with the panel's token: this Studio's own folder in the runtime directory.
+pub(crate) fn panel_dir() -> PathBuf {
+    connection_dir().join(format!("panel-{}", std::process::id()))
 }
 
 /// The server's address and its token list: each agent Studio opens gets its own token.
 #[derive(Clone)]
 pub(crate) struct Access {
     pub url: String,
-    tokens: Arc<Mutex<Vec<String>>>,
+    tokens: Tokens,
 }
 
 impl Access {
-    pub(crate) fn issue(&self) -> std::io::Result<String> {
+    pub(crate) fn issue(&self, holder: Holder) -> std::io::Result<String> {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.push(token.clone());
+            tokens.push((token.clone(), holder));
         }
         Ok(token)
     }
@@ -211,7 +231,7 @@ fn respond(mut stream: &TcpStream, status: &str, extra: &[(&str, &str)], body: &
 fn serve(
     stream: TcpStream,
     port: u16,
-    tokens: &Mutex<Vec<String>>,
+    tokens: &Mutex<Vec<(String, Holder)>>,
     send: &mpsc::Sender<Request>,
     wake: &Wake,
 ) -> Result<(), String> {
@@ -232,17 +252,15 @@ fn serve(
         .header("authorization")
         .and_then(|h| h.strip_prefix("Bearer "))
         .unwrap_or("");
-    let known = tokens
-        .lock()
-        .map(|t| {
-            t.iter()
-                .any(|token| equal(token.as_bytes(), presented.as_bytes()))
-        })
-        .unwrap_or(false);
-    if !known {
+    let holder = tokens.lock().ok().and_then(|t| {
+        t.iter()
+            .find(|(token, _)| equal(token.as_bytes(), presented.as_bytes()))
+            .map(|(_, holder)| *holder)
+    });
+    let Some(holder) = holder else {
         respond(&stream, "401 Unauthorized", &[], b"");
         return Ok(());
-    }
+    };
     match (request.method.as_str(), request.path.as_str()) {
         ("POST", "/mcp") => {}
         ("DELETE", "/mcp") => {
@@ -297,7 +315,7 @@ fn serve(
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),
-        "tools/call" => Ok(tool(params, send, wake)),
+        "tools/call" => Ok(tool(params, holder, send, wake)),
         other => Err(json!({"code": -32601, "message": format!("Unknown method {other}")})),
     };
     let reply = match result {
@@ -314,18 +332,26 @@ fn equal(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn tool(params: &Value, send: &mpsc::Sender<Request>, wake: &Wake) -> Value {
+fn tool(params: &Value, holder: Holder, send: &mpsc::Sender<Request>, wake: &Wake) -> Value {
     let name = params["name"].as_str().unwrap_or_default();
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     let outcome = call(name, &args).and_then(|call| {
-        // A wait answers by its own deadline; anything else within a minute of frames.
+        // A wait answers by its own deadline, an action from the panel once the person has
+        // decided on it, and anything else within a minute of frames.
         let limit = match &call {
             super::Call::Wait { timeout, .. } => *timeout + Duration::from_secs(10),
+            super::Call::Act { .. } if holder == Holder::Panel => {
+                studio_core::agents::panel::WAIT + Duration::from_secs(10)
+            }
             _ => Duration::from_secs(60),
         };
         let (reply, answer) = mpsc::channel();
-        send.send(Request { call, reply })
-            .map_err(|_| "Studio is closing.".to_owned())?;
+        send.send(Request {
+            call,
+            holder,
+            reply,
+        })
+        .map_err(|_| "Studio is closing.".to_owned())?;
         wake();
         answer
             .recv_timeout(limit)

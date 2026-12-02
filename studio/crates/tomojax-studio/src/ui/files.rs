@@ -354,9 +354,11 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     };
     let selected = panel.selected.as_ref();
     let enabled = !panel.loading;
-    content = content
-        .child(file_actions(state, purpose, list))
-        .child(separator());
+    content = content.child(file_actions(state, purpose, list));
+    if let Some(warning) = unreadable(state) {
+        content = content.child(warning);
+    }
+    content = content.child(separator());
     content = file_rows(content, list, selected);
     if list.after.is_some() {
         content = content.child(action(
@@ -441,6 +443,44 @@ fn file_rows(
 }
 
 /// A file size in the units people read: `386 KB`, `1.2 GB`.
+/// The parts of the selected file that cannot be opened, named before it is added.
+fn unreadable(state: &AppState) -> Option<El> {
+    let (path, members) = state.files.unreadable.as_ref()?;
+    if members.is_empty() || state.files.selected.as_ref().map(|(p, _)| p) != Some(path) {
+        return None;
+    }
+    let mut list = col().gap(4.).w_full().child(
+        label(
+            "Parts of this file cannot be opened yet. A detector file still being written is one cause: add the scan once it has finished.",
+            12.,
+            warning(),
+        )
+        .wrap()
+        .w_full(),
+    );
+    for (member, why) in members {
+        list = list.child(
+            row()
+                .gap(8.)
+                .w_full()
+                .child(
+                    number(member, 11., ink())
+                        .truncate()
+                        .help(member.clone())
+                        .max_w(260.),
+                )
+                .child(label(why, 11., muted()).wrap().grow(1.).min_w(0.)),
+        );
+    }
+    Some(
+        list.key("file-unreadable")
+            .role("alert")
+            .padding(10.)
+            .radius(6.)
+            .border(1., warning().alpha(0.5)),
+    )
+}
+
 pub(crate) fn file_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {

@@ -41,6 +41,7 @@ impl AppState {
         self.can_switch_project()?;
         self.flush_workspace()?;
         self.project = None;
+        self.switch_agent_panel();
         self.connection_epoch += 1;
         self.reset_project_view();
         self.files = Default::default();

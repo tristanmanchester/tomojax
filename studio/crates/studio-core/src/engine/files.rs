@@ -91,6 +91,17 @@ impl FileReads {
         }
     }
 
+    /// The members of the HDF5 file at `path` that could not be opened, each with why.
+    pub fn unreadable(
+        &self,
+        path: &WorkerPath,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        match self.request(json!({"type":"peek","path":path}))? {
+            ResultValue::Peek { unreadable } => Ok(unreadable),
+            _ => Err("Expected what the file holds".into()),
+        }
+    }
+
     pub fn download(
         &self,
         source: &WorkerPath,

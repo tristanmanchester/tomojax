@@ -481,6 +481,12 @@ pub enum ResultValue {
         path: crate::worker_path::WorkerPath,
     },
     List(Listing),
+    /// What a file holds without reading its data: the members that could not be opened,
+    /// each with why (an external detector file still being written, say).
+    Peek {
+        #[serde(default)]
+        unreadable: BTreeMap<String, String>,
+    },
     Download {
         bytes: u64,
         sha256: String,

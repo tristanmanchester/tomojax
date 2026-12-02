@@ -1,6 +1,10 @@
 //! Open the person's own Claude Code or Codex in a terminal, with Studio's tools for this
 //! session and a first prompt saying what they were doing. Studio never holds a login: an
 //! agent that is not installed or not signed in says how to fix that instead.
+mod claude;
+mod codex;
+pub mod panel;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -24,7 +28,7 @@ impl Agent {
             Self::Codex => "OpenAI",
         }
     }
-    fn program(self) -> &'static str {
+    pub fn program(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -61,7 +65,8 @@ pub fn login_path() -> &'static str {
     })
 }
 
-fn find(program: &str) -> Option<PathBuf> {
+/// Where `program` is on the person's login PATH.
+pub fn find(program: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(login_path())
         .map(|dir| dir.join(program))

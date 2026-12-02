@@ -60,6 +60,9 @@
 - In the file browser **Import** says what it imports: the chosen file, or **Import this folder** when nothing is chosen.
 - Activity calls a running job's slices **Latest slices**, and the colour map is spelt **Grey**.
 
+- Studio has an agent panel. **Ask about this** in the top bar opens a conversation about the project with your own Claude Code or Codex beside the page, starting from what the page shows. Studio starts the installed program on your own sign-in with only Studio's window tools: it cannot run commands or change files, and each action it takes in the window waits for **Approve** or **Decline**. Messages arrive whole, each tool call is a row that opens to its answer and pictures, links to scans, results, recipes and runs open in Studio, `@` refers to one, and **Stop** ends a turn. The conversation is kept in the project and carries on when it opens again, with what it has cost so far.
+- Choosing an HDF5 file to add as a scan names the parts of it that cannot be opened yet, such as a detector file still being written.
+
 ## 1.0.0rc16 (2026-12-01)
 
 - Fourier slab reads on CUDA deliver progress to the calling thread. An exception raised by the observer stops the reconstruction, including an out-of-memory exception.
