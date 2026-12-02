@@ -68,7 +68,8 @@ pub(super) fn welcome(state: &AppState) -> El {
                     .h(42.),
                 ),
         );
-    content = content.child(connect_button());
+    // Left-aligned under the buttons above, as a quiet link to the other way in.
+    content = content.child(row().w_full().child(connect_button()));
     if let Some(note) = without_tomojax(state) {
         content = content.child(note);
     }
