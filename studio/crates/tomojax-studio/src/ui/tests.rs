@@ -913,6 +913,33 @@ fn a_result_chosen_in_the_scan_list_opens_its_own_page() {
 }
 
 #[test]
+fn a_scans_results_from_outside_its_recipe_are_listed_on_its_page() {
+    let (_dir, mut state) = scans_state();
+    let scan = state.model.active_asset.clone().unwrap();
+    let doc = &mut state.project.as_mut().unwrap().document;
+    let mut result = doc.asset(&scan).unwrap().clone();
+    (result.id, result.name, result.kind) = ("fbp".into(), "FBP · Ramp".into(), "volume".into());
+    result.parent = Some(scan.clone());
+    doc.assets.push(result);
+    state.refresh_model();
+    let mut rt = runtime(state, (1540., 1100.));
+    rt.frame(1. / 60.);
+    let texts: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    // The page lists what the scan list holds under the scan.
+    assert!(
+        !texts.iter().any(|t| t.starts_with("None yet")),
+        "{texts:?}"
+    );
+    find(&rt, "other-result-fbp");
+    click(&mut rt, "open-other-fbp");
+    assert_eq!(rt.state.model.active_asset.as_deref(), Some("fbp"));
+}
+
+#[test]
 fn the_active_asset_stays_in_the_selection() {
     let (directory, state) = viewing_state();
     let mut rt = runtime(state, (1180., 780.));

@@ -539,6 +539,20 @@ impl AppState {
 }
 
 impl AppState {
+    /// What else the scan list holds under the scan: results made outside its recipe, by
+    /// One operation or brought in, which carry no record of a run.
+    pub(crate) fn other_results(&self, scan: &Asset) -> Vec<&Asset> {
+        let Some(project) = &self.project else {
+            return vec![];
+        };
+        project
+            .document
+            .assets
+            .iter()
+            .filter(|a| a.parent.as_deref() == Some(scan.id.as_str()) && a.made.is_none())
+            .collect()
+    }
+
     /// The scan's last run, by job id, and why it ended without making its results, when
     /// it did.
     pub(crate) fn last_run_failure(&self, scan: &Asset) -> Option<(String, String)> {

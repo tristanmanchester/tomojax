@@ -356,7 +356,7 @@ fn asset_subtitle(state: &AppState, asset: &AssetView) -> String {
             .filter(|a| crate::app::scan_runs_recipe(a))
     {
         // A scan says what its runs have made.
-        match state.scan_results(scan).len() {
+        match state.scan_results(scan).len() + state.other_results(scan).len() {
             0 => format!("{} · not run yet", asset.content),
             1 => "1 result".to_owned(),
             n => format!("{n} results"),
