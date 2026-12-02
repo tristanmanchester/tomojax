@@ -69,3 +69,10 @@ fn a_result_made_in_another_project_shows_its_record_and_where_it_came_from() {
     assert!(!tree.contains("Run the whole scan like this"), "{tree}");
     assert!(!tree.contains("Use these settings as the recipe"), "{tree}");
 }
+
+#[test]
+fn memory_reads_in_the_unit_a_job_asks_for() {
+    assert_eq!(super::overview::gigabytes(3 << 20), "3 MB");
+    assert_eq!(super::overview::gigabytes(4_756_070_400), "4.4 GB");
+    assert_eq!(super::overview::gigabytes(57 << 30), "57 GB");
+}

@@ -303,20 +303,7 @@ impl AppState {
     }
     pub(super) fn job_reply(&mut self, pending: Pending, result: ResultValue) {
         match (pending, result) {
-            (Pending::Memory(asked), ResultValue::Output(output)) => {
-                let answer = match output.value {
-                    crate::protocol::Product::Branches {
-                        host_bytes,
-                        device_bytes,
-                        ..
-                    } => Ok(crate::protocol::Memory {
-                        host_bytes,
-                        device_bytes,
-                    }),
-                    _ => Err("TomoJAX answered the memory plan with something else.".into()),
-                };
-                self.overview_memory_answered(asked, answer);
-            }
+            (Pending::Memory(asked), result) => self.overview_memory_reply(asked, result),
             (Pending::SeriesPause(id, paused), ResultValue::Jobs { .. }) => {
                 if let Some(series) = self
                     .project

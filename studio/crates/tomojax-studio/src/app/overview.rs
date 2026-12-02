@@ -295,6 +295,25 @@ impl AppState {
         true
     }
 
+    /// The executor's reply to Overview's memory plan.
+    pub(super) fn overview_memory_reply(&mut self, asked: u64, result: ResultValue) {
+        let answer = match result {
+            ResultValue::Output(output) => match output.value {
+                crate::protocol::Product::Branches {
+                    host_bytes,
+                    device_bytes,
+                    ..
+                } => Ok(crate::protocol::Memory {
+                    host_bytes,
+                    device_bytes,
+                }),
+                _ => Err("TomoJAX answered the memory plan with something else.".into()),
+            },
+            _ => Err("TomoJAX answered the memory plan with something else.".into()),
+        };
+        self.overview_memory_answered(asked, answer);
+    }
+
     /// The executor's answer about Overview's run.
     pub(crate) fn overview_memory_answered(
         &mut self,
