@@ -535,7 +535,16 @@ pub(crate) fn time_limit_note(warning: String) -> El {
 /// The scan's results of every size.
 fn results(state: &AppState, scan: &crate::project::Asset) -> El {
     let rows = state.scan_results(scan);
-    let total: u64 = rows.iter().filter_map(|r| r.bytes).sum();
+    let others = state.other_results(scan);
+    let total: u64 = rows
+        .iter()
+        .filter_map(|r| r.bytes)
+        .chain(
+            others
+                .iter()
+                .filter_map(|a| crate::app::result::result_size(a)),
+        )
+        .sum();
     let mut table = col().key("scan-results").gap(0.).w_full().child(
         row()
             .gap(10.)
@@ -543,7 +552,7 @@ fn results(state: &AppState, scan: &crate::project::Asset) -> El {
             .pb(10.)
             .child(strong("Results", 15., ink()))
             .child(label(
-                match (rows.len(), total) {
+                match (rows.len() + others.len(), total) {
                     (0, _) => "None yet. Run the recipe to make some.".to_owned(),
                     // Nothing is on disk until the first result is made.
                     (n, 0) => n.to_string(),
@@ -553,7 +562,7 @@ fn results(state: &AppState, scan: &crate::project::Asset) -> El {
                 muted(),
             )),
     );
-    if rows.is_empty() {
+    if rows.is_empty() && others.is_empty() {
         return table;
     }
     table = table.child(
@@ -571,7 +580,60 @@ fn results(state: &AppState, scan: &crate::project::Asset) -> El {
     for result in &rows {
         table = table.child(separator()).child(result_row(state, result));
     }
+    if !others.is_empty() {
+        table = table.child(separator()).child(
+            label(
+                "Made outside the recipe, with no record of a run",
+                11.,
+                muted(),
+            )
+            .pt(14.)
+            .pb(4.),
+        );
+    }
+    for other in others {
+        table = table.child(separator()).child(other_row(other));
+    }
     table
+}
+
+/// A result of the scan that no run of its recipe made, and Open.
+fn other_row(asset: &crate::project::Asset) -> El {
+    let id = asset.id.clone();
+    result_cells(
+        strong(&asset.name, 12.5, ink())
+            .truncate()
+            .help(&asset.name),
+        el(),
+        el(),
+        number(crate::ui::when(asset.created), 12., muted()),
+        number(
+            crate::app::result::result_size(asset)
+                .map(crate::ui::files::file_size)
+                .unwrap_or_default(),
+            12.,
+            muted(),
+        ),
+        label("Ready", 12., forest()),
+        button(
+            &format!("open-other-{}", asset.id),
+            "Open",
+            false,
+            true,
+            move |s, tx| {
+                s.dispatch(
+                    UiAction::SelectAsset {
+                        id: id.clone(),
+                        extend: false,
+                    },
+                    tx,
+                )
+            },
+        )
+        .h(30.),
+    )
+    .key(format!("other-result-{}", asset.id))
+    .py(10.)
 }
 
 fn result_row(state: &AppState, result: &ResultRow) -> El {
