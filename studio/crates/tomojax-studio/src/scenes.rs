@@ -186,6 +186,23 @@ pub const SCENES: &[Scene] = &[
         s.review_next();
     }),
     ("shortcuts", |s| s.ui.shortcuts_open = true),
+    ("agent-start", |s| {
+        use studio_core::agents::{Agent, Readiness};
+        s.switch_agent_panel();
+        s.agent_panel.open = true;
+        s.agent_panel.agent = Some(Agent::Claude);
+        s.agent_panel
+            .readiness
+            .insert(Agent::Claude, Readiness::Ready);
+        s.agent_panel.readiness.insert(
+            Agent::Codex,
+            Readiness::NotReady(
+                "Codex is not signed in. Run `codex login` in a terminal, then try again.",
+            ),
+        );
+    }),
+    ("agent-panel", |s| agent_conversation(s, false)),
+    ("agent-approval", |s| agent_conversation(s, true)),
     ("ask-agent", |s| {
         use studio_core::agents::{Agent, Readiness};
         s.asking.open = Some(s.situation());
@@ -397,4 +414,80 @@ fn series(s: &mut AppState) -> String {
     let id = series.id.clone();
     project.document.series.push(series);
     id
+}
+
+/// A conversation in the agent panel about two results of the scan's run, the agent having
+/// listed and opened them; with `asking`, it waits for the person to approve a click.
+fn agent_conversation(s: &mut AppState, asking: bool) {
+    use crate::app::links::{Target, View};
+    use serde_json::json;
+    use studio_core::agents::panel::{Conversation, Item, ToolStatus};
+    let made = made_results(s);
+    let Some(first) = made.first().cloned() else {
+        return;
+    };
+    s.show_result(first.clone());
+    let links: Vec<String> = made
+        .iter()
+        .take(2)
+        .filter_map(|id| {
+            let asset = s.project.as_ref()?.document.asset(id)?;
+            s.result_link(asset, View::default())
+        })
+        .collect();
+    let scan = s.link(&Target::Scan("scan".into())).unwrap_or_default();
+    let items = crate::agent::items::items(s);
+    let at = |link: &String| format!("{link}?plane=axial&slice=10");
+    let mut conversation = vec![
+        Item::Person {
+            text: format!(
+                "Which of these looks sharper at the edge of the skull?\nAbout result: {}",
+                links.first().map(at).unwrap_or_default()
+            ),
+        },
+        Item::Tool {
+            id: "t1".into(),
+            name: "studio_items".into(),
+            input: json!({}),
+            status: ToolStatus::Done,
+            result: items,
+            images: vec![],
+        },
+        Item::Tool {
+            id: "t2".into(),
+            name: "studio_open".into(),
+            input: json!({"link": links.get(1).cloned().unwrap_or_default()}),
+            status: ToolStatus::Done,
+            result: "Showing the result.".into(),
+            images: vec![],
+        },
+        Item::Agent {
+            text: format!(
+                "Both come from {scan}. The edge is cleaner in {}: the ring around the skull is a pixel narrower, and the noise inside it is lower.\n\nI can put them side by side at slice 10 so you can flip between them.",
+                links.get(1).map(at).unwrap_or_default()
+            ),
+        },
+    ];
+    if asking {
+        conversation.push(Item::Tool {
+            id: "t3".into(),
+            name: "studio_act".into(),
+            input: json!({"action": "click", "key": "compare-ticked"}),
+            status: ToolStatus::Running,
+            result: String::new(),
+            images: vec![],
+        });
+        s.agent_panel.ask(1, "Click \u{201c}Compare\u{201d}".into());
+        s.agent_panel.working = true;
+    }
+    s.agent_panel.conversation = Conversation {
+        agent: Some("Claude".into()),
+        session: Some("scene".into()),
+        items: conversation,
+        cost_usd: 0.0412,
+        tokens: 0,
+    };
+    s.agent_panel.agent = Some(studio_core::agents::Agent::Claude);
+    s.agent_panel.expanded.insert("t1".into());
+    s.agent_panel.open = true;
 }

@@ -145,7 +145,9 @@ impl AppState {
         let studio = match &self.asking.access {
             Some(access) => Some((
                 access.url.clone(),
-                access.issue().map_err(|e| e.to_string())?,
+                access
+                    .issue(crate::agent::Holder::Outside)
+                    .map_err(|e| e.to_string())?,
             )),
             None => None,
         };

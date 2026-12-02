@@ -245,6 +245,8 @@ Open a result and choose its output format under **Output** beside the image. **
 
 ## Agents
 
+**Ask about this** in the top bar opens the agent panel: a conversation about the project with your own Claude Code or Codex, kept with the project. The agent sees the window, opens scans and results, and acts in the window only when you approve; it cannot run commands or change files. Links it writes open in Studio. See [The agent panel](../docs/mcp.md#the-agent-panel).
+
 A running Studio serves MCP tools that read and act on its window: an outline of what is on screen with a key for each control, actions on a control by its key, waiting for text or a control, a picture, a list of the project's scans, results, recipes, and runs, each with a `tomojax-studio://` link, and opening such a link. `tomojax-studio control` calls them from a shell, and `tomojax-studio --no-window` runs Studio without a screen. See [Drive the Studio window](../docs/mcp.md#drive-the-studio-window).
 
 ## Verification

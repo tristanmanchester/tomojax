@@ -1,5 +1,6 @@
 //! Application ownership: persistent project, one official worker, independent viewer.
 mod actions;
+pub(crate) mod agent_panel;
 pub(crate) mod asking;
 mod closing;
 pub(crate) mod compare;
@@ -120,6 +121,7 @@ pub struct AppState {
     wake: rune::Waker,
     pub(crate) asking: asking::Asking,
     pub(crate) overview_memory: overview::OverviewMemory,
+    pub(crate) agent_panel: agent_panel::AgentPanel,
     window_wake: std::sync::Arc<std::sync::OnceLock<rune::Waker>>,
     local_send: mpsc::Sender<LocalMessage>,
     local_receive: mpsc::Receiver<LocalMessage>,
@@ -201,6 +203,7 @@ impl AppState {
             window_wake,
             asking: Default::default(),
             overview_memory: Default::default(),
+            agent_panel: Default::default(),
             local_send,
             local_receive,
             local_tasks: HashMap::new(),
@@ -634,6 +637,7 @@ impl AppState {
         self.connection_epoch += 1;
         self.files = files::FilePanel::default();
         self.project = Some(project);
+        self.switch_agent_panel();
         self.opened.reset();
         self.live.clear();
         self.validation.reset();

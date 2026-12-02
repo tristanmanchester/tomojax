@@ -8,12 +8,12 @@ mod compositor;
 pub(crate) mod control;
 pub(crate) mod host;
 mod http;
-mod items;
+pub(crate) mod items;
 mod keys;
 pub(crate) mod tree;
 
 pub(crate) use compositor::AgentCompositor;
-pub(crate) use http::{Access, Server};
+pub(crate) use http::{Access, Holder, Server, panel_dir};
 
 use crate::AppState;
 use rune::Runtime;
@@ -71,6 +71,8 @@ pub(crate) enum Reply {
 
 pub(crate) struct Request {
     pub call: Call,
+    /// Who asked: an action from Studio's own panel waits for the person to approve it.
+    pub holder: Holder,
     pub reply: mpsc::Sender<Result<Reply, String>>,
 }
 
@@ -99,6 +101,14 @@ enum Pending {
         asked: Instant,
         reply: mpsc::Sender<Result<Reply, String>>,
     },
+    /// An action the panel's agent asked for, run once the person approves it there.
+    Approval {
+        id: u64,
+        key: Option<String>,
+        act: Act,
+        deadline: Instant,
+        reply: mpsc::Sender<Result<Reply, String>>,
+    },
 }
 
 /// The longest a picture waits for the window to stop moving.
@@ -109,6 +119,8 @@ pub(crate) struct Bridge {
     requests: mpsc::Receiver<Request>,
     pending: Vec<Pending>,
     frame: u64,
+    /// The last approval's number.
+    asked: u64,
 }
 
 impl Bridge {
@@ -117,6 +129,7 @@ impl Bridge {
             requests,
             pending: Vec::new(),
             frame: 0,
+            asked: 0,
         }
     }
 
@@ -137,8 +150,13 @@ impl Bridge {
                 self.pending.push(still);
             }
         }
-        while let Ok(Request { call, reply }) = self.requests.try_recv() {
-            self.start(rt, &tree, call, reply);
+        while let Ok(Request {
+            call,
+            holder,
+            reply,
+        }) = self.requests.try_recv()
+        {
+            self.start(rt, &tree, call, holder, reply);
         }
         pictures
     }
@@ -213,13 +231,27 @@ impl Bridge {
                     });
                 }
             }
+            Pending::Approval {
+                id,
+                key,
+                act,
+                deadline,
+                reply,
+            } => return decided(rt, frame, id, key, act, deadline, reply),
             other => return Some(other),
         }
         None
     }
 
     /// Begin a new request: answer it now, or keep it for a later frame.
-    fn start(&mut self, rt: &mut Runtime<AppState>, tree: &Tree, call: Call, reply: Answer) {
+    fn start(
+        &mut self,
+        rt: &mut Runtime<AppState>,
+        tree: &Tree,
+        call: Call,
+        holder: Holder,
+        reply: Answer,
+    ) {
         let after = self.frame;
         let later = match call {
             Call::Snapshot { under, full } => {
@@ -264,18 +296,128 @@ impl Bridge {
                 deadline: Instant::now() + timeout,
                 reply,
             },
-            Call::Act { key, act } => match act::run(rt, key.as_deref(), act) {
-                Ok(act::Then::Ack) => Pending::Ack { after, reply },
-                Ok(act::Then::Type(text)) => Pending::Type { after, text, reply },
-                Err(error) => {
-                    let _ = reply.send(Err(error));
-                    return;
+            Call::Act { key, act }
+                if holder == Holder::Panel
+                    && changes(&act)
+                    && !rt.state.agent_panel.allows_actions() =>
+            {
+                let root = tree.get_or_init(|| rt.accessibility_json());
+                self.asked += 1;
+                rt.state
+                    .agent_panel
+                    .ask(self.asked, describe(root, key.as_deref(), &act));
+                rt.invalidate();
+                Pending::Approval {
+                    id: self.asked,
+                    key,
+                    act,
+                    deadline: Instant::now() + studio_core::agents::panel::WAIT,
+                    reply,
                 }
+            }
+            Call::Act { key, act } => match action(rt, after, key, act, reply) {
+                Some(later) => later,
+                None => return,
             },
         };
         self.pending.push(later);
     }
 }
+
+/// An action waiting for the person: run once approved, declined, or still waiting.
+fn decided(
+    rt: &mut Runtime<AppState>,
+    frame: u64,
+    id: u64,
+    key: Option<String>,
+    act: Act,
+    deadline: Instant,
+    reply: Answer,
+) -> Option<Pending> {
+    match rt.state.agent_panel.decision(id) {
+        Some(Decision::Approve) => {
+            rt.invalidate();
+            action(rt, frame, key, act, reply)
+        }
+        Some(Decision::Decline) => {
+            rt.invalidate();
+            let _ = reply.send(Ok(Reply::Text(DECLINED.into())));
+            None
+        }
+        None if Instant::now() >= deadline => {
+            rt.state.agent_panel.forget(id);
+            rt.invalidate();
+            let _ = reply.send(Err("Nobody approved the action in time.".into()));
+            None
+        }
+        None => Some(Pending::Approval {
+            id,
+            key,
+            act,
+            deadline,
+            reply,
+        }),
+    }
+}
+
+/// Run an action now: what to answer in a later frame, or nothing when it failed and has
+/// been answered.
+fn action(
+    rt: &mut Runtime<AppState>,
+    after: u64,
+    key: Option<String>,
+    act: Act,
+    reply: Answer,
+) -> Option<Pending> {
+    match act::run(rt, key.as_deref(), act) {
+        Ok(act::Then::Ack) => Some(Pending::Ack { after, reply }),
+        Ok(act::Then::Type(text)) => Some(Pending::Type { after, text, reply }),
+        Err(error) => {
+            let _ = reply.send(Err(error));
+            None
+        }
+    }
+}
+
+/// Whether an action can change something; moving the focus, scrolling and opening or
+/// closing a section only change what is shown.
+fn changes(act: &Act) -> bool {
+    !matches!(
+        act,
+        Act::Focus | Act::ScrollIntoView | Act::Expand | Act::Collapse
+    )
+}
+
+/// An action in words, naming the control as the screen shows it.
+fn describe(root: &Value, key: Option<&str>, act: &Act) -> String {
+    let control = key.map(|key| {
+        tree::find(root, key)
+            .and_then(|node| node["name"].as_str())
+            .filter(|name| !name.trim().is_empty())
+            .map_or_else(|| key.to_owned(), |name| format!("\u{201c}{name}\u{201d}"))
+    });
+    let on = control
+        .clone()
+        .unwrap_or_else(|| "the focused control".into());
+    match act {
+        Act::Click => format!("Click {on}"),
+        Act::Increment => format!("Increase {on}"),
+        Act::Decrement => format!("Decrease {on}"),
+        Act::SetValue(value) => format!("Set {on} to \u{201c}{value}\u{201d}"),
+        Act::Type(text) => format!("Type \u{201c}{text}\u{201d} into {on}"),
+        Act::Key(chord) => format!("Press {chord}"),
+        Act::Focus | Act::ScrollIntoView | Act::Expand | Act::Collapse => format!("Show {on}"),
+    }
+}
+
+/// The person's answer to an action the panel's agent asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Approve,
+    Decline,
+}
+
+pub(crate) use studio_core::agents::panel::DECLINED;
 
 type Answer = mpsc::Sender<Result<Reply, String>>;
 type Tree = std::cell::OnceCell<Value>;

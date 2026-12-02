@@ -46,6 +46,22 @@ pub(crate) fn items(state: &AppState) -> String {
             ));
         }
     }
+    // Volumes and other files added to the project, which no recipe runs on.
+    let others: Vec<_> = doc
+        .assets
+        .iter()
+        .filter(|a| !crate::app::scan_runs_recipe(a) && a.made.is_none())
+        .collect();
+    if !others.is_empty() {
+        out.push_str(&format!("\nOther items ({})\n", others.len()));
+        for item in others {
+            out.push_str(&format!(
+                "- {} {}\n",
+                item.name,
+                link(Target::Scan(item.id.clone()))
+            ));
+        }
+    }
     out.push_str(&format!("\nRecipes ({})\n", doc.recipes.len()));
     for recipe in &doc.recipes {
         out.push_str(&format!(

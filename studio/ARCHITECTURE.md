@@ -36,12 +36,13 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `opened.rs` | Scans opened in the worker for a form's checks, and handles and artifacts closed once nothing reads them |
 | `project/script.rs`, `project/receipt.rs` | Capture projection roles, job scripts (with candidate banded raw-slab routes), and receipts, then apply progress and the final receipt to the project |
 | `progress.rs` | Durable task trees, metric histories, registry units and notes |
+| `agents.rs`, `agents/` | Whether the person's Claude Code or Codex is installed and signed in, the terminal agent, and the agent panel's clients: `claude` over its JSON lines and `codex app-server` over JSON-RPC behind one interface (start, send, events, stop, resume), and the conversation a project keeps |
 
 | `tomojax-studio` module | Responsibility |
 | --- | --- |
 | `app/` | Workflow scheduling, recipes, series discovery and review, dialogs, project actions, presentation model and view coordination |
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
-| `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client |
+| `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client. A token issued to the agent panel makes each action wait for the person's decision in the panel |
 | `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
 | `ui/status.rs` | Status bar and transient foreground rows in **Activity** (scans being opened, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
 | `ui/scans/`, `app/scans.rs`, `app/scan_facts.rs` | A scan's page: the run sentence and its dials, what was read from the file with its geometry and pinned centre, and the results table |
@@ -50,6 +51,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `ui/compare.rs`, `app/compare.rs` | Ticked results, or one result across ticked scans, side by side, flipped through or subtracted, paired by place in the scan |
 | `ui/overview.rs`, `app/overview.rs` | Every scan against every result its recipe makes, the run of everything not yet made as one Slurm array, and the scans that need a look |
 | `app/links.rs` | `tomojax-studio://` links to scans, results, comparisons, recipes and runs, and opening them |
+| `ui/agent_panel.rs`, `app/agent_panel.rs` | The agent panel: the project's conversation, tool rows, approvals, link chips, `@` references and **Ask about this** |
 | `ui/series.rs`, `ui/series/inspector.rs` | Series progress, per-scan value chart, contact sheet, and worst-first review inspector |
 | `ui/viewer/volume.rs` | Volume **Planes**, **3D** and **Both** views |
 | `ui/stack.rs` | One-time TIFF stack role question (**Projections** or **Slices of a volume**) |
