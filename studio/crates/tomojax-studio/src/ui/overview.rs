@@ -197,11 +197,19 @@ fn memory(state: &AppState) -> El {
                 .flatten()
                 .and_then(|r| r.memory_mib)
                 .map(|mib| mib << 20);
-            let mut words = format!(
-                "The largest scan needs about {} of memory and {} on one GPU.",
-                gigabytes(need.host_bytes),
-                gigabytes(need.device_bytes)
-            );
+            // Where TomoJAX computes on the processor alone, its device is that memory.
+            let mut words = if state.model.backend.device == "CPU" {
+                format!(
+                    "The largest scan needs about {} of memory.",
+                    gigabytes(need.host_bytes.max(need.device_bytes))
+                )
+            } else {
+                format!(
+                    "The largest scan needs about {} of memory and {} on one GPU.",
+                    gigabytes(need.host_bytes),
+                    gigabytes(need.device_bytes)
+                )
+            };
             let short = asked.is_some_and(|asked| need.host_bytes > asked);
             if short {
                 words.push_str(" That is more than the job asks for: raise its memory.");
@@ -224,10 +232,15 @@ fn memory(state: &AppState) -> El {
     label(words, 11.5, tone).key("overview-memory").wrap()
 }
 
-/// Bytes as gigabytes, as a job's memory is asked for.
-fn gigabytes(bytes: u64) -> String {
+/// Bytes as gigabytes, as a job's memory is asked for; under a gigabyte, megabytes.
+pub(super) fn gigabytes(bytes: u64) -> String {
     let gb = bytes as f64 / f64::from(1u32 << 30);
-    if gb < 10. {
+    if gb < 1. {
+        format!(
+            "{:.0} MB",
+            (bytes as f64 / f64::from(1u32 << 20)).ceil().max(1.)
+        )
+    } else if gb < 10. {
         format!("{gb:.1} GB")
     } else {
         format!("{gb:.0} GB")
