@@ -563,16 +563,21 @@ use validation::validation_summary;
 
 mod volume;
 fn colormaps(state: &AppState, ready: bool) -> El {
-    ["Gray", "Bone", "Viridis", "Magma"]
-        .into_iter()
-        .fold(row().gap(4.), |row, title| {
-            let map = title.to_lowercase();
-            row.child(choice(
-                &format!("colormap-{map}"),
-                title,
-                state.ui.display.colormap == map,
-                ready,
-                UiAction::SetColormap(map),
-            ))
-        })
+    [
+        ("gray", "Grey"),
+        ("bone", "Bone"),
+        ("viridis", "Viridis"),
+        ("magma", "Magma"),
+    ]
+    .into_iter()
+    .fold(row().gap(4.), |row, (map, title)| {
+        let map = map.to_owned();
+        row.child(choice(
+            &format!("colormap-{map}"),
+            title,
+            state.ui.display.colormap == map,
+            ready,
+            UiAction::SetColormap(map),
+        ))
+    })
 }
