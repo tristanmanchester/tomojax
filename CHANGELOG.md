@@ -35,6 +35,16 @@
 - **One operation** no longer previews: **Slice preview**, **Centre sweep**, **Correction preview** and **Object extent** are gone with **Keep result**. A centre sweep is **Vary** on the centre in a recipe, judged with **Flip through**.
 - Agents driving Studio get `studio_items`, which lists the project's scans, results, recipes and runs with a `tomojax-studio://` link to each, and `studio_open`, which shows what a link points at and says when it has been deleted. `studio_wait` with a key waits for text inside that control, `studio_snapshot` can show one control's part and long labels in full, and a result's row is keyed by its name.
 - A step with several ways shows them side by side as one table, with the settings in which they differ marked, and Studio says when two ways are the same before a run makes two identical results. Studio's screens spell "centre" throughout.
+- A scan whose file records no rotation axis or pixel scale, such as a raw K11 file, says **Not recorded** under **What was read**, and **Run** waits until you choose its geometry. Before, Studio showed Parallel as chosen and read from the file, and the run failed in TomoJAX.
+- When a scan's last run fails, its run card says why, and **Details** opens the run in **Activity**. A run that made nothing no longer leaves a row in the scan's results or counts as a result in the list.
+- A result's page says how long its run took up to when the job finished, not up to when Studio read the receipt.
+- Results say **Whole recipe** under **How far** when they went through every step, and **Made** stays empty until a result is made.
+- A new project's **Scans** page offers **Add scans** and **Add a folder as a series**.
+- A new way takes its name from what it does, such as **FISTA**, until you type one, so its results are named after it. **Add skipping it as a way** is now **Add a way that skips it**, and a closed step reads its settings as "name: value".
+- Ticking the open result and then another compares the two; before, the first tick took the open result out.
+- Choosing a result in the list opens its own page, and a scan's page also lists the results under it that no recipe run made, such as those of **One operation**.
+- In the file browser **Import** says what it imports: the chosen file, or **Import this folder** when nothing is chosen.
+- Activity calls a running job's slices **Latest slices**, and the colour map is spelt **Grey**.
 
 ## 1.0.0rc16 (2026-12-01)
 
