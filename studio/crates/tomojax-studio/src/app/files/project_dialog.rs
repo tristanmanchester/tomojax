@@ -88,7 +88,7 @@ impl AppState {
             self.can_switch_project()?;
             if project.document.jobs.iter().any(|j| j.status.active()) {
                 return Err(
-                    "Wait for the project's jobs to finish before changing its location.".into(),
+                    "Wait for the project's runs to finish before changing its location.".into(),
                 );
             }
             if !folder.is_absolute() || folder.file_name().is_none() {

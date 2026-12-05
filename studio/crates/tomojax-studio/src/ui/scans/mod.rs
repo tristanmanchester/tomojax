@@ -4,7 +4,7 @@ use rune::{El, ScrollSpec, col, el, row};
 use studio_core::recipe::run::Where;
 
 use super::tokens::warning as warning_color;
-use super::{chip::chip, controls::*, model::*, tokens::*};
+use super::{controls::*, model::*, tokens::*};
 use crate::AppState;
 use crate::app::scans::{Amount, ResultRow, RunAction, how_far, step_title};
 
@@ -209,9 +209,6 @@ fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
         .border(1., line())
         .w_full()
         .child(sentence);
-    if let Some(choices) = dial_choices(state, recipe) {
-        card = card.child(choices);
-    }
     if let Some(recipe) = recipe {
         card = card.child(chips(state, recipe));
         if let Some(note) = crate::ui::recipes::ways::same_ways_note(recipe, None) {
@@ -290,83 +287,97 @@ fn number_box(
     input(key, value, title, "", edit).w(72.)
 }
 
-/// The open dial's choices, under the sentence.
-fn dial_choices(state: &AppState, recipe: Option<&studio_core::recipe::Recipe>) -> Option<El> {
+/// The open word's choices, in a menu below it that covers the page rather than pushing
+/// it down: each choice named, with what it means where that needs saying.
+pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
     let open = state.ui.choice_menu.as_deref()?;
-    let mut choices = row()
-        .key(format!("{open}-choices"))
-        .role("menu")
-        .gap(6.)
-        .flex_wrap()
-        .w_full();
-    let option = |key: String, title: String, selected: bool, action: RunAction| {
-        chip(&key, &title, selected, move |s, tx| {
-            s.ui.choice_menu = None;
-            s.dispatch(act(action.clone()), tx);
-        })
+    let recipe = state.page_scan().and_then(|scan| state.scan_recipe(scan));
+    let (width, title) = match open {
+        RECIPE_DIAL => (260., "Recipe"),
+        AMOUNT_DIAL => (260., "How much of the scan"),
+        STOP_DIAL => (260., "How far through the recipe"),
+        PLACE_DIAL => (340., "Where it runs"),
+        _ => return None,
     };
+    let mut menu = super::topbar::popover(&format!("{open}-choices"), open, width, "menu", title);
+    let option =
+        |key: String, title: &str, detail: Option<&str>, selected: bool, action: RunAction| {
+            super::topbar::menu_item(&key, title, detail, move |s, tx| {
+                s.dispatch(act(action.clone()), tx)
+            })
+            .role("menuitemradio")
+            .checked(selected)
+            .fill(if selected {
+                sage()
+            } else {
+                rune::Color::TRANSPARENT
+            })
+        };
     match open {
         RECIPE_DIAL => {
-            let project = state.project.as_ref()?;
-            for r in &project.document.recipes {
-                let selected = recipe.is_some_and(|c| c.id == r.id);
-                choices = choices.child(option(
+            for r in &state.project.as_ref()?.document.recipes {
+                menu = menu.child(option(
                     format!("run-recipe-{}", r.id),
-                    r.name.clone(),
-                    selected,
+                    &r.name,
+                    None,
+                    recipe.is_some_and(|c| c.id == r.id),
                     RunAction::PickRecipe(r.id.clone()),
                 ));
             }
         }
         AMOUNT_DIAL => {
             for amount in Amount::ALL {
-                choices = choices.child(option(
+                menu = menu.child(option(
                     format!("run-amount-{amount:?}").to_lowercase(),
-                    amount.words().to_owned(),
+                    amount.words(),
+                    None,
                     state.ui.run.amount == amount,
                     RunAction::SetAmount(amount),
                 ));
             }
         }
         STOP_DIAL => {
-            let recipe = recipe?;
-            choices = choices.child(option(
+            menu = menu.child(option(
                 "run-stop-end".into(),
-                "The end".into(),
+                "The end",
+                Some("Every step of the recipe"),
                 state.ui.run.stop_after.is_none(),
                 RunAction::StopAfter(None),
             ));
-            for step in recipe.steps.iter().filter(|s| s.on) {
-                choices = choices.child(option(
+            for (place, step) in recipe?.steps.iter().filter(|s| s.on).enumerate() {
+                menu = menu.child(option(
                     format!("run-stop-{}", step.id),
-                    step_title(&step.operation),
+                    &format!("{} {}", place + 1, step_title(&step.operation)),
+                    None,
                     state.ui.run.stop_after.as_deref() == Some(step.id.as_str()),
                     RunAction::StopAfter(Some(step.id.clone())),
                 ));
             }
         }
-        PLACE_DIAL => {
-            for (place, title) in [
+        _ => {
+            for (place, title, detail) in [
                 (
                     Where::Session,
-                    "The session: answers in seconds while Studio stays connected",
+                    "The session",
+                    "Answers in seconds while Studio stays connected",
                 ),
                 (
                     Where::Queue,
-                    "The queue: a job of its own that keeps running without Studio",
+                    "The queue",
+                    "A job of its own that keeps running without Studio",
                 ),
             ] {
-                choices = choices.child(option(
+                menu = menu.child(option(
                     format!("run-place-{place:?}").to_lowercase(),
-                    title.into(),
+                    title,
+                    Some(detail),
                     state.ui.run.place == place,
                     RunAction::SetPlace(place),
                 ));
             }
         }
-        _ => return None,
     }
-    Some(choices)
+    Some(menu)
 }
 
 /// The recipe's steps as chips: off, done more than one way, and where the run stops.

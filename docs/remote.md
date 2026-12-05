@@ -84,7 +84,7 @@ When the settings look right, open the result and choose **Run the whole scan li
 
 Open the local project folder again. The connection checks the results folder and retrieves the job's progress. If Slurm finishes before the results become visible on the submit host, the job stays **Running** until the worker can read its result. Select the finished volume under its scan in the sidebar to open it. Switch between **Planes**, **3D**, and **Both**. While scrolling through slices, Studio requests small images; when you stop, it fetches lossless samples for probing and measurements. Zoom in on a feature and pause to fetch finer samples from the visible region. Volume rendering and display window adjustments run on the laptop.
 
-During a network interruption, a cached image is marked **Not connected**. Studio reconnects and fetches the selected view again. Click the location chip in the top bar and choose **Log in…** (or **Log in again**) if SSH needs a new login. If a job was interrupted or canceled and has a usable checkpoint, choose **Resume** in **Activity** or **Jobs**. Jobs on **This computer** run in the session and stop when it closes.
+During a network interruption, a cached image is marked **Not connected**. Studio reconnects and fetches the selected view again. Click the location chip in the top bar and choose **Log in…** (or **Log in again**) if SSH needs a new login. If a job was interrupted or canceled and has a usable checkpoint, choose **Resume** in **Activity**. Jobs on **This computer** run in the session and stop when it closes.
 
 ## Copy a file
 

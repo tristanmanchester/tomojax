@@ -97,8 +97,8 @@ impl AppState {
         };
         let queued = self.capture_jobs(jobs)?;
         self.model.status = match queued.len() {
-            1 => "Job queued. Editing the settings now does not change it.".into(),
-            n => format!("{n} jobs queued. Editing the settings now does not change them."),
+            1 => "Queued. Editing the settings now does not change it.".into(),
+            n => format!("{n} runs queued. Editing the settings now does not change them."),
         };
         self.ui.activity.follow(queued);
         self.refresh_model();

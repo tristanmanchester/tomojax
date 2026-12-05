@@ -70,19 +70,33 @@ fn key_counts(file: &hdf5::File, path: &str) -> Result<([usize; 3], Option<usize
     Ok((counts, first))
 }
 
-/// Whether the file keeps its frames in one of TomoJAX's projection layouts, and the
-/// geometry such a layout records. A raw acquisition, whose frames sit elsewhere, records no
-/// calibrated rotation axis or pixel scale: TomoJAX asks for its geometry before it aligns
-/// or reconstructs it (`loading.geometry`, as its own inspection reports).
-fn recorded_geometry(file: &hdf5::File, root: &str) -> Result<(bool, Option<String>), String> {
+/// Whether the frames read from `frames` are one of TomoJAX's projection layouts in the
+/// entry `root` (the same dataset, under any of its names), and the geometry such a layout
+/// records. Frames anywhere else are a raw acquisition, which records no calibrated rotation
+/// axis or pixel scale: TomoJAX asks for its geometry before it aligns or reconstructs it
+/// (`loading.geometry`, as its own inspection reports).
+fn recorded_geometry(
+    file: &hdf5::File,
+    root: &str,
+    frames: Option<&str>,
+) -> Result<(bool, Option<String>), String> {
     let at = |name: &str| format!("{root}/{name}");
-    let laid_out = [
-        "data/projections",
-        "projections",
-        "instrument/detector/data",
-    ]
-    .iter()
-    .any(|name| file.link_exists(&at(name)));
+    let address = |name: &str| {
+        file.dataset(name)
+            .and_then(|d| d.loc_info())
+            .map(|info| (info.fileno, info.token))
+            .ok()
+    };
+    let selected = frames.and_then(address);
+    let laid_out = selected.is_some()
+        && [
+            "data/projections",
+            "projections",
+            "instrument/detector/data",
+        ]
+        .iter()
+        .map(|name| at(name))
+        .any(|name| file.link_exists(&name) && address(&name) == selected);
     let geometry = match file.group(&at("geometry")) {
         Ok(group) if laid_out => string_attribute(&group, "type")?,
         _ => None,
@@ -111,7 +125,7 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
     if projection_path.is_none() {
         return Ok(None);
     }
-    let (laid_out, geometry_type) = recorded_geometry(&file, &root)?;
+    let (laid_out, geometry_type) = recorded_geometry(&file, &root, projection_path.as_deref())?;
     let mut projection = json!({"found":false,"path":null,"shape":null,"dtype":null});
     if let Some(dataset) = projection_path {
         let data = file.dataset(&dataset).map_err(|error| error.to_string())?;
@@ -726,6 +740,50 @@ mod tests {
                 json!(null)
             };
             assert_eq!(report["loading"]["geometry"], expected, "{stack}");
+        }
+    }
+
+    /// The frames count as laid out only when they are the layout's dataset, under any of
+    /// its names: an alias of `data/projections` is, a different dataset beside them is not.
+    #[test]
+    fn frames_are_laid_out_only_when_they_are_the_layouts_own_dataset() {
+        let directory = tempfile::tempdir().unwrap();
+        for (link, beside, asks) in [
+            (Some("/entry/data/projections"), None, false),
+            (Some("/entry/data/alias"), Some("projections"), true),
+        ] {
+            let path = directory.path().join(format!("{asks}.nxs"));
+            {
+                let file = hdf5::File::create(&path).unwrap();
+                let entry = file.create_group("entry").unwrap();
+                entry
+                    .create_group("data")
+                    .unwrap()
+                    .new_dataset::<u16>()
+                    .shape((4, 3, 5))
+                    .create("data")
+                    .unwrap();
+                if let Some(link) = link {
+                    file.link_hard("/entry/data/data", link).unwrap();
+                }
+                if let Some(name) = beside {
+                    entry
+                        .new_dataset::<u16>()
+                        .shape((4, 3, 5))
+                        .create(name)
+                        .unwrap();
+                }
+            }
+            let (_, _, report) = quick_metadata(&path).unwrap().unwrap();
+            assert_eq!(
+                report["loading"]["geometry"],
+                if asks {
+                    json!("not_recorded")
+                } else {
+                    json!(null)
+                },
+                "{link:?} {beside:?}"
+            );
         }
     }
 

@@ -28,30 +28,18 @@ pub struct Script {
 }
 
 impl Script {
-    /// The step a run of several steps is on, in words: the one with an active task, or
-    /// else the one after the last that finished, or saving once all have. One operation
-    /// has no steps to name.
+    /// The step a run of several steps is on, in words: the first whose request has not
+    /// answered, which includes writing its result, or saving once every one has. One
+    /// operation has no steps to name.
     pub fn running_step(&self, telemetry: &crate::progress::JobProgress) -> Option<&'static str> {
         if self.lines.len() < 2 {
             return None;
         }
-        let mut next = 0;
-        for (i, line) in self.lines.iter().enumerate() {
-            let id = line["id"].as_str().unwrap_or_default();
-            let mut roots = telemetry
-                .tasks
-                .iter()
-                .filter(|task| task.request == id && task.parent.is_none())
-                .peekable();
-            if roots.peek().is_some() {
-                if roots.any(|task| task.state.active()) {
-                    return step_words(line);
-                }
-                next = i + 1;
-            }
-        }
-        // Every step's work is done while the run publishes its result.
-        match self.lines.get(next) {
+        match self.lines.iter().find(|line| {
+            !telemetry
+                .answered
+                .contains(line["id"].as_str().unwrap_or_default())
+        }) {
             Some(line) => step_words(line),
             None => Some("Saving the result"),
         }
@@ -365,13 +353,19 @@ mod tests {
         };
         let mut telemetry = JobProgress::default();
         assert_eq!(script.running_step(&telemetry), Some("Opening the scan"));
+        telemetry.answered.insert("j.open-0".into());
         telemetry.tasks.push(task("j.correct", TaskState::Running));
         assert_eq!(script.running_step(&telemetry), Some("Correcting"));
-        telemetry.tasks[0].state = TaskState::Done;
-        telemetry.tasks.push(task("j.align", TaskState::Done));
-        // Between the alignment's end and the reconstruction's first task.
+        telemetry
+            .answered
+            .extend(["j.correct".into(), "j.align".into()]);
+        // Between the alignment's answer and the reconstruction's first task.
         assert_eq!(script.running_step(&telemetry), Some("Reconstructing"));
+        // A step whose tasks have all finished is still on until its request answers: it
+        // may start another task, or write its result.
         telemetry.tasks.push(task("j.result", TaskState::Done));
+        assert_eq!(script.running_step(&telemetry), Some("Reconstructing"));
+        telemetry.answered.insert("j.result".into());
         assert_eq!(script.running_step(&telemetry), Some("Saving the result"));
         // A single operation keeps its own task titles.
         let single = Script {

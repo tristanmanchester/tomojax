@@ -338,7 +338,13 @@ fn location_detail(state: &AppState) -> Option<String> {
 }
 
 /// A menu below its trigger; a click outside or Escape closes it.
-fn popover(key: &str, anchor: &str, width: f32, role: &'static str, label_text: &str) -> El {
+pub(crate) fn popover(
+    key: &str,
+    anchor: &str,
+    width: f32,
+    role: &'static str,
+    label_text: &str,
+) -> El {
     col()
         .key(key)
         .role(role)
@@ -355,7 +361,7 @@ fn popover(key: &str, anchor: &str, width: f32, role: &'static str, label_text: 
 }
 
 /// One action in a menu: a title and, below it, what it does.
-fn menu_item(
+pub(crate) fn menu_item(
     key: &str,
     title: &str,
     detail: Option<&str>,

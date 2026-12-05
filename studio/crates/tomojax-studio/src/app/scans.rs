@@ -318,7 +318,10 @@ impl AppState {
         job: &str,
     ) -> Result<Expansion, String> {
         let project = self.project.as_ref().ok_or("Open a project")?;
-        if let Some(missing) = super::scan_facts::geometry_missing(scan) {
+        // Opening and correcting need no geometry; aligning and reconstructing do.
+        if needs_geometry(run)
+            && let Some(missing) = super::scan_facts::geometry_missing(scan)
+        {
             return Err(format!("{}: {missing}", scan.name));
         }
         let mut input = project.capture(&scan.id)?;
@@ -706,4 +709,22 @@ pub(crate) fn how_far(row: &ResultRow) -> String {
 /// A recipe step's title, as the sentence and the chips say it.
 pub(crate) fn step_title(operation: &str) -> String {
     operation_title(operation)
+}
+
+/// Whether `run` aligns or reconstructs, as far as it goes: those need the scan's geometry.
+fn needs_geometry(run: &Run) -> bool {
+    let mut steps = vec![];
+    for step in run.recipe.steps.iter().filter(|s| s.on) {
+        steps.push(step);
+        if run.stop_after.as_deref() == Some(step.id.as_str()) {
+            break;
+        }
+    }
+    steps.iter().any(|step| {
+        matches!(step.operation.as_str(), "align" | "reconstruct")
+            && step
+                .ways
+                .iter()
+                .any(|w| w.on && !matches!(w.doing, studio_core::recipe::Doing::Skip))
+    })
 }

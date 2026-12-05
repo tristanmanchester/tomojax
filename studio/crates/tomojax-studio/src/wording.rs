@@ -184,7 +184,7 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "Export",
         "crop",
         "Crop",
-        "A [start, end] pair for each axis, in the stored order; the end is not included. Write null for an axis to keep it whole, as in [[0, 128], null, null].",
+        "What to keep of each axis: from the first index up to, not including, the second. Leave both blank to keep an axis whole.",
     ),
     (
         "CorrectionPreview",
@@ -481,7 +481,7 @@ const COMMON: &[(&str, &str, &str)] = &[
     (
         "range",
         "Value range",
-        "The values written as 0 and as the largest integer, as [low, high]. Leave blank to use the 0.1% and 99.9% percentiles.",
+        "The values written as 0 and as the largest integer. Leave both blank to use the 0.1% and 99.9% percentiles.",
     ),
     (
         "compress",

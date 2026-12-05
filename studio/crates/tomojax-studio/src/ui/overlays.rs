@@ -16,7 +16,7 @@ pub fn jobs_workspace(state: &AppState) -> El {
             row()
                 .gap(20.)
                 .items_center()
-                .child(strong("Jobs", 26., ink()))
+                .child(strong("Activity", 26., ink()))
                 .child(spacer())
                 .child(action_button(
                     "jobs-prepare",
@@ -34,7 +34,7 @@ pub fn jobs_workspace(state: &AppState) -> El {
                     .gap(16.)
                     .center()
                     .child(icon(Icon::Jobs, 36., forest()))
-                    .child(strong("No jobs submitted", 21., ink()))
+                    .child(strong("Nothing has run yet", 21., ink()))
                     .child(action_button(
                         "jobs-start",
                         "Prepare reconstruction",
@@ -429,7 +429,7 @@ pub fn jobs_drawer(state: &AppState) -> El {
     let transient = super::status::transient_rows(state);
     if groups.iter().all(|(_, jobs)| jobs.is_empty()) && transient.is_empty() {
         rows = rows.child(help(
-            "Nothing is running. Queued jobs and their progress show here.",
+            "Nothing is running. Queued runs and their progress show here.",
         ));
     }
     for line in transient {
@@ -495,7 +495,7 @@ pub fn jobs_drawer(state: &AppState) -> El {
         )
         .child(separator())
         .child(
-            button("all-jobs", "View all jobs", false, true, |s, tx| {
+            button("all-jobs", "View all activity", false, true, |s, tx| {
                 s.ui.activity.close();
                 s.dispatch(UiAction::SetWorkspace(Workspace::Jobs), tx);
             })

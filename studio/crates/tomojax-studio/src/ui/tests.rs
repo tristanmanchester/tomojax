@@ -864,7 +864,7 @@ fn an_asset_used_by_a_queued_job_cannot_be_removed() {
             .model
             .error
             .as_deref()
-            .is_some_and(|e| e.contains("Cancel the job first"))
+            .is_some_and(|e| e.contains("Cancel that run first"))
     );
 }
 

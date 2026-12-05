@@ -135,6 +135,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(topbar::LOCATION_MENU) if state.model.project.is_some() => {
             result = result.child(topbar::location_menu(state))
         }
+        Some(_) if state.model.project.is_some() => {
+            result = result.children(scans::dial_menu(state));
+        }
         _ => {}
     }
     if state.ui.palette_open {

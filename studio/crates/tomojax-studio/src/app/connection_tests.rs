@@ -912,16 +912,49 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         }
         return snap(state, &scene);
     }
-    if matches!(scene.as_str(), "running" | "interrupted") {
-        // Long enough to still be running when its first solver preview arrives; the
-        // capture cancels it afterwards.
-        state.set_operation(
-            "reconstruct",
-            Some(&json!({"method":"sirt","iterations":360000})),
-        );
+    if scene.is_empty() {
+        // The reconnect workflow below follows one operation's job.
+        state.resources.editor.fields[2] = rune::TextEdit::new("7.5");
+        state.confirm_resources(&mut Tx::default());
+    } else {
+        // What a person queues: a run of the scan's recipe over the whole scan, from its page.
+        // Its one way is long enough, in the running scenes, to still run when its first
+        // solver preview arrives; the capture cancels it afterwards.
+        let reconstruct = if matches!(scene.as_str(), "running" | "interrupted") {
+            ("SIRT", json!({"method":"sirt","iterations":360000}))
+        } else {
+            (
+                "FBP",
+                json!({"method":"fbp","config":{"type":"FBPConfig","backend":config}}),
+            )
+        };
+        let recipe = studio_core::recipe::Recipe {
+            id: project::new_id("recipe"),
+            name: "Queued reconstruction".into(),
+            steps: vec![studio_core::recipe::RecipeStep::new(
+                "reconstruct",
+                vec![studio_core::recipe::Way::new(
+                    reconstruct.0,
+                    studio_core::recipe::Doing::Settings(reconstruct.1),
+                )],
+            )],
+            left_out: vec![],
+        };
+        let scan = state.model.active_asset.clone().unwrap();
+        let doc = &mut state.project.as_mut().unwrap().document;
+        doc.asset_mut(&scan).unwrap().recipe = Some(recipe.id.clone());
+        doc.recipes.push(recipe);
+        state.set_workspace(Workspace::Scans);
+        state.ui.run.amount = super::scans::Amount::Whole;
+        state.ui.run.place = studio_core::recipe::run::Where::Queue;
+        // The resources chosen above are the run's.
+        state.resources.editor.target = Some(super::resources::Target::Job(
+            studio_core::recipe::RUN.into(),
+        ));
+        state.resources.editor.fields[2] = rune::TextEdit::new("7.5");
+        state.confirm_resources(&mut Tx::default());
+        assert_eq!(state.model.error, None);
     }
-    state.resources.editor.fields[2] = rune::TextEdit::new("7.5");
-    state.confirm_resources(&mut Tx::default());
     let id = state
         .project
         .as_ref()
@@ -1188,11 +1221,28 @@ fn capture_batch_state(mut state: AppState, batch: &Path, scan: &Path, scene: &s
                 && match scene {
                     "interrupted" => j.can_resume,
                     "running" => s.live.frame().is_some_and(|frame| frame.info.job == id),
-                    "finished" => s.imaging.plane(1).is_some_and(|plane| plane.lossless),
+
                     _ => true,
                 }
         })
     });
+    if scene == "finished" {
+        // Opened from Activity, as a person would once the run is done.
+        let made = state
+            .project
+            .as_ref()
+            .unwrap()
+            .document
+            .jobs
+            .iter()
+            .find(|j| j.id == id)
+            .and_then(|j| j.result.clone())
+            .unwrap();
+        state.activate(made);
+        wait(&mut state, "the finished run's result", |s| {
+            s.imaging.plane(1).is_some_and(|plane| plane.lossless)
+        });
+    }
     state.ui.activity.show(vec![id.into()]);
     state.refresh_model();
     // Freeze the observed UI. Close this fixture's live allocation before its temporary

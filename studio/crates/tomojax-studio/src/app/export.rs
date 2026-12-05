@@ -105,9 +105,10 @@ impl AppState {
             .as_deref()
             .ok_or("Choose a destination")?;
         let asset = self.model.active().ok_or("Select a result to export")?;
+        let texts = self.export_texts()?;
         let mut parameters = format
             .parameters(&self.catalog, asset.mask, path, |key| {
-                self.ui.export_edits.get(key).map(|e| e.text.as_str())
+                texts.get(key).map(String::as_str)
             })
             .map_err(|option| {
                 format!(
@@ -119,6 +120,56 @@ impl AppState {
             parameters["member"] = json!("projections");
         }
         Ok(parameters)
+    }
+
+    /// The export options as the JSON each takes: the crop from its from and to on each
+    /// axis, the value range from its low and high, and every other option as typed.
+    fn export_texts(&self) -> Result<BTreeMap<String, String>, String> {
+        let edits = &self.ui.export_edits;
+        let text = |key: &str| edits.get(key).map_or("", |e| e.text.trim());
+        let mut out: BTreeMap<String, String> = edits
+            .iter()
+            .filter(|(key, _)| !key.contains('/'))
+            .map(|(key, edit)| (key.clone(), edit.text.clone()))
+            .collect();
+        let mut axes = vec![];
+        for axis in 0..3 {
+            let bound = |side: &str| match text(&format!("crop/{axis}/{side}")) {
+                "" => Ok(Value::Null),
+                t => t
+                    .parse::<i64>()
+                    .map(Value::from)
+                    .map_err(|_| format!("Crop: \"{t}\" is not a whole number")),
+            };
+            let (from, to) = (bound("from")?, bound("to")?);
+            axes.push(if from.is_null() && to.is_null() {
+                Value::Null
+            } else {
+                json!([from, to])
+            });
+        }
+        out.remove("crop");
+        if axes.iter().any(|a| !a.is_null()) {
+            out.insert("crop".into(), Value::Array(axes).to_string());
+        }
+        out.remove("range");
+        match (text("range/low"), text("range/high")) {
+            ("", "") => {}
+            ("", _) | (_, "") => {
+                return Err("Value range: give both the low and the high value, or neither".into());
+            }
+            (low, high) => {
+                let number = |t: &str| {
+                    t.parse::<f64>()
+                        .map_err(|_| format!("Value range: \"{t}\" is not a number"))
+                };
+                out.insert(
+                    "range".into(),
+                    json!([number(low)?, number(high)?]).to_string(),
+                );
+            }
+        }
+        Ok(out)
     }
 
     pub(super) fn export_dialog(&mut self, format: &str, tx: &mut Tx) -> Result<(), String> {
@@ -338,17 +389,15 @@ tj.save('ramp.nxs', tj.Reconstruction(volume,geometry,'fbp',{},length_unit='mm')
         ] {
             state.ui.export_format = format.into();
             state.ui.export_path = Some(root.join(name));
-            state
-                .ui
-                .export_edits
-                .insert("crop".into(), rune::TextEdit::new("[[1, 31], null, null]"));
+            state.ui.export_edits.extend([
+                ("crop/0/from".into(), rune::TextEdit::new("1")),
+                ("crop/0/to".into(), rune::TextEdit::new("31")),
+            ]);
             drive(&mut state, &AppState::export_plan_current);
-            state
-                .ui
-                .export_edits
-                .get_mut("crop")
-                .unwrap()
-                .replace_text("[[2, 30], null, null]");
+            state.ui.export_edits.extend([
+                ("crop/0/from".into(), rune::TextEdit::new("2")),
+                ("crop/0/to".into(), rune::TextEdit::new("30")),
+            ]);
             assert!(
                 state.queue_current_export().is_err(),
                 "an old plan admitted a new crop"
@@ -421,5 +470,53 @@ for name in ['volume.tif', 'slices', 'volume.zarr', 'volume.example']:
         } else {
             state.shutdown();
         }
+    }
+}
+
+#[cfg(test)]
+mod fields {
+    use crate::AppState;
+
+    #[test]
+    fn crop_and_range_are_written_from_their_own_fields() {
+        let mut state = AppState::init();
+        let mut set = |key: &str, text: &str| {
+            state
+                .ui
+                .export_edits
+                .insert(key.into(), rune::TextEdit::new(text));
+        };
+        set("crop/0/from", "2");
+        set("crop/0/to", "30");
+        set("crop/2/to", "100");
+        set("range/low", "-0.01");
+        set("range/high", "0.04");
+        let texts = state.export_texts().unwrap();
+        assert_eq!(texts["crop"], "[[2,30],null,[null,100]]");
+        assert_eq!(texts["range"], "[-0.01,0.04]");
+
+        // Blank keeps the whole scan; half a range or a stray word says what is wrong.
+        let mut state = AppState::init();
+        assert!(!state.export_texts().unwrap().contains_key("crop"));
+        state
+            .ui
+            .export_edits
+            .insert("range/low".into(), rune::TextEdit::new("0"));
+        assert!(
+            state
+                .export_texts()
+                .unwrap_err()
+                .contains("both the low and the high")
+        );
+        state
+            .ui
+            .export_edits
+            .insert("crop/1/from".into(), rune::TextEdit::new("ten"));
+        assert!(
+            state
+                .export_texts()
+                .unwrap_err()
+                .contains("not a whole number")
+        );
     }
 }

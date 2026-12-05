@@ -464,7 +464,15 @@ impl Reading {
                         .filter_map(|d| d["name"].as_str().map(str::to_owned))
                         .collect();
                 }
+                Some("error") => {
+                    if let Some(request) = record["request"].as_str() {
+                        job.telemetry.answered.insert(request.to_owned());
+                    }
+                }
                 Some("result") => {
+                    if let Some(request) = record["request"].as_str() {
+                        job.telemetry.answered.insert(request.to_owned());
+                    }
                     job.found.observe(&record["result"]);
                     // What an alignment found belongs in the records of what it led to.
                     if let Some(request) = record["request"].as_str()
