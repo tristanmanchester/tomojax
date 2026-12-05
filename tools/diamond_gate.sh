@@ -106,6 +106,7 @@ TOMOJAX_REQUIRE_CUDA=1 "$py" tools/smoke_accelerator.py
 IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish all four GPU IDs}"
 [[ ${#cards[@]} == "$count" ]]
 mapfile -t cpus < <("$py" -c 'import os,sys; n=int(sys.argv[1]); cores=sorted(os.sched_getaffinity(0)); print(*(",".join(map(str,cores[i::n])) for i in range(n)),sep="\n")' "$count")
+status=0
 for phase in fresh_gpu shared; do
     start=$SECONDS
     pids=()
@@ -128,7 +129,6 @@ for phase in fresh_gpu shared; do
         ) >"$run/$phase-$rank.log" 2>&1 &
         pids+=("$!")
     done
-    status=0
     for rank in "${!cards[@]}"; do
         rc=0
         wait "${pids[rank]}" || rc=$?
@@ -140,5 +140,5 @@ for phase in fresh_gpu shared; do
         fi
     done
     echo "$phase took $((SECONDS-start))s"
-    if ((status)); then exit "$status"; fi
 done
+exit "$status"
