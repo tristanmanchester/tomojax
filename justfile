@@ -58,20 +58,29 @@ studio-wheel:
     uv run --no-sync python tools/build_studio_wheel.py --out-dir dist-studio --check-static
     uv run --no-sync twine check --strict dist-studio/*.whl
 
+# Integration tests build both executables. Use the same workspace features for
+# the ignored workflows so Cargo can reuse their linked test binaries.
+[parallel]
+studio-check: studio-lint studio-tests studio-workflows
+
+[private]
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
-studio-check: studio-lint
-    cargo build --locked --manifest-path studio/Cargo.toml -p tomojax-worker
+studio-test-build:
+    cargo test --locked --manifest-path studio/Cargo.toml --workspace --no-run
+
+[private]
+[env("RUSTUP_TOOLCHAIN", studio_toolchain)]
+studio-tests: studio-test-build
     cargo test --locked --manifest-path studio/Cargo.toml --workspace
-    just studio-workflows
 
 # The worker and application workflows hosted CI runs against the real worker and .venv.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
 [env("TOMOJAX_TEST_PYTHON", justfile_directory() / ".venv/bin/python")]
-studio-workflows:
-    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-jobs --test inline_executor -- --ignored
-    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-worker --test jobs -- --ignored --test-threads=1
-    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-studio --test worker_contract -- --ignored
-    cargo test --locked --manifest-path studio/Cargo.toml -p tomojax-studio --bin tomojax-studio real_application -- --ignored
+studio-workflows: studio-test-build
+    cargo test --locked --manifest-path studio/Cargo.toml --workspace --test inline_executor -- --ignored
+    cargo test --locked --manifest-path studio/Cargo.toml --workspace --test jobs -- --ignored --test-threads=1
+    cargo test --locked --manifest-path studio/Cargo.toml --workspace --test worker_contract -- --ignored
+    cargo test --locked --manifest-path studio/Cargo.toml --workspace --bin tomojax-studio real_application -- --ignored
 
 # Build Studio and capture every workspace headless into .artifacts/studio-snap.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
