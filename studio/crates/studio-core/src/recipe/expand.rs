@@ -270,7 +270,9 @@ impl<'a> Script<'a> {
             operation = json!({});
         }
         operation["type"] = json!(op);
-        json!({"type": "run", "operation": operation})
+        // Aligning and reconstructing send pictures as they go, for Activity to show live.
+        json!({"type": "run", "operation": operation,
+            "previews": matches!(op, "align" | "reconstruct")})
     }
 
     /// The lines of one branch, and the results it makes.

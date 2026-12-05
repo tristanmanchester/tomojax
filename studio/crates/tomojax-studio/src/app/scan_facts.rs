@@ -160,7 +160,9 @@ pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
         .as_str()
         .or_else(|| recorded_geometry(scan))
     else {
-        return Some("Choose the scan's geometry under What was read to run this scan.");
+        return Some(
+            "Choose the scan's geometry under What was read. Its file does not record one, and aligning and reconstructing need it.",
+        );
     };
     let declared =
         |key: &str| !geometry[key].is_null() || !scan.open_parameters["geometry"][key].is_null();

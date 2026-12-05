@@ -418,7 +418,7 @@ impl AppState {
             .iter()
             .any(|job| job.status == JobStatus::Paused)
         {
-            "A paused job is holding TomoJAX. Resume or cancel it in Jobs.".into()
+            "A paused run is holding TomoJAX. Resume or cancel it in Activity.".into()
         } else if self
             .model
             .jobs

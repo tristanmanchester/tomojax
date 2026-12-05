@@ -196,7 +196,7 @@ impl AppState {
                 if project.document.jobs.iter().any(|job| {
                     job.status.active() && job.inputs.iter().any(|input| input.asset == id)
                 }) {
-                    return Err("A queued or running job uses this. Cancel the job first.".into());
+                    return Err("A queued or running run uses this. Cancel that run first.".into());
                 }
                 // Only the project's reference goes; files on disk stay where they are.
                 project.document.assets.retain(|asset| asset.id != id);

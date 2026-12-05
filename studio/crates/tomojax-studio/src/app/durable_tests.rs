@@ -490,7 +490,7 @@ fn the_status_line_reports_a_queued_job_ending_on_the_worker() {
         .unwrap()
         .pop()
         .unwrap();
-    state.model.status = "Job queued. Editing the settings now does not change it.".into();
+    state.model.status = "Queued. Editing the settings now does not change it.".into();
     let dir = state.project.as_ref().unwrap().job_directory(&id);
     let mut row = json!({"state":"running","detail":"","cancel_requested":false,"launcher":"inline","directory":dir,"offset":0});
     let read = |state: &mut AppState, row: &Value| {
@@ -500,10 +500,7 @@ fn the_status_line_reports_a_queued_job_ending_on_the_worker() {
         )
     };
     read(&mut state, &row);
-    assert!(
-        state.model.status.starts_with("Job queued"),
-        "still running"
-    );
+    assert!(state.model.status.starts_with("Queued"), "still running");
     row["state"] = json!("completed");
     row["receipt"] = json!({"type":"dataset","product":"simulation","path":dir.join("result/result.nxs"),"arrays":{},"manifest":{"operation":"simulate","parameters":{},"inputs":[]}});
     read(&mut state, &row);

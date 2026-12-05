@@ -68,7 +68,7 @@ The top bar keeps project and connection controls alongside three workspaces:
 | **Recipes** | Build recipes as lists of steps, each done one or more ways |
 | **Overview** | Every scan as a row and every result its recipe makes as a column, with one run for everything not yet made |
 
-**Activity** in the top bar lists running and finished jobs, and links to **All jobs** for the full history.
+**Activity** in the top bar lists running and finished runs, and **View all activity** opens the full history.
 
 ## Start a project and import data
 
@@ -192,9 +192,9 @@ A scan **Needs a look** when its run did not finish, when it stopped early or tu
 
 The status bar shows the active foreground request (a scan being opened, a metadata read, a file copy, an image read, session startup, or a running job) with its progress count and estimated time left when the worker reports them. Click **Cancel** to stop the displayed request. If you cancel pending interactive session startup, file browsing and detached jobs stay available and the status bar shows **Start session** to start it again. When several requests are active, click **+N more** to open **Activity** and see every active request.
 
-Click **Activity** in the top bar from any workspace to open the Activity popover. It lists active file tasks (each with **Cancel**), then groups jobs into **Running now** (with live previews and progress), **Need attention** (failed, canceled, or interrupted jobs with recovery actions), and **Finished** (completed jobs from the session), and links to **All jobs**.
+Click **Activity** in the top bar from any workspace to open the Activity popover. It lists active file tasks (each with **Cancel**), then groups jobs into **Running now** (with live previews and progress), **Need attention** (failed, canceled, or interrupted jobs with recovery actions), and **Finished** (completed runs from the session), and **View all activity** opens the full page.
 
-Open **Jobs** for the full history, nested task progress, active-time ETAs, live slice previews, and per-view pose tables. Expand **Details** on any job to inspect its convergence plots, captured settings, recorded warnings, and **Show log**. You can pause an inline solve at its next iteration, slab, or alignment step. For a batch job, Activity and Jobs show the scheduler state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
+The full **Activity** page has the whole history, nested task progress, active-time ETAs, live slice previews, and per-view pose tables. Expand **Details** on any job to inspect its convergence plots, captured settings, recorded warnings, and **Show log**. You can pause an inline solve at its next iteration, slab, or alignment step. For a run in the queue, Activity shows the Slurm state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
 
 ## Project layout, recovery, and export
 
@@ -209,7 +209,7 @@ cache/                 # local viewer cache and registered TIFF stacks
 
 - **Autosave and locking:** workspace state (active asset, recipe edits, slice indices, display window, 3D camera, clipping, compared results, measurements, and series decisions) saves atomically in the background. An OS file lock ensures only one Studio window writes to a project at a time. The manifest holds up to 32 MiB; if a write fails, the previous manifest stays intact and the status bar reports the error.
 - **Managing assets:** rename results inline in the project tree, or remove unused entries from the project (files on disk remain untouched). Assets referenced by a queued or running job stay protected until that job completes or is canceled.
-- **Session recovery:** process and Slurm jobs keep running after disconnection. Reopening the project retrieves their progress and results. Inline work, including jobs on this computer, ends with the worker session (giving a checkpointed inline solve up to 120 seconds to save when you quit). A canceled or interrupted solve with a usable checkpoint offers **Resume** in **Activity** or **Jobs**. If the scheduler cannot locate a job, **Abandon** leaves a cancellation request against that job's recorded identity.
+- **Session recovery:** process and Slurm jobs keep running after disconnection. Reopening the project retrieves their progress and results. Inline work, including jobs on this computer, ends with the worker session (giving a checkpointed inline solve up to 120 seconds to save when you quit). A canceled or interrupted solve with a usable checkpoint offers **Resume** in **Activity**. If the scheduler cannot locate a job, **Abandon** leaves a cancellation request against that job's recorded identity.
 - **Export:** save a result from its page as TomoJAX NeXus (`.nxs`), any supported interchange format (ImageJ TIFF, OME-TIFF, TIFF slices, raw, MetaImage, AmiraMesh, NeXus NXdata, or OME-Zarr 0.5), or registered NPY bundles for array-only results. See [Export a result](#export-a-result).
 
 ## Shortcuts, preferences, and environment variables

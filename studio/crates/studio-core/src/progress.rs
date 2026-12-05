@@ -118,12 +118,33 @@ impl TaskProgress {
         match self.name.as_str() {
             "correction" => "Correcting the frames",
             "load" => "Reading the frames",
-            "prepare" => "Preparing the GPU",
+            "prepare" => "Preparing",
             "image" => "Making a first image",
             "refine" => "Refining the alignment",
             "solve" | "linearize" | "line_search" => "Aligning",
             "project" => "Projecting",
             "backproject" => "Backprojecting",
+            // A reconstruction reads as its method, whatever else its label says.
+            "reconstruct" => {
+                let label = self.label.to_lowercase();
+                [
+                    ("fbp", "FBP"),
+                    ("fdk", "FDK"),
+                    ("sirt", "SIRT"),
+                    ("mlem", "MLEM"),
+                    ("cgls", "CGLS"),
+                    ("fista", "FISTA"),
+                    ("spdhg", "SPDHG"),
+                    ("fourier", "Fourier"),
+                ]
+                .into_iter()
+                .find(|(method, _)| {
+                    label
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|w| w == *method)
+                })
+                .map_or("Reconstructing", |(_, name)| name)
+            }
             _ => {
                 let text = if self.label.is_empty() {
                     &self.name
@@ -170,6 +191,9 @@ pub struct JobProgress {
     pub tasks: Vec<TaskProgress>,
     #[serde(default)]
     pub notes: Vec<JobNote>,
+    /// The requests that have answered, by id: a step is done once its request has.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub answered: std::collections::BTreeSet<String>,
 }
 
 impl JobProgress {
@@ -449,5 +473,48 @@ mod tests {
         let registry: BTreeMap<String, MetricDefinition> =
             serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(&registry, metric_registry());
+    }
+}
+
+#[cfg(test)]
+mod words {
+    use super::*;
+
+    fn task(name: &str, label: &str, unit: &str) -> TaskProgress {
+        TaskProgress {
+            request: "r".into(),
+            id: 1,
+            parent: None,
+            name: name.into(),
+            label: label.into(),
+            unit: unit.into(),
+            done: 0,
+            total: None,
+            started: 0.,
+            time: 0.,
+            finished: None,
+            eta: None,
+            state: TaskState::Running,
+            devices: vec![],
+            metrics: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn tasks_read_in_studios_words_whatever_the_engine_labels_them() {
+        assert_eq!(
+            task("reconstruct", "axial fista bands", "").title(),
+            "FISTA"
+        );
+        assert_eq!(task("reconstruct", "fbp", "slabs").title(), "FBP");
+        assert_eq!(
+            task("reconstruct", "something new", "").title(),
+            "Reconstructing"
+        );
+        let hold = task("correction", "hold corrected projections", "held batches");
+        assert_eq!(
+            (hold.title(), hold.unit_words()),
+            ("Correcting the frames", "parts")
+        );
     }
 }

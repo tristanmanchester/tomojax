@@ -134,7 +134,7 @@ pub fn live(state: &AppState, compact: bool) -> El {
     if let Some(poses) = &frame.poses {
         if compact {
             section = section.child(help(format!(
-                "Poses for {} views · the table is in Jobs",
+                "Poses for {} views · the table is in Activity",
                 poses.shape[0]
             )));
         } else {

@@ -73,23 +73,108 @@ fn option(state: &AppState, field: &Parameter) -> El {
     if let Some(values) = known_values(state, field) {
         return content.child(option_menu(state, key, &values).help(help));
     }
+    match key.as_str() {
+        "crop" => {
+            return content
+                .child(crop(state, &name))
+                .child(super::controls::help(help));
+        }
+        "range" => {
+            return content
+                .child(range(state, &name))
+                .child(super::controls::help(help));
+        }
+        _ => {}
+    }
     let fallback = TextEdit::default();
     let edit = state.ui.export_edits.get(key).unwrap_or(&fallback);
-    let hint = match key.as_str() {
-        "crop" => "[[0, 128], null, null]".into(),
-        "range" => "[low, high]".into(),
-        _ => field
-            .default
-            .as_ref()
-            .filter(|v| !v.is_null())
-            .map_or_else(|| "Automatic".into(), ToString::to_string),
-    };
+    let hint = field
+        .default
+        .as_ref()
+        .filter(|v| !v.is_null())
+        .map_or_else(|| "Automatic".into(), ToString::to_string);
     let editor = input_hint(&format!("export-{key}"), edit, &name, "", &hint, {
         let key = key.clone();
         move |s| s.ui.export_edits.entry(key.clone()).or_default()
     })
     .help(help);
     content.child(editor)
+}
+
+/// A number field of the export options, kept under `key`.
+fn number_field(state: &AppState, key: String, title: &str, hint: &str) -> El {
+    let fallback = TextEdit::default();
+    let edit = state.ui.export_edits.get(&key).unwrap_or(&fallback);
+    input_hint(
+        &format!("export-{}", key.replace('/', "-")),
+        edit,
+        title,
+        "",
+        hint,
+        move |s| s.ui.export_edits.entry(key.clone()).or_default(),
+    )
+}
+
+/// What to keep of each axis: from one index up to, not including, another. A blank keeps
+/// the axis to that end.
+fn crop(state: &AppState, name: &str) -> El {
+    let asset = state.model.active();
+    let axes: [&str; 3] = match asset.map(|a| a.export) {
+        Some(Export::Volume) => ["z", "y", "x"],
+        _ => ["view", "v", "u"],
+    };
+    let mut rows = col().gap(6.).w_full();
+    for (place, axis) in axes.iter().enumerate() {
+        let length = asset.and_then(|a| a.shape.get(place)).copied();
+        rows = rows.child(
+            rune::row()
+                .gap(8.)
+                .items_center()
+                .w_full()
+                .child(number(*axis, 11.5, ink()).w(36.))
+                .child(
+                    number_field(
+                        state,
+                        format!("crop/{place}/from"),
+                        &format!("{name} {axis} from"),
+                        "0",
+                    )
+                    .grow(1.)
+                    .min_w(0.),
+                )
+                .child(label("to", 11.5, muted()))
+                .child(
+                    number_field(
+                        state,
+                        format!("crop/{place}/to"),
+                        &format!("{name} {axis} to"),
+                        &length.map_or_else(|| "end".into(), |n| n.to_string()),
+                    )
+                    .grow(1.)
+                    .min_w(0.),
+                ),
+        );
+    }
+    rows
+}
+
+/// The values the format's range spans, low to high.
+fn range(state: &AppState, name: &str) -> El {
+    rune::row()
+        .gap(8.)
+        .items_center()
+        .w_full()
+        .child(
+            number_field(state, "range/low".into(), &format!("{name} low"), "Low")
+                .grow(1.)
+                .min_w(0.),
+        )
+        .child(label("to", 11.5, muted()))
+        .child(
+            number_field(state, "range/high".into(), &format!("{name} high"), "High")
+                .grow(1.)
+                .min_w(0.),
+        )
 }
 
 /// An option's values and their names when they are a known set, with "Automatic"

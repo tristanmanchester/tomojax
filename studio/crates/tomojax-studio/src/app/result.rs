@@ -156,7 +156,7 @@ impl AppState {
             .iter()
             .any(|job| job.status.active() && job.inputs.iter().any(|input| input.asset == id))
         {
-            return Err("A queued or running job uses this result. Cancel the job first.".into());
+            return Err("A queued or running run uses this result. Cancel that run first.".into());
         }
         let path = project.resolve(&asset.path);
         self.ui.confirm_remove = None;

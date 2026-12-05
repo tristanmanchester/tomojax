@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Export's **Crop** is a from–to pair for each axis and **Value range** a low and a high, in place of JSON text.
+- The run sentence's choices open in a menu below each word instead of pushing the page down, with a line on what each means.
+- Studio says "run" for what you start and watch and keeps "job" for the queue's own unit; the **Jobs** page is now the full **Activity**.
+- A queued run shows live slices in Activity as it aligns and reconstructs, and its step reads true from start to finish.
+- A scan whose frames are not TomoJAX's own projection layout, even under another name, reads as recording no geometry; Studio asks for one only when a run aligns or reconstructs.
 - **Overview** finds each result's column by what made it, so a trial made before a step had a second way still shows as that trial after the column is renamed.
 - A raw scan whose file records no geometry says **Not recorded** however it was read, including on a remote connection before a session starts, and Studio asks for the geometry before a run. A later reading that leaves the question out does not choose Parallel for you, and a run that failed for want of a geometry says so in plain words.
 - Studio says a centre was found only once an alignment has found one; opening a file no longer reports the detector's middle as found. Centres read to a hundredth of a column.

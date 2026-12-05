@@ -41,7 +41,7 @@ impl Workspace {
             Self::Explore => "Explore",
             Self::Compare => "Compare",
             Self::Overview => "Overview",
-            Self::Jobs => "Jobs",
+            Self::Jobs => "Activity",
         }
     }
 }
