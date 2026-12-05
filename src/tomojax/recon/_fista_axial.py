@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-import math
 from typing import TypeGuard
 
 import jax
@@ -47,9 +46,10 @@ def _noise_metric(
     from ._noise_probe import gaussian_probe
     from ._tv_metric import voxel_noise_weight
 
-    blocks = np.split(sample, 4, axis=1) if geometry.detector.nv > 16 else [sample]
-    noise = math.sqrt(sum(float(detector_error_scale(b)) ** 2 for b in blocks) / len(blocks))
-    packed = _panel(geometry, min(4, geometry.detector.nv))
+    # Keep both the Haar cells and the curvature stencils on the native detector.
+    patches = sample.reshape(-1, 4, geometry.detector.nu) if geometry.detector.nv > 16 else sample
+    noise = float(detector_error_scale(patches))
+    packed = _panel(geometry, min(8, geometry.detector.nv))
     n = len(geometry.angles)
     model, backend, batch = batched_projector(cfg, n, None, packed, packed.detector)
     _, adjoint = projection_operators(
@@ -121,19 +121,22 @@ class Calibration:
         rows = (2 * np.arange(nrow) + 1) * nv // (2 * nrow)
         views = (2 * np.arange(nview) + 1) * n // (2 * nview)
         weight = cfg.tv_weight
-        # Adjacent rows keep Haar and curvature stencils on the native detector.
         if weight is None and nv > 16:
-            centers = (2 * np.arange(4) + 1) * nv // 8
-            rows = (centers[:, None] + np.arange(-2, 2)).ravel()
+            # Cycle through interleaved heights as the sample moves around the scan.
+            # Each sampled view has four native four-row patches, with no row gaps inside a stencil.
+            cohorts = min(4, nv // 16)
+            groups = np.arange(4) * cohorts + np.arange(nview)[:, None] % cohorts
+            centers = (2 * groups + 1) * nv // (8 * cohorts)
+            rows = (centers[:, :, None] + np.arange(-2, 2)).reshape(nview, nrow)
         metric = None
         with progress.preparing("calibrate axial FISTA"), checkpoint.scope("axial-calibration"):
             limit = cfg.lipschitz
             if weight != 0 or limit is None:
                 sample = np.asarray(pixels[views[:, None], rows, :], np.float32)
-                small = replace(
-                    _panel(geometry, len(rows)), angles=np.asarray(geometry.angles)[views]
-                )
-                if cfg.exterior == "cylinder":
+                small = replace(_panel(geometry, nrow), angles=np.asarray(geometry.angles)[views])
+                # Estimate automatic noise on the observed detector. Fitting an exterior
+                # on sparse angles adds interpolation errors to its curvature statistic.
+                if cfg.exterior == "cylinder" and weight is not None:
                     background, _ = outside_data(small, small.grid, small.detector, sample, cfg)
                     if background is not None:
                         sample = np.asarray(subtract_background(sample, background))
@@ -146,7 +149,7 @@ class Calibration:
                     tv_weight=1.0 if weight is None else weight,
                     huber_delta=cfg.huber_delta if cfg.regularizer == "huber_tv" else 1.0,
                 )
-                proportion = n * nv / (len(views) * len(rows))
+                proportion = n * nv / (nview * nrow)
                 metric = replace(
                     metric,
                     weight=metric.weight * proportion,

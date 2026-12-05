@@ -88,9 +88,11 @@ when the budget was exhausted), and `termination` (`"noise_score"`,
 
 For an unposed, unrolled axial parallel scan whose detector rows and grid
 planes coincide, `tj.reconstruct` with `data_term="absolute"` estimates the
-automatic TV weight from native detector neighborhoods. It samples up to four
-groups of four adjacent rows and up to 256 evenly distributed views, across all
-columns. The mean over sampled rows starts the step-size bound on the common
+automatic TV weight from native detector neighborhoods. It samples up to 256 evenly spaced views, each with
+four groups of four adjacent rows across all columns (all rows on shorter panels).
+The groups shift between views to cover up to 64 detector rows. The noise
+statistic uses native neighbors on corrected data before the exterior fit.
+The mean over sampled rows starts the step-size bound on the common
 in-plane operator at all angles. The 3D TV solve and stopping test operate on
 32-plane bands anchored at the middle of the grid. Each band carries
 `tv_prox_iterations` extra planes per side where available. Keeping only the
