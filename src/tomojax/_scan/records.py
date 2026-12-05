@@ -62,7 +62,7 @@ def result_dataset(
         record.geometry_metadata["reconstruction_info"] = saved_info(
             {**item.info, "source": source}
         )
-    elif isinstance(item, Alignment):  # pyright: ignore[reportUnnecessaryIsInstance]
+    elif isinstance(item, Alignment):
         record = record_of(item.scan, alignment_poses=item.poses)
         record.volume = item.image
         # The alignment made this volume: an earlier reconstruction's method

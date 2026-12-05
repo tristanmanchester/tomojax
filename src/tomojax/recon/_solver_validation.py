@@ -128,7 +128,7 @@ def _valid_device_weights(weights: jax.Array) -> jax.Array:
         # Inspect the sign/magnitude bits instead, still accepting negative zero.
         bits_dtype = jnp.dtype(f"int{weights.dtype.itemsize * 8}")
         bits = jax.lax.bitcast_convert_type(weights, bits_dtype)
-        nonnegative = (bits >= 0) | (bits == np.iinfo(bits_dtype).min)
+        nonnegative = (bits >= 0) | (bits == np.iinfo(bits_dtype.name).min)
     return jnp.all(jnp.isfinite(weights) & nonnegative & (weights <= np.finfo(np.float32).max))
 
 

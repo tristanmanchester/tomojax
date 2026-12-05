@@ -55,7 +55,7 @@ jobs:
         run: uv run --no-sync ruff check src tests tools examples bench
 
       - name: Typecheck
-        run: uv run --no-sync basedpyright
+        run: uv run --no-sync ty check
 
       - name: Public docstrings
         run: uv run --no-sync python tools/check_docstrings.py

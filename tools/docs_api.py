@@ -13,10 +13,6 @@ their target.
 Run with griffe available, for example
 ``uv run --no-project --with griffe python tools/docs_api.py``.
 """
-# griffe is not a project dependency, so its objects are untyped here.
-# pyright: reportMissingImports=false, reportAny=false, reportExplicitAny=false
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
-# pyright: reportUnknownArgumentType=false, reportUnknownParameterType=false
 
 from __future__ import annotations
 

@@ -31,7 +31,7 @@ docs:
     JAX_PLATFORMS=cpu uv run --no-sync python tools/build_api_docs.py
 
 typecheck:
-    uv run --no-sync basedpyright
+    uv run --no-sync ty check
 
 lock-check:
     uv lock --check
@@ -145,7 +145,7 @@ format-check:
 
 [private]
 fast-typecheck:
-    uv run --no-sync basedpyright --threads 4 --level error
+    uv run --no-sync ty check --output-format concise
 
 [private]
 architecture-check:

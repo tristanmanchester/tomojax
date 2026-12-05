@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import cache
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -183,6 +183,11 @@ def projection_jvp(
     return output
 
 
+class _ProjectionOptions(TypedDict):
+    interpolation: str
+    z_fast: bool
+
+
 def l2_loss_and_grads(
     coeff: jax.Array,
     volume: jax.Array,
@@ -196,7 +201,7 @@ def l2_loss_and_grads(
     """Return half squared error, coefficient gradient and matched volume gradient."""
     from tomojax.core.cuda_projector._joseph import adjoint_cuda
 
-    options = {"interpolation": interpolation, "z_fast": z_fast}
+    options: _ProjectionOptions = {"interpolation": interpolation, "z_fast": z_fast}
     partials, residual = _run(
         coeff, volume, target, coeff, volume, grid, detector, mode=1, **options
     )

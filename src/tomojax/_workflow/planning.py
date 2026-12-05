@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 import numpy as np
 
@@ -187,7 +187,8 @@ def resolve_reconstruction(
     axial_index = (
         plane[1] if plane is not None and plane_dimension(scan.grid, *plane) == 0 else None
     )
-    planes = selected_planes(scan.grid.nz, slices(scan.grid.nz) if callable(slices) else slices)
+    selection = slices(scan.grid.nz) if callable(slices) else slices
+    planes = selected_planes(scan.grid.nz, cast("range | slice | int | None", selection))
     validate_reconstruction(
         scan.geometry,
         selected_grid(scan.grid, planes) if method in {"fbp", "fourier"} else scan.grid,

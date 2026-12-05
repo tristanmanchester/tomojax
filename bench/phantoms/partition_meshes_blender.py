@@ -20,7 +20,7 @@ import sys
 
 def main() -> None:
     """Export the two closed halves of every STL in the input directory."""
-    import bpy  # pyright: ignore[reportMissingImports]
+    import bpy
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("meshes", type=Path)

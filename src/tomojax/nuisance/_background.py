@@ -1,5 +1,4 @@
 """Low-frequency background nuisance model."""
-# pyright: reportAny=false, reportUnknownMemberType=false
 
 from __future__ import annotations
 

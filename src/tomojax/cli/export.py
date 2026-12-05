@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from tomojax.cli._options import add_output, check_paths
 from tomojax.cli._progress import ProgressParser, add_progress, run_command
@@ -17,6 +17,16 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from tomojax.wire.progress import Result
+
+
+class _ExportArgument(TypedDict, total=False):
+    choices: list[str]
+    help: str
+    type: type[int] | type[float]
+    nargs: int
+    metavar: str | tuple[str, ...]
+    default: int
+    action: type[argparse.Action]
 
 
 def _build_parser() -> ProgressParser:
@@ -31,7 +41,7 @@ def _build_parser() -> ProgressParser:
     _ = parser.add_argument("--member", help="Array in the file (listed by inspect)")
     _ = parser.add_argument("--dry-run", action="store_true", help="Print the plan without writing")
     enabled = {name for f in formats for name in f["options"]}
-    fields = {
+    fields: dict[str, _ExportArgument] = {
         "dtype": {"choices": ["float32", "uint16", "uint8"], "help": "Stored sample type"},
         "range": {
             "type": float,

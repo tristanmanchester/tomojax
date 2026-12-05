@@ -29,15 +29,15 @@ def mean_detector_pixels[T: (np.ndarray, jax.Array)](data: T, factor: int) -> T:
     array's backend is retained; physical detector geometry belongs to the
     caller. Cast before averaging, as when storing corrected FP32 pixels.
     """
-    data = data.astype(np.float32, copy=False)
-    views, nv, nu = data.shape
+    values = data.astype(np.float32, copy=False)
+    views, nv, nu = values.shape
     rows, cols = nv // factor, nu // factor
-    if isinstance(data, np.ndarray) and 1 < factor < 8 and data.strides[-1] == data.itemsize:
+    if isinstance(values, np.ndarray) and 1 < factor < 8 and values.strides[-1] == values.itemsize:
         # NumPy reduces contiguous columns first, then rows; inner reductions
         # shorter than eight are sequential. Vectorize across output pixels,
         # preserving that FP32 order even for view-strided ASTRA imports.
         # Larger or column-strided blocks can use a different reduction order.
-        pixels = data[:, : rows * factor, : cols * factor]
+        pixels = values[:, : rows * factor, : cols * factor]
         if factor == 2:
             result = pixels[:, ::2, ::2] + pixels[:, ::2, 1::2]
             result += pixels[:, 1::2, ::2] + pixels[:, 1::2, 1::2]
@@ -54,5 +54,5 @@ def mean_detector_pixels[T: (np.ndarray, jax.Array)](data: T, factor: int) -> T:
                 result += sum_columns(row)
         result /= factor * factor
         return cast("T", result)
-    blocks = data[:, : rows * factor, : cols * factor].reshape(views, rows, factor, cols, factor)
+    blocks = values[:, : rows * factor, : cols * factor].reshape(views, rows, factor, cols, factor)
     return cast("T", blocks.mean(axis=(2, 4)))

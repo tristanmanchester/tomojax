@@ -63,7 +63,7 @@ def source_array(
         return
     data = np.load(path, mmap_mode="r", allow_pickle=False)
     lease = context.leases.get(source)
-    yield data, (lease and lease.metadata) or indexed(source, data)
+    yield data, (None if lease is None else lease.metadata) or indexed(source, data)
 
 
 def coordinate_vector(ref: Storage, *, context: ex.ExecutionContext) -> np.ndarray:
@@ -330,14 +330,14 @@ def statistics(
                 m2 += float(finite.var()) * n + delta**2 * count * n / (count + n)
                 count += n
         edges, histogram = (), ()
-        values = dict.fromkeys(map(str, request.percentiles))
+        values: dict[str, float | None] = dict.fromkeys(map(str, request.percentiles))
         if count:
             samples = np.memmap(stream, np.float64, "r+", shape=(count,))
             if values:
                 qvalues = exact_percentiles(
                     samples, request.percentiles, low, high, context.control
                 )
-                values = dict(zip(map(str, request.percentiles), map(float, qvalues), strict=True))
+                values.update(zip(map(str, request.percentiles), map(float, qvalues), strict=True))
             edges = tuple(map(float, np.histogram_bin_edges([low, high], bins=request.bins)))
             bins = np.zeros(request.bins, np.int64)
             for i in range(0, count, READ_BYTES // 8):

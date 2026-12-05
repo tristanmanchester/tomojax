@@ -10,9 +10,6 @@ fall but not rise. The console report also shows informational lines per package
 After an intended change run ``python tools/guardrails.py --write`` and commit
 the updated files with it; ``tests/test_architecture.py`` fails until then.
 """
-# Introspecting arbitrary modules and JSON is untyped by nature.
-# pyright: reportAny=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
-# pyright: reportUnknownMemberType=false, reportUnknownParameterType=false
 
 from __future__ import annotations
 
@@ -106,8 +103,10 @@ RUST_GROUP_END = {"(": ")", "[": "]", "{": "}"}
 
 def _signature(obj: object) -> str:
     """``obj``'s signature, one parameter per line when it is long."""
+    if not callable(obj):
+        return ""
     try:
-        signature = inspect.signature(obj)  # pyright: ignore[reportArgumentType]
+        signature = inspect.signature(obj)
     except (TypeError, ValueError):
         return ""
     text = str(signature)
@@ -291,10 +290,10 @@ def _code_lines() -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _pyright_warnings() -> dict[str, int]:
+def _ty_warnings() -> dict[str, int]:
     """Count warnings per rule in the locked CPU dev environment used by CI."""
     # Optional dependencies such as CuPy change both import and inference warnings.
-    # Give pyright the isolated interpreter explicitly so it cannot find .venv instead.
+    # Point ty at the isolated interpreter so it cannot pick up the checkout's .venv.
     command = [
         "uv",
         "run",
@@ -307,18 +306,18 @@ def _pyright_warnings() -> dict[str, int]:
         "3.12",
         "sh",
         "-c",
-        'exec basedpyright --outputjson --pythonpath "$(command -v python)"',
+        'exec ty check --python "$(command -v python)" --output-format sarif',
     ]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     if result.returncode:
-        raise RuntimeError(f"basedpyright warning scan failed:\n{result.stderr}{result.stdout}")
+        raise RuntimeError(f"ty warning scan failed:\n{result.stderr}{result.stdout}")
     counts: Counter[str] = Counter()
-    for diagnostic in json.loads(result.stdout)["generalDiagnostics"]:
-        if diagnostic["severity"] != "warning":
-            continue
-        path = Path(diagnostic["file"])
-        if path.is_relative_to(SRC) or path.is_relative_to(ROOT / "tools"):
-            counts[diagnostic["rule"]] += 1
+    for run in json.loads(result.stdout)["runs"]:
+        counts.update(
+            diagnostic["ruleId"]
+            for diagnostic in run["results"]
+            if diagnostic["level"] == "warning"
+        )
     return dict(sorted(counts.items()))
 
 
@@ -698,7 +697,7 @@ def ratchets() -> dict[str, object]:
         "cli_flags": _cli_flags(),
         "long_files": _file_lines(),
         "long_functions": _function_lines(),
-        "pyright_warnings": _pyright_warnings(),
+        "ty_warnings": _ty_warnings(),
         **_python_debt(p.read_text(encoding="utf-8") for p in _python_files()),
         **_studio_debt(),
         "cuda_kernels": _count(r"__global__", _source_files()),
@@ -708,7 +707,7 @@ def ratchets() -> dict[str, object]:
         "suppressions": {
             "noqa": _count(r"#\s*noqa"),
             "type: ignore": _count(r"#\s*type:\s*ignore"),
-            "pyright: ignore": _count(r"#\s*pyright:\s*ignore"),
+            "ty: ignore": _count(r"#\s*ty:\s*ignore"),
         },
         "complex_functions": _complex_functions(),
         "single_use_helpers": _helper_debt(p.read_text(encoding="utf-8") for p in _python_files()),

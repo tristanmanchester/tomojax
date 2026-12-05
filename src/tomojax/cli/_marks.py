@@ -601,7 +601,7 @@ def draw(
     # Shapes are clipped to the plane; labels may run into the margin.
     layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
     shapes = ImageDraw.Draw(layer)
-    reports = []
+    reports: list[dict[str, object]] = []
     smooth = None
     for mark in overlay.marks:
         shape = project(mark, overlay.frame)
@@ -714,7 +714,7 @@ def annotate(
         if grid:
             draw_grid(picture)
         images.append(png(picture))
-    reports = [
+    reports: list[dict[str, object]] = [
         {
             "type": name(mark),
             **({"label": mark.label} if mark.label else {}),

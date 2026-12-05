@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, Protocol
+from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 from tomojax._typed_arrays import object_list
 from tomojax.core.input_files import check_output, reading
@@ -113,7 +113,7 @@ def hide_expert(
     for action in options(parser):
         if action.option_strings and set(action.option_strings).isdisjoint(keep):
             if action.help != argparse.SUPPRESS:
-                action.expert_help = action.help  # type: ignore[attr-defined]
+                vars(action)["expert_help"] = action.help
             action.help = argparse.SUPPRESS
     ending = f"{settings.rstrip()}\n{EXIT_STATUS}"
     parser.epilog = ending if parser.epilog is None else f"{parser.epilog}\n\n{ending}"
@@ -130,16 +130,24 @@ class _ConfigKeys(argparse.Action):
         dest: str,
         settings: Mapping[str, object] | Callable[[], Mapping[str, object]] | None = None,
         method_settings: _Settings | None = None,
-        **kwargs: object,
     ) -> None:
-        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs)  # type: ignore[arg-type]
+        super().__init__(
+            option_strings,
+            dest,
+            nargs=0,
+            default=argparse.SUPPRESS,
+            help="List the keys a --config file may set, and exit",
+        )
         self._settings = settings
         self._method_settings = method_settings
 
     @cached_property
     def settings(self) -> Mapping[str, object]:
         """Resolve method defaults only for config validation or listing."""
-        return (self._settings() if callable(self._settings) else self._settings) or {}
+        settings = self._settings
+        if callable(settings):
+            return cast("Mapping[str, object]", settings() or {})
+        return settings or {}
 
     def _setting_entries(self, namespace: argparse.Namespace) -> dict[str, str]:
         method: object = getattr(namespace, "method", None)
@@ -166,6 +174,7 @@ class _ConfigKeys(argparse.Action):
         parser: argparse.ArgumentParser,
         namespace: argparse.Namespace,
         *_args: object,
+        **_kwargs: object,
     ) -> NoReturn:
         entries: dict[str, str] = {}
         for action in options(parser):
@@ -225,7 +234,6 @@ def add_config(
         action=_ConfigKeys,
         settings=settings,
         method_settings=method_settings,
-        help="List the keys a --config file may set, and exit",
     )
 
 

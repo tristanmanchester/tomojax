@@ -256,10 +256,14 @@ def _base_geometry(
             beam=ConeBeam.from_dict(beam_meta),
             tilt=float(meta.get("tilt", 0.0)),
             tilt_about=str(meta.get("tilt_about", "x")),
-            axis_unit=None if axis is None else tuple(float(x) for x in axis),  # type: ignore[arg-type]
+            axis_unit=(
+                None
+                if axis is None
+                else cast("tuple[float, float, float]", tuple(float(x) for x in axis))
+            ),
         )
     if meta.get("axis_unit_lab") is not None:
-        axis = normalize_axis_unit(meta["axis_unit_lab"])  # type: ignore[arg-type]
+        axis = normalize_axis_unit(meta["axis_unit_lab"])
         # Setup calibration records even an unchanged axial direction. Keep its
         # canonical model: this has no laminographic missing cone and supports
         # the same axial inverses as a scan without redundant axis metadata.

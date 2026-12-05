@@ -40,7 +40,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-import bpy  # pyright: ignore[reportMissingImports]
+import bpy
 import numpy as np
 
 TAU = 2 * math.pi

@@ -55,14 +55,9 @@
     "src/tomojax/recon/_projection.py::subset_operators": 104,
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
-  "pyright_warnings": {
-    "reportAny": 5130,
-    "reportMissingImports": 61,
-    "reportMissingTypeStubs": 28,
-    "reportUnknownArgumentType": 859,
-    "reportUnknownMemberType": 1670,
-    "reportUnknownVariableType": 961,
-    "reportUnusedCallResult": 115
+  "ty_warnings": {
+    "deprecated": 51,
+    "import-not-found": 62
   },
   "explicit_any": 381,
   "type_casts": 75,
@@ -91,8 +86,8 @@
   "environment_reads": 21,
   "suppressions": {
     "noqa": 3,
-    "type: ignore": 6,
-    "pyright: ignore": 11
+    "type: ignore": 2,
+    "ty: ignore": 0
   },
   "complex_functions": [
     "src/tomojax/alignment/_joint/_solver.py::C901::_descend",

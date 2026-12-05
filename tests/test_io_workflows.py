@@ -467,7 +467,7 @@ def test_tiled_writes_read_the_source_one_bounded_tile_at_a_time(
     source = Source()
     with h5py.File(tmp_path / "tiles.h5", "w") as f:
         target = f.create_dataset("v", shape=volume.shape, dtype=np.float32, chunks=(5, 5, 10))
-        _format2.copy_pixels(target, source)  # pyright: ignore[reportArgumentType]
+        _format2.copy_pixels(target, source)
         np.testing.assert_array_equal(target[()], volume)
     assert len(source.reads) > 1 and max(source.reads) * 4 <= 4000
     assert sum(source.reads) == volume.size

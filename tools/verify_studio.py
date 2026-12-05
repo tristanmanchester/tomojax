@@ -347,7 +347,7 @@ def validate_png(path: Path, expected: tuple[int, int]) -> ImageStats:
             )
         rgba = image.convert("RGBA")
         visible = Image.alpha_composite(Image.new("RGBA", image.size, "black"), rgba).convert("RGB")
-    variance = sum(cast("list[float]", ImageStat.Stat(visible).var)) / 3
+    variance = sum(ImageStat.Stat(visible).var) / 3
     if variance < 1.0:
         raise ValueError(f"{path.name} is blank or nearly uniform (RGB variance {variance:.3g})")
     return ImageStats(*expected, round(variance, 3))

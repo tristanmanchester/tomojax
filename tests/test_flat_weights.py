@@ -250,7 +250,7 @@ def _warnings(frames: tj.Frames, **options: str) -> tuple[tj.Scan, list[str]]:
     """The corrected scan and the warnings a watching client (the worker, MCP) receives."""
     events: list[progress.Event] = []
     with progress.watch(events.append):
-        scan = frames.corrected(**options).held()  # pyright: ignore[reportArgumentType]
+        scan = frames.corrected(**options).held()
     notes = [e.message for e in events if isinstance(e, progress.Note) and e.level == "warning"]
     return scan, notes
 
@@ -290,7 +290,7 @@ def test_flats_the_views_follow_raise_no_warning(case: str) -> None:
 def test_an_unknown_flat_weighting_is_refused() -> None:
     frames, _, _ = _frames("clean")
     with pytest.raises(InvalidParameter, match="flat_weights"):
-        frames.corrected(flat_weights="time")  # pyright: ignore[reportArgumentType]
+        frames.corrected(flat_weights="time")
 
 
 def _write_nxtomo(frames: tj.Frames, path: Path) -> None:

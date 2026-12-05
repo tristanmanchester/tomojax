@@ -283,7 +283,7 @@ def build() -> dict:
 def main() -> None:
     """Build the watch into the directory after ``--``."""
     out = Path(sys.argv[sys.argv.index("--") + 1])
-    import bpy  # pyright: ignore[reportMissingImports]
+    import bpy
 
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj)

@@ -1,5 +1,4 @@
 """Object-frame motion trace containers and CSV IO."""
-# pyright: reportAny=false
 
 from __future__ import annotations
 

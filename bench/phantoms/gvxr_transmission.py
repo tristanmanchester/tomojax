@@ -62,7 +62,7 @@ def _spectrum(plan: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
 
 def render(plan: dict[str, np.ndarray]) -> dict[str, np.ndarray | str]:
     """Trace mesh lengths and integrate the plan's detected spectrum and pixels."""
-    from gvxrPython3 import gvxr  # pyright: ignore[reportMissingImports]
+    from gvxrPython3 import gvxr
 
     meshes = Path(str(plan["meshes"]))
     names = [str(n) for n in plan["names"]]

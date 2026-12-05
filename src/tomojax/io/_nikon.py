@@ -4,7 +4,6 @@
 ``_ctdata.txt`` sidecars are not used. Nikon's top-right panel is converted to
 right/up detector coordinates with its object rotation, without a reflection.
 """
-# pyright: reportUnknownMemberType=false, reportAny=false
 
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ from dataclasses import replace
 import logging
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -34,7 +33,7 @@ LOG = logging.getLogger(__name__)
 
 def _parameters(path: Path) -> dict[str, str]:
     parser = configparser.ConfigParser(strict=False, interpolation=None)
-    parser.optionxform = str  # pyright: ignore[reportAttributeAccessIssue]
+    parser.optionxform = lambda optionstr: str(optionstr)
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     parser.read_string(text if text.lstrip().startswith("[") else "[XTekCT]\n" + text)
     section = next((s for s in parser.sections() if s.lower() == "xtekct"), None)
@@ -310,7 +309,7 @@ def _nikon_record(
         detector=detector,
         grid=None,
         geometry_type="cone",
-        geometry_metadata=cast("dict[str, object]", metadata),
+        geometry_metadata=metadata,
         sample_name=params.get("Name") or None,
         source_path=str(file),
         source_format="nikon_xtekct",

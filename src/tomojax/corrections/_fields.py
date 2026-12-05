@@ -87,6 +87,7 @@ def flat_fields(
     zero = np.zeros(shape)
     dark, dark_variance = (zero, zero) if darks is None else _moments(darks, shape, "darks")
     dark_frames = 0 if darks is None or dark_source is not None else len(darks)
+    settings: dict[str, Json]
     if flats is None:
         if white_level is None:
             raise ValueError(
@@ -96,7 +97,7 @@ def flat_fields(
         level = positive_finite(white_level, "white_level")
         sets, frames = np.zeros(1), [1]
         moments = ((level, zero, 1.0),)
-        settings: dict[str, Json] = {"white_level": level, "darks": dark_frames}
+        settings = {"white_level": level, "darks": dark_frames}
     else:
         check_stack(flats, shape, "flats")
         where = np.zeros(len(flats)) if positions is None else np.asarray(positions, np.float64)
