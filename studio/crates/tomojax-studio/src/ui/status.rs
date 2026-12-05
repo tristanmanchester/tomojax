@@ -127,9 +127,11 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
     });
     let interactive_count = work.len();
     for job in jobs {
+        // What a job not heard of since the project opened was doing is no longer news.
         let task = state
             .project
             .as_ref()
+            .filter(|_| !job.unconfirmed)
             .and_then(|p| p.document.jobs.iter().find(|j| j.id == job.id))
             .and_then(|j| j.telemetry.current());
         let step = if job.stage.is_empty() || job.unconfirmed {

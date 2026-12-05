@@ -35,6 +35,8 @@ pub(crate) enum Cell {
     Ready(String),
     /// Being made, this far, or waiting to start (`None`).
     Making(Option<f32>),
+    /// Being made when Studio last heard, which it has not since the project opened.
+    LastSeen,
     /// Its run failed, with what it said.
     Failed(String),
     /// Only trials of a part of the scan exist, the largest in words.
@@ -135,6 +137,9 @@ impl AppState {
                 .filter(|j| j.planned.iter().any(|p| p.key == *key))
         };
         if let Some(job) = jobs().find(|j| j.status.active()) {
+            if self.job_unconfirmed(job) {
+                return Cell::LastSeen;
+            }
             return Cell::Making(
                 (job.status == project::JobStatus::Running).then_some(job.progress.unwrap_or(0.)),
             );

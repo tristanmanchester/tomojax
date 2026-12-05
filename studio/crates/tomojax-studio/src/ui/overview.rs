@@ -35,7 +35,7 @@ pub(crate) fn page(state: &AppState) -> El {
             let made = cells.iter().filter(|c| matches!(c, Cell::Ready(_))).count();
             let making = cells
                 .iter()
-                .filter(|c| matches!(c, Cell::Making(_)))
+                .filter(|c| matches!(c, Cell::Making(_) | Cell::LastSeen))
                 .count();
             (made, making, keys.len())
         })
@@ -391,6 +391,7 @@ fn cell(
             number(format!("{:.0}%", progress * 100.), 12., forest()).key(key)
         }
         Cell::Making(None) => label("Waiting", 12., muted()).key(key),
+        Cell::LastSeen => label("Last seen being made", 12., muted()).key(key),
         Cell::Failed(reason) => label(format!("Failed · {reason}"), 11.5, error())
             .key(key)
             .wrap(),
