@@ -52,14 +52,14 @@ from tomojax.geometry import Detector, Grid, ScanGeometry
 from tomojax.io.projection_layout import ProjectionStorage, select_storage
 
 if TYPE_CHECKING:
-    from tomojax import corrections as _corrections
     from tomojax._loading.geometry import DeclaredGeometry
     from tomojax.core.projections import ProjectionSource
+    import tomojax.corrections
     from tomojax.corrections import Correction
     from tomojax.io import ProjectionDataset
     from tomojax.io.projection_layout import ProjectionPixels, SelectedStorage
 else:
-    _corrections = AnnotationModule("tomojax.corrections")
+    tomojax = AnnotationModule("tomojax")
 
 if TYPE_CHECKING:
 
@@ -496,7 +496,7 @@ class Frames:
 
     def corrected(
         self,
-        *steps: _corrections.Step,
+        *steps: tomojax.corrections.Step,
         epsilon: float = 1e-6,
         flat_weights: FlatWeighting = FLAT_WEIGHTS,
         views_per_batch: int | None = None,
@@ -652,7 +652,7 @@ class Frames:
 
 def corrected_source(
     frames: Frames,
-    steps: Sequence[_corrections.Step],
+    steps: Sequence[tomojax.corrections.Step],
     epsilon: float,
     views_per_batch: int | None,
     binning: int,

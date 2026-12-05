@@ -76,7 +76,14 @@ def simulation_distances(
 
 
 class AnnotationModule(ModuleType):
-    """Load a numerical module only when a runtime consumer resolves an annotation."""
+    """Load a numerical module only when a runtime consumer resolves an annotation.
+
+    An attribute that the module does not define is loaded as its submodule, so
+    ``AnnotationModule("tomojax").corrections.Step`` resolves.
+    """
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(import_module(self.__name__), name)
+        module = import_module(self.__name__)
+        if hasattr(module, name):
+            return getattr(module, name)
+        return import_module(f"{self.__name__}.{name}")

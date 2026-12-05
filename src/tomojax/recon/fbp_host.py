@@ -31,13 +31,13 @@ from ._fbp_filter import horizontal_projections
 from ._host_arrays import ProjectionRows, validate_host_arrays
 from .fbp import (
     FBPConfig,
-    _fbp_from_host,
-    _fft_length,
-    _filter_detector,
-    _parallel_filter_detector,
-    _view_weights,
+    fbp_from_host,
+    fft_length,
+    filter_detector,
+    parallel_filter_detector,
     row_filter,
     supports_parallel_fbp_z_integer,
+    view_weights,
 )
 
 if TYPE_CHECKING:
@@ -128,7 +128,7 @@ def slab_layout(
     local_detector = replace(
         detector, nv=rows, center=(detector.center[0], (rows - 1) * detector.dv / 2)
     )
-    local_detector = _parallel_filter_detector(local_grid, local_detector)
+    local_detector = parallel_filter_detector(local_grid, local_detector)
     return local_grid, local_detector, first, step, integer
 
 
@@ -351,12 +351,12 @@ def _axial_slabs(
     """Filter contributing rows in a fixed local frame, including fitted shifts."""
     n_views = len(projections)
     host_poses = np.asarray(poses, np.float32)
-    view_scale = _view_weights(poses, fbp_cfg.scale)[0]
+    view_scale = view_weights(poses, fbp_cfg.scale)[0]
     depth = axial_depth(grid.nz, slices)
     shifts = host_poses[:, 2, 3]
     local_grid, local_detector, first, step, integer = slab_layout(grid, detector, depth, shifts)
     if np.any(host_poses[:, 0, 3]):
-        padded = _filter_detector(grid, detector, host_poses, pad_v=False)
+        padded = filter_detector(grid, detector, host_poses, pad_v=False)
         local_detector = replace(local_detector, nu=padded.nu)
     rows = local_detector.nv
     ramp = row_filter(
@@ -385,7 +385,7 @@ def _axial_slabs(
             local_poses = host_poses.copy()
             if not integer:
                 local_poses[:, 2, 3] += phase * detector.dv - low
-            volume = _fbp_from_host(
+            volume = fbp_from_host(
                 local_poses,
                 _device_rows(projections, v_start, rows)
                 if isinstance(projections, jax.Array)
@@ -425,9 +425,9 @@ def _general_slabs(
     reference: Grid,
 ) -> np.ndarray:
     """Reconstruct z-slabs, streaming every view batch once per slab."""
-    view_scale, params, arc_length, separable = _view_weights(poses, cfg.scale)
+    view_scale, params, arc_length, separable = view_weights(poses, cfg.scale)
     host_poses = np.asarray(poses, np.float32)
-    detector_f = _filter_detector(reference, detector, host_poses, pad_v=not separable)
+    detector_f = filter_detector(reference, detector, host_poses, pad_v=not separable)
     spectrum = row_filter(
         cfg.filter,
         detector_f,
@@ -439,7 +439,7 @@ def _general_slabs(
     batch = min(views, projections.shape[0])
     if slices is None:
         # Filtering workspace: padded real batch plus its complex spectrum.
-        rows = 1 if separable else _fft_length(detector_f.nv)
+        rows = 1 if separable else fft_length(detector_f.nv)
         transform = spectrum.spectrum.shape[0]
         workspace = 16 * batch * max(rows, detector_f.nv) * (transform + detector_f.nu)
         free = _output_memory(projections, poses) or 2**30
@@ -457,7 +457,7 @@ def _general_slabs(
             )
             volume = None
             try:
-                volume = _fbp_from_host(
+                volume = fbp_from_host(
                     host_poses,
                     projections,
                     np.asarray(view_scale, np.float32),

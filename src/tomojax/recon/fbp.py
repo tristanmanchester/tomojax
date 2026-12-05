@@ -165,7 +165,7 @@ def _backproject_voxels_jax(
     return jax.lax.scan(body, init, (poses, filtered))[0]
 
 
-def _fft_length(n: int) -> int:
+def fft_length(n: int) -> int:
     """Linear-convolution length matching ``get_fbp_filter_np``'s padding."""
     return max(64, 1 << (2 * int(n) - 1).bit_length())
 
@@ -193,7 +193,7 @@ def _filter_views(
     spectrum = filter.spectrum
     continued = continued_rows(rows, detector, filter.radius2)
     rows = jnp.pad(continued, ((0, 0), (pad_v, pad_v), (0, 0)))
-    n_u, n_v = 2 * (spectrum.shape[0] - 1), _fft_length(detector.nv)
+    n_u, n_v = 2 * (spectrum.shape[0] - 1), fft_length(detector.nv)
     transformed = jnp.fft.rfft2(rows, s=(n_v, n_u))
     fu = jnp.fft.rfftfreq(n_u, detector.du).astype(jnp.float32)[None, None, :]
     fv = jnp.fft.fftfreq(n_v, detector.dv).astype(jnp.float32)[None, :, None]
@@ -456,7 +456,7 @@ def _fbp_from_resident(
     )
 
 
-def _fbp_from_host(
+def fbp_from_host(
     poses: np.ndarray,
     projections: np.ndarray | jax.Array | ProjectionRows | ProjectionSource,
     view_scale: np.ndarray,
@@ -604,7 +604,7 @@ def _can_use_direct_parallel_fbp(
     return type(geometry) is ParallelGeometry and det_grid is None
 
 
-def _parallel_filter_detector(grid: Grid, detector: Detector) -> Detector:
+def parallel_filter_detector(grid: Grid, detector: Detector) -> Detector:
     """Keep the zero-extended ramp convolution at every reconstructed voxel.
 
     Filtered samples are nonzero beyond the measured row. Cropping the filter
@@ -620,11 +620,11 @@ def _parallel_filter_detector(grid: Grid, detector: Detector) -> Detector:
     return replace(detector, nu=detector.nu + 2 * padding) if padding else detector
 
 
-def _filter_detector(grid: Grid, detector: Detector, poses: np.ndarray, *, pad_v: bool) -> Detector:
+def filter_detector(grid: Grid, detector: Detector, poses: np.ndarray, *, pad_v: bool) -> Detector:
     """Extend the detector to every view's projected voxel centers.
 
     Filtered values are nonzero beyond the measured detector. Padding keeps
-    those tails for voxels projecting outside it, as ``_parallel_filter_detector``
+    those tails for voxels projecting outside it, as ``parallel_filter_detector``
     does for z-axis scans. Rows need padding only for two-dimensional filters.
     """
     origin = np.asarray(grid_volume_origin(grid), dtype=np.float64)
@@ -640,7 +640,7 @@ def _filter_detector(grid: Grid, detector: Detector, poses: np.ndarray, *, pad_v
     return replace(detector, nu=detector.nu + 2 * extra_u, nv=detector.nv + 2 * extra_v)
 
 
-def _view_weights(
+def view_weights(
     poses: jnp.ndarray, scale: float | None
 ) -> tuple[np.ndarray, np.ndarray, float, bool]:
     """Return per-view scales, filter parameters, arc length and separability.
@@ -750,21 +750,21 @@ def _plan(
 ) -> _Plan:
     """The weights, filter and backprojector for :func:`fbp` of a parallel-beam scan."""
     n_views = int(poses.shape[0])
-    view_scale, params, arc_length, separable = _view_weights(poses, cfg.scale)
+    view_scale, params, arc_length, separable = view_weights(poses, cfg.scale)
     parallel = _can_use_direct_parallel_fbp(geometry, None)
     if parallel:
-        filter_detector = _parallel_filter_detector(grid, detector)
+        filtered_detector = parallel_filter_detector(grid, detector)
     else:
-        filter_detector = _filter_detector(grid, detector, np.asarray(poses), pad_v=not separable)
+        filtered_detector = filter_detector(grid, detector, np.asarray(poses), pad_v=not separable)
     filter = row_filter(
         cfg.filter,
-        filter_detector,
+        filtered_detector,
         projections,
         cfg.exterior,
         separable=separable,
         full_turn=rectangular_full_turn,
     )
-    n_fft_v = 1 if separable else _fft_length(filter_detector.nv)
+    n_fft_v = 1 if separable else fft_length(filtered_detector.nv)
     return _Plan(
         poses=poses,
         projections=projections,
@@ -774,10 +774,10 @@ def _plan(
         separable=bool(separable),
         filter=filter,
         grid=grid,
-        detector=filter_detector,
+        detector=filtered_detector,
         backend=backend,
         batch=parallel_filter_batch_size(
-            n_views, filter_detector.nv * n_fft_v, 2 * (filter.spectrum.shape[0] - 1)
+            n_views, filtered_detector.nv * n_fft_v, 2 * (filter.spectrum.shape[0] - 1)
         ),
         z_mode=("integer" if supports_parallel_fbp_z_integer(grid, detector) else "fixed")
         if parallel

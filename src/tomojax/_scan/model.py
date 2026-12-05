@@ -36,12 +36,12 @@ if TYPE_CHECKING:
 
     import jax
 
-    from tomojax import corrections as _corrections
+    import tomojax.corrections
     from tomojax.corrections import Correction
     from tomojax.geometry import ConeBeam, ConeSegments, Detector, ScanGeometry
     from tomojax.io import ProjectionDataset
 else:
-    _corrections = AnnotationModule("tomojax.corrections")
+    tomojax = AnnotationModule("tomojax")
 
 LOG = logging.getLogger(__name__)
 
@@ -155,7 +155,9 @@ class Scan:
             return replace(self, projections=pixels, corrections=records)
         return self
 
-    def corrected(self, *steps: _corrections.Step, views_per_batch: int | None = None) -> Scan:
+    def corrected(
+        self, *steps: tomojax.corrections.Step, views_per_batch: int | None = None
+    ) -> Scan:
         """The scan with line-integral ``steps`` applied (see :mod:`tomojax.corrections`).
 
         Steps on counts or transmission need the frames: use :func:`load_frames`
@@ -670,8 +672,8 @@ def _with_corrections(geometry: ConeGeometry, poses: np.ndarray) -> ScanGeometry
 
 
 def bind_step_geometry(
-    steps: Sequence[_corrections.Step], geometry: ScanGeometry
-) -> tuple[_corrections.Step, ...]:
+    steps: Sequence[tomojax.corrections.Step], geometry: ScanGeometry
+) -> tuple[tomojax.corrections.Step, ...]:
     """Attach ``geometry`` to geometry-aware correction steps whose geometry was omitted."""
     from tomojax.corrections import Rings
 
