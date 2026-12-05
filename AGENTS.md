@@ -23,7 +23,7 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
 
 ## Checks
 
-- Start with `just fast-check`: Ruff, ty errors, import contracts and
+- Start with `just fast-check`: Ruff, ty, import contracts and
   `tests/test_architecture.py`, read-only and in parallel. `just surface-check`
   adds the CLI and accelerator smoke checks and the surface tests.
 - Run `just guardrails` after intentional API changes or ratchet decreases.

@@ -48,7 +48,7 @@ from ._record import array_record, feature_record
 from .geometry_meta import normalize_geometry_type
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from contextlib import AbstractContextManager
     from os import PathLike
 
@@ -229,7 +229,7 @@ def slab_volume(
     shape: tuple[int, int, int],
     *,
     checkpoint_file: Path | None = None,
-) -> Iterator[h5py.Dataset]:
+) -> Generator[h5py.Dataset]:
     """Open a NeXus reconstruction for single-pass slab writes.
 
     Parameters

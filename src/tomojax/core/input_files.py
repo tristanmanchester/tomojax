@@ -16,7 +16,7 @@ from weakref import WeakSet
 from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Generator, Iterable
 
     import h5py
 
@@ -51,7 +51,7 @@ class InputFiles:
         return groups
 
     @contextmanager
-    def pinned(self) -> Iterator[None]:
+    def pinned(self) -> Generator[None]:
         """Hold the input and its ancestry until this operation or resource ends."""
         groups = self.lineage()
         with _lock:
@@ -140,7 +140,7 @@ def reading(
     *paths: Path,
     group: InputFiles | None = None,
     owner: Literal["operation", "request", "result"] = "operation",
-) -> Iterator[None]:
+) -> Generator[None]:
     """Pin a read scope and transfer ownership only for a successful public Python load."""
     import h5py
 
@@ -187,7 +187,7 @@ def input_hdf5(file: h5py.File) -> None:
 
 
 @contextmanager
-def python_workspace() -> Iterator[None]:
+def python_workspace() -> Generator[None]:
     """Let user Python own its load results while recording dependencies for the job."""
     token = _owns_results.set(False)
     try:
@@ -272,7 +272,7 @@ def check_checkpoint(path: str | Path | None) -> None:
 @contextmanager
 def publishing(
     *paths: Path | tuple[Path | None, tuple[int, int] | None], field: str = "path"
-) -> Iterator[None]:
+) -> Generator[None]:
     """Hold the input registry stable from the last destination check through publication."""
     # Only a returned Python value needs a reachability decision. The collector may
     # run arbitrary finalizers, so do that before taking the publication lock.

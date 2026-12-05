@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 import errno
@@ -33,7 +33,7 @@ def existing_parent(path: Path) -> Path:
 
 
 @contextmanager
-def publishing(paths: Sequence[Path]) -> Iterator[None]:
+def publishing(paths: Sequence[Path]) -> Generator[None]:
     """Lock each destination directory for the duration of publication.
 
     Parameters
@@ -55,7 +55,7 @@ def publishing(paths: Sequence[Path]) -> Iterator[None]:
 
 
 @contextmanager
-def report_disk_full(path: Path, folder: Path) -> Iterator[None]:
+def report_disk_full(path: Path, folder: Path) -> Generator[None]:
     """Measure staged payload bytes while the failed generation still exists."""
     try:
         yield
@@ -270,7 +270,7 @@ class ExportPlan:
         )
 
     @contextmanager
-    def staged(self, staged: Path) -> Iterator[Document]:
+    def staged(self, staged: Path) -> Generator[Document]:
         """Prepare a receipt and hold the export lock until the caller installs its files.
 
         Parameters

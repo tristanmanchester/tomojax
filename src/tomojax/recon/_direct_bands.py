@@ -24,7 +24,7 @@ from tomojax.recon.fourier import FourierConfig, fourier
 from tomojax.recon.planning import cuda_device, direct_devices
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     import jax
 
@@ -176,7 +176,7 @@ def direct_volume(
 
 
 @contextmanager
-def _placement(device: Device | None, cfg: FBPConfig | FourierConfig) -> Iterator[None]:
+def _placement(device: Device | None, cfg: FBPConfig | FourierConfig) -> Generator[None]:
     if device is None:
         yield
         return

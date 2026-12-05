@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -23,7 +23,7 @@ _provenance = ContextVar[Mapping[str, object] | None]("tomojax_file_provenance",
 
 
 @contextmanager
-def provenance(fields: Mapping[str, object]) -> Iterator[None]:
+def provenance(fields: Mapping[str, object]) -> Generator[None]:
     """Attach the calling operation to records written in this context.
 
     Parameters

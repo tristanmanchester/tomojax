@@ -470,7 +470,7 @@ class tomojax.progress.Control() -> 'None'
     .boundary(self) -> 'None'
     .cancel(self) -> 'None'
     .canceled
-    .deferring(self) -> 'Iterator[None]'
+    .deferring(self) -> 'Generator[None]'
     .pause(self) -> 'None'
     .resume(self) -> 'None'
     .state
@@ -500,7 +500,7 @@ def tomojax.progress.watch(
         *,
         control: 'Control | None' = None,
         previews: 'bool' = False,
-    ) -> 'Iterator[None]'
+    ) -> 'Generator[None]'
 
 # tomojax.interactive
 class tomojax.interactive.CorrectionBand(

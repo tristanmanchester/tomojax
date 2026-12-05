@@ -21,7 +21,7 @@ import jax.numpy as jnp
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from numpy.typing import ArrayLike, DTypeLike
 
@@ -31,7 +31,7 @@ _KEYS = itertools.count(1)
 
 
 @contextmanager
-def host_source(array: np.ndarray) -> Iterator[jax.Array]:
+def host_source(array: np.ndarray) -> Generator[jax.Array]:
     """Register ``array`` and yield its key; reads are valid inside the block only."""
     key = next(_KEYS)
     _SOURCES[key] = array
@@ -113,7 +113,7 @@ def stream_view_bytes(
 
 
 @contextmanager
-def host_buffer(shape: tuple[int, ...]) -> Iterator[jax.Array]:
+def host_buffer(shape: tuple[int, ...]) -> Generator[jax.Array]:
     """Register a zero-filled float32 host array, for state too large for the device."""
     with host_source(np.zeros(shape, np.float32)) as key:
         yield key

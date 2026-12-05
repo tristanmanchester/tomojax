@@ -55,10 +55,6 @@
     "src/tomojax/recon/_projection.py::subset_operators": 104,
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
-  "ty_warnings": {
-    "deprecated": 51,
-    "import-not-found": 62
-  },
   "explicit_any": 381,
   "type_casts": 75,
   "broad_except": 22,

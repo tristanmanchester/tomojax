@@ -14,7 +14,7 @@ from tomojax.core.geometry.base import grid_volume_origin
 from tomojax.wire.arrays import Axis, Column, Fixed, PoseColumn, Uniform
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Generator, Mapping
 
     from tomojax.core.geometry.base import Detector, Grid
     from tomojax.core.projections import ProjectionSource
@@ -29,7 +29,7 @@ image_scale = ContextVar("tomojax_preview_scale", default=1.0)
 
 
 @contextmanager
-def registration(source: Any, *, cylinder_radius: float | None = None) -> Iterator[None]:
+def registration(source: Any, *, cylinder_radius: float | None = None) -> Generator[None]:
     """Inherit the acquisition's units and coordinates for previews at numerical work boundaries.
 
     With ``cylinder_radius``, every plane is zeroed outside that cylinder about the
@@ -51,7 +51,7 @@ def registration(source: Any, *, cylinder_radius: float | None = None) -> Iterat
 
 
 @contextmanager
-def scaled_images(scale: float) -> Iterator[None]:
+def scaled_images(scale: float) -> Generator[None]:
     """Restore the working image to its acquisition scale after slicing."""
     token = image_scale.set(scale)
     try:

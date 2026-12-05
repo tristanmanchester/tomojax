@@ -35,7 +35,7 @@ import tempfile
 from typing import IO, TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator
 
 PROTOCOL = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -98,7 +98,7 @@ class Server:
 
 
 @contextmanager
-def server(directory: Path) -> Iterator[Server]:
+def server(directory: Path) -> Generator[Server]:
     """Start ``tomojax mcp`` in ``directory`` and stop it on exit."""
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(directory)}
     command = [sys.executable, "-m", "tomojax.cli.main", "mcp"]

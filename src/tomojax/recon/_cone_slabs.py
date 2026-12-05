@@ -45,7 +45,7 @@ from ._host_arrays import validate_host_arrays
 from ._slab_engines import CudaEngine, Engine, JaxEngine, engine_for
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator
 
     from tomojax import progress
     from tomojax.geometry import Detector, Geometry, Grid
@@ -763,7 +763,7 @@ class ConeProblem:
         out: Any,
         iterate: HostVolume,
         *work: HostVolume,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Join slab workers before releasing their scratch files, including on failure."""
         try:
             with ExitStack() as resources:

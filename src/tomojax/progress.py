@@ -28,7 +28,7 @@ from tomojax.wire.metrics import Metric
 from tomojax.wire.progress import NoteLevel
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Iterator, Mapping
 
 
 __all__ = [
@@ -339,7 +339,7 @@ class Control:
             return self._canceled
 
     @contextmanager
-    def deferring(self) -> Iterator[None]:
+    def deferring(self) -> Generator[None]:
         """Within, a cancel waits for the code that saves state at its own boundary.
 
         A checkpointed loop enters this block: on cancel it saves at its next
@@ -507,7 +507,7 @@ def previewing() -> bool:
 
 
 @contextmanager
-def previews() -> Iterator[None]:
+def previews() -> Generator[None]:
     """Deliver preview arrays to the active watch for the duration of the block.
 
     A client that wants previews of one stage only (the solve, not the loading
@@ -623,7 +623,7 @@ current_runtime: ContextVar[Runtime | None] = ContextVar("tomojax_runtime", defa
 
 
 @contextmanager
-def runtime() -> Iterator[Runtime]:
+def runtime() -> Generator[Runtime]:
     """Collect actual placement without installing a progress handler or moving work boundaries."""
     value = Runtime()
     token = current_runtime.set(value)
@@ -747,7 +747,7 @@ _log_notes = _LogNotes()
 @contextmanager
 def watch(
     handler: Callable[[Event], None], *, control: Control | None = None, previews: bool = False
-) -> Iterator[None]:
+) -> Generator[None]:
     """Deliver events synchronously to a fast handler in the calling context.
 
     Parameters
@@ -800,7 +800,7 @@ def check_canceled() -> None:
 
 
 @contextmanager
-def outcome() -> Iterator[None]:
+def outcome() -> Generator[None]:
     """Retain iterator failures until the owning operation's context exits."""
     active = current_task.get()
     try:
@@ -814,7 +814,7 @@ def outcome() -> Iterator[None]:
 
 
 @contextmanager
-def task(name: _Name, label: str, total: int | None, unit: str) -> Iterator[None]:
+def task(name: _Name, label: str, total: int | None, unit: str) -> Generator[None]:
     watcher = _watch.get()
     if watcher is None:
         yield

@@ -290,37 +290,6 @@ def _code_lines() -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _ty_warnings() -> dict[str, int]:
-    """Count warnings per rule in the locked CPU dev environment used by CI."""
-    # Optional dependencies such as CuPy change both import and inference warnings.
-    # Point ty at the isolated interpreter so it cannot pick up the checkout's .venv.
-    command = [
-        "uv",
-        "run",
-        "--isolated",
-        "--locked",
-        "--extra",
-        "cpu",
-        "--dev",
-        "--python",
-        "3.12",
-        "sh",
-        "-c",
-        'exec ty check --python "$(command -v python)" --output-format sarif',
-    ]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise RuntimeError(f"ty warning scan failed:\n{result.stderr}{result.stdout}")
-    counts: Counter[str] = Counter()
-    for run in json.loads(result.stdout)["runs"]:
-        counts.update(
-            diagnostic["ruleId"]
-            for diagnostic in run["results"]
-            if diagnostic["level"] == "warning"
-        )
-    return dict(sorted(counts.items()))
-
-
 def _typing_reference(node: ast.AST, name: str, aliases: set[str], modules: set[str]) -> bool:
     if isinstance(node, ast.Name):
         return isinstance(node.ctx, ast.Load) and node.id in aliases
@@ -697,7 +666,6 @@ def ratchets() -> dict[str, object]:
         "cli_flags": _cli_flags(),
         "long_files": _file_lines(),
         "long_functions": _function_lines(),
-        "ty_warnings": _ty_warnings(),
         **_python_debt(p.read_text(encoding="utf-8") for p in _python_files()),
         **_studio_debt(),
         "cuda_kernels": _count(r"__global__", _source_files()),

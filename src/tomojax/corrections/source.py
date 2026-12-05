@@ -35,7 +35,7 @@ from ._rows import RowReader, preview_window
 from .calibration import Calibration, row_window
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterator, Sequence
 
     from ._steps import Fit, Step
 
@@ -458,7 +458,7 @@ class _RawPixels:
         )
 
     @contextmanager
-    def sampled(self, rows: np.ndarray, views: np.ndarray) -> Iterator[Context | None]:
+    def sampled(self, rows: np.ndarray, views: np.ndarray) -> Generator[Context | None]:
         from tomojax._data import Hdf5Frames
         from tomojax.core.host_volume import host_available_memory_bytes
 
@@ -499,7 +499,7 @@ class _RawPixels:
         return packed[positions, lo:hi]
 
     @contextmanager
-    def prefetch(self, first: int, stop: int) -> Iterator[Context | None]:
+    def prefetch(self, first: int, stop: int) -> Generator[Context | None]:
         from tomojax._data import FrameStack
 
         if not isinstance(self.counts, FrameStack) or stop <= first:

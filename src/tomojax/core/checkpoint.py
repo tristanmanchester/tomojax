@@ -24,7 +24,7 @@ operation and its inputs' provenance), and when it was created and last saved.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass
@@ -301,7 +301,7 @@ class Session:
             raise self.stopped("canceled after saving its state")
 
     @contextmanager
-    def looping(self) -> Iterator[None]:
+    def looping(self) -> Generator[None]:
         """Within the block, SIGTERM and a cancel wait for the loop's next boundary."""
         with self.guard:
             self.loops += 1
@@ -370,7 +370,7 @@ def _deliver(handler: _Handler, signum: int, frame: FrameType | None) -> None:
 
 
 @contextmanager
-def opened(path: str | os.PathLike[str], *, request: JsonValue = None) -> Iterator[Session]:
+def opened(path: str | os.PathLike[str], *, request: JsonValue = None) -> Generator[Session]:
     """Own the checkpoint at ``path`` for the block, and remove it when the block completes.
 
     In the main thread, SIGTERM inside a checkpointed loop is held for the loop's
@@ -422,7 +422,7 @@ def checkpointing(
     *,
     described: Mapping[str, object],
     **run: object,
-) -> Iterator[None]:
+) -> Generator[None]:
     """Run the block in the checkpoint at ``path`` (None: none) of the run ``run`` describes.
 
     ``run`` holds the parts of the run's :func:`identity`; ``described`` is what a
@@ -459,7 +459,7 @@ def keep_checkpoint() -> None:
 
 
 @contextmanager
-def scope(name: str) -> Iterator[None]:
+def scope(name: str) -> Generator[None]:
     """Keys claimed in the block belong to ``name``, so they do not depend on what ran before."""
     place = _place.get()
     if place is None:
@@ -473,7 +473,7 @@ def scope(name: str) -> Iterator[None]:
 
 
 @contextmanager
-def suspended() -> Iterator[None]:
+def suspended() -> Generator[None]:
     """Loops in the block do not checkpoint: their caller saves what they make."""
     token = _place.set(None)
     try:
@@ -525,7 +525,7 @@ IDLE = Loop(None, "")
 
 
 @contextmanager
-def loop(kind: str = "solve") -> Iterator[Loop]:
+def loop(kind: str = "solve") -> Generator[Loop]:
     """The checkpointed loop of this kind at this place in the run (idle without a checkpoint)."""
     place = _place.get()
     if place is None:
@@ -644,7 +644,7 @@ class Slabs:
 
 
 @contextmanager
-def slabs(output: np.ndarray | None = None) -> Iterator[Slabs]:
+def slabs(output: np.ndarray | None = None) -> Generator[Slabs]:
     """The finished slabs of the slab loop at this place in the run (none without a checkpoint)."""
     place = _place.get()
     if place is None:

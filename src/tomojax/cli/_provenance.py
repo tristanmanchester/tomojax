@@ -12,7 +12,7 @@ from tomojax.io.api import JsonValue, normalize_json
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
 
 def _normalize_json(value: object) -> JsonValue:
@@ -98,7 +98,7 @@ def runtime_provenance() -> dict[str, JsonValue]:
 @contextmanager
 def recording(
     command: str, arguments: argparse.Namespace, resolved: Mapping[str, object]
-) -> Iterator[None]:
+) -> Generator[None]:
     """Attach the command and the actual configuration to every file written in this scope."""
     from tomojax.io.api import provenance
 

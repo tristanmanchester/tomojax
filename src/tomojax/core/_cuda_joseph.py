@@ -14,7 +14,7 @@ that allocator-free path; the environment override can force either implementati
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import cache, partial
 import importlib.util
@@ -77,7 +77,7 @@ class _XlaStream:
 
 
 @contextmanager
-def xla_stream(context: CallbackContext, buffer: CallbackBuffer) -> Iterator[CuPyValue]:
+def xla_stream(context: CallbackContext, buffer: CallbackBuffer) -> Generator[CuPyValue]:
     """Make ``buffer``'s GPU current and XLA's stream for ``context`` CuPy's stream.
 
     A ``buffer_callback`` context names its stream but not its device; on several

@@ -199,7 +199,7 @@ _SHARING: ContextVar[tuple[Device, ...] | None] = ContextVar("tomojax_devices", 
 
 
 @contextmanager
-def sharing(devices: Device | Sequence[Device] | None) -> Iterator[None]:
+def sharing(devices: Device | Sequence[Device] | None) -> Generator[None]:
     """Within, solvers that read :func:`shared_devices` share their views among ``devices``.
 
     Alignment's solvers are many calls below :func:`tomojax.align`; as with

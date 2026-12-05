@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from tomojax.wire.progress import Error
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
 
 class InvalidParameter(ValueError):
@@ -50,7 +50,7 @@ class Canceled(Exception):
 
 
 @contextmanager
-def within(path: str) -> Iterator[None]:
+def within(path: str) -> Generator[None]:
     """Attach the enclosing field or list element once at its construction boundary."""
     try:
         yield
@@ -87,7 +87,7 @@ def _device_allocation_failed(error: BaseException) -> bool:
 
 
 @contextmanager
-def explain_cuda_failure() -> Iterator[None]:
+def explain_cuda_failure() -> Generator[None]:
     """Translate fatal CUDA errors at the reconstruction boundary, preserving their cause."""
     try:
         yield
