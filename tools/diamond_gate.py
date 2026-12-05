@@ -20,13 +20,28 @@ def git(*args: str) -> str:
 
 
 def remote(command: str) -> list[str]:
-    """Pass the command through the two noninteractive facility SSH hops."""
+    """Pass the command through the two noninteractive facility SSH hops.
+
+    Keep-alives hold both hops open through the quiet minutes of the shared test phase.
+    """
     return [
         "ssh",
         "-o",
         "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=30",
         "diamond",
-        shlex.join(["ssh", "-o", "BatchMode=yes", "wilson.diamond.ac.uk", command]),
+        shlex.join(
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ServerAliveInterval=30",
+                "wilson.diamond.ac.uk",
+                command,
+            ]
+        ),
     ]
 
 
