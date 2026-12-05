@@ -218,9 +218,10 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
     )
     raw = tmp_path / "raw.h5"
     counts = np.random.default_rng(7).integers(430, 980, size=(17, 5, 13), dtype=np.uint16)
+    angles = np.linspace(0, 180, 17, endpoint=False)
     with h5py.File(raw, "w") as f:
         f["exchange/data"] = counts
-        f["exchange/theta"] = np.linspace(0, 180, 17, endpoint=False)
+        f["exchange/theta"] = angles
     opening = dict(
         kind="frames",
         path=str(raw),
@@ -265,7 +266,8 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
         assert provenance["resolved_config"]["config"]["exterior"] == "zero"
         assert provenance["lineage"]["operation"] == "reconstruct"
     actual = saved.volume
-    frames = tj.load_frames(raw, detector=tj.Detector(13, 5, 1, 1), flats=1000, darks=10)
+    geometry = tj.ParallelGeometry(tj.Grid(**recipe["grid"]), tj.Detector(13, 5, 1, 1), angles)
+    frames = tj.load_frames(raw, geometry=geometry, flats=1000, darks=10)
 
     expected = tj.reconstruct(
         frames.corrected(),

@@ -15,7 +15,13 @@ from tomojax._data._io_acquisition import (
     angle_scale_degrees,
     calibration_issues,
 )
-from tomojax._data._io_frames import Hdf5Frames, LocatedFrames, PinnedFrames, locate_frames
+from tomojax._data._io_frames import (
+    Hdf5Frames,
+    LocatedFrames,
+    PinnedFrames,
+    locate_frames,
+    projection_layout,
+)
 from tomojax._data._io_helpers import child_dataset, native_file
 from tomojax._data._io_nxtomo import (
     load_nxtomo,
@@ -55,6 +61,7 @@ __all__ = [
     "native_payload",
     "nxdata",
     "open_record",
+    "projection_layout",
     "provenance",
     "read_format_2",
     "read_nxtomo",

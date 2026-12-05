@@ -15,6 +15,7 @@ from tomojax._data import (
     PinnedFrames,
     locate_frames,
     native_payload,
+    projection_layout,
     read_nxtomo,
     saved_without_frames,
 )
@@ -155,11 +156,10 @@ def hdf_projection_storage(
 ) -> tuple[ProjectionDataset, ProjectionPixels | None, bool]:
     """Read geometry from a saved layout or from the selected acquisition's metadata."""
     with h5py.File(path, "r") as file:
-        projections = any(p in file for p in ("/entry/data/projections", "/entry/projections"))
-        saved_layout = projections or "/entry/instrument/detector/data" in file
-    if saved_layout:
+        layout = projection_layout(file, "/entry")
+    if layout is not None:
         record, stack = saved_projection_layout(path, located=located, layout_only=layout_only)
-        return record, stack, not projections or located.raw
+        return record, stack, layout == "instrument/detector/data" or located.raw
     meta = {"detector_center_status": "not_recorded"}
     record = ProjectionDataset(
         np.broadcast_to(np.zeros((), located.stack.dtype), located.stack.shape),
@@ -167,12 +167,11 @@ def hdf_projection_storage(
         geometry_metadata=meta,
         source_path=str(path),
     )
-    if located.acquisition is not None:
-        record.geometry_metadata["acquisition"] = {
-            **located.acquisition,
-            "geometry_status": "not_recorded",
-            "geometry_note": "Source has no calibrated rotation axis or pixel scale.",
-        }
+    record.geometry_metadata["acquisition"] = {
+        **(located.acquisition or {}),
+        "geometry_status": "not_recorded",
+        "geometry_note": "Source does not record the rotation axis.",
+    }
     return record, located.stack, True
 
 

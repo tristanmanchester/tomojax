@@ -9,7 +9,7 @@ import numpy as np
 
 from tomojax._parameters import method_fit
 from tomojax._scan.model import Reconstruction, describe, rebuild, record_of, with_grid
-from tomojax._workflow.planning import UNDECLARED_GEOMETRY, resolve_grid
+from tomojax._workflow.planning import require_geometry, resolve_grid
 from tomojax.alignment._integration import (
     CenterSelection,
     acquisition_segments,
@@ -203,6 +203,7 @@ def resolve_alignment(
         parse_fit,
     )
 
+    require_geometry(scan, "alignment")
     supplied = {name: value for name, value in settings.items() if value is not None}
     if method == "opposite-views":
         extras = sorted(
@@ -229,11 +230,6 @@ def resolve_alignment(
         return opposite_samples(scan.geometry)
     if method not in (None, "joint"):
         raise InvalidParameter("method", f"method is 'joint' or 'opposite-views', not {method!r}")
-    acquisition = (
-        {} if scan.source is None else scan.source.geometry_metadata.get("acquisition", {})
-    )
-    if acquisition.get("geometry_status") == "not_recorded":
-        raise ValueError(f"alignment {UNDECLARED_GEOMETRY}")
     names = parse_fit(method_fit(method, fit))
     if (
         method is None

@@ -32,6 +32,7 @@ def test_data_exchange_preserves_syrmep_units_and_leaves_an_unrecorded_center_at
     assert raw.record.source_format == "data_exchange" and raw.record.detector is None
     meta = raw.record.geometry_metadata["acquisition"]
     np.testing.assert_allclose(meta["detector_pixel_size"], [0.00204, 0.00306])
+    assert tj.inspect(path)["loading"]["geometry"] == "not_recorded"
     assert meta["beamline"] == "Syrmep" and meta["length_unit"] == "mm"
     if recorded:  # pitches and no center: the middle, and the record says none was recorded
         loaded = tj.load_frames(path)
@@ -352,3 +353,27 @@ def test_fixed_nxtomo_reads_the_common_frame_prefix(tmp_path, written, keys, ang
     records = {"data": written, "image_key": keys, "angles": angles}
     assert scan.source.geometry_metadata["acquisition"]["frame_records"] == records
     assert tj.inspect(path)["loading"]["frame_records"] == records
+
+
+@pytest.mark.parametrize("entry", ["entry", "entry/tomo_entry"])
+def test_raw_detector_frames_without_acquisition_notes_require_a_declared_axis(tmp_path, entry):
+    path = tmp_path / "frames.nxs"
+    with h5py.File(path, "w") as file:
+        if entry != "entry":
+            file[entry + "/definition"] = "NXtomo"
+            file[entry + "/instrument/detector/image_key"] = [0, 0, 0, 0]
+        file[entry + "/data/data"] = np.ones((4, 3, 5), np.float32)
+        file[entry + "/sample/rotation_angle"] = [0.0, 45.0, 90.0, 135.0]
+    assert tj.inspect(path)["loading"]["geometry"] == "not_recorded"
+    scan = tj.load(path, flats=2.0, darks=0.0)
+    with pytest.raises(ValueError, match="declared acquisition geometry"):
+        tj.reconstruct(scan, method="fbp")
+    with pytest.raises(ValueError, match="declared acquisition geometry"):
+        tj.align(scan, method="opposite-views")
+    declared = tj.load(
+        path,
+        flats=2.0,
+        darks=0.0,
+        geometry=tj.ParallelGeometry(scan.grid, scan.detector, scan.angles),
+    )
+    assert declared.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"

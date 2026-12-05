@@ -188,7 +188,7 @@ class LoadingReport(TypedDict):
         ``"recorded"``, ``"provided"``, ``"inferred"``, ``"nominal"``, or
         ``"not_recorded"``, the detector middle until a center is fitted.
     geometry : str or None
-        ``"not_recorded"`` when the file records no rotation axis or pixel scale:
+        ``"not_recorded"`` when the file records no rotation axis:
         reconstruction and alignment need ``geometry`` declared when loading.
     frame_records : dict or None
         The lengths of the frames, ``image_key`` and angles when they differ, as

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
-from tomojax._data import child_dataset, locate_frames, native_file
+from tomojax._data import child_dataset, locate_frames, native_file, projection_layout
 from tomojax.errors import InvalidParameter
 
 from ._acquisition import RawAcquisition
@@ -224,6 +224,9 @@ def read_hdf5_acquisition(
                 "to identify its sample/flat/dark frames",
             )
         acquisition = _metadata(file, name, entry, where)
+        if projection_layout(file, entry) is None:
+            acquisition["geometry_status"] = "not_recorded"
+            acquisition["geometry_note"] = "Source does not record the rotation axis."
         # How discovery completed the record: unit sources, per-frame record counts.
         acquisition.update(
             {key: value for key, value in (located.acquisition or {}).items() if key != "layout"}

@@ -22,10 +22,17 @@ if TYPE_CHECKING:
     from tomojax.geometry import Grid
 
 
-UNDECLARED_GEOMETRY = (
-    "requires declared acquisition geometry: this file records no rotation axis or pixel "
-    'scale. Declare it when loading the file: pass geometry=..., such as {"kind": "parallel"}'
-)
+def require_geometry(scan: Scan, operation: str) -> None:
+    """Require a recorded or declared axis before using a scan's ray geometry."""
+    acquisition = (
+        {} if scan.source is None else scan.source.geometry_metadata.get("acquisition", {})
+    )
+    if isinstance(acquisition, dict) and acquisition.get("geometry_status") == "not_recorded":
+        raise ValueError(
+            f"{operation} requires declared acquisition geometry: this file records no "
+            "rotation axis. Pass geometry=... to tj.load, or set open.geometry to "
+            '{"kind": "parallel"} for an axial scan.'
+        )
 
 
 @dataclass(frozen=True)
@@ -144,6 +151,7 @@ def resolve_reconstruction(
     **settings: Any,
 ) -> ResolvedReconstruction:
     """Select the inverse, its grid and all solver settings once for plan and run."""
+    require_geometry(scan, "reconstruction")
     grid, cylinder, info = resolve_grid(scan, grid, region, shape=shape)
     if cylinder is not None:
         info["cylindrical_output_mask"] = True
@@ -236,14 +244,6 @@ def _select_automatic_method(scan: Scan) -> tuple[Method, str, str | None]:
     base: Any = scan.geometry
     while hasattr(base, "base"):
         base = base.base
-    acquisition = (
-        {} if scan.source is None else scan.source.geometry_metadata.get("acquisition", {})
-    )
-    unknown_axis = (
-        isinstance(acquisition, dict) and acquisition.get("geometry_status") == "not_recorded"
-    )
-    if unknown_axis:
-        raise ValueError(f"reconstruction {UNDECLARED_GEOMETRY}")
     method, reason = "fbp", "Filtered backprojection supports the declared acquisition geometry."
     if isinstance(base, ConeSegments):
         # Segments with detector offsets can still belong to one circular orbit.

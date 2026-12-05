@@ -211,7 +211,7 @@ def _updated_geometry_metadata(
             }
     elif object_mapping(meta.get("acquisition")).get("geometry_status") == "not_recorded":
         LOG.warning(
-            "%s records no rotation axis or pixel scale: declare the geometry when loading "
+            "%s records no rotation axis: declare the geometry when loading "
             "to reconstruct or align it",
             record.source_path,
         )

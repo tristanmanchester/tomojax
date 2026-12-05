@@ -15,6 +15,10 @@
 - Studio reads acquisition files without taking HDF5's file lock, so a detector file still held for writing, or a lock a started process inherited, no longer makes parts of it unreadable.
 - Studio's **Overview** says how much memory the largest scan of its run needs, on the computer and on one GPU, and warns when a queued job asks for less. It shows while a session is open.
 - A result added to a project from elsewhere shows what made it, read from the record in its file, and names the scan it was made from.
+- Inspection now reports an unrecorded rotation axis on raw HDF5 frames even
+  when the file has no other acquisition notes. Declare the geometry before
+  aligning or reconstructing these frames.
+
 - A worker job can keep flat calibrations, ring corrections by detector row,
   rejected views and fitted alignment for the next run. A trial and a whole
   volume share fits through their last common processing step.
