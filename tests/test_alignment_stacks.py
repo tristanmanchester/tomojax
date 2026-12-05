@@ -83,7 +83,8 @@ def test_shared_devices_read_their_own_batches_of_spilled_pose_columns():
     with sharing(devices):
         shared_image, _, shared_poses, _ = _fit.fit_poses(*inputs, placement=HOST)
     np.testing.assert_array_equal(shared_image, image)
-    np.testing.assert_array_equal(shared_poses, poses)
+    # Resident and spilled programs can round their FP64 pose sums differently.
+    np.testing.assert_allclose(shared_poses, poses, rtol=0, atol=4 * np.finfo(np.float64).eps)
 
 
 def _stacks_under(monkeypatch, *, limit, pool, largest_free, transient):
@@ -318,6 +319,10 @@ def _level_peak(peak_inputs, *shape, geometry="laminography", stage="level", mot
     import sys
 
     env = {**os.environ, "PYTHONWARNINGS": "ignore", "JAX_PLATFORMS": "cuda,cpu"}
+    # Each shape and stage tunes against an empty cache on its first run.
+    # Otherwise a previous fit can hide allocations made by the GPU compiler.
+    env["TOMOJAX_JAX_CACHE_DIR"] = str(peak_inputs / f"cache-{geometry}-{stage}-{motion}-{shape}")
+    env.pop("JAX_COMPILATION_CACHE_DIR", None)
     path = peak_inputs / f"{geometry}-{'-'.join(map(str, shape))}.npy"
     argv = [sys.executable, "-c", _PEAK_PROBE, *map(str, shape), geometry, stage, motion, str(path)]
     run = subprocess.run(argv, check=True, capture_output=True, text=True, env=env)

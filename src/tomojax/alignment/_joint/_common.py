@@ -32,6 +32,23 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+inverse = jax.jit(jnp.linalg.pinv)
+
+
+@jax.jit
+def woodbury_inverse(gram: jax.Array, poses: jax.Array, solved: jax.Array) -> jax.Array:
+    """Inverse of the shared Gram matrix after eliminating the pose step."""
+    return inverse(gram + poses @ solved.T)
+
+
+@jax.jit
+def image_curvature(inverse: jax.Array, images: jax.Array) -> jax.Array:
+    """Largest eigenvalue of the rank-two image Hessian, from its two shared rows."""
+    rows = images.astype(jnp.float64)
+    outer = jnp.einsum("i...,j...->ij", rows, rows)
+    return jnp.max(jnp.real(jnp.linalg.eigvals(inverse @ outer)))
+
+
 def rows(nv: int) -> jax.Array:
     """The row coordinate the profile's ramp uses: -1 at the top row, +1 at the bottom."""
     return jnp.linspace(-1, 1, nv, dtype=jnp.float64)[:, None]
@@ -123,7 +140,7 @@ class PoseSolve(NamedTuple):
         cls, solve: Callable[[FactorT, jax.Array], jax.Array], factor: FactorT, common: Common
     ) -> PoseSolve:
         z = jnp.stack([solve(factor, common.poses[0]), solve(factor, common.poses[1])])
-        return cls(z, jnp.linalg.pinv(common.gram + common.poses @ z.T))
+        return cls(z, woodbury_inverse(common.gram, common.poses, z))
 
     def __call__[FactorT](
         self,

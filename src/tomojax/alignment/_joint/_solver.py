@@ -28,7 +28,7 @@ from tomojax.core import checkpoint
 from tomojax.core.registration import planes
 from tomojax.wire.metrics import Metric
 
-from . import _common, _tv as tv
+from . import _common, _stacks, _tv as tv
 from ._operators import profiled_residual, robust_value
 from ._passes import DetectorPasses, line_search as _line_search
 from ._schur import ImageSolve, SchurOperands
@@ -220,12 +220,6 @@ class _Volumes:
     )
 
 
-@jax.jit
-def _shared_gram(images: jax.Array) -> jax.Array:
-    """B B^T in FP64: compiled, the FP64 copy of the images is no array of its own."""
-    return jnp.einsum("i...,j...->ij", images.astype(np.float64), images.astype(np.float64))
-
-
 def level_volumes(
     ops: Operators, prior: MotionPrior, lam: float
 ) -> dict[str, jax.ShapeDtypeStruct | FactorShape]:
@@ -384,12 +378,9 @@ class _Level:
     ) -> LevelStacks:
         """Allocate the level's volumes and place and allocate its stacks (``_stacks``).
 
-        Beside them the plan keeps the largest transient free: the temporaries of the Schur
-        solve, of the motion prior's factor, and of the start (with ``x0`` None, the Gram of
-        the shared images FISTA starts from; otherwise ``x0`` brought to the level's shape),
-        each from its compile here (the calls later reuse it); and the one chunk it lands
-        in, which the allocator can hand out whole up to twice the request when that wastes
-        under 128 MiB. Returns the level's storage, which the caller closes.
+        Compile the linearization, Schur and pose solves, and image initialization first,
+        while the GPU has room to tune them. The stacks leave space for the largest
+        execution workspace and its allocator chunk. The caller closes the storage.
         """
         ops, prior = self.ops, self.prior
         specs = ops.stack_specs(precision)
@@ -397,9 +388,14 @@ class _Level:
         self.transients = {
             "schur": temporaries(self.image_solve.single, *shapes),
             "prior": prior.temporaries(),
+            **_stacks.linearization_workspace(ops, specs, self.delta),
         }
         if x0 is None:
-            start = temporaries(_shared_gram, jax.ShapeDtypeStruct((2, *ops.shape), np.float32))
+            start = temporaries(
+                _common.image_curvature,
+                jax.ShapeDtypeStruct((2, 2), np.float64),
+                jax.ShapeDtypeStruct((2, *ops.shape), np.float32),
+            )
         else:
             start = temporaries(_Volumes.start, jax.ShapeDtypeStruct(ops.shape, np.float32), x0)
         self.transients["start"] = start
@@ -411,7 +407,7 @@ class _Level:
         self.y, self.precision = self.stacks["y"], self.stacks.get("precision")
         self.companion = DetectorPasses(ops, self.y, self.precision)
         self.gram, self.data_moments = ops.shared_data(self.y, self.precision)
-        self.inverse_gram = jnp.linalg.pinv(self.gram)  # zero if no view is profiled
+        self.inverse_gram = _common.inverse(self.gram)  # zero if no view is profiled
         return self.stacks
 
     def _schur_shapes(
@@ -474,8 +470,7 @@ class _Level:
         self.stacks.update([("images", images)])
         inverse, data_moments = self.inverse_gram, self.data_moments
         # The shared term's Hessian B^T G^-1 B has rank two; its largest eigenvalue is G^-1 B B^T's.
-        outer = _shared_gram(images)
-        lipschitz = lipschitz + float(jnp.max(jnp.real(jnp.linalg.eigvals(inverse @ outer))))
+        lipschitz = lipschitz + float(_common.image_curvature(inverse, images))
 
         # The shared images are an argument: captured, the program would hold them as a constant.
         def advance(

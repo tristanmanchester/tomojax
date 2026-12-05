@@ -36,14 +36,14 @@ def test_initial_support_and_optional_tv_work(monkeypatch, weight, interpolation
         ops = Operators(
             grid, detector, nominal, lever=2, native=(0.7, 0.9), interpolation=interpolation
         )
-        linearize = ops.linearize
+        linearize = _solver._Level.linearize
 
-        def checked_initial(q, x, *args):
+        def checked_initial(level, c, x):
             # The thin detector sees only z=0; the supplied x0 is positive everywhere.
             np.testing.assert_array_equal(np.asarray(x)[[0, 2]], 0)
-            return linearize(q, x, *args)
+            return linearize(level, c, x)
 
-        monkeypatch.setattr(ops, "linearize", checked_initial)
+        monkeypatch.setattr(_solver._Level, "linearize", checked_initial)
         gauge = rigid_gauge(nominal, [0.5] * 3 + [0.7, 0.9])
         prior = MotionPrior(
             8,

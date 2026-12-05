@@ -50,6 +50,8 @@ from tomojax.core.devices import block_fits, pool_stats
 from tomojax.core.host_volume import close_work_file, host_array
 from tomojax.errors import device_out_of_memory
 
+from . import _common
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
@@ -136,8 +138,8 @@ class Stack[Data: jax.Array | jax.ShapeDtypeStruct]:
 
         Behind an optimization barrier whatever the placement: a slice of a device
         array would otherwise fuse into its consumers and a host read could not, and
-        the FP64 reductions downstream (scores, moments) would round differently by
-        placement. With the barrier every consumer compiles the same, bit for bit.
+        the FP64 reductions downstream (scores, moments) could accumulate different
+        inputs. The barrier gives both programs the same values at the read boundary.
         """
         start = i * self.batch
         if self.host:
@@ -403,6 +405,31 @@ def temporaries(compiled: Wrapped, *args: object) -> int:
     if analysis is None:
         raise RuntimeError(f"no memory analysis on {jax.default_backend()}: cannot plan a level")
     return int(analysis.temp_size_in_bytes)
+
+
+def linearization_workspace(
+    ops: Operators, specs: Mapping[str, StackSpec], delta: float
+) -> dict[str, int]:
+    """Compile the resident linearization and its shared pose solve before placing stacks.
+
+    On a cold GPU, tuning these contractions allocates working memory beyond that of
+    the finished programs. Only their execution workspace must coexist with the stacks.
+    """
+
+    def stack(name: str) -> Stack[jax.ShapeDtypeStruct]:
+        return Stack.shaped(specs[name], ops.batch)
+
+    q = jax.eval_shape(ops.pad_poses, jax.ShapeDtypeStruct((ops.parameters.size,), np.float64))
+    volume = jax.ShapeDtypeStruct(ops.shape, np.float32)
+    precision = stack("precision") if "precision" in specs else None
+    out = (volume, volume, stack("sw"), stack("j"), stack("residual"))
+    gram = jax.ShapeDtypeStruct((2, 2), np.float64)
+    poses = jax.ShapeDtypeStruct((2, ops.parameters.size), np.float64)
+    return {
+        "linearize": temporaries(ops.linearize, q, volume, stack("y"), precision, delta, out),
+        "shared_inverse": temporaries(_common.inverse, gram),
+        "woodbury": temporaries(_common.woodbury_inverse, gram, poses, poses),
+    }
 
 
 def device_room() -> int | None:

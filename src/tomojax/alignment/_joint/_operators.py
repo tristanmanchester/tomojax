@@ -38,7 +38,7 @@ from ._projection import (
     Projection,
     cone_parameter_scales,
 )
-from ._stacks import into_buffer
+from ._stacks import Stack, into_buffer
 
 if TYPE_CHECKING:
     from tomojax.alignment._config import Interpolation
@@ -267,7 +267,7 @@ class Operators:
         self.sensitivity = into_buffer(self._sensitivity, 1)
         self._initial_gradient = jit(self._initial_gradient)
         self._score_inputs = jit(self._score_inputs)
-        self.linearize = into_buffer(self._linearize, 5)
+        self.linearize = jax.jit(self._linearize, donate_argnums=(5,), keep_unused=True)
         self.objective = jit(self._objective)
         self.common_images = into_buffer(self._common_images, 2)
         self.shared_data = jit(self._shared_data)
@@ -292,8 +292,6 @@ class Operators:
 
     def stack(self, array: np.ndarray | jax.Array) -> ArrayStack:
         """A padded per-view array as a resident :class:`Stack` (``_stacks``)."""
-        from ._stacks import Stack
-
         array = jnp.asarray(array)
         return Stack(array, host=False, shape=array.shape, dtype=array.dtype, batch=self.batch)
 

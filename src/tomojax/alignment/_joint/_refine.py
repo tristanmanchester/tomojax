@@ -272,6 +272,12 @@ class _EdgeObjective:
         return jnp.nanmedian(jax.lax.map(step, self._batches(q)).reshape(-1)[: self.ops.n])
 
 
+@jax.jit
+def _anchor_energy(d: jax.Array, anchor: jax.Array) -> jax.Array:
+    """Quadratic penalty for moving away from the joint fit, summed over views."""
+    return jnp.einsum("vi,vij,vj->", d, anchor, d)
+
+
 class _Refinement:
     """The fixed-volume edge objective, its anchored prior and one damped step."""
 
@@ -309,7 +315,7 @@ class _Refinement:
     def penalty(self, c: jax.Array) -> jax.Array:
         """Motion prior plus the anchor towards the joint fit's poses."""
         d = self.prior.expand(c - self.c0)
-        return self.prior.value(c, self.weight) + 0.5 * jnp.einsum("vi,vij,vj->", d, self.anchor, d)
+        return self.prior.value(c, self.weight) + 0.5 * _anchor_energy(d, self.anchor)
 
     def value(self, c: jax.Array) -> float:
         """The objective at pose parameters ``c``."""
@@ -453,6 +459,9 @@ def _transients(
         "summary": temporaries(ops.view_summary, *data),
     }
     if prior.nlocal:
+        pose = jax.ShapeDtypeStruct((prior.n, prior.k), jnp.float64)
+        anchor = jax.ShapeDtypeStruct((prior.n, prior.k, prior.k), jnp.float64)
+        out["anchor"] = temporaries(_anchor_energy, pose, anchor)
         out["innovation_solve"] = prior.temporaries("innovation_solve")
     return out
 

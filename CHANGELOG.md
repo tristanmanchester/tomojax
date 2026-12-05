@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Joint alignment compiles the projection linearization and small pose solves before placing the scan on the GPU, so their first compilation fits within the alignment memory plan.
+
 - Export's **Crop** is a from–to pair for each axis and **Value range** a low and a high, in place of JSON text.
 - The run sentence's choices open in a menu below each word instead of pushing the page down, with a line on what each means.
 - Studio says "run" for what you start and watch and keeps "job" for the queue's own unit; the **Jobs** page is now the full **Activity**.
