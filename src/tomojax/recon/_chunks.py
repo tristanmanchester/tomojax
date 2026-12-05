@@ -90,7 +90,7 @@ def run_chunks[S](
     while done < end and not stopped:
         progress.check_canceled()
         start = monotonic()
-        with progress.preparing("first update", int(compiled)):
+        with progress.preparing("first_update", int(compiled)):
             state = advance(state, min(end, done + length))
             _ = jax.block_until_ready(state)
         elapsed = monotonic() - start
@@ -123,7 +123,7 @@ class Chunked[R]:
             return self.unwatched(*args, **kwargs)
         progress.check_canceled()
         with ExitStack() as setup, checkpoint.loop() as saves:
-            _ = setup.enter_context(progress.preparing("initialize solver"))
+            _ = setup.enter_context(progress.preparing("initialize_solver"))
 
             def drive[S](
                 state: S,

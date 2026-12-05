@@ -235,7 +235,7 @@ def preview_sinograms(
 ) -> None:
     """Publish the two central rows when a progress observer requests images."""
     if progress.previewing():
-        with progress.task("correction", "central sinograms", None, ""):
+        with progress.task("central_sinograms", "central sinograms", None, ""):
             progress.preview(
                 partial(
                     correction_images, before, after, kept, factor, domain, first_output_row=first

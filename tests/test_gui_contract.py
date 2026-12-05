@@ -85,7 +85,16 @@ def test_fixed_client_transcripts(schemas, scenario):
 @pytest.mark.parametrize(
     ("name", "fields"),
     [
-        ("started", dict(parent=None, name="prepare", label="compile", total=None, unit="")),
+        (
+            "started",
+            dict(
+                parent=None,
+                name="compile_cuda_kernel",
+                label="compile cuda kernel",
+                total=None,
+                unit="",
+            ),
+        ),
         ("advanced", dict(done=3, total=8, metrics={"residual": 0.75}, eta=4.5)),
         ("finished", dict(status="done")),
         ("note", dict(level="warning", message="saturated")),
@@ -101,6 +110,29 @@ def test_progress_events_are_nonterminal(schemas, name, fields):
     schemas["worker"].validate(dict(type="progress", request="a", channel=None, record=event))
     assert not schemas["progress"].is_valid({**event, "schema": 1})
     assert not schemas["progress"].is_valid({**event, "surprise": True})
+
+
+def test_worker_schema_identifies_the_stage_independently_of_its_label(schemas):
+    record = dict(
+        schema=2,
+        event="started",
+        parent=None,
+        task=1,
+        time=0.0,
+        label="Working",
+        total=None,
+        unit="",
+    )
+    choices = schemas["progress"].schema["$defs"]["Started"]["properties"]["name"]["anyOf"]
+    builtins = {name for choice in choices for name in choice.get("enum", [])}
+    assert {"fit_row_corrections", "compile_cuda_kernel", "copy"} <= builtins
+    assert builtins.isdisjoint({"correction", "prepare", "experiment"})
+    for name in ("fit_row_corrections", "compile_cuda_kernel", "copy", "experiment", ""):
+        event = dict(record, name=name)
+        worker = dict(type="progress", request="r", channel=None, record=event)
+        expected = bool(name)
+        assert schemas["progress"].is_valid(event) == expected
+        assert schemas["worker"].is_valid(worker) == expected
 
 
 def test_terminals_and_invalid_admission_have_distinct_wire_shapes(schemas):

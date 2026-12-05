@@ -25,7 +25,13 @@ import numpy as np
 from tomojax.errors import Canceled, classify
 from tomojax.wire.arrays import Array, Axis, Column, Coordinates, Fixed, Npy
 from tomojax.wire.metrics import Metric
-from tomojax.wire.progress import NoteLevel
+from tomojax.wire.progress import (
+    CORRECTION_TASKS,
+    PREPARATION_TASKS,
+    NoteLevel,
+    PreparationName,
+    TaskName,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping
@@ -48,31 +54,6 @@ __all__ = [
 ]
 
 type _Metric = float | int | str | None
-type _Name = Literal[
-    "load",
-    "correction",
-    "reconstruct",
-    "align",
-    "level",
-    "refine",
-    "metadata",
-    "simulate",
-    "save",
-    "project",
-    "backproject",
-    "inspect",
-    "export",
-    "estimate_region",
-    "opposite-views",
-    "image",
-    "prepare",
-    "step",
-    "linearize",
-    "solve",
-    "retry",
-    "line_search",
-    "write",
-]
 type _Status = Literal["done", "failed", "canceled"]
 
 
@@ -87,7 +68,7 @@ class Started:
     parent : int or None
         Enclosing task, if any.
     name : str
-        The operation or numerical stage identifier.
+        Stage identifier. The progress schema lists the built-in names.
     label : str
         Display text for the task, preserving file names.
     total : int or None
@@ -100,7 +81,7 @@ class Started:
 
     task: int
     parent: int | None
-    name: _Name
+    name: TaskName
     label: str
     total: int | None
     unit: str
@@ -476,7 +457,7 @@ _watch = ContextVar[_Watch | None]("tomojax_watch", default=None)
 
 
 class _Task:
-    def __init__(self, watcher: _Watch, name: _Name, unit: str, total: int | None) -> None:
+    def __init__(self, watcher: _Watch, name: TaskName, unit: str, total: int | None) -> None:
         self.name, self.unit = name, unit
         self.watcher = watcher
         self.id = next(watcher.ids)
@@ -530,7 +511,7 @@ def preview(build: Callable[[], dict[str, Sample]], *, final: bool = False) -> N
     active = current_task.get()
     if (
         active is None
-        or active.name == "prepare"
+        or active.name in PREPARATION_TASKS
         or not active.watcher.previews
         or active.previewed == active.done
     ):
@@ -580,9 +561,15 @@ def step(unit: str, *, remaining: int | None = None) -> None:
         active.advance(done, {})
 
 
-def preparing(label: str, first: int = 0) -> AbstractContextManager[None]:
+def preparing(
+    name: PreparationName, first: int = 0, *, label: str | None = None
+) -> AbstractContextManager[None]:
     """Mark an owned program's first dispatch or explicit compilation on its caller."""
-    return task("prepare", label, None, "") if first == 0 and watching() else nullcontext()
+    return (
+        task(name, label or name.replace("_", " "), None, "")
+        if first == 0 and watching()
+        else nullcontext()
+    )
 
 
 def chunks(total: int) -> Iterator[tuple[int, int]]:
@@ -814,7 +801,7 @@ def outcome() -> Generator[None]:
 
 
 @contextmanager
-def task(name: _Name, label: str, total: int | None, unit: str) -> Generator[None]:
+def task(name: TaskName, label: str, total: int | None, unit: str) -> Generator[None]:
     watcher = _watch.get()
     if watcher is None:
         yield
@@ -824,25 +811,23 @@ def task(name: _Name, label: str, total: int | None, unit: str) -> Generator[Non
         check_canceled()
     # Initializers, slab solves and alignment image updates belong to their owner.
     if (
-        name == "correction"
+        name in CORRECTION_TASKS
         and parent is not None
-        and parent.name != "load"
-        and parent.unit != "bands"
+        and parent.name not in {"load", "reconstruct_axial_bands"}
     ):
         yield
         return
     if (
         name == "reconstruct"
         and parent is not None
-        and parent.name in {"reconstruct", "level", "refine", "prepare"}
-        and parent.unit != "bands"
+        and (parent.name in {"reconstruct", "level", "refine"} or parent.name in PREPARATION_TASKS)
     ):
         yield
         return
     task = _Task(watcher, name, unit, total)
     token = current_task.set(task)
     try:
-        if name in ("correction", "align", "level", "refine", "reconstruct"):
+        if name in CORRECTION_TASKS or name in ("align", "level", "refine", "reconstruct"):
             label = label.replace("_", " ").lower()
         watcher.emit(Started, task.id, parent.id if parent else None, name, label, total, unit)
         try:

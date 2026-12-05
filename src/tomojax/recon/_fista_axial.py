@@ -130,7 +130,10 @@ class Calibration:
             centers = (2 * groups + 1) * nv // (8 * cohorts)
             rows = (centers[:, :, None] + np.arange(-2, 2)).reshape(nview, nrow)
         metric = None
-        with progress.preparing("calibrate axial FISTA"), checkpoint.scope("axial-calibration"):
+        with (
+            progress.preparing("calibrate_axial_fista", label="calibrate axial FISTA"),
+            checkpoint.scope("axial-calibration"),
+        ):
             limit = cfg.lipschitz
             if weight != 0 or limit is None:
                 sample = np.asarray(pixels[views[:, None], rows, :], np.float32)
@@ -325,7 +328,7 @@ def automatic_bands(
     loss = np.zeros(config.iterations)
     mass = 0.0
     removed: float | None = None
-    with progress.task("reconstruct", "axial FISTA bands", len(bands), "bands"):
+    with progress.task("reconstruct_axial_bands", "axial FISTA bands", len(bands), "bands"):
         for core, context in bands:
             local, data = detector_section(geometry, pixels, context)
             cfg = _local_config(config, slice(context.start, context.stop), calibrated.lipschitz)

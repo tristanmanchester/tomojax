@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Sequence
 
     from tomojax._typed_arrays import Device
+    from tomojax.wire.progress import CorrectionName, PreparationName
 
     from ._steps import Fit, Step
 
@@ -144,6 +145,7 @@ def correct_host_views(
     run: Callable[[np.ndarray], tuple[jax.Array, ...]],
     *,
     parts: Sequence[str | Step],
+    name: CorrectionName,
     found: int = 0,
 ) -> np.ndarray:
     """Correct a host ``stack`` a batch of views at a time on the run's devices into ``target``.
@@ -161,11 +163,11 @@ def correct_host_views(
 
     views = stack.shape[0]
     with (
-        correction_group(parts, range(0, views, batch), "view batches", run_devices()),
+        correction_group(name, parts, range(0, views, batch), "view batches", run_devices()),
         HostCopies() as copies,
         closing(host_batches(stack, batch)) as each,
     ):
-        return spread(each, work, found=found, unit="view batches", preparing="correct view batch")
+        return spread(each, work, found=found, unit="view batches", preparing="correct_view_batch")
 
 
 def view_statistics(stack: HostStack, batch: int, step: Step) -> np.ndarray:
@@ -177,10 +179,16 @@ def view_statistics(stack: HostStack, batch: int, step: Step) -> np.ndarray:
         return []
 
     with (
-        correction_group((step,), range(0, stack.shape[0], batch), "view batches", run_devices()),
+        correction_group(
+            "measure_view_statistics",
+            (step,),
+            range(0, stack.shape[0], batch),
+            "view batches",
+            run_devices(),
+        ),
         closing(host_batches(stack, batch)) as each,
     ):
-        _ = spread(each, work, found=0, unit="view batches", preparing="view statistics")
+        _ = spread(each, work, found=0, unit="view batches", preparing="view_statistics")
     return np.concatenate([found[first] for first in sorted(found)])
 
 
@@ -202,7 +210,7 @@ def kept_views(out: HostStack, keep: np.ndarray) -> HostStack:
         store(selected[at : at + count], host_block(out, slice(first, first + count), slice(None)))
 
     with (
-        progress.task("correction", "kept views", len(pieces), "view batches"),
+        progress.task("copy_kept_views", "kept views", len(pieces), "view batches"),
         ThreadPoolExecutor(HOST_THREADS, thread_name_prefix="tomojax-copy") as pool,
     ):
         for done in [pool.submit(copy, *piece) for piece in pieces]:
@@ -217,7 +225,7 @@ def spread(
     *,
     found: int,
     unit: str,
-    preparing: str,
+    preparing: PreparationName,
 ) -> np.ndarray:
     """Run ``work`` on each batch on the run's devices, four at a time on a GPU; sum its counts.
 
@@ -321,9 +329,11 @@ def fit_row_slabs[F: Fit](
                     )
 
     with (
-        correction_group(parts, range(0, rows, slab), "row batches", run_devices()),
+        correction_group(
+            "fit_row_corrections", parts, range(0, rows, slab), "row batches", run_devices()
+        ),
         closing(slabs()) as batches,
     ):
-        _ = spread(batches, work, found=0, unit="row batches", preparing="fit detector rows")
+        _ = spread(batches, work, found=0, unit="row batches", preparing="fit_detector_rows")
     joined = [fitted[first] for first in sorted(fitted)]
     return jax.tree.map(lambda *each: np.concatenate(each, axis=0), *joined)

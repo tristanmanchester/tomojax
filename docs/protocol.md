@@ -243,6 +243,23 @@ The Python functions in `tomojax.interactive` are `reconstruct_slice`, `reconstr
 
 The standalone v2 progress schema covers task start/end, completed work with nullable ETA, placement, notes, pause/resume, previews and CLI terminals. A note carries the innermost open task ID, or null for a watch-level message between operations; a log message repeated within one operation becomes one note. The worker's `progress.record` admits only nonterminal events. `placed` lists actual participating devices. Elapsed time and ETA use seconds. Error kinds are `input`, `invalid_parameter`, `out_of_memory`, `canceled`, `superseded` and `internal`; a `canceled` error from a checkpointed run carries `checkpoint` naming its directory. Worker admission errors have their own envelope. A failure path such as `corrections[2].alpha` starts at the operation's parameters.
 
+On a `started` record, `name` identifies the stage and `task` identifies this occurrence. A client can word the stage by name and show the worker's `label` for additional detail. A correction pass can apply several recipe steps together. Its label lists those steps in order, and its progress counts each batch once.
+
+| Work | Stage names |
+| --- | --- |
+| Correct raw frames, apply corrections to projections, or convert transmission to line integrals | `correct_raw_frames`, `correct_projections`, `log_transmission` |
+| Fit flat weights, fit corrections across detector rows, or apply the fitted row corrections | `fit_flat_weights`, `fit_row_corrections`, `apply_row_corrections` |
+| Measure views for rejection and copy the retained views | `measure_view_statistics`, `copy_kept_views` |
+| Bin projections, hold the corrected stack, or produce the central sinograms for a preview | `bin_projections`, `hold_corrected_projections`, `central_sinograms` |
+| Wait for the first correction, statistics, or row-fit batch | `correct_view_batch`, `view_statistics`, `fit_detector_rows` |
+| Compile code or plan a Fourier transform | `compile_cuda_kernel`, `compile_alignment_workspace`, `compile_spdhg_updates`, `plan_fourier_transform` |
+| Calibrate axial FISTA, solve its bands, or estimate the projection from outside the grid | `calibrate_axial_fista`, `reconstruct_axial_bands`, `estimate_exterior_projection` |
+| Initialize an iterative solver or run its first update | `initialize_solver`, `initialize_cgls`, `initialize_fista`, `first_update`, `first_cgls_update`, `first_fista_update` |
+| Dispatch a numerical operation | `dispatch_projector`, `dispatch_adjoint`, `dispatch_backprojection`, `dispatch_filtered_backprojection`, `dispatch_cone_backprojection`, `dispatch_fourier_transform` |
+| Start the alignment image, solve an image and pose update, or check its convergence | `initial_image_update`, `solve`, `check_convergence` |
+
+The `reconstruct_axial_bands` task counts completed bands. Each band can report its own projection hold and solver iterations as children. Initialization, compilation and first-dispatch tasks have `total: null` and an empty unit. A warm run can still report first execution. Use the parent's `advanced` events for the number of completed batches or iterations. The progress schema lists the built-in names. Python scripts can supply their own nonempty task name and display label. [Progress schema](protocol/progress.schema.json)
+
 Every descriptor carries shape, NumPy dtype, ordered axes, value unit/domain and storage. `npy` names a file, `hdf5` names a file and dataset, and `member` names a session handle and member. Session-produced npy files carry a release token. Client-owned npy and HDF5 inputs stay caller-owned. Array values travel outside JSON. Each axis gives a name, frame, unit, and either uniform coordinates or a reference to a one-dimensional vector of its coordinates. Coordinate order equals stored index order, including for irregularly selected views.
 
 Volume dimensions are (z, y, x). A uniform origin locates the **center of the first voxel** in that dimension. A removed axis records its source index and physical coordinate in `fixed`. Projection dimensions are (view, v, u). Poses are in the detector frame with columns (alpha, beta, phi, x, z, y), the first three in degrees and the last three in the scan's length unit. Lengths can be in pixels for uncalibrated data. Values distinguish counts, transmission, line integrals, attenuation and mixed-unit pose columns.
@@ -282,8 +299,6 @@ Release takes only the issued artifact token. A successful release or handle clo
 Set `previews: true` on a `run` request to receive completed work boundaries as `preview` records. Reconstruction and alignment images contain central `z`, `y` and `x` planes. Alignment also reports per-view pose increments in the acquisition convention. Correction previews carry `before` and `after` sinograms on their own detector grids. An axis coordinate vector is itself a session artifact. Release these files after displaying them. Intermediate frames are limited to one per active second. The last completed state is delivered at the end, including early stopping.
 
 In Python, pass `previews=True` to `progress.watch` to receive small host arrays. To write a standalone JSON preview, pass the consumer directory to `progress.to_json(event, directory=path)`.
-
-An indeterminate `prepare` task brackets work on the calling thread that can include cache lookup, lowering, compilation or first execution. A warm run can report the same task.
 
 Pass `--progress json` to inspect, correct, reconstruct, align, simulate or export. Read one JSON object per stdout line. A successful invocation ends with `result`. Its `outputs` list includes each written file, and its `arrays` reference the stored data. Export reports the source volume in disk axis order and lists the converted files and sidecar. Commands that write a scan-carrying product (`correct`, `reconstruct`, `align`, and `simulate`) return the scan's correction records in `info.summary.corrections`. Inspect returns its report in `info.summary`; with `--preview-dir` it adds `preview_count` and `preview_listing`, the path of `inspect-previews.json`, which lists every preview, the ordered slice requests and any center sweep. Auxiliary NumPy files for bulk diagnostics are caller-owned and live alongside the output. A scalar summary that exceeds the byte limit reports the number of omitted fields as `_omitted_fields`, giving `automatic`, `placement`, and `disturbed_views` priority over solver histories.
 

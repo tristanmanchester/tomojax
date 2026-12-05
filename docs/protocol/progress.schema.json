@@ -97,8 +97,81 @@
           ]
         },
         "name": {
-          "type": "string",
-          "minLength": 1
+          "anyOf": [
+            {
+              "enum": [
+                "calibrate_axial_fista",
+                "compile_alignment_workspace",
+                "compile_cuda_kernel",
+                "compile_spdhg_updates",
+                "correct_view_batch",
+                "dispatch_adjoint",
+                "dispatch_backprojection",
+                "dispatch_cone_backprojection",
+                "dispatch_filtered_backprojection",
+                "dispatch_fourier_transform",
+                "dispatch_projector",
+                "estimate_exterior_projection",
+                "first_cgls_update",
+                "first_fista_update",
+                "first_update",
+                "fit_detector_rows",
+                "initial_image_update",
+                "initialize_cgls",
+                "initialize_fista",
+                "initialize_solver",
+                "plan_fourier_transform",
+                "view_statistics"
+              ]
+            },
+            {
+              "enum": [
+                "apply_row_corrections",
+                "bin_projections",
+                "central_sinograms",
+                "copy_kept_views",
+                "correct_projections",
+                "correct_raw_frames",
+                "fit_flat_weights",
+                "fit_row_corrections",
+                "hold_corrected_projections",
+                "log_transmission",
+                "measure_view_statistics"
+              ]
+            },
+            {
+              "enum": [
+                "align",
+                "backproject",
+                "check_convergence",
+                "copy",
+                "estimate_region",
+                "export",
+                "image",
+                "inspect",
+                "level",
+                "line_search",
+                "linearize",
+                "load",
+                "metadata",
+                "opposite-views",
+                "project",
+                "reconstruct",
+                "reconstruct_axial_bands",
+                "refine",
+                "retry",
+                "save",
+                "simulate",
+                "solve",
+                "step",
+                "write"
+              ]
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
         },
         "label": {
           "type": "string"

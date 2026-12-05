@@ -548,7 +548,7 @@ def _solve_band(
                 }
         warm_data = None
         if cfg.exterior == "cylinder":
-            with progress.preparing("estimate exterior projection"):
+            with progress.preparing("estimate_exterior_projection"):
                 background, share = outside_data(geometry, grid, detector, projections, cfg)
                 if background is not None and cfg.method != "mlem":
                     if reported is not None:

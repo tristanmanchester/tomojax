@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Worker and CLI progress now identifies the correction pass, solver setup or first computation in progress. Clients can distinguish holding projections from fitting flat weights and planning a Fourier transform from running it.
 - Iterative reconstruction with few views now limits the detail in its estimate of material outside the grid. This removes a diagonal lattice that obscured pores in FISTA-TV reconstructions.
 
 - Concurrent reconstruction slabs writing to a NumPy memmap on Linux now identify the open output file reliably, including after a rename.

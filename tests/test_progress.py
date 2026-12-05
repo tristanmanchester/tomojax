@@ -14,13 +14,14 @@ import pytest
 import tomojax as tj
 from tomojax import progress
 from tomojax.recon import CGLSConfig
+from tomojax.wire.progress import CORRECTION_TASKS, PREPARATION_TASKS
 
 
 def work_events(events):
     """Select operation and work counters after checking the preparation task shape."""
     prepare = set()
     for event in events:
-        if isinstance(event, progress.Started) and event.name == "prepare":
+        if isinstance(event, progress.Started) and event.name in PREPARATION_TASKS:
             assert event.total is None and event.unit == "" and event.parent is not None
             prepare.add(event.task)
     return [event for event in events if event.task not in prepare]
@@ -34,7 +35,12 @@ def validate_tree(events, *, interrupted=False):
         assert event.time >= previous
         previous = event.time
         if isinstance(event, progress.Started):
-            if event.name in ("correction", "align", "level", "refine", "reconstruct"):
+            if event.name in CORRECTION_TASKS or event.name in (
+                "align",
+                "level",
+                "refine",
+                "reconstruct",
+            ):
                 assert event.label == event.label.lower() and "_" not in event.label
             assert event.task not in seen
             assert event.parent == (stack[-1] if stack else None)
@@ -146,7 +152,7 @@ def test_nested_watches_are_thread_local():
                 progress.task("load", label + " inner", None, "views"),
             ):
                 pass
-            with progress.task("correction", label + " child", None, "rows"):
+            with progress.task("fit_row_corrections", label + " child", None, "rows"):
                 pass
         for events in (outer, inner):
             validate_tree(events)
@@ -682,7 +688,9 @@ def test_holding_raw_projections_reports_completed_batches(tmp_path, monkeypatch
             np.testing.assert_allclose(result.projections[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6)
     validate_tree(events)
     (task,) = [
-        e for e in work_events(events) if isinstance(e, progress.Started) and e.name == "correction"
+        e
+        for e in work_events(events)
+        if isinstance(e, progress.Started) and e.name == "hold_corrected_projections"
     ]
     assert (task.label, task.total, task.unit) == ("hold corrected projections", 2, "held batches")
     assert [e.done for e in events if isinstance(e, progress.Advanced)] == (
@@ -765,12 +773,20 @@ def test_corrections_report_each_executed_group_on_the_caller(monkeypatch):
     np.testing.assert_allclose(result.projections, np.log(2), rtol=1e-6)
     validate_tree(events)
     groups = [e for e in work_events(events) if isinstance(e, progress.Started)]
-    assert [(e.label, e.unit) for e in groups] == [
-        ("flat dark, log", "view batches"),
-        ("fit rings", "row batches"),
-        ("rings", "view batches"),
-        ("reject views", "view batches"),
-        ("beam hardening, beam hardening", "view batches"),
+    assert [(e.name, e.label, e.unit) for e in groups] == [
+        ("correct_raw_frames", "flat dark, log", "view batches"),
+        ("fit_row_corrections", "fit rings", "row batches"),
+        ("apply_row_corrections", "rings", "view batches"),
+        ("measure_view_statistics", "reject views", "view batches"),
+        ("correct_projections", "beam hardening, beam hardening", "view batches"),
+    ]
+    first_batches = {e.parent: e.name for e in events if isinstance(e, progress.Started)}
+    assert [first_batches[g.task] for g in groups] == [
+        "correct_view_batch",
+        "fit_detector_rows",
+        "correct_view_batch",
+        "view_statistics",
+        "correct_view_batch",
     ]
     for group in groups:
         assert group.total == 4
