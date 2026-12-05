@@ -19,7 +19,11 @@ if [[ $1 == bases ]]; then
     if [[ ! -d $repo ]]; then
         git clone --bare --single-branch --branch main https://github.com/tristanmanchester/tomojax "$repo"
     fi
-    if git --git-dir="$repo" cat-file -e "$2^{commit}" 2>/dev/null; then echo "$2"; fi
+    for commit in "$2" "$3"; do
+        if [[ -n $commit ]] && git --git-dir="$repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
+            echo "$commit"
+        fi
+    done
     git --git-dir="$repo" for-each-ref --format='%(objectname)' refs/heads/main refs/gate/current
     exit 0
 fi
@@ -28,7 +32,9 @@ if [[ $1 == submit ]]; then
     exec 9>"$root/work.lock"
     flock 9
     if [[ -f $run/commit.bundle ]]; then
-        git --git-dir="$repo" fetch --no-tags "$run/commit.bundle" '+refs/tomojax-gate/*:refs/gate/import/*'
+        read -r bundled ref < <(git bundle list-heads "$run/commit.bundle")
+        [[ $bundled == "$2" ]]
+        git --git-dir="$repo" fetch --no-tags "$run/commit.bundle" "$ref"
     fi
     git --git-dir="$repo" update-ref refs/gate/current "$2"
     if [[ ! -e $work/.git ]]; then

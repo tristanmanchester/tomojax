@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import tarfile
 import tempfile
+from typing import cast
 from uuid import uuid4
 
 RUNNER = Path(__file__).with_suffix(".sh")
@@ -33,16 +34,21 @@ def main() -> int:
     """Send only objects missing beyond the common commit, then stream the Slurm result."""
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("commit", nargs="?", default="HEAD")
-    head = git(
-        "rev-parse", "--verify", "--end-of-options", f"{parser.parse_args().commit}^{{commit}}"
-    )
+    revision = cast("str", parser.parse_args().commit)
+    head = git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
+    # The remote main may have advanced past the laptop's last fetch. Its older
+    # local merge base still excludes published history from an unpublished bundle.
+    published = subprocess.run(
+        ["git", "merge-base", head, "origin/main"], check=False, capture_output=True, text=True
+    ).stdout.strip()
+    request_bases = shlex.join(["bash", "-s", "--", "bases", head, published])
     with RUNNER.open("rb") as runner:
-        known = subprocess.check_output(remote(f"bash -s -- bases {head}"), stdin=runner, text=True)
+        known = subprocess.check_output(remote(request_bases), stdin=runner, text=True)
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
         bundle = directory / "commit.bundle"
         if head not in known.splitlines():
-            refs = []
+            refs: list[str] = []
             for tip in known.splitlines():
                 result = subprocess.run(
                     ["git", "merge-base", head, tip], capture_output=True, text=True, check=False

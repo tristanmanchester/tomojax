@@ -1,12 +1,11 @@
 # Tests
 
-Run the CPU suite with `just test`, or the complete local gate with `just ci`.
-Use `just test-cuda` on a CUDA host for real-kernel coverage. It runs the CUDA
-smoke check, the exclusive `fresh_gpu` tests, and then the rest of the suite on
-shared-GPU workers capped at the smaller of the available CPU count and one
-worker per 1,300 MiB of the first GPU's memory; failed parallel tests retry in
-one process, and a per-user lock serializes concurrent runs. Environment setup
-and the full command list are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+Run the CPU suite with `just test` and the local merge gate with `just merge-gate`.
+Run `just test-cuda COMMIT` from the checkout to submit the GPU suite to Diamond.
+On the four-card allocation, each shard first runs its `fresh_gpu` cases on an
+exclusive card. The shared pass sees all four devices for multi-GPU operations.
+The command prints test failures and returns the job's exit status.
+See [contributor checks](../CONTRIBUTING.md#run-checks).
 
 ## Select a focused check
 
