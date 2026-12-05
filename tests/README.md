@@ -2,8 +2,9 @@
 
 Run the CPU suite with `just test` and the local merge gate with `just merge-gate`.
 Run `just test-cuda COMMIT` from the checkout to submit the GPU suite to Diamond.
-On the four-card allocation, each shard first runs its `fresh_gpu` cases on an
-exclusive card. The shared pass sees all four devices for multi-GPU operations.
+Each shard first runs its `fresh_gpu` cases on an exclusive card. The shared
+pass sees all allocated devices for multi-GPU operations. The default request
+uses two cards and twelve CPUs. `just test-cuda COMMIT 4` requests a whole node.
 The command prints test failures and returns the job's exit status.
 See [contributor checks](../CONTRIBUTING.md#run-checks).
 

@@ -68,22 +68,38 @@ if ! rustc "+$toolchain" --version >/dev/null 2>&1; then
 fi
 export RUSTUP_TOOLCHAIN=$toolchain
 count=$2
-sync_env() {
-    uv sync --locked --extra cuda12 --dev --python 3.12 "$@" &&
-        .venv/bin/python -c 'import jax, cupy, numpy, scipy, h5py, pytest, xdist, tomojax; import sys; assert len(jax.devices("gpu")) == int(sys.argv[1])' "$count"
-}
-# NFS expires individual files after 30 days. Recreate an aging environment
-# from the lock before partially expired wheels can reach pytest.
-if [[ -d .venv && -z $(find .venv/pyvenv.cfg -mtime -25 -print 2>/dev/null) ]]; then
-    rm -rf .venv
-fi
-if ! sync_env; then
-    rm -rf .venv
-    sync_env --refresh --reinstall
-fi
-(cd studio && cargo build --locked -p tomojax-worker)
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
-py=$work/.venv/bin/python
+export UV_PROJECT_ENVIRONMENT=$node/.venv
+py=$UV_PROJECT_ENVIRONMENT/bin/python
+# The checkout stays at a fixed path for the editable install. A single archive
+# on NFS avoids both per-file expiry and thousands of node-start metadata reads.
+key=$(sha256sum uv.lock pyproject.toml | sha256sum | cut -d' ' -f1)
+mkdir -p "$root/environments"
+archive=$root/environments/py312-$key.tar.zst
+healthy() {
+    "$py" -m pytest --version >/dev/null &&
+        "$py" -c 'import cupy, h5py, jax, numpy, scipy, tifffile, tomojax, xdist'
+}
+build_env() {
+    rm -rf "$UV_PROJECT_ENVIRONMENT"
+    uv venv --relocatable --python 3.12 "$UV_PROJECT_ENVIRONMENT" &&
+        uv sync --locked --extra cuda12 --dev --python 3.12 &&
+        healthy
+}
+if [[ ! -s $archive ]] || ! tar -I zstd -xf "$archive" -C "$node" || ! healthy; then
+    if ! build_env; then
+        # The 30-day purge can also remove individual interpreter or wheel files.
+        uv python install --reinstall 3.12
+        rm -rf "$UV_CACHE_DIR"
+        build_env
+    fi
+    tar -I 'zstd -T2 -1' -cf "$run/environment.tmp" -C "$node" .venv
+    mv -f "$run/environment.tmp" "$archive"
+fi
+export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
+export TOMOJAX_TEST_PYTHON=$py
+"$py" -c 'import jax,sys; devices=jax.devices("gpu"); print(devices); assert len(devices)==int(sys.argv[1])' "$count"
+(cd studio && cargo build --locked -p tomojax-worker)
 TOMOJAX_REQUIRE_CUDA=1 "$py" tools/smoke_accelerator.py
 IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish all four GPU IDs}"
 [[ ${#cards[@]} == "$count" ]]
