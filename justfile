@@ -132,11 +132,11 @@ accelerator-smoke-cuda-unlocked:
     TOMOJAX_REQUIRE_CUDA=1 uv run --no-sync python tools/smoke_accelerator.py
 
 # Run every test with CUDA visible, including unmarked accelerator paths.
-# The fresh-GPU tests run first. Retry failures from the shared-worker pass in one process.
+# Keep the shared workers' failure list separate from concurrent CPU checks.
 [private]
 test-cuda-unlocked: accelerator-smoke-cuda-unlocked
     uv run --no-sync pytest -q -m fresh_gpu
-    uv run --no-sync pytest -q -m "not fresh_gpu" {{gpu_parallel}} || uv run --no-sync pytest -q -m "not fresh_gpu" --last-failed --last-failed-no-failures none
+    uv run --no-sync pytest -q -o cache_dir=.pytest_cache/cuda -m "not fresh_gpu" {{gpu_parallel}} || uv run --no-sync pytest -q -o cache_dir=.pytest_cache/cuda -m "not fresh_gpu" --last-failed --last-failed-no-failures none
 
 benchmark-smoke:
     JAX_PLATFORMS=cpu uv run --no-sync python bench/compare_projectors.py --libraries tomojax --sizes 32 --views 30 --repeats 1
@@ -166,9 +166,15 @@ architecture-check:
 [parallel]
 ci-preflight: lock-check format-check lint typecheck docstrings imports package
 
-ci: ci-preflight smoke examples accelerator-smoke
+[parallel]
+ci: ci-preflight ci-smokes ci-tests benchmark-smoke
+
+[private]
+ci-smokes: smoke examples accelerator-smoke
+
+[private]
+ci-tests:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu and not slow" {{parallel}}
-    just benchmark-smoke
 
 # Full local merge gate on a CUDA machine. ci includes the architecture
 # ratchets, formatting, types, imports, and docstrings.
