@@ -54,6 +54,7 @@ if [[ $1 == submit ]]; then
 fi
 
 cd "$work"
+printf 'Slurm job %s on %s, commit %s\n' "$SLURM_JOB_ID" "$(hostname)" "$(git rev-parse HEAD)"
 node=$(mktemp -d /tmp/tomojax-gate.XXXXXXXX)
 trap 'rm -rf "$node"' EXIT
 export TMPDIR=$node
@@ -96,6 +97,7 @@ if [[ ! -s $archive ]] || ! tar -I zstd -xf "$archive" -C "$node" || ! healthy; 
     tar -I 'zstd -T2 -1' -cf "$run/environment.tmp" -C "$node" .venv
     mv -f "$run/environment.tmp" "$archive"
 fi
+echo "Node-local environment ready in ${SECONDS}s"
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 export TOMOJAX_TEST_PYTHON=$py
 "$py" -c 'import jax,sys; devices=jax.devices("gpu"); print(devices); assert len(devices)==int(sys.argv[1])' "$count"
@@ -105,6 +107,7 @@ IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish all four GP
 [[ ${#cards[@]} == "$count" ]]
 mapfile -t cpus < <("$py" -c 'import os,sys; n=int(sys.argv[1]); cores=sorted(os.sched_getaffinity(0)); print(*(",".join(map(str,cores[i::n])) for i in range(n)),sep="\n")' "$count")
 for phase in fresh_gpu shared; do
+    start=$SECONDS
     pids=()
     for rank in "${!cards[@]}"; do
         (
@@ -136,5 +139,6 @@ for phase in fresh_gpu shared; do
             tail -n 1 "$run/$phase-$rank.log"
         fi
     done
+    echo "$phase took $((SECONDS-start))s"
     if ((status)); then exit "$status"; fi
 done
