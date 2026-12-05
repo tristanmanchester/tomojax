@@ -10,10 +10,6 @@ studio_toolchain := "1.99.1"
 # (tests/conftest.py) and handed one test at a time, the slow ones first.
 parallel := "-n " + `echo $(( ($(nproc) + 1) / 2 ))` + " --maxschedchunk 1"
 
-# Each GPU worker needs a CPU and about 1.3 GiB on the first card.
-# tests/conftest.py pins each worker and caps its JAX pool.
-gpu_parallel := "-n " + `(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null || echo 0) | awk -v cpus="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)" 'NR == 1 { by_mem = int($1 / 1300); print (by_mem < cpus ? by_mem : cpus) }'` + " --dist worksteal"
-
 setup *flags:
     ./tools/worktree_setup.sh {{flags}}
 
@@ -59,8 +55,12 @@ studio-wheel:
     uv run --no-sync twine check --strict dist-studio/*.whl
 
 # Run Studio's lints, workspace tests and native worker workflows.
+studio-check:
+    ./tools/cpu_gate.sh just studio-check-cpu
+
+[private]
 [parallel]
-studio-check: studio-lint studio-tests studio-workflows
+studio-check-cpu: studio-lint studio-tests studio-workflows
 
 # Integration tests build both executables. Select workspace features for all
 # invocations so the ignored workflows can reuse the linked test binaries.
@@ -86,7 +86,7 @@ studio-workflows: studio-test-build
 # Build Studio and capture every workspace headless into .artifacts/studio-snap.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
 studio-verify:
-    uv run --no-sync python tools/verify_studio.py --build
+    ./tools/cpu_gate.sh uv run --no-sync python tools/verify_studio.py --build
 
 # Rebuild the watch-movement Studio project and recapture the README and docs pictures.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
@@ -112,43 +112,9 @@ examples:
 accelerator-smoke:
     uv run --no-sync python tools/smoke_accelerator.py
 
-accelerator-smoke-cuda: (with-gpu-lock "accelerator-smoke-cuda-unlocked")
-
-test-cuda: (with-gpu-lock "test-cuda-unlocked")
-
-# Hold one lock for the entire suite, including its CUDA smoke check.
-[private]
-with-gpu-lock recipe:
-    #!/bin/sh
-    set -eu
-    set -- {{quote(just_executable())}} --justfile {{quote(justfile())}} {{quote(recipe)}}
-    if command -v flock >/dev/null 2>&1; then
-        mkdir -p -- "$HOME/.cache"
-        exec flock "$HOME/.cache/tomojax-gpu.lock" "$@"
-    fi
-    exec "$@"
-
-[private]
-accelerator-smoke-cuda-unlocked:
-    TOMOJAX_REQUIRE_CUDA=1 uv run --no-sync python tools/smoke_accelerator.py
-
-# Run every test with CUDA visible, including unmarked accelerator paths.
-# Keep the shared workers' failure list separate from concurrent CPU checks.
-[private]
-test-cuda-unlocked: accelerator-smoke-cuda-unlocked
-    #!/bin/sh
-    set -eu
-    uv run --no-sync pytest -q -m fresh_gpu
-    set -- uv run --no-sync pytest -q -o cache_dir=.pytest_cache/cuda -m "not fresh_gpu"
-    if "$@" --cache-clear {{gpu_parallel}}; then
-        exit 0
-    else
-        status=$?
-    fi
-    # pytest exit 1 reports failing tests. Collection errors, interrupts and
-    # internal errors cannot be verified by rerunning a list of failed tests.
-    [ "$status" -eq 1 ] || exit "$status"
-    exec "$@" --last-failed --last-failed-no-failures none
+# Submit the named commit, including unpublished local commits, to Diamond.
+test-cuda commit="HEAD":
+    python3 tools/diamond_gate.py {{quote(commit)}}
 
 benchmark-smoke:
     JAX_PLATFORMS=cpu uv run --no-sync python bench/compare_projectors.py --libraries tomojax --sizes 32 --views 30 --repeats 1
@@ -157,8 +123,12 @@ benchmark-smoke:
 
 check: format lint typecheck imports test
 
+fast-check:
+    ./tools/cpu_gate.sh just fast-check-cpu
+
+[private]
 [parallel]
-fast-check: format-check lint fast-typecheck imports architecture-check
+fast-check-cpu: format-check lint fast-typecheck imports architecture-check
 
 [private]
 format-check:
@@ -178,8 +148,12 @@ architecture-check:
 [parallel]
 ci-preflight: lock-check format-check lint typecheck docstrings imports package
 
+ci:
+    ./tools/cpu_gate.sh just ci-cpu
+
+[private]
 [parallel]
-ci: ci-preflight ci-smokes ci-tests benchmark-smoke
+ci-cpu: ci-preflight ci-smokes ci-tests benchmark-smoke
 
 [private]
 ci-smokes: smoke examples accelerator-smoke
@@ -188,13 +162,29 @@ ci-smokes: smoke examples accelerator-smoke
 ci-tests:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu and not slow" {{parallel}}
 
-# Full local merge gate on a CUDA machine. ci includes the architecture
-# ratchets, formatting, types, imports, and docstrings.
+# Local CPU merge gate. Run test-cuda separately for the same commit at Diamond.
 merge-gate:
-    uv sync --locked --extra cuda12 --dev
+    ./tools/cpu_gate.sh just merge-sync-cpu
+
+[private]
+merge-sync-cpu:
+    uv sync --locked --extra cpu --dev
+    just merge-checks-cpu
+
+[private]
+[parallel]
+merge-checks-cpu: merge-static-cpu ci-cpu merge-studio-cpu
+
+[private]
+merge-static-cpu: fast-check-cpu docstrings docs
+    uv run --no-sync python tools/guardrails.py
     uv run --no-sync python tools/build_wire_options.py --check
     uv run --no-sync python tools/build_wire_schemas.py --check
-    just docs studio-check ci test-cuda studio-verify
+
+[private]
+[env("RUSTUP_TOOLCHAIN", studio_toolchain)]
+merge-studio-cpu: studio-check-cpu
+    uv run --no-sync python tools/verify_studio.py --build
 
 surface-check:
     uv lock --check
