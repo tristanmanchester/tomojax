@@ -218,6 +218,7 @@ def test_align_reports_each_levels_placement_and_time():
 
 _PEAK_PROBE = """
 import json, sys
+from pathlib import Path
 import jax, jax.numpy as jnp, numpy as np
 import tomojax as tj
 from tomojax.alignment import AlignConfig
@@ -280,11 +281,18 @@ if cone:  # a circular orbit, magnification 1.5, the volume filling the beam
     geometry = tj.ConeGeometry(grid, detector, angles, tj.ConeBeam(3 * n, 4.5 * n))
 else:
     geometry = tj.LaminographyGeometry(grid, detector, angles, tilt=-30)
-rng = np.random.default_rng(1)
-volume = rng.uniform(0, 1, (nz, n, n)).astype(np.float32)
-with jax.default_device(jax.devices("cpu")[0]):
-    projections = np.array(tj.project(geometry, volume))
-projections += rng.normal(0, 0.01, projections.shape).astype(np.float32)
+# These projections are prepared on the CPU. Identical levels and refinements
+# share their bytes; each allocator measurement still starts in a fresh process.
+path = Path(sys.argv[9])
+if path.exists():
+    projections = np.load(path)
+else:
+    rng = np.random.default_rng(1)
+    volume = rng.uniform(0, 1, (nz, n, n)).astype(np.float32)
+    with jax.default_device(jax.devices("cpu")[0]):
+        projections = np.array(tj.project(geometry, volume))
+    projections += rng.normal(0, 0.01, projections.shape).astype(np.float32)
+    np.save(path, projections)
 nominal = np.asarray(stack_view_poses(geometry, views))
 frames = cone_frames(geometry)
 seen["cone"] = frames is not None
@@ -293,7 +301,12 @@ print(json.dumps(seen))
 """
 
 
-def _level_peak(*shape, geometry="laminography", stage="level", motion="independent"):
+@pytest.fixture(scope="module")
+def peak_inputs(tmp_path_factory):
+    return tmp_path_factory.mktemp("peak-inputs")
+
+
+def _level_peak(peak_inputs, *shape, geometry="laminography", stage="level", motion="independent"):
     """A one-level fit's own device peak and its plan, in a fresh process on the GPU.
 
     ``stage`` "fine" measures the second of two levels, started from the first's volume;
@@ -305,7 +318,8 @@ def _level_peak(*shape, geometry="laminography", stage="level", motion="independ
     import sys
 
     env = {**os.environ, "PYTHONWARNINGS": "ignore", "JAX_PLATFORMS": "cuda,cpu"}
-    argv = [sys.executable, "-c", _PEAK_PROBE, *map(str, shape), geometry, stage, motion]
+    path = peak_inputs / f"{geometry}-{'-'.join(map(str, shape))}.npy"
+    argv = [sys.executable, "-c", _PEAK_PROBE, *map(str, shape), geometry, stage, motion, str(path)]
     run = subprocess.run(argv, check=True, capture_output=True, text=True, env=env)
     return json.loads(run.stdout.strip().splitlines()[-1])
 
@@ -326,10 +340,10 @@ def _assert_the_plan_is_the_peak(m):
 @pytest.mark.gpu
 @pytest.mark.fresh_gpu  # the probe's process needs the device's room, not what this one holds
 @pytest.mark.parametrize("geometry", ["laminography", "cone"])
-def test_the_plan_covers_a_levels_own_peak_and_not_much_more(geometry):
+def test_the_plan_covers_a_levels_own_peak_and_not_much_more(geometry, peak_inputs):
     # Where the volume dominates the Schur solve is the largest transient; the cone projector's
     # temporaries are its own.
-    m = _level_peak(192, 128, 256, 160, 480, geometry=geometry)
+    m = _level_peak(peak_inputs, 192, 128, 256, 160, 480, geometry=geometry)
     assert m["cone"] == (geometry == "cone")
     assert max(m["transients"], key=m["transients"].get) == "schur"
     _assert_the_plan_is_the_peak(m)
@@ -337,22 +351,22 @@ def test_the_plan_covers_a_levels_own_peak_and_not_much_more(geometry):
 
 @pytest.mark.gpu
 @pytest.mark.fresh_gpu
-def test_the_plan_takes_the_larger_transient_where_the_prior_dominates():
+def test_the_plan_takes_the_larger_transient_where_the_prior_dominates(peak_inputs):
     # For smooth motion on 8000 views the spline factor outweighs the Schur solve. They never
     # run together, so the plan takes the larger of the two, not their sum (summed, K11
     # 67208's fine level sent j to the host for nothing, +10%).
-    m = _level_peak(32, 21, 64, 48, 8000, motion="smooth")
+    m = _level_peak(peak_inputs, 32, 21, 64, 48, 8000, motion="smooth")
     assert max(m["transients"], key=m["transients"].get) == "prior"
     _assert_the_plan_is_the_peak(m)
 
 
 @pytest.mark.gpu
 @pytest.mark.fresh_gpu
-def test_a_level_started_from_a_coarser_levels_volume_plans_its_peak_the_same_way():
+def test_a_level_started_from_a_coarser_levels_volume_plans_its_peak_the_same_way(peak_inputs):
     # The level upsamples the coarser level's volume into its own start volume, a program
     # compiled into it whose temporaries the plan counts; the coarse volume is the caller's
     # and alive throughout, so nothing the setup measured is freed before the peak.
-    m = _level_peak(192, 128, 256, 160, 480, stage="fine")
+    m = _level_peak(peak_inputs, 192, 128, 256, 160, 480, stage="fine")
     assert m["transients"]["start"] > 0
     _assert_the_plan_is_the_peak(m)
 
@@ -360,10 +374,10 @@ def test_a_level_started_from_a_coarser_levels_volume_plans_its_peak_the_same_wa
 @pytest.mark.gpu
 @pytest.mark.fresh_gpu
 @pytest.mark.parametrize("geometry", ["laminography", "cone"])
-def test_the_refinement_plans_its_own_peak_the_same_way(geometry):
+def test_the_refinement_plans_its_own_peak_the_same_way(geometry, peak_inputs):
     # The pose refinement holds the data and its precision and runs its own programs on the
     # level's volume: its plan is what its setup measures in use, its largest compiled
     # transient and that one chunk, like a level's.
-    m = _level_peak(192, 128, 256, 160, 480, geometry=geometry, stage="refinement")
+    m = _level_peak(peak_inputs, 192, 128, 256, 160, 480, geometry=geometry, stage="refinement")
     assert m["cone"] == (geometry == "cone")
     _assert_the_plan_is_the_peak(m)
