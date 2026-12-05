@@ -40,6 +40,8 @@ pub(crate) enum Cell {
     /// Only trials of a part of the scan exist, the largest in words.
     Part(String),
     NotMade,
+    /// The scan's recipe does not make a result of this name.
+    NotInRecipe,
 }
 
 impl AppState {
@@ -108,7 +110,10 @@ impl AppState {
         name: &str,
         keys: &HashMap<String, String>,
     ) -> Cell {
-        let (Some(key), Some(project)) = (keys.get(name), &self.project) else {
+        let Some(key) = keys.get(name) else {
+            return Cell::NotInRecipe;
+        };
+        let Some(project) = &self.project else {
             return Cell::NotMade;
         };
         let doc = &project.document;

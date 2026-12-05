@@ -81,6 +81,31 @@ if [ ! -f "$TOMOJAX_TEST_ARRAY_ROOT/cancel" ]; then echo "324_1|$name|PENDING|Pr
     );
 }
 
+#[test]
+fn a_scan_outside_a_series_stages_for_an_array() {
+    // Overview runs each scan's recipe as one array; those scans belong to no series.
+    let root = tempfile::tempdir().unwrap();
+    let service = Service::new(
+        Launcher::Slurm,
+        "python".into(),
+        root.path().join("worker"),
+        &[],
+        Arc::new(Detached),
+        Arc::new(|_| panic!()),
+    )
+    .unwrap();
+    let directory = root.path().join("jobs").join("scan");
+    let script =
+        [json!({"id":"scan.r","command":{"type":"run","operation":{"type":"reconstruct"}}})];
+    let command: tomojax_jobs::commands::Command = serde_json::from_value(
+        json!({"type":"stage_array_task","series":null,"directory":directory,"script":script}),
+    )
+    .unwrap();
+    command.execute(&service, |p| Ok(p.to_owned())).unwrap();
+    assert!(directory.join("script.jsonl").exists());
+    assert!(!directory.join("series.json").exists());
+}
+
 fn exercise(root: &Path) {
     let service = Service::new(
         Launcher::Slurm,

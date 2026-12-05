@@ -136,7 +136,7 @@ impl AppState {
             fields.insert("kind".into(), edit.kind.clone().into());
         }
         let number = |text: &rune::TextEdit| text.text.trim().parse::<f64>().ok();
-        let values: &[(&str, &rune::TextEdit)] = match edit.kind.as_str() {
+        let values: &[(&str, &rune::TextEdit)] = match edit.shown(recorded_geometry(scan)) {
             "lamino" => &[("tilt", &edit.tilt)],
             "cone" => &[
                 ("source_to_axis", &edit.source_to_axis),
@@ -231,11 +231,9 @@ fn geometry_edit(scan: &Asset) -> GeometryEdit {
     };
     GeometryEdit {
         scan: scan.id.clone(),
-        kind: geometry["kind"]
-            .as_str()
-            .or_else(|| recorded_geometry(scan))
-            .unwrap_or_default()
-            .to_owned(),
+        // Only the person's own choice: what the file records is shown, not chosen, so a
+        // later reading of the file is never taken for a choice nobody made.
+        kind: geometry["kind"].as_str().unwrap_or_default().to_owned(),
         tilt: text("tilt"),
         source_to_axis: text("source_to_axis"),
         source_to_detector: text("source_to_detector"),

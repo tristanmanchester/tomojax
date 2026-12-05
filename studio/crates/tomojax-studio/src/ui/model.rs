@@ -136,7 +136,7 @@ pub const COMPARE_SLOT: u32 = 20;
 pub struct GeometryEdit {
     /// The scan the fields describe.
     pub scan: String,
-    /// "parallel", "cone" or "lamino".
+    /// "parallel", "cone" or "lamino", as the person chose it; empty until they choose.
     pub kind: String,
     /// Tilt of the rotation axis in degrees, for laminography.
     pub tilt: TextEdit,
@@ -145,6 +145,18 @@ pub struct GeometryEdit {
     pub source_to_detector: TextEdit,
     /// The column typed to pin as the centre of rotation.
     pub centre: TextEdit,
+}
+
+impl GeometryEdit {
+    /// The geometry the scan runs with: the person's choice, or else what its file records
+    /// (`recorded`), or nothing when the file records none.
+    pub fn shown<'a>(&'a self, recorded: Option<&'a str>) -> &'a str {
+        if self.kind.is_empty() {
+            recorded.unwrap_or_default()
+        } else {
+            &self.kind
+        }
+    }
 }
 
 pub struct UiState {

@@ -26,6 +26,12 @@
 - Joint alignment compiles its projection linearization, small pose solves, image curvature, and refinement anchor before placing the scan on the GPU, keeping first-time compilation within the alignment memory plan. It also bins raw projections on the device as they are corrected, reuses the working volume across view batches on CUDA fits, distributes cubic backprojection by voxel slab on larger fits, and can use a second GPU during linearization, line search, and pose refinement.
 - Worker jobs can keep flat calibrations, per-row ring fits, rejected views, and fitted alignments across runs (`open.fit_directory`), letting trials and whole-volume runs share fits through their last common step. Recipe results record their scan, steps, selected slices, alignment findings, devices, resources, and run times under `made` in the file metadata. `plan` supports multi-branch recipes, reporting per-branch and peak host and single-GPU memory directly from acquisition headers without reading detector pixels.
 - Worker `submit` accepts `session: true` to run a job in the session executor, and script lines marked `"publish": true` publish separate results listed under `results` in the receipt. Studio jobs pass their reserved GPUs to FISTA and CGLS (keeping explicit device choices) and write side views for large published volumes.
+- **Overview**'s **Run** in the queue sends scans that belong to no series; before, every such run failed at once with "invalid type: null, expected a string".
+- **Overview** shows a dash where a scan's recipe makes no result of that column, counts each scan's results from its own recipe, and says when what is left is still being made.
+- Lengths read in the prefix people use: voxels of 0.54 µm, a 20 µm scale bar and slice positions in the pixels' unit, in place of 5.400e-4 mm.
+- Before the file is read, **What was read** says the geometry in the file is not read yet, and the geometry it shows is not taken as your choice.
+- A run's status line no longer repeats a step's words ("Aligning · Aligning").
+- `tomojax-studio --no-window` takes `--size` and `--scale` as `--snap` does, so agents' pictures come at the size asked.
 
 ## 1.0.0rc16 (2026-12-01)
 

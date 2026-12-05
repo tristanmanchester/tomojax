@@ -49,3 +49,45 @@ fn a_run_that_failed_for_want_of_a_geometry_says_so_plainly() {
     );
     assert!(!words.contains("geometry="), "{words}");
 }
+
+/// A scan shown before its file is read, and then read as recording no geometry, has none
+/// chosen for it: what was shown meanwhile is not taken for the person's choice.
+#[test]
+fn a_geometry_shown_before_the_file_is_read_is_not_taken_for_a_choice() {
+    use crate::app::scan_facts::geometry_missing;
+    let (_dir, mut state) = scans_state();
+    let id = state.model.active_asset.clone().unwrap();
+    state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .asset_mut(&id)
+        .unwrap()
+        .inspection = serde_json::Value::Null;
+    let mut rt = runtime(state, (1540., 1100.));
+    rt.update(|s, _| {
+        s.poll();
+    });
+    rt.frame(1. / 60.);
+    // TomoJAX's reading arrives: the file records no rotation axis.
+    rt.update(|s, _| {
+        s.project
+            .as_mut()
+            .unwrap()
+            .document
+            .asset_mut(&id)
+            .unwrap()
+            .take_inspection(serde_json::json!({"loading": {"geometry": "not_recorded"}}));
+        s.poll();
+    });
+    rt.frame(1. / 60.);
+    let scan = rt.state.page_scan().unwrap().clone();
+    assert!(
+        scan.load_settings()["geometry"]["kind"].is_null(),
+        "{}",
+        scan.load
+    );
+    assert!(geometry_missing(&scan).is_some());
+    assert_eq!(rt.state.ui.geometry.kind, "");
+}

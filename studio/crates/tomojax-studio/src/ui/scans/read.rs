@@ -124,7 +124,12 @@ fn file_facts(scan: &crate::project::Asset) -> El {
     facts
         .child(property(
             "Geometry in the file",
-            recorded_geometry(scan).map_or("Not recorded", geometry_name),
+            // Until TomoJAX has read the file, nothing is known of what it records.
+            if scan.inspection.is_null() {
+                "Not read yet"
+            } else {
+                recorded_geometry(scan).map_or("Not recorded", geometry_name)
+            },
         ))
         .child(property_wrap("File", scan.path.to_string()))
 }
@@ -135,6 +140,7 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
     let recorded = recorded_geometry(scan);
     let unit = pixel_unit(scan);
     let edit = &state.ui.geometry;
+    let shown = edit.shown(recorded);
     let editable = scan.kind != "simulation";
     let mut kinds = row()
         .key("geometry-kind")
@@ -145,12 +151,12 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
         kinds = kinds.child(choice(
             &format!("geometry-{kind}"),
             geometry_name(kind),
-            edit.kind == kind,
+            shown == kind,
             editable,
             UiAction::SetGeometryKind(kind.to_owned()),
         ));
     }
-    let hint = if Some(edit.kind.as_str()) == recorded {
+    let hint = if Some(shown) == recorded {
         "From the file"
     } else {
         ""
@@ -160,12 +166,12 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
         geometry = geometry.child(help(
             "A simulated scan keeps the geometry it was made with.",
         ));
-    } else if edit.kind.is_empty() && recorded.is_none() {
+    } else if shown.is_empty() {
         geometry = geometry.child(help(
             "The file doesn't say how this scan was taken. Choose its geometry to run it.",
         ));
     }
-    match edit.kind.as_str() {
+    match shown {
         "lamino" => {
             let needed = missing.is_some();
             let mut tilt = field_hint(

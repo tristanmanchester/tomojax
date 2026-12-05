@@ -18,18 +18,54 @@ pub fn unit_name(unit: &str) -> &str {
     }
 }
 
-/// A slice position as people read it: `view = 22.5°`, `z = 0.5 scan unit`. An index position
-/// returns `None` because the slice counter already shows it.
-pub fn coordinate(name: &str, value: f64, unit: &str) -> Option<String> {
-    let value = compact_number(value);
+/// The metric lengths a file names, as metres per unit.
+fn metres(unit: &str) -> Option<f64> {
+    Some(match unit {
+        "m" => 1.,
+        "mm" => 1e-3,
+        "um" | "µm" | "μm" | "micron" => 1e-6,
+        "nm" => 1e-9,
+        _ => return None,
+    })
+}
+
+/// Metric lengths in the largest prefix that keeps `largest` at 0.1 or more, as people write
+/// pixel sizes: 0.00054 mm reads 0.54 µm, 0.02 mm reads 20 µm. Other units come back unchanged.
+pub fn length_scale(largest: f64, unit: &str) -> (f64, &str) {
+    let Some(per_unit) = metres(unit).filter(|_| largest != 0.) else {
+        return (1., unit_name(unit));
+    };
+    let metres = largest.abs() * per_unit;
+    let (name, size) = [("m", 1.), ("mm", 1e-3), ("µm", 1e-6), ("nm", 1e-9)]
+        .into_iter()
+        .find(|(_, size)| metres >= 0.1 * size)
+        .unwrap_or(("nm", 1e-9));
+    (per_unit / size, name)
+}
+
+/// A length as people read it: `0.54 µm`, `12 mm`, `3.5 px`.
+pub fn length(value: f64, unit: &str) -> String {
+    let (scale, name) = length_scale(value, unit);
+    format!("{} {name}", compact_number(value * scale))
+        .trim_end()
+        .to_owned()
+}
+
+/// A slice position as people read it: `view = 22.5°`, `z = 0.5 scan unit`, `z = 146 µm`.
+/// A metric length takes its prefix from the pixel `pitch`, so it keeps one unit as the slice
+/// moves. An index position returns `None` because the slice counter already shows it.
+pub fn coordinate(name: &str, value: f64, unit: &str, pitch: f64) -> Option<String> {
     match unit {
         "index" => None,
-        "degree" => Some(format!("{name} = {value}°")),
-        unit => Some(
-            format!("{name} = {value} {}", unit_name(unit))
-                .trim_end()
-                .to_owned(),
-        ),
+        "degree" => Some(format!("{name} = {}°", compact_number(value))),
+        unit => {
+            let (scale, unit) = length_scale(pitch, unit);
+            Some(
+                format!("{name} = {} {unit}", compact_number(value * scale))
+                    .trim_end()
+                    .to_owned(),
+            )
+        }
     }
 }
 

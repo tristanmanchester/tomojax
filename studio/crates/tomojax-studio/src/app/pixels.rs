@@ -428,7 +428,14 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
         quality: plane
             .fixed
             .iter()
-            .filter_map(|fixed| crate::ui::coordinate(&fixed.name, fixed.coordinate, &fixed.unit))
+            .filter_map(|fixed| {
+                crate::ui::coordinate(
+                    &fixed.name,
+                    fixed.coordinate,
+                    &fixed.unit,
+                    plane.axes[0].spacing,
+                )
+            })
             .chain([
                 plane.domain.replace('_', " "),
                 if visible.stride == 1 {

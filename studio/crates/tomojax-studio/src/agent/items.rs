@@ -65,10 +65,10 @@ pub(crate) fn items(state: &AppState) -> String {
     out.push_str(&format!("\nRecipes ({})\n", doc.recipes.len()));
     for recipe in &doc.recipes {
         out.push_str(&format!(
-            "- {} · {} steps · makes {} results {}\n",
+            "- {} · {} · makes {} {}\n",
             recipe.name,
-            recipe.steps.len(),
-            recipe.combinations().len(),
+            crate::app::agent_panel::plural(recipe.steps.len(), "step"),
+            crate::app::agent_panel::plural(recipe.combinations().len(), "result"),
             link(Target::Recipe {
                 id: recipe.id.clone(),
                 step: None,

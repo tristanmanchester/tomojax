@@ -22,24 +22,31 @@ pub(crate) fn page(state: &AppState) -> El {
     let scans = state.overview_scans();
     let columns = state.overview_columns(&scans);
     let looks = state.needs_a_look(&scans);
-    let made = scans
+    // Each scan counts the results its own recipe makes.
+    let (made, making, makes) = scans
         .iter()
         .filter_map(|id| project.document.asset(id))
         .map(|scan| {
             let keys = state.overview_keys(scan);
-            columns
+            let cells: Vec<_> = keys
+                .keys()
+                .map(|name| state.overview_cell(scan, name, &keys))
+                .collect();
+            let made = cells.iter().filter(|c| matches!(c, Cell::Ready(_))).count();
+            let making = cells
                 .iter()
-                .filter(|name| matches!(state.overview_cell(scan, name, &keys), Cell::Ready(_)))
-                .count()
+                .filter(|c| matches!(c, Cell::Making(_)))
+                .count();
+            (made, making, keys.len())
         })
-        .sum::<usize>();
+        .fold((0, 0, 0), |(a, b, c), (d, e, f)| (a + d, b + e, c + f));
     let ticked = matches!(state.ticked(), crate::app::compare::Ticked::Scans(_));
     let subtitle = format!(
         "{} {}scan{} · {made} of {} whole-scan results made{}",
         scans.len(),
         if ticked { "ticked " } else { "" },
         if scans.len() == 1 { "" } else { "s" },
-        scans.len() * columns.len(),
+        makes,
         match looks.len() {
             0 => String::new(),
             1 => " · 1 needs a look".into(),
@@ -57,7 +64,7 @@ pub(crate) fn page(state: &AppState) -> El {
                 .child(strong(&project.document.name, 24., ink()))
                 .child(label(subtitle, 12.5, muted())),
         )
-        .child(run_card(state));
+        .child(run_card(state, making));
     if scans.is_empty() {
         page = page.child(help("Add scans to the project to see them here."));
     } else {
@@ -78,7 +85,8 @@ pub(crate) fn page(state: &AppState) -> El {
 }
 
 /// The sentence that runs everything not yet made, and what it would make.
-fn run_card(state: &AppState) -> El {
+/// `making` counts the results already being made, which Run leaves alone.
+fn run_card(state: &AppState, making: usize) -> El {
     let place = state.ui.overview_place;
     let mut places = row().gap(6.).flex_wrap();
     for (choice, words) in [
@@ -102,6 +110,13 @@ fn run_card(state: &AppState) -> El {
     let preview = state.overview_preview();
     let array = place == Where::Queue && state.launcher() == Some("slurm");
     let (summary, ready) = match &preview {
+        Ok((0, _, _)) if making > 0 => (
+            format!(
+                "Nothing new to make: {} still being made.",
+                crate::app::agent_panel::plural(making, "result")
+            ),
+            false,
+        ),
         Ok((0, _, _)) => ("Everything here is made already.".to_owned(), false),
         Ok((results, scans, bytes)) => (
             format!(
@@ -381,6 +396,9 @@ fn cell(
             .wrap(),
         Cell::Part(words) => label(words, 12., muted()).key(key),
         Cell::NotMade => label("Not made", 12., muted()).key(key),
+        Cell::NotInRecipe => label("—", 12., muted())
+            .key(key)
+            .help("Not in this scan's recipe"),
     }
 }
 

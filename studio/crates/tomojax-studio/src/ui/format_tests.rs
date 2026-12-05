@@ -1,5 +1,7 @@
 //! The plain-language formatters for positions and file sizes.
-use super::{coordinate, files::file_size, forms::split_headline, platform_name, time_left};
+use super::{
+    coordinate, files::file_size, forms::split_headline, length, platform_name, time_left,
+};
 
 #[test]
 fn time_left_reads_in_the_largest_whole_unit() {
@@ -12,17 +14,44 @@ fn time_left_reads_in_the_largest_whole_unit() {
 #[test]
 fn slice_positions_drop_padding_and_name_units() {
     assert_eq!(
-        coordinate("view", 22.5, "degree").as_deref(),
+        coordinate("view", 22.5, "degree", 1.).as_deref(),
         Some("view = 22.5°")
     );
     assert_eq!(
-        coordinate("z", 0.5, "scan_length").as_deref(),
+        coordinate("z", 0.5, "scan_length", 1.).as_deref(),
         Some("z = 0.5 scan unit")
     );
-    assert_eq!(coordinate("y", -3., "1").as_deref(), Some("y = -3"));
-    assert_eq!(coordinate("u", 2., "unspecified").as_deref(), Some("u = 2"));
+    assert_eq!(coordinate("y", -3., "1", 1.).as_deref(), Some("y = -3"));
+    assert_eq!(
+        coordinate("u", 2., "unspecified", 1.).as_deref(),
+        Some("u = 2")
+    );
     // The slice counter already shows an index position.
-    assert_eq!(coordinate("view", 4., "index"), None);
+    assert_eq!(coordinate("view", 4., "index", 1.), None);
+    // A position keeps the prefix its pixels read in, wherever the slice is.
+    assert_eq!(
+        coordinate("z", 0.00027, "mm", 0.00054).as_deref(),
+        Some("z = 0.27 µm")
+    );
+    assert_eq!(
+        coordinate("z", 0.146, "mm", 0.00054).as_deref(),
+        Some("z = 146 µm")
+    );
+    assert_eq!(
+        coordinate("z", 0., "mm", 0.00054).as_deref(),
+        Some("z = 0 µm")
+    );
+}
+
+#[test]
+fn metric_lengths_read_in_a_prefix_people_use() {
+    assert_eq!(length(0.00054, "mm"), "0.54 µm");
+    assert_eq!(length(0.02, "mm"), "20 µm");
+    assert_eq!(length(12., "mm"), "12 mm");
+    assert_eq!(length(2500., "mm"), "2.5 m");
+    assert_eq!(length(0.0000005, "mm"), "0.5 nm");
+    assert_eq!(length(3.5, "pixel"), "3.5 px");
+    assert_eq!(length(0.5, "scan_length"), "0.5 scan unit");
 }
 
 #[test]
