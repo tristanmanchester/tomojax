@@ -91,3 +91,22 @@ fn a_geometry_shown_before_the_file_is_read_is_not_taken_for_a_choice() {
     assert!(geometry_missing(&scan).is_some());
     assert_eq!(rt.state.ui.geometry.kind, "");
 }
+
+/// Before TomoJAX has read a scan's file, nothing is known of its geometry: none is shown
+/// as the file's or chosen, and a run leaves it to TomoJAX's reading of the file.
+#[test]
+fn a_scan_not_read_yet_shows_no_geometry_as_the_files() {
+    use crate::app::scan_facts::{geometry_missing, recorded_geometry};
+    let (_dir, mut state) = scans_state();
+    let id = state.model.active_asset.clone().unwrap();
+    let doc = &mut state.project.as_mut().unwrap().document;
+    doc.asset_mut(&id).unwrap().inspection = serde_json::Value::Null;
+    let mut rt = runtime(state, (1540., 1100.));
+    rt.frame(1. / 60.);
+    let scan = rt.state.page_scan().unwrap().clone();
+    assert_eq!(recorded_geometry(&scan), None);
+    assert_eq!(geometry_missing(&scan), None);
+    assert_eq!(rt.state.ui.geometry.shown(None), "");
+    let read = find(&rt, "load-facts").text.unwrap_or_default();
+    assert!(!read.contains("From the file"), "{read}");
+}

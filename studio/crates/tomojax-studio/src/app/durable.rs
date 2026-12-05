@@ -38,6 +38,18 @@ impl AppState {
         self.jobs.observed.contains(id)
     }
 
+    /// A live job of a connection's project that Studio has not heard of since it opened
+    /// the project or lost the connection: what it holds of it is only what it last saw.
+    pub(crate) fn job_unconfirmed(&self, job: &project::Job) -> bool {
+        self.remote_project().is_some()
+            && matches!(
+                job.status,
+                JobStatus::Queued | JobStatus::Running | JobStatus::Paused
+            )
+            && job.script.as_ref().is_some_and(|s| s.seen.is_some())
+            && (self.data_offline() || !self.job_seen(&job.id))
+    }
+
     pub(crate) fn launcher(&self) -> Option<&str> {
         match &self.engine.as_ref()?.ready()?.peer {
             crate::protocol::Peer::Worker { jobs, .. } => jobs.as_str(),
@@ -643,16 +655,23 @@ impl AppState {
             .find(|j| j.id == id)
             .ok_or("Job no longer in project")?;
         let mut job = j.resubmit();
-        let mut script = Script::build(
-            &job,
-            self.live.enabled(),
-            j.script
-                .as_ref()
-                .map(|s| s.options.clone())
-                .unwrap_or_default(),
-            None,
-        )?;
-        script.resources = j.script.as_ref().and_then(|s| s.resources.clone());
+        // A recipe's run comes back with its own script; other jobs build theirs again.
+        let mut script = match job.script.take() {
+            Some(script) => script,
+            None => {
+                let mut script = Script::build(
+                    &job,
+                    self.live.enabled(),
+                    j.script
+                        .as_ref()
+                        .map(|s| s.options.clone())
+                        .unwrap_or_default(),
+                    None,
+                )?;
+                script.resources = j.script.as_ref().and_then(|s| s.resources.clone());
+                script
+            }
+        };
         let operation = script
             .lines
             .get_mut(checkpoint.line)

@@ -1853,3 +1853,57 @@ fn overview_lists_every_scan_and_says_which_need_a_look() {
     }
     assert_eq!(state.overview_scans(), scans[..2]);
 }
+
+#[test]
+fn a_binned_result_is_sized_on_its_binned_grid() {
+    use studio_core::recipe::{expand::Planned, record::MadeStep, run::Extent};
+    let axis = |name: &str| json!({"name":name,"frame":"detector","unit":"pixel","coordinates":{"type":"uniform","origin":0.,"spacing":1.}});
+    let mut scan = Asset::input("/data/raw.nxs".into(), false);
+    scan.arrays.insert(
+        "projections".into(),
+        serde_json::from_value(json!({
+            "shape":[8000,2160,2560], "dtype":"<f4", "unit":"1", "domain":"counts",
+            "storage":{"type":"npy","path":"/data/raw.npy"},
+            "axes":[axis("view"), axis("v"), axis("u")],"fixed":[],"columns":[]
+        }))
+        .unwrap(),
+    );
+    let step = |operation: &str, settings| MadeStep {
+        operation: operation.into(),
+        way: String::new(),
+        settings,
+    };
+    let planned = |steps, extent| Planned {
+        line: "job.r".into(),
+        key: "k".into(),
+        name: "FISTA".into(),
+        path: "/results/FISTA.nxs".into(),
+        steps,
+        extent,
+        stopped_after: None,
+        found_by: vec![],
+        asset: None,
+    };
+    let binned = vec![
+        step("flat_dark", json!({"binning": 8})),
+        step("reconstruct", json!({"method": "fista"})),
+    ];
+    // 320 × 320 × 270 values of four bytes: about 111 MB, not the 57 GB of the full grid.
+    assert_eq!(
+        crate::app::scans::result_bytes(&scan, &planned(binned.clone(), Extent::Whole)),
+        Some(4 * 270 * 320 * 320)
+    );
+    // A trial's slices count on the binned grid.
+    assert_eq!(
+        crate::app::scans::result_bytes(&scan, &planned(binned, Extent::Middle { count: 5 })),
+        Some(4 * 5 * 320 * 320)
+    );
+    let cropped = vec![
+        step("crop", json!({"rows": [100, 300], "cols": [0, 1000]})),
+        step("reconstruct", json!({})),
+    ];
+    assert_eq!(
+        crate::app::scans::result_bytes(&scan, &planned(cropped, Extent::Whole)),
+        Some(4 * 200 * 1000 * 1000)
+    );
+}

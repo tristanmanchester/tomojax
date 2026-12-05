@@ -160,7 +160,8 @@ pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
         .as_str()
         .or_else(|| recorded_geometry(scan))
     else {
-        return Some(
+        // A file not read yet is read as the run opens it, and TomoJAX takes what it records.
+        return records_no_geometry(scan).then_some(
             "Choose the scan's geometry under What was read. Its file does not record one, and aligning and reconstructing need it.",
         );
     };
@@ -184,17 +185,21 @@ pub(crate) fn pinned_column(scan: &Asset) -> Option<f64> {
     Some((columns as f64 - 1.) / 2. - offset / pitch)
 }
 
-/// The geometry a scan's file records: "parallel", "cone" or "lamino", or `None` when
-/// TomoJAX found that the file records no rotation axis or pixel scale. TomoJAX then needs
-/// the geometry declared before it aligns or reconstructs the scan, so nothing assumes one
-/// on the user's behalf.
-pub(crate) fn recorded_geometry(scan: &Asset) -> Option<&str> {
-    let inspection = &scan.inspection;
-    if inspection
+/// Whether TomoJAX read the scan's file and found no rotation axis or pixel scale in it.
+/// It then needs the geometry declared before it aligns or reconstructs the scan, so
+/// nothing assumes one on the user's behalf.
+pub(crate) fn records_no_geometry(scan: &Asset) -> bool {
+    scan.inspection
         .pointer("/loading/geometry")
         .and_then(Value::as_str)
         == Some("not_recorded")
-    {
+}
+
+/// The geometry a scan's file records: "parallel", "cone" or "lamino", or `None` until
+/// TomoJAX has read the file, or when it records none.
+pub(crate) fn recorded_geometry(scan: &Asset) -> Option<&str> {
+    let inspection = &scan.inspection;
+    if inspection.is_null() || records_no_geometry(scan) {
         return None;
     }
     Some(

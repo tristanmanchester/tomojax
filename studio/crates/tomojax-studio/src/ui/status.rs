@@ -40,7 +40,7 @@ impl<'a> Work<'a> {
                 );
             }
             line_view = line_view.child(number(task_count(task), 11., muted()));
-            if let Some(eta) = task.eta {
+            if let Some(eta) = task.left() {
                 line_view =
                     line_view.child(label(format!("{} left", time_left(eta)), 11., muted()));
             }
@@ -132,7 +132,7 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
             .as_ref()
             .and_then(|p| p.document.jobs.iter().find(|j| j.id == job.id))
             .and_then(|j| j.telemetry.current());
-        let step = if job.stage.is_empty() {
+        let step = if job.stage.is_empty() || job.unconfirmed {
             job.state_label
         } else {
             &job.stage

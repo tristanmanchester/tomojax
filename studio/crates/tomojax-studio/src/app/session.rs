@@ -185,6 +185,38 @@ impl AppState {
         }
     }
 
+    /// What a form that TomoJAX checks is waiting for while it cannot answer, in words that
+    /// say where and, when the person has to act, what to do.
+    pub(crate) fn tomojax_wait(&self) -> String {
+        let name = self.remote_project().unwrap_or("the connection");
+        match self.session_waiting() {
+            Some(SessionWait::Idle | SessionWait::Starting) => {
+                format!("Starting TomoJAX on {name}…")
+            }
+            Some(SessionWait::Queued(job)) => {
+                format!("Waiting for Slurm to start the session on {name} (job {job})…")
+            }
+            Some(SessionWait::Restarting) => format!("Restarting the session on {name}…"),
+            Some(SessionWait::Stopped) => {
+                format!("No TomoJAX session is running on {name}. Start one to go on.")
+            }
+            Some(SessionWait::Failed(_)) => format!(
+                "The session on {name} did not start. Start it again once its reason, shown under {name} at the top, is fixed."
+            ),
+            None => "Waiting for TomoJAX".into(),
+        }
+    }
+
+    /// Whether the person has to start the session for a form to go on: it stopped, or
+    /// failed to start, and Studio starts one again only when asked.
+    pub(crate) fn session_needs_start(&self) -> bool {
+        self.can_control_startup()
+            && matches!(
+                self.session_waiting(),
+                Some(SessionWait::Stopped | SessionWait::Failed(_))
+            )
+    }
+
     pub(super) fn session_startup(&mut self, enabled: bool) -> Result<(), String> {
         let engine = self.engine.as_mut().ok_or("The session is disconnected")?;
         engine.request(json!({"type":"session_startup","enabled":enabled}), None)?;

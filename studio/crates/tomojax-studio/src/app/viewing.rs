@@ -952,7 +952,9 @@ impl AppState {
                             simulated: a.simulated,
                             content: describing::content(a),
                             format: describing::file_format(&a.path.to_string(), a.folder),
-                            activity: describing::activity(&p.document.jobs, &a.id),
+                            activity: describing::activity(&p.document.jobs, &a.id, |j| {
+                                self.job_unconfirmed(j)
+                            }),
                             operation: if a.is_result() {
                                 p.document
                                     .jobs
@@ -968,15 +970,7 @@ impl AppState {
                     .collect()
             })
             .unwrap_or_default();
-        self.model.jobs = self
-            .project
-            .iter()
-            .flat_map(|p| {
-                p.document.jobs.iter().map(|job| {
-                    JobView::from_record(p, job, self.jobs.waiting.contains_key(&job.id))
-                })
-            })
-            .collect();
+        self.model.jobs = self.job_views();
         if let Some(project) = &self.project {
             self.ui.activity.observe(&project.document.jobs);
         }

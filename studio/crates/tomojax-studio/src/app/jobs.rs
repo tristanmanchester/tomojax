@@ -174,10 +174,33 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// The project's jobs as Activity and the status line show them.
+    pub(super) fn job_views(&self) -> Vec<JobView> {
+        let Some(p) = &self.project else {
+            return Vec::new();
+        };
+        p.document
+            .jobs
+            .iter()
+            .map(|job| {
+                let waiting = self.jobs.waiting.contains_key(&job.id);
+                JobView::from_record(p, job, waiting, self.job_unconfirmed(job))
+            })
+            .collect()
+    }
+}
+
 impl JobView {
-    pub(super) fn from_record(p: &Project, job: &Job, waiting: bool) -> Self {
+    pub(super) fn from_record(p: &Project, job: &Job, waiting: bool, unconfirmed: bool) -> Self {
         let script = job.script.as_ref();
-        let state_label = if job.status == JobStatus::Queued && waiting {
+        let state_label = if unconfirmed {
+            match job.status {
+                JobStatus::Queued => "Last seen queued",
+                JobStatus::Paused => "Last seen paused",
+                _ => "Last seen running",
+            }
+        } else if job.status == JobStatus::Queued && waiting {
             "Waiting to submit"
         } else if job.status == JobStatus::Queued && script.is_some_and(|s| s.seen.is_none()) {
             "Waiting for TomoJAX to confirm"
@@ -241,6 +264,7 @@ impl JobView {
                     .and_then(|s| s.checkpoint.as_ref())
                     .is_some_and(|c| c.usable),
             waiting,
+            unconfirmed,
             over_time_limit: over_time_limit(job),
         }
     }
@@ -253,7 +277,7 @@ fn over_time_limit(job: &Job) -> Option<String> {
     }
     let limit = f64::from(job.script.as_ref()?.resources.as_ref()?.time_minutes?) * 60.;
     let task = job.telemetry.current()?;
-    let left = task.eta?;
+    let left = task.left()?;
     // Task times count from when this attempt's request began running, so the latest of
     // them is how long the job has run; earlier requests are left out, which errs late.
     let ran = job

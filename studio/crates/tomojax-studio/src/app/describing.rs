@@ -22,12 +22,18 @@ pub(super) fn content(a: &Asset) -> &'static str {
     }
 }
 
-/// The latest job on an item, while it is queued, running or needs attention.
-pub(super) fn activity(jobs: &[Job], id: &str) -> Option<(JobStatus, Option<f32>)> {
+/// The latest job on an item, while it is queued, running or needs attention. A live job
+/// not yet confirmed since the project opened has no state to show until it is.
+pub(super) fn activity(
+    jobs: &[Job],
+    id: &str,
+    unconfirmed: impl Fn(&Job) -> bool,
+) -> Option<(JobStatus, Option<f32>)> {
     jobs.iter()
         .filter(|job| job.inputs.iter().any(|i| i.asset == id))
         .max_by_key(|job| job.submitted)
         .filter(|job| !matches!(job.status, JobStatus::Completed | JobStatus::Canceled))
+        .filter(|job| !unconfirmed(job))
         .map(|job| (job.status, job.progress))
 }
 

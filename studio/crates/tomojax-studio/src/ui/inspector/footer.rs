@@ -18,14 +18,12 @@ pub(super) fn footer(state: &AppState) -> El {
             );
             content = content.child(crate::ui::resources::queue(state, &state.ui.operation));
             if !available {
+                let wait;
                 let reason = if state.data_offline() {
                     "Not connected"
                 } else if !state.model.backend.ready {
-                    if state.model.backend.status.is_empty() {
-                        "Waiting for TomoJAX"
-                    } else {
-                        &state.model.backend.status
-                    }
+                    wait = state.tomojax_wait();
+                    &wait
                 } else if state.model.active().is_some_and(|asset| asset.missing) {
                     "Reconnect the scan's file to queue this."
                 } else if let Err(problem) = &resources {
@@ -37,6 +35,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 };
                 content = content.child(help(reason).key("queue-unavailable").role("status"));
             }
+            content = content.child(start_session(state));
             content = content.child(
                 action_button_icon(
                     "queue-operation",
@@ -59,7 +58,9 @@ pub(super) fn footer(state: &AppState) -> El {
             if let Some(op) = op {
                 content = content.child(crate::ui::resources::queue(state, op));
             }
-            content = content.child(crate::ui::export::submit(state));
+            content = content
+                .child(start_session(state))
+                .child(crate::ui::export::submit(state));
         }
         Workspace::Scans
         | Workspace::Recipes
@@ -70,4 +71,20 @@ pub(super) fn footer(state: &AppState) -> El {
         }
     }
     col().w_full().child(separator()).child(content)
+}
+
+/// The session's start, beside a form that cannot go on until the person starts it.
+fn start_session(state: &AppState) -> El {
+    if !state.session_needs_start() {
+        return el();
+    }
+    action_button(
+        "form-start-session",
+        "Start session",
+        false,
+        true,
+        UiAction::SessionStartup(true),
+    )
+    .w_full()
+    .h(32.)
 }

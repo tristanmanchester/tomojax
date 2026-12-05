@@ -281,10 +281,12 @@ fn activity_title(state: &AppState) -> String {
         .model
         .jobs
         .iter()
-        .filter(|j| j.status == crate::ui::model::JobStatus::Queued)
+        .filter(|j| !j.unconfirmed && j.status == crate::ui::model::JobStatus::Queued)
         .count();
     let running = state.model.active_jobs() - queued;
+    let checking = state.model.jobs.iter().any(|j| j.unconfirmed);
     match (running, queued) {
+        (0, 0) if checking => "Activity · checking".into(),
         (0, 0) => "Activity".into(),
         (running, 0) => format!("Activity · {running} running"),
         (0, queued) => format!("Activity · {queued} queued"),

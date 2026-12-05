@@ -13,6 +13,12 @@ pub struct Field {
 /// "Reconstruct", "Export", …), field, label, help.
 const SPECIFIC: &[(&str, &str, &str, &str)] = &[
     (
+        "Rings",
+        "views",
+        "Angle groups for the fit",
+        "The fit averages neighbouring views into about this many groups by angle. Every view is still corrected and kept. Leave blank to fit each view on its own, which is several times slower.",
+    ),
+    (
         "Open",
         "fit_directory",
         "Saved fits folder",
@@ -637,6 +643,13 @@ pub fn label(definition: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ring fit's grouping of views is not a choice of which views to keep.
+    #[test]
+    fn the_ring_fits_view_groups_do_not_read_as_dropping_views() {
+        assert_eq!(label("Rings", "views"), "Angle groups for the fit");
+        assert_eq!(label("Select", "views"), "Views to keep");
+    }
     use crate::protocol::SchemaCatalog;
     use serde_json::Value;
 

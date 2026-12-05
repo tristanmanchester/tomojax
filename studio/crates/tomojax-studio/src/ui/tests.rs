@@ -359,16 +359,17 @@ fn native_job_record_keeps_nested_progress_units_plots_and_critical_notes() {
             },
         );
     }
-    for step in 1..=2 {
+    // Two seconds a step since the first: nine steps to go are 18 s.
+    for step in 1..=3 {
         job.telemetry.apply(
             "run-1",
             &Progress::Advanced {
                 schema: 2,
                 task: 2,
-                time: step as f64,
+                time: 2. * step as f64,
                 done: step,
                 total: Some(12),
-                eta: Some(30.),
+                eta: None,
                 metrics: [
                     ("objective".into(), json!(1. / step as f64)),
                     ("pose_step_rms".into(), json!(0.01 * step as f64)),
@@ -383,7 +384,7 @@ fn native_job_record_keeps_nested_progress_units_plots_and_critical_notes() {
         &Progress::Paused {
             schema: 2,
             task: 2,
-            time: 2.,
+            time: 6.,
         },
     );
     job.telemetry.apply(
@@ -413,8 +414,8 @@ fn native_job_record_keeps_nested_progress_units_plots_and_critical_notes() {
         .filter_map(|element| element.text.as_deref())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("2 / 12 steps · paused"), "{text}");
-    assert!(text.contains("About 30 s left · paused"));
+    assert!(text.contains("3 / 12 steps · paused"), "{text}");
+    assert!(text.contains("About 18 s left · paused"), "{text}");
     assert!(text.contains("Recorded numerical warning"));
     for task in 1..=3 {
         find(&runtime, &format!("task-run-1-{task}"));
@@ -1398,7 +1399,10 @@ fn what_was_read_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
 #[test]
 fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     use crate::app::scan_facts::geometry_missing;
-    let (_dir, state) = scans_state();
+    let (_dir, mut state) = scans_state();
+    let id = state.model.active_asset.clone().unwrap();
+    let doc = &mut state.project.as_mut().unwrap().document;
+    doc.asset_mut(&id).unwrap().inspection = serde_json::json!({"geometry": {"type": "parallel"}});
     let mut rt = runtime(state, (1540., 1100.));
     let scan = |rt: &Runtime<AppState>| rt.state.page_scan().unwrap().clone();
     rt.update(|s, _| {

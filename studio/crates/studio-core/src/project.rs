@@ -764,6 +764,49 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_run_retried_submits_the_same_recipe_under_its_new_id() {
+        let mut old = Job::new(crate::recipe::RUN, json!({}), vec![]);
+        let id = old.id.clone();
+        old.script = Some(script::Script {
+            lines: vec![
+                json!({"id": format!("{id}.open"), "command": {"type": "open", "path": "/scan.nxs"}}),
+                json!({"id": format!("{id}.2-align"), "command": {"type": "run", "operation":
+                    {"type": "align", "fit": "center", "source":
+                        {"type": "member", "handle": format!("{id}.open"), "member": "self"}}}}),
+                json!({"id": format!("{id}.3-reconstruct"), "publish": true, "command": {"type": "run",
+                    "operation": {"type": "reconstruct", "path": "/results/Centre only.nxs",
+                        "source": {"type": "member", "handle": format!("{id}.2-align"), "member": "scan"}}}}),
+            ],
+            resources: Some(Default::default()),
+            seen: Some(4),
+            ..Default::default()
+        });
+        old.planned = vec![crate::recipe::expand::Planned {
+            line: format!("{id}.3-reconstruct"),
+            key: "k".into(),
+            name: "Centre only".into(),
+            path: "/results/Centre only.nxs".into(),
+            steps: vec![],
+            extent: Default::default(),
+            stopped_after: None,
+            found_by: vec![format!("{id}.2-align")],
+            asset: Some("made-before".into()),
+        }];
+        let new = old.resubmit();
+        let script = new.script.as_ref().expect("the recipe's script comes back");
+        let text = serde_json::to_string(&script.lines).unwrap();
+        assert!(!text.contains(&id), "{text}");
+        let same = serde_json::to_string(&old.script.as_ref().unwrap().lines)
+            .unwrap()
+            .replace(&id, &new.id);
+        assert_eq!(text, same);
+        assert!(script.resources.is_some() && script.seen.is_none());
+        assert_eq!(new.planned[0].line, format!("{}.3-reconstruct", new.id));
+        assert_eq!(new.planned[0].found_by, [format!("{}.2-align", new.id)]);
+        assert_eq!(new.planned[0].asset, None);
+    }
+
+    #[test]
     fn a_file_that_records_no_geometry_keeps_saying_so() {
         let mut scan = Asset::input("raw.nxs".into(), false);
         scan.take_inspection(

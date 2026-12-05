@@ -601,29 +601,77 @@ fn a_running_job_that_will_outlast_its_time_limit_says_so() {
     });
     job.script = Some(script);
     job.status = JobStatus::Running;
-    // Issue 33: two minutes in, the band pass reports about 20 hours left.
+    // Issue 33: four minutes in, the band pass takes a minute a row: about 36 hours left.
     for record in [
         json!({"event":"started","schema":2,"task":1,"time":0.,"parent":null,"name":"reconstruct","label":"Rows","total":2160,"unit":"rows"}),
-        json!({"event":"advanced","schema":2,"task":1,"time":120.,"done":2,"total":2160,"metrics":{},"eta":72000.}),
+        json!({"event":"advanced","schema":2,"task":1,"time":120.,"done":2,"total":2160,"metrics":{},"eta":null}),
+        json!({"event":"advanced","schema":2,"task":1,"time":240.,"done":4,"total":2160,"metrics":{},"eta":null}),
     ] {
         job.telemetry
             .apply("run", &serde_json::from_value(record).unwrap());
     }
     let project = state.project.as_ref().unwrap();
-    let said = JobView::from_record(project, &job, false)
+    let said = JobView::from_record(project, &job, false, false)
         .over_time_limit
         .unwrap();
     assert!(
-        said.contains("About 20 h left") && said.contains("1.0 h time limit in about 58 min"),
+        said.contains("About 36 h left") && said.contains("1.0 h time limit in about 56 min"),
         "{said}"
     );
-    // Five minutes left with 58 to go is fine; so is a job with no time limit.
+    // Seconds left with 55 minutes to go is fine; so is a job with no time limit.
     job.telemetry.apply(
         "run",
-        &serde_json::from_value(json!({"event":"advanced","schema":2,"task":1,"time":121.,"done":2100,"total":2160,"metrics":{},"eta":300.})).unwrap(),
+        &serde_json::from_value(json!({"event":"advanced","schema":2,"task":1,"time":300.,"done":2100,"total":2160,"metrics":{},"eta":null})).unwrap(),
     );
     assert_eq!(
-        JobView::from_record(project, &job, false).over_time_limit,
+        JobView::from_record(project, &job, false, false).over_time_limit,
         None
     );
+}
+
+/// A connection's job last seen running, in a project opened again before Studio has heard
+/// of it, reads as last seen running: Slurm may have ended it meanwhile.
+#[test]
+fn a_job_not_heard_of_since_the_project_opened_reads_as_last_seen() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    let input = source(&mut state, directory.path());
+    let scan = input.asset.clone();
+    let mut job = Job::new("reconstruct", json!({"method":"fbp"}), vec![input]);
+    let mut script = project::script::Script::build(&job, false, String::new(), None).unwrap();
+    script.seen = Some(1);
+    job.script = Some(script);
+    job.status = JobStatus::Running;
+    let id = job.id.clone();
+    let project = state.project.as_mut().unwrap();
+    project.document.connection = Some("Diamond".into());
+    project.document.jobs.push(job);
+    state.refresh_model();
+    let view = |state: &AppState| {
+        state
+            .model
+            .jobs
+            .iter()
+            .find(|j| j.id == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(view(&state).state_label, "Last seen running");
+    assert_eq!(state.model.active_jobs(), 0);
+    let row = |state: &AppState| {
+        state
+            .model
+            .assets
+            .iter()
+            .find(|a| a.id == scan)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(row(&state).activity, None);
+    // The same job in a project on this computer is as Studio holds it.
+    state.project.as_mut().unwrap().document.connection = None;
+    state.refresh_model();
+    assert_eq!(view(&state).state_label, "Running");
+    assert_eq!(state.model.active_jobs(), 1);
+    assert_eq!(row(&state).activity, Some((JobStatus::Running, None)));
 }

@@ -654,6 +654,7 @@ fn result_row(state: &AppState, result: &ResultRow) -> El {
         .and_then(|id| state.model.jobs.iter().find(|j| &j.id == id));
     let (state_word, tone) = match (job, &result.asset) {
         (_, Some(_)) => ("Ready".to_owned(), forest()),
+        (Some(job), None) if job.unconfirmed => (job.state_label.to_owned(), muted()),
         (Some(job), None) => match job.status {
             JobStatus::Running => (
                 job.progress

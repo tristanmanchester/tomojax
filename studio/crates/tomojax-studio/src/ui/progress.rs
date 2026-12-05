@@ -64,9 +64,7 @@ pub fn live(state: &AppState, compact: bool) -> El {
         if let Some(plane) = frame.planes.get(axis) {
             let fixed = plane.fixed.iter().find(|fixed| fixed.name == axis);
             let coordinate = fixed
-                .and_then(|fixed| {
-                    coordinate(axis, fixed.coordinate, &fixed.unit, plane.axes[0].spacing)
-                })
+                .and_then(|f| coordinate(axis, f.coordinate, &f.unit, plane.axes[0].spacing))
                 .unwrap_or_else(|| axis.into());
             let mut caption = col()
                 .px(9.)
@@ -330,9 +328,7 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
                         .child(el().h_full().w_frac(fraction).fill(forest()).radius(1.5)),
                 );
             }
-            if task.state.active()
-                && let Some(eta) = task.eta
-            {
+            if let Some(eta) = task.left() {
                 line_view = line_view.child(label(
                     format!(
                         "About {} left{}",
