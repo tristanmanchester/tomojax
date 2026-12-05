@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Executed on Wilson by diamond_gate.py. The allocation holds all four cards.
+# Executed on Wilson by diamond_gate.py. Slurm assigns the cards and CPU cores.
 set -euo pipefail
 umask 077
 root=/dls/tmp/$(id -un)/tomojax-gate
@@ -45,7 +45,12 @@ if [[ $1 == submit ]]; then
     fi
     echo "Diamond gate $2 at $run"
     cd "$work"
-    exec srun -p k11 --constraint=NVIDIA_V100S --exclusive --gres=gpu:4 --nodes=1 --ntasks=1 --cpus-per-task=40 --mem=0 --time=02:00:00 bash "$0" job
+    case $3 in
+        2) allocation=(--gres=gpu:2 --cpus-per-task=12 --mem=64G) ;;
+        4) allocation=(--exclusive --gres=gpu:4 --cpus-per-task=40 --mem=0) ;;
+        *) exit 2 ;;
+    esac
+    exec srun -p k11 --constraint=NVIDIA_V100S --nodes=1 --ntasks=1 "${allocation[@]}" --time=02:00:00 bash "$0" job "$3"
 fi
 
 cd "$work"
@@ -62,9 +67,10 @@ if ! rustc "+$toolchain" --version >/dev/null 2>&1; then
     sh "$node/install-rust" -y --no-modify-path --default-toolchain "$toolchain" --profile minimal
 fi
 export RUSTUP_TOOLCHAIN=$toolchain
+count=$2
 sync_env() {
     uv sync --locked --extra cuda12 --dev --python 3.12 "$@" &&
-        .venv/bin/python -c 'import jax, cupy, numpy, scipy, h5py, pytest, xdist, tomojax; assert len(jax.devices("gpu")) == 4'
+        .venv/bin/python -c 'import jax, cupy, numpy, scipy, h5py, pytest, xdist, tomojax; import sys; assert len(jax.devices("gpu")) == int(sys.argv[1])' "$count"
 }
 # NFS expires individual files after 30 days. Recreate an aging environment
 # from the lock before partially expired wheels can reach pytest.
@@ -80,23 +86,23 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 XLA_PYTHON_CLIENT_PREALLOCATE=fa
 py=$work/.venv/bin/python
 TOMOJAX_REQUIRE_CUDA=1 "$py" tools/smoke_accelerator.py
 IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish all four GPU IDs}"
-[[ ${#cards[@]} == 4 ]]
-mapfile -t cpus < <("$py" -c 'import os; cores=sorted(os.sched_getaffinity(0)); print(*(",".join(map(str,cores[i::4])) for i in range(4)),sep="\n")')
+[[ ${#cards[@]} == "$count" ]]
+mapfile -t cpus < <("$py" -c 'import os,sys; n=int(sys.argv[1]); cores=sorted(os.sched_getaffinity(0)); print(*(",".join(map(str,cores[i::n])) for i in range(n)),sep="\n")' "$count")
 for phase in fresh_gpu shared; do
     pids=()
-    for rank in 0 1 2 3; do
+    for rank in "${!cards[@]}"; do
         (
-            export TOMOJAX_TEST_SHARD="$((rank+1))/4"
+            export TOMOJAX_TEST_SHARD="$((rank+1))/$count"
             # During isolated peak measurements each process sees only its card.
-            # The shared pass sees all four, including tests of multi-GPU operations.
+            # The shared pass sees the full allocation, including tests of multi-GPU operations.
             if [[ $phase == fresh_gpu ]]; then
                 export CUDA_VISIBLE_DEVICES=${cards[rank]}
                 args=(-m fresh_gpu)
             else
                 reordered=("${cards[@]:rank}" "${cards[@]:0:rank}")
                 export CUDA_VISIBLE_DEVICES=$(IFS=,; echo "${reordered[*]}")
-                export XLA_PYTHON_CLIENT_MEM_FRACTION=0.045
-                args=(-m 'not fresh_gpu' -n 4 --dist worksteal)
+                export XLA_PYTHON_CLIENT_MEM_FRACTION=0.08
+                args=(-m 'not fresh_gpu' -n 3 --dist worksteal)
             fi
             exec taskset -c "${cpus[rank]}" "$py" -m pytest -q -rf \
                 -o "cache_dir=$run/pytest-$rank" --junitxml="$run/$phase-$rank.xml" "${args[@]}"
@@ -104,7 +110,7 @@ for phase in fresh_gpu shared; do
         pids+=("$!")
     done
     status=0
-    for rank in 0 1 2 3; do
+    for rank in "${!cards[@]}"; do
         rc=0
         wait "${pids[rank]}" || rc=$?
         if ((rc)); then

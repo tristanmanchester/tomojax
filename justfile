@@ -113,8 +113,8 @@ accelerator-smoke:
     uv run --no-sync python tools/smoke_accelerator.py
 
 # Submit the named commit, including unpublished local commits, to Diamond.
-test-cuda commit="HEAD":
-    python3 tools/diamond_gate.py {{quote(commit)}}
+test-cuda commit="HEAD" gpus="2":
+    python3 tools/diamond_gate.py {{quote(commit)}} --gpus {{quote(gpus)}}
 
 benchmark-smoke:
     JAX_PLATFORMS=cpu uv run --no-sync python bench/compare_projectors.py --libraries tomojax --sizes 32 --views 30 --repeats 1
