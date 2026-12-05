@@ -1806,6 +1806,58 @@ fn ticks_compare_results_or_the_same_result_across_scans() {
 }
 
 #[test]
+fn after_clearing_the_ticks_the_next_two_ticks_are_the_comparison() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut assets = vec![];
+    for scan in ["k11-1", "k11-2"] {
+        let mut asset = ramp_volume(directory.path(), scan, 2);
+        asset.kind = "scan".into();
+        asset.arrays.clear();
+        asset.id = scan.into();
+        asset.name = scan.into();
+        assets.push(asset);
+        for way in ["Centre only", "Centre and tilt"] {
+            let mut result = ramp_volume(directory.path(), &format!("{scan}-{way}"), 4);
+            result.kind = "volume".into();
+            result.id = format!("{scan}/{way}");
+            result.name = format!("{scan} · {way}");
+            result.parent = Some(scan.into());
+            assets.push(result);
+        }
+    }
+    let mut state = AppState::init();
+    state.project = Some(Project::open(directory.path(), true).unwrap());
+    state.project.as_mut().unwrap().document.assets = assets;
+    state.refresh_model();
+    let mut tx = rune::Tx::default();
+    let tick = |state: &mut AppState, id: &str, tx: &mut rune::Tx| {
+        state.dispatch(
+            UiAction::SelectAsset {
+                id: id.into(),
+                extend: true,
+            },
+            tx,
+        )
+    };
+    tick(&mut state, "k11-1/Centre only", &mut tx);
+    tick(&mut state, "k11-1/Centre and tilt", &mut tx);
+    assert_eq!(state.model.compared.len(), 2);
+    state.dispatch(UiAction::ClearTicks, &mut tx);
+    assert!(
+        state.model.selected_assets.is_empty(),
+        "nothing stays ticked: {:?}",
+        state.model.selected_assets
+    );
+    tick(&mut state, "k11-2/Centre only", &mut tx);
+    tick(&mut state, "k11-2/Centre and tilt", &mut tx);
+    assert_eq!(
+        state.model.compared,
+        ["k11-2/Centre only", "k11-2/Centre and tilt"],
+        "only the two ticked since clearing"
+    );
+}
+
+#[test]
 fn overview_lists_every_scan_and_says_which_need_a_look() {
     let directory = tempfile::tempdir().unwrap();
     let mut state = AppState::init();

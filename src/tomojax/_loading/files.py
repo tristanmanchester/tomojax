@@ -22,6 +22,7 @@ from tomojax._scan.model import Alignment, Reconstruction, Scan, projection_reco
 from tomojax._scan.simulation import Simulation
 from tomojax._typed_arrays import object_mapping
 from tomojax.core.input_files import input_hdf5, input_path, open_input_hdf5, reading
+from tomojax.core.registration import recorded_length_unit
 from tomojax.geometry import Grid
 from tomojax.io.api import (
     ExportCrop,
@@ -179,7 +180,7 @@ def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
     return {
         **coverage,
         "message": None,
-        "length_unit": metadata.get("length_unit"),
+        "length_unit": recorded_length_unit(metadata),
         "center": metadata.get("detector_center_status"),
         "geometry": acquisition.get("geometry_status"),
         "frame_records": acquisition.get("frame_records"),

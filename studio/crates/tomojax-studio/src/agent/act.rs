@@ -25,7 +25,15 @@ pub(super) fn run(rt: &mut Runtime<AppState>, key: Option<&str>, act: Act) -> Re
             }
             return Ok(Then::Type(text));
         }
-        Act::Click => (Action::Click, None, "click"),
+        Act::Click => {
+            // A person's click takes the focus, without a ring. Left where it was, focus in a
+            // field the click removes falls to the nearest control and rings it.
+            if let Some(key) = key {
+                let key = key.to_owned();
+                rt.update(move |_, tx| tx.focus(key, false));
+            }
+            (Action::Click, None, "click")
+        }
         Act::Focus => (Action::Focus, None, "take the focus"),
         Act::Expand => (Action::Expand, None, "expand"),
         Act::Collapse => (Action::Collapse, None, "collapse"),

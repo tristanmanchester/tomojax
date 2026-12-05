@@ -110,15 +110,17 @@ fn file_facts(scan: &crate::project::Asset) -> El {
             format!("{} columns × {} rows", shape[2], shape[1]),
         ));
     }
-    let unit = pixel_unit(scan);
     if let Some(axis) = projections.and_then(|p| p.axes.last())
         && let crate::protocol::Coordinates::Uniform { spacing, .. } = axis.coordinates
     {
+        // Pixels counted in pixels are the file saying nothing of their size.
         facts = facts.child(property(
             "Pixel size",
-            format!("{} {unit}", crate::ui::compact_number(spacing.abs()))
-                .trim_end()
-                .to_owned(),
+            if axis.unit == "pixel" {
+                "Not recorded in the file".to_owned()
+            } else {
+                crate::ui::length(spacing.abs(), &axis.unit)
+            },
         ));
     }
     facts

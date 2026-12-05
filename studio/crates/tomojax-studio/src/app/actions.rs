@@ -446,8 +446,8 @@ impl AppState {
             }
             UiAction::OverviewRun => self.start_overview_run()?,
             UiAction::ClearTicks => {
-                let active = self.model.active_asset.clone();
-                self.model.selected_assets = active.into_iter().collect();
+                // The open result stays open but not ticked: the next ticks start afresh.
+                self.model.selected_assets.clear();
                 self.follow_ticks();
             }
             UiAction::ComparePlane(plane) => {

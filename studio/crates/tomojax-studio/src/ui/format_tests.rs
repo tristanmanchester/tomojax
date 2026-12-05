@@ -26,6 +26,11 @@ fn slice_positions_drop_padding_and_name_units() {
         coordinate("u", 2., "unspecified", 1.).as_deref(),
         Some("u = 2")
     );
+    // A position in pixels says the file gave no physical size.
+    assert_eq!(
+        coordinate("z", 0.5, "pixel", 1.).as_deref(),
+        Some("z = 0.5 px (no pixel size recorded)")
+    );
     // The slice counter already shows an index position.
     assert_eq!(coordinate("view", 4., "index", 1.), None);
     // A position keeps the prefix its pixels read in, wherever the slice is.

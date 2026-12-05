@@ -51,13 +51,19 @@ pub fn length(value: f64, unit: &str) -> String {
         .to_owned()
 }
 
-/// A slice position as people read it: `view = 22.5°`, `z = 0.5 scan unit`, `z = 146 µm`.
+/// A slice position as people read it: `view = 22.5°`, `z = 0.5 scan unit`, `z = 146 µm`,
+/// `z = 0.5 px (no pixel size recorded)`.
 /// A metric length takes its prefix from the pixel `pitch`, so it keeps one unit as the slice
 /// moves. An index position returns `None` because the slice counter already shows it.
 pub fn coordinate(name: &str, value: f64, unit: &str, pitch: f64) -> Option<String> {
     match unit {
         "index" => None,
         "degree" => Some(format!("{name} = {}°", compact_number(value))),
+        // Pixels are the file's lengths only when it records no pixel size.
+        "pixel" => Some(format!(
+            "{name} = {} px (no pixel size recorded)",
+            compact_number(value)
+        )),
         unit => {
             let (scale, unit) = length_scale(pitch, unit);
             Some(

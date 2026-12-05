@@ -1,6 +1,6 @@
 //! The agent panel in the real window: actions from its agent wait for the person, links a
 //! tool gave become chips, and the conversation comes back with the project.
-use super::tests::{click, find, runtime, viewing_state};
+use super::tests::{click, find, runtime, scans_state, viewing_state};
 use crate::AppState;
 use crate::agent::{Act, Bridge, Call, Holder, Reply, Request};
 use crate::app::agent_panel::PanelAction;
@@ -222,4 +222,55 @@ fn the_conversation_comes_back_when_the_project_opens_again() {
     let rt = runtime(state, (1540., 980.));
     let tree = crate::agent::tree::outline(&rt.accessibility_json(), false);
     assert!(tree.contains("used 1,200 tokens"), "{tree}");
+}
+
+/// An agent's click takes the focus as a person's does, without a ring: closing a step around
+/// a way the agent just named leaves no ring on another control, such as Add a step.
+#[test]
+fn an_agents_click_takes_the_focus_as_a_persons_click_does() {
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    let mut rt = runtime(state, (1540., 1100.));
+    let (to_window, requests) = mpsc::channel();
+    let mut bridge = Bridge::new(requests);
+    let recipe = rt.state.shown_recipe().unwrap().clone();
+    let last = recipe.steps.last().unwrap();
+    let open = format!("step-open-{}", last.id);
+    let outside = |call: Call| {
+        let (reply, answer) = mpsc::channel();
+        to_window
+            .send(Request {
+                call,
+                holder: Holder::Outside,
+                reply,
+            })
+            .unwrap();
+        answer
+    };
+    for call in [
+        Call::Act {
+            key: Some(open.clone()),
+            act: Act::Click,
+        },
+        Call::Act {
+            key: Some(format!("way-name-{}", last.ways[0].id)),
+            act: Act::SetValue("Plain".into()),
+        },
+        Call::Act {
+            key: Some(open.clone()),
+            act: Act::Click,
+        },
+    ] {
+        let answer = outside(call);
+        frames(&mut rt, &mut bridge, 4);
+        assert_eq!(text(answer.try_recv().unwrap()), "Done.");
+    }
+    let ringed: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.focus_visible)
+        .filter_map(|e| e.key)
+        .collect();
+    assert!(ringed.is_empty(), "a focus ring shows on {ringed:?}");
+    assert!(find(&rt, &open).focused);
 }

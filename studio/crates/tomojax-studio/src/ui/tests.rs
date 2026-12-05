@@ -1396,6 +1396,75 @@ fn what_was_read_counts_a_raw_stacks_flats_and_darks_apart_from_its_views() {
     assert_eq!(after("Dark fields"), "200", "{texts:?}");
 }
 
+/// What was read shows the pixel size the file records in a length people read, and says
+/// plainly when the file records none.
+#[test]
+fn what_was_read_shows_the_recorded_pixel_size_or_says_there_is_none() {
+    for (unit, spacing, shown) in [
+        ("mm", 0.00054, "0.54 µm"),
+        ("pixel", 1., "Not recorded in the file"),
+    ] {
+        let (_dir, mut state) = scans_state();
+        let id = state.model.active_asset.clone().unwrap();
+        let asset = state
+            .project
+            .as_mut()
+            .unwrap()
+            .document
+            .asset_mut(&id)
+            .unwrap();
+        // The frames as the header reader registers them: views, then detector rows and
+        // columns in the file's length unit.
+        use crate::protocol::{ArrayDescriptor, Axis, Coordinates, Storage};
+        let axis = |name: &str, unit: &str, spacing: f64| Axis {
+            name: name.into(),
+            frame: if name == "view" {
+                "acquisition"
+            } else {
+                "detector"
+            }
+            .into(),
+            unit: unit.into(),
+            coordinates: Coordinates::Uniform {
+                origin: 0.,
+                spacing,
+            },
+        };
+        asset.arrays.insert(
+            "projections".into(),
+            ArrayDescriptor {
+                storage: Storage::Hdf5 {
+                    path: asset.path.to_string(),
+                    dataset: "/entry/data/data".into(),
+                },
+                shape: vec![4, 3, 5],
+                dtype: "<u2".into(),
+                axes: vec![
+                    axis("view", "index", 1.),
+                    axis("v", unit, spacing),
+                    axis("u", unit, spacing),
+                ],
+                unit: "counts".into(),
+                domain: "counts".into(),
+                fixed: vec![],
+                columns: vec![],
+            },
+        );
+        let rt = runtime(state, (1540., 1100.));
+        let texts: Vec<_> = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect();
+        let at = texts.iter().position(|t| t == "Pixel size");
+        assert_eq!(
+            at.and_then(|i| texts.get(i + 1)).map(String::as_str),
+            Some(shown),
+            "{texts:?}"
+        );
+    }
+}
+
 #[test]
 fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     use crate::app::scan_facts::geometry_missing;

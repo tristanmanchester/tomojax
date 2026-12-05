@@ -4,6 +4,10 @@
 
 - Time left counts each part still to come at the time a part typically takes, once every GPU a task runs on has made its first part. A GPU warming up or a part waiting on a read no longer stretches every part to come: a full-scan Fourier run on four GPUs that said 3 minutes with 51 s to go now says about 31 s.
 - On reopening a project, Activity lists a remote run it has not yet heard from under **Last seen**, says Studio is checking it, and shows none of its earlier stage or progress until TomoJAX answers.
+- **Clear ticks** leaves nothing ticked. The open result stays open, and the next two results you tick are compared alone instead of alongside it.
+- **What was read** shows the pixel size a raw scan's file records, such as 0.54 µm for a DIAD scan, and says **Not recorded in the file** when it records none. Slice positions in pixels add "(no pixel size recorded)". A centre pinned on a scan with a recorded pixel size is now placed in the units TomoJAX loads it in.
+- `tj.inspect` reports `loading.length_unit` as `mm` for a raw acquisition that records its pixel size, the unit it loads in.
+- An agent's click takes the focus the way a person's click does, so closing a step after naming one of its ways no longer leaves a focus ring on **Add a step**.
 - Ring correction uses opposed measurements in a partial parallel scan to recover isolated detector errors that can leave an arc through the specimen.
 
 - Iterative reconstruction with few views now limits the detail in its estimate of material outside the grid. This removes a diagonal lattice that obscured pores in FISTA-TV reconstructions.

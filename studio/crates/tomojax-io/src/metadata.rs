@@ -183,16 +183,16 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
         || flat_count.is_some_and(|n| n > 0);
     let dark_found =
         file.link_exists(&at("instrument/detector/data_dark")) || dark_count.is_some_and(|n| n > 0);
-    let report = json!({"source":"header_only","input_path":path,
-        "projection":projection,"angles":angles,"volume":volume,
+    let (detector, pitched) = recorded_detector(&file, &at("instrument/detector"), &projection);
+    let report = json!({"source":"header_only","input_path":path,"projection":projection,"angles":angles,"volume":volume,
         "geometry":{"found":geometry_type.is_some(),"type":geometry_type,"meta_found":false,"meta_keys":[]},
-        "detector_metadata":{"found":false},
+        "detector_metadata":detector,
         "flats_darks":{"image_key_found":key_found,"image_key_path":image_key,
             "sample_count":sample_count,"first_sample":first_sample,
             "flat_count":flat_count,"dark_count":dark_count,
             "flats_present":if flat_found{Some(true)}else{None},"darks_present":if dark_found{Some(true)}else{None}},
         "alignment":{"found":false,"params_found":false},
-        "loading":{"geometry":if laid_out {None} else {Some("not_recorded")}}});
+        "loading":{"geometry":if laid_out {None} else {Some("not_recorded")}, "length_unit":if pitched {"mm"} else {"pixel"}}});
     let mut arrays = projection_arrays(&report, path)?;
     for array in arrays.values_mut() {
         // Raw HDF5 may interleave sample/calibration frames whose angle entries
@@ -206,6 +206,49 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
         }
     }
     Ok(Some(("frames".into(), arrays, report)))
+}
+
+/// The detector rows and columns of a report's frames: placed by the pitches the file records,
+/// else counted in pixels.
+fn detector_axes(report: &Value, shape: &[usize]) -> [Axis; 2] {
+    let detector = &report["detector_metadata"];
+    let center = detector["center"].as_array();
+    // The unit TomoJAX loads the recorded pitches in; a file that names none leaves it the
+    // scan's own length.
+    let length_unit = report
+        .pointer("/loading/length_unit")
+        .and_then(Value::as_str)
+        .filter(|unit| *unit != "pixel")
+        .unwrap_or("scan_length");
+    [("v", 1, "dv", shape[1]), ("u", 0, "du", shape[2])].map(|(name, index, pitch, dimension)| {
+        // A recorded pitch places the pixels; without a recorded center the rotation axis
+        // sits at the detector middle, as TomoJAX loads the scan.
+        let calibrated = detector[pitch]
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|spacing| {
+                let center = center
+                    .and_then(|c| c.get(index))
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0);
+                (spacing, center)
+            });
+        let (unit, origin, spacing) = match calibrated {
+            Some((spacing, center)) => (
+                length_unit,
+                center - (dimension - 1) as f64 * spacing / 2.0,
+                spacing,
+            ),
+            None => ("pixel", 0.0, 1.0),
+        };
+        Axis {
+            name: name.into(),
+            frame: "detector".into(),
+            unit: unit.into(),
+            coordinates: Coordinates::Uniform { origin, spacing },
+        }
+    })
 }
 
 /// Whether an HDF5 file reads any of its data from other files: through external
@@ -432,35 +475,8 @@ fn projection_arrays(
             },
         },
     };
-    let detector = &report["detector_metadata"];
-    let center = detector["center"].as_array();
     let mut axes = vec![view];
-    for (name, index, pitch) in [("v", 1, "dv"), ("u", 0, "du")] {
-        let dimension = if name == "v" { shape[1] } else { shape[2] };
-        let calibrated = detector[pitch]
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .zip(
-                center
-                    .and_then(|c| c.get(index))
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite()),
-            );
-        let (unit, origin, spacing) = match calibrated {
-            Some((spacing, center)) => (
-                "scan_length",
-                center - (dimension - 1) as f64 * spacing / 2.0,
-                spacing,
-            ),
-            None => ("pixel", 0.0, 1.0),
-        };
-        axes.push(Axis {
-            name: name.into(),
-            frame: "detector".into(),
-            unit: unit.into(),
-            coordinates: Coordinates::Uniform { origin, spacing },
-        });
-    }
+    axes.extend(detector_axes(report, &shape));
     arrays.insert(
         if interleaved { "counts" } else { "projections" }.into(),
         ArrayDescriptor {
@@ -499,6 +515,44 @@ fn string_attribute(group: &hdf5::Location, name: &str) -> Result<Option<String>
     }
     let attribute = group.attr(name).map_err(|error| error.to_string())?;
     text(&attribute, name).map(Some)
+}
+
+/// The detector the frames' entry records, as TomoJAX reads a raw acquisition: its pixel
+/// pitches in millimetres, both or neither, and the rotation axis at the detector middle until
+/// it is fitted. Also whether the pitches were recorded.
+fn recorded_detector(file: &hdf5::File, detector: &str, projection: &Value) -> (Value, bool) {
+    let pitch = |name: &str| recorded_pitch(file, &format!("{detector}/{name}"));
+    let pitches = pitch("x_pixel_size").zip(pitch("y_pixel_size"));
+    let shape = &projection["detector_shape"];
+    let (du, dv) = pitches.unzip();
+    (
+        json!({"found":false,"nu":shape["nu"],"nv":shape["nv"],"du":du,"dv":dv,"center":null}),
+        pitches.is_some(),
+    )
+}
+
+/// A length the file records at `name`, in millimetres, as TomoJAX reads detector pitches: a
+/// value with no recorded length unit is no physical length.
+fn recorded_pitch(file: &hdf5::File, name: &str) -> Option<f64> {
+    let data = file.dataset(name).ok()?;
+    let unit = match string_attribute(&data, "units").ok()? {
+        Some(unit) => unit,
+        None => string_attribute(&data, "unit").ok()??,
+    };
+    let millimetres = match unit.trim().to_lowercase().as_str() {
+        "m" => 1000.,
+        "mm" => 1.,
+        "cm" => 10.,
+        "um" | "µm" | "μm" | "micron" | "microns" | "micrometer" | "micrometers" => 0.001,
+        "nm" => 1e-6,
+        _ => return None,
+    };
+    let value = match data.read_raw::<f64>() {
+        Ok(values) if values.len() == 1 => values[0],
+        Ok(_) => return None,
+        Err(_) => text(&data, name).ok()?.trim().parse().ok()?,
+    };
+    Some(value * millimetres).filter(|v| v.is_finite())
 }
 
 /// A scalar string, as NeXus writers store them: variable- or fixed-length.
@@ -740,6 +794,94 @@ mod tests {
                 json!(null)
             };
             assert_eq!(report["loading"]["geometry"], expected, "{stack}");
+        }
+    }
+
+    /// A raw acquisition's recorded pixel pitch places its detector pixels as TomoJAX loads
+    /// them: in millimetres about the detector middle. A pitch without a length unit, or a
+    /// file with none, leaves the pixels in pixels.
+    #[test]
+    fn a_raw_acquisition_shows_the_pixel_size_its_file_records() {
+        let directory = tempfile::tempdir().unwrap();
+        for (case, unit, expected) in [
+            ("micrometres", Some("um"), Some(0.54 * 0.001)),
+            ("no unit", None, None),
+            ("none", Some("absent"), None),
+        ] {
+            let path = directory
+                .path()
+                .join(format!("{}.nxs", case.replace(' ', "-")));
+            {
+                let file = hdf5::File::create(&path).unwrap();
+                let entry = file.create_group("entry").unwrap();
+                entry
+                    .create_group("data")
+                    .unwrap()
+                    .new_dataset::<u16>()
+                    .shape((4, 3, 5))
+                    .create("data")
+                    .unwrap();
+                let detector = entry
+                    .create_group("instrument")
+                    .unwrap()
+                    .create_group("detector")
+                    .unwrap();
+                if unit != Some("absent") {
+                    for name in ["x_pixel_size", "y_pixel_size"] {
+                        let pitch = detector
+                            .new_dataset_builder()
+                            .with_data(&ndarray::arr0(0.54f64))
+                            .create(name)
+                            .unwrap();
+                        if let Some(unit) = unit {
+                            pitch
+                                .new_attr::<hdf5::types::VarLenUnicode>()
+                                .create("units")
+                                .unwrap()
+                                .write_scalar(&unit.parse::<hdf5::types::VarLenUnicode>().unwrap())
+                                .unwrap();
+                        }
+                    }
+                }
+            }
+            let (_, arrays, report) = quick_metadata(&path).unwrap().unwrap();
+            assert_eq!(report["detector_metadata"]["du"], json!(expected), "{case}");
+            let projections = &arrays["projections"];
+            for (axis, pixels) in [(1, 3.), (2, 5.)] {
+                let axis = &projections.axes[axis];
+                match expected {
+                    Some(pitch) => {
+                        assert_eq!(axis.unit, "mm", "{case}");
+                        assert_eq!(
+                            axis.coordinates,
+                            Coordinates::Uniform {
+                                origin: -(pixels - 1.) * pitch / 2.,
+                                spacing: pitch
+                            },
+                            "{case}"
+                        );
+                    }
+                    None => {
+                        assert_eq!(axis.unit, "pixel", "{case}");
+                        assert_eq!(
+                            axis.coordinates,
+                            Coordinates::Uniform {
+                                origin: 0.,
+                                spacing: 1.
+                            },
+                            "{case}"
+                        );
+                    }
+                }
+            }
+            // TomoJAX's own report of the file registers the same pixels.
+            let mut audited = report.clone();
+            audited["source"] = json!("worker");
+            assert_eq!(
+                inspection_arrays(&audited, &path).unwrap(),
+                arrays,
+                "{case}: the audited registration differs"
+            );
         }
     }
 
