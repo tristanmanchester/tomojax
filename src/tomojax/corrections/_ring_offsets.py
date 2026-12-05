@@ -92,7 +92,9 @@ def _ranked_offsets(ranked: jax.Array) -> jax.Array:
     return offsets + jnp.median(residual - reference, axis=0)
 
 
-def offset_prior(row: jax.Array, groups: tuple[int, ...]) -> jax.Array:
+def offset_prior(
+    row: jax.Array, groups: tuple[int, ...], paired: jax.Array | None = None
+) -> jax.Array:
     """A row's repeatable detector offsets, up to an unobservable constant.
 
     Rank profiles give offsets relative to local neighbors. At the edge of a wide
@@ -124,7 +126,19 @@ def offset_prior(row: jax.Array, groups: tuple[int, ...]) -> jax.Array:
     level = fields.mean(0)
     variance = fields.var(0) / arc_dof
     power = jnp.maximum(MAD_TO_SD**2 * jnp.median(level**2) - jnp.median(variance), 0)
-    level = level * power / (power + variance + 1e-20)
+    gain = power / (power + variance + 1e-20)
+    if paired is None:
+        level = level * gain
+    else:
+        # A rare defect can exceed the typical power of the whole detector.
+        # The two opposed-ray contrasts bound the part of the ranked offset
+        # that both the measured views and their angular neighbors support.
+        sign = jnp.sign(level)
+        agreed = jnp.maximum(jnp.minimum(sign * paired[0], sign * paired[1]), 0)
+        supported = jnp.minimum(jnp.abs(level), agreed)
+        excess = jnp.maximum(supported - jnp.sqrt(variance), 0)
+        local_gain = excess**2 / (excess**2 + variance + 1e-20)
+        level = gain * level + (1 - gain) * sign * supported * local_gain
 
     # A persistent jump in the gain changes the local slope at the same column
     # in every view. A moving sample edge crosses different columns. The median

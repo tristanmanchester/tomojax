@@ -1,5 +1,8 @@
-"""Stationary detector-field priors from full-turn opposed-ray parity."""
+"""Stationary detector-field priors from opposed rays."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
 from math import sqrt
@@ -8,10 +11,48 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from tomojax.geometry.coverage import group_repeats
+
+
+@dataclass(frozen=True)
+class PairedViews:
+    """Two estimates of the mean over the measured antipodal angles of a parallel scan."""
+
+    axis: float
+    measured: tuple[float, ...]
+    adjacent: tuple[float, ...]
+
+    @classmethod
+    def from_angles(
+        cls, axis: float, angles: np.ndarray, neighbors: np.ndarray, interpolation: np.ndarray
+    ) -> PairedViews | None:
+        radians = np.deg2rad(angles)
+        # Doubling the angle groups the two directions of one parallel ray family.
+        _, family, _ = group_repeats(2 * radians)
+        _, first = np.unique(family, return_index=True)
+        side = np.cos(radians - radians[first[family]]) < 0
+        counts = np.bincount(2 * family + side, minlength=2 * len(first)).reshape(-1, 2)
+        paired = np.all(counts > 0, axis=1)
+        if not paired.any():
+            return None
+        weights = paired[family] / (2 * paired.sum() * counts[family, side.astype(int)])
+        # Give each direction half its family's weight, including when a view
+        # was repeated. Apply the same quadrature to angular neighbor estimates.
+        adjacent = np.zeros_like(weights)
+        np.add.at(adjacent, neighbors, weights[:, None] * interpolation)
+        return cls(axis, tuple(weights), tuple(adjacent))
+
+    def contrasts(self, ordered: jax.Array) -> jax.Array:
+        weights = jnp.asarray((self.measured, self.adjacent), dtype=ordered.dtype)
+        means = jnp.tensordot(weights, ordered, axes=1, precision=jax.lax.Precision.HIGHEST)
+        # The measured mean cancels the specimen upon reflection. Neighboring
+        # angles estimate the same contrast with different measurements.
+        return jnp.swapaxes(opposed_contrast(means[None], self.axis)[0] * sqrt(2.0), 0, 1)
+
 
 def opposed_contrast(arcs: jax.Array, axis: float) -> jax.Array:
     """Difference of conjugate rays, normalized to single-column noise power."""
-    columns = arcs.shape[1]
+    columns = arcs.shape[-1]
     mirror = 2 * axis - np.arange(columns)
     degree = min(3, columns - 1)
     first = np.clip(np.floor(mirror).astype(int) - degree // 2, 0, columns - degree - 1)
@@ -23,7 +64,7 @@ def opposed_contrast(arcs: jax.Array, axis: float) -> jax.Array:
         for j in range(degree + 1):
             if i != j:
                 weight *= (h - j) / (i - j)
-        reflected += opposite[:, first + i] * weight
+        reflected += opposite[..., first + i] * weight
     paired = (mirror >= 0) & (mirror <= columns - 1)
     return jnp.where(paired, (arcs - reflected) / sqrt(2.0), 0)
 

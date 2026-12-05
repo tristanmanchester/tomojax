@@ -29,7 +29,7 @@ from tomojax.geometry import (
 
 from ._records import Correction
 from ._ring_offsets import correlate, offset_prior, quadratic_taps, shifted_columns, window_sum
-from ._ring_parity import regularize
+from ._ring_parity import PairedViews, regularize
 from ._ring_reference_cuda import reference as cuda_reference
 from ._ring_turn import turn_response
 from ._steps import Domain, Step, bitonic_median
@@ -319,6 +319,7 @@ def _row_response(
     lowest: jax.Array,
     passes: int,
     axis: float | None,
+    paired: jax.Array | None,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
     """A row's fitted responses, each after inverting the ones before, and ``q`` corrected.
 
@@ -334,7 +335,7 @@ def _row_response(
         level, beta, xm, il, ib, ml, mb = _fit_unsorted(q, ref, instrument)
         beta = _response_posterior(beta, ib, mb, taps, groups)
         if axis is None:
-            offset = offset_prior(q, groups) if k == 0 else None
+            offset = offset_prior(q, groups, paired) if k == 0 else None
             level = _response_posterior(level, il, ml, taps, groups, offset)
             beta = jnp.maximum(beta, -0.5)
             alpha = level - beta * xm
@@ -365,6 +366,7 @@ class _ViewPlan:
     weights: tuple[tuple[float, float], ...]
     groups: tuple[int, ...]
     closing: bool = False
+    paired: PairedViews | None = None
 
 
 def _angular_order(angles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -459,7 +461,16 @@ def _view_plan(geometry: object, *, cyclic: bool = False) -> _ViewPlan | None:
         weights.extend((float(w), float(1 - w)) for w in weight)
         groups.append(size)
         offset += size
-    return _ViewPlan(tuple(order), tuple(neighbors), tuple(weights), tuple(groups), bool(closing))
+    paired = None
+    if type(geometry) is ParallelGeometry and not cyclic and geometry.detector_roll == 0:
+        detector = geometry.detector
+        axis = (detector.nu - 1) / 2 - detector.center[0] / detector.du
+        paired = PairedViews.from_angles(
+            axis, np.asarray(geometry.angles)[order], np.asarray(neighbors), np.asarray(weights)
+        )
+    return _ViewPlan(
+        tuple(order), tuple(neighbors), tuple(weights), tuple(groups), bool(closing), paired
+    )
 
 
 def _open_neighbors(size: int) -> tuple[np.ndarray, np.ndarray]:
@@ -490,7 +501,7 @@ def _bins(
     return np.concatenate(labels), np.concatenate(neighbors), tuple(counts)
 
 
-@partial(jax.jit, static_argnames=("axis", "groups", "closing", "views", "order"))
+@partial(jax.jit, static_argnames=("axis", "groups", "closing", "views", "order", "paired"))
 def fit_rings(
     batch: jax.Array,
     axis: float | None = None,
@@ -501,6 +512,7 @@ def fit_rings(
     closing: bool = False,
     views: int | None = None,
     order: tuple[int, ...] | None = None,
+    paired: PairedViews | None = None,
 ) -> tuple[jax.Array, jax.Array]:
     """Fit each column's responses on every view of a ``(views, rows, columns)`` batch.
 
@@ -519,6 +531,7 @@ def fit_rings(
         groups = (size,)
     # Only the fitting samples need angular order.
     fitted = batch if order is None else batch[jnp.asarray(order, jnp.int32)]
+    contrasts = paired.contrasts(fitted) if paired is not None else None
     passes = 2
     if closing:
         # A repeated closing phase is one observation for the fits.
@@ -538,9 +551,10 @@ def fit_rings(
         weights = jnp.full(bin_neighbors.shape, 0.5, batch.dtype)
         # bin means are quiet enough for one fit to remove what two do on every view
         passes = 1 if axis is None else 2
-    rows = (jnp.swapaxes(fitted, 0, 1), batch.min(0))
+    rows = (jnp.swapaxes(fitted, 0, 1), batch.min(0), contrasts)
     alpha, beta, _ = jax.lax.map(
-        lambda row: _row_response(row[0], neighbors, weights, groups, row[1], passes, axis), rows
+        lambda row: _row_response(row[0], neighbors, weights, groups, row[1], passes, axis, row[2]),
+        rows,
     )
     return alpha, beta
 
@@ -610,7 +624,12 @@ class Rings(Step):
     detector offset can still give identical measurements. The fit averages a
     repeated closing phase and uses cyclic angular neighbors.
 
-    Otherwise, each unsorted view is compared with a quadratic through six
+    On other unrolled parallel scans, any measured antipodal directions supply
+    a second estimate of the detector mismatch. TomoJAX uses the part of the
+    spatial offset supported by both these rays and their angular neighbors.
+    This can recover an isolated response larger than the typical column error.
+
+    In the statistical fit, each unsorted view is compared with a quadratic through six
     neighboring columns on either side. Independent neighboring views supply
     an instrument for the response fit so reference noise does not correlate
     with regression error. Angular covariance and the unfiltered scene's
@@ -678,9 +697,12 @@ class Rings(Step):
             )
         axis = mirror_axis(self.geometry)
         object.__setattr__(self, "_axis", axis)
-        if axis is not None and isinstance(self.geometry, ParallelGeometry):
+        plan = _view_plan(self.geometry, cyclic=axis is not None)
+        if isinstance(self.geometry, ParallelGeometry) and (
+            axis is not None or (plan is not None and plan.paired is not None)
+        ):
             object.__setattr__(self, "_columns", int(self.geometry.detector.nu))
-        object.__setattr__(self, "_plan", _view_plan(self.geometry, cyclic=axis is not None))
+        object.__setattr__(self, "_plan", plan)
 
     def retained(self, kept: np.ndarray) -> Rings:
         """These rings for the views ``kept``, replanned from their geometry.
@@ -773,6 +795,7 @@ class Rings(Step):
             weights=jnp.asarray(plan.weights, rows.dtype),
             groups=plan.groups,
             closing=plan.closing,
+            paired=plan.paired,
             views=self.views,
         )
 
