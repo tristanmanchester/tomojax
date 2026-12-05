@@ -1,4 +1,4 @@
-"""Submit a local Git commit to the four-card Diamond CUDA gate."""
+"""Submit a local Git commit to the Diamond CUDA gate."""
 
 from __future__ import annotations
 
@@ -34,7 +34,10 @@ def main() -> int:
     """Send only objects missing beyond the common commit, then stream the Slurm result."""
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("commit", nargs="?", default="HEAD")
-    revision = cast("str", parser.parse_args().commit)
+    _ = parser.add_argument("--gpus", type=int, choices=(2, 4), default=2)
+    options = parser.parse_args()
+    revision = cast("str", options.commit)
+    gpus = cast("int", options.gpus)
     head = git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
     # The remote main may have advanced past the laptop's last fetch. Its older
     # local merge base still excludes published history from an unpublished bundle.
@@ -70,7 +73,7 @@ def main() -> int:
         command = (
             'set -eu; umask 077; root="/dls/tmp/$(id -un)/tomojax-gate"; '
             'run=$(mktemp -d "$root/runs/gate.XXXXXXXX"); '
-            'tar -xf - -C "$run"; exec bash "$run/runner.sh" submit ' + head
+            'tar -xf - -C "$run"; exec bash "$run/runner.sh" submit ' + f"{head} {gpus}"
         )
         with archive.open("rb") as request:
             return subprocess.run(remote(command), stdin=request, check=False).returncode
