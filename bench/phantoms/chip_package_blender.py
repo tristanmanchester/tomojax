@@ -30,8 +30,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
-import bpy  # pyright: ignore[reportMissingImports]
-from mathutils import Vector  # pyright: ignore[reportMissingImports]
+import bpy
+from mathutils import Vector
 
 SUBSTRATE = (1.8, 1.8, 0.24)  # x, y, z extent; z = 0 is its top surface
 PLANE_THICKNESS = 0.018

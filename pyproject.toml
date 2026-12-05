@@ -85,7 +85,6 @@ benchmark = [
 dev = [
     "zarr>=3.1,<4",
     "ome-zarr-models>=1.9,<2",
-    "basedpyright>=1.34,<2",
     "import-linter>=2,<3",
     "numpydoc>=1.11,<2",
     "sphinx>=9,<10",
@@ -93,6 +92,7 @@ dev = [
     "pytest>=8,<9",
     "pytest-cov>=7,<8",
     "ruff>=0.11,<0.12",
+    "ty>=1.2,<2",
     "twine>=6,<7",
     "jsonschema>=4.23,<5",
     "pytest-xdist>=3.8,<4",
@@ -211,95 +211,60 @@ ban-relative-imports = "parents"
     "TC",
 ]
 
-[tool.basedpyright]
+[tool.ty.src]
+include = ["src/tomojax", "tools"]
+exclude = ["**/__pycache__", ".venv", "build", "dist"]
+
+[tool.ty.analysis]
+# h5py ships these C extensions without stubs.
+allowed-unresolved-imports = ["h5py._objects", "h5py.h5o"]
+
+[tool.ty.rules]
+# Optional packages such as PyTorch, xraylib and CuPy vary by environment.
+import-not-found = "warn"
+
+[tool.ty.terminal]
+error-on-warning = false
+
+[[tool.ty.overrides]]
 include = [
-    "src/tomojax",
-    "tools",
+    "src/tomojax/alignment",
+    "src/tomojax/backends",
+    "src/tomojax/datasets",
+    "src/tomojax/forward",
+    "src/tomojax/geometry",
+    "src/tomojax/motion",
+    "src/tomojax/nuisance",
+    "src/tomojax/wire",
 ]
-exclude = [
-    "**/__pycache__",
-    ".venv",
-    "build",
-    "dist",
+
+[tool.ty.overrides.rules]
+possibly-unresolved-reference = "error"
+
+[[tool.ty.overrides]]
+include = [
+    "src/tomojax/core/_cone_autodiff.py",
+    "src/tomojax/core/cuda_projector/_joseph_autodiff.py",
+    "src/tomojax/core/projector_autodiff.py",
 ]
-pythonVersion = "3.12"
-typeCheckingMode = "basic"
-reportMissingTypeStubs = "warning"
-# Optional packages (PyTorch, xraylib, CuPy...) are absent from some environments.
-reportMissingImports = "warning"
-reportUnknownMemberType = "warning"
-reportUnknownArgumentType = "warning"
-reportUnknownVariableType = "warning"
-reportAny = "warning"
-reportPrivateUsage = "error"
-reportUnusedCallResult = "warning"
 
-# Execution environments accept individual rules, but not typeCheckingMode.
-# These are the standard-mode additions to basic in the locked basedpyright.
-# The project-wide warning overrides above still apply.
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/alignment"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
+[tool.ty.overrides.rules]
+# JAX HiPrim hooks specialize their signatures to the primitive's operands.
+incompatible-method-override = "ignore"
 
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/backends"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
+[[tool.ty.overrides]]
+include = ["src/tomojax/corrections/_rings.py"]
 
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/datasets"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
+[tool.ty.overrides.rules]
+# The correction engine pairs fit() and apply_fit() on the same step.
+incompatible-method-override = "ignore"
 
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/forward"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
+[[tool.ty.overrides]]
+include = ["src/tomojax/cli/_progress.py"]
 
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/geometry"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/motion"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/nuisance"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "src/tomojax/wire"
-reportFunctionMemberAccess = "error"
-reportIncompatibleMethodOverride = "error"
-reportIncompatibleVariableOverride = "error"
-reportOverlappingOverload = "error"
-reportPossiblyUnboundVariable = "error"
+[tool.ty.overrides.rules]
+# warnings.showwarning is a replaceable hook. Ty treats it as a fixed function.
+invalid-assignment = "ignore"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

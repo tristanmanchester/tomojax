@@ -22,6 +22,8 @@ from ._view_offsets import ViewOffsets
 if TYPE_CHECKING:
     from typing import BinaryIO
 
+    from olefile.olefile import OleDirectoryEntry
+
     from ._acquisition import RawAcquisition
 
 
@@ -32,12 +34,14 @@ class _OleFile(olefile.OleFileIO):
         # Keep olefile's sector decoding, reads and enclosing DIFAT validation.
         # Only table accumulation differs: extend is linear in the new block.
         sectors = sect if isinstance(sect, array.array) else self.sect2array(sect)
+        fat = self.fat
+        assert fat is not None  # OleFileIO.loadfat initializes it before calling this hook.
         last = None
         for value in sectors:
             last = int(value) & 0xFFFFFFFF
             if last in (olefile.ENDOFCHAIN, olefile.FREESECT):
                 break
-            self.fat.extend(self.sect2array(self.getsect(last)))
+            fat.extend(self.sect2array(self.getsect(last)))
         return last
 
 
@@ -87,8 +91,9 @@ class _ZeissFrames(FrameStack):
         return result
 
 
-def _stream_entry(container: _OleFile, name: str, *, path: Path) -> olefile.OleDirectoryEntry:
+def _stream_entry(container: _OleFile, name: str, *, path: Path) -> OleDirectoryEntry:
     entry = container.root
+    assert entry is not None  # Opening the container loads its root directory.
     for part in name.split("/"):
         try:
             entry = next(child for child in entry.kids if child.name.casefold() == part.casefold())

@@ -1,5 +1,4 @@
 """Public projection dataset loading and saving facade."""
-# pyright: reportUnknownMemberType=false, reportAny=false, reportUnusedCallResult=false
 
 from __future__ import annotations
 

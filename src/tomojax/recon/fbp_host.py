@@ -31,11 +31,11 @@ from ._fbp_filter import horizontal_projections
 from ._host_arrays import ProjectionRows, validate_host_arrays
 from .fbp import (
     FBPConfig,
-    _fbp_from_host,  # pyright: ignore[reportPrivateUsage]
-    _fft_length,  # pyright: ignore[reportPrivateUsage]
-    _filter_detector,  # pyright: ignore[reportPrivateUsage]
-    _parallel_filter_detector,  # pyright: ignore[reportPrivateUsage]
-    _view_weights,  # pyright: ignore[reportPrivateUsage]
+    _fbp_from_host,
+    _fft_length,
+    _filter_detector,
+    _parallel_filter_detector,
+    _view_weights,
     row_filter,
     supports_parallel_fbp_z_integer,
 )

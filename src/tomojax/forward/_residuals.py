@@ -1,5 +1,4 @@
 """Masked robust projection residuals."""
-# pyright: reportAny=false, reportUnknownMemberType=false
 
 from __future__ import annotations
 

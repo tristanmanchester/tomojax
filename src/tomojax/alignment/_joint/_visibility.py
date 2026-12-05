@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
@@ -48,7 +48,10 @@ def _camera(ops: Operators, ids: np.ndarray) -> tuple[_Array, _Array, _Array]:
             )
 
         horizontal, vertical = coordinate(u), coordinate(v)
-    return horizontal / np.float32(d.du), vertical / np.float32(d.dv), divisor
+    return cast(
+        "tuple[_Array, _Array, _Array]",
+        (horizontal / np.float32(d.du), vertical / np.float32(d.dv), divisor),
+    )
 
 
 def visibility_gradient(ops: Operators) -> _Array:

@@ -869,7 +869,7 @@ class _Slabs:
             written = []
             for first in range(0, len(slabs), len(devices)):
                 progress.check_canceled()
-                jobs = [pool.submit(next, worker) for worker in workers[: len(slabs) - first]]
+                jobs = [pool.submit(worker.__next__) for worker in workers[: len(slabs) - first]]
                 for previous in written:
                     land(previous)
                 written = [job.result() for job in jobs]

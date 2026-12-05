@@ -1,6 +1,4 @@
 """Projection-domain residual filters."""
-# pyright: reportAny=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
-# pyright: reportUnknownVariableType=false
 
 from __future__ import annotations
 

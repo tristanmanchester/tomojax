@@ -1,5 +1,4 @@
 """Typed geometry state containers."""
-# pyright: reportAny=false
 
 from __future__ import annotations
 

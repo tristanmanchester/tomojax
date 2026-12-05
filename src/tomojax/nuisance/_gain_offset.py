@@ -1,5 +1,4 @@
 """Per-view gain/offset nuisance model."""
-# pyright: reportAny=false, reportUnknownMemberType=false
 
 from __future__ import annotations
 

@@ -24,7 +24,7 @@ def log_jax_env() -> None:
         logging.info("JAX backend: %s", jax.default_backend())
         logging.info(
             "Devices: %s",
-            repr(jax.devices()),  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+            repr(jax.devices()),
         )
     except Exception:  # pragma: no cover
         logging.info("JAX not available for logging")

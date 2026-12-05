@@ -82,8 +82,8 @@ def test_a_circular_astra_scan_needs_no_pose_corrections():
     # ASTRA turns the source; TomoJAX turns the object, the other way.
     turned = np.mod(scan.angles[0] - scan.angles, 360.0)
     np.testing.assert_allclose(turned, np.rad2deg(angles), atol=1e-6)
-    assert scan.geometry.beam.source_to_axis == pytest.approx(50.0)  # pyright: ignore[reportAttributeAccessIssue]
-    assert scan.geometry.beam.source_to_detector == pytest.approx(80.0)  # pyright: ignore[reportAttributeAccessIssue]
+    assert scan.geometry.beam.source_to_axis == pytest.approx(50.0)
+    assert scan.geometry.beam.source_to_detector == pytest.approx(80.0)
     assert scan.grid.vx == pytest.approx(0.5)
 
 
@@ -236,7 +236,7 @@ def test_combined_scans_project_each_segment_with_its_own_arrangement():
     scan = _two_orbit_scan()
     volume = _volume(10)
     combined = np.asarray(tj.project(scan.geometry, volume))
-    for k, segment in enumerate(scan.geometry.segments):  # pyright: ignore[reportAttributeAccessIssue]
+    for k, segment in enumerate(scan.geometry.segments):
         alone = np.asarray(tj.project(segment, volume))
         np.testing.assert_allclose(combined[8 * k : 8 * (k + 1)], alone, rtol=1e-5, atol=1e-6)
     assert len(scan.angles) == 16

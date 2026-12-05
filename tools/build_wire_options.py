@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import MISSING, fields
+from dataclasses import MISSING, fields, is_dataclass
 import inspect
 import json
 from pathlib import Path
@@ -71,6 +71,7 @@ def render() -> str:
         "from tomojax.wire.arrays import Id, Member, Record, Storage",
     ]
     for cls in option_types():
+        assert is_dataclass(cls)
         tagged = cls.__name__.endswith("Config") or issubclass(cls, corrections.Step)
         tag = f', tag="{cls.__name__}"' if tagged else ""
         lines.extend(
@@ -213,6 +214,7 @@ def inherit_align_config(definitions: dict[str, Any]) -> None:
 def describe_models(definitions: dict[str, Any]) -> None:
     """Describe the fields from their numerical constructor and unit metadata."""
     for cls in option_types():
+        assert is_dataclass(cls)
         document = definitions[cls.__name__]
         document["description"] = plain_text(
             " ".join(NumpyDocString(inspect.getdoc(cls))["Summary"])

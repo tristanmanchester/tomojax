@@ -859,7 +859,7 @@ def reports_iterations[F: Callable[..., Any]](default: int) -> Callable[[F], F]:
             iterations = getattr(kwargs.get("config"), "iterations", default)
             with task(
                 "reconstruct",
-                solve.__name__,
+                run.__name__,
                 default if iterations is None else iterations,
                 "iterations",
             ):

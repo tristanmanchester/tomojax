@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import h5py
+from h5py import h5o
 import numpy as np
 
 from tomojax import progress
@@ -221,7 +222,7 @@ def hdf5_identity(data: h5py.Dataset) -> tuple[int, ...] | None:
     stat = os.fstat(file.id.get_vfd_handle())
     offset = data.id.get_offset()
     if offset is None:
-        offset = h5py.h5o.get_info(data.id).addr
+        offset = h5o.get_info(data.id).addr
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, offset
 
 

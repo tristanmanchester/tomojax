@@ -1,5 +1,4 @@
 """Shared TIFF stack discovery helpers."""
-# pyright: reportUnknownMemberType=false
 
 from __future__ import annotations
 

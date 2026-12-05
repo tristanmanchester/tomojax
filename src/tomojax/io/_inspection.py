@@ -80,9 +80,9 @@ def _attr_to_str(value: object, default: str | None = None) -> str | None:
         if isinstance(value, bytes):
             return value.decode("utf-8", errors="ignore")
         if isinstance(value, np.ndarray):
-            array = numpy_array(cast("object", value))
+            array = numpy_array(value)
             if array.shape == ():
-                return _attr_to_str(cast("object", array.item()), default)
+                return _attr_to_str(array.item(), default)
             if array.size >= 1:
                 return _attr_to_str(cast("object", array.flat[0]), default)
         return str(value)
@@ -120,7 +120,7 @@ def _sample_projection_values(dataset: _ProjectionStack) -> NDArray[np.float64]:
     ]
     if not samples:
         return np.asarray([], dtype=np.float64)
-    return cast("NDArray[np.float64]", np.concatenate(samples))
+    return np.concatenate(samples)
 
 
 def projection_stats(dataset: _ProjectionStack) -> tuple[ProjectionStatsReport, NonfiniteReport]:
@@ -169,8 +169,9 @@ def projection_stats(dataset: _ProjectionStack) -> tuple[ProjectionStatsReport, 
 
     sample = _sample_projection_values(dataset)
     sample_finite = finite_values_float64(sample, np.isfinite(sample))
+    stats: ProjectionStatsReport
     if finite_count == 0:
-        stats: ProjectionStatsReport = {
+        stats = {
             "min": None,
             "p01": None,
             "mean": None,

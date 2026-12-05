@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 import os
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -29,7 +30,7 @@ class ProjectionSamples(Protocol):
     def __getitem__(self, key: tuple[np.ndarray, np.ndarray | int, slice], /) -> np.ndarray: ...
 
 
-class Device(Protocol):
+class Device(Hashable, Protocol):
     """A ``jax.Device``, as TomoJAX uses one (jaxlib's class has no type stubs)."""
 
     @property
@@ -56,12 +57,12 @@ def numpy_array(value: object) -> NDArray[np.object_]:
 
 def numpy_float32_array(value: object) -> Float32Array:
     """Convert an array-like value to a NumPy float32 array."""
-    return cast("Float32Array", np.asarray(value, dtype=np.float32))
+    return np.asarray(value, dtype=np.float32)
 
 
 def numpy_float64_array(value: object) -> Float64Array:
     """Convert an array-like value to a NumPy float64 array."""
-    return cast("Float64Array", np.asarray(value, dtype=np.float64))
+    return np.asarray(value, dtype=np.float64)
 
 
 def object_list(value: object) -> list[object]:

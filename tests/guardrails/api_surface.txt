@@ -64,7 +64,7 @@ class tomojax.Frames(
     ) -> None
     .corrected(
         self,
-        *steps: 'corrections.Step',
+        *steps: '_corrections.Step',
         *,
         epsilon: 'float' = 1e-06,
         flat_weights: 'FlatWeighting' = 'views',
@@ -147,7 +147,7 @@ class tomojax.Scan(
     .combine(cls, scans: 'Sequence[Scan]', *, name: 'str | None' = None) -> 'Scan'
     .corrected(
         self,
-        *steps: 'corrections.Step',
+        *steps: '_corrections.Step',
         *,
         views_per_batch: 'int | None' = None,
     ) -> 'Scan'

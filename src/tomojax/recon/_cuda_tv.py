@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from functools import cache, partial
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -137,6 +137,16 @@ def _window(array: CuPyValue, axis: int, start: int, stop: int) -> CuPyValue:
     return array[tuple(selected)]
 
 
+class _KernelOptions(TypedDict):
+    kernels: tuple[CuPyValue, CuPyValue]
+    iterations: int
+    tau: np.float32
+    lower: np.float32
+    upper: np.float32
+    huber_delta: NotRequired[CuPyValue | None]
+    support: NotRequired[CuPyValue | None]
+
+
 def _iterate(
     x: CuPyValue,
     duals: tuple[CuPyValue, ...],
@@ -146,9 +156,9 @@ def _iterate(
     *,
     kernels: tuple[CuPyValue, CuPyValue],
     iterations: int,
-    tau: float,
-    lower: float,
-    upper: float,
+    tau: np.float32,
+    lower: np.float32,
+    upper: np.float32,
     huber_delta: CuPyValue | None = None,
     support: CuPyValue | None = None,
     support_offset: tuple[int, ...] = (0, 0, 0),
@@ -187,9 +197,9 @@ def _tiles(
     width: int,
     kernels: tuple[CuPyValue, CuPyValue],
     iterations: int,
-    tau: float,
-    lower: float,
-    upper: float,
+    tau: np.float32,
+    lower: np.float32,
+    upper: np.float32,
     huber_delta: CuPyValue | None = None,
     support: CuPyValue | None = None,
 ) -> None:
@@ -260,7 +270,7 @@ def _launch(
         source, target, radius = cp.asarray(x), cp.asarray(out), cp.asarray(lam)
         axis, core, width = _plan(source.shape, iterations)
         count = width * math.prod(source.shape) // source.shape[axis]
-        options = {
+        options: _KernelOptions = {
             "kernels": _kernels(
                 narrow=count < 2**31,
                 device=cp.cuda.Device().id,
@@ -346,7 +356,7 @@ def proximal_host(
     width = min(shape[0], max(2 * halo + 1, int(0.45 * free) // (5 * 4 * plane)))
     core = width - 2 * halo if width < shape[0] else shape[0]
     radius = cp.asarray(lam, cp.float32)
-    options = {
+    options: _KernelOptions = {
         "kernels": _kernels(
             narrow=width * plane < 2**31,
             device=cp.cuda.Device().id,

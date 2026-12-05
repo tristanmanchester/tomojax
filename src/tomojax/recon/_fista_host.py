@@ -512,11 +512,22 @@ def solve_on_host(
     from ._parallel_slabs import parallel_problem
 
     data = host_projections(projections, "fista_tv")
-    options = {"poses": runtime.poses, "batch": batch, "channels": 1}
     problem = (
-        cone_problem(geometry, grid, detector, data, model=model, backend=backend, **options)
+        cone_problem(
+            geometry,
+            grid,
+            detector,
+            data,
+            model=model,
+            backend=backend,
+            poses=runtime.poses,
+            batch=batch,
+            channels=1,
+        )
         if isinstance(model, ConeModel)
-        else parallel_problem(geometry, grid, detector, data, **options)
+        else parallel_problem(
+            geometry, grid, detector, data, poses=runtime.poses, batch=batch, channels=1
+        )
     )
     initial = None if runtime.x0 is None else np.asarray(runtime.x0)
     solver = HostFista(

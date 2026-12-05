@@ -36,12 +36,12 @@ if TYPE_CHECKING:
 
     import jax
 
-    from tomojax import corrections
+    from tomojax import corrections as _corrections
     from tomojax.corrections import Correction
     from tomojax.geometry import ConeBeam, ConeSegments, Detector, ScanGeometry
     from tomojax.io import ProjectionDataset
 else:
-    corrections = AnnotationModule("tomojax.corrections")
+    _corrections = AnnotationModule("tomojax.corrections")
 
 LOG = logging.getLogger(__name__)
 
@@ -155,7 +155,7 @@ class Scan:
             return replace(self, projections=pixels, corrections=records)
         return self
 
-    def corrected(self, *steps: corrections.Step, views_per_batch: int | None = None) -> Scan:
+    def corrected(self, *steps: _corrections.Step, views_per_batch: int | None = None) -> Scan:
         """The scan with line-integral ``steps`` applied (see :mod:`tomojax.corrections`).
 
         Steps on counts or transmission need the frames: use :func:`load_frames`
@@ -301,7 +301,7 @@ class Scan:
         numpy.ndarray
             One rotation angle per view, in degrees.
         """
-        return np.asarray(self.geometry.angles, dtype=np.float64)  # pyright: ignore[reportAttributeAccessIssue]
+        return np.asarray(self.geometry.angles, dtype=np.float64)
 
     @property
     def poses(self) -> np.ndarray | None:
@@ -645,7 +645,7 @@ def _calibration_parts(geometry: ScanGeometry) -> tuple[ScanGeometry, ...]:
 
 def check_shape(what: str, shape: tuple[int, ...], geometry: ScanGeometry) -> None:
     detector = geometry.detector
-    views = len(geometry.angles)  # pyright: ignore[reportAttributeAccessIssue]
+    views = len(geometry.angles)
     if tuple(int(s) for s in shape) != (views, detector.nv, detector.nu):
         raise ValueError(
             f"{what} are {tuple(shape)} but the geometry has {views} views of "
@@ -670,8 +670,8 @@ def _with_corrections(geometry: ConeGeometry, poses: np.ndarray) -> ScanGeometry
 
 
 def bind_step_geometry(
-    steps: Sequence[corrections.Step], geometry: ScanGeometry
-) -> tuple[corrections.Step, ...]:
+    steps: Sequence[_corrections.Step], geometry: ScanGeometry
+) -> tuple[_corrections.Step, ...]:
     """Attach ``geometry`` to geometry-aware correction steps whose geometry was omitted."""
     from tomojax.corrections import Rings
 
@@ -787,7 +787,7 @@ def geometry_record(
         gauge["pose_translation_frame"] = poses[1]
     fields: dict[str, Any] = {
         "projections": None,
-        "angles": np.asarray(geometry.angles),  # pyright: ignore[reportAttributeAccessIssue]
+        "angles": np.asarray(geometry.angles),
         "volume": None,
         "detector": geometry.detector,
         "grid": geometry.grid if grid is None else grid,

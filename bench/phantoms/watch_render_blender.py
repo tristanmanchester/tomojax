@@ -15,8 +15,8 @@ import math
 from pathlib import Path
 import sys
 
-import bpy  # pyright: ignore[reportMissingImports]
-from mathutils import Vector  # pyright: ignore[reportMissingImports]
+import bpy
+from mathutils import Vector
 
 LOOK = {  # base color, metallic, roughness, transmission, IOR, emission strength
     "steel316": ((0.80, 0.80, 0.81), 1.0, 0.16, 0.0, 1.5, 0.0),
@@ -70,7 +70,7 @@ def material(name: str) -> object:
 
 def aim(eye: Vector, target: Vector, up: Vector) -> object:
     """Camera rotation from ``eye`` towards ``target``, with ``up`` at the top of the frame."""
-    from mathutils import Matrix  # pyright: ignore[reportMissingImports]
+    from mathutils import Matrix
 
     back = (eye - target).normalized()
     right = up.cross(back).normalized()

@@ -75,7 +75,7 @@ def _compare(name: str, recorded: object, current: object, problems: list[str]) 
         if removed:
             problems.append(f"{name} lost {removed}: well done; {UPDATE} to lock it in")
     elif current != recorded:
-        verb = "rose" if current > recorded else "fell"  # pyright: ignore[reportOperatorIssue]
+        verb = "rose" if current > recorded else "fell"
         advice = "bring it back down" if verb == "rose" else f"well done; {UPDATE} to lock it in"
         problems.append(f"{name} {verb} from {recorded} to {current}: {advice}")
 
@@ -95,7 +95,7 @@ def test_package_line_growth_passes_but_new_debt_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(guardrails, "ROOT", tmp_path)
     monkeypatch.setattr(guardrails, "SRC", src)
     monkeypatch.setattr(guardrails, "STUDIO_CRATES", tmp_path / "studio" / "crates")
-    monkeypatch.setattr(guardrails, "_pyright_warnings", dict)
+    monkeypatch.setattr(guardrails, "_ty_warnings", dict)
     module = src / "example.py"
     module.write_text("pi = 3.14\n", encoding="utf-8")
     recorded = guardrails.ratchets()

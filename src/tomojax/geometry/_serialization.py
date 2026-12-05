@@ -1,5 +1,4 @@
 """Geometry artifact serialization."""
-# pyright: reportAny=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
 
 from __future__ import annotations
 

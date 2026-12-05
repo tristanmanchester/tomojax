@@ -180,7 +180,7 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
     np.testing.assert_allclose(loaded.angles, scan.angles, atol=1e-5)
     np.testing.assert_array_equal(loaded.projections, scan.projections)
     if isinstance(geometry, tj.ConeGeometry):
-        assert loaded.geometry.beam == geometry.beam  # pyright: ignore[reportAttributeAccessIssue]
+        assert loaded.geometry.beam == geometry.beam
     recon = tj.reconstruct(loaded, "fbp")
     tj.save(tmp_path / "recon.nxs", recon)
     with h5py.File(tmp_path / "recon.nxs") as handle:

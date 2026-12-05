@@ -1,4 +1,3 @@
-# pyright: reportAny=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
 """Smoke-test accelerator-sensitive projector paths against the JAX reference."""
 
 from __future__ import annotations

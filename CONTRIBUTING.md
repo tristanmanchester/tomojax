@@ -33,7 +33,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just docstrings` | Validate NumPy-style public API docstrings |
 | `just docs` | Build the Python reference HTML into `.artifacts/docs/` |
 | `just site` | Sync Markdown guides, generate API pages with `griffe`, and build `tomojax.dev` in `site/`. The Site workflow runs the same steps and deploys on a push to `main` that changes a guide, an image, the package source or `site/` |
-| `just typecheck` | Run `basedpyright` on the configured public API, IO, CLI, and tools |
+| `just typecheck` | Run `ty check` on `src/tomojax/` and `tools/` |
 | `just imports` | Check dependency layers and public-import guardrails |
 | `just examples` | Run the public projection and reconstruction example |
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
@@ -81,7 +81,7 @@ TomoJAX should feel like one small, consistent tool. Check API changes against t
 `tests/test_architecture.py` enforces the mechanical checks:
 
 - The public API matches `tests/guardrails/api_surface.txt`, so API changes appear in diff review.
-- The ratchets in `tests/guardrails/ratchets.json` may decrease but never rise: `*Config` fields, exported names, CLI flags, files over 800 lines, functions over 100 lines (excluding docstrings), `basedpyright` warnings by rule, explicit `Any`, `cast()` calls, broad `except` handlers, CUDA kernels and compile-time switches, environment-variable reads, lint suppressions, complexity counts, single-use private helpers, untyped module errors, positional options on public APIs, first-device assumptions, private imports in tests, and in Studio's Rust sources, lint `allow` attributes, files over 800 lines and functions over 100 lines. `python tools/guardrails.py` also prints lines per package, for information.
+- The ratchets in `tests/guardrails/ratchets.json` may decrease but never rise: `*Config` fields, exported names, CLI flags, files over 800 lines, functions over 100 lines (excluding docstrings), ty warnings by rule, explicit `Any`, `cast()` calls, broad `except` handlers, CUDA kernels and compile-time switches, environment-variable reads, lint suppressions, complexity counts, single-use private helpers, untyped module errors, positional options on public APIs, first-device assumptions, private imports in tests, and in Studio's Rust sources, lint `allow` attributes, files over 800 lines and functions over 100 lines. `python tools/guardrails.py` also prints lines per package, for information.
 - CLI flags map cleanly to Python keywords, and `--help` stays concise.
 
 After an intentional change (or when a ratchet drops), run `just guardrails` and commit the updated records. Do not raise a ratchet to make a change pass; fix the code instead, or explain why the debt is justified in the commit message.

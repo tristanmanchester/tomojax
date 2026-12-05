@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from typing import cast
 
 import msgspec
 import numpy as np
@@ -488,9 +489,8 @@ def plan_export(
             raise InvalidParameter(
                 name, f"{fmt.name} does not support {name}; choose from {choices}"
             )
-    metadata = (
-        source.record(selection.bounds, binning) if callable(source.record) else source.record
-    )
+    record = source.record
+    metadata = cast("Document", record(selection.bounds, binning) if callable(record) else record)
     resume_request = _resume_request(
         selection, fmt, metadata, dtype, value_range, binning, compress
     )

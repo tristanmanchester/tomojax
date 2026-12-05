@@ -457,6 +457,7 @@ def reconstruct_arrays(
                 planes=planes,
                 devices=devices,
             )
+    cfg = cast("CGLSConfig | FISTAConfig | SPDHGConfig | SIRTConfig | MLEMConfig", cfg)
     from ._host_arrays import iterative_outputs
     from .planning import hold_measurements
 

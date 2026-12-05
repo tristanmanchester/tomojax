@@ -20,6 +20,8 @@ from tomojax.errors import InvalidParameter
 from ._projection import posed
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     from tomojax.core.geometry.base import Detector
 
 type CalibrationCorrections = dict[str, float | tuple[float, float]]
@@ -83,7 +85,7 @@ class Parameters:
         )
 
     def physical(
-        self, state: np.ndarray, scales: np.ndarray
+        self, state: np.ndarray, scales: NDArray[np.floating]
     ) -> tuple[np.ndarray, CalibrationCorrections]:
         """Return local poses in radians/lengths and global pixel/degree corrections."""
         state = np.asarray(state, np.float64).reshape(self.size)
