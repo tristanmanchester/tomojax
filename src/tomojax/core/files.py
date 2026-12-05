@@ -12,7 +12,7 @@ import tempfile
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
     import h5py
     import numpy as np
@@ -208,7 +208,7 @@ def validate_virtual_pixels(data: Any, seen: set[tuple[str, str]] | None = None)
 @contextmanager
 def replaced_when_complete(
     path: str | os.PathLike[str], parts: str, *, overwrite: bool = True
-) -> Iterator[Path]:
+) -> Generator[Path]:
     """A temporary file beside ``path`` that replaces it only once the write is complete.
 
     The temporary file is in the same directory, so on the same filesystem; on

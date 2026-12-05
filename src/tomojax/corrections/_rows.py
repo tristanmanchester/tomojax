@@ -36,7 +36,7 @@ from ._validation import positive_finite
 from .calibration import calibration
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from tomojax._data import FrameStack
 
@@ -274,7 +274,7 @@ def corrected_row_source(
     linear_limit: tuple[float, str] | None = None,
     flat_weights: FlatWeighting = FLAT_WEIGHTS,
     applied: list[Correction] | None = None,
-) -> Iterator[Callable[[int, int], CorrectedRows | Corrected]]:
+) -> Generator[Callable[[int, int], CorrectedRows | Corrected]]:
     """Read corrected detector-row intervals without a materialized projection stack.
 
     Each request returns owned projections, independent of later reads and

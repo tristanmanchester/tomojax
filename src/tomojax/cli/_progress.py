@@ -25,7 +25,7 @@ from tomojax.core.input_files import reading
 from tomojax.wire.progress import Error, Result
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from contextlib import AbstractContextManager
     from typing import TextIO
 
@@ -157,7 +157,7 @@ class _ForeignRecords(logging.Handler):
 
 
 @contextmanager
-def _owned_messages(mode: str) -> Iterator[None]:
+def _owned_messages(mode: str) -> Generator[None]:
     """For one command, show each log record and warning once, then restore the settings.
 
     TomoJAX's log records and warnings become watch notes, which the display shows

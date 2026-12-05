@@ -6,7 +6,7 @@ Compiled binaries live beside the TomoJAX JAX cache and follow its
 ``TOMOJAX_JAX_CACHE`` opt-out.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 import ctypes as C
 from functools import cache
@@ -118,7 +118,7 @@ def _check_nvrtc(code: int) -> None:
 
 
 @contextmanager
-def _current(stream: int) -> Iterator[int]:
+def _current(stream: int) -> Generator[int]:
     driver, _ = _libraries()
     context = C.c_void_p()
     _check(driver.cuStreamGetCtx(int(stream), C.byref(context)))

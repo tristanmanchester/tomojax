@@ -95,7 +95,6 @@ def test_package_line_growth_passes_but_new_debt_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(guardrails, "ROOT", tmp_path)
     monkeypatch.setattr(guardrails, "SRC", src)
     monkeypatch.setattr(guardrails, "STUDIO_CRATES", tmp_path / "studio" / "crates")
-    monkeypatch.setattr(guardrails, "_ty_warnings", dict)
     module = src / "example.py"
     module.write_text("pi = 3.14\n", encoding="utf-8")
     recorded = guardrails.ratchets()

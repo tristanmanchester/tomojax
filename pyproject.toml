@@ -216,15 +216,29 @@ include = ["src/tomojax", "tools"]
 exclude = ["**/__pycache__", ".venv", "build", "dist"]
 
 [tool.ty.analysis]
-# h5py ships these C extensions without stubs.
-allowed-unresolved-imports = ["h5py._objects", "h5py.h5o"]
-
-[tool.ty.rules]
-# Optional packages such as PyTorch, xraylib and CuPy vary by environment.
-import-not-found = "warn"
+allowed-unresolved-imports = [
+    # h5py ships these C extensions without stubs.
+    "h5py._objects",
+    "h5py.h5o",
+    # Optional packages, imported only where a feature needs them.
+    "cupy",
+    "cupy.**",
+    "cupy_backends.**",
+    "cupyx.**",
+    "griffe",
+    "jpype",
+    "nxtomo.**",
+    "ome_zarr.**",
+    "silx.**",
+    "SimpleITK",
+    "torch",
+    "torch.**",
+    "vtk",
+    "xraylib",
+]
 
 [tool.ty.terminal]
-error-on-warning = false
+error-on-warning = true
 
 [[tool.ty.overrides]]
 include = [

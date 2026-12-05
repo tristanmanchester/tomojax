@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import fcntl
@@ -48,7 +48,7 @@ class State:
 
 
 @contextmanager
-def locked(path: Path, *, create: bool) -> Iterator[Path | None]:
+def locked(path: Path, *, create: bool) -> Generator[Path | None]:
     """Lock the partial directory inode. Reject another exporter before reading its journal."""
     root = partial_path(path)
     check_output(root)
@@ -128,7 +128,7 @@ class Journal:
 
 
 @contextmanager
-def continuing(path: Path, request: dict[str, object], values: Values) -> Iterator[Journal]:
+def continuing(path: Path, request: dict[str, object], values: Values) -> Generator[Journal]:
     with locked(path, create=True) as root:
         assert root is not None
         state = saved(root)

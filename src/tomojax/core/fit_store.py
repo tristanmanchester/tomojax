@@ -18,7 +18,7 @@ import numpy as np
 from tomojax.core.input_files import publishing
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Generator, Iterable
 
     from tomojax.core.input_files import InputFiles
 
@@ -37,7 +37,7 @@ _connect = ContextVar[Callable[[Path], sqlite3.Connection] | None](
 
 
 @contextmanager
-def connections() -> Iterator[None]:
+def connections() -> Generator[None]:
     """Reuse open databases during a request, committing each fitted batch independently."""
     with ExitStack() as opened:
 
@@ -86,7 +86,7 @@ class FitStore:
         return self.directory / f"{self.key}.sqlite3"
 
     @contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
+    def connection(self) -> Generator[sqlite3.Connection]:
         """Protect the database and SQLite's recovery files throughout a transaction."""
         connect = _connect.get()
         with (
@@ -166,7 +166,7 @@ def current() -> FitStore | None:
 
 
 @contextmanager
-def using(store: FitStore | None) -> Iterator[None]:
+def using(store: FitStore | None) -> Generator[None]:
     """Capture a fit prefix while constructing lazy correction readers."""
     token = _active.set(store)
     try:

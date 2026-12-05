@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,7 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 @contextmanager
-def protocol_pipes() -> Iterator[tuple[int, int]]:
+def protocol_pipes() -> Generator[tuple[int, int]]:
     """Keep command pipes private across imports, native calls and child exec."""
     reader, writer = os.dup(0), os.dup(1)
     try:

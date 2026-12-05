@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from functools import partial
 import hashlib
@@ -332,7 +332,7 @@ def mask_export_source(
 
 
 @contextmanager
-def saved_export_source(path: Path, member: str | None) -> Iterator[tuple[ExportSource, Array]]:
+def saved_export_source(path: Path, member: str | None) -> Generator[tuple[ExportSource, Array]]:
     """Read registered volume windows from the same open generation as the metadata."""
     from tomojax._data import read_format_2
     from tomojax._loading.loader import stored_scan

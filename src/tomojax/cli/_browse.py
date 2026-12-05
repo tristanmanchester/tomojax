@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from functools import partial
 from itertools import product
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 @contextmanager
 def source_array(
     source: Storage | op.PathInput, context: ex.ExecutionContext, *, field: str = "source"
-) -> Iterator[tuple[Any, Array]]:
+) -> Generator[tuple[Any, Array]]:
     """Keep HDF5 open only while its selected datasets are in use."""
     if isinstance(source, Member):
         registered = context.leases[source].value
@@ -93,7 +93,7 @@ def check_input_grid(
 
 
 @contextmanager
-def saved_volume(path: Path, field: str) -> Iterator[tuple[Any, Array]]:
+def saved_volume(path: Path, field: str) -> Generator[tuple[Any, Array]]:
     """Open only the volume and its registration in logical voxel order."""
     if h5py.is_hdf5(path):
         with h5py.File(path, "r") as file:

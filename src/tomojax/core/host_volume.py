@@ -26,7 +26,7 @@ from tomojax import progress
 from tomojax.core.projections import ProjectionSource
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Generator, Iterator, Sequence
     from typing import BinaryIO, Protocol
 
     from numpy.typing import ArrayLike, DTypeLike
@@ -286,7 +286,7 @@ class HostOutputs:
 
 
 @contextmanager
-def discard_failed_outputs() -> Iterator[HostOutputs]:
+def discard_failed_outputs() -> Generator[HostOutputs]:
     """Release the producer's temporary file mappings on error, even with a live traceback."""
     outputs = HostOutputs()
     try:

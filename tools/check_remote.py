@@ -2,7 +2,7 @@
 
 import argparse
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import hashlib
 from io import BytesIO
@@ -126,7 +126,7 @@ class Client:
 
 
 @asynccontextmanager
-async def connect(name: str, *, drop: bool = False) -> AsyncIterator[Client]:
+async def connect(name: str, *, drop: bool = False) -> AsyncGenerator[Client]:
     """Start a fresh worker and wait for its numerical executor."""
     sibling = Path(sys.executable).with_name("tomojax-worker")
     process = await asyncio.create_subprocess_exec(
