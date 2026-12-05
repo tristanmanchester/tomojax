@@ -98,6 +98,21 @@ def test_binning_and_cropping_bound_each_native_read():
     np.testing.assert_array_equal(result, expected)
 
 
+def test_holding_a_cropped_panel_reads_complete_rows_within_the_native_batch_budget():
+    data = np.arange(20 * 40 * 3, dtype=np.float32).reshape(20, 40, 3)
+    calls = []
+
+    def read_rows(first, stop):
+        calls.append((first, stop))
+        return jnp.asarray(data[:, first:stop])
+
+    source = ProjectionSource(data.shape, lambda *_: pytest.fail("unexpected view read"), batch=2)
+    source.device_rows = read_rows
+    cropped = source.subset(slice(None), slice(8, 18), slice(1, 3))
+    np.testing.assert_array_equal(cropped.held(), data[:, 8:18, 1:3])
+    assert calls == [(8, 12), (12, 16), (16, 18)]
+
+
 def test_transmission_fit_and_overlapping_partial_counts_are_recorded_once():
     @dataclass(frozen=True)
     class RemoveMean(Step):

@@ -153,3 +153,43 @@ def test_shifted_fourier_trial_publishes_all_three_planes_from_corrected_device_
         np.testing.assert_array_equal(
             preview.arrays[name].data, np.take(trial.volume, trial.volume.shape[axis] // 2, axis)
         )
+
+
+def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_run():
+    from tomojax import progress
+
+    depth = 137
+    grid, detector = tj.Grid(7, 7, depth, 1, 1, 1), tj.Detector(7, depth, 1, 1)
+    geometry = tj.ParallelGeometry(grid, detector, np.arange(15) * 12)
+    pixels = np.random.default_rng(59).uniform(0.1, 1.0, (15, depth, 7)).astype(np.float32)
+    pixels[:, depth // 2 :, :3] *= 3
+    config = FISTAConfig(backend="jax", exterior="zero")
+    expected = tj.reconstruct(tj.Scan(pixels, geometry), "fista", config=config)
+    reads = set()
+
+    def read(ids, first, stop):
+        reads.update(range(first, stop))
+        return pixels[ids, first:stop]
+
+    scan = tj.Scan(ProjectionSource(pixels.shape, read), geometry)
+    selection = range(49, 59, 2)  # across the boundary of the central band
+    events = []
+    with progress.watch(events.append, previews=True):
+        trial = tj.reconstruct(scan, "fista", config=config, slices=selection)
+    assert len(reads) < depth and min(reads) < selection.start and max(reads) > selection.stop
+    assert trial.info["lipschitz"] == pytest.approx(expected.info["lipschitz"])
+    assert trial.info["effective_tv_weight"] == pytest.approx(expected.info["effective_tv_weight"])
+    assert [
+        r
+        for r in expected.info["slab_stopping"]
+        if any(r["start"] <= z < r["stop"] for z in selection)
+    ] == trial.info["slab_stopping"]
+    contrast = np.ptp(expected.volume)
+    np.testing.assert_allclose(
+        trial.volume, expected.volume[selection], atol=0.001 * contrast, rtol=0
+    )
+    preview = [event for event in events if isinstance(event, progress.Preview)][-1]
+    for axis, name in enumerate("zyx"):
+        np.testing.assert_array_equal(
+            preview.arrays[name].data, np.take(trial.volume, trial.volume.shape[axis] // 2, axis)
+        )

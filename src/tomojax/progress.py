@@ -507,7 +507,7 @@ def previewing() -> bool:
 
 
 @contextmanager
-def previews() -> Generator[None]:
+def previews(*, enabled: bool = True) -> Generator[None]:
     """Deliver preview arrays to the active watch for the duration of the block.
 
     A client that wants previews of one stage only (the solve, not the loading
@@ -518,7 +518,7 @@ def previews() -> Generator[None]:
     if watcher is None:
         yield
         return
-    before, watcher.previews = watcher.previews, True
+    before, watcher.previews = watcher.previews, enabled
     try:
         yield
     finally:
@@ -823,13 +823,19 @@ def task(name: _Name, label: str, total: int | None, unit: str) -> Generator[Non
     if parent is not None:
         check_canceled()
     # Initializers, slab solves and alignment image updates belong to their owner.
-    if name == "correction" and parent is not None and parent.name != "load":
+    if (
+        name == "correction"
+        and parent is not None
+        and parent.name != "load"
+        and parent.unit != "bands"
+    ):
         yield
         return
     if (
         name == "reconstruct"
         and parent is not None
         and parent.name in {"reconstruct", "level", "refine", "prepare"}
+        and parent.unit != "bands"
     ):
         yield
         return

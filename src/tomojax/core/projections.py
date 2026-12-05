@@ -200,6 +200,11 @@ class ProjectionSource:
                 result.device_rows = lambda lo, hi: device_rows(
                     window.start + lo, window.start + hi
                 )[:, :, cols]
+                # A cropped panel can read complete detector rows directly onto the device.
+                # Keep the native batch's pixel budget when changing the direction of the read.
+                if len(window) < self.shape[1] and result.row_batch is None:
+                    depth = self.batch * self.shape[1] // len(self)
+                    result.row_batch = min(len(window), depth) or None
         return result
 
     def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:

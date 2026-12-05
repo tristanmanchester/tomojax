@@ -209,6 +209,7 @@ def validate_reconstruction(
     *,
     warm_start: bool = False,
     axial_index: int | None = None,
+    planes: range | None = None,
     projections: jnp.ndarray | np.ndarray | ProjectionSource | None = None,
     check_samples: bool = True,
 ) -> None:
@@ -226,6 +227,8 @@ def validate_reconstruction(
         Initialize an iterative solve with filtered backprojection.
     axial_index : int or None, optional
         Requested axial plane when validating a slice or sweep.
+    planes : range or None, optional
+        Selected axial planes for the iterative workspace estimate.
     projections : array-like or None, optional
         Projection array or layout for storage and device placement checks.
     check_samples : bool, optional
@@ -280,7 +283,9 @@ def validate_reconstruction(
     if config.method == "fista" and projections is not None:
         from tomojax.recon._fista_host import check_fista_storage
 
-        check_fista_storage(geometry, grid, projections, config, warm_start=warm_start)
+        check_fista_storage(
+            geometry, grid, projections, config, warm_start=warm_start, planes=planes
+        )
     if config.method == "fbp" and projections is not None and check_samples:
         from tomojax.recon._fbp_storage import check_host_fbp_samples
 
@@ -387,7 +392,9 @@ def reconstruct_arrays(
     objective-tolerance stopping) calibrates whole volumes and ``planes`` trials
     from the same acquisition-wide sample and holds only the selected span plus
     ``iterations * tv_prox_iterations`` TV neighbor rows per side (``0`` when
-    ``tv_weight == 0``).
+    ``tv_weight == 0``). With automatic weight the same axial geometry uses
+    acquisition-wide noise calibration and solves the overlapping bands
+    containing the selected planes, with one stopping test per band.
     ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, CUDA
     Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
     method when ``planes`` is given, matching the selected output shape), and
@@ -434,7 +441,6 @@ def reconstruct_arrays(
         is requested for a noniterative method, or out is unsupported.
     """
     from tomojax.core.validation import validate_projection_stack
-    from tomojax.recon._truncation import truncation_record
 
     cfg = method_config(method, config=config, warm_start=warm_start or None)
     _ = validate_projection_stack(
@@ -459,20 +465,68 @@ def reconstruct_arrays(
             )
     cfg = cast("CGLSConfig | FISTAConfig | SPDHGConfig | SIRTConfig | MLEMConfig", cfg)
     from ._host_arrays import iterative_outputs
-    from .planning import hold_measurements
 
     out, selected_out = iterative_outputs(projections, geometry, grid, method, out, planes)
     requested = cfg
     solver = None
     section = slice(0, grid.nz)
     if cfg.method == "fista":
-        from ._fista_axial import prepare
+        from ._fista_axial import automatic_bands, prepare, supports_bands
+
+        if cfg.tv_weight is None and supports_bands(geometry, grid, detector, cfg):
+            return automatic_bands(
+                replace(geometry, grid=grid, detector=detector),
+                projections,
+                cfg,
+                planes,
+                warm_start=warm_start,
+                out=out if selected_out is None else selected_out,
+                solve=_solve_band,
+            )
 
         geometry, grid, detector, projections, cfg, solver, section = prepare(
             geometry, grid, detector, projections, cfg, planes
         )
+    volume, record = _solve_band(
+        geometry,
+        grid,
+        detector,
+        projections,
+        cfg,
+        warm_start=warm_start,
+        out=out,
+        solver=solver,
+    )
+    if planes is not None and (cfg.method != "fista" or "solved_planes" not in record):
+        if cfg.method == "fista":
+            record["solved_planes"] = [section.start, section.stop]
+        volume = volume[planes.start - section.start : planes.stop - section.start : planes.step]
+    record["config"] = requested
+    if selected_out is not None:
+        selected_out[:] = volume
+        volume = selected_out
+    return volume, record
+
+
+def _solve_band(
+    geometry: ScanGeometry,
+    grid: Grid,
+    detector: Detector,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource,
+    cfg: CGLSConfig | FISTAConfig | SPDHGConfig | SIRTConfig | MLEMConfig,
+    *,
+    warm_start: bool,
+    out: np.ndarray | None,
+    solver: Callable[..., tuple[jnp.ndarray | np.ndarray, dict[str, object]]] | None,
+    reported: slice | None = None,
+) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+    """Read, correct the exterior and solve one iterative domain."""
+    from ._truncation import truncation_record
+    from .planning import hold_measurements
+
+    method = cfg.method
     projections = hold_measurements(projections, cfg, grid, host_output=out is not None)
-    truncation = truncation_record(geometry, detector, projections)
+    truncation = {} if reported is not None else truncation_record(geometry, detector, projections)
     from tomojax import progress
     from tomojax.recon._exterior import Treatment, outside_data, subtract_background
 
@@ -481,11 +535,25 @@ def reconstruct_arrays(
         "reconstruct", method, 50 if cfg.iterations is None else cfg.iterations, "iterations"
     ):
         background, share = None, 0.0
+        totals: dict[str, float | None] = {}
+        if reported is not None:
+            import jax
+
+            with jax.enable_x64(True):
+                totals = {
+                    "measured_sum": float(projections[:, reported].sum(dtype="float64")),
+                    "outside_sum": None,
+                }
         warm_data = None
         if cfg.exterior == "cylinder":
             with progress.preparing("estimate exterior projection"):
                 background, share = outside_data(geometry, grid, detector, projections, cfg)
                 if background is not None and cfg.method != "mlem":
+                    if reported is not None:
+                        with jax.enable_x64(True):
+                            totals["outside_sum"] = float(
+                                background[:, reported].sum(dtype="float64")
+                            )
                     warm_data = projections if warm_start else None
                     projections = subtract_background(projections, background)
         treatment = Treatment.record(cfg.method, share, applied=background is not None)
@@ -504,17 +572,7 @@ def reconstruct_arrays(
             background=background,
             solver=solver,
         )
-        if planes is not None and (cfg.method != "fista" or "solved_planes" not in record):
-            if cfg.method == "fista":
-                record["solved_planes"] = [section.start, section.stop]
-            volume = volume[
-                planes.start - section.start : planes.stop - section.start : planes.step
-            ]
-        record["config"] = requested
-        if selected_out is not None:
-            selected_out[:] = volume
-            volume = selected_out
-        return volume, {**record, "truncation": {**truncation, **treatment._asdict()}}
+        return volume, {**record, **totals, "truncation": {**truncation, **treatment._asdict()}}
 
 
 def _iterative_result(

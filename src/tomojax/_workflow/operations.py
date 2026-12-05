@@ -552,17 +552,14 @@ def reconstruct(
     (including FDK) and ``fourier``, only the contributing detector rows are
     read for axial parallel and cone-beam scans. For an unposed, unrolled axial
     parallel scan whose grid matches the detector rows one-to-one (same count,
-    vertical spacing, and vertical origin), fixed-iteration ``fista`` with an
-    explicit ``tv_weight`` (positive or ``0``, not ``None``),
-    ``data_term="absolute"``, and no objective-tolerance early stopping
-    (``tolerance`` is ``None`` or ``0``, or ``patience == 0``) calibrates whole
-    volumes and ``slices`` trials from the same acquisition-wide sample
-    (midpoints of up to 16 equal row intervals and up to 256 equal view
-    intervals across all detector columns) and holds only the selected span plus
-    ``iterations * tv_prox_iterations`` TV neighbor rows on each side (``0``
-    when ``tv_weight == 0``). Automatic ``tv_weight=None``,
-    ``data_term="per_view_contrast"``, objective-tolerance stopping, coupled or
-    non-matching geometries, or other iterative methods solve on the full grid
+    vertical spacing, and vertical origin), absolute-data FISTA calibrates whole
+    volumes and trials from the same sample across the acquisition. The default
+    TV weight uses groups of adjacent detector rows. Each requested plane comes
+    from the same overlapping band and stopping update in both runs. With an
+    explicit TV weight and fixed iterations, the solver holds the selected span
+    plus the rows its TV updates can reach. Explicit weight with objective-
+    tolerance stopping, per-view contrast, coupled or nonmatching geometries,
+    and other iterative methods solve on the full grid
     and return the selected planes.
 
     ``out`` is a writable float32 array or memmap of shape ``(grid.nz, grid.ny,

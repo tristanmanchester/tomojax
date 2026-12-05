@@ -83,25 +83,28 @@ positive `patience` selects relative objective-change stopping. `info` reports
 `resolved_tv_weight`, `effective_tv_weight`, `noise_score_rms`,
 `effective_iterations`, `early_stop` (`True` for early stopping, `False`
 when the budget was exhausted), and `termination` (`"noise_score"`,
-`"objective_tolerance"`, or `"iteration_limit"`). To replay an automatic run, pass
-`resolved_tv_weight` and `effective_iterations` from `info`.
+`"objective_tolerance"`, or `"iteration_limit"`). The expert array solver can replay an automatic run with
+`resolved_tv_weight` and `effective_iterations`.
 
-Through `tj.reconstruct`, fixed-iteration axial FISTA uses the same calibration
-for a whole volume and for a `slices=` trial when all of these hold: unposed,
-unrolled axial `ParallelGeometry` whose grid matches the detector rows one-to-one
-(same count, vertical spacing, and vertical origin), explicit `tv_weight`
-(positive or `0`, not `None`), `data_term="absolute"`, and no objective-tolerance
-early stopping (`tolerance` is `None` or `0`, or `patience == 0`). In that case,
-FISTA samples the midpoints of up to 16 equal row intervals and up to 256 equal
-view intervals across all detector columns to set the TV contrast scale (when
-`tv_weight > 0`) and start the step-size estimate (which bounds the in-plane
-operator over all projection angles). A `slices=` trial then holds only the span
-from the first selected plane to the last plus `iterations * tv_prox_iterations`
-neighboring rows on each side (`0` when `tv_weight == 0`). Automatic
-`tv_weight=None`, `data_term="per_view_contrast"`, objective-tolerance stopping
-(positive `tolerance` with positive `patience`), per-view poses, rolled
-detectors, non-matching axial grids, cone beam, and laminography require the full
-measurements and solve on the full grid before selecting planes.
+For an unposed, unrolled axial parallel scan whose detector rows and grid
+planes coincide, `tj.reconstruct` with `data_term="absolute"` estimates the
+automatic TV weight from native detector neighborhoods. It samples up to four
+groups of four adjacent rows and up to 256 evenly distributed views, across all
+columns. The mean over sampled rows starts the step-size bound on the common
+in-plane operator at all angles. The 3D TV solve and stopping test operate on
+32-plane bands anchored at the middle of the grid. Each band carries
+`tv_prox_iterations` extra planes per side where available. Keeping only the
+interiors approximates the global TV coupling near internal boundaries. A trial
+solves only bands containing requested planes. Whole and trial runs use the
+same calibration, neighbors and stopping rule for each shared band.
+`slab_stopping` records the context, count and termination of each band.
+
+An explicit TV weight with fixed iterations samples the midpoints of up to
+16 row and 256 view intervals. Its trial holds the selected span with a halo
+of `iterations * tv_prox_iterations` rows per side (zero with TV off). An
+explicit weight with objective-tolerance stopping, per-view contrast, posed
+views, rolled detectors, nonmatching axial grids, cone beam and laminography
+solve on the full grid before selecting planes.
 
 With no iteration budget, unpenalized CGLS and full-data SIRT stop when the
 projection residual RMS reaches an estimated discrepancy, capped at 50 updates.

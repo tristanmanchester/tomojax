@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, get_args
 
@@ -58,6 +59,20 @@ def scaled_images(scale: float) -> Generator[None]:
         yield
     finally:
         image_scale.reset(token)
+
+
+def selected_grid(grid: Grid, planes: range | None) -> Grid:
+    """Retain the world position of each selected voxel centre."""
+    if planes is None:
+        return grid
+    ox, oy, oz = grid_volume_origin(grid)
+    return replace(
+        grid,
+        nz=len(planes),
+        vz=grid.vz * planes.step,
+        vol_origin=(ox, oy, oz + planes.start * grid.vz),
+        vol_center=None,
+    )
 
 
 def recorded_length_unit(meta: Mapping[str, Any]) -> str | None:

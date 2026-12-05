@@ -256,13 +256,15 @@ def test_an_automatic_fista_resumes_to_the_same_weight_and_stopping_update(
         return tj.reconstruct(scan, "fista", out=out, **more)
 
     plain = run()
-    with pytest.raises(Canceled), progress.watch(_terminated_after(3)):
+    with pytest.raises(Canceled), progress.watch(_terminated_after(2)):
         run(checkpoint=path)
     resumed, first = _first_report(lambda: run(checkpoint=path))
 
     stop = plain.info["effective_iterations"]
     assert plain.info["early_stop"] and isinstance(stop, int)
-    assert first is not None and 3 <= first < stop  # stopped and resumed before the noise stop
+    # The first two chunks are single updates. Later chunks adapt to device speed
+    # and can reach the stopping update before a third report.
+    assert first is not None and 2 <= first < stop
     stopping = (
         "effective_iterations",
         "early_stop",

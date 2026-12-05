@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from dataclasses import replace
 import math
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -426,14 +427,27 @@ def check_fista_storage(
     cfg: FISTAConfig,
     *,
     warm_start: bool,
+    planes: range | None = None,
 ) -> None:
     """Check resident-only objectives against the same placement decision as the CUDA solver."""
     from tomojax.backends import device_free_memory_bytes
 
+    from ._fista_axial import largest_band, supports_bands
+
+    error = host_objective_error(cfg)
+    if error is None:
+        return
+    if cfg.tv_weight is None and supports_bands(geometry, grid, geometry.detector, cfg):
+        geometry, projections = largest_band(
+            replace(geometry, grid=grid),
+            projections,
+            cfg,
+            range(grid.nz) if planes is None else planes,
+        )
+        grid = geometry.grid
     if isinstance(projections, ProjectionSource):
         projections = np.broadcast_to(np.float32(0), projections.shape)
-    error = host_objective_error(cfg)
-    if error is not None and fista_host_required(
+    if fista_host_required(
         geometry, grid, projections, cfg, device_free_memory_bytes(), warm_start=warm_start
     ):
         raise error

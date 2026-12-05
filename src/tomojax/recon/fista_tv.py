@@ -163,7 +163,7 @@ class FISTAConfig:
     ``info`` reports ``resolved_tv_weight`` (dimensionless),
     ``effective_tv_weight`` (dimensional), ``noise_score_rms`` (estimated voxel
     noise-score SD in data-gradient units, or ``None`` for an explicit weight),
-    ``effective_iterations``, ``early_stop`` and ``termination``. Pass
+    ``effective_iterations``, ``early_stop`` and ``termination``. For the expert array solver, pass
     ``resolved_tv_weight`` and ``effective_iterations`` to replay an automatic run.
 
     Through :func:`tomojax.reconstruct` on an unposed, unrolled axial parallel
@@ -175,7 +175,10 @@ class FISTAConfig:
     intervals and up to 256 equal view intervals across all detector columns).
     Whole volumes and ``slices=`` trials share that calibration, and a trial
     holds only the selected span plus ``iterations * tv_prox_iterations``
-    neighboring rows on each side (``0`` when ``tv_weight == 0``).
+    neighboring rows on each side (``0`` when ``tv_weight == 0``). With automatic
+    weight, native detector neighborhoods calibrate the noise. Each requested
+    plane comes from a 32-plane band with extra TV neighbors and a common
+    stopping test. The acquisition fixes the bands for trial and whole runs.
 
     Against synthetic truth FISTA-TV is more accurate than FBP. On phase-contrast
     data it renders propagation fringes as smooth bands where FBP keeps them.
@@ -373,7 +376,7 @@ def _prepare_fista_runtime(
         regularizer=regularizer,
         metric=metric,
         noise_scale=(detector_error_scale(projections) if detector.nv * detector.nu > 1 else 0.0)
-        if cfg.tv_weight is None
+        if cfg.tv_weight is None and (metric is None or metric.noise_score_rms is None)
         else None,
         huber_delta=1.0 if metric is None else jnp.where(metric.delta > 0, metric.delta, 1),
         constraints=constraints,
@@ -597,7 +600,7 @@ def _initialize_fista(
     runtime = replace(
         runtime,
         metric=runtime.automatic_metric(grid, detector)
-        if cfg.tv_weight is None
+        if runtime.noise_scale is not None
         else runtime.metric,
     )
     L, first_value, first_gradient = runtime.lipschitz, None, None

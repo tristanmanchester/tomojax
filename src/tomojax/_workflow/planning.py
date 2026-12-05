@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 import numpy as np
 
 from tomojax._parameters import Method, ReconMethod
 from tomojax._scan.model import Scan, with_grid
+from tomojax.core.registration import selected_grid
 from tomojax.errors import InvalidParameter
 from tomojax.recon.api import MethodConfig, method_config, validate_reconstruction
 
@@ -82,22 +83,6 @@ def selected_planes(depth: int, slices: range | slice | int | None) -> range | N
         )
     planes = range(start, stop, step)
     return None if planes == range(depth) else planes
-
-
-def selected_grid(grid: Grid, planes: range | None) -> Grid:
-    """Retain the world position of each selected voxel centre."""
-    from tomojax.geometry import grid_volume_origin
-
-    if planes is None:
-        return grid
-    ox, oy, oz = grid_volume_origin(grid)
-    return replace(
-        grid,
-        nz=len(planes),
-        vz=grid.vz * planes.step,
-        vol_origin=(ox, oy, oz + planes.start * grid.vz),
-        vol_center=None,
-    )
 
 
 def plane_dimension(grid: Grid, axis: str, index: int) -> int:
@@ -205,6 +190,7 @@ def resolve_reconstruction(
         projections=scan.projections,
         check_samples=not metadata_only and planes is None,
         axial_index=axial_index,
+        planes=planes,
     )
     if devices is not None:
         from tomojax.core.devices import as_devices

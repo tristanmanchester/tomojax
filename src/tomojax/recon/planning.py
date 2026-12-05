@@ -200,13 +200,19 @@ def inversion_storage(
     warm_start: bool,
 ) -> Placement:
     """Estimate host and device bytes from the arrays and the current placement policy."""
-    if planes is not None and cfg.method == "fista":
-        from ._fista_axial import supports_window, window
-
-        if supports_window(geometry, geometry.grid, geometry.detector, cfg):
-            geometry, data, _ = window(geometry, data, cfg, planes)
     import msgspec
 
+    output_bytes = 0
+    if cfg.method == "fista":
+        from ._fista_axial import largest_band, supports_bands, supports_window, window
+
+        grid = geometry.grid
+        if cfg.tv_weight is None and supports_bands(geometry, grid, geometry.detector, cfg):
+            requested = range(grid.nz) if planes is None else planes
+            output_bytes = 4 * len(requested) * grid.nx * grid.ny
+            geometry, data = largest_band(geometry, data, cfg, requested)
+        elif planes is not None and supports_window(geometry, grid, geometry.detector, cfg):
+            geometry, data, _ = window(geometry, data, cfg, planes)
     from .fbp import FBPConfig
     from .fourier import FourierConfig
 
@@ -221,7 +227,14 @@ def inversion_storage(
         )
     if isinstance(data, ProjectionSource):
         data = np.broadcast_to(np.float32(0), data.shape)
-    return _held_storage(cfg, geometry, data, snapshot, devices, warm_start=warm_start)
+    placement = _held_storage(cfg, geometry, data, snapshot, devices, warm_start=warm_start)
+    return (
+        msgspec.structs.replace(
+            placement, strategy="slabbed", host_bytes=placement.host_bytes + output_bytes
+        )
+        if output_bytes
+        else placement
+    )
 
 
 def _held_storage(

@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
+import math
 from typing import TypeGuard
 
 import jax
 from jax.lax import convert_element_type
+import jax.numpy as jnp
 import numpy as np
 
 from tomojax import progress
@@ -16,6 +18,7 @@ from tomojax.core import checkpoint
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.operator_norm import normal_upper_bound
 from tomojax.core.projections import ProjectionSource
+from tomojax.core.registration import selected_grid
 from tomojax.geometry import Detector, Grid, ParallelGeometry, ScanGeometry, grid_volume_origin
 
 from ._axial_slabs import independent_planes
@@ -36,12 +39,74 @@ def _panel(geometry: ParallelGeometry, rows: int) -> ParallelGeometry:
     return replace(geometry, grid=grid, detector=replace(d, nv=rows, center=(d.center[0], 0.0)))
 
 
+def _noise_metric(
+    geometry: ParallelGeometry, sample: np.ndarray, metric: TVMetric, cfg: FISTAConfig
+) -> TVMetric:
+    """Propagate the sampled detector noise through the common axial transpose."""
+    from ._noise import detector_error_scale
+    from ._noise_probe import gaussian_probe
+    from ._tv_metric import voxel_noise_weight
+
+    blocks = np.split(sample, 4, axis=1) if geometry.detector.nv > 16 else [sample]
+    noise = math.sqrt(sum(float(detector_error_scale(b)) ** 2 for b in blocks) / len(blocks))
+    packed = _panel(geometry, min(4, geometry.detector.nv))
+    n = len(geometry.angles)
+    model, backend, batch = batched_projector(cfg, n, None, packed, packed.detector)
+    _, adjoint = projection_operators(
+        stack_view_poses(packed, n), packed.grid, packed.detector, None, backend, batch, model
+    )
+    gradients = adjoint(
+        np.arange(n, dtype=np.int32),
+        partial(gaussian_probe, detector_shape=(packed.detector.nv, packed.detector.nu)),
+    )
+    energy = jnp.square(gradients)
+    if cfg.support is not None:
+        mask = jnp.broadcast_to(cfg.support, geometry.grid.shape).astype(bool)
+        energy = energy * mask.mean(axis=0)
+    return voxel_noise_weight(
+        metric, noise * float(jnp.sqrt(energy.mean())), geometry.grid.shape, cfg.support
+    )
+
+
+def _step_bound(
+    geometry: ParallelGeometry, small: ParallelGeometry, sample: np.ndarray, cfg: FISTAConfig
+) -> float:
+    """Bound the axial normal operator over all angles from a positive data start."""
+    n = len(geometry.angles)
+    if cfg.tv_weight is None:
+        sample = np.asarray(np.mean(sample, axis=1, keepdims=True), dtype=np.float32)
+        small = _panel(small, 1)
+    packed = _panel(geometry, small.detector.nv)
+    model, backend, batch = batched_projector(cfg, n, None, packed, packed.detector)
+    _, adjoint = projection_operators(
+        stack_view_poses(small, len(small.angles)),
+        packed.grid,
+        packed.detector,
+        None,
+        backend,
+        min(batch, len(small.angles)),
+        model,
+    )
+    start = power_start(adjoint(convert_element_type(sample, np.float32)))
+    # The same positive in-plane normal operator repeats on every row;
+    # a Collatz bound on the represented blocks bounds the whole stack.
+    normal, _ = normal_equation_operators(
+        stack_view_poses(packed, n), packed.grid, packed.detector, backend, batch, model
+    )
+    limit = float(
+        normal_upper_bound(lambda x: normal(x)[1], start, iterations=cfg.power_iterations)
+    )
+    # A zero data operator places no restriction on the update.
+    return limit or 1e-6
+
+
 @dataclass(frozen=True)
 class Calibration:
     """Common TV metric and normal-operator bound for this acquisition and grid."""
 
     metric: TVMetric | None
     lipschitz: float
+    resolved_weight: float | None
 
     @classmethod
     def measure(
@@ -55,10 +120,15 @@ class Calibration:
         nrow, nview = min(nv, 16), min(n, 256)
         rows = (2 * np.arange(nrow) + 1) * nv // (2 * nrow)
         views = (2 * np.arange(nview) + 1) * n // (2 * nview)
+        weight = cfg.tv_weight
+        # Adjacent rows keep Haar and curvature stencils on the native detector.
+        if weight is None and nv > 16:
+            centers = (2 * np.arange(4) + 1) * nv // 8
+            rows = (centers[:, None] + np.arange(-2, 2)).ravel()
         metric = None
         with progress.preparing("calibrate axial FISTA"), checkpoint.scope("axial-calibration"):
             limit = cfg.lipschitz
-            if cfg.tv_weight or limit is None:
+            if weight != 0 or limit is None:
                 sample = np.asarray(pixels[views[:, None], rows, :], np.float32)
                 small = replace(
                     _panel(geometry, len(rows)), angles=np.asarray(geometry.angles)[views]
@@ -67,13 +137,13 @@ class Calibration:
                     background, _ = outside_data(small, small.grid, small.detector, sample, cfg)
                     if background is not None:
                         sample = np.asarray(subtract_background(sample, background))
-            if cfg.tv_weight:
+            if weight != 0:
                 metric = resolve_tv_metric(
                     geometry,
                     geometry.grid,
                     geometry.detector,
                     sample,
-                    tv_weight=cfg.tv_weight,
+                    tv_weight=1.0 if weight is None else weight,
                     huber_delta=cfg.huber_delta if cfg.regularizer == "huber_tv" else 1.0,
                 )
                 proportion = n * nv / (len(views) * len(rows))
@@ -84,32 +154,17 @@ class Calibration:
                     weight_sum=metric.weight_sum * proportion,
                     observed_count=metric.observed_count * proportion,
                 )
-            if limit is None:
-                packed = _panel(geometry, len(rows))
-                model, backend, batch = batched_projector(cfg, n, None, packed, packed.detector)
-                _, adjoint = projection_operators(
-                    stack_view_poses(small, len(views)),
-                    packed.grid,
-                    packed.detector,
-                    None,
-                    backend,
-                    min(batch, len(views)),
-                    model,
-                )
-                start = power_start(adjoint(convert_element_type(sample, np.float32)))
-                # The same positive in-plane normal operator repeats on every row;
-                # a Collatz bound on the represented blocks bounds the whole stack.
-                normal, _ = normal_equation_operators(
-                    stack_view_poses(packed, n), packed.grid, packed.detector, backend, batch, model
-                )
-                limit = float(
-                    normal_upper_bound(
-                        lambda x: normal(x)[1], start, iterations=cfg.power_iterations
+                if weight is None:
+                    calibrated = (
+                        _noise_metric(geometry, sample, metric, cfg)
+                        if nv * pixels.shape[2] > 1
+                        else replace(metric, weight=0.0, noise_score_rms=0.0)
                     )
-                )
-                # A zero data operator places no restriction on the update.
-                limit = limit or 1e-6
-        return cls(metric, limit)
+                    weight = float(calibrated.weight) / (float(metric.weight) or 1)
+                    metric = calibrated
+            if limit is None:
+                limit = _step_bound(geometry, small, sample, cfg)
+        return cls(metric, limit, weight)
 
 
 type Data = np.ndarray | jax.Array | ProjectionSource
@@ -125,12 +180,32 @@ def window(
     first = max(0, planes[0] - halo)
     stop = min(geometry.grid.nz, planes[-1] + 1 + halo)
     section = slice(first, stop)
+    local, band = detector_section(geometry, pixels, range(first, stop))
+    return local, band, section
+
+
+def detector_section(
+    geometry: ParallelGeometry, pixels: Data, rows: range
+) -> tuple[ParallelGeometry, Data]:
+    """Restrict the detector data and put its rows on a matching axial grid."""
+    section = slice(rows.start, rows.stop)
     band = (
         pixels.subset(slice(None), section, slice(None))
         if isinstance(pixels, ProjectionSource)
         else pixels[:, section]
     )
-    return _panel(geometry, stop - first), band, section
+    return _panel(geometry, len(rows)), band
+
+
+def supports_bands(
+    geometry: ScanGeometry, grid: Grid, detector: Detector, config: FISTAConfig
+) -> TypeGuard[ParallelGeometry]:
+    """Whether measured detector rows form independent axial data terms."""
+    return (
+        isinstance(geometry, ParallelGeometry)
+        and independent_planes(geometry, grid, detector)
+        and config.data_term == "absolute"
+    )
 
 
 def supports_window(
@@ -138,10 +213,8 @@ def supports_window(
 ) -> TypeGuard[ParallelGeometry]:
     """Whether this solve calibrates once and holds only the requested axial window."""
     return (
-        isinstance(geometry, ParallelGeometry)
-        and independent_planes(geometry, grid, detector)
+        supports_bands(geometry, grid, detector, config)
         and config.tv_weight is not None
-        and config.data_term == "absolute"
         and not ((config.tolerance or 0) > 0 and config.patience > 0)
     )
 
@@ -185,3 +258,128 @@ def prepare(
         partial(calibrated_fista, metric=calibration.metric),
         section,
     )
+
+
+def band_sections(depth: int, config: FISTAConfig, planes: range) -> list[tuple[range, range]]:
+    """Core and overlapping TV context of each acquisition band containing a requested plane."""
+    width = 32
+    offset = depth // 2 - width // 2
+    halo = config.tv_prox_iterations if config.iterations else 0
+    starts = sorted({(z - offset) // width * width + offset for z in planes})
+    return [
+        (
+            range(max(0, k), min(depth, k + width)),
+            range(max(0, k - halo), min(depth, k + width + halo)),
+        )
+        for k in starts
+    ]
+
+
+def largest_band(
+    geometry: ParallelGeometry, data: Data, cfg: FISTAConfig, planes: range
+) -> tuple[ParallelGeometry, Data]:
+    """The largest repeated-pass domain needed for these output planes."""
+    bands = band_sections(geometry.grid.nz, cfg, planes)
+    _, context = max(bands, key=lambda band: len(band[1]))
+    return detector_section(geometry, data, context)
+
+
+def automatic_bands(
+    geometry: ParallelGeometry,
+    pixels: Data,
+    config: FISTAConfig,
+    planes: range | None,
+    *,
+    warm_start: bool,
+    out: np.ndarray | None,
+    solve: Callable[..., tuple[jax.Array | np.ndarray, dict[str, object]]],
+) -> tuple[np.ndarray, dict[str, object]]:
+    """Fit overlapping axial bands with one noise metric and return their disjoint interiors."""
+    from tomojax.core.host_volume import host_array
+    from tomojax.core.registration import planes as preview_planes
+
+    _ = validate_fista_config(config)
+    grid = geometry.grid
+    planes = range(grid.nz) if planes is None else planes
+    indices = np.asarray(planes)
+    bands = band_sections(grid.nz, config, planes)
+    result = out if out is not None else host_array((len(planes), grid.ny, grid.nx))
+    with first_device(config):
+        calibrated = Calibration.measure(geometry, pixels, config)
+    solver = partial(calibrated_fista, metric=calibrated.metric)
+    records: list[dict[str, object]] = []
+    count = 0
+    loss = np.zeros(config.iterations)
+    mass = 0.0
+    removed: float | None = None
+    with progress.task("reconstruct", "axial FISTA bands", len(bands), "bands"):
+        for core, context in bands:
+            local, data = detector_section(geometry, pixels, context)
+            support = config.support
+            if support is not None and np.ndim(support) == 3 and np.shape(support)[0] > 1:
+                support = support[context.start : context.stop]
+            cfg = replace(
+                config,
+                support=support,
+                lipschitz=calibrated.lipschitz,
+            )
+            a = max(0, -((planes.start - core.start) // planes.step))
+            b = min(len(planes), -((planes.start - core.stop) // planes.step))
+            picked = planes[a:b]
+            reported = slice(picked[0] - context.start, picked[-1] + 1 - context.start, picked.step)
+            with checkpoint.scope(f"band-{core.start}"), progress.previews(enabled=False):
+                volume, info = solve(
+                    local,
+                    local.grid,
+                    local.detector,
+                    data,
+                    cfg,
+                    warm_start=warm_start,
+                    solver=solver,
+                    out=None,
+                    reported=reported,
+                )
+            result[a:b] = np.asarray(volume[reported])
+            measured, outside = info.pop("measured_sum"), info.pop("outside_sum")
+            assert isinstance(measured, float)
+            mass += measured
+            if outside is not None:
+                assert isinstance(outside, float)
+                removed = (removed or 0.0) + outside
+            steps = info["effective_iterations"]
+            assert isinstance(steps, int)
+            count = max(count, steps)
+            loss += np.asarray(info["loss"])
+            records.append(
+                {
+                    "start": core.start,
+                    "stop": core.stop,
+                    "context": [context.start, context.stop],
+                    "effective_iterations": info["effective_iterations"],
+                    "termination": info["termination"],
+                }
+            )
+            del volume
+            progress.step("bands")
+        progress.preview(lambda: preview_planes(result, selected_grid(grid, planes)), final=True)
+    from ._exterior import Treatment
+    from ._truncation import truncation_record
+
+    treatment = Treatment.for_fit(
+        "fista", (removed or 0.0) / mass if mass else 0.0, applied=removed is not None
+    )
+    truncation = truncation_record(geometry, geometry.detector, pixels, rows=indices)
+    stopped = all(r["termination"] != "iteration_limit" for r in records)
+    info.update(
+        config=config,
+        host_slabs=True,
+        resolved_tv_weight=calibrated.resolved_weight,
+        slab_stopping=records,
+        loss=loss.tolist(),
+        effective_iterations=count,
+        early_stop=stopped,
+        termination=records[-1]["termination"] if stopped else "iteration_limit",
+        truncation={**truncation, **treatment._asdict()},
+        solved_planes=[bands[0][1].start, bands[-1][1].stop],
+    )
+    return result, info
