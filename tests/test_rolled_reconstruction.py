@@ -123,8 +123,8 @@ def test_parallel_reindexing_preserves_anisotropic_pixels_and_truncated_edges(ki
 
 @pytest.mark.parametrize("method", ["auto", "cgls"])
 def test_oblique_fdk_auto_and_warm_start_follow_the_same_measured_rays(method):
-    grid = tj.Grid(21, 21, 17, 0.8, 0.8, 0.8)
-    panel = tj.Detector(39, 31, 0.8, 0.9, center=(1.3, -0.5))
+    grid = tj.Grid(17, 17, 9, 0.8, 0.8, 0.8)
+    panel = tj.Detector(29, 25, 0.8, 0.9, center=(1.3, -0.5))
     angles = np.linspace(17, 237, 32, endpoint=False)
     geometry = tj.ConeGeometry(grid, panel, angles, tj.ConeBeam(96, 144, detector_roll=15))
     data, truth = gaussian(grid, panel, angles, 15)
@@ -134,6 +134,8 @@ def test_oblique_fdk_auto_and_warm_start_follow_the_same_measured_rays(method):
     direct = tj.reconstruct(tj.Scan(data, geometry), method, **options)
     same = tj.reconstruct(tj.Scan(np.rot90(data, axes=(1, 2)), rolled), method, **options)
     assert direct.method == same.method == ("fbp" if method == "auto" else "cgls")
+    if method == "cgls":
+        assert direct.info["truncation"]["outside_grid"] > 0
     for name, value in direct.info["truncation"].items():
         assert same.info["truncation"][name] == pytest.approx(value, rel=2e-5, abs=1e-7)
     assert np.linalg.norm(direct.volume - truth) < 0.08 * np.linalg.norm(truth)
