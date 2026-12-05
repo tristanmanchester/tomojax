@@ -128,6 +128,23 @@ On Diamond K11 laminography scan 54013 (1441 views), `tj.align(scan)` on a 6.48 
 uv run python examples/gallery/k11_sphere_alignment.py k11-54013.nxs alignment-k11-sphere.png
 ```
 
+### A thin mesh in laminography
+
+Compare the nominal and aligned reconstructions across several heights on the same grid. Long parallel wires tell the fit where they lie across their width. When their ends are outside the field of view, a change in wire height can resemble a detector shift. Two crossing families can each sharpen while their best-focus planes move apart.
+
+If the specimen is a thin plate, give the fit a slab that includes its thickness and mounting uncertainty. Make the slab wide enough to include the detector corners projected onto both slab faces throughout the rotation. Material can contribute to a measured ray well outside the detail you want to reconstruct.
+
+For example, the default translation fit on Diamond K11 TEM mesh 67208 brought the two wire families into best focus at +51.84 and +36.72 µm. With the fit grid below, both came into focus at +56.16 µm. The code starts with the flat/dark-corrected scan, declared with its 35° laminography tilt and 2.16 µm detector pitch. The dimensions describe this mesh acquisition. A specimen with separate wire layers needs room for both layers.
+
+```python
+import tomojax as tj
+
+fit_grid = tj.Grid(320, 320, 7, 8.64, 8.64, 8.64, vol_center=(0, 0, 49.68))
+aligned = tj.align(scan, grid=fit_grid)
+section = tj.Grid(640, 640, 1, 2.16, 2.16, 2.16, vol_center=(0, 0, 56.16))
+image = tj.reconstruct(aligned.scan, "fbp", grid=section).volume[0]
+```
+
 ## The setup angles
 
 ### Roll

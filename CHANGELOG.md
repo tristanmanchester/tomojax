@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The [alignment guide](docs/align-a-scan.md#a-thin-mesh-in-laminography) shows how to keep crossing wires in focus when fitting a thin mesh in laminography.
+
 - Time left counts each part still to come at the time a part typically takes, once every GPU a task runs on has made its first part. A GPU warming up or a part waiting on a read no longer stretches every part to come: a full-scan Fourier run on four GPUs that said 3 minutes with 51 s to go now says about 31 s.
 - On reopening a project, Activity lists a remote run it has not yet heard from under **Last seen**, says Studio is checking it, and shows none of its earlier stage or progress until TomoJAX answers.
 - Ring correction uses opposed measurements in a partial parallel scan to recover isolated detector errors that can leave an arc through the specimen.
