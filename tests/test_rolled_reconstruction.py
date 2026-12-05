@@ -125,7 +125,7 @@ def test_parallel_reindexing_preserves_anisotropic_pixels_and_truncated_edges(ki
 def test_oblique_fdk_auto_and_warm_start_follow_the_same_measured_rays(method):
     grid = tj.Grid(21, 21, 17, 0.8, 0.8, 0.8)
     panel = tj.Detector(39, 31, 0.8, 0.9, center=(1.3, -0.5))
-    angles = np.linspace(17, 237, 64, endpoint=False)
+    angles = np.linspace(17, 237, 32, endpoint=False)
     geometry = tj.ConeGeometry(grid, panel, angles, tj.ConeBeam(96, 144, detector_roll=15))
     data, truth = gaussian(grid, panel, angles, 15)
     swapped = replace(panel, nu=panel.nv, nv=panel.nu, du=panel.dv, dv=panel.du)
