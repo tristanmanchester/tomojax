@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 import json
 import math
@@ -155,7 +156,6 @@ MENU_VIEWS = {
     "tiff": "scans",
     "series": "scans",
     "series-review": "scans",
-    # Closing saves the workspace as a real close does, so it goes last.
     "project-closed": "scans",
 }
 
@@ -391,7 +391,6 @@ def capture_live(
         check=True,
     )
     path = stage / "export.png"
-    env.pop("TOMOJAX_STUDIO_INPUT", None)
     fixture = subprocess.run(
         [sys.executable, str(ROOT / "tests/_export_fixture.py"), str(stage / "package")],
         capture_output=True,
@@ -515,7 +514,7 @@ def capture_live(
     return views
 
 
-def capture(binary: Path, out_dir: Path, viewport: Viewport, *, live_export: bool = False) -> Path:
+def capture(binary: Path | None, out_dir: Path, viewport: Viewport, *, build: bool = False) -> Path:
     """Capture saved workspaces and, with a source build, the live export form."""
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest = out_dir / "manifest.json"
@@ -534,50 +533,60 @@ def capture(binary: Path, out_dir: Path, viewport: Viewport, *, live_export: boo
         ):
             _ = env.pop(key, None)
         env["XDG_RUNTIME_DIR"] = str(runtime)
-        # The navigator truncates the middle of the absolute project path.
-        # Keep the visible suffix independent of the temporary directory name.
-        projects = write_fixture(stage / "studio-visual-verification-fixture")
-        views: dict[str, dict[str, object]] = {}
-        expected = viewport.pixels
-        for label in (*VIEWS, *MENU_VIEWS):
-            path = stage / f"{label}.png"
-            env["TOMOJAX_STUDIO_SETTINGS"] = str(stage / f"{label}-settings.json")
-            project = MENU_VIEWS.get(label, label)
-            if project in projects:
-                # Each capture opens its own copy: a scene's changes are autosaved into the
-                # project, and the next capture of a shared folder would start from them.
-                copy = stage / "captures" / label / projects[project].parent.name / project
-                _ = shutil.copytree(projects[project], copy)
-                env["TOMOJAX_STUDIO_INPUT"] = str(copy)
-            scene = ["--scene", label] if label in MENU_VIEWS else []
-            try:
-                # Studio preloads the saved arrays before frame zero. Capture there
-                # to minimize wall-clock autosave changes in the status bar.
-                _ = subprocess.run(
-                    [
-                        str(binary),
-                        "--snap",
-                        str(path),
-                        "--size",
-                        viewport.size,
-                        "--scale",
-                        str(viewport.scale),
-                        "--theme",
-                        "light",
-                        "--at",
-                        "0",
-                        *scene,
-                    ],
-                    env=env,
-                    check=True,
-                    timeout=120,
-                )
-                views[label] = {"file": path.name, **asdict(validate_png(path, expected))}
-            except (subprocess.SubprocessError, OSError, ValueError) as error:
-                raise ValueError(f"Studio capture failed for {label}: {error}") from error
+        # Live workflows use Cargo's debug profile. They can run while Cargo
+        # links the release program used for the saved workspaces.
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as workers:
+            live_env = {**env, "TOMOJAX_STUDIO_SETTINGS": str(stage / "live-settings.json")}
+            live = workers.submit(capture_live, stage, live_env, viewport) if build else None
+            executable = locate_binary(binary=binary, build=build)
+            if executable is None:
+                raise ValueError("Studio executable not found. Use --binary PATH or --build.")
+            # Keep the visible suffix of the navigator path stable.
+            projects = write_fixture(stage / "studio-visual-verification-fixture")
 
-        if live_export:
-            views.update(capture_live(stage, env, viewport))
+            def capture_saved(label: str) -> tuple[str, dict[str, object]]:
+                path = stage / f"{label}.png"
+                scene_env = {
+                    **env,
+                    "TOMOJAX_STUDIO_SETTINGS": str(stage / f"{label}-settings.json"),
+                }
+                project = MENU_VIEWS.get(label, label)
+                if project in projects:
+                    # Each capture opens its own copy: a scene's changes are autosaved into the
+                    # project, and the next capture of a shared folder would start from them.
+                    copy = stage / "captures" / label / projects[project].parent.name / project
+                    _ = shutil.copytree(projects[project], copy)
+                    scene_env["TOMOJAX_STUDIO_INPUT"] = str(copy)
+                scene = ["--scene", label] if label in MENU_VIEWS else []
+                try:
+                    # Studio preloads the saved arrays before frame zero. Capture there
+                    # to minimize wall-clock autosave changes in the status bar.
+                    _ = subprocess.run(
+                        [
+                            str(executable),
+                            "--snap",
+                            str(path),
+                            "--size",
+                            viewport.size,
+                            "--scale",
+                            str(viewport.scale),
+                            "--theme",
+                            "light",
+                            "--at",
+                            "0",
+                            *scene,
+                        ],
+                        env=scene_env,
+                        check=True,
+                        timeout=120,
+                    )
+                    return label, {"file": path.name, **asdict(validate_png(path, viewport.pixels))}
+                except (subprocess.SubprocessError, OSError, ValueError) as error:
+                    raise ValueError(f"Studio capture failed for {label}: {error}") from error
+
+            views = dict(workers.map(capture_saved, (*VIEWS, *MENU_VIEWS)))
+            if live is not None:
+                views.update(live.result())
         summary: dict[str, object] = {
             "size": viewport.size,
             "scale": viewport.scale,
@@ -624,12 +633,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--size must be positive WIDTHxHEIGHT and --scale must produce positive pixels"
         )
     try:
-        binary = locate_binary(
-            binary=cast("Path | None", args.binary), build=cast("bool", args.build)
+        manifest = capture(
+            cast("Path | None", args.binary),
+            cast("Path", args.out_dir),
+            viewport,
+            build=cast("bool", args.build),
         )
-        if binary is None:
-            raise ValueError("Studio executable not found. Use --binary PATH or --build.")
-        manifest = capture(binary, cast("Path", args.out_dir), viewport, live_export=args.build)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"verify_studio: {error}", file=sys.stderr)
         return 1
