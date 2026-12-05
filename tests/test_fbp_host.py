@@ -341,7 +341,7 @@ def test_general_slabs_release_outputs_and_retry_only_unfinished_slab(monkeypatc
     geometry = LaminographyGeometry(grid, detector, base.angles, tilt=30)
     cfg = FBPHostConfig(slices_per_batch=4, views_per_batch=4)
     expected = fbp_host(geometry, grid, detector, data, config=cfg)
-    original, calls, previous = module._fbp_from_host, [], [lambda: None]
+    original, calls, previous = module.fbp_from_host, [], [lambda: None]
     origin = module.grid_volume_origin(grid)[2]
 
     def bounded(*args, **kwargs):
@@ -355,7 +355,7 @@ def test_general_slabs_release_outputs_and_retry_only_unfinished_slab(monkeypatc
         previous[0] = weakref.ref(value)
         return value
 
-    monkeypatch.setattr(module, "_fbp_from_host", bounded)
+    monkeypatch.setattr(module, "fbp_from_host", bounded)
     from tomojax import progress
 
     with progress.runtime() as actual_placement:

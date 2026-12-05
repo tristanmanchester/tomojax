@@ -65,7 +65,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Reject imports of tomojax.<owner>._private modules from outside tomojax.<owner>. "
-            "Also reject private TomoJAX namespaces from product-facing modules. "
+            "Also reject private TomoJAX namespaces from product-facing modules, and _private "
+            "functions, classes or constants imported from another TomoJAX module. "
             "Tests may allow a specific white-box import with "
             f"'# {ALLOW_PRIVATE_MARKER}'."
         )
@@ -114,6 +115,18 @@ def find_violations(paths: Iterable[Path], root: Path) -> list[Violation]:
 
             if line_has_allowed_test_marker(lines, node.lineno, importing_module):
                 continue
+
+            if isinstance(node, ast.ImportFrom):
+                violations.extend(
+                    Violation(
+                        path=path,
+                        line=node.lineno,
+                        imported_module=f"{source}.{name}",
+                        importing_module=importing_module,
+                        reason="private name used outside its module",
+                    )
+                    for source, name in private_names_imported(node, path, importing_module, root)
+                )
 
             for imported_module in imported_modules:
                 if product_surface_import_is_allowed(importing_module, imported_module):
@@ -181,6 +194,36 @@ def imported_modules_from_import_from(node: ast.ImportFrom) -> list[str]:
     if is_tomojax_owner_module(module):
         imported_modules.extend(f"{module}.{alias.name}" for alias in node.names if alias.name)
     return imported_modules
+
+
+def private_names_imported(
+    node: ast.ImportFrom, path: Path, importing_module: str, root: Path
+) -> list[tuple[str, str]]:
+    """Return ``_name`` functions, classes and constants a TomoJAX module imports from another.
+
+    A private module may be imported by its package; a private name inside a module may not.
+    """
+    if not importing_module.startswith("tomojax."):
+        return []
+    if node.level:
+        package = importing_module.split(".")
+        if path.name != "__init__.py":
+            package = package[:-1]
+        package = package[: len(package) - node.level + 1]
+        source = ".".join([*package, *([node.module] if node.module else [])])
+    else:
+        source = node.module or ""
+    if not source.startswith("tomojax"):
+        return []
+    source_dir = root / "src" / Path(*source.split("."))
+    return [
+        (source, alias.name)
+        for alias in node.names
+        if alias.name.startswith("_")
+        and not alias.name.startswith("__")
+        and not (source_dir / f"{alias.name}.py").is_file()
+        and not (source_dir / alias.name / "__init__.py").is_file()
+    ]
 
 
 def private_owner(module: str) -> str | None:
