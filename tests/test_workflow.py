@@ -190,7 +190,11 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
     np.testing.assert_allclose(back.volume, np.asarray(recon.volume), rtol=1e-6, atol=1e-6)
     assert back.method == "fbp" and back.grid == recon.grid
     # The configuration's fields, and what names the projections the volume came from.
-    assert back.info.keys() == {"config", "source", "placement", "truncation"}
+    fields = {"config", "source", "placement", "truncation"}
+    if recon.info["placement"]["strategy"] == "slabbed":
+        fields.add("host_slabs")
+        assert back.info["host_slabs"] is recon.info["host_slabs"] is True
+    assert back.info.keys() == fields
     assert back.info["truncation"] == recon.info["truncation"]
     assert back.info["placement"] == {
         **recon.info["placement"],
