@@ -772,9 +772,12 @@ def load_frames(
     ``pixel_size`` sets physical units; a cone-beam file requires a physical
     pixel size because its distances fix the unit. When the rotation center is
     not recorded, it defaults to the middle of the detector with
-    ``detector_center_status`` "not_recorded". A file that records no rotation
-    axis logs a warning (``geometry_status`` "not_recorded") and
-    is refused by reconstruction and alignment until ``geometry`` is declared.
+    ``detector_center_status`` "not_recorded". A raw HDF5 file whose selected
+    frames are outside ``data/projections``, ``projections``, and
+    ``instrument/detector/data`` (including links to the same dataset) logs a
+    warning (``geometry_status`` "not_recorded"), even when angles or pixel
+    sizes are present; you can open and correct the frames, and reconstruction
+    and alignment refuse them until ``geometry`` is declared.
     Missing dark fields require ``darks=``; use ``darks=0`` only for already
     dark-corrected counts.
 

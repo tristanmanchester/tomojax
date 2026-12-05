@@ -53,9 +53,12 @@ def inspect(path: str | PathLike[str]) -> Inspection:
     needs).
     ``valid`` is True when the checks performed for that format find no issues
     in ``issues`` (frame layout, angles, sample frames, and raw calibration for
-    recognized acquisitions). A file that records no rotation axis
-    (``loading["geometry"] == "not_recorded"``) is valid but needs ``geometry``
-    declared before reconstruction or alignment.
+    recognized acquisitions). A raw HDF5 file whose selected frames are outside
+    ``data/projections``, ``projections``, and ``instrument/detector/data``
+    (including links to the same dataset) reports
+    ``loading["geometry"] == "not_recorded"`` even when angles or pixel sizes
+    are present; it is valid, can be opened and corrected, and needs
+    ``geometry`` declared before reconstruction or alignment.
 
     For a checkpoint directory (``checkpoint=`` of a stopped run),
     ``checkpoint`` reports the saved run, how it was requested, save

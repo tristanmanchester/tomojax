@@ -1,11 +1,13 @@
 # Tests
 
-Run the CPU suite with `just test` and the local merge gate with `just merge-gate`.
+Run the CPU suite with `just test` and the local CPU merge gate with
+`just merge-gate` (which hides GPUs via bubblewrap on Linux and renders Studio
+screenshots through Mesa lavapipe).
 Run `just test-cuda COMMIT` from the checkout to submit the GPU suite to Diamond.
 Each shard first runs its `fresh_gpu` cases on an exclusive card. The shared
 pass sees all allocated devices for multi-GPU operations. The default request
-uses two cards and twelve CPUs. `just test-cuda COMMIT 4` requests a whole node.
-The command prints test failures and returns the job's exit status.
+uses two V100S cards and twelve CPUs. `just test-cuda COMMIT 4` requests a whole
+node. The command prints test failures and returns the job's exit status.
 See [contributor checks](../CONTRIBUTING.md#run-checks).
 
 ## Select a focused check
@@ -16,6 +18,8 @@ See [contributor checks](../CONTRIBUTING.md#run-checks).
 - `numerical` identifies reconstruction/alignment checks that may compile JAX
   kernels. These remain part of the full CPU gate.
 - `gpu` requires real accelerator execution; ordinary CPU runs cannot validate it.
+- `fresh_gpu` marks GPU tests that need an exclusive card and a clean allocator
+  state; `just test-cuda` runs them before the shared multi-GPU pass.
 - `cuda` and `slow` further describe applicable tests; use the full suite before
   inferring that a focused selection covers an implementation change.
 

@@ -518,8 +518,9 @@ def reconstruct(
         score always uses all views. ``loss_full_view_interval``, when present,
         gives the interval between full measurements of the loss. ``info``
         reports ``resolved_tv_weight``, ``effective_tv_weight``,
-        ``noise_score_rms``, ``effective_iterations``, ``early_stop`` and
-        ``termination`` (``"noise_score"`` when it stopped at the noise level). An
+        ``noise_score_rms``, ``effective_iterations``, ``early_stop``,
+        ``termination`` (``"noise_score"`` when it stopped at the noise level),
+        and ``slab_stopping`` on banded automatic axial solves. An
         explicit positive ``tv_weight`` bypasses calibration and runs to
         ``iterations``; zero disables TV.
     ``sirt``
@@ -912,7 +913,9 @@ def align(
     scan, the fit prefetches raw view blocks, corrects and bins each batch on
     the device, and transfers only the smaller working levels and noise samples.
     CUDA parallel and laminography fits reuse the transposed working volume
-    across view batches; larger fits share image solves across visible GPUs
+    across view batches, and joint fits compile their linearization and
+    pose-solve workspaces before placing resident stacks on the GPU; larger
+    fits share image solves across visible GPUs
     (distributing cubic CUDA backprojections by voxel slab in acquisition order)
     and can use a second GPU during linearization, line search, and final pose
     refinement. The returned

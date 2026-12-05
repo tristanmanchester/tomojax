@@ -37,9 +37,7 @@ and the worker reads recovery checkpoint state only for stopped jobs (failed, ca
 interrupted). A poll supplies the scheduler state,
 progress since the saved offset, and the latest preview generation. A new attempt starts a
 new task tree. A result asset takes its ID from the job. Re-reading the same receipt keeps
-one asset even if Studio stopped during adoption. When a recipe finishes while its input scan
-is still selected, Studio opens the resulting volume in Explore and lists completed jobs under
-Finished in Activity.
+one asset even if Studio stopped during adoption. When a run finishes, its results join the scan's results table and **Activity** lists completed runs under **Finished**.
 
 An inline job holds the session executor until it finishes, including while paused.
 Cancel and Abandon name the job directory. An unknown scheduler state stays visible until

@@ -31,13 +31,14 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
   then `uv run python tools/build_wire_schemas.py`; `--check` on either reports
   drift without writing.
 - Run the tests your change touches, on GPU for GPU changes. The maintainer runs
-  the CPU gate (`just ci`) and full GPU suite (`just test-cuda`, including slow
-  alignment fits) when merging into main. Hand off a ready commit.
+  the local CPU merge gate (`just merge-gate`, hiding GPUs) and the GPU suite at
+  Diamond (`just test-cuda COMMIT`, including slow alignment fits) when merging
+  into main. Hand off a ready commit.
 
 ## Studio
 
-`just studio-check` runs `cargo fmt --check`, Clippy with `-D warnings` and
-`cargo test` on Rust 1.99.1. For project, protocol, job and preview logic,
+`just studio-check` runs `cargo fmt --check`, Clippy with `-D warnings`,
+`cargo test`, and the live-worker workflows on Rust 1.99.1 with GPUs hidden. For project, protocol, job and preview logic,
 `cargo test --manifest-path studio/Cargo.toml -p studio-core` takes seconds and
 builds no window, GPU or HDF5 library. After a visual change run `just studio-verify`,
 which builds Studio and captures each workspace headless into

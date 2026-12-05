@@ -94,11 +94,16 @@ The groups shift between views to cover up to 64 detector rows. The noise
 statistic uses native neighbors on corrected data before the exterior fit.
 The mean over sampled rows starts the step-size bound on the common
 in-plane operator at all angles. The 3D TV solve and stopping test operate on
-32-plane bands anchored at the middle of the grid. Each band carries
+32-plane bands anchored at the middle of the grid, folding outer fragments
+shorter than 16 planes into the neighboring band. Each band carries
 `tv_prox_iterations` extra planes per side where available. Keeping only the
 interiors approximates the global TV coupling near internal boundaries. A trial
 solves only bands containing requested planes. Whole and trial runs use the
 same calibration, neighbors and stopping rule for each shared band.
+On dense scans, a device-resident band can reuse the full-data gradient for up
+to eight updates by projecting image changes onto rotating angle groups; the
+stopping score and final budgeted update always evaluate every view, and
+`loss_full_view_interval` reports the interval between full measurements.
 `slab_stopping` records the context, count and termination of each band.
 
 An explicit TV weight with fixed iterations samples the midpoints of up to

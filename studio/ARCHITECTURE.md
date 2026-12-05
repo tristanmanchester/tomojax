@@ -43,9 +43,9 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `app/` | Workflow scheduling, recipes, series discovery and review, dialogs, project actions, presentation model and view coordination |
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
 | `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client. A token issued to the agent panel makes each action wait for the person's decision in the panel |
-| `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, and **Activity** popover |
+| `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, **Ask about this**, and **Activity** popover |
 | `ui/status.rs` | Status bar and transient foreground rows in **Activity** (scans being opened, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
-| `ui/scans/`, `app/scans.rs`, `app/scan_facts.rs` | A scan's page: the run sentence and its dials, what was read from the file with its geometry and pinned centre, and the results table |
+| `ui/scans/`, `app/scans.rs`, `app/scan_facts.rs` | A scan's page: the run sentence and its floating choice menus, what was read from the file with its geometry and pinned centre, and the results table |
 | `ui/recipes/`, `app/recipes.rs` | The recipe list and editor: steps, ways compared as a table, varied settings and combinations |
 | `ui/result.rs`, `app/result.rs` | A result's page from its record: run the whole scan like it, take its settings as the recipe, delete it with its file |
 | `ui/compare.rs`, `app/compare.rs` | Ticked results, or one result across ticked scans, side by side, flipped through or subtracted, paired by place in the scan |
@@ -140,9 +140,8 @@ across a null sample. Pose rows are virtualized.
 
 ## Storage and recovery
 
-A version 3 manifest binds the local project folder to its connection and remote results directory. When creating a remote project, typing a results folder records it as the parent directory so the worker creates a project subfolder inside it, matching the folder browser; **Project settings** records an exact results directory. Any results-folder error clears once the worker accepts the folder. On opening the project, the worker verifies the project marker before Studio uses the saved paths or adopts a job receipt. Older projects open on this computer. The version 2 manifest stores a result's editable name on its asset record.
-Opening a version 1 project translates generated result names using the submitted
-operation and input. Job inputs and worker provenance retain their original values.
+A version 4 manifest binds the local project folder to its connection and remote results directory, storing scans, recipes, runs, series, and results with their records. Studio migrates version 3 manifests to version 4 on open (turning each scan's distinct settings into a recipe and each variant into its scan with that recipe) and rejects version 2 and earlier. When creating a remote project, typing a results folder records it as the parent directory so the worker creates a project subfolder inside it, matching the folder browser; **Project settings** records an exact results directory. Any results-folder error clears once the worker accepts the folder. On opening the project, the worker verifies the project marker before Studio uses the saved paths or adopts a job receipt.
+Job inputs and worker provenance retain their original values.
 Studio restores the active asset and view on reopen. Without a valid active asset
 it selects the newest result, or the newest acquisition in a project without results.
 

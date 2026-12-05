@@ -34,7 +34,7 @@ The options match the Python API's keywords: `tomojax reconstruct --method cgls
 `tomojax align --fit translations roll` is
 `tj.align(scan, fit=("translations", "roll"))`.
 
-Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows, and fixed-iteration axial `fista` (explicit `--tv-weight`, `data_term = "absolute"`, no objective-tolerance stopping, on an unposed, unrolled scan matching detector rows one-to-one) calibrates from the same acquisition-wide sample as a whole volume and holds only the selected band and its TV neighbors. Direct NeXus output (`-o volume.nxs`) identifies the mapped output from its open file descriptor when checking against live inputs, on macOS as on Linux.
+Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows. On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term = "absolute"`, default automatic `fista` calibrates TV noise on native detector neighborhoods from a fixed acquisition-wide sample and solves only the overlapping 32-plane bands containing requested slices (matching whole-volume slices, and reusing full-data gradients across rotating angle groups between full-view checks on dense scans); fixed-iteration `fista` with explicit `--tv-weight` and no objective-tolerance stopping also calibrates from a fixed acquisition-wide sample and holds only the selected band and its TV neighbors. Direct NeXus output (`-o volume.nxs`) identifies the mapped output from its open file descriptor when checking against live inputs, on macOS as on Linux.
 
 With no `--fit`, alignment estimates per-view translations jointly with a volume. `--fit` takes one or more of `center`, `translations`, `tilt`, `roll`, and `rotations`. On an unposed, unrolled axial parallel scan with a well-sampled half turn or full turn, `--fit center` alone measures the rotation axis directly from the projections with no working image unless `--method joint`, `--grid`, `--region`, `--config`, or a joint solver option is given. Reconstruction without `--method` selects its method from the geometry.
 
@@ -185,11 +185,12 @@ tomojax export recon.nxs -o slices/
 
 A file that records the pixel size but not the rotation center (external
 NXtomo or Data Exchange, ESRF Bliss or EDF) loads with the center at the middle
-of the detector, and `reconstruct` reports that status. A file that records no
-rotation axis or pixel scale warns on load (`geometry: not recorded` under
-`Loading` in `inspect`) and requires `--geometry` on `tomojax correct` (for
-example, `--geometry parallel`) before `align` or `reconstruct`. Fit the center
-first:
+of the detector, and `reconstruct` reports that status. A raw HDF5 file whose
+selected frames are outside `data/projections`, `projections`, and
+`instrument/detector/data` (including links to the same dataset) warns on load
+(`geometry: not recorded` under `Loading` in `inspect`), even when the file has
+angles or pixel sizes; pass `--geometry` on `tomojax correct` (for example,
+`--geometry parallel`) before `align` or `reconstruct`. Fit the center first:
 
 ```bash
 tomojax align scan.h5 -o aligned.nxs --fit center

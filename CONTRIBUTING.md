@@ -33,14 +33,14 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just docstrings` | Validate NumPy-style public API docstrings |
 | `just docs` | Build the Python reference HTML into `.artifacts/docs/` |
 | `just site` | Sync Markdown guides, generate API pages with `griffe`, and build `tomojax.dev` in `site/`. The Site workflow runs the same steps and deploys on a push to `main` that changes a guide, an image, the package source or `site/` |
-| `just typecheck` | Run `ty check` on `src/tomojax/` and `tools/` |
-| `just imports` | Check dependency layers and public-import guardrails |
+| `just typecheck` | Run `ty check` on `src/tomojax/` and `tools/`, failing on any warning |
+| `just imports` | Check dependency layers, cross-module private-name imports, and public-import guardrails |
 | `just examples` | Run the public projection and reconstruction example |
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
 | `just ci` | CPU gate: static checks, package build and smoke test, example, the CPU tests except those marked `slow`, and small analytic benchmarks |
 | `just test-cuda [COMMIT]` | Send a committed revision to Diamond and return the exit status from the GPU suite on two V100S cards. Defaults to `HEAD`. Use `just test-cuda HEAD 4` for a whole node |
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
-| `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, and `cargo test` on Rust 1.99.1 |
+| `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, workspace tests, and live-worker workflows on Rust 1.99.1 (with GPUs hidden) |
 | `just studio-verify` | Build Studio and capture each workspace headless into `.artifacts/studio-snap/`, failing on a missing or blank image |
 
 `just check` formats files before running checks; use `just ci` for read-only validation. Mark a test that takes more than about 10 s on a CPU `slow`: it starts first in a parallel run, and `just ci` leaves it to `just test-cuda`, where the same fit takes seconds. Package recipes overwrite `dist/`, so store release artifacts elsewhere. Run `just test-cuda HEAD` for changes to GPU kernels or accelerator paths. The two batch-mode SSH hops through `diamond` and `wilson.diamond.ac.uk` must already authenticate. The runner sends a Git bundle for unpublished commits and prints the remote directory containing each shard’s log and JUnit results. The persistent checkout, caches and locked environment archive live under `/dls/tmp/$USER/tomojax-gate/`. Each job extracts its environment onto node-local XFS. A missing or unreadable archive is rebuilt with `uv sync --locked`. Slurm queue time is separate from execution time.
@@ -52,7 +52,7 @@ On Linux, the local gate uses bubblewrap to hide graphics devices from every sub
 ## Make a release
 
 1. Update the version in `pyproject.toml` and add a `## <version> (<date>)` heading to `CHANGELOG.md`.
-2. Run `just ci` and `just test-cuda` on that commit, then push to `main`.
+2. Run `just merge-gate` and `just test-cuda HEAD` on that commit, then push to `main`.
 3. The push starts CI. Optionally run `gh workflow run Release --ref main` for TestPyPI. Release waits for CI on that commit and stages its tested distributions. If the artifacts have expired, rerun CI on that commit first.
 4. Tag the same commit with `git tag v<version> <commit> && git push origin v<version>`. Release checks the package version and requires a successful full CI run on that commit on `main`. It publishes the tested wheel and sdist and the Linux x86-64, Linux Arm64 and macOS Arm64 Studio wheels through the tag-restricted `pypi` environment. The GitHub release includes the Studio tarballs and the version's changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
 
@@ -60,7 +60,7 @@ PyPI accepts each version once; fix a failed release with a new version number.
 
 ## Engineering conventions
 
-- Import application code through public module roots or `.api` facades. Keep CLI orchestration separate from numerical code and follow the [import contracts](.importlinter). Keep alignment orchestration separate from the private joint solver. White-box unit tests may import private modules with an explicit `check-public-imports: allow-private` comment; do not export internals just for tests.
+- Import application code through public module roots or `.api` facades. Keep CLI orchestration separate from numerical code and follow the [import contracts](.importlinter). Keep alignment orchestration separate from the private joint solver. `tools/check_public_imports.py` also rejects importing `_private` functions, classes, or constants from another TomoJAX module. White-box unit tests may import private modules with an explicit `check-public-imports: allow-private` comment; do not export internals just for tests.
 - Keep geometry explicit: Python volumes use `(z, y, x)`, projections use `(view, v, u)`, and voxel and detector spacings share one physical length unit. Document parameter frames and units at API boundaries.
 - Keep backprojectors as exact transposes of their forward projectors. Test numerical changes against independent analytic or dense references, including shifted, anisotropic, tilted, odd-sized, and boundary cases.
 - Validate inputs before expensive work. Reject malformed metadata instead of silently discarding it, and never report a failed solve as success.

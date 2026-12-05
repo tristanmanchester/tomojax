@@ -60,7 +60,7 @@ The top bar keeps project and connection controls alongside three workspaces:
 
 - **Project menu:** open **New project…**, **Open project…**, **Recent** projects, **Project settings…** (rename the project or change its location and results folder), **Show project folder**, or **Close project**.
 - **Location chip:** shows **This computer** or the active SSH connection with its status and device or partition. Open it to inspect the **Interactive session** (used for runs in the session and file reads, separate from queued job resources), change **Session resources…** on Slurm, **Browse files…**, **Log in again**, or manage **Connections…**. If you cancel pending session startup from the status bar, you can start the session again here or from the status bar while file browsing and detached jobs stay available.
-- **Search commands**, **Keyboard shortcuts**, **Activity**, and panel toggles for the scan list and inspector sit at the right of the top bar.
+- **Ask about this**, **Search commands**, **Keyboard shortcuts**, **Activity**, and panel toggles for the scan list and inspector sit at the right of the top bar.
 
 | Workspace | Purpose |
 | --- | --- |
@@ -79,7 +79,7 @@ Add scans in the sidebar with **Add scans**, **Add a folder as a series**, or dr
 - **Referenced vs managed copies:** by default, Studio references files in place. Enable **Copy the scan files into the project** before importing to copy inputs under `inputs/` while leaving originals untouched. For header-driven formats such as Nikon `.xtekct` or SkyScan `.log`, copying brings along the whole acquisition folder. Reference HDF5 files that use external links, virtual datasets, or external raw storage in place.
 - **Supported formats:** NXtomo/HDF5, Data Exchange, ESRF Bliss/EDF/PyHST, Nikon `.xtekct`, Zeiss `.txrm`, SkyScan logs, PSI cSAXS `.mat`, TIFF stacks, and numeric `.npy` arrays. For older TomoJAX rc6 datasets, install `tomojax==1.0.0rc7` and re-save them before importing.
 - **TIFF stacks:** opening a TIFF file or a folder of TIFFs asks once **What do these images hold?** Choose **Projections** (and supply the rotation angles file, plus optional flat and dark fields) or **Slices of a volume** (with **Slice order**, optional **Voxel size**, and **Units of the values**). You can change the answer later from the file's row.
-- **Fast initial preview:** standard NXtomo/HDF5 metadata and initial views load through `tomojax-worker` while the Python executor starts. For TIFF or vendor scans, Studio displays and lets you probe the first projection before full numerical statistics finish.
+- **Fast initial preview:** standard NXtomo/HDF5 metadata and initial views load through `tomojax-worker` while the Python executor starts, reading acquisition files without taking HDF5's file lock so files held for writing remain readable. Choosing an HDF5 file to add as a scan names any parts that cannot be opened yet. For TIFF or vendor scans, Studio displays and lets you probe the first projection before full numerical statistics finish.
 
 To try Studio without scan files on disk, choose **Try a demo project** on the start screen or launch with `tomojax studio --demo`. Studio creates a project under its data folder (`~/.local/share/tomojax/Demo projects` on Linux, `~/Library/Application Support/tomojax/Demo projects` on macOS) and simulates a phantom scan with ground truth. In any project, open **Search commands** (`Ctrl+K` / `⌘K`) and run **Configure simulation** to generate a synthetic scan.
 
@@ -93,7 +93,7 @@ Select a scan in the sidebar to open its page under **Scans**. The heading names
 
 > Run **Usual treatment** on **the middle 20 slices** as far as **the end** in **the session**
 
-Click any bold part to change it:
+Click any bold part to open its choices in a menu below the word (with a line explaining each option, without pushing the page down):
 
 - **Recipe:** the recipe this scan runs. Every scan picks one; a scan that needs different settings picks a different recipe.
 - **How much:** **the middle** `n` slices, **every** `m`th slice, **slices** `a` to `b`, or **the whole scan**.
@@ -102,7 +102,7 @@ Click any bold part to change it:
 
 The line under the sentence says how many results the run makes, how many of them exist already, about how much it writes, and how long the last run like it took. **Run** (or `Ctrl+Enter` / `⌘Enter`) makes only the results that do not exist yet, so asking again for a result already made finds it instead of making it twice. When a queued run would take longer than the time limit asked for, a warning says so before you run it.
 
-**What was read** on the right shows what TomoJAX read from the scan's file (projections, angles, flat and dark fields, detector, and geometry). Choose **Parallel**, **Cone**, or **Laminography** under **Geometry**, and enter a laminography tilt or cone-beam source distances when the file does not record them; until then the scan cannot run. Under **Centre of rotation**, pin the column a run found, or type one, so that every run of this scan takes it instead of fitting it again.
+**What was read** on the right shows what TomoJAX read from the scan's file (projections, angles, flat and dark fields, detector, and geometry). A raw HDF5 scan whose frames are outside TomoJAX's recognized projection layouts shows **Not recorded** under **Geometry**, even on a remote connection before a session starts. Choose **Parallel**, **Cone**, or **Laminography** under **Geometry**, and enter a laminography tilt or cone-beam source distances when the file does not record them; Studio asks for a geometry before any run that aligns or reconstructs. Under **Centre of rotation**, Studio shows a centre as found only once an alignment has found one (to a hundredth of a column); pin that column or type one so later runs use it instead of fitting it again.
 
 **Results** at the bottom of the page lists everything the scan's runs made or are making: each result's name, how much of the scan it covers, how far through the recipe it went, when it was made, its size, and its state. **Open** shows a result on its own page; **Stop** cancels the job still making it.
 
@@ -146,7 +146,7 @@ A volume shows as **Planes**, **3D**, or **Both**:
 
 ![The aligned watch movement in Both mode: the Axial plane through the balance wheel and hairspring, Coronal and Sagittal planes through its staff, and the 3D view clipped to the box drawn on the Coronal plane, with Show only the box switched on under Clip.](../docs/images/studio-explore-both.webp)
 
-- **Planes:** shows one large zoomable plane beside the other two orthogonal planes, with axis-colored crosshairs, per-plane sliders, and physical scale bars. Expand **Display** to adjust the grayscale window, histogram, colormap (**Gray**, **Bone**, **Viridis**, **Magma**), or contrast inversion. Under **Measure**, switch between **Navigate**, **Distance**, and **Region** (or click **Draw a box**) to compute **Values in the box** (dimensions, mean, standard deviation, minimum, maximum, and valid samples) while **Cursor** reports **Position (X, Y, Z)** in physical units, **Voxel (X, Y, Z)**, and **Value**.
+- **Planes:** shows one large zoomable plane beside the other two orthogonal planes, with axis-colored crosshairs, per-plane sliders, and physical scale bars. Expand **Display** to adjust the grayscale window, histogram, colormap (**Grey**, **Bone**, **Viridis**, **Magma**), or contrast inversion. Under **Measure**, switch between **Navigate**, **Distance**, and **Region** (or click **Draw a box**) to compute **Values in the box** (dimensions, mean, standard deviation, minimum, maximum, and valid samples) while **Cursor** reports **Position (X, Y, Z)** in physical units, **Voxel (X, Y, Z)**, and **Value**.
 - **3D** and **Both:** **3D** fills the viewer with the GPU ray caster; **Both** places **Axial**, **Coronal**, **Sagittal**, and **3D volume** in a two-by-two grid. Under **Opacity and colour**, drag the three opacity handles (**Low values**, **Middle values**, **High values**) over the volume histogram or click **Auto**, choose a colormap, and tune **Overall opacity**. Under **Rendering**, switch between **Full** and **Brightest along the ray** and adjust **Lighting**. Under **Clip**, enable **Show only the box** to restrict the 3D view to the region box drawn on a slice. The 3D view arrives coarse in a fraction of a second and refines up to 64 million voxels while you hold still; while turning, it stays within the display's frame budget.
 
 | Interaction | Action |
@@ -176,7 +176,7 @@ Tick results in the sidebar to compare them: two or more ticked results open sid
 | --- | --- |
 | **Side by side** | Every ticked result at once, in a grid of up to two rows |
 | **Flip through** | One result at a time, stepped with the strip under the image or the left and right arrow keys; **Play** flips on its own |
-| **Difference** | One result minus another, chosen under **Difference** in the inspector, on a grayscale window symmetric around zero; both must share a grid |
+| **Difference** | One result minus another, chosen under **Difference** in the inspector, with a scale on a greyscale window symmetric around zero; both must share a grid |
 
 ![Compare showing the watch scan reconstructed without alignment and after Everything was fitted, side by side on the same axial slice: the balance wheel's timing screws are smeared on the left and sharp on the right, with the hairspring's coils inside the rim.](../docs/images/studio-compare.webp)
 
@@ -188,13 +188,13 @@ The sentence above the table runs each scan's recipe on the whole scan, through 
 
 A scan **Needs a look** when its run did not finish, when it stopped early or turned through less than the scans taken before and after it, or when its centre is unlike theirs. Each series is listed below the table with how many of its scans are done, how many need a look, a switch to watch its folder for new scans, and **Review** to step through them.
 
-## Activity and Jobs
+## Activity
 
-The status bar shows the active foreground request (a scan being opened, a metadata read, a file copy, an image read, session startup, or a running job) with its progress count and estimated time left when the worker reports them. Click **Cancel** to stop the displayed request. If you cancel pending interactive session startup, file browsing and detached jobs stay available and the status bar shows **Start session** to start it again. When several requests are active, click **+N more** to open **Activity** and see every active request.
+Studio uses "run" for what you start and watch and keeps "job" for the queue's own unit. The status bar shows the active foreground request (a scan being opened, a metadata read, a file copy, an image read, session startup, or a running job) with its progress count and estimated time left when the worker reports them. Click **Cancel** to stop the displayed request. If you cancel pending interactive session startup, file browsing and detached jobs stay available and the status bar shows **Start session** to start it again. When several requests are active, click **+N more** to open **Activity** and see every active request.
 
-Click **Activity** in the top bar from any workspace to open the Activity popover. It lists active file tasks (each with **Cancel**), then groups jobs into **Running now** (with live previews and progress), **Need attention** (failed, canceled, or interrupted jobs with recovery actions), and **Finished** (completed runs from the session), and **View all activity** opens the full page.
+Click **Activity** in the top bar from any workspace to open the Activity popover. It lists active file tasks (each with **Cancel**), then groups runs into **Running now** (with **Latest slices** and progress), **Waiting to start** (queued jobs), **Need attention** (failed, canceled, or interrupted runs with recovery actions), and **Finished** (completed runs from the session). **View all activity** opens the full **Activity** page.
 
-The full **Activity** page has the whole history, nested task progress, active-time ETAs, live slice previews, and per-view pose tables. Expand **Details** on any job to inspect its convergence plots, captured settings, recorded warnings, and **Show log**. You can pause an inline solve at its next iteration, slab, or alignment step. For a run in the queue, Activity shows the Slurm state and the devices reported by the job. Cancel acts on the selected job even while the session executor waits in a queue.
+The full **Activity** page holds the whole history, nested task progress, active-time ETAs, **Latest slices** during alignment and reconstruction (including for queued runs), and per-view pose tables. Expand **Details** on any run to inspect its convergence plots, captured settings, recorded warnings, and **Show log**. You can pause an inline solve at its next iteration, slab, or alignment step. Activity shows where a local job runs, and for a queued job shows its Slurm state and reported devices. Cancel acts on the selected job even while the session executor waits in a queue.
 
 ## Project layout, recovery, and export
 
@@ -218,7 +218,8 @@ Press `Ctrl+K` (or `⌘K` on macOS) or click **Search commands** to run any comm
 
 | Default shortcut | Action |
 | --- | --- |
-| `1`–`5` | Switch recipe step (**Load**, **Correct**, **Align**, **Reconstruct**, **Export**) |
+| `Ctrl+1`–`Ctrl+4` / `⌘1`–`⌘4` | Switch workspace (**Scans**, **Recipes**, **Overview**, **Activity**); `Ctrl+5` / `⌘5` opens **One operation** |
+| `Ctrl+Shift+A` / `⌘Shift+A` | Open the agent panel (**Ask about this**) in a project, or **Ask an agent** outside one |
 | `[` and `]` | Previous / next row in the sidebar |
 | `Ctrl+Enter` / `⌘Enter` | Run the active scan's recipe |
 | `Ctrl+K` / `⌘K` | **Search commands** |
@@ -241,7 +242,7 @@ Press `Ctrl+K` (or `⌘K` on macOS) or click **Search commands** to run any comm
 
 ## Export a result
 
-Open a result and choose its output format under **Output** beside the image. **TomoJAX result (.nxs)** saves a result for reopening. For interchange ([Export a reconstruction](../docs/export.md)), choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. The crop and range fields accept JSON arrays. The worker shows the number of files, uncompressed bytes, and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
+Open a result and choose its output format under **Output** beside the image. **TomoJAX result (.nxs)** saves a result for reopening. For interchange ([Export a reconstruction](../docs/export.md)), choose a file or a parent directory and enter the options for that format. Leave an option blank to use the worker default. **Crop** takes a from–to pair for each axis and **Value range** takes a low and a high (leaving a bound blank keeps the axis end or automatic range). The worker shows the number of files, uncompressed bytes, and coordinates or calibration that the reader can recover. **Queue export** becomes available when the plan matches the current input and settings. Array-only results export as registered NPY bundles.
 
 ## Agents
 
@@ -251,7 +252,7 @@ A running Studio serves MCP tools that read and act on its window: an outline of
 
 ## Verification
 
-From the repository root, `just studio-check` runs formatting, Clippy, and the tests, and `just studio-verify` builds Studio. It captures the Start screen, each workspace of a small simulated project, the named scenes in [scenes.rs](crates/tomojax-studio/src/scenes.rs) (menus, project settings, the run sentence and its dials, recipes with several ways, a result's page, the three ways to compare, Overview, the volume modes, a series and its review, the TIFF question, and the New project dialog), the Scans page and One operation with TomoJAX ready, the remote file browser, transfers, connection states, and seven Activity states from a worker using a test Slurm scheduler into `.artifacts/studio-snap/`. It fails on a missing, wrongly sized, or blank image; look at the images to judge a visual change. The underlying commands:
+From the repository root, `just studio-check` runs formatting, Clippy, the workspace tests, and the live-worker workflows, and `just studio-verify` builds Studio. It captures the Start screen, each workspace of a small simulated project, the named scenes in [scenes.rs](crates/tomojax-studio/src/scenes.rs) (menus, project settings, the run sentence and its choice menus, recipes with several ways, a result's page, the three ways to compare, Overview, the agent panel, the volume modes, a series and its review, the TIFF question, and the New project dialog), the Scans page and One operation with TomoJAX ready, the remote file browser, transfers, connection states, and seven Activity states from a worker using a test Slurm scheduler into `.artifacts/studio-snap/`. It fails on a missing, wrongly sized, or blank image; look at the images to judge a visual change. The underlying commands:
 
 ```sh
 export RUSTUP_TOOLCHAIN=1.99.1

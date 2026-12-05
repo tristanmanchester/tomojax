@@ -109,10 +109,13 @@ parallel-beam file without a recorded pixel size loads in pixel units (pitch 1,
 `length_unit: "pixel"`); pass `pixel_size=`, `detector=`, or `--pixel-size` for
 physical units. A file without a recorded axial center loads with the center at
 the middle of the detector and `detector_center_status="not_recorded"`; fit it
-with `tj.align(scan, fit="center")` or supply `detector=`. A file that records
-no rotation axis warns on load (`geometry_status="not_recorded"`)
-and is refused by reconstruction and alignment until geometry is declared
-(`geometry=` in `tj.load`, `--geometry parallel` on `tomojax correct`, or
+with `tj.align(scan, fit="center")` or supply `detector=`. A raw HDF5 file whose selected frames are outside `data/projections`,
+`projections`, and `instrument/detector/data` in its acquisition entry
+(including links to the same dataset) warns on load
+(`geometry_status="not_recorded"`), even when the file contains angles or pixel
+sizes. You can open and correct the frames, and reconstruction and alignment
+refuse them until geometry is declared (`geometry=` in `tj.load`,
+`--geometry parallel` on `tomojax correct`, or
 `geometry: {"kind": "parallel"}` on worker or MCP `open`). CLI errors name
 `--flats`, `--darks`, `--angles`, or `--pixel-size` where those flags supply the
 missing input.
