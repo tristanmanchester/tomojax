@@ -513,7 +513,10 @@ def reconstruct(
         200), optionally ``nonnegative``. Default ``tv_weight=None`` calibrates
         TV from detector noise and linear interpolation error propagated through
         the backprojector, and stops when the proximal gradient mapping falls
-        below the estimated noise level or reaches ``iterations``. ``info``
+        below the estimated noise level or reaches ``iterations``. An axial
+        band can sample angles between full gradient evaluations. Its stopping
+        score always uses all views. ``loss_full_view_interval``, when present,
+        gives the interval between full measurements of the loss. ``info``
         reports ``resolved_tv_weight``, ``effective_tv_weight``,
         ``noise_score_rms``, ``effective_iterations``, ``early_stop`` and
         ``termination`` (``"noise_score"`` when it stopped at the noise level). An

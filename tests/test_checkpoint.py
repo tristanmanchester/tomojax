@@ -278,6 +278,22 @@ def test_an_automatic_fista_resumes_to_the_same_weight_and_stopping_update(
 
 
 @pytest.mark.usefixtures("every_boundary")
+def test_dense_fista_resumes_its_angular_quadrature(tmp_path: Path) -> None:
+    scan = _scan(views=259)
+    path = tmp_path / "run"
+    whole = tj.reconstruct(scan, "fista", iterations=8)
+    with pytest.raises(Canceled), progress.watch(_terminated_after(2)):
+        tj.reconstruct(scan, "fista", iterations=8, checkpoint=path)
+    resumed, first = _first_report(
+        lambda: tj.reconstruct(scan, "fista", iterations=8, checkpoint=path)
+    )
+    assert first == 2
+    assert resumed.info["loss_full_view_interval"] == 2
+    assert resumed.info["loss"] == whole.info["loss"]
+    np.testing.assert_array_equal(resumed.volume, whole.volume)
+
+
+@pytest.mark.usefixtures("every_boundary")
 @pytest.mark.parametrize(("method", "iterations"), [("sirt", 6), ("mlem", 6), ("sirt", None)])
 def test_independent_plane_slabs_resume_from_the_first_unfinished_slab(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, iterations: int | None

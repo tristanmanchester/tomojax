@@ -6,6 +6,7 @@ import functools
 from typing import ClassVar, Literal
 
 import jax
+from jax.lax import convert_element_type
 import jax.numpy as jnp
 import numpy as np
 
@@ -14,7 +15,7 @@ from tomojax._parameters import ProjectorBackend, check_backend
 from tomojax._typed_arrays import Device
 from tomojax.backends.host_stream import host_source, stream_view_bytes
 from tomojax.core.devices import ViewSplit, announce, as_devices, view_split
-from tomojax.core.geometry.base import Detector, Geometry, Grid
+from tomojax.core.geometry.base import Detector, Geometry, Grid, ScanGeometry
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.validation import (
     validate_optional_broadcastable_shape,
@@ -26,6 +27,7 @@ from tomojax.recon._volume_storage import preview_planes
 from tomojax.wire.metrics import Metric
 
 from ._chunks import Chunked
+from ._fista_curvature import Anchor, angular_strata, angular_update, quadrature_groups
 from ._fista_initialization import first_gradient as estimate_first_gradient
 from ._fista_owned import FistaResult, FistaScanState, run_owned_fista, store_residuals
 from ._noise import detector_error_scale
@@ -87,6 +89,9 @@ class FistaRuntime:
     # The views shared among devices, the data placed accordingly; None for one.
     split: ViewSplit | None = field(default=None, metadata={"static": True})
 
+    # Sorted acquisition views for the calibrated axial curvature quadrature.
+    angular_strata: jax.Array | None = None
+
     def penalty(self, x: jax.Array) -> jax.Array | float:
         """The regularization term in the physical voxel metric."""
         if self.metric is None:
@@ -135,6 +140,9 @@ class FistaRuntime:
             streak=jnp.int32(0),
             done=jnp.bool_(False),
             iters_done=jnp.int32(0),
+            anchor=Anchor(x0, x0, convert_element_type(0, np.float32))
+            if self.angular_strata is not None
+            else None,
         )
 
 
@@ -544,6 +552,11 @@ def _fista_step(
     proximal = _fista_proximal(runtime, L)
     update = _fista_update(grid, detector, projections, runtime, L, proximal)
 
+    angular = (
+        angular_update(grid, detector, projections, runtime, L, proximal)
+        if runtime.angular_strata is not None
+        else None
+    )
     tolerance = cfg.tolerance or 0.0
 
     def step(
@@ -554,7 +567,10 @@ def _fista_step(
         # The objective is tracked at z, where the gradient's residual already
         # gives the data term: evaluating it at x would cost a projection.
         z = state.z
-        if initial_data is None:
+        anchor = state.anchor
+        if angular is not None and anchor is not None:
+            data_loss_val, x_new, anchor = angular(z, k, anchor)
+        elif initial_data is None:
             data_loss_val, x_new = update(z)
         else:
             data_loss_val, gradient = initial_data
@@ -584,6 +600,7 @@ def _fista_step(
             streak=streak,
             done=done,
             iters_done=state.iters_done + jnp.int32(1),
+            anchor=anchor,
         )
 
     return step
@@ -782,7 +799,7 @@ def fista(
 
 
 def calibrated_fista(
-    geometry: Geometry,
+    geometry: ScanGeometry,
     grid: Grid,
     detector: Detector,
     projections: np.ndarray | jax.Array,
@@ -804,6 +821,11 @@ def calibrated_fista(
         det_grid=det_grid,
         metric=metric,
     )
+    groups = quadrature_groups(config, len(runtime.poses))
+    if groups > 1:
+        runtime = replace(
+            runtime, angular_strata=angular_strata(np.asarray(geometry.angles), groups)
+        )
     return solve_runtime(geometry, grid, detector, projections, runtime, out=out)
 
 
@@ -933,6 +955,8 @@ def solve_runtime(
             "regularizer": runtime.regularizer,
             "huber_delta": runtime.huber_delta,
         }
+        if runtime.angular_strata is not None:
+            info["loss_full_view_interval"] = quadrature_groups(runtime.config, len(runtime.poses))
     else:
         volume, info, metric = hosted
     resolved_weight = runtime.config.tv_weight

@@ -400,23 +400,31 @@ def _measured(ops: ViewBatches, data: jax.Array, start: jax.Array, *, stream: bo
 def _residual_views(
     ops: ViewBatches,
     volume: jax.Array | None,
-    data: jax.Array,
+    data: jax.Array | None,
     *,
     stream: bool,
     data_term: DataTerm,
 ) -> tuple[jax.Array, jax.Array]:
-    """``0.5 ||A x - y||^2`` and ``A^T (A x - y)``, batch by batch; ``x = 0`` for None."""
+    """Data energy and gradient, with a known zero for either missing operand."""
     project = None if volume is None else ops.projector(volume)
 
     def body(chunk: jax.Array, carry: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
         value, gradient = carry
         start, batch, valid = ops.select(chunk)
-        measured = _measured(ops, data, start, stream=stream)
-        projected = 0.0 if project is None else project(start, batch)
-        residual = project_residual(projected - measured, data_term)
+        if data is None:
+            assert project is not None
+            difference = project(start, batch)
+        else:
+            measured = _measured(ops, data, start, stream=stream)
+            predicted = 0.0 if project is None else project(start, batch)
+            difference = predicted - measured
+        residual = project_residual(difference, data_term)
         residual = jnp.where(valid[:, None, None], residual, 0.0)
         value = value + 0.5 * jnp.vdot(residual, residual).real
-        return value, ops.backproject(residual, start, batch, gradient)
+        # For a normal direction the projected data have already been centered.
+        # Apply its transpose with the same centering as the normal-equation solver.
+        adjoint_data = project_residual(residual, data_term) if data is None else residual
+        return value, ops.backproject(adjoint_data, start, batch, gradient)
 
     return jax.lax.fori_loop(0, ops.count, body, (jnp.float32(0), ops.zeros_volume()))
 
@@ -517,6 +525,18 @@ def positive_normal_bound(
     return upper * (1.0 + 8 * jnp.finfo(jnp.float32).eps)
 
 
+def curvature_operator(
+    batches: ViewBatches, *, split: ViewSplit | None = None, data_term: DataTerm = "absolute"
+) -> Callable[[jax.Array], tuple[jax.Array, jax.Array]]:
+    """Compute the directional energy and matched normal in one pass over the views."""
+
+    def local(ops: ViewBatches, direction: jax.Array) -> tuple[jax.Array, jax.Array]:
+        value, gradient = _residual_views(ops, direction, None, stream=False, data_term=data_term)
+        return 2 * value, gradient
+
+    return lambda x: _summed(split, batches, local, shared=(x,))
+
+
 def normal_equation_operators(
     poses: jax.Array,
     grid: Grid,
@@ -571,24 +591,6 @@ def normal_equation_operators(
     )
     shape = (ops.size, detector.nv, detector.nu)
 
-    def normal(direction: jax.Array) -> tuple[jax.Array, jax.Array]:
-        project = ops.projector(direction)
-
-        def body(
-            chunk: jax.Array, carry: tuple[jax.Array, jax.Array]
-        ) -> tuple[jax.Array, jax.Array]:
-            energy, total = carry
-            start, batch, valid = ops.select(chunk)
-            projected = project_residual(
-                jnp.where(valid[:, None, None], project(start, batch), 0.0), data_term
-            )
-            energy = energy + jnp.vdot(projected, projected).real
-            return energy, ops.backproject(
-                project_residual(projected, data_term), start, batch, total
-            )
-
-        return jax.lax.fori_loop(0, ops.count, body, (jnp.float32(0), ops.zeros_volume()))
-
     def gradient(
         volume: jax.Array | None, key: jax.Array
     ) -> tuple[jax.Array, jax.Array, jax.Array]:
@@ -611,7 +613,7 @@ def normal_equation_operators(
         zero = ops.zeros_volume()
         return jax.lax.fori_loop(0, ops.count, body, (zero, zero, jnp.float32(0)))
 
-    return normal, gradient
+    return curvature_operator(ops, data_term=data_term), gradient
 
 
 def poisson_operators(

@@ -18,6 +18,8 @@
 - Default FISTA slice trials on matching axial parallel scans now read a fixed
   sample for calibration and solve only the bands containing requested slices.
   The whole-volume run uses the same bands, TV neighbors and stopping updates.
+  On dense scans the solver measures the change in the image on groups of
+  angles between full-data updates and checks the stopping score on every view.
 
 - Inspection now reports an unrecorded rotation axis on raw HDF5 frames even
   when the file has no other acquisition notes. Declare the geometry before

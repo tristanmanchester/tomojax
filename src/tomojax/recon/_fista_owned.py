@@ -22,6 +22,7 @@ from tomojax.recon._volume_storage import preview_planes
 from tomojax.wire.metrics import Metric
 
 from ._data_term import project_residual
+from ._fista_curvature import Anchor
 from ._fista_initialization import power_start
 from ._projection import least_squares_operators, projection_operators
 
@@ -65,6 +66,7 @@ class FistaScanState(NamedTuple):
     streak: jnp.ndarray
     done: jnp.ndarray
     iters_done: jnp.ndarray
+    anchor: Anchor | None = None
 
     @jax.jit
     def padded_loss(self) -> jax.Array:

@@ -227,7 +227,15 @@ def inversion_storage(
         )
     if isinstance(data, ProjectionSource):
         data = np.broadcast_to(np.float32(0), data.shape)
-    placement = _held_storage(cfg, geometry, data, snapshot, devices, warm_start=warm_start)
+    placement = _held_storage(
+        cfg,
+        geometry,
+        data,
+        snapshot,
+        devices,
+        warm_start=warm_start,
+        automatic_band=bool(output_bytes),
+    )
     return (
         msgspec.structs.replace(
             placement, strategy="slabbed", host_bytes=placement.host_bytes + output_bytes
@@ -245,6 +253,7 @@ def _held_storage(
     devices: tuple[str, ...],
     *,
     warm_start: bool,
+    automatic_band: bool,
 ) -> Placement:
     from .fbp import FBPConfig
 
@@ -256,7 +265,9 @@ def _held_storage(
     gpu = bool(devices and devices[0].startswith("gpu:"))
     pool = next((s.available for s in snapshot if s.scope == "cupy"), room)
     volume = 4 * math.prod(grid.shape)
-    resident = _recon_bytes(cfg, volume, projections, grid, data.shape)
+    resident = _recon_bytes(
+        cfg, volume, projections, grid, data.shape, automatic_band=automatic_band
+    )
     if cfg.method == "fourier":
         cpu = all(s.scope == "host" for s in snapshot)
         _, buffers = _fourier_storage(
@@ -418,7 +429,13 @@ def _cgls_slabs(
 
 
 def _recon_bytes(
-    config: MethodConfig, volume: int, projections: int, grid: Grid, shape: tuple[int, ...]
+    config: MethodConfig,
+    volume: int,
+    projections: int,
+    grid: Grid,
+    shape: tuple[int, ...],
+    *,
+    automatic_band: bool,
 ) -> int:
     """Resident working set including the iterate, auxiliary volumes and measured views."""
     match config.method:
@@ -440,7 +457,10 @@ def _recon_bytes(
         case "spdhg":
             return (3 + 3 * (config.tv_weight != 0)) * volume + 2 * projections
         case "fista":
-            return (4 + 4 * (config.tv_weight != 0)) * volume + 2 * projections
+            from ._fista_curvature import quadrature_groups
+
+            anchors = 2 if automatic_band and quadrature_groups(config, shape[0]) > 1 else 0
+            return (4 + anchors + 4 * (config.tv_weight != 0)) * volume + 2 * projections
         case "fbp" | "fourier":
             return volume + 2 * projections
 
@@ -451,6 +471,7 @@ def hold_measurements(
     grid: Grid,
     *,
     host_output: bool,
+    automatic_band: bool,
 ) -> np.ndarray | jax.Array:
     """Hold corrected data once when the repeated-pass solver has requested it."""
     if not isinstance(projections, ProjectionSource):
@@ -458,7 +479,14 @@ def hold_measurements(
     from ._fbp_storage import first_device
     from ._host_arrays import check_measurements
 
-    size = _recon_bytes(cfg, 4 * math.prod(grid.shape), projections.nbytes, grid, projections.shape)
+    size = _recon_bytes(
+        cfg,
+        4 * math.prod(grid.shape),
+        projections.nbytes,
+        grid,
+        projections.shape,
+        automatic_band=automatic_band,
+    )
     with first_device(cfg):
         data = projections.held(
             device_bytes=None if host_output or getattr(cfg, "stream", False) else size

@@ -380,6 +380,7 @@ def needs_host_state(
     zero_start: bool,
     stream: bool,
     joseph: bool,
+    angular: bool = False,
 ) -> bool:
     """Check the resident FISTA workspace against the current device memory sample."""
     from ._fista_owned import store_residuals
@@ -389,7 +390,7 @@ def needs_host_state(
     owned = store_residuals(
         grid, projections, cfg, zero_start=zero_start, stream=stream, joseph=joseph
     )
-    volumes = 2 if owned else 4
+    volumes = (2 if owned else 4) + 2 * angular
     need = volumes * 4 * grid.nx * grid.ny * grid.nz
     need += (0 if stream else 2) * projections.size * 4
     # Batch-sized measured, projected, residual and masked-residual storage.
@@ -466,6 +467,8 @@ def fista_host_required(
     from tomojax.core.geometry.cone import is_cone_beam
 
     from ._backend import reconstruction_backend
+    from ._fista_axial import supports_bands
+    from ._fista_curvature import quadrature_groups
     from .fista_tv import fista_view_batch, stream_fista_views
 
     if cfg.devices is not None:
@@ -482,6 +485,8 @@ def fista_host_required(
         zero_start=not warm_start,
         stream=stream_fista_views(grid, projections, cfg, lambda: free, gpu=True),
         joseph=not cone,
+        angular=quadrature_groups(cfg, projections.shape[0]) > 1
+        and supports_bands(geometry, grid, geometry.detector, cfg),
     )
 
 
@@ -519,6 +524,7 @@ def solve_on_host(
         zero_start=runtime.x0 is None,
         stream=runtime.stream,
         joseph=model == "joseph",
+        angular=runtime.angular_strata is not None,
     ):
         return None
     if error := host_objective_error(cfg):

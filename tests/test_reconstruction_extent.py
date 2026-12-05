@@ -158,13 +158,14 @@ def test_shifted_fourier_trial_publishes_all_three_planes_from_corrected_device_
 def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_run():
     from tomojax import progress
 
-    depth = 137
+    depth = 97
     grid, detector = tj.Grid(7, 7, depth, 1, 1, 1), tj.Detector(7, depth, 1, 1)
     geometry = tj.ParallelGeometry(grid, detector, np.arange(15) * 12)
     pixels = np.random.default_rng(59).uniform(0.1, 1.0, (15, depth, 7)).astype(np.float32)
     pixels[:, depth // 2 :, :3] *= 3
     config = FISTAConfig(backend="jax", exterior="zero")
     expected = tj.reconstruct(tj.Scan(pixels, geometry), "fista", config=config)
+    assert min(r["stop"] - r["start"] for r in expected.info["slab_stopping"]) >= 16
     reads = set()
 
     def read(ids, first, stop):
@@ -172,7 +173,7 @@ def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_r
         return pixels[ids, first:stop]
 
     scan = tj.Scan(ProjectionSource(pixels.shape, read), geometry)
-    selection = range(49, 59, 2)  # across the boundary of the central band
+    selection = range(27, 37, 2)  # across the boundary of the central band
     events = []
     with progress.watch(events.append, previews=True):
         trial = tj.reconstruct(scan, "fista", config=config, slices=selection)
@@ -193,3 +194,34 @@ def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_r
         np.testing.assert_array_equal(
             preview.arrays[name].data, np.take(trial.volume, trial.volume.shape[axis] // 2, axis)
         )
+
+
+def test_dense_axial_fista_uses_every_measurement_and_tracks_the_full_loss():
+    # The two measurements at each angle differ. Their normal operators are
+    # identical, so either angular quadrature gives the exact displacement.
+    rng = np.random.default_rng(814)
+    count = 192
+    angles = np.repeat(np.arange(count) * 180 / count, 2)
+    order = rng.permutation(2 * count)
+    grid = tj.Grid(9, 9, 5, 1, 1, 1)
+    detector = tj.Detector(9, 5, 1, 1)
+    geometry = tj.ParallelGeometry(grid, detector, angles[order])
+    truth = np.zeros(grid.shape, np.float32)
+    truth[:, 2:5, 4:7] = 0.1
+    data = np.asarray(tj.project(geometry, truth)).copy()
+    data += (0.02 * (order % 2 - 0.5))[:, None, None]
+    scan = tj.Scan(data, geometry)
+    config = FISTAConfig(iterations=7, backend="jax", exterior="zero")
+    fast = tj.reconstruct(scan, "fista", config=config)
+
+    # An explicit tolerance of zero fixes the iteration count and evaluates the
+    # full objective. Compare at the exact update where the automatic fit ended.
+    dense = tj.reconstruct(
+        scan,
+        "fista",
+        config=replace(config, iterations=fast.info["effective_iterations"], tolerance=0.0),
+    )
+    assert fast.info["loss_full_view_interval"] == 2
+    np.testing.assert_allclose(fast.volume, dense.volume, atol=1e-5 * truth.max(), rtol=0)
+    steps = fast.info["effective_iterations"]
+    np.testing.assert_allclose(fast.info["loss"][:steps], dense.info["loss"], rtol=2e-5)

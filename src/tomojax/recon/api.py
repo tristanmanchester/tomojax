@@ -525,7 +525,9 @@ def _solve_band(
     from .planning import hold_measurements
 
     method = cfg.method
-    projections = hold_measurements(projections, cfg, grid, host_output=out is not None)
+    projections = hold_measurements(
+        projections, cfg, grid, host_output=out is not None, automatic_band=reported is not None
+    )
     truncation = {} if reported is not None else truncation_record(geometry, detector, projections)
     from tomojax import progress
     from tomojax.recon._exterior import Treatment, outside_data, subtract_background

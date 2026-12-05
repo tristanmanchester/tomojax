@@ -105,7 +105,9 @@ The executor supports slice selections, direct NeXus reconstruction outputs, and
   and grid planes uses the same acquisition-wide calibration for trial and
   whole runs. With automatic TV weight it solves the same overlapping bands
   containing each requested plane and reports their stopping in
-  `slab_stopping`. With explicit weight and fixed iterations it holds the
+  `slab_stopping`. When the result includes `loss_full_view_interval`,
+  intervening loss estimates use sampled angles. The stopping score uses
+  all views. With explicit weight and fixed iterations it holds the
   selected span plus the rows its TV updates can reach.
 - Plan the same align or reconstruct operation, including its slices.
   `placement.host_bytes` estimates peak host memory and

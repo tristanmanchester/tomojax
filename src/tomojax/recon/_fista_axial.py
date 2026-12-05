@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
@@ -248,10 +249,7 @@ def prepare(
     with first_device(config):
         calibration = Calibration.measure(geometry, pixels, config)
     local, pixels, section = window(geometry, pixels, config, planes)
-    mask = config.support
-    if planes is not None and mask is not None and mask.ndim == 3 and mask.shape[0] != 1:
-        mask = mask[section]
-    cfg = replace(config, support=mask, lipschitz=calibration.lipschitz)
+    cfg = _local_config(config, section, calibration.lipschitz)
     return (
         local,
         local.grid,
@@ -263,19 +261,30 @@ def prepare(
     )
 
 
+def _local_config(config: FISTAConfig, section: slice, lipschitz: float) -> FISTAConfig:
+    """Restrict the optional 3D support to the same planes as the local data term."""
+    support = config.support
+    if support is not None and np.ndim(support) == 3 and np.shape(support)[0] > 1:
+        support = support[section]
+    return replace(config, support=support, lipschitz=lipschitz)
+
+
 def band_sections(depth: int, config: FISTAConfig, planes: range) -> list[tuple[range, range]]:
     """Core and overlapping TV context of each acquisition band containing a requested plane."""
     width = 32
     offset = depth // 2 - width // 2
     halo = config.tv_prox_iterations if config.iterations else 0
-    starts = sorted({(z - offset) // width * width + offset for z in planes})
-    return [
-        (
-            range(max(0, k), min(depth, k + width)),
-            range(max(0, k - halo), min(depth, k + width + halo)),
-        )
-        for k in starts
-    ]
+    # Extend the two outer bands to cover short end fragments. A fragment
+    # with only one or two planes cannot give a representative stopping score.
+    first = width // 2 + (offset - width // 2) % width
+    edges = [0, *range(first, depth - width // 2 + 1, width), depth]
+    bands = sorted({bisect_right(edges, z) - 1 for z in planes})
+    sections: list[tuple[range, range]] = []
+    for i in bands:
+        core = range(edges[i], edges[i + 1])
+        context = range(max(0, core.start - halo), min(depth, core.stop + halo))
+        sections.append((core, context))
+    return sections
 
 
 def largest_band(
@@ -311,6 +320,7 @@ def automatic_bands(
         calibrated = Calibration.measure(geometry, pixels, config)
     solver = partial(calibrated_fista, metric=calibrated.metric)
     records: list[dict[str, object]] = []
+    loss_sampling: dict[str, object] = {}
     count = 0
     loss = np.zeros(config.iterations)
     mass = 0.0
@@ -318,14 +328,7 @@ def automatic_bands(
     with progress.task("reconstruct", "axial FISTA bands", len(bands), "bands"):
         for core, context in bands:
             local, data = detector_section(geometry, pixels, context)
-            support = config.support
-            if support is not None and np.ndim(support) == 3 and np.shape(support)[0] > 1:
-                support = support[context.start : context.stop]
-            cfg = replace(
-                config,
-                support=support,
-                lipschitz=calibrated.lipschitz,
-            )
+            cfg = _local_config(config, slice(context.start, context.stop), calibrated.lipschitz)
             a = max(0, -((planes.start - core.start) // planes.step))
             b = min(len(planes), -((planes.start - core.stop) // planes.step))
             picked = planes[a:b]
@@ -353,6 +356,10 @@ def automatic_bands(
             assert isinstance(steps, int)
             count = max(count, steps)
             loss += np.asarray(info["loss"])
+            # A large end band can spill to host storage and measure every loss.
+            # The sum still contains estimates if any earlier band sampled angles.
+            if "loss_full_view_interval" in info:
+                loss_sampling["loss_full_view_interval"] = info["loss_full_view_interval"]
             records.append(
                 {
                     "start": core.start,
@@ -384,5 +391,6 @@ def automatic_bands(
         termination=records[-1]["termination"] if stopped else "iteration_limit",
         truncation={**truncation, **treatment._asdict()},
         solved_planes=[bands[0][1].start, bands[-1][1].stop],
+        **loss_sampling,
     )
     return result, info
