@@ -23,8 +23,8 @@ def _columns(nu: int = NU) -> np.ndarray:
     return (np.arange(nu) - (nu - 1) / 2) * 2.0 / nu
 
 
-def _radius() -> np.ndarray:
-    x = _columns()
+def _radius(width: int) -> np.ndarray:
+    x = _columns(width)
     return np.hypot(x[None, :], x[:, None])
 
 
@@ -40,24 +40,24 @@ def _parallel(
     return tj.Scan(data, tj.ParallelGeometry(grid, detector, angles))
 
 
-def _cone(radius: float = RADIUS) -> tj.Scan:
+def _cone(radius: float = RADIUS, *, width: int = NU, views: int = 2 * VIEWS) -> tj.Scan:
     """One detector row in the source's plane: each ray's distance from the axis is exact."""
     source_to_axis, magnification = 12.0, 1.5
-    pitch = 2.0 / NU
-    grid = tj.Grid(NU, NU, 1, pitch, pitch, pitch)
-    detector = tj.Detector(NU, 1, pitch * magnification, pitch * magnification)
-    angles = np.linspace(0.0, 360.0, 2 * VIEWS, endpoint=False)
+    pitch = 2.0 / width
+    grid = tj.Grid(width, width, 1, pitch, pitch, pitch)
+    detector = tj.Detector(width, 1, pitch * magnification, pitch * magnification)
+    angles = np.linspace(0.0, 360.0, views, endpoint=False)
     beam = tj.ConeBeam(source_to_axis, source_to_axis * magnification)
-    fan = np.arctan(_columns() * magnification / beam.source_to_detector)
+    fan = np.arctan(_columns(width) * magnification / beam.source_to_detector)
     distance = source_to_axis * np.sin(fan)
     profile = 2 * MU * np.sqrt(np.maximum(radius**2 - distance**2, 0))
-    data = np.broadcast_to(profile, (len(angles), 1, NU)).astype(np.float32)
+    data = np.broadcast_to(profile, (len(angles), 1, width)).astype(np.float32)
     return tj.Scan(data, tj.ConeGeometry(grid, detector, angles, beam))
 
 
 def _level_and_bowl(volume: np.ndarray) -> tuple[float, float]:
     """Mean over the inner half of the field of view, and the outer ring's excess over the center."""
-    r = _radius()
+    r = _radius(volume.shape[-1])
     plane = np.asarray(volume)[np.asarray(volume).shape[0] // 2]
     return float(plane[r < 0.5].mean()), float(
         plane[(r > 0.8) & (r < 0.92)].mean() - plane[r < 0.3].mean()
@@ -82,7 +82,7 @@ def test_parallel_methods_recover_a_cylinder_wider_than_the_detector(method, con
 @pytest.mark.parametrize("scan_factory", [_parallel, _cone])
 @pytest.mark.parametrize("method", ["cgls", "sirt", "fista", "spdhg", "mlem"])
 def test_iterative_fit_recovers_the_attenuation_and_flat_interior(scan_factory, method) -> None:
-    scan = scan_factory()
+    scan = scan_factory(width=32, views=48 if scan_factory is _parallel else 96)
     original = np.asarray(scan.projections).copy()
     rec = tj.reconstruct(scan, method)
     level, bowl = _level_and_bowl(np.asarray(rec.volume))
@@ -100,13 +100,13 @@ def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     devices = jax.devices()
     if len(devices) < 2:
         pytest.skip("requires two devices")
-    scan = _parallel(rows=1)
-    # Accumulate the same 48-view blocks sequentially on one CPU and in parallel
+    scan = _parallel(rows=1, width=32, views=48)
+    # Accumulate the same view blocks sequentially on one CPU and in parallel
     # on two. Regrouping a float32 transpose perturbs the fifth CGLS direction.
     from tomojax.recon import CGLSConfig, FISTAConfig
 
     config = (
-        CGLSConfig(iterations=5, views_per_batch=VIEWS // 2)
+        CGLSConfig(iterations=5, views_per_batch=len(scan.angles) // 2)
         if method == "cgls"
         else FISTAConfig(iterations=5, tv_weight=0.0)
     )
@@ -119,7 +119,7 @@ def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
 
 @pytest.mark.parametrize("method", ["cgls", "sirt", "mlem"])
 def test_truncated_cone_uses_the_same_model_in_host_output_and_resident_fits(method) -> None:
-    scan = _cone()
+    scan = _cone(width=32, views=96)
     options = {"warm_start": True, "iterations": 2}
     resident = tj.reconstruct(scan, method, **options)
     target = np.empty(scan.grid.shape, np.float32)
@@ -151,7 +151,7 @@ def test_checkpoint_preserves_the_exterior_during_the_final_fit(tmp_path) -> Non
     from tomojax import progress
     from tomojax.errors import Canceled
 
-    scan = _parallel()
+    scan = _parallel(width=32, views=48)
     path = tmp_path / "exterior"
     plain = tj.reconstruct(scan, "sirt", iterations=12)
     control = progress.Control()
