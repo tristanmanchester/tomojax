@@ -206,7 +206,10 @@ geometry:
   independent neighboring views as an instrument. Ranked transmission profiles
   across angular arcs and persistent jumps between adjacent columns estimate
   wider offsets without a fixed window width. Variation across disjoint angular
-  arcs weights both terms.
+  arcs weights both terms. If an unrolled parallel scan contains opposed views,
+  those views measure the same specimen at reflected columns. Their mean and a
+  second estimate from neighboring angles can support a local offset larger
+  than the typical detector error. An inclusive 0°–180° scan has one such pair.
 - **Stationary parallel-beam full turns (evenly sampled 360°):** opposed columns
   measure the same rays through the sample. `Rings()` compares short angular arcs
   half a turn apart at reflected detector coordinates (with cubic interpolation at

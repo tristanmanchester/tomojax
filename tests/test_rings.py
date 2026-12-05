@@ -263,3 +263,32 @@ def test_a_dead_detector_edge_stays_finite_and_in_range() -> None:
     out = np.asarray(Rings(_geometry(360.0, views)).apply(jnp.asarray(q)))
     assert np.isfinite(out).all()
     assert out.max() <= 1.5 * q.max() and out.min() >= 1.5 * q.min()
+
+
+def test_half_turn_recovers_a_local_response_in_porous_material() -> None:
+    rng = np.random.default_rng(832)
+    width = 384
+    angles = np.linspace(0.0, 180.0, 361)
+    theta = np.deg2rad(angles)[:, None]
+    u = np.arange(width) - (width - 1) / 2
+    geometry = tj.ParallelGeometry(
+        tj.Grid(width, width, 1, 1, 1, 1), tj.Detector(width, 1, 1, 1), angles
+    )
+    # Exact chords of a wide cylinder containing pores and inclusions.
+    clean = np.broadcast_to(
+        0.9 * np.sqrt(1 - (u / (0.56 * width)) ** 2), (len(angles), width)
+    ).copy()
+    for _ in range(90):
+        x, y = rng.uniform(-0.45 * width, 0.45 * width, 2)
+        radius = rng.uniform(3, 18)
+        density = rng.uniform(-0.12, 0.08)
+        distance = u - x * np.cos(theta) + y * np.sin(theta)
+        clean += density * np.sqrt(np.maximum(0, 1 - (distance / radius) ** 2))
+    defect = -0.18 * np.exp(-0.5 * ((u + 60) / 2.8) ** 2)
+    measured = clean - defect * np.expm1(-clean) + rng.normal(0, 0.006, clean.shape)
+    corrected = np.asarray(Rings(geometry).apply(jnp.asarray(measured[:, None], jnp.float32)))[:, 0]
+    band = np.abs(u + 60) < 6
+    before = (measured - clean).mean(0)
+    after = (corrected - clean).mean(0)
+    assert np.linalg.norm(after[band]) < 0.5 * np.linalg.norm(before[band])
+    assert np.sqrt(np.mean(after[np.abs(u + 60) > 12] ** 2)) < 0.003

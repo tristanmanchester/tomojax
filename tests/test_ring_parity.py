@@ -10,6 +10,7 @@ from tomojax.corrections._ring_parity import _plan, _uniform_interp, opposed_con
 from tomojax.corrections._rings import (  # check-public-imports: allow-private
     _feasible_response,
     _invert,
+    _view_plan,
     _weighted_quadratics,
 )
 
@@ -150,3 +151,27 @@ def test_uniform_interpolation_preserves_rounded_knot_intervals(size: int) -> No
     np.testing.assert_array_equal(
         jax.jit(_uniform_interp)(x, knots, values), jax.jit(jnp.interp)(x, knots, values)
     )
+
+
+def test_unbalanced_repeats_cancel_the_specimen_on_each_detector_row() -> None:
+    # Each antipodal family contributes equal weight to its two sides, even
+    # when one view is repeated. The 80-degree view has no counterpart.
+    import tomojax as tj
+
+    angles = np.array([10.0, 10.0, 30.0, 80.0, 190.0, 210.0])
+    axis, width = 18.25, 45
+    detector = tj.Detector(width, 2, 1, 1, center=((width - 1) / 2 - axis, 0.0))
+    plan = _view_plan(tj.ParallelGeometry(tj.Grid(width, width, 2, 1, 1, 1), detector, angles))
+    assert plan is not None and plan.paired is not None
+    u = np.arange(width) - axis
+    # The odd term reverses at the opposed view. Cubic interpolation is exact.
+    radians = np.deg2rad(angles)[:, None]
+    odd = np.cos(radians) * u / 20
+    scene = (2 + np.sin(2 * radians)) * (u / 20) ** 2 + odd
+    observed = np.stack([scene, 2 * scene + u / 20], axis=1)
+    contrasts = np.asarray(
+        plan.paired.contrasts(jnp.asarray(observed[list(plan.order)], jnp.float32))
+    )
+    paired = (2 * axis - np.arange(width) >= 0) & (2 * axis - np.arange(width) <= width - 1)
+    np.testing.assert_allclose(contrasts[0, 0], 0, atol=1e-6)
+    np.testing.assert_allclose(contrasts[1, 0], np.where(paired, 2 * u / 20, 0), atol=2e-6)
