@@ -333,7 +333,7 @@ impl Product {
                     if let Some((kind, arrays)) = inspected {
                         asset.register_read(&kind, arrays, root);
                     }
-                    asset.inspection = report["report"].clone();
+                    asset.take_inspection(report["report"].clone());
                     // A result TomoJAX wrote carries the record of what made it, which
                     // stays with it in any project it is added to.
                     if asset.made.is_none() {

@@ -70,6 +70,26 @@ fn key_counts(file: &hdf5::File, path: &str) -> Result<([usize; 3], Option<usize
     Ok((counts, first))
 }
 
+/// Whether the file keeps its frames in one of TomoJAX's projection layouts, and the
+/// geometry such a layout records. A raw acquisition, whose frames sit elsewhere, records no
+/// calibrated rotation axis or pixel scale: TomoJAX asks for its geometry before it aligns
+/// or reconstructs it (`loading.geometry`, as its own inspection reports).
+fn recorded_geometry(file: &hdf5::File, root: &str) -> Result<(bool, Option<String>), String> {
+    let at = |name: &str| format!("{root}/{name}");
+    let laid_out = [
+        "data/projections",
+        "projections",
+        "instrument/detector/data",
+    ]
+    .iter()
+    .any(|name| file.link_exists(&at(name)));
+    let geometry = match file.group(&at("geometry")) {
+        Ok(group) if laid_out => string_attribute(&group, "type")?,
+        _ => None,
+    };
+    Ok((laid_out, geometry))
+}
+
 /// Fast first-image metadata for standard NXtomo layouts. No pixel datasets or
 /// coordinate vectors are read; the full worker inspection remains an explicit audit.
 pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
@@ -77,7 +97,7 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
         return Ok(None);
     }
     let file =
-        hdf5::File::open(path).map_err(|error| format!("Cannot read HDF5 headers: {error}"))?;
+        crate::open_to_read(path).map_err(|error| format!("Cannot read HDF5 headers: {error}"))?;
     if let Some(metadata) = native_metadata(&file, path)? {
         return Ok(Some(metadata));
     }
@@ -91,10 +111,7 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
     if projection_path.is_none() {
         return Ok(None);
     }
-    let geometry_type = match file.group(&at("geometry")) {
-        Ok(group) => string_attribute(&group, "type")?,
-        Err(_) => None,
-    };
+    let (laid_out, geometry_type) = recorded_geometry(&file, &root)?;
     let mut projection = json!({"found":false,"path":null,"shape":null,"dtype":null});
     if let Some(dataset) = projection_path {
         let data = file.dataset(&dataset).map_err(|error| error.to_string())?;
@@ -160,7 +177,8 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
             "sample_count":sample_count,"first_sample":first_sample,
             "flat_count":flat_count,"dark_count":dark_count,
             "flats_present":if flat_found{Some(true)}else{None},"darks_present":if dark_found{Some(true)}else{None}},
-        "alignment":{"found":false,"params_found":false}});
+        "alignment":{"found":false,"params_found":false},
+        "loading":{"geometry":if laid_out {None} else {Some("not_recorded")}}});
     let mut arrays = projection_arrays(&report, path)?;
     for array in arrays.values_mut() {
         // Raw HDF5 may interleave sample/calibration frames whose angle entries
@@ -179,7 +197,7 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
 /// Whether an HDF5 file reads any of its data from other files: through external
 /// links, virtual datasets or external raw storage, as NXtomo masters often do.
 pub fn reads_other_files(path: &Path) -> Result<bool, String> {
-    let file = hdf5::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = crate::open_to_read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut groups = vec![(*file).clone()];
     let mut visited = 0usize;
     while let Some(group) = groups.pop() {
@@ -310,8 +328,8 @@ pub fn inspection_arrays(
     if !is_hdf5(path) {
         return Ok(BTreeMap::new());
     }
-    let file =
-        hdf5::File::open(path).map_err(|error| format!("Cannot read dataset metadata: {error}"))?;
+    let file = crate::open_to_read(path)
+        .map_err(|error| format!("Cannot read dataset metadata: {error}"))?;
     if let Some((_, arrays, _)) = native_metadata(&file, path)? {
         return Ok(arrays);
     }
@@ -354,7 +372,7 @@ fn projection_arrays(
         .pointer("/flats_darks/sample_count")
         .and_then(Value::as_u64)
         .is_some_and(|samples| samples != shape[0] as u64);
-    let stored = hdf5::File::open(path).map_err(|error| error.to_string())?;
+    let stored = crate::open_to_read(path).map_err(|error| error.to_string())?;
     let squeezed = |dims: &[usize]| dims.iter().copied().filter(|&n| n != 1).collect::<Vec<_>>();
     let stored_shape = stored.dataset(dataset).map(|d| d.shape()).ok();
     if stored_shape.as_deref().map(squeezed) != Some(squeezed(&shape)) {
@@ -670,6 +688,46 @@ fn native_metadata(file: &hdf5::File, path: &Path) -> Result<Option<HeaderMetada
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A raw acquisition such as DIAD's keeps its frames at `entry/data/data`, outside
+    /// TomoJAX's projection layouts, and records no geometry; a laid-out scan does not ask.
+    #[test]
+    fn a_raw_acquisition_says_its_file_records_no_geometry() {
+        let directory = tempfile::tempdir().unwrap();
+        for (stack, asks) in [("data/data", true), ("instrument/detector/data", false)] {
+            let path = directory
+                .path()
+                .join(format!("{}.nxs", stack.replace('/', "-")));
+            {
+                let file = hdf5::File::create(&path).unwrap();
+                let entry = file.create_group("entry").unwrap();
+                let (group, name) = stack.rsplit_once('/').unwrap();
+                let mut parent = entry.clone();
+                for part in group.split('/') {
+                    parent = parent.create_group(part).unwrap();
+                }
+                parent
+                    .new_dataset::<u16>()
+                    .shape((4, 3, 5))
+                    .create(name)
+                    .unwrap();
+                entry
+                    .create_group("sample")
+                    .unwrap()
+                    .new_dataset_builder()
+                    .with_data(&[0f64, 45., 90., 135.])
+                    .create("rotation_angle")
+                    .unwrap();
+            }
+            let (_, _, report) = quick_metadata(&path).unwrap().unwrap();
+            let expected = if asks {
+                json!("not_recorded")
+            } else {
+                json!(null)
+            };
+            assert_eq!(report["loading"]["geometry"], expected, "{stack}");
+        }
+    }
 
     #[test]
     fn quick_metadata_does_not_read_external_projection_pixels_or_claim_an_audit() {

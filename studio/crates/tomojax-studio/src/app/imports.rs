@@ -57,7 +57,7 @@ impl AppState {
         };
         let previous = asset.kind.clone();
         let first = asset.arrays.is_empty();
-        asset.inspection = report;
+        asset.take_inspection(report);
         match read {
             Ok((kind, arrays)) => {
                 asset.issue = None;

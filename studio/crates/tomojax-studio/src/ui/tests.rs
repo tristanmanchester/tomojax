@@ -1104,7 +1104,7 @@ fn project_menu_and_location_panel_open_below_their_triggers() {
 }
 
 /// The Scans page on the fixture's scan, with the session ready.
-fn scans_state() -> (TempDir, AppState) {
+pub(super) fn scans_state() -> (TempDir, AppState) {
     let (dir, mut state) = viewing_state();
     state.model.backend.ready = true;
     state.ui.workspace = Workspace::Scans;
@@ -1118,7 +1118,7 @@ fn settle(rt: &mut Runtime<AppState>) {
     }
 }
 
-fn last_job(rt: &Runtime<AppState>) -> crate::project::Job {
+pub(super) fn last_job(rt: &Runtime<AppState>) -> crate::project::Job {
     rt.state
         .project
         .as_ref()

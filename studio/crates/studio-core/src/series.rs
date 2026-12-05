@@ -78,7 +78,11 @@ impl Measurements {
                 })
             });
         }
-        if let (Some(d), Some(offset)) = (self.detector, geometry["center_uv"][0].as_f64()) {
+        // Only an alignment finds the centre; any other product reports the centre it was
+        // given, the detector's middle when the file records none.
+        if product["type"] == "alignment"
+            && let (Some(d), Some(offset)) = (self.detector, geometry["center_uv"][0].as_f64())
+        {
             self.column = Some((d.width as f64 - 1.) / 2. - offset / d.pitch);
         }
         self.views = geometry["views"].as_u64().or(self.views);
@@ -217,6 +221,8 @@ mod tests {
     fn centre_uses_the_detector_pitch_and_reports_short_acquisitions() {
         let mut found = Measurements::default();
         found.observe(&json!({"value":{"type":"frames","counts":{"shape":[160,10,100],"axes":[{"coordinates":{"spacing":0.5}}]}},"info":{"summary":{"geometry":{"center_uv":[0.,3.]}}}}));
+        // Opening the scan finds no centre: its middle is only where it starts.
+        assert_eq!(found.column, None);
         found.observe(&json!({"value":{"type":"alignment"},"info":{"summary":{"geometry":{"center_uv":[2.,3.],"angle_range_degree":[1.,160.],"views":160,"frame_records":{}}}}}));
         assert_eq!(found.column, Some(45.5));
         assert_eq!(found.detector.unwrap().centre_at(45.5), [2., 3.]);

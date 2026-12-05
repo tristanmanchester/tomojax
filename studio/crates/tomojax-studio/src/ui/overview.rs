@@ -26,9 +26,10 @@ pub(crate) fn page(state: &AppState) -> El {
         .iter()
         .filter_map(|id| project.document.asset(id))
         .map(|scan| {
+            let keys = state.overview_keys(scan);
             columns
                 .iter()
-                .filter(|name| matches!(state.overview_cell(scan, name), Cell::Ready(_)))
+                .filter(|name| matches!(state.overview_cell(scan, name, &keys), Cell::Ready(_)))
                 .count()
         })
         .sum::<usize>();
@@ -324,7 +325,7 @@ fn scan_row(
     }
     let centre = state
         .found_centre(scan)
-        .map_or_else(|| "not yet".to_owned(), super::compact_number);
+        .map_or_else(|| "not yet".to_owned(), super::column);
     let mut line = row()
         .key(format!(
             "overview-row-{}",
@@ -338,20 +339,26 @@ fn scan_row(
         .child(name)
         .child(number(super::when(scan.created), 11.5, muted()).w(TAKEN))
         .child(number(centre, 11.5, ink()).w(CENTRE));
+    let keys = state.overview_keys(scan);
     for column in columns {
-        line = line.child(cell(state, scan, column).w(RESULT));
+        line = line.child(cell(state, scan, column, &keys).w(RESULT));
     }
     line
 }
 
 /// A cell: Ready opens the result; anything else says where it stands.
-fn cell(state: &AppState, scan: &crate::project::Asset, name: &str) -> El {
+fn cell(
+    state: &AppState,
+    scan: &crate::project::Asset,
+    name: &str,
+    keys: &std::collections::HashMap<String, String>,
+) -> El {
     let key = format!(
         "overview-cell-{}-{}",
         crate::app::scans::slug(&scan.name),
         crate::app::scans::slug(name)
     );
-    match state.overview_cell(scan, name) {
+    match state.overview_cell(scan, name, keys) {
         Cell::Ready(id) => el()
             .key(key)
             .role("link")

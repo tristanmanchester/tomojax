@@ -190,6 +190,11 @@ def locate_binary(*, binary: Path | None = None, build: bool = False) -> Path | 
     return Path(installed).resolve() if installed else None
 
 
+# A fixed afternoon, so captures show dates a person would see and stay the same each run.
+TAKEN = 1_796_133_600_000  # 1 Dec 2026, 14:00 UTC, in milliseconds
+MINUTE = 60_000
+
+
 def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path]:
     """Write one parallel-beam acquisition and saved project state for each workspace."""
     root.mkdir()
@@ -214,7 +219,7 @@ def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path
         "arrays": {"projections": projections},
     }
     assets: list[dict[str, object]] = [
-        dict(scan_input, id="scan", managed=True, created=0, simulated=True)
+        dict(scan_input, id="scan", managed=True, created=TAKEN, simulated=True)
     ]
     jobs: list[dict[str, object]] = []
     for name, result in results.items():
@@ -229,7 +234,7 @@ def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path
                 "kind": "reconstruction",
                 "parent": "scan",
                 "managed": True,
-                "created": len(assets),
+                "created": TAKEN + len(assets) * MINUTE,
                 "simulated": False,
                 "method": "fbp",
                 "arrays": {"volume": volume},
@@ -242,7 +247,7 @@ def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path
                 "operation": "reconstruct",
                 "parameters": {"method": "fbp", "filter": name},
                 "inputs": [dict(scan_input, asset="scan")],
-                "submitted": 0,
+                "submitted": TAKEN,
                 "status": "completed",
                 "stage": "Complete",
                 "result": name,
@@ -265,7 +270,7 @@ def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path
             "kind": "alignment",
             "parent": "scan",
             "managed": True,
-            "created": len(assets),
+            "created": TAKEN + len(assets) * MINUTE,
             "simulated": False,
             "arrays": members("aligned.nxs"),
         }
@@ -304,8 +309,8 @@ def write_fixture(root: Path, size: int = 32, views: int = 64) -> dict[str, Path
             "version": 4,
             "id": "studio-verification",
             "name": "Studio verification",
-            "created": 0,
-            "modified": 0,
+            "created": TAKEN,
+            "modified": TAKEN,
             "assets": assets,
             "jobs": jobs,
             "recipes": [USUAL_RECIPE],

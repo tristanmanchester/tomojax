@@ -111,23 +111,46 @@ impl TaskProgress {
             .filter(|total| *total > 0)
             .map(|total| (self.done as f64 / total as f64).clamp(0., 1.) as f32)
     }
-    /// The task's label, or its name; a reconstruction method reads as it is written
-    /// ("SIRT", not "sirt").
+    /// What the task is doing, in Studio's words, from the engine's name for it. A
+    /// reconstruction reads as its method is written ("SIRT", not "sirt"); a task Studio
+    /// has no words for yet shows the engine's own label.
     pub fn title(&self) -> &str {
-        let text = if self.label.is_empty() {
-            &self.name
-        } else {
-            &self.label
-        };
-        match text.as_str() {
-            "fbp" => "FBP",
-            "sirt" => "SIRT",
-            "mlem" => "MLEM",
-            "cgls" => "CGLS",
-            "fista" => "FISTA",
-            "spdhg" => "SPDHG",
-            "fourier" => "Fourier",
-            text => text,
+        match self.name.as_str() {
+            "correction" => "Correcting the frames",
+            "load" => "Reading the frames",
+            "prepare" => "Preparing the GPU",
+            "image" => "Making a first image",
+            "refine" => "Refining the alignment",
+            "solve" | "linearize" | "line_search" => "Aligning",
+            "project" => "Projecting",
+            "backproject" => "Backprojecting",
+            _ => {
+                let text = if self.label.is_empty() {
+                    &self.name
+                } else {
+                    &self.label
+                };
+                match text.as_str() {
+                    "fbp" => "FBP",
+                    "fdk" => "FDK",
+                    "sirt" => "SIRT",
+                    "mlem" => "MLEM",
+                    "cgls" => "CGLS",
+                    "fista" => "FISTA",
+                    "spdhg" => "SPDHG",
+                    "fourier" => "Fourier",
+                    text => text,
+                }
+            }
+        }
+    }
+
+    /// What the task counts, in plain words: the pieces the engine splits work into read
+    /// as parts.
+    pub fn unit_words(&self) -> &str {
+        match self.unit.as_str() {
+            "held batches" | "view batches" | "batches" | "slabs" => "parts",
+            unit => unit,
         }
     }
 }

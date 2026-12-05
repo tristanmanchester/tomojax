@@ -248,7 +248,7 @@ fn run_results(s: &mut AppState) {
         .cloned();
     for job in &mut jobs {
         job.status = JobStatus::Running;
-        job.started = Some(1_764_400_000_000);
+        job.started = Some(1_796_130_000_000);
         job.progress = Some(0.4);
         let count = job.planned.len().saturating_sub(1);
         let mut made = vec![];
@@ -259,7 +259,7 @@ fn run_results(s: &mut AppState) {
             asset.id = format!("result-{}-{index}", job.id);
             asset.name.clone_from(&planned.name);
             asset.parent = Some("scan".into());
-            asset.created = 1_764_400_060_000 + index as u64 * 60_000;
+            asset.created = 1_796_130_060_000 + index as u64 * 60_000;
             planned.asset = Some(asset.id.clone());
             made.push(asset);
         }
@@ -341,7 +341,7 @@ fn volume(s: &mut AppState, mode: VolumeMode) {
         job.status = JobStatus::Completed;
         job.result = Some(result.clone());
         job.recipe_name = Some("Defaults".into());
-        job.finished = Some(1_764_400_000_000);
+        job.finished = Some(1_796_130_000_000);
         project.document.jobs.push(job);
         s.ui.workspace = Workspace::Explore;
         let select = UiAction::SelectAsset {

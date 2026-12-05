@@ -235,6 +235,9 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
         .focusable(true)
         .expanded(open)
         .h(28.)
+        // As wide whatever it says, so the workspaces beside it stay put as the device
+        // and the connection's state come and go.
+        .w(if narrow { 150. } else { 320. })
         .pl(10.)
         .pr(8.)
         .gap(7.)
@@ -251,13 +254,14 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
         .child(strong(name, 12., ink()).min_w(0.).max_w(140.).truncate());
     if !narrow && let Some(detail) = detail {
         chip = chip.child(
-            label(detail, 11.5, if attention { tone } else { muted() })
+            label(detail.clone(), 11.5, if attention { tone } else { muted() })
                 .min_w(0.)
-                .max_w(220.)
-                .truncate(),
+                .shrink()
+                .truncate()
+                .help(detail),
         );
     }
-    chip.child(icon(Icon::Down, 13., muted()))
+    chip.child(spacer()).child(icon(Icon::Down, 13., muted()))
 }
 
 /// "Activity", with how many jobs run and how many wait in the queue.

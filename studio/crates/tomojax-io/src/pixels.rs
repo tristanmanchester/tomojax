@@ -269,7 +269,7 @@ fn samples(
             }
         }
         Storage::Hdf5 { path, dataset } => {
-            let file = hdf5::File::open(path)?;
+            let file = crate::open_to_read(path)?;
             let data = file.dataset(dataset)?;
             selection.stored(&data.shape())?;
             if f32_only {

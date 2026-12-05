@@ -10,6 +10,8 @@ mod control_keys_tests;
 mod controls;
 pub mod corrections;
 mod export;
+#[cfg(test)]
+mod failure_tests;
 mod files;
 mod format;
 #[cfg(test)]
@@ -25,6 +27,8 @@ mod milestone_tests;
 pub mod model;
 mod overlays;
 mod overview;
+#[cfg(test)]
+mod overview_tests;
 mod plane_inspector;
 mod progress;
 pub(crate) mod recipes;
@@ -44,7 +48,7 @@ mod welcome;
 
 use crate::AppState;
 use controls::*;
-pub(crate) use format::{compact_number, coordinate, time_left, unit_name, when};
+pub(crate) use format::{column, compact_number, coordinate, time_left, unit_name, when};
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
 use tokens::*;

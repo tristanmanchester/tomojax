@@ -145,6 +145,28 @@ impl Asset {
     /// file alone can't tell a crop of a reconstruction's scan, or a scan with
     /// poses, from its source); the read only fills in arrays it lacks. Paths
     /// inside the project are stored relative to it.
+    /// Keep what a read of the file reported. A file once found to record no geometry still
+    /// records none when a later reader leaves the question out, so the geometry stays the
+    /// person's to choose rather than falling back to one nobody chose.
+    pub fn take_inspection(&mut self, mut report: Value) {
+        const UNRECORDED: &str = "not_recorded";
+        let was = self.inspection.pointer("/loading/geometry") == Some(&Value::from(UNRECORDED));
+        if was
+            && report
+                .pointer("/loading/geometry")
+                .is_none_or(Value::is_null)
+            && let Some(fields) = report.as_object_mut()
+        {
+            let loading = fields
+                .entry("loading")
+                .or_insert_with(|| Value::Object(Default::default()));
+            if let Some(loading) = loading.as_object_mut() {
+                loading.insert("geometry".into(), UNRECORDED.into());
+            }
+        }
+        self.inspection = report;
+    }
+
     pub fn register_read(
         &mut self,
         kind: &str,
@@ -740,6 +762,24 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_file_that_records_no_geometry_keeps_saying_so() {
+        let mut scan = Asset::input("raw.nxs".into(), false);
+        scan.take_inspection(
+            json!({"source": "header_only", "loading": {"geometry": "not_recorded"}}),
+        );
+        // TomoJAX's own inspection, run later in a session, leaves the question out.
+        scan.take_inspection(
+            json!({"geometry": {"type": "parallel"}, "loading": {"center": "detector"}}),
+        );
+        assert_eq!(scan.inspection["loading"]["geometry"], "not_recorded");
+        assert_eq!(scan.inspection["loading"]["center"], "detector");
+        // A file never found to lack one reads as it says.
+        let mut saved = Asset::input("saved.nxs".into(), false);
+        saved.take_inspection(json!({"geometry": {"type": "parallel"}}));
+        assert!(saved.inspection.pointer("/loading/geometry").is_none());
+    }
 
     #[test]
     fn oversized_history_keeps_memory_and_the_last_reopenable_manifest() {

@@ -51,6 +51,22 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
     };
     // With no image yet the slider keeps its place but shows nothing to read.
     let shown = if count > 0 { 1. } else { 0. };
+    // A raw scan's frames hold its flats and darks among the projections, so its slider
+    // counts frames, not projections.
+    let raw = kind == PlaneKind::Projection
+        && state.ui.workspace != Workspace::Compare
+        && state
+            .model
+            .active_asset
+            .as_ref()
+            .and_then(|id| state.project.as_ref()?.document.asset(id))
+            .is_some_and(|a| a.kind == "frames");
+    let place = if count > 0 { index + 1 } else { 0 };
+    let counter = if raw {
+        format!("frame {place} / {count}")
+    } else {
+        format!("{place} / {count}")
+    };
     col()
         .px(15.)
         .py(7.)
@@ -65,7 +81,7 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
             kind.title(),
             caption,
             (value, 1. / count.saturating_sub(1).max(1) as f32),
-            &format!("{} / {}", if count > 0 { index + 1 } else { 0 }, count),
+            &counter,
             count > 1,
             move |f| {
                 let index = (f * count.saturating_sub(1) as f32).round() as usize;

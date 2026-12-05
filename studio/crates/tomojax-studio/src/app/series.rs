@@ -160,7 +160,7 @@ impl AppState {
 
                 let (kind, arrays, report) = row.header;
                 asset.register_read(&kind, arrays, &root);
-                asset.inspection = report;
+                asset.take_inspection(report);
                 let scan = asset.id.clone();
                 project.document.assets.push(asset);
                 scan

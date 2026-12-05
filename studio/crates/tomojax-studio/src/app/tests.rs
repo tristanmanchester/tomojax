@@ -1837,7 +1837,7 @@ fn overview_lists_every_scan_and_says_which_need_a_look() {
         .unwrap()
         .clone();
     assert_eq!(
-        state.overview_cell(&scan, &columns[0]),
+        state.overview_cell(&scan, &columns[0], &state.overview_keys(&scan)),
         crate::app::overview::Cell::NotMade
     );
     // Ticked scans narrow the table to them.

@@ -235,10 +235,7 @@ fn centre(state: &AppState, scan: &crate::project::Asset) -> El {
     let mut body = col().key("scan-centre").gap(10.).w_full();
     if let Some(column) = crate::app::scan_facts::pinned_column(scan) {
         return body
-            .child(property(
-                "Pinned at column",
-                crate::ui::compact_number(column),
-            ))
+            .child(property("Pinned at column", crate::ui::column(column)))
             .child(help("Runs take this centre and do not fit it."))
             .child(
                 button(
@@ -260,7 +257,7 @@ fn centre(state: &AppState, scan: &crate::project::Asset) -> El {
         body = body.child(
             button(
                 "pin-found-centre",
-                &format!("Pin column {}", crate::ui::compact_number(column)),
+                &format!("Pin column {}", crate::ui::column(column)),
                 false,
                 true,
                 move |s, tx| s.dispatch(UiAction::PinCentre(Some(column)), tx),

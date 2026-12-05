@@ -570,10 +570,20 @@ impl AppState {
             project::JobStatus::Failed | project::JobStatus::Interrupted
         )
         .then(|| {
-            let reason = job
-                .error
-                .clone()
-                .unwrap_or_else(|| "it stopped before it finished".into());
+            // A run opened with no geometry, of a file that records none, failed for that:
+            // said from Studio's own record of the run, not from TomoJAX's wording.
+            let undeclared = job
+                .inputs
+                .first()
+                .is_some_and(|i| !i.open_parameters["geometry"]["kind"].is_string())
+                && super::scan_facts::recorded_geometry(scan).is_none();
+            let reason = if undeclared {
+                "no geometry was chosen for this scan, and its file records none. Choose it under What was read, then run again.".into()
+            } else {
+                job.error
+                    .clone()
+                    .unwrap_or_else(|| "it stopped before it finished".into())
+            };
             (job.id.clone(), reason)
         })
     }
