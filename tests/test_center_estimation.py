@@ -162,7 +162,8 @@ def test_loading_keeps_an_unrecorded_center_at_the_middle(tmp_path, monkeypatch)
     assert again.source.geometry_metadata["detector_center_status"] == "not_recorded"
     # Asked for, the center is estimated.
     monkeypatch.setattr(alignment, "estimate_center_report", estimate)
-    assert abs(_centered(loaded).detector.center[0] - true_u) <= 0.3 * scan.detector.du
+    declared = tj.load(path, geometry=loaded.geometry)
+    assert abs(_centered(declared).detector.center[0] - true_u) <= 0.3 * scan.detector.du
 
 
 def test_recon_says_when_the_file_recorded_no_center(tmp_path, caplog):

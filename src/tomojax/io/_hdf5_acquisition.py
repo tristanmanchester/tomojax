@@ -224,7 +224,7 @@ def read_hdf5_acquisition(
                 "to identify its sample/flat/dark frames",
             )
         acquisition = _metadata(file, name, entry, where)
-        if projection_layout(file, entry) is None:
+        if projection_layout(file, entry, where) is None:
             acquisition["geometry_status"] = "not_recorded"
             acquisition["geometry_note"] = "Source does not record the rotation axis."
         # How discovery completed the record: unit sources, per-frame record counts.

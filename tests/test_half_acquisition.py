@@ -45,15 +45,17 @@ def offset_acquisition(tmp_path):
         p += 0.3 * np.exp(-0.5 * ((u - x * np.cos(theta) + y * np.sin(theta)) / sigma) ** 2)
     path = tmp_path / "full.nxs"
     with h5py.File(path, "w") as f:
-        f["exchange/data"] = (10000 * np.exp(-p[:, None])).astype(np.float32)
-        f["exchange/data_white"] = np.full((1, 1, 64), 10000, np.float32)
-        f["exchange/data_dark"] = np.zeros((1, 1, 64), np.float32)
-        f["exchange/theta"] = angles
+        f["entry/definition"] = "NXtomo"
+        counts = (10000 * np.exp(-p[:, None])).astype(np.float32)
+        f["entry/instrument/detector/data"] = np.concatenate(
+            [np.zeros_like(counts[:1]), np.full_like(counts[:1], 10000), counts]
+        )
+        f["entry/instrument/detector/image_key"] = np.r_[2, 1, np.zeros(len(angles), np.int32)]
+        rotation = f.create_dataset("entry/sample/rotation_angle", data=np.r_[0, 0, angles])
+        rotation.attrs["units"] = "degree"
         for axis in ("x", "y"):
-            d = f.create_dataset(
-                f"measurement/instrument/detector/actual_pixel_size_{axis}", data=0.7
-            )
-            d.attrs["units"] = "mm"
+            pitch = f.create_dataset(f"entry/instrument/detector/{axis}_pixel_size", data=0.7)
+            pitch.attrs["units"] = "mm"
     return path
 
 

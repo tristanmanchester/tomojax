@@ -159,10 +159,11 @@ _FRAME_PATHS = (*NXTOMO_FRAME_PATHS, "/exchange/data")
 _IMAGE_KEY_PATH = "/entry/instrument/detector/image_key"
 
 
-def projection_layout(file: h5py.File, entry: str) -> str | None:
-    """Find a format-defined projection layout relative to its acquisition entry."""
+def projection_layout(file: h5py.File, entry: str, selected: str) -> str | None:
+    """Identify a selected frame dataset, including link aliases, in its acquisition entry."""
+    frames = file[selected]
     for name in ("data/projections", "projections", "instrument/detector/data"):
-        if f"{entry}/{name}" in file:
+        if file.get(f"{entry}/{name}") == frames:
             return name
     return None
 

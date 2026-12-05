@@ -33,7 +33,8 @@ def test_a_file_without_a_pixel_size_loads_in_pixel_units(tmp_path: Path) -> Non
     assert (scan.detector.du, scan.detector.dv) == (1.0, 1.0)
     meta = scan.source.geometry_metadata
     assert meta["length_unit"] == "pixel" and meta["detector_pixel_size_status"] == "not_recorded"
-    result = tj.reconstruct(scan, "fbp")
+    declared = tj.load(path, geometry=scan.geometry)
+    result = tj.reconstruct(declared, "fbp")
     error = np.linalg.norm(np.asarray(result.volume) - volume) / np.linalg.norm(volume)
     assert error < 0.1
     tj.save(tmp_path / "saved.nxs", scan)
@@ -50,11 +51,12 @@ def test_a_pixel_size_scales_the_reconstruction_and_nothing_else(tmp_path: Path,
     path = tmp_path / "scan.h5"
     _pitchless_data_exchange(path)
     p = 0.65
-    in_pixels = tj.reconstruct(tj.load(path), method)
+    pixels = tj.load(path)
+    in_pixels = tj.reconstruct(tj.load(path, geometry=pixels.geometry), method)
     scan = tj.load(path, pixel_size=p)
     assert (scan.detector.du, scan.detector.dv) == (p, p) and scan.grid.vx == pytest.approx(p)
     assert "length_unit" not in scan.source.geometry_metadata
-    physical = tj.reconstruct(scan, method)
+    physical = tj.reconstruct(tj.load(path, geometry=scan.geometry), method)
     np.testing.assert_allclose(
         np.asarray(physical.volume), np.asarray(in_pixels.volume) / p, rtol=1e-4, atol=1e-7
     )

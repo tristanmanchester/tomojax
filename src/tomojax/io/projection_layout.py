@@ -156,7 +156,7 @@ def hdf_projection_storage(
 ) -> tuple[ProjectionDataset, ProjectionPixels | None, bool]:
     """Read geometry from a saved layout or from the selected acquisition's metadata."""
     with h5py.File(path, "r") as file:
-        layout = projection_layout(file, "/entry")
+        layout = projection_layout(file, "/entry", located.stack.dataset)
     if layout is not None:
         record, stack = saved_projection_layout(path, located=located, layout_only=layout_only)
         return record, stack, layout == "instrument/detector/data" or located.raw

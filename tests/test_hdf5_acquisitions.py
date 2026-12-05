@@ -377,3 +377,19 @@ def test_raw_detector_frames_without_acquisition_notes_require_a_declared_axis(t
         geometry=tj.ParallelGeometry(scan.grid, scan.detector, scan.angles),
     )
     assert declared.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
+
+
+def test_selected_frame_stack_cannot_inherit_the_axis_of_another_dataset(tmp_path):
+    path = tmp_path / "cameras.nxs"
+    with h5py.File(path, "w") as file:
+        file["entry/definition"] = "NXtomo"
+        detector = file.create_group("entry/instrument/detector")
+        detector["data"] = np.ones((4, 3, 5), np.float32)
+        detector["image_key"] = [0, 0, 0, 0]
+        file["entry/sample/rotation_angle"] = [0.0, 45.0, 90.0, 135.0]
+        file["entry/camera"] = np.ones_like(detector["data"])
+        file["entry/link"] = detector["data"]
+    for name in ("camera", "link"):
+        frames = tj.load_frames(path, data_path=f"/entry/{name}", flats=2.0, darks=0.0)
+        metadata = frames.corrected().source.geometry_metadata["acquisition"]
+        assert (metadata.get("geometry_status") == "not_recorded") == (name == "camera")

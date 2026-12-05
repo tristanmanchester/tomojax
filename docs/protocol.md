@@ -18,8 +18,9 @@ Each admitted request receives zero or more `progress` envelopes followed by one
 `{"type":"path","path":"scan.h5"}` opens a source on the execution queue. A handle member uses `{"type":"member","handle":"h","member":"self"}`. Every root has a `self` member. Named members are direct lookups in the owning result. For example, pass an alignment's `scan` member wherever a scan is accepted. The session pins every referenced member at admission, including refs in configs and correction steps. It also pins referenced session artifacts. Closing a handle prevents further admissions against it. Admitted work retains its inputs through completion.
 
 For raw HDF5 acquisitions, inspection reports `loading.geometry = "not_recorded"`
-when the acquisition entry contains none of `data/projections`, `projections` or
-`instrument/detector/data`. This applies even when the file contains angles or
+when the selected frames are outside `data/projections`, `projections` and
+`instrument/detector/data` in their acquisition entry. A link to the same dataset
+counts as the same frames. This applies even when the file contains angles or
 detector pixel sizes. You can open and correct the frames. Before fitting or
 reconstructing them, declare the scan geometry on `open`, for example
 `"geometry": {"kind":"parallel"}` for an axial parallel scan.
