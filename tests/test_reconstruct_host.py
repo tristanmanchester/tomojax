@@ -74,7 +74,7 @@ def test_volume_larger_than_the_device_is_reconstructed_in_host_slabs(
     expected = np.asarray(tj.reconstruct(scan, "fbp", filter="hann").volume)
     # The dispatch and the host module's own slab budget both see a tiny device.
     host = importlib.import_module("tomojax.recon.fbp_host")
-    monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda: 4096)
+    monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda *, device=None: 4096)
     monkeypatch.setattr(host, "device_free_memory_bytes", lambda **kwargs: 4096)
     actual = tj.reconstruct(scan, "fbp", filter="hann")
     assert isinstance(actual.volume, np.ndarray) and actual.info["host_slabs"]
@@ -99,7 +99,7 @@ def test_the_default_reconstructs_a_posed_laminography_scan_whose_volume_is_on_t
     expected = tj.reconstruct(scan)
     assert expected.method == "fbp" and expected.info["automatic"]["method"] == "fbp"
     host = importlib.import_module("tomojax.recon.fbp_host")
-    monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda: 4096)
+    monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda *, device=None: 4096)
     monkeypatch.setattr(host, "device_free_memory_bytes", lambda **kwargs: 4096)
     actual = tj.reconstruct(scan)
     assert actual.method == "fbp" and actual.info["host_slabs"]
@@ -200,6 +200,7 @@ def test_fortran_output_propagates_write_failures(monkeypatch):
         importlib.import_module("tomojax.recon.fbp_host"), "copy_to_host", failing_copy
     )
     out = np.empty((19, 7, 9), np.float32, order="F")
+    # One writer makes a repeated write a retry, even on a multi-GPU host.
     with pytest.raises(OSError, match="output write failed"):
-        tj.reconstruct(scan, "fbp", out=out)
+        tj.reconstruct(scan, "fbp", out=out, devices=jax.devices()[:1])
     assert len(writes) == 1

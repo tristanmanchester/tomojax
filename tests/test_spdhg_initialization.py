@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import jax
 import numpy as np
 import pytest
 
@@ -71,7 +72,8 @@ def test_public_spdhg_warm_start_obeys_support_even_with_no_iterations():
     _, _, geometry, _, support, truth = _problem()
     geometry = replace(geometry, angles=np.linspace(0, 360, 24, endpoint=False))
     scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
-    seed = np.asarray(tj.reconstruct(scan, "fbp").volume)
+    # SPDHG starts from one resident FBP. Multi-GPU slab sums round differently.
+    seed = np.asarray(tj.reconstruct(scan, "fbp", devices=jax.devices()[:1]).volume)
     result = tj.reconstruct(
         scan,
         "spdhg",

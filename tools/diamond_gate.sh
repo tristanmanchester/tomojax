@@ -57,7 +57,8 @@ cd "$work"
 printf 'Slurm job %s on %s, commit %s\n' "$SLURM_JOB_ID" "$(hostname)" "$(git rev-parse HEAD)"
 node=$(mktemp -d /tmp/tomojax-gate.XXXXXXXX)
 trap 'rm -rf "$node"' EXIT
-export TMPDIR=$node
+export TMPDIR=$node XDG_RUNTIME_DIR=$node/runtime
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 if ! "$root/bin/uv" --version >/dev/null 2>&1; then
     curl -fsSL https://astral.sh/uv/install.sh -o "$node/install-uv"
     UV_UNMANAGED_INSTALL="$root/bin" sh "$node/install-uv"
@@ -103,7 +104,7 @@ export TOMOJAX_TEST_PYTHON=$py
 "$py" -c 'import jax,sys; devices=jax.devices("gpu"); print(devices); assert len(devices)==int(sys.argv[1])' "$count"
 (cd studio && cargo build --locked -p tomojax-worker)
 TOMOJAX_REQUIRE_CUDA=1 "$py" tools/smoke_accelerator.py
-IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish all four GPU IDs}"
+IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish the allocated GPU IDs}"
 [[ ${#cards[@]} == "$count" ]]
 mapfile -t cpus < <("$py" -c 'import os,sys; n=int(sys.argv[1]); cores=sorted(os.sched_getaffinity(0)); print(*(",".join(map(str,cores[i::n])) for i in range(n)),sep="\n")' "$count")
 status=0
