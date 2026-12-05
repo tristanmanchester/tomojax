@@ -33,7 +33,7 @@
 - **Retry job** on a failed run resubmits the run's whole recipe under the new job. Before, it sent the recipe's run with no steps, and the worker refused it.
 - Disk estimates on **Overview** and a result's **Run the whole scan like this** count the recipe's binning, crop and view selection: an 8×-binned whole scan of 2560 × 2160 frames is about 111 MB, not 57 GB.
 - An export on a remote connection with no session starts one to plan its files, as **One operation** does. When the session was stopped or failed to start, the export and **One operation** forms say so with **Start session** beside them, in place of "Waiting for TomoJAX".
-- A run that has finished at Slurm while its result files have yet to show names the machine they will show on. Reopening a project shows a remote run's state as **Last seen running** (or queued) until Studio has heard from the connection, rather than as running.
+- A run that has finished at Slurm while its result files have yet to show names the machine they will show on. Reopening a project shows a remote run as **Last seen running** (or queued) in the status line, **Activity** and **Overview** until Studio has heard from the connection, with no stale time left.
 - The ring fit's `views` setting reads **Angle groups for the fit**: every view is still corrected and kept.
 - Time left counts from the pace a task keeps after its first part, and shows once two more parts have set that pace. Setup before the first part, such as compiling, no longer stretches the estimate: a 74 s Fourier reconstruction no longer starts at 16 min.
 - A run's status line no longer repeats a step's words ("Aligning · Aligning").
