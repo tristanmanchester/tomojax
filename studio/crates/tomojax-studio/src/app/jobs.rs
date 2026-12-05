@@ -224,8 +224,14 @@ impl JobView {
             operation: job.display_operation(),
             status: job.status,
             state_label,
-            stage: job.stage.clone(),
-            progress: job.progress,
+            // What the run was doing when last seen may be over: until TomoJAX answers,
+            // the view says only that Studio is checking.
+            stage: if unconfirmed {
+                "Studio is checking this run with TomoJAX. What it is doing shows again once TomoJAX answers.".into()
+            } else {
+                job.stage.clone()
+            },
+            progress: job.progress.filter(|_| !unconfirmed),
             error: job.error.clone(),
             settings: job
                 .parameters
@@ -265,7 +271,7 @@ impl JobView {
                     .is_some_and(|c| c.usable),
             waiting,
             unconfirmed,
-            over_time_limit: over_time_limit(job),
+            over_time_limit: over_time_limit(job).filter(|_| !unconfirmed),
         }
     }
 }

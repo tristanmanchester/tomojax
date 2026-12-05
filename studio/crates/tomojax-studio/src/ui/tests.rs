@@ -1536,6 +1536,38 @@ fn a_pinned_centre_is_the_scans_own_until_it_is_fitted_again() {
     assert_eq!(crate::app::scan_facts::pinned_column(&scan), None);
 }
 
+/// Reopening a project whose remote run Studio last saw running: until TomoJAX answers,
+/// Activity says what Studio knows, with no group, stage or progress from before.
+#[test]
+fn activity_tells_one_story_for_a_run_not_yet_confirmed() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 980.));
+    click(&mut rt, crate::ui::scans::PLACE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-place-queue");
+    settle(&mut rt);
+    settle(&mut rt);
+    click(&mut rt, "run-start");
+    let id = last_job(&rt).id;
+    rt.update(|s, _| {
+        let document = &mut s.project.as_mut().unwrap().document;
+        document.connection = Some("Diamond".into());
+        let job = document.job_mut(&id).unwrap();
+        job.status = crate::project::JobStatus::Running;
+        job.stage = "Opening the scan · Running on cs05r-sc-gpu04-06".into();
+        job.progress = Some(0.07);
+        job.script.as_mut().unwrap().seen = Some(1);
+        s.refresh_model();
+        s.show_activity();
+    });
+    rt.frame(1. / 60.);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Last seen running"), "{tree}");
+    assert!(!tree.contains("Running now"), "{tree}");
+    assert!(!tree.contains("Opening the scan"), "{tree}");
+    assert!(!tree.contains("7%"), "{tree}");
+}
+
 #[test]
 fn a_queued_run_reads_as_waiting_not_running() {
     let (_dir, state) = scans_state();

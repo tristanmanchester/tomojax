@@ -99,23 +99,73 @@ pub struct TaskProgress {
     pub started: f64,
     pub time: f64,
     pub finished: Option<f64>,
-    /// The count and time of the first advance Studio saw, from which the task's pace is
-    /// measured.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paced_from: Option<(u64, f64)>,
+    #[serde(default, skip_serializing_if = "Pace::is_empty")]
+    pub pace: Pace,
     pub state: TaskState,
     pub devices: Vec<String>,
     pub metrics: BTreeMap<String, MetricHistory>,
 }
+/// How long a task's parts have taken, from which its time left is reckoned.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Pace {
+    /// The count and time of the latest advance, from which the next parts are timed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<(u64, f64)>,
+    /// Seconds per part and the parts each advance timed, after every device has made
+    /// its first part: a device's first part waits for that device to warm up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<(f64, u64)>,
+}
+impl Pace {
+    fn is_empty(&self) -> bool {
+        self.last.is_none() && self.parts.is_empty()
+    }
+}
 impl TaskProgress {
-    /// Seconds left while the task runs, at the pace it has kept since its first advance,
-    /// once two more parts have shown that pace. Setting up before the first part
-    /// (compiling, reading) does not stretch the parts still to come.
+    /// Seconds left while the task runs: the parts to go at the time a part typically
+    /// takes (the median), once two timed parts have shown it. Setting up before the
+    /// first part, a device warming up for its first part, and the odd part that waits
+    /// on a read stretch only themselves, not every part still to come.
     pub fn left(&self) -> Option<f64> {
-        let (done, time) = self.paced_from.filter(|_| self.state.active())?;
-        let parts = self.done.checked_sub(done).filter(|parts| *parts >= 2)?;
-        let to_go = self.total?.saturating_sub(self.done);
-        Some(to_go as f64 * (self.time - time).max(0.) / parts as f64)
+        if !self.state.active() || self.pace.parts.iter().map(|(_, parts)| parts).sum::<u64>() < 2 {
+            return None;
+        }
+        let mut paces = self.pace.parts.clone();
+        paces.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let half = paces
+            .iter()
+            .map(|(_, parts)| parts)
+            .sum::<u64>()
+            .div_ceil(2);
+        let mut counted = 0;
+        let (pace, _) = paces.iter().find(|(_, parts)| {
+            counted += parts;
+            counted >= half
+        })?;
+        Some(self.total?.saturating_sub(self.done) as f64 * pace)
+    }
+    /// Every device the task has run on: placements after the first name one each.
+    fn place(&mut self, devices: &[String]) {
+        for device in devices {
+            if !self.devices.contains(device) {
+                self.devices.push(device.clone());
+            }
+        }
+    }
+    /// Times the parts since the latest advance, once each device has made its first.
+    fn advance(&mut self, done: u64, time: f64) {
+        if let Some((before, then)) = self.pace.last
+            && done > before
+            && before >= self.devices.len().max(1) as u64
+        {
+            self.pace.parts.push((
+                (time - then).max(0.) / (done - before) as f64,
+                done - before,
+            ));
+        }
+        if self.pace.last.is_none_or(|(before, _)| done > before) {
+            self.pace.last = Some((done, time));
+        }
     }
     pub fn fraction(&self) -> Option<f32> {
         self.total
@@ -251,7 +301,7 @@ impl JobProgress {
                         started: *time,
                         time: *time,
                         finished: None,
-                        paced_from: None,
+                        pace: Pace::default(),
                         state: TaskState::Running,
                         devices: Vec::new(),
                         metrics: BTreeMap::new(),
@@ -266,7 +316,7 @@ impl JobProgress {
             } => {
                 if let Some(task) = self.task_mut(request, *task) {
                     task.time = *time;
-                    task.devices.clone_from(devices);
+                    task.place(devices);
                 }
             }
             Progress::Advanced {
@@ -281,7 +331,7 @@ impl JobProgress {
                     task.time = *time;
                     task.done = *done;
                     task.total = *total;
-                    task.paced_from.get_or_insert((*done, *time));
+                    task.advance(*done, *time);
                     for (name, value) in metrics {
                         task.metrics
                             .entry(name.clone())
@@ -439,6 +489,39 @@ mod tests {
         let left = progress.current().unwrap().left().unwrap();
         assert!((left - 60.75).abs() < 1e-9, "{left}");
     }
+    /// The first 18 of 540 Fourier parts of a full DIAD scan on four GPUs, as the worker
+    /// timed them. Each GPU's first part waits for that GPU to warm up, and part 11 waited
+    /// on a read; the parts between took about 0.06 s, and the volume was written 51 s
+    /// after part 18. Pacing every part by those one-off waits said 3 minutes.
+    #[test]
+    fn a_warming_device_or_a_stalled_part_does_not_stretch_the_time_left() {
+        let mut progress = JobProgress::default();
+        progress.apply("run", &start(1, None, "Fourier", Some(540)));
+        let placed = |progress: &mut JobProgress, devices: &[&str]| {
+            progress.apply(
+                "run",
+                &event(json!({"event":"placed","schema":2,"task":1,"time":0.8,"devices":devices})),
+            );
+        };
+        placed(&mut progress, &["gpu:0", "gpu:1", "gpu:2", "gpu:3"]);
+        let times = [
+            13.89, 17.79, 17.85, 17.91, 17.97, 18.02, 18.08, 18.13, 18.19, 18.25, 19.64, 19.71,
+            19.77, 19.84, 19.90, 19.96, 20.02, 20.09,
+        ];
+        for (part, time) in times.into_iter().enumerate() {
+            placed(
+                &mut progress,
+                &[["gpu:0", "gpu:1", "gpu:2", "gpu:3"][part % 4]],
+            );
+            progress.apply(
+                "run",
+                &event(json!({"event":"advanced","schema":2,"task":1,
+                "time":time,"done":part + 1,"total":540,"metrics":{},"eta":null})),
+            );
+        }
+        let left = progress.current().unwrap().left().unwrap();
+        assert!((25. ..60.).contains(&left), "{left}");
+    }
     #[test]
     fn official_units_sparse_alignment_samples_and_warnings_survive_reload() {
         let mut progress = JobProgress::default();
@@ -524,7 +607,7 @@ mod words {
             started: 0.,
             time: 0.,
             finished: None,
-            paced_from: None,
+            pace: Pace::default(),
             state: TaskState::Running,
             devices: vec![],
             metrics: BTreeMap::new(),

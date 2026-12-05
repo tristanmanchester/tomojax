@@ -49,12 +49,19 @@ pub fn jobs_workspace(state: &AppState) -> El {
         content = content.child(super::progress::live(state, false));
     }
     let mut list = col().gap(0.).w_full();
-    for (title, category) in [("In progress", 0), ("Queued", 1), ("History", 2)] {
+    for (title, category) in [
+        ("Last seen", 3),
+        ("In progress", 0),
+        ("Queued", 1),
+        ("History", 2),
+    ] {
         let jobs: Vec<_> = state
             .model
             .jobs
             .iter()
             .filter(|job| match category {
+                3 => job.unconfirmed,
+                _ if job.unconfirmed => false,
                 0 => matches!(job.status, JobStatus::Running | JobStatus::Paused),
                 1 => job.status == JobStatus::Queued,
                 _ => !matches!(
@@ -342,7 +349,10 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
     if (compact || expanded) && !job.devices.is_empty() {
         body = body.child(property("Devices", &job.devices));
     }
-    body = body.child(super::progress::telemetry(state, job, compact, expanded));
+    // The steps a run was on when last seen may be over until TomoJAX answers.
+    if !job.unconfirmed {
+        body = body.child(super::progress::telemetry(state, job, compact, expanded));
+    }
     if expanded && (!job.settings.is_empty() || !job.inputs.is_empty()) {
         let mut details =
             col()
@@ -400,11 +410,12 @@ fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) ->
     body
 }
 
-fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 4] {
-    let (mut running, mut queued, mut stopped, mut finished) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 5] {
+    let (mut seen, mut running, mut queued, mut stopped, mut finished) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for job in &state.model.jobs {
         match job.status {
+            _ if job.unconfirmed => seen.push(job),
             JobStatus::Running | JobStatus::Paused | JobStatus::Unknown => running.push(job),
             JobStatus::Queued => queued.push(job),
             _ if !state.ui.activity.tracks(&job.id) => continue,
@@ -413,6 +424,7 @@ fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 4] {
         }
     }
     [
+        ("Last seen", seen),
         ("Running now", running),
         ("Waiting to start", queued),
         ("Need attention", stopped),
