@@ -105,11 +105,14 @@ def remote_filesystem(tmp_path, monkeypatch):
         'export HOME="$FIXTURE_HOME"\ncd "$HOME"\n'
         # Give the remote machine its own GPU leases, independent of workstation jobs.
         'exec bwrap --bind / / --dev /dev --tmpfs /tmp --bind "$FIXTURE_HOME" "$FIXTURE_HOME" '
+        # A node-local Python environment can itself live under the masked /tmp.
+        '--ro-bind "$FIXTURE_PYTHON_ENV" "$FIXTURE_PYTHON_ENV" '
         '--bind "$REMOTE_DATA" "$LOCAL_DATA" -- sh -c "$1"\n'
     )
     ssh.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("FIXTURE_HOME", str(tmp_path))
+    monkeypatch.setenv("FIXTURE_PYTHON_ENV", sys.prefix)
     monkeypatch.setenv("LOCAL_DATA", str(local))
     monkeypatch.setenv("REMOTE_DATA", str(remote))
     profile(tmp_path, monkeypatch, 'ssh = ["fixture"]\n')
