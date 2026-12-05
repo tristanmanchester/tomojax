@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Activity and the status line word every stage TomoJAX reports, from correcting the frames to preparing the GPU code, calibrating FISTA and each alignment update ("Fitting the centre, shifts and tilt", "At half resolution", "Update 5"), and never show the engine's own name for a stage.
 - Worker and CLI progress now identifies the correction pass, solver setup or first computation in progress. Clients can distinguish holding projections from fitting flat weights and planning a Fourier transform from running it.
 - Iterative reconstruction with few views now limits the detail in its estimate of material outside the grid. This removes a diagonal lattice that obscured pores in FISTA-TV reconstructions.
 
