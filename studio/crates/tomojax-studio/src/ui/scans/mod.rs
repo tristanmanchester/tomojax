@@ -111,7 +111,7 @@ fn heading(state: &AppState, scan: &crate::project::Asset) -> El {
     if let Some(centre) = state.found_centre(scan) {
         facts.push(format!(
             "centre found at column {}",
-            crate::ui::compact_number(centre)
+            crate::ui::column(centre)
         ));
     }
     if let Some(recipe) = state.scan_recipe(scan) {

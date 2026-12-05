@@ -324,7 +324,7 @@ pub fn peek(path: &Path) -> Result<Value> {
     if signature(path)? {
         // Open members by name: an external link resolves into its own file, whose
         // object tokens mean nothing in this one. Names are paths in this file.
-        let file = hdf5::File::open(path)?;
+        let file = tomojax_io::open_to_read(path)?;
         metadata::native_format(&file).map_err(anyhow::Error::msg)?;
         let mut groups = vec![(String::new(), file.group("/")?)];
         let mut visited = Vec::new();
@@ -419,6 +419,44 @@ mod tests {
         assert!(
             peeked["unreadable"]["/entry/imaging"].is_string(),
             "{peeked}"
+        );
+    }
+
+    /// A detector file still held for writing, here through a process that started while
+    /// it was open and so holds HDF5's lock on it, reads all the same.
+    #[test]
+    fn a_peek_reads_through_a_link_to_a_file_another_process_holds_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = hdf5::File::create(tmp.path().join("imaging.h5")).unwrap();
+        other
+            .create_group("detector")
+            .unwrap()
+            .new_dataset::<u16>()
+            .shape([5, 3, 4])
+            .create("data")
+            .unwrap();
+        // Started while the file is open for writing, it inherits the descriptor and the
+        // lock, and keeps both after this process lets go of the file.
+        let mut holder = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        drop(other);
+        let master = hdf5::File::create(tmp.path().join("scan.nxs")).unwrap();
+        master
+            .create_group("entry")
+            .unwrap()
+            .link_external("imaging.h5", "/detector", "imaging")
+            .unwrap();
+        drop(master);
+        let peeked = peek(&tmp.path().join("scan.nxs"));
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        let peeked = peeked.unwrap();
+        assert_eq!(peeked["unreadable"], json!({}));
+        assert_eq!(
+            peeked["datasets"]["/entry/imaging/data"]["shape"],
+            json!([5, 3, 4])
         );
     }
 

@@ -69,7 +69,7 @@ impl AppState {
         self.model.status = match column {
             Some(column) => format!(
                 "Runs of this scan now take column {} as the centre of rotation",
-                crate::ui::compact_number(column)
+                crate::ui::column(column)
             ),
             None => "Runs of this scan fit the centre of rotation again".into(),
         };

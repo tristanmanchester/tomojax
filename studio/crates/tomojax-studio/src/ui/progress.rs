@@ -471,10 +471,10 @@ fn format_value(value: &serde_json::Value) -> String {
 pub(super) fn task_count(task: &TaskProgress) -> String {
     let count = task
         .total
-        .map(|total| format!("{} / {total} {}", task.done, task.unit))
+        .map(|total| format!("{} / {total} {}", task.done, task.unit_words()))
         .unwrap_or_else(|| {
             if task.done > 0 {
-                format!("{} {}", task.done, task.unit)
+                format!("{} {}", task.done, task.unit_words())
             } else {
                 String::new()
             }

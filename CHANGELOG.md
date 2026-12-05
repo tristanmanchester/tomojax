@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Overview** finds each result's column by what made it, so a trial made before a step had a second way still shows as that trial after the column is renamed.
+- A raw scan whose file records no geometry says **Not recorded** however it was read, including on a remote connection before a session starts, and Studio asks for the geometry before a run. A later reading that leaves the question out does not choose Parallel for you, and a run that failed for want of a geometry says so in plain words.
+- Studio says a centre was found only once an alignment has found one; opening a file no longer reports the detector's middle as found. Centres read to a hundredth of a column.
+- Progress reads in Studio's words ("Correcting the frames", "0 / 8 parts"), and a job on this computer says where it runs.
+- The workspaces in the top bar stay put when the device name appears, the frames slider of a raw scan counts frames, and **Difference** in compare has a scale.
+- Studio reads acquisition files without taking HDF5's file lock, so a detector file still held for writing, or a lock a started process inherited, no longer makes parts of it unreadable.
 - Studio's **Overview** says how much memory the largest scan of its run needs, on the computer and on one GPU, and warns when a queued job asks for less. It shows while a session is open.
 - A result added to a project from elsewhere shows what made it, read from the record in its file, and names the scan it was made from.
 - A worker job can keep flat calibrations, ring corrections by detector row,

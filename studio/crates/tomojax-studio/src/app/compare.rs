@@ -166,6 +166,19 @@ impl AppState {
     }
 
     /// Step Flip through while it plays; true when it stepped.
+    /// How far the difference reaches either side of zero: its display window is
+    /// symmetric, so its scale runs from minus this to this.
+    pub(crate) fn difference_reach(&self) -> Option<f32> {
+        let (_, data) = self.difference.as_ref()?;
+        Some(
+            data.statistics
+                .min
+                .abs()
+                .max(data.statistics.max.abs())
+                .max(f32::EPSILON),
+        )
+    }
+
     pub(crate) fn step_flip(&mut self) -> bool {
         let Some(since) = self.ui.compare_playing else {
             return false;

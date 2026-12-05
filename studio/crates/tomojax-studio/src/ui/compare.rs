@@ -391,6 +391,49 @@ fn difference(state: &AppState, panes: &[Pane], plane: PlaneKind) -> El {
         );
     }
     body.child(image(state, plane, 10, true))
+        .child(difference_scale(state, &panes[a].title))
+}
+
+/// What the difference's grays mean: mid-gray is no change, lighter where the first is
+/// higher, across the symmetric window it is drawn on.
+fn difference_scale(state: &AppState, first: &str) -> El {
+    let Some(reach) = state.difference_reach() else {
+        return el();
+    };
+    const STEPS: usize = 24;
+    let mut bar = row().h(8.).w(240.).radius(2.).clip_rounded(2.);
+    for step in 0..STEPS {
+        let level = (255 * step / (STEPS - 1)) as u8;
+        bar = bar.child(el().grow(1.).h_full().fill(color([level, level, level])));
+    }
+    let value = |v: f32| super::compact_number(f64::from(v));
+    row()
+        .key("difference-scale")
+        .role("group")
+        .label("Difference scale")
+        .h(40.)
+        .px(12.)
+        .gap(10.)
+        .items_center()
+        .child(number(value(-reach), 11., canvas_muted()))
+        .child(
+            col()
+                .gap(3.)
+                .items_center()
+                .child(bar)
+                .child(label("same", 10.5, canvas_muted())),
+        )
+        .child(number(value(reach), 11., canvas_muted()))
+        .child(
+            label(
+                format!("Lighter where {first} is higher"),
+                11.,
+                canvas_muted(),
+            )
+            .truncate()
+            .min_w(0.)
+            .shrink(),
+        )
 }
 
 /// The inspector beside a comparison: what is compared and, for Difference, which two.

@@ -41,7 +41,7 @@ fn identity(source: &Path) -> Result<[i64; 3]> {
 /// Write the side views of a large 3-D float volume beside its file. Returns whether it
 /// wrote them: a smaller or non-float dataset needs none.
 pub fn build(source: &Path, dataset: &str) -> Result<bool> {
-    let file = hdf5::File::open(source)?;
+    let file = crate::open_to_read(source)?;
     let data = file.dataset(dataset)?;
     let large = data.shape().len() == 3
         && data.dtype()?.is::<f32>()
@@ -263,7 +263,7 @@ pub(super) fn plane(source: &Path, dataset: &str, s: &Selection) -> Option<(Vec<
     if !path.is_file() {
         return None;
     }
-    let views = hdf5::File::open(&path).ok()?;
+    let views = crate::open_to_read(&path).ok()?;
     let recorded: Vec<i64> = views.attr("source").ok()?.read_raw().ok()?;
     let name: hdf5::types::VarLenUnicode = views.attr("dataset").ok()?.read_scalar().ok()?;
     if recorded != identity(source).ok()? || name.as_str() != dataset {

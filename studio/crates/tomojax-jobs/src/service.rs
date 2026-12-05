@@ -357,7 +357,7 @@ fn account(dir: &Path, claim: &Claim, launch: Launch) -> io::Result<Report> {
             Account::Absent { accounted: false }
         },
         id: None,
-        detail: claim.host.clone(),
+        detail: format!("Running on {}", claim.host),
     })
 }
 

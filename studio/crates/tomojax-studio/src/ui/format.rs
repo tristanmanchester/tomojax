@@ -47,6 +47,14 @@ pub fn time_left(seconds: f64) -> String {
     }
 }
 
+/// A detector column, such as a centre of rotation: to a hundredth of a pixel.
+pub fn column(value: f64) -> String {
+    format!("{value:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
 pub fn compact_number(value: f64) -> String {
     if value != 0. && (value.abs() < 0.001 || value.abs() >= 10000.) {
         format!("{value:.3e}")

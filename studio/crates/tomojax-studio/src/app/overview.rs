@@ -81,61 +81,81 @@ impl AppState {
         names
     }
 
-    /// Where a scan's result of `name` stands.
-    pub(crate) fn overview_cell(&self, scan: &Asset, name: &str) -> Cell {
-        let rows: Vec<_> = self
-            .scan_results(scan)
-            .into_iter()
-            .filter(|r| compare::short_name(&r.name, &scan.name) == name)
+    /// The key of each whole-scan result `scan`'s recipe makes, by the result's name in the
+    /// recipe as it is now. A result is matched to its column by key: names follow the
+    /// recipe's shape, so a result named when a step had one way keeps its place after a
+    /// second way renames the column.
+    pub(crate) fn overview_keys(&self, scan: &Asset) -> HashMap<String, String> {
+        let Ok(runs) = self.sentence_for(
+            vec![scan.id.clone()],
+            Extent::Whole,
+            None,
+            self.ui.overview_place,
+        ) else {
+            return HashMap::new();
+        };
+        runs.iter()
+            .filter_map(|run| self.expansion(run, scan, "overview").ok())
+            .flat_map(|e| e.results)
+            .map(|r| (r.name, r.key))
+            .collect()
+    }
+
+    /// Where a scan's result of `name` stands; `keys` are the scan's from `overview_keys`.
+    pub(crate) fn overview_cell(
+        &self,
+        scan: &Asset,
+        name: &str,
+        keys: &HashMap<String, String>,
+    ) -> Cell {
+        let (Some(key), Some(project)) = (keys.get(name), &self.project) else {
+            return Cell::NotMade;
+        };
+        let doc = &project.document;
+        let results: Vec<&Asset> = doc
+            .assets
+            .iter()
+            .filter(|a| a.parent.as_deref() == Some(scan.id.as_str()))
             .collect();
-        let whole: Vec<_> = rows.iter().filter(|r| r.extent.is_whole()).collect();
-        if let Some(made) = whole.iter().find_map(|r| r.asset.clone()) {
-            return Cell::Ready(made);
+        if let Some(made) = results
+            .iter()
+            .find(|a| a.made.as_ref().is_some_and(|m| m.key() == *key))
+        {
+            return Cell::Ready(made.id.clone());
         }
-        if let Some(job) = whole.iter().find_map(|r| r.job.as_ref()).and_then(|id| {
-            self.project
-                .as_ref()?
-                .document
-                .jobs
+        let jobs = || {
+            doc.jobs
                 .iter()
-                .find(|j| &j.id == id)
-        }) {
+                .rev()
+                .filter(|j| j.planned.iter().any(|p| p.key == *key))
+        };
+        if let Some(job) = jobs().find(|j| j.status.active()) {
             return Cell::Making(
                 (job.status == project::JobStatus::Running).then_some(job.progress.unwrap_or(0.)),
             );
         }
-        if let Some(failed) = self.failed_whole(scan, name) {
-            return Cell::Failed(failed);
+        if let Some(job) = jobs().next()
+            && matches!(
+                job.status,
+                project::JobStatus::Failed | project::JobStatus::Interrupted
+            )
+        {
+            return Cell::Failed(
+                job.error
+                    .clone()
+                    .unwrap_or_else(|| "The run stopped before it finished".into()),
+            );
         }
-        match rows.iter().find(|r| r.asset.is_some()) {
-            Some(part) => Cell::Part(format!("{} only", part.extent.words(part.rows))),
+        // A trial of part of the scan with the same settings: its key over the whole scan.
+        let part = results.iter().find_map(|a| {
+            let mut record = a.made.clone()?;
+            let extent = std::mem::replace(&mut record.extent, Extent::Whole);
+            (record.key() == *key).then_some(extent)
+        });
+        match part {
+            Some(extent) => Cell::Part(format!("{} only", extent.words(false))),
             None => Cell::NotMade,
         }
-    }
-
-    /// Why the last run of the whole scan for this result failed, when it did and nothing
-    /// has made it since.
-    fn failed_whole(&self, scan: &Asset, name: &str) -> Option<String> {
-        let doc = &self.project.as_ref()?.document;
-        let job = doc
-            .jobs
-            .iter()
-            .rev()
-            .filter(|j| j.inputs.first().is_some_and(|i| i.asset == scan.id))
-            .find(|j| {
-                j.planned
-                    .iter()
-                    .any(|p| p.extent == Extent::Whole && p.name == name)
-            })?;
-        matches!(
-            job.status,
-            project::JobStatus::Failed | project::JobStatus::Interrupted
-        )
-        .then(|| {
-            job.error
-                .clone()
-                .unwrap_or_else(|| "The run stopped before it finished".into())
-        })
     }
 
     /// The scans that need a look, by id, and why: a run that did not finish, a scan that

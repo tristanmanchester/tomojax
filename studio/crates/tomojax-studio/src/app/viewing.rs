@@ -490,14 +490,8 @@ impl AppState {
                 });
             }
         }
-        if let Some((_, data)) = &self.difference {
+        if let (Some((_, data)), Some(reach)) = (&self.difference, self.difference_reach()) {
             // Symmetric about zero, in gray, so no change reads as mid-gray.
-            let reach = data
-                .statistics
-                .min
-                .abs()
-                .max(data.statistics.max.abs())
-                .max(f32::EPSILON);
             items.push(RenderItem::Plane {
                 mark: 10,
                 data: data.clone(),
