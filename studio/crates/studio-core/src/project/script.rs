@@ -333,7 +333,7 @@ mod tests {
             started: 0.,
             time: 0.,
             finished: None,
-            eta: None,
+            paced_from: None,
             state,
             devices: Vec::new(),
             metrics: Default::default(),

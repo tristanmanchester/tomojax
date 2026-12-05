@@ -25,7 +25,13 @@
 - **Overview**'s **Run** in the queue sends scans that belong to no series; before, every such run failed at once with "invalid type: null, expected a string".
 - **Overview** shows a dash where a scan's recipe makes no result of that column, counts each scan's results from its own recipe, and says when what is left is still being made.
 - Lengths read in the prefix people use: voxels of 0.54 µm, a 20 µm scale bar and slice positions in the pixels' unit, in place of 5.400e-4 mm.
-- Before the file is read, **What was read** says the geometry in the file is not read yet, and the geometry it shows is not taken as your choice.
+- Before TomoJAX has read a scan's file, **What was read** says the geometry in the file is not read yet and selects no geometry, and a geometry shown there is never saved as your choice. Before, a new remote project could save Parallel for a file that records none, and **Run** started without asking.
+- **Retry job** on a failed run resubmits the run's whole recipe under the new job. Before, it sent the recipe's run with no steps, and the worker refused it.
+- Disk estimates on **Overview** and a result's **Run the whole scan like this** count the recipe's binning, crop and view selection: an 8×-binned whole scan of 2560 × 2160 frames is about 111 MB, not 57 GB.
+- An export on a remote connection with no session starts one to plan its files, as **One operation** does. When the session was stopped or failed to start, the export and **One operation** forms say so with **Start session** beside them, in place of "Waiting for TomoJAX".
+- A run that has finished at Slurm while its result files have yet to show names the machine they will show on. Reopening a project shows a remote run's state as **Last seen running** (or queued) until Studio has heard from the connection, rather than as running.
+- The ring fit's `views` setting reads **Angle groups for the fit**: every view is still corrected and kept.
+- Time left counts from the pace a task keeps after its first part, and shows once two more parts have set that pace. Setup before the first part, such as compiling, no longer stretches the estimate: a 74 s Fourier reconstruction no longer starts at 16 min.
 - A run's status line no longer repeats a step's words ("Aligning · Aligning").
 - `tomojax-studio --no-window` takes `--size` and `--scale` as `--snap` does, so agents' pictures come at the size asked.
 

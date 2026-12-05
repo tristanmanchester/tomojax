@@ -579,7 +579,7 @@ impl AppState {
                 .inputs
                 .first()
                 .is_some_and(|i| !i.open_parameters["geometry"]["kind"].is_string())
-                && super::scan_facts::recorded_geometry(scan).is_none();
+                && super::scan_facts::records_no_geometry(scan);
             let reason = if undeclared {
                 "no geometry was chosen for this scan, and its file records none. Choose it under What was read, then run again.".into()
             } else {
@@ -663,11 +663,38 @@ fn ends_corrected(steps: &[studio_core::recipe::record::MadeStep]) -> bool {
 }
 
 /// About how many bytes a planned result of `scan` takes as 32-bit values: detector rows of
-/// every view when it stops at a correction, else slices of the detector's width squared.
+/// every view when it stops at a correction, else slices of the detector's width squared,
+/// after its steps have binned, cropped and selected the frames.
 pub(super) fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
     let shape = &scan.projections()?.shape;
-    let [views, rows, columns] =
+    let [mut views, mut rows, mut columns] =
         [*shape.first()?, *shape.get(1)?, *shape.get(2)?].map(|n| n as u64);
+    for step in &planned.steps {
+        let settings = &step.settings;
+        if let Some(factor) = settings["binning"].as_u64().filter(|f| *f > 1) {
+            rows /= factor;
+            columns /= factor;
+        }
+        let span = |key: &str| {
+            let range = settings[key].as_array()?;
+            Some(
+                range
+                    .get(1)?
+                    .as_u64()?
+                    .saturating_sub(range.first()?.as_u64()?),
+            )
+        };
+        if step.operation == "crop" {
+            rows = span("rows").map_or(rows, |n| n.min(rows));
+            columns = span("cols").map_or(columns, |n| n.min(columns));
+        }
+        if let Some(kept) = settings["views"]
+            .as_array()
+            .filter(|_| step.operation == "select")
+        {
+            views = kept.len() as u64;
+        }
+    }
     let rows = match planned.extent {
         Extent::Whole => rows,
         Extent::Middle { count } => u64::from(count).min(rows),

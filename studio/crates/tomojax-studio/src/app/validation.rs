@@ -297,9 +297,12 @@ impl AppState {
             }
         };
         if !self.model.backend.ready {
-            changed |= self
-                .validation
-                .status(Phase::Waiting, "Waiting for TomoJAX");
+            // An export is planned by TomoJAX, as a form is checked by it.
+            if self.validating_export() {
+                self.want_session();
+            }
+            let wait = self.tomojax_wait();
+            changed |= self.validation.status(Phase::Waiting, wait);
             self.model.validation = self.validation.view.clone();
             return changed;
         }
@@ -317,9 +320,8 @@ impl AppState {
             return false;
         }
         if !self.model.backend.ready {
-            return self
-                .validation
-                .status(Phase::Waiting, "Waiting for TomoJAX");
+            let wait = self.tomojax_wait();
+            return self.validation.status(Phase::Waiting, wait);
         }
         let operation = self.validated_operation_name();
         if !self

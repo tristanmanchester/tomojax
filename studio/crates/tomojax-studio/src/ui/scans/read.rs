@@ -134,6 +134,15 @@ fn file_facts(scan: &crate::project::Asset) -> El {
         .child(property_wrap("File", scan.path.to_string()))
 }
 
+/// Why no geometry is shown: the file is not read yet, or records none.
+fn unshown_geometry(scan: &crate::project::Asset) -> &'static str {
+    if scan.inspection.is_null() {
+        "TomoJAX hasn't read the file yet. What it records shows here once it has."
+    } else {
+        "The file doesn't say how this scan was taken. Choose its geometry to run it."
+    }
+}
+
 /// Parallel, cone or laminography, and the values the chosen geometry needs.
 fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
     let missing = crate::app::scan_facts::geometry_missing(scan);
@@ -167,9 +176,7 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
             "A simulated scan keeps the geometry it was made with.",
         ));
     } else if shown.is_empty() {
-        geometry = geometry.child(help(
-            "The file doesn't say how this scan was taken. Choose its geometry to run it.",
-        ));
+        geometry = geometry.child(help(unshown_geometry(scan)));
     }
     match shown {
         "lamino" => {

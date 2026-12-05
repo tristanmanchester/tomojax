@@ -50,6 +50,25 @@ pub struct Job {
     pub versions: Value,
 }
 
+/// A script line's ID under the job that runs it again: `job-a.2-align` becomes
+/// `job-b.2-align`.
+fn renamed_line(id: &str, old: &str, new: &str) -> String {
+    match id.strip_prefix(old) {
+        Some(rest) if rest.is_empty() || rest.starts_with('.') => format!("{new}{rest}"),
+        _ => id.to_owned(),
+    }
+}
+
+/// Rename every line ID a script line holds: its own, and the handles it reads.
+fn rename_lines(value: &mut Value, line: &impl Fn(&str) -> String) {
+    match value {
+        Value::String(text) => *text = line(text),
+        Value::Array(items) => items.iter_mut().for_each(|v| rename_lines(v, line)),
+        Value::Object(map) => map.values_mut().for_each(|v| rename_lines(v, line)),
+        _ => {}
+    }
+}
+
 impl Job {
     /// The record of one of its planned results: what made it, from the plan and what the
     /// job saw while running.
@@ -60,7 +79,9 @@ impl Job {
         receipt::record(self, planned)
     }
 
-    /// Submit the same captured inputs and settings under a fresh job ID.
+    /// Submit again what this job ran, under a fresh job ID: the same captured inputs and
+    /// settings and, for a recipe's run, the same script lines and planned results, which
+    /// name their lines by the job's ID.
     pub fn resubmit(&self) -> Self {
         let mut job = Self::new(
             &self.operation,
@@ -69,6 +90,35 @@ impl Job {
         );
         job.recipe_name.clone_from(&self.recipe_name);
         job.run.clone_from(&self.run);
+        if let Some(script) = self
+            .script
+            .as_ref()
+            .filter(|_| self.operation == crate::recipe::RUN)
+        {
+            let line = |id: &str| renamed_line(id, &self.id, &job.id);
+            let mut lines = script.lines.clone();
+            for value in &mut lines {
+                rename_lines(value, &line);
+            }
+            job.script = Some(script::Script {
+                lines,
+                roles: script.roles.clone(),
+                options: script.options.clone(),
+                resources: script.resources.clone(),
+                session: script.session,
+                ..Default::default()
+            });
+            job.planned = self
+                .planned
+                .iter()
+                .map(|planned| crate::recipe::expand::Planned {
+                    line: line(&planned.line),
+                    found_by: planned.found_by.iter().map(|id| line(id)).collect(),
+                    asset: None,
+                    ..planned.clone()
+                })
+                .collect();
+        }
         job
     }
 

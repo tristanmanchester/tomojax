@@ -444,7 +444,13 @@ pub fn status(dir: &Path) -> io::Result<Value> {
                 || report.account == Account::Finished
                 || after.end == Some(Outcome::Completed))
         {
-            "finished; waiting for its result files to appear on this computer".into()
+            // The job's node writes its records to a shared filesystem, which can show them
+            // on the machine this worker runs on a minute or more later.
+            let host = crate::script::host();
+            let machine = host.split('.').next().unwrap_or(&host);
+            format!(
+                "finished; waiting for its result files to show in the job folder on {machine}, which a shared filesystem can take a minute or two to do"
+            )
         } else {
             warning.unwrap_or(report.detail)
         };

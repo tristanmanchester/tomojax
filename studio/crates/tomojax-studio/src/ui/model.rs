@@ -382,10 +382,11 @@ impl UiModel {
         self.jobs
             .iter()
             .filter(|job| {
-                matches!(
-                    job.status,
-                    JobStatus::Queued | JobStatus::Running | JobStatus::Paused
-                )
+                !job.unconfirmed
+                    && matches!(
+                        job.status,
+                        JobStatus::Queued | JobStatus::Running | JobStatus::Paused
+                    )
             })
             .count()
     }
@@ -483,6 +484,9 @@ pub struct JobView {
     pub pause_requested: bool,
     pub can_resume: bool,
     pub waiting: bool,
+    /// Studio has not heard of this live job since it opened the project or lost the
+    /// connection, so its state is the one last seen.
+    pub unconfirmed: bool,
     /// Why the job will not finish within the time limit it asked the scheduler for.
     pub over_time_limit: Option<String>,
 }

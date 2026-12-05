@@ -99,13 +99,24 @@ pub struct TaskProgress {
     pub started: f64,
     pub time: f64,
     pub finished: Option<f64>,
-    /// Worker estimate in active seconds. Pausing must not count it down.
-    pub eta: Option<f64>,
+    /// The count and time of the first advance Studio saw, from which the task's pace is
+    /// measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paced_from: Option<(u64, f64)>,
     pub state: TaskState,
     pub devices: Vec<String>,
     pub metrics: BTreeMap<String, MetricHistory>,
 }
 impl TaskProgress {
+    /// Seconds left while the task runs, at the pace it has kept since its first advance,
+    /// once two more parts have shown that pace. Setting up before the first part
+    /// (compiling, reading) does not stretch the parts still to come.
+    pub fn left(&self) -> Option<f64> {
+        let (done, time) = self.paced_from.filter(|_| self.state.active())?;
+        let parts = self.done.checked_sub(done).filter(|parts| *parts >= 2)?;
+        let to_go = self.total?.saturating_sub(self.done);
+        Some(to_go as f64 * (self.time - time).max(0.) / parts as f64)
+    }
     pub fn fraction(&self) -> Option<f32> {
         self.total
             .filter(|total| *total > 0)
@@ -240,7 +251,7 @@ impl JobProgress {
                         started: *time,
                         time: *time,
                         finished: None,
-                        eta: None,
+                        paced_from: None,
                         state: TaskState::Running,
                         devices: Vec::new(),
                         metrics: BTreeMap::new(),
@@ -264,14 +275,13 @@ impl JobProgress {
                 done,
                 total,
                 metrics,
-                eta,
                 ..
             } => {
                 if let Some(task) = self.task_mut(request, *task) {
                     task.time = *time;
                     task.done = *done;
                     task.total = *total;
-                    task.eta = *eta;
+                    task.paced_from.get_or_insert((*done, *time));
                     for (name, value) in metrics {
                         task.metrics
                             .entry(name.clone())
@@ -286,7 +296,6 @@ impl JobProgress {
                 if let Some(task) = self.task_mut(request, *task) {
                     task.time = *time;
                     task.finished = Some(*time);
-                    task.eta = None;
                     task.state = match status.as_str() {
                         "done" => TaskState::Done,
                         "canceled" => TaskState::Canceled,
@@ -400,13 +409,35 @@ mod tests {
             "run",
             &event(json!({"event":"paused","schema":2,"task":2,"time":3.1})),
         );
-        assert_eq!(progress.current().unwrap().eta, Some(9.));
+        // One advance shows no pace yet.
+        assert_eq!(progress.current().unwrap().left(), None);
         progress.apply(
             "run",
             &event(json!({"event":"finished","schema":2,"task":2,"time":4.,"status":"done"})),
         );
         assert_eq!(progress.current().unwrap().id, 1);
-        assert_eq!(progress.task("run", 2).unwrap().eta, None);
+        assert_eq!(progress.task("run", 2).unwrap().left(), None);
+    }
+    /// A task that spent a minute setting up before its first part (compiling) and then
+    /// ran its 540 parts at an eighth of a second each has about a minute left, not the
+    /// quarter of an hour that counting the setup as the parts' pace would say.
+    #[test]
+    fn time_left_follows_the_pace_since_the_first_part() {
+        let mut progress = JobProgress::default();
+        progress.apply("run", &start(1, None, "Fourier", Some(540)));
+        let advance = |progress: &mut JobProgress, done: u64, time: f64| {
+            progress.apply(
+                "run",
+                &event(json!({"event":"advanced","schema":2,"task":1,
+                "time":time,"done":done,"total":540,"metrics":{},"eta":null})),
+            );
+        };
+        advance(&mut progress, 10, 60.);
+        advance(&mut progress, 11, 60.125);
+        assert_eq!(progress.current().unwrap().left(), None);
+        advance(&mut progress, 54, 65.5);
+        let left = progress.current().unwrap().left().unwrap();
+        assert!((left - 60.75).abs() < 1e-9, "{left}");
     }
     #[test]
     fn official_units_sparse_alignment_samples_and_warnings_survive_reload() {
@@ -493,7 +524,7 @@ mod words {
             started: 0.,
             time: 0.,
             finished: None,
-            eta: None,
+            paced_from: None,
             state: TaskState::Running,
             devices: vec![],
             metrics: BTreeMap::new(),
