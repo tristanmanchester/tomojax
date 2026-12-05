@@ -58,11 +58,12 @@ studio-wheel:
     uv run --no-sync python tools/build_studio_wheel.py --out-dir dist-studio --check-static
     uv run --no-sync twine check --strict dist-studio/*.whl
 
-# Integration tests build both executables. Use the same workspace features for
-# the ignored workflows so Cargo can reuse their linked test binaries.
+# Run Studio's lints, workspace tests and native worker workflows.
 [parallel]
 studio-check: studio-lint studio-tests studio-workflows
 
+# Integration tests build both executables. Select workspace features for all
+# invocations so the ignored workflows can reuse the linked test binaries.
 [private]
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
 studio-test-build:
@@ -135,8 +136,19 @@ accelerator-smoke-cuda-unlocked:
 # Keep the shared workers' failure list separate from concurrent CPU checks.
 [private]
 test-cuda-unlocked: accelerator-smoke-cuda-unlocked
+    #!/bin/sh
+    set -eu
     uv run --no-sync pytest -q -m fresh_gpu
-    uv run --no-sync pytest -q -o cache_dir=.pytest_cache/cuda -m "not fresh_gpu" {{gpu_parallel}} || uv run --no-sync pytest -q -o cache_dir=.pytest_cache/cuda -m "not fresh_gpu" --last-failed --last-failed-no-failures none
+    set -- uv run --no-sync pytest -q -o cache_dir=.pytest_cache/cuda -m "not fresh_gpu"
+    if "$@" --cache-clear {{gpu_parallel}}; then
+        exit 0
+    else
+        status=$?
+    fi
+    # pytest exit 1 reports failing tests. Collection errors, interrupts and
+    # internal errors cannot be verified by rerunning a list of failed tests.
+    [ "$status" -eq 1 ] || exit "$status"
+    exec "$@" --last-failed --last-failed-no-failures none
 
 benchmark-smoke:
     JAX_PLATFORMS=cpu uv run --no-sync python bench/compare_projectors.py --libraries tomojax --sizes 32 --views 30 --repeats 1
