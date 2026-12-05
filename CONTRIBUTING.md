@@ -25,7 +25,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | Command | Purpose |
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
-| `just merge-gate` | Complete local CUDA release gate, including wire drift, docs, both test suites and Studio screenshots |
+| `just merge-gate` | Local CPU merge gate, including the lockfile sync, ratchets, wire drift, docs, CPU suite and software-rendered Studio screenshots |
 | `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
 | `just surface-check` | Read-only format, lint, and import checks, CLI and accelerator smoke checks, and surface tests (excluding numerical and GPU markers) |
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
@@ -38,12 +38,14 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just examples` | Run the public projection and reconstruction example |
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
 | `just ci` | CPU gate: static checks, package build and smoke test, example, the CPU tests except those marked `slow`, and small analytic benchmarks |
-| `just test-cuda` | Require CUDA, then run every test with the GPU visible, the `slow` ones included: first the tests that need the GPU to themselves, then the rest on workers that share it, up to one per available CPU and one per 1,300 MiB of GPU memory. Each GPU worker starts with a share of the slow cases, then takes contiguous batches to reuse module fixtures. Failed parallel tests run again in one process. A per-user lock makes a second run wait for the first |
+| `just test-cuda [COMMIT]` | Send a committed revision to Diamond and return the exit status from the GPU suite on four V100S cards. Defaults to `HEAD` |
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
 | `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, and `cargo test` on Rust 1.99.1 |
 | `just studio-verify` | Build Studio and capture each workspace headless into `.artifacts/studio-snap/`, failing on a missing or blank image |
 
-`just check` formats files before running checks; use `just ci` for read-only validation. Mark a test that takes more than about 10 s on a CPU `slow`: it starts first in a parallel run, and `just ci` leaves it to `just test-cuda`, where the same fit takes seconds. Package recipes overwrite `dist/`, so store release artifacts elsewhere. Run `just test-cuda` on NVIDIA hardware whenever a change touches GPU kernels or accelerator paths.
+`just check` formats files before running checks; use `just ci` for read-only validation. Mark a test that takes more than about 10 s on a CPU `slow`: it starts first in a parallel run, and `just ci` leaves it to `just test-cuda`, where the same fit takes seconds. Package recipes overwrite `dist/`, so store release artifacts elsewhere. Run `just test-cuda HEAD` for changes to GPU kernels or accelerator paths. The two batch-mode SSH hops through `diamond` and `wilson.diamond.ac.uk` must already authenticate. The runner sends a Git bundle for unpublished commits and prints the remote directory containing each shard’s log and JUnit results. Slurm queue time is separate from execution time.
+
+On Linux, the local gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
 
 `tools/smoke_installed_wheel.py` creates a disposable environment outside the repository, installs the built wheel without a package cache (requiring a real GPU under `--extra cuda12`), and runs simulation, automatic reconstruction, and slice export.
 

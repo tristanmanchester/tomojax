@@ -1,6 +1,6 @@
 name: CI
 
-# `just ci` and `just test-cuda` run locally before each push. Here the CPU gate runs on
+# The local CPU gate and the Diamond CUDA gate run before each push. Here the CPU gate runs on
 # pull requests to main and on demand (`gh workflow run CI`): the static checks and smoke
 # workflows in product-spine, and the CPU tests of `just ci` split among the matrix jobs. The
 # release workflow publishes artifacts from a successful full run on the release commit.
