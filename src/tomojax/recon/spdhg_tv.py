@@ -917,7 +917,7 @@ def spdhg(
             # XLA can use a volume of scratch during compilation. Release it
             # before materializing the watched primal and dual arrays.
             shape = volume_shape(runtime.projector[0], grid)
-            with progress.preparing("compile spdhg updates"):
+            with progress.preparing("compile_spdhg_updates"):
                 state = _initial_spdhg_state.eval_shape(runtime, shape)
                 _ = _advance_spdhg.lower(grid, detector, runtime, state, 0, 1).compile()
         x, losses = _run_spdhg_scan(grid, detector, runtime)[:2]

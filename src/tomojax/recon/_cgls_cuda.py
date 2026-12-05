@@ -220,7 +220,7 @@ def _initial(
     zero_start: bool,
 ) -> tuple[CuPyValue, CuPyValue, CuPyValue]:
     """The residual, normal gradient and its squared norm at the starting volume ``x``."""
-    with progress.preparing("initialize cgls"):
+    with progress.preparing("initialize_cgls"):
         residual = data.copy() if zero_start else data - ops.forward(x)
         residual = project_residual(residual, cfg.data_term, xp=cp)
         gradient = ops.adjoint(project_residual(residual, cfg.data_term, xp=cp))
@@ -306,7 +306,7 @@ def _iterate(
             k["xpay"](gradient, gamma / previous_gamma, direction)
         previous = norm2, verified
         gradient = None  # release the previous gradient before the transpose allocates the next
-        with progress.preparing("first cgls update", count):
+        with progress.preparing("first_cgls_update", count):
             step = _step(cp, ops, x, direction, residual, gamma, damp2, cfg.data_term, target)
         if step is None:
             failed = True

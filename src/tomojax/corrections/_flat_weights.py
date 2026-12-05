@@ -240,7 +240,9 @@ def _sampled_sums(
     batch = max(1, _VIEW_BYTES // (4 * rows * cols))
     sums: list[np.ndarray] = []
     with (
-        correction_group(("flat weights",), range(0, len(picks), batch), "view batches"),
+        correction_group(
+            "fit_flat_weights", ("flat weights",), range(0, len(picks), batch), "view batches"
+        ),
         closing(view_batches(counts, len(picks), batch, picks)) as batches,
     ):
         for start, stop, raw in batches:

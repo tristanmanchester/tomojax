@@ -440,7 +440,7 @@ class FourierPlan:
         # Construct geometry on the compute stream too, so its temporary
         # allocations can be reused by the FFT rather than held in another arena.
         with (
-            progress.preparing("plan fourier transform"),
+            progress.preparing("plan_fourier_transform"),
             self.compute if self.compute is not None else nullcontext(),
         ):
             edge = outer_edge(detector.center[0], full_turn=full_turn)

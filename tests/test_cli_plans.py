@@ -12,6 +12,7 @@ import tomojax as tj
 from tomojax import progress
 from tomojax.cli._plan_view import plan_header, plan_text  # check-public-imports: allow-private
 from tomojax.cli.main import main
+from tomojax.wire.progress import PREPARATION_TASKS
 from tomojax.wire.resources import Placement, Snapshot
 
 pytestmark = pytest.mark.surface
@@ -156,14 +157,14 @@ def test_running_out_of_memory_says_what_the_plan_needed(monkeypatch, tmp_path, 
 def _tree(events):
     """(name, label, depth) of every task under the outer align task, in order.
 
-    Compilation ("prepare") happens only on a cold cache, so it is left out.
+    Compilation happens only on a cold cache, so it is left out.
     """
     depth, rows = {}, []
     for event in events:
         outer = isinstance(event, progress.Started) and event.name == "align" and not depth
         if isinstance(event, progress.Started) and (outer or event.parent in depth):
             depth[event.task] = 0 if event.parent not in depth else depth[event.parent] + 1
-            if event.name != "prepare":
+            if event.name not in PREPARATION_TASKS:
                 rows.append((event.name, event.label, depth[event.task]))
     return rows
 

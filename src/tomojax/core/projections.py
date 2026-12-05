@@ -117,7 +117,12 @@ class ProjectionSource:
             return self.views(slice(start, start + batch))
 
         with (
-            progress.task("correction", "hold corrected projections", len(starts), "held batches"),
+            progress.task(
+                "hold_corrected_projections",
+                "hold corrected projections",
+                len(starts),
+                "held batches",
+            ),
             self.prefetch(0, size) if along_rows else nullcontext(),
         ):
             if device_bytes is not None:

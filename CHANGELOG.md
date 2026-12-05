@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Worker and CLI progress now identifies the correction pass, solver setup or first computation in progress. Clients can distinguish holding projections from fitting flat weights and planning a Fourier transform from running it.
 - Concurrent reconstruction slabs writing to a NumPy memmap on Linux now identify the open output file reliably, including after a rename.
 
 - Studio replaces **Process** and **Explore** with three top-bar workspaces: **Scans**, **Recipes**, and **Overview**. Results open on their own page under **Scans** (which also lists results made outside the scan's recipe, such as from **One operation**). Studio uses "run" for what you start and watch and keeps "job" for the queue's own unit; the full **Activity** page (**View all activity** from **Activity**) replaces **Jobs**.

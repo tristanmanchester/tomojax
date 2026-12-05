@@ -179,7 +179,7 @@ def sum_batches(
         pool = jobs.enter_context(ThreadPoolExecutor(len(shares))) if split is not None else None
         for first, end in progress.chunks(max(counts)) if task is not None else [(0, max(counts))]:
             indices = [index for index, count in enumerate(counts) if count > first]
-            with progress.preparing("dispatch backprojection", first):
+            with progress.preparing("dispatch_backprojection", first):
                 results = map(dispatch, indices) if pool is None else pool.map(dispatch, indices)
                 for index, volume in results:
                     if counts[index] <= end:

@@ -261,7 +261,7 @@ def fourier(
                     for start in starts:
                         progress.check_canceled()
                         count = min(depth, grid.nz - start)
-                        with progress.preparing("dispatch fourier transform", start):
+                        with progress.preparing("dispatch_fourier_transform", start):
                             write(start, plan.reconstruct(prepare(start), count=count))
                         progress.step("slabs")
                 return output
@@ -557,7 +557,7 @@ def _run_host_pipeline(
                 stop = min(start + depth, nz)
                 if index + 1 < len(starts):
                     prepared = reader.submit(prepare, starts[index + 1])
-                with progress.preparing("dispatch fourier transform", start):
+                with progress.preparing("dispatch_fourier_transform", start):
                     pending.append((start, plan.enqueue(data, count=stop - start)))
                 del data
                 if len(pending) >= 2:

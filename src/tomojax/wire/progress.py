@@ -2,11 +2,83 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 import msgspec
 
 from tomojax.wire.arrays import Array, Count, Id, Positive, Record, Seconds
+
+type PreparationName = Literal[
+    "calibrate_axial_fista",
+    "compile_alignment_workspace",
+    "compile_cuda_kernel",
+    "compile_spdhg_updates",
+    "correct_view_batch",
+    "dispatch_adjoint",
+    "dispatch_backprojection",
+    "dispatch_cone_backprojection",
+    "dispatch_filtered_backprojection",
+    "dispatch_fourier_transform",
+    "dispatch_projector",
+    "estimate_exterior_projection",
+    "first_cgls_update",
+    "first_fista_update",
+    "first_update",
+    "fit_detector_rows",
+    "initial_image_update",
+    "initialize_cgls",
+    "initialize_fista",
+    "initialize_solver",
+    "plan_fourier_transform",
+    "view_statistics",
+]
+type CorrectionName = Literal[
+    "apply_row_corrections",
+    "bin_projections",
+    "central_sinograms",
+    "copy_kept_views",
+    "correct_projections",
+    "correct_raw_frames",
+    "fit_flat_weights",
+    "fit_row_corrections",
+    "hold_corrected_projections",
+    "log_transmission",
+    "measure_view_statistics",
+]
+type TaskName = (
+    PreparationName
+    | CorrectionName
+    | Literal[
+        "align",
+        "backproject",
+        "check_convergence",
+        "copy",
+        "estimate_region",
+        "export",
+        "image",
+        "inspect",
+        "level",
+        "line_search",
+        "linearize",
+        "load",
+        "metadata",
+        "opposite-views",
+        "project",
+        "reconstruct",
+        "reconstruct_axial_bands",
+        "refine",
+        "retry",
+        "save",
+        "simulate",
+        "solve",
+        "step",
+        "write",
+    ]
+    | Id  # A Python operation can report a task of its own.
+)
+
+PREPARATION_TASKS = frozenset(get_args(PreparationName.__value__))
+CORRECTION_TASKS = frozenset(get_args(CorrectionName.__value__))
 
 type ErrorKind = Literal[
     "input",
@@ -55,7 +127,7 @@ class Started(Timed, tag="started"):
     """An operation entered on the owning thread."""
 
     parent: Positive | None
-    name: Id
+    name: TaskName
     label: str
     total: Count | None
     unit: str

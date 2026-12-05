@@ -156,7 +156,7 @@ def _cache_file(source: str, options: tuple[str, ...], architecture: str) -> Pat
 
 
 @cache
-@progress.task("prepare", "compile cuda kernel", None, "")
+@progress.task("compile_cuda_kernel", "compile cuda kernel", None, "")
 def _compiled_binary(source: str, options: tuple[str, ...], architecture: str) -> bytes:
     path = _cache_file(source, options, architecture)
     if path is not None:

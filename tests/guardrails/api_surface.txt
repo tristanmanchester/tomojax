@@ -484,7 +484,7 @@ class tomojax.progress.Resumed(task: 'int', time: 'float') -> None
 class tomojax.progress.Started(
         task: 'int',
         parent: 'int | None',
-        name: '_Name',
+        name: 'TaskName',
         label: 'str',
         total: 'int | None',
         unit: 'str',

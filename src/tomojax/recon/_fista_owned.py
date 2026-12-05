@@ -246,7 +246,7 @@ def _refine(
     value = losses[-1] if losses else jnp.float32(0)
     for _step in range(len(losses), cfg.iterations):
         progress.check_canceled()
-        with progress.preparing("first fista update", _step - (first_value is not None)):
+        with progress.preparing("first_fista_update", _step - (first_value is not None)):
             residual = _residual(grid, detector, data, z, runtime)
             value = 0.5 * jnp.vdot(residual, residual).real
             residual.block_until_ready()
@@ -289,7 +289,7 @@ def run_owned_fista(
     data = jnp.asarray(projections)
     with checkpoint.loop() as saves:
         if saves.saved is None:
-            with progress.preparing("initialize fista"):
+            with progress.preparing("initialize_fista"):
                 x, first_value, limit = _zero_start(grid, detector, data, runtime)
         else:  # the saved iterates replace these
             x, first_value = jnp.zeros((), jnp.float32), None
