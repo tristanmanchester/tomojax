@@ -23,7 +23,7 @@ from tomojax.core.cuda_types import CuPyValue
 from tomojax.core.geometry.cone import cone_parts
 from tomojax.core.host_volume import host_array
 from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, grid_volume_origin
-from tomojax.geometry.coverage import scan_outer_edge
+from tomojax.geometry.coverage import group_repeats, scan_outer_edge
 
 from ._continuation import Continuation
 from ._exterior_fit import CompletedRows, fitted_columns, view_poses, view_stride
@@ -222,7 +222,12 @@ class _Sampling:
             full[i : i + batch, :, 2 * d.nu :] = rhs
         return CompletedRows(full, unseen[:, None, :], support)
 
-    def exterior(self, volume: Float32Array, grid: Grid) -> Float32Array:
+    def exterior(
+        self, volume: Float32Array, grid: Grid, poses: Float32Array, *, opposite_rays: bool
+    ) -> Float32Array:
+        """Exterior attenuation at the in-plane resolution of the fitted orbit."""
+        from scipy.ndimage import gaussian_filter
+
         wide = self.grid
         fractions: list[Float64Array] = []
         for axis, (n, step, count, pitch) in enumerate(
@@ -240,8 +245,40 @@ class _Sampling:
                 cells - step / 2, lower
             )
             fractions.append(np.clip(overlap / step, 0, 1))
-        inside: Float64Array = fractions[1][:, None] * fractions[0]
-        return volume * (1 - inside.astype(np.float32))
+        fraction = np.multiply.outer(fractions[1], fractions[0], dtype=np.float32)
+        np.subtract(1, fraction, out=fraction)
+        outside = volume * fraction
+
+        # At spatial frequency f, adjacent Fourier slices are f Δθ apart.
+        # Across a field of diameter D, their Nyquist limit is f = 1/(D Δθ).
+        # The corresponding sample pitch is D Δθ / 2. Linear interpolation
+        # at that pitch has variance pitch^2/6 in each in-plane direction.
+        # Opposing axial parallel views cover one direction when both sides of
+        # the panel contribute. A one-sided continuation needs a full turn.
+        ray = poses[:, 1, :3]
+        periods = 2 if opposite_rays and np.all(np.abs(ray[:, 2]) < 1e-6) else 1
+        angles, _, _ = group_repeats(periods * np.arctan2(ray[:, 0], ray[:, 1]))
+        angles.sort()
+        angle_step = float(np.median(np.diff(angles, append=angles[0] + 2 * np.pi))) / periods
+        diameter = max(wide.nx * wide.vx, wide.ny * wide.vy)
+        pitch = diameter * angle_step / 2
+        # The auxiliary voxels already have linear interpolation footprints.
+        # Add only the variance missing at the scan's angular resolution.
+        sigma = tuple(
+            math.sqrt(max(0.0, (pitch / step) ** 2 - 1) / 6) for step in (wide.vy, wide.vx)
+        )
+        # Exchange attenuation only between exterior cell fractions. Weight
+        # falling inside the box stays at its original cell. The symmetric
+        # average preserves both constant attenuation and total exterior mass.
+        retained = gaussian_filter(fraction, sigma, mode="constant")
+        np.subtract(1, retained, out=retained)
+        work = np.empty_like(fraction)
+        for estimate, density in zip(outside, volume, strict=True):
+            gaussian_filter(estimate, sigma, output=estimate, mode="constant")
+            np.multiply(retained, density, out=work)
+            np.add(estimate, work, out=estimate)
+            np.multiply(estimate, fraction, out=estimate)
+        return outside
 
 
 def storage(
@@ -284,7 +321,10 @@ def storage(
         support = 3 * d.nu if scan_outer_edge(geometry, d) is not None else 0
     else:
         support = d.nv * 3 * d.nu if oblique.full_turn else 0
-    host = full_data + completed + completed // 3 + 3 * volume + 4 * images + mask + support
+    # In-plane smoothing uses two float32 weight planes and one work plane
+    # beside the fitted and exterior volumes.
+    fit = max(3 * volume, 2 * volume + 12 * wide.nx * wide.ny)
+    host = full_data + completed + completed // 3 + fit + 4 * images + mask + support
     fitted_shape = (len(range(0, views, view_stride(geometry, wide))), *shape[1:])
     device = max(resident_bytes(wide, fitted_shape), project)
     return host, device + (full_data if turns else 0)
@@ -667,7 +707,9 @@ def _model(
     scale = np.divide(mass, predicted, out=np.zeros_like(mass), where=predicted > 0)
     if not scale.any():
         return
-    outside = sample.exterior(volume, grid)
+    fitted = poses[:: view_stride(geometry, wide)]
+    opposite = completed.support is None and cone_parts(geometry, detector) is None
+    outside = sample.exterior(volume, grid, fitted, opposite_rays=opposite)
     # A coarsened z lattice interpolates the edge row through a half-cell
     # beyond its end centers. At native z sampling the known grid extent
     # already defines the footprint, including diverging cone rays.

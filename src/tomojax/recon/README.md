@@ -240,7 +240,11 @@ The numerical primitives fit the data they receive, and `tj.reconstruct` handles
 For iterative reconstruction a coarse fit to the completed rows estimates the
 exterior contribution to each measured ray (skipped when the detector edges are
 zero or every extended ray intersects the grid). Its amplitude comes from
-continued rays that miss the entire output grid. CGLS, SIRT, FISTA, and SPDHG
+continued rays that miss the entire output grid. With few views, the fit can put
+a lattice into this exterior estimate. Before projecting it onto the measured
+rays, TomoJAX averages the exterior attenuation at the in-plane resolution set
+by the spacing of the fitted views. Material moves only between exterior cells
+in the same plane, preserving their total attenuation. CGLS, SIRT, FISTA, and SPDHG
 subtract this background from private measurements. MLEM includes the
 nonnegative background in its Poisson mean; its subset update uses the share of
 that mean produced inside the grid to minimize a separable likelihood bound.

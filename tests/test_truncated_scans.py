@@ -93,6 +93,34 @@ def test_iterative_fit_recovers_the_attenuation_and_flat_interior(scan_factory, 
     np.testing.assert_array_equal(scan.projections, original)
 
 
+def test_sparse_views_preserve_the_flat_material_between_pores() -> None:
+    width = 96
+    scan = _parallel(radius=1.7, width=width, rows=1, views=25)
+    u = _columns(width)
+    angles = np.deg2rad(scan.angles)[:, None]
+    x, y = np.meshgrid(u, u)
+    # A homogeneous carrier extends outside the reconstruction. A disk and
+    # two pores lie entirely inside it. Each disk projects to its exact chord.
+    data = np.asarray(scan.projections).copy()
+    contrast = 0.1
+    flat = np.hypot(x - 0.05, y - 0.12) < 0.57
+    for cx, cy, radius, value in (
+        (0.05, 0.12, 0.65, contrast),
+        (0.34, -0.08, 0.12, -0.075),
+        (-0.28, 0.2, 0.08, -0.065),
+    ):
+        distance = u - cx * np.cos(angles) + cy * np.sin(angles)
+        data[:, 0] += 2 * value * np.sqrt(np.maximum(radius**2 - distance**2, 0))
+        if value < 0:
+            flat &= np.hypot(x - cx, y - cy) > radius + 0.05
+    result = tj.reconstruct(tj.Scan(data, scan.geometry), "fista")
+    recovered = np.asarray(result.volume)[0, flat]
+    # The known material should be flat to 2% of the disk's contrast and
+    # preserve its level even though the carrier continues past the detector.
+    assert recovered.std() < 0.02 * contrast
+    assert recovered.mean() == pytest.approx(MU + contrast, abs=0.04 * contrast)
+
+
 @pytest.mark.parametrize("method", ["cgls", "fista"])
 def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     import jax
