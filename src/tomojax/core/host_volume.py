@@ -564,19 +564,19 @@ def _mapped_file_stat(bounds: str, backing: mmap.mmap | None) -> os.stat_result 
     found = None
     for fd in Path("/proc/self/fd").iterdir():
         try:
-            candidate = fd.readlink()
+            if fd.readlink() != name:
+                continue
+            # Recheck the name after pinning the slot: another thread can reuse
+            # it. Closing an O_PATH handle preserves the process's record locks.
+            pinned = os.open(fd, os.O_PATH)
         except FileNotFoundError:
-            continue  # A directory scan can list its own already-closed descriptor.
-        if candidate != name:
             continue
-        # Pin the candidate while checking its name and its filesystem identity.
-        copy = os.dup(int(fd.name))
         try:
-            if Path(f"/proc/self/fd/{copy}").readlink() != name:
-                return None
-            stat = os.fstat(copy)
+            if Path(f"/proc/self/fd/{pinned}").readlink() != name:
+                continue
+            stat = os.fstat(pinned)
         finally:
-            os.close(copy)
+            os.close(pinned)
         if found is not None and not os.path.samestat(found, stat):
             return None  # Distinct open generations can have the same deleted name.
         found = stat

@@ -1,8 +1,12 @@
 """Reconstruction respects the backing storage of its input and caller-owned output."""
 
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import mmap
 import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 import h5py
@@ -40,6 +44,55 @@ def storage_directory(tmp_path, request):
                 yield Path(temporary)
             return
     pytest.skip("set SCRATCH to a second writable filesystem for alias checks")
+
+
+@pytest.mark.skipif(not Path("/proc/self/map_files").is_dir(), reason="requires Linux procfs")
+def test_concurrent_slabs_identify_the_open_memmap(tmp_path, monkeypatch):
+    from tomojax.core.host_volume import file_identity
+
+    path = tmp_path / "out.npy"
+    out = np.lib.format.open_memmap(path, mode="w+", dtype=np.float32, shape=(8, 64, 64))
+    opened = path.stat()
+    original = path.rename(tmp_path / "original.npy")
+    path.touch()  # Looking up the output by its original name would identify the wrong inode.
+
+    # Exercise the descriptor scan even on a runner allowed to stat map_files directly.
+    stat = Path.stat
+
+    def unprivileged_stat(entry, *args, **kwargs):
+        if entry.parent == Path("/proc/self/map_files"):
+            raise PermissionError(entry)
+        return stat(entry, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", unprivileged_stat)
+
+    def slab_identity(i):
+        first = i % len(out)
+        return file_identity(out[first : first + 1])
+
+    with original.open("rb+") as locked:
+        fcntl.lockf(locked, fcntl.LOCK_EX)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert set(pool.map(slab_identity, range(2500))) == {(opened.st_dev, opened.st_ino)}
+
+        # Only a different process can tell if looking up the identity dropped our lock.
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """import fcntl, sys
+with open(sys.argv[1], "rb+") as f:
+    try:
+        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        sys.exit("the mapped file lost its lock")
+""",
+                original,
+            ],
+            check=True,
+        )
 
 
 @storage_layouts("mapped_view", "recast_view", "python_mmap", "unnamed_map", "unverifiable_map")
