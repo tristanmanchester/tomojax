@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import tomojax as tj
+from tomojax.wire.progress import CORRECTION_TASKS
 
 from .worker_process import command as worker_command
 
@@ -1184,7 +1185,7 @@ def test_validate_open_only_reads_calibration_metadata(tmp_path, monkeypatch):
 
     assert run().details["geometry"]["views"] == 1
     assert reads == []
-    assert not any(getattr(e, "name", None) in ("load", "correction") for e in events)
+    assert not any(getattr(e, "name", None) in {"load", *CORRECTION_TASKS} for e in events)
     save_dataset(path, _labeled_dataset([4, 2], [0, 2]))
     with pytest.raises(ValueError, match="No flat"):
         run()
@@ -1297,7 +1298,7 @@ def test_projection_dry_run_reads_only_layout(tmp_path, monkeypatch, forward):
     events = []
     admitted(op.Validate(operation), None, Stage(tmp_path), None, event=events.append)
     assert not geometry_reads and not operand_reads
-    assert not any(getattr(e, "name", None) in ("load", "correction") for e in events)
+    assert not any(getattr(e, "name", None) in {"load", *CORRECTION_TASKS} for e in events)
 
 
 def test_worker_inventory_reports_the_migration_for_an_rc6_file(worker, tmp_path):

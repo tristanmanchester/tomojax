@@ -586,7 +586,7 @@ def _accumulate(
                     batch = pending.result()
                     if index + 1 < len(starts):
                         pending = copier.submit(read, starts[index + 1])
-                    with progress.preparing("dispatch cone backprojection", index):
+                    with progress.preparing("dispatch_cone_backprojection", index):
                         out = _fdk_batch(
                             batch,
                             start,

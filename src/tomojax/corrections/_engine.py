@@ -599,11 +599,13 @@ def correct_view_batches(
         *(("binned",) if settings.get("factor", 1) > 1 else ()),
     )
     with (
-        correction_group(parts, range(0, views, batch), "view batches", run_devices()),
+        correction_group(
+            "correct_raw_frames", parts, range(0, views, batch), "view batches", run_devices()
+        ),
         HostCopies() as copies,
         closing(read()) as batches,
     ):
-        return spread(batches, work, found=3, unit="view batches", preparing="correct view batch")
+        return spread(batches, work, found=3, unit="view batches", preparing="correct_view_batch")
 
 
 def counts_size(counts: CalibrationFrames) -> int:
@@ -623,7 +625,9 @@ def log_batches(
             upload_host(values, current_device()), epsilon=epsilon, line_steps=steps
         )
 
-    tally = correct_host_views(out, out, batch, run, parts=("log", *steps), found=2)
+    tally = correct_host_views(
+        out, out, batch, run, parts=("log", *steps), name="log_transmission", found=2
+    )
     reject_nonfinite(int(tally[1]), 0, views)
     return out, tally
 
@@ -814,7 +818,7 @@ def _binned(
     batch = views_per_batch or max(1, min(views, _BATCH_BYTES // (4 * rows * cols)))
     binned = allocate((views, rows // factor, cols // factor))
     starts = range(0, views, batch)
-    with progress.task("correction", "binned", len(starts), "view batches"):
+    with progress.task("bin_projections", "binned", len(starts), "view batches"):
         progress.placed(("cpu:0",))
         for start in starts:
             progress.check_canceled()
@@ -875,7 +879,7 @@ def apply_steps(
             def apply(values: np.ndarray, run: tuple[Step, ...] = run) -> tuple[jax.Array]:
                 return (_apply(run, upload_host(values, current_device())),)
 
-            _ = correct_host_views(out, out, batch, apply, parts=run)
+            _ = correct_host_views(out, out, batch, apply, parts=run, name="correct_projections")
             records.extend(s.record() for s in run)
             i = j
     return out, kept, tuple(records)
@@ -899,7 +903,7 @@ def _whole_rows(out: HostStack, step: Step, views_per_batch: int | None) -> None
         return (step.apply_fit(upload_host(values, device), on_device(device)),)
 
     batch = views_per_batch or frame_batch_size(views, rows, cols, (step,))
-    _ = correct_host_views(out, out, batch, apply, parts=(step,))
+    _ = correct_host_views(out, out, batch, apply, parts=(step,), name="apply_row_corrections")
 
 
 @partial(jax.jit, static_argnames=("steps",))

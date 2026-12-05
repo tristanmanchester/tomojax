@@ -9,6 +9,8 @@
 - `tj.inspect` reports `loading.length_unit` as `mm` for a raw acquisition that records its pixel size, the unit it loads in.
 - An agent's click takes the focus the way a person's click does, so closing a step after naming one of its ways no longer leaves a focus ring on **Add a step**.
 - Ring correction uses opposed measurements in a partial parallel scan to recover isolated detector errors that can leave an arc through the specimen.
+- Activity and the status line word every stage TomoJAX reports, from correcting the frames to preparing the GPU code, calibrating FISTA and each alignment update ("Fitting the centre, shifts and tilt", "At half resolution", "Update 5"), and never show the engine's own name for a stage.
+- Worker and CLI progress now identifies the correction pass, solver setup or first computation in progress. Clients can distinguish holding projections from fitting flat weights and planning a Fourier transform from running it.
 
 - Iterative reconstruction with few views now limits the detail in its estimate of material outside the grid. This removes a diagonal lattice that obscured pores in FISTA-TV reconstructions.
 
@@ -37,6 +39,7 @@
 - **Overview**'s **Run** in the queue sends scans that belong to no series; before, every such run failed at once with "invalid type: null, expected a string".
 - **Overview** shows a dash where a scan's recipe makes no result of that column, counts each scan's results from its own recipe, and says when what is left is still being made.
 - Lengths read in the prefix people use: voxels of 0.54 µm, a 20 µm scale bar and slice positions in the pixels' unit, in place of 5.400e-4 mm.
+- A run you stop reads **You stopped this run**; "Slurm cancelled the job" is kept for cancellations you didn't make.
 - Before TomoJAX has read a scan's file, **What was read** says the geometry in the file is not read yet and selects no geometry, and a geometry shown there is never saved as your choice. Before, a new remote project could save Parallel for a file that records none, and **Run** started without asking.
 - **Retry job** on a failed run resubmits the run's whole recipe under the new job. Before, it sent the recipe's run with no steps, and the worker refused it.
 - Disk estimates on **Overview** and a result's **Run the whole scan like this** count the recipe's binning, crop and view selection: an 8×-binned whole scan of 2560 × 2160 frames is about 111 MB, not 57 GB.

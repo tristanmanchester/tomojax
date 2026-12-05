@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::protocol::Progress;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricDefinition {
@@ -173,58 +174,91 @@ impl TaskProgress {
             .map(|total| (self.done as f64 / total as f64).clamp(0., 1.) as f32)
     }
     /// What the task is doing, in Studio's words, from the engine's name for it. A
-    /// reconstruction reads as its method is written ("SIRT", not "sirt"); a task Studio
-    /// has no words for yet shows the engine's own label.
-    pub fn title(&self) -> &str {
-        match self.name.as_str() {
-            "correction" => "Correcting the frames",
-            "load" => "Reading the frames",
-            "prepare" => "Preparing",
-            "image" => "Making a first image",
+    /// reconstruction reads as its method is written ("SIRT", not "sirt"), an alignment as
+    /// what it fits, and a stage of a Python script's own as the label the script gave it.
+    pub fn title(&self) -> Cow<'_, str> {
+        let words = match self.name.as_str() {
+            // Corrections, each pass of which can apply several recipe steps.
+            "correct_raw_frames" => "Correcting the frames",
+            "correct_projections" => "Correcting the projections",
+            "log_transmission" => "Converting to line integrals",
+            "fit_flat_weights" => "Fitting the flat fields",
+            "fit_row_corrections" => "Fitting the detector row corrections",
+            "apply_row_corrections" => "Correcting the detector rows",
+            "measure_view_statistics" => "Measuring each view",
+            "copy_kept_views" => "Keeping the chosen views",
+            "bin_projections" => "Binning the projections",
+            "hold_corrected_projections" => "Holding the corrected projections",
+            "central_sinograms" => "Making the central sinograms",
+            // Getting ready: the first batch of a pass, compiling and first dispatches.
+            "correct_view_batch" => "Correcting the first views",
+            "view_statistics" => "Measuring the first views",
+            "fit_detector_rows" => "Fitting the first detector rows",
+            "compile_cuda_kernel" | "compile_alignment_workspace" | "compile_spdhg_updates" => {
+                "Preparing the GPU code"
+            }
+            "plan_fourier_transform" => "Planning the Fourier transform",
+            "calibrate_axial_fista" => "Calibrating FISTA",
+            "reconstruct_axial_bands" => "FISTA, band by band",
+            "estimate_exterior_projection" => "Estimating the sample outside the volume",
+            "initialize_solver" | "initialize_cgls" | "initialize_fista" => "Setting up the solver",
+            "first_update" | "first_cgls_update" | "first_fista_update" => {
+                "Running the first update"
+            }
+            "dispatch_projector" => "Starting the projector",
+            "dispatch_adjoint" | "dispatch_backprojection" | "dispatch_cone_backprojection" => {
+                "Starting the backprojector"
+            }
+            "dispatch_filtered_backprojection" => "Starting FBP",
+            "dispatch_fourier_transform" => "Starting the Fourier transform",
+            // Alignment.
+            "align" => return Cow::Owned(fitting(&self.label)),
+            "level" => return Cow::Owned(resolution(&self.label)),
+            "image" | "initial_image_update" => "Making a first image",
+            "opposite-views" => "Matching opposite views",
             "refine" => "Refining the alignment",
-            "solve" | "linearize" | "line_search" => "Aligning",
+            "step" => return Cow::Owned(numbered("Update", &self.label)),
+            "linearize" => "Measuring how the image and poses change",
+            "solve" => "Solving for the image and poses",
+            "line_search" => "Testing the update size",
+            "retry" => return Cow::Owned(numbered("Trying a smaller update", &self.label)),
+            "check_convergence" => "Checking whether it has settled",
+            // Reading, writing and the rest.
+            "inspect" => "Reading the file's header",
+            "metadata" => "Reading the file's description",
+            "load" => "Reading the frames",
+            "estimate_region" => "Finding the sample",
+            "simulate" => "Simulating",
             "project" => "Projecting",
             "backproject" => "Backprojecting",
-            // A reconstruction reads as its method, whatever else its label says.
+            "save" | "write" => "Saving",
+            "export" => "Exporting",
+            "copy" => "Copying",
             "reconstruct" => {
                 let label = self.label.to_lowercase();
-                [
-                    ("fbp", "FBP"),
-                    ("fdk", "FDK"),
-                    ("sirt", "SIRT"),
-                    ("mlem", "MLEM"),
-                    ("cgls", "CGLS"),
-                    ("fista", "FISTA"),
-                    ("spdhg", "SPDHG"),
-                    ("fourier", "Fourier"),
-                ]
-                .into_iter()
-                .find(|(method, _)| {
-                    label
-                        .split(|c: char| !c.is_alphanumeric())
-                        .any(|w| w == *method)
-                })
-                .map_or("Reconstructing", |(_, name)| name)
+                METHODS
+                    .into_iter()
+                    .find(|(method, _)| {
+                        label
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|w| w == *method)
+                    })
+                    .map_or("Reconstructing", |(_, name)| name)
             }
-            _ => {
+            // A Python script's own stage reads as the label it gave.
+            name => {
                 let text = if self.label.is_empty() {
-                    &self.name
+                    name
                 } else {
                     &self.label
                 };
-                match text.as_str() {
-                    "fbp" => "FBP",
-                    "fdk" => "FDK",
-                    "sirt" => "SIRT",
-                    "mlem" => "MLEM",
-                    "cgls" => "CGLS",
-                    "fista" => "FISTA",
-                    "spdhg" => "SPDHG",
-                    "fourier" => "Fourier",
-                    text => text,
-                }
+                return match METHODS.into_iter().find(|(method, _)| *method == text) {
+                    Some((_, method)) => Cow::Borrowed(method),
+                    None => Cow::Owned(sentence(&text.replace('_', " "))),
+                };
             }
-        }
+        };
+        Cow::Borrowed(words)
     }
 
     /// What the task counts, in plain words: the pieces the engine splits work into read
@@ -235,6 +269,80 @@ impl TaskProgress {
             unit => unit,
         }
     }
+}
+
+/// Reconstruction methods as their names are written.
+const METHODS: [(&str, &str); 8] = [
+    ("fbp", "FBP"),
+    ("fdk", "FDK"),
+    ("sirt", "SIRT"),
+    ("mlem", "MLEM"),
+    ("cgls", "CGLS"),
+    ("fista", "FISTA"),
+    ("spdhg", "SPDHG"),
+    ("fourier", "Fourier"),
+];
+
+/// An alignment from the engine's list of what it fits: `center, translations, tilt` reads
+/// "Fitting the centre, shifts and tilt".
+fn fitting(label: &str) -> String {
+    let parts: Vec<&str> = label
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| match part {
+            "center" => "the centre",
+            "translations" => "shifts",
+            "rotations" => "rotations",
+            "tilt" => "tilt",
+            "roll" => "roll",
+            // The method's name, or anything else, is not something it fits.
+            _ => "",
+        })
+        .filter(|part| !part.is_empty())
+        .collect();
+    match parts.as_slice() {
+        [] => "Aligning".into(),
+        [one] => format!("Fitting {one}"),
+        [rest @ .., last] => format!("Fitting {} and {last}", rest.join(", ")),
+    }
+}
+
+/// An alignment level from `resolution 1/N`: "At full resolution", "At half resolution",
+/// "At 1/4 resolution".
+fn resolution(label: &str) -> String {
+    match label
+        .rsplit('/')
+        .next()
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        Some(1) => "At full resolution".into(),
+        Some(2) => "At half resolution".into(),
+        Some(n) => format!("At 1/{n} resolution"),
+        None => "At a coarser resolution".into(),
+    }
+}
+
+/// Words followed by the number at the end of the engine's label: `Gauss-Newton step 5`
+/// reads "Update 5".
+fn numbered(words: &str, label: &str) -> String {
+    match label
+        .rsplit(' ')
+        .next()
+        .filter(|n| n.parse::<u32>().is_ok())
+    {
+        Some(n) => format!("{words} {n}"),
+        None => words.into(),
+    }
+}
+
+/// Text with its first letter capitalised, as a status line starts.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -625,10 +733,57 @@ mod words {
             task("reconstruct", "something new", "").title(),
             "Reconstructing"
         );
-        let hold = task("correction", "hold corrected projections", "held batches");
-        assert_eq!(
-            (hold.title(), hold.unit_words()),
-            ("Correcting the frames", "parts")
+        let hold = task(
+            "hold_corrected_projections",
+            "hold corrected projections",
+            "held batches",
         );
+        assert_eq!(
+            (hold.title().as_ref(), hold.unit_words()),
+            ("Holding the corrected projections", "parts")
+        );
+        assert_eq!(
+            task("align", "center, translations, tilt", "fit").title(),
+            "Fitting the centre, shifts and tilt"
+        );
+        assert_eq!(task("align", "center", "fit").title(), "Fitting the centre");
+        assert_eq!(
+            task("level", "resolution 1/2", "steps").title(),
+            "At half resolution"
+        );
+        assert_eq!(task("step", "Gauss-Newton step 5", "").title(), "Update 5");
+        // A Python script's own stage reads as the label it gave.
+        assert_eq!(task("my_filter", "", "").title(), "My filter");
+        assert_eq!(
+            task("my_filter", "smoothing the rows", "").title(),
+            "Smoothing the rows"
+        );
+    }
+
+    /// Every stage the engine's progress schema names reads in Studio's words, never as
+    /// the engine's identifier or its label.
+    #[test]
+    fn every_stage_the_engine_names_has_studios_words() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../docs/protocol/progress.schema.json"
+        ))
+        .unwrap();
+        let names: Vec<&str> = schema["$defs"]["Started"]["properties"]["name"]["anyOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|choice| choice["enum"].as_array())
+            .flatten()
+            .filter_map(|name| name.as_str())
+            .collect();
+        assert!(names.len() > 40, "{names:?}");
+        for name in names {
+            let label = "an-engine-label";
+            let title = task(name, label, "").title().into_owned();
+            assert!(
+                !title.contains(label) && title != name && !title.contains('_'),
+                "{name} reads {title:?}"
+            );
+        }
     }
 }

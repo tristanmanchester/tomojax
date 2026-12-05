@@ -22,6 +22,7 @@ from tomojax.recon import CGLSConfig, cgls
 
 # check-public-imports: allow-private
 from tomojax.recon._cgls_jax import _operators, _run_cgls, _solve, _solve_initial
+from tomojax.wire.progress import PREPARATION_TASKS
 
 
 @pytest.mark.numerical
@@ -190,7 +191,7 @@ def test_changed_data_geometry_and_budget_reuse_compiled_solver():
 
     def observe(event):
         assert get_ident() == owner
-        if isinstance(event, progress.Started) and event.name == "prepare":
+        if isinstance(event, progress.Started) and event.name in PREPARATION_TASKS:
             assert event.total is None and event.unit == ""
             labels.append(event.label)
 

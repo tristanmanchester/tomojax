@@ -564,7 +564,7 @@ def _host_batches(
             start = index * b
             current = pending
             # Dispatch is asynchronous: read and transfer the next batch while this one runs.
-            with progress.preparing("dispatch filtered backprojection", start):
+            with progress.preparing("dispatch_filtered_backprojection", start):
                 accum = _fbp_accumulate_batch(
                     accum,
                     *current,

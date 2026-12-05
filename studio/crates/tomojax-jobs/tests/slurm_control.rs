@@ -110,6 +110,8 @@ fn a_reconnecting_poller_withdraws_only_the_lost_submission() {
         assert!(Instant::now() < until);
         thread::sleep(Duration::from_millis(20));
     }
+    // The person asked for the cancel, so the run says they stopped it, not Slurm.
+    assert_eq!(status(&dir).unwrap()["detail"], "You stopped this run");
     fs::write(root.join("100/name"), "unrelated").unwrap();
     fs::write(root.join("100/state"), "RUNNING").unwrap();
     fs::remove_file(root.join("100/cancel")).unwrap();

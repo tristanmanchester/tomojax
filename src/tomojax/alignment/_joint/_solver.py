@@ -515,7 +515,7 @@ class _Level:
         start_chunk, next_chunk = into_buffer(first), into_buffer(advance)
         state = None
         for low, high in progress.chunks(iterations):
-            with progress.preparing("initial image update", max(0, low - 1)):
+            with progress.preparing("initial_image_update", max(0, low - 1)):
                 state = (
                     start_chunk(self.stacks["x"], high, *args)
                     if state is None
@@ -711,7 +711,7 @@ class _Level:
         dc = -poses(prior.solve, factor, common, k.gp + jadx)
         return _Proposal(dx, dc, r, jadx, bdx, linear_step)
 
-    @progress.task("solve", "Check convergence", None, "")
+    @progress.task("check_convergence", "Check convergence", None, "")
     def proposal(
         self, x: jax.Array, c: jax.Array, linear: _Linearization, lm: float, pose_weight: PoseWeight
     ) -> float | None:

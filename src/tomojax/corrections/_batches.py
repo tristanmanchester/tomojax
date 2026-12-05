@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from tomojax._data import FrameStack
     from tomojax._typed_arrays import Device
+    from tomojax.wire.progress import CorrectionName
 
     from ._fields import CalibrationFrames
     from ._steps import Step
@@ -93,6 +94,7 @@ def bands(extent: int, parts: int) -> list[slice[int, int, None]]:
 
 @contextmanager
 def correction_group(
+    name: CorrectionName,
     parts: Sequence[str | Step],
     batches: range,
     unit: str,
@@ -103,7 +105,7 @@ def correction_group(
     ``devices`` defaults to the current device.
     """
     label = ", ".join(p if isinstance(p, str) else step_name(p) for p in parts)
-    with progress.task("correction", label, len(batches), unit):
+    with progress.task(name, label, len(batches), unit):
         announce(devices)
         yield
 

@@ -433,7 +433,8 @@ impl Reading {
         let task = telemetry.current().filter(|t| t.state.active());
         let step = script.running_step(telemetry);
         // A task that only repeats its step's words ("Aligning · Aligning") adds nothing.
-        let task = task.map(|t| t.title()).filter(|title| Some(*title) != step);
+        let task = task.map(|t| t.title());
+        let task = task.as_deref().filter(|title| Some(*title) != step);
         let parts: Vec<&str> = [step, task, Some(self.detail.as_str())]
             .into_iter()
             .flatten()

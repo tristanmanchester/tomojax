@@ -400,7 +400,7 @@ def temporaries(compiled: Wrapped, *args: object) -> int:
 
     The compile is the one its calls with arguments of the same shapes then reuse.
     """
-    with progress.preparing("compile alignment workspace"):
+    with progress.preparing("compile_alignment_workspace"):
         analysis = compiled.lower(*args).compile().memory_analysis()
     if analysis is None:
         raise RuntimeError(f"no memory analysis on {jax.default_backend()}: cannot plan a level")

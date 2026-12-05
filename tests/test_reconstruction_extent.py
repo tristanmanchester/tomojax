@@ -177,6 +177,10 @@ def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_r
     events = []
     with progress.watch(events.append, previews=True):
         trial = tj.reconstruct(scan, "fista", config=config, slices=selection)
+    starts = [event for event in events if isinstance(event, progress.Started)]
+    (owner,) = [event for event in starts if event.name == "reconstruct_axial_bands"]
+    assert owner.unit == "bands" and owner.total == len(trial.info["slab_stopping"])
+    assert any(event.name == "reconstruct" and event.parent == owner.task for event in starts)
     assert len(reads) < depth and min(reads) < selection.start and max(reads) > selection.stop
     assert trial.info["lipschitz"] == pytest.approx(expected.info["lipschitz"])
     assert trial.info["effective_tv_weight"] == pytest.approx(expected.info["effective_tv_weight"])

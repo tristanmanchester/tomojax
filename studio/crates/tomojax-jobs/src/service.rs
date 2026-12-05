@@ -439,18 +439,15 @@ pub fn status(dir: &Path) -> io::Result<Value> {
             && let Some(err) = optional(fs::read(dir.join("submission-error.json")))?
         {
             serde_json::from_slice(&err)?
+        } else if state == State::Canceled && after.cancel {
+            // Stopped at the person's request; Slurm's word is for cancellations they didn't make.
+            "You stopped this run".into()
         } else if state == State::Running
             && (finishing
                 || report.account == Account::Finished
                 || after.end == Some(Outcome::Completed))
         {
-            // The job's node writes its records to a shared filesystem, which can show them
-            // on the machine this worker runs on a minute or more later.
-            let host = crate::script::host();
-            let machine = host.split('.').next().unwrap_or(&host);
-            format!(
-                "finished; waiting for its result files to show in the job folder on {machine}, which a shared filesystem can take a minute or two to do"
-            )
+            awaiting_files()
         } else {
             warning.unwrap_or(report.detail)
         };
@@ -459,6 +456,16 @@ pub fn status(dir: &Path) -> io::Result<Value> {
             "resources":claim.as_ref().and_then(|c|c.resources.as_ref()),"launcher":claim.as_ref().map(|c|c.launcher),"job_name":claim.as_ref().map(|c|&c.name),"detail":detail}),
         );
     }
+}
+
+/// A finished job whose records have yet to show: its node writes them to a shared
+/// filesystem, which can show them on the machine this worker runs on a minute or more later.
+fn awaiting_files() -> String {
+    let host = crate::script::host();
+    let machine = host.split('.').next().unwrap_or(&host);
+    format!(
+        "finished; waiting for its result files to show in the job folder on {machine}, which a shared filesystem can take a minute or two to do"
+    )
 }
 
 /// How long ago this worker first saw the job at `dir` gone from the scheduler with no
