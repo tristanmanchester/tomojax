@@ -218,11 +218,7 @@ pub(super) fn scale_bar(
         .into_iter()
         .map(|v| v * decade)
         .find(|v| *v <= target)?;
-    let caption = format!(
-        "{} {}",
-        super::super::compact_number(length),
-        super::super::unit_name(&axis.unit)
-    );
+    let caption = super::super::length(length, &axis.unit);
     Some(
         col()
             .key(format!("scale-bar-{mark}"))

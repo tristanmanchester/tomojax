@@ -206,18 +206,18 @@ fn details(state: &AppState, asset: &AssetView) -> Vec<String> {
         );
     }
     if let Some([x, y, z]) = asset.voxel_pitch {
+        let (scale, unit) = crate::ui::format::length_scale(x.max(y).max(z), &asset.units);
         let pitch = if x == y && y == z {
-            compact_number(x)
+            compact_number(x * scale)
         } else {
             format!(
                 "{} × {} × {}",
-                compact_number(x),
-                compact_number(y),
-                compact_number(z)
+                compact_number(x * scale),
+                compact_number(y * scale),
+                compact_number(z * scale)
             )
         };
         // "128 × 128 × 128 voxels of 1 mm": the grid and its pitch read as one fact.
-        let unit = unit_name(&asset.units);
         match details.last_mut() {
             Some(grid) if grid.ends_with(" voxels") => {
                 grid.push_str(&format!(" of {pitch} {unit}"))

@@ -27,7 +27,9 @@ pub enum Command {
         session: bool,
     },
     StageArrayTask {
-        series: String,
+        /// The series the scan belongs to; an Overview run's scans belong to none.
+        #[serde(default)]
+        series: Option<String>,
         directory: PathBuf,
         script: Vec<Value>,
     },
@@ -99,7 +101,9 @@ impl Command {
             } => {
                 let dir = resolve(&directory)?;
                 crate::script::publish_script(&dir, &script)?;
-                crate::series::attach(&dir, &series)?;
+                if let Some(series) = &series {
+                    crate::series::attach(&dir, series)?;
+                }
                 return Ok(json!({"type":"jobs","jobs":[{"directory":dir}]}));
             }
             Self::SubmitArray {

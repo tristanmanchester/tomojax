@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const BUSY: Duration = Duration::from_millis(16);
 const IDLE: Duration = Duration::from_millis(100);
 
-pub(crate) fn run(size: (f32, f32)) -> i32 {
+pub(crate) fn run(size: (f32, f32), scale: f32) -> i32 {
     if let Err(error) = studio_core::connection::process::handle_signals() {
         eprintln!("Studio could not watch for its stop signal: {error}");
         return 1;
@@ -46,7 +46,7 @@ pub(crate) fn run(size: (f32, f32)) -> i32 {
         AppState::init(),
         crate::ui::view,
         size,
-        Env::new(false, 1.),
+        Env::new(false, scale),
         text,
     );
     rt.poll = Some(crate::poll);
@@ -56,7 +56,10 @@ pub(crate) fn run(size: (f32, f32)) -> i32 {
     rt.set_system_reduced_motion(true);
     crate::setup(&mut rt.state, wake);
     rt.state.asking.access = Some(server.access());
-    let (w, h) = (size.0.round() as u32, size.1.round() as u32);
+    let (w, h) = (
+        (size.0 * scale).round() as u32,
+        (size.1 * scale).round() as u32,
+    );
     let target = Offscreen::new(&gpu.device, w, h);
     let mut compositor = AgentCompositor::new(Some(bridge));
     let mut last = Instant::now();

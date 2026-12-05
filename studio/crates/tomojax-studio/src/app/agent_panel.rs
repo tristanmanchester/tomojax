@@ -560,7 +560,7 @@ impl AppState {
 /// The key of the panel's message box.
 pub(crate) const COMPOSER: &str = "agent-message";
 
-fn plural(n: usize, word: &str) -> String {
+pub(crate) fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 

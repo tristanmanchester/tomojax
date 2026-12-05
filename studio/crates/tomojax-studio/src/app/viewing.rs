@@ -565,7 +565,7 @@ impl AppState {
                 let distance = data.distance(pixels[0], pixels[1])?;
                 (
                     "Distance",
-                    format!("{distance:.4} {}", crate::ui::unit_name(&data.axes[0].unit)),
+                    crate::ui::length(distance, &data.axes[0].unit),
                     "Measured between pixel centres".into(),
                 )
             }

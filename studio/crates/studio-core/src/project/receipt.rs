@@ -431,15 +431,14 @@ impl Reading {
         telemetry: &crate::progress::JobProgress,
     ) -> Option<String> {
         let task = telemetry.current().filter(|t| t.state.active());
-        let parts: Vec<&str> = [
-            script.running_step(telemetry),
-            task.map(|t| t.title()),
-            Some(self.detail.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|part| !part.is_empty())
-        .collect();
+        let step = script.running_step(telemetry);
+        // A task that only repeats its step's words ("Aligning · Aligning") adds nothing.
+        let task = task.map(|t| t.title()).filter(|title| Some(*title) != step);
+        let parts: Vec<&str> = [step, task, Some(self.detail.as_str())]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
     /// Take in the page's records: telemetry, the executor's devices and versions, and what

@@ -207,7 +207,10 @@ fn main() {
         std::process::exit(agent::control::main(&args[1..]));
     }
     if args.iter().any(|a| a == "--no-window") {
-        std::process::exit(agent::host::run((1540., 980.)));
+        // The window's size in points and its device scale, as `--snap` takes them.
+        let options = rune::tooling::Args::parse_from(args.clone());
+        let size = options.size.unwrap_or((1540., 980.));
+        std::process::exit(agent::host::run(size, options.scale.unwrap_or(1.)));
     }
     // Asked first: `--help` answers here, and an offscreen run opens no window to need it.
     #[cfg(target_os = "linux")]

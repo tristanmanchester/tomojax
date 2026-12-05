@@ -1406,7 +1406,10 @@ fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     });
     rt.frame(1. / 60.);
     find(&rt, "load-facts");
-    assert_eq!(rt.state.ui.geometry.kind, "parallel");
+    // The file's Parallel is shown, not chosen.
+    assert_eq!(rt.state.ui.geometry.kind, "");
+    let recorded = crate::app::scan_facts::recorded_geometry(&scan(&rt)).map(str::to_owned);
+    assert_eq!(rt.state.ui.geometry.shown(recorded.as_deref()), "parallel");
     click(&mut rt, "geometry-lamino");
     rt.update(|s, _| {
         s.poll();
