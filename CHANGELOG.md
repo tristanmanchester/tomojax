@@ -4,6 +4,8 @@
 
 - After a row-fitted correction such as `Rings()`, joint alignment reads each detector row once to form all working resolutions and collect the noise samples.
 
+- On densely sampled rotations, joint alignment groups nearby exposures to fit the shared image, then fits each measured view against its own projection. The final pose updates share the allocated GPUs.
+
 - Centre fitting on a half turn accounts for attenuation at both detector edges. A smooth specimen that extends beyond the field of view could previously put the fitted axis near the detector edge.
 
 - Joint alignment on full-turn laminography scans measures how far the specimen extends in depth and includes the edge rays that cross it. This brings both wire families of a tilted mesh into focus without specifying a fit grid. If independent layers leave a detector shift ambiguous, the alignment records the motion reference and its estimated uncertainty in pixels.

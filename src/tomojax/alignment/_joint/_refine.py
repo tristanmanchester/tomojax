@@ -149,7 +149,7 @@ def relative_precision(
     return 2 * (reference + variance) / (reference + jnp.maximum(energy, 0) + 2 * variance)
 
 
-class _EdgeObjective:
+class EdgeObjective:
     """Batch-wise filtered residuals and columns; only per-view summaries survive."""
 
     def __init__(self, ops: Operators, smoothing: float) -> None:
@@ -158,7 +158,7 @@ class _EdgeObjective:
         self.stats = jax.jit(self._stats)
         self.value = jax.jit(self._value)
         self.consistency = jax.jit(self._consistency)
-        self.scale = jax.jit(self._scale)
+        self.scales = jax.jit(self.view_scales)
 
     def _batches(self, q: jax.Array) -> IndexedViewBatch:
         return (jnp.arange(self.ops.nb), *self.ops.views(q))
@@ -256,10 +256,10 @@ class _EdgeObjective:
 
         return jax.lax.map(step, self._batches(q)).reshape(-1)[: o.n]
 
-    def _scale(
+    def view_scales(
         self, q: jax.Array, x: jax.Array, y: ArrayStack, precision: ArrayStack | None
     ) -> jax.Array:
-        """Median over views of each view's MAD of the filtered residual."""
+        """Each measured view's MAD before the reduction over the acquisition."""
         x = self.ops.ray_volume(x)
 
         def step(z: IndexedViewBatch) -> jax.Array:
@@ -269,7 +269,7 @@ class _EdgeObjective:
             med = jnp.nanmedian(r, axis=(-1, -2), keepdims=True)
             return MAD_TO_SD * jnp.nanmedian(jnp.abs(r - med), axis=(-1, -2))
 
-        return jnp.nanmedian(jax.lax.map(step, self._batches(q)).reshape(-1)[: self.ops.n])
+        return jax.lax.map(step, self._batches(q)).reshape(-1)[: self.ops.n]
 
 
 @jax.jit
@@ -287,7 +287,7 @@ class _Refinement:
         y: ArrayStack,
         precision: ArrayStack | None,
         prior: MotionPrior,
-        objective: _EdgeObjective,
+        objective: EdgeObjective,
         ops: Operators,
         sigma: float,
         c0: jax.Array,
@@ -301,7 +301,7 @@ class _Refinement:
         q = ops.pad_poses(c0)
         passes = DetectorPasses(ops, y, precision)
         energy = passes.evaluate(self.objective.consistency, q, x)
-        model_sigma = float(self.objective.scale(q, x, y, precision))
+        model_sigma = float(np.nanmedian(np.asarray(self.objective.scales(q, x, y, precision))))
         if not np.isfinite(model_sigma):
             raise ValueError("no finite residual scale for the pose refinement")
         self.delta = max(loss_width * float(sigma), loss_width * model_sigma, 1e-8)
@@ -402,7 +402,7 @@ def refine(
     start = time.perf_counter()
     config = AlignConfig() if config is None else config
     iterations = config.refine_iterations
-    objective = _EdgeObjective(ops, config.refine_smoothing)
+    objective = EdgeObjective(ops, config.refine_smoothing)
     transients = _transients(objective, x, prior, ops, precision)
     reserve = transient_reserve(transients)
     names = ("y", "precision")
@@ -437,7 +437,7 @@ def refine(
 
 
 def _transients(
-    objective: _EdgeObjective,
+    objective: EdgeObjective,
     x: jax.Array,
     prior: MotionPrior,
     ops: Operators,
@@ -455,7 +455,7 @@ def _transients(
         "stats": temporaries(objective.stats, *data, 1.0),
         "value": temporaries(objective.value, *data, 1.0),
         "consistency": temporaries(objective.consistency, *data),
-        "scale": temporaries(objective.scale, *data),
+        "scale": temporaries(objective.scales, *data),
         "summary": temporaries(ops.view_summary, *data),
     }
     if prior.nlocal:
@@ -480,7 +480,7 @@ def _refine(
     y: ArrayStack,
     precision: ArrayStack | None,
     prior: MotionPrior,
-    objective: _EdgeObjective,
+    objective: EdgeObjective,
     *,
     ops: Operators,
     sigma: float,
