@@ -412,42 +412,46 @@ def host_volume(
 
 
 class _WorkFile:
-    """An unlinked temporary file of an array's ``shape``, kept open until its last user goes."""
+    """The open file and allocated byte range of a host array."""
 
-    def __init__(self, directory: Path, shape: tuple[int, ...], size: int) -> None:
-        self.descriptor, self.path = tempfile.mkstemp(dir=directory, prefix="tomojax-")
-        Path(self.path).unlink()
-        self.shape = shape
-        os.ftruncate(self.descriptor, max(1, size))
-        self.close = weakref.finalize(self, os.close, self.descriptor)
+    def __init__(self, descriptor: int, path: str, offset: int, shape: tuple[int, ...]) -> None:
+        self.descriptor, self.path, self.offset, self.shape = descriptor, path, offset, shape
+        self.close = weakref.finalize(self, os.close, descriptor)
 
 
 class WorkArray:
-    """A zeroed C-ordered array in a temporary file, or a window of it, used by position.
+    """A C-ordered file allocation, or a window of it, accessed by byte position.
 
-    A process writing to a file that it also maps writes at less than half the
-    speed on a parallel file system, so a producer fills the file with
-    :func:`store`, reads it with :func:`fetch`, and maps it with :meth:`mapped`
-    when it hands the array on. Indexing with integers and slices gives a window
-    of the same file; nothing is read.
+    A producer fills the file with :func:`store` and reads it with :func:`fetch`.
+    Mapping the file while writes are in progress can more than double write time
+    on a parallel filesystem. :meth:`mapped` opens the NumPy view at handoff.
     """
 
     def __init__(self, file: _WorkFile, layout: np.ndarray, origin: int) -> None:
         self.file, self.layout, self.origin = file, layout, origin
 
     @classmethod
-    def create(cls, shape: tuple[int, ...], directory: Path, dtype: DTypeLike) -> WorkArray:
-        """A zeroed array of ``shape`` in a new unlinked file in ``directory``, which has room."""
+    def from_file(
+        cls, descriptor: int, path: str, offset: int, shape: tuple[int, ...], dtype: DTypeLike
+    ) -> WorkArray:
+        """Take ownership of an open descriptor for an already allocated contiguous array."""
+        file = _WorkFile(descriptor, path, offset, shape)
         dtype = np.dtype(dtype)
-        _require_room(shape, directory, dtype)
-        file = _WorkFile(directory, shape, math.prod(shape) * dtype.itemsize)
-        # Byte offsets without storage: a strided view of one element, never read.
-        # C-order strides; the view of one element is never read.
         strides = tuple(dtype.itemsize * math.prod(shape[i + 1 :]) for i in range(len(shape)))
+        # Only the shape, strides and addresses describe the allocation. Never read this view.
         layout = np.lib.stride_tricks.as_strided(
             np.zeros(1, dtype), shape, strides, writeable=False
         )
         return cls(file, layout, layout.ctypes.data)
+
+    @classmethod
+    def create(cls, shape: tuple[int, ...], directory: Path, dtype: DTypeLike) -> WorkArray:
+        """A zeroed array of ``shape`` in a new unlinked file in ``directory``, which has room."""
+        dtype = np.dtype(dtype)
+        _require_room(shape, directory, dtype)
+        with tempfile.NamedTemporaryFile(dir=directory, prefix="tomojax-") as stream:
+            os.ftruncate(stream.fileno(), max(1, math.prod(shape) * dtype.itemsize))
+            return cls.from_file(os.dup(stream.fileno()), stream.name, 0, shape, dtype)
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -481,23 +485,33 @@ class WorkArray:
     @property
     def offset(self) -> int:
         """The file byte of the window's first element."""
-        return self.layout.ctypes.data - self.origin
+        return self.file.offset + self.layout.ctypes.data - self.origin
+
+    def check_destination(self, source: object) -> None:
+        """Verify the open file is distinct from live scan inputs and mapped projection data."""
+        from tomojax.core.input_files import check_output
+
+        stat = os.fstat(self.file.descriptor)
+        identity = stat.st_dev, stat.st_ino
+        check_output(None, field="out", identity=identity)
+        backing = mapping_owner(source)
+        if backing is not None and file_identity(backing) in (None, identity):
+            raise ValueError("memory-mapped input and output require separate files")
+
+    def blocks(self) -> Iterator[tuple[int, np.ndarray]]:
+        """Read consecutive planes into bounded host buffers, with their starting indices."""
+        depth = max(1, (64 << 20) // max(1, math.prod(self.shape[1:]) * self.dtype.itemsize))
+        for first in range(0, len(self), depth):
+            window = self[first : first + depth]
+            yield first, fetch(window, np.empty(window.shape, self.dtype))
 
     def mapped(self) -> np.memmap:
-        """The whole array, mapped from its file, which stays open while the mapping lives.
-
-        Raises
-        ------
-        ValueError
-            If this is a window rather than the whole array.
-        """
-        if self.offset or self.shape != self.file.shape:
+        """Map the whole allocation when a consumer needs a NumPy view."""
+        if self.offset != self.file.offset or self.shape != self.file.shape:
             raise ValueError("only a whole work array is mapped")
         with os.fdopen(os.dup(self.file.descriptor), "r+b") as handle:
-            array = np.memmap(handle, self.dtype, "r+", shape=self.shape, order="C")
+            array = FileMapping(handle, self.dtype, "r+", offset=self.offset, shape=self.shape)
         array.filename = self.file.path
-        _DESCRIPTORS[id(array)] = os.dup(self.file.descriptor)
-        _ = weakref.finalize(array, _close_descriptor, id(array))
         return array
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -93,6 +94,38 @@ def test_raw_cli_streams_a_checkpointed_volume_without_procfs(tmp_path, capsys, 
     assert actual.info["source"] == str(raw)
     assert actual.info["host_slabs"] and "truncation" in actual.info
     assert not checkpoint.exists()
+
+
+@pytest.mark.skipif(not Path("/proc/self/maps").is_file(), reason="checks live Linux mappings")
+@pytest.mark.parametrize("method", ["fbp", "fourier"])
+def test_direct_file_slabs_and_cylinder_are_written_before_mapping(tmp_path, monkeypatch, method):
+    import tomojax as tj
+
+    raw, output = tmp_path / "input.nxs", tmp_path / "output.nxs"
+    write_raw_nxtomo(raw)
+    expected = tj.reconstruct(tj.load(raw), method, region="cyl").volume
+    written = 0
+    write = os.pwrite
+
+    def checked(fd, data, offset):
+        nonlocal written
+        if ".output.nxs.partial-" in os.readlink(f"/proc/self/fd/{fd}"):
+            inode = str(os.fstat(fd).st_ino)
+            assert all(
+                row.split()[4] != inode for row in Path("/proc/self/maps").read_text().splitlines()
+            )
+            written += len(data)
+        return write(fd, data, offset)
+
+    monkeypatch.setattr(os, "pwrite", checked)
+    assert (
+        main(["reconstruct", str(raw), "-o", str(output), "--method", method, "--region", "cyl"])
+        == 0
+    )
+    with h5py.File(output) as file:
+        volume = file["entry/volume/data"]
+        assert written >= volume.nbytes
+        np.testing.assert_allclose(volume[:], expected, atol=1e-6)
 
 
 @pytest.mark.parametrize(

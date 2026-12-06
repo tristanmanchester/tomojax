@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     import jax.numpy as jnp
     import numpy as np
 
+    from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .fbp import FBPConfig
@@ -25,10 +26,10 @@ def fbp_volume(
     projections: jnp.ndarray | np.ndarray | ProjectionSource,
     config: FBPConfig,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
-    out: np.ndarray | None,
+    out: HostStack | None,
     *,
     slab_planes: int | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | HostStack, dict[str, object]]:
     """FBP (FDK for cone beams) and its record, in ``out`` or host slabs when too large.
 
     ``slab_planes`` fixes the depth of host FDK slabs; None sizes them from free memory.
@@ -183,9 +184,9 @@ def _host_fbp(
     projections: jnp.ndarray | np.ndarray | ProjectionSource,
     cfg: FBPConfig,
     *,
-    out: np.ndarray | None = None,
+    out: HostStack | None = None,
     slab_planes: int | None = None,
-) -> np.ndarray:
+) -> HostStack:
     """Bounded slabs for either beam type, keeping the result on the host."""
     import numpy as np
 
@@ -195,7 +196,7 @@ def _host_fbp(
         "Reconstructing %dx%dx%d in z-slabs on the host", grid.nx, grid.ny, grid.nz
     )
     if is_cone_beam(geometry):
-        from .fdk import FDKHostConfig, fdk_host
+        from .fdk import FDKHostConfig, fdk_into
 
         data = (
             projections
@@ -203,10 +204,10 @@ def _host_fbp(
             else np.asarray(projections, np.float32)
         )
         host = FDKHostConfig(slices_per_batch=slab_planes, fdk=fdk_config(cfg))
-        return fdk_host(geometry, grid, detector, data, config=host, out=out)
-    from .fbp_host import FBPHostConfig, fbp_host
+        return fdk_into(geometry, grid, detector, data, config=host, out=out)
+    from .fbp_host import FBPHostConfig, fbp_into
 
     host = FBPHostConfig(fbp=cfg)
     # Slabs are not shared among devices; the first selected one does the work.
     with first_device(cfg):
-        return fbp_host(geometry, grid, detector, projections, config=host, out=out)
+        return fbp_into(geometry, grid, detector, projections, config=host, out=out)

@@ -10,7 +10,8 @@ import numpy as np
 from tomojax._scan.model import record_of
 from tomojax._scan.records import saved_info
 from tomojax.core.checkpoint import work_file
-from tomojax.core.files import map_output_dataset
+from tomojax.core.files import output_dataset
+from tomojax.core.host_volume import WorkArray
 from tomojax.io.api import slab_volume
 
 if TYPE_CHECKING:
@@ -45,9 +46,14 @@ def write_volume(
         ) as dataset,
     ):
         if work.method in {"fbp", "fourier"}:
-            target = map_output_dataset(dataset)
-            result = reconstruct_resolved(work, out=target, checkpoint=checkpoint)
-            target.flush()
+            target = output_dataset(dataset)
+            try:
+                result = reconstruct_resolved(work, out=target, checkpoint=checkpoint)
+                if isinstance(target, np.memmap):
+                    target.flush()
+            finally:
+                if isinstance(target, WorkArray):
+                    target.file.close()
         else:
             result = reconstruct_resolved(work, checkpoint=checkpoint)
             depth = max(1, (64 << 20) // (4 * grid.nx * grid.ny))

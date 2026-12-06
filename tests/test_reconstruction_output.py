@@ -184,7 +184,7 @@ def test_slabs_can_write_python_mmap_without_changing_live_input(storage_directo
 
 def test_writable_dataset_mapping_uses_the_open_generation_without_procfs(tmp_path, monkeypatch):
     from tomojax.core import host_volume
-    from tomojax.core.files import map_output_dataset
+    from tomojax.core.files import output_dataset
     from tomojax.core.input_files import reading
 
     monkeypatch.setattr(host_volume, "_mapped_region", lambda *args, **kwargs: None)
@@ -194,12 +194,18 @@ def test_writable_dataset_mapping_uses_the_open_generation_without_procfs(tmp_pa
     with h5py.File(output, "w") as file:
         dataset = file.create_dataset("data", data=np.zeros((2, 3, 4), np.float32))
         file.flush()
-        target = map_output_dataset(dataset)
+        allocation = output_dataset(dataset)
         original = output.rename(tmp_path / "original.h5")
         output.hardlink_to(source)
-        with pytest.raises(OSError, match="replaced before mapping"):
-            map_output_dataset(dataset)
+        with pytest.raises(OSError, match="replaced before opening"):
+            output_dataset(dataset)
         with reading(source):
+            expected = np.full(allocation.shape, 7, np.float32)
+            host_volume.store(allocation, expected)
+            observed = np.empty_like(expected)
+            host_volume.fetch(allocation, observed)
+            np.testing.assert_array_equal(observed, expected)
+            target = host_volume.mapped(allocation)
             assert host_volume.output_mapping(target, field="out") is target
             slab = host_volume.slab_file(target)
             if slab is not None:
@@ -209,11 +215,7 @@ def test_writable_dataset_mapping_uses_the_open_generation_without_procfs(tmp_pa
                     assert offset == dataset.id.get_offset()
                 finally:
                     os.close(descriptor)
-            expected = np.full(target.shape, 7, np.float32)
-            host_volume.store(target, expected)
-            observed = np.empty_like(expected)
-            host_volume.fetch(target, observed)
-            np.testing.assert_array_equal(observed, expected)
+            np.testing.assert_array_equal(target, expected)
             target.flush()
             # The mapping still identifies the original when its name disappears.
             output.unlink()

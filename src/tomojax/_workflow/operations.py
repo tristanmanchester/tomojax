@@ -16,12 +16,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import logging
 import os
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import numpy as np
 
@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from tomojax._workflow import region as _region
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
+    from tomojax.core.host_volume import HostStack, WorkArray
     from tomojax.geometry import Detector
     from tomojax.io import ProjectionDataset
 else:
@@ -754,14 +755,40 @@ def reconstruct(
     return reconstruct_resolved(plan, out=out, checkpoint=checkpoint)
 
 
-@explain_cuda_failure()
+@dataclass(frozen=True)
+class WrittenVolume:
+    """The solver record for a file whose caller already owns all the pixels."""
+
+    method: str
+    info: dict[str, object]
+
+
+@overload
+def reconstruct_resolved(
+    plan: ResolvedReconstruction,
+    *,
+    out: WorkArray,
+    checkpoint: str | PathLike[str] | None = None,
+) -> WrittenVolume: ...
+
+
+@overload
 def reconstruct_resolved(
     plan: ResolvedReconstruction,
     *,
     out: np.ndarray | None = None,
     checkpoint: str | PathLike[str] | None = None,
-) -> Reconstruction:
-    """Execute the resolved method on its original selected support and grid."""
+) -> Reconstruction: ...
+
+
+@explain_cuda_failure()
+def reconstruct_resolved(
+    plan: ResolvedReconstruction,
+    *,
+    out: HostStack | None = None,
+    checkpoint: str | PathLike[str] | None = None,
+) -> Reconstruction | WrittenVolume:
+    """Reconstruct on the selected grid. An owned file receives its solver record directly."""
     from tomojax.core.checkpoint import checkpointing
     from tomojax.recon.api import reconstruct_arrays
     from tomojax.recon.planning import projection_model
@@ -810,20 +837,25 @@ def reconstruct_resolved(
         )
     slabbed = bool(info.get("host_slabs") or info.get("host_volume"))
     info["placement"] = actual.record(slabbed=slabbed)
-    from tomojax.core.host_volume import scratch_directory
+    from tomojax.core.host_volume import WorkArray, scratch_directory
 
     directory = None if out is not None else scratch_directory(volume)
     if directory is not None:  # more than half of host memory: an unlinked file in TMPDIR
         info = {**info, "temporary_file": str(directory)}
         LOG.info("The %.1f GiB volume is held in a temporary file in %s, as more than half of "
                  "host memory", volume.nbytes / 2**30, directory)  # fmt: skip
+    record = {**info, **plan.info}
+    if isinstance(volume, WorkArray):
+        if plan.cylinder is not None:
+            from tomojax._workflow.field_of_view import mask_file_cylinder
+
+            mask_file_cylinder(volume, output_grid, plan.cylinder)
+        return WrittenVolume(method, record)
     if plan.cylinder is not None:
         from tomojax._workflow.field_of_view import zero_outside_cylinder
 
         volume = zero_outside_cylinder(volume, output_grid, plan.cylinder, in_place=True)
-    return Reconstruction(
-        volume, rebuild(scan.geometry, grid=output_grid), method, {**info, **plan.info}, scan
-    )
+    return Reconstruction(volume, rebuild(scan.geometry, grid=output_grid), method, record, scan)
 
 
 def estimate_center(

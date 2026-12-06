@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from tomojax._typed_arrays import Device
+    from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, ScanGeometry
     from tomojax.recon._operators import Projector, backproject, project
     from tomojax.recon.cgls import CGLSConfig
@@ -367,10 +368,10 @@ def reconstruct_arrays(
     *,
     config: MethodConfig | None = None,
     warm_start: bool = False,
-    out: np.ndarray | None = None,
+    out: HostStack | None = None,
     planes: range | None = None,
     devices: tuple[Device, ...] | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | HostStack, dict[str, object]]:
     """Reconstruct projection arrays and return their solver record.
 
     ``config`` is the method's configuration (see :func:`method_config`).
@@ -469,6 +470,9 @@ def reconstruct_arrays(
                 devices=devices,
             )
     cfg = cast("CGLSConfig | FISTAConfig | SPDHGConfig | SIRTConfig | MLEMConfig", cfg)
+    from tomojax.core.host_volume import WorkArray
+
+    assert not isinstance(out, WorkArray)
     from ._host_arrays import iterative_outputs
 
     out, selected_out = iterative_outputs(projections, geometry, grid, method, out, planes)

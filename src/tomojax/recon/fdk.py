@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from tomojax._typed_arrays import Device, Float64Array
     from tomojax.core.geometry.base import Detector, Geometry, Grid
     from tomojax.core.geometry.cone import ConeBeam
+    from tomojax.core.host_volume import HostStack
     from tomojax.core.projections import ProjectionSource
 
     from ._fdk_oblique import Parts
@@ -723,7 +724,6 @@ def host_slab_ranges(
     return [(z, min(z + depth, grid.nz)) for z in range(0, grid.nz, depth)]
 
 
-@progress.task("reconstruct", "fdk", None, "slabs")
 def fdk_host(
     geometry: Geometry,
     grid: Grid,
@@ -775,6 +775,22 @@ def fdk_host(
     ValueError
         If shapes, geometry or solver settings are incompatible with this method.
     """
+    from tomojax.core.host_volume import mapped
+
+    return mapped(fdk_into(geometry, grid, detector, projections, config=config, out=out))
+
+
+@progress.task("reconstruct", "fdk", None, "slabs")
+def fdk_into(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: np.ndarray | ProjectionSource,
+    *,
+    config: FDKHostConfig | None = None,
+    out: HostStack | None = None,
+) -> HostStack:
+    """Write independent FDK slabs into the selected host volume."""
     cfg = FDKHostConfig() if config is None else config
     if cone_parts(geometry, detector) is None:
         raise ValueError("fdk_host needs a cone-beam geometry; use fbp_host for parallel beams")
@@ -829,7 +845,7 @@ class _Slabs:
     detector: Detector
     projections: np.ndarray | ProjectionSource
     poses: np.ndarray
-    result: np.ndarray
+    result: HostStack
 
     def reconstruct(self, z0: int, z1: int, prep: _Prepared, coeff: jax.Array) -> jax.Array:
         """Slices ``[z0, z1)``, filtering only their physical detector-row window."""

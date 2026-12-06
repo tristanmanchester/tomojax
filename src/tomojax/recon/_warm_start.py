@@ -46,4 +46,7 @@ def fbp_start(
         volume, _ = fbp_volume(
             geometry, grid, detector, projections, config, det_grid, out, slab_planes=_SLAB_PLANES
         )
+    from tomojax.core.host_volume import WorkArray
+
+    assert not isinstance(volume, WorkArray)  # out is an array or None
     return volume

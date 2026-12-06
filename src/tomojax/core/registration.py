@@ -205,7 +205,13 @@ class SlabPlanes:
         self.axial = None
 
     def add(self, start: int, stop: int, volume: Any) -> None:
-        """Collect the intersections of the three planes with this slab."""
+        """Collect the three plane intersections, reading a saved slab in bounded blocks."""
+        from tomojax.core.host_volume import WorkArray
+
+        if isinstance(volume, WorkArray):
+            for z, block in volume.blocks():
+                self.add(start + z, start + z + len(block), block)
+            return
         grid = self.grid
         self.rows[start:stop] = np.asarray(volume[:, grid.ny // 2, :])
         self.columns[start:stop] = np.asarray(volume[:, :, grid.nx // 2])

@@ -20,7 +20,9 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 
 Pass a raw scan from `tj.load` or `Frames.corrected(...)` straight to `tj.reconstruct` without calling `scan.held()`. Axial FBP, FDK, and Fourier read the scan once in bounded detector-row blocks sized for available host memory, share those reads across GPUs, and validate samples during reconstruction.
 
-To write a large volume straight to disk instead of using a temporary file, name an output file: pass `-o volume.nxs` on the CLI, `path` in the worker or MCP server, or a writable C-ordered `float32` memmap of a named file as `out=` in Python (for example from `np.lib.format.open_memmap`). On Linux, FBP, FDK, Fourier, and host-slab iterative solvers write finished axial slabs directly to that named file, and several GPUs write disjoint slabs at the same time. An explicit `out=` array is returned unchanged and never moved; when `out=` is a memmap, solver work files go beside it.
+For FBP, FDK, or Fourier, give the CLI `-o volume.nxs`, set a NeXus `path` in the worker or MCP server, or save the reconstruction from Studio. On Linux, TomoJAX fills the output file before mapping its pixels. This speeds up writes on parallel filesystems such as GPFS. Several GPUs can write separate slabs at the same time.
+
+In Python, pass a writable C-ordered `float32` memmap of a named file as `out=` (for example from `np.lib.format.open_memmap`). Direct and host-slab iterative solvers can write contiguous slabs to this file on Linux. The caller's mapping stays open throughout reconstruction, which can slow writes on GPFS. The returned volume uses the supplied array, and solver work files go beside it.
 
 Without `out=`, large host arrays spill to an unlinked temporary file. `scan.held()` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected; save the result with `tj.save`.
 

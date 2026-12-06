@@ -20,7 +20,7 @@ from tomojax.geometry import grid_volume_origin
 from tomojax.recon._fbp_storage import fbp_volume
 from tomojax.recon._host_arrays import validate_host_arrays
 from tomojax.recon._truncation import truncation_record
-from tomojax.recon.fourier import FourierConfig, fourier
+from tomojax.recon.fourier import FourierConfig, fourier_into
 from tomojax.recon.planning import cuda_device, direct_devices
 
 if TYPE_CHECKING:
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     import jax
 
     from tomojax._typed_arrays import Device
+    from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Grid, ScanGeometry
     from tomojax.recon.fbp import FBPConfig
 
@@ -60,11 +61,11 @@ def _solve(
     detector: Detector,
     data: Samples,
     cfg: FBPConfig | FourierConfig,
-    out: np.ndarray | None,
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+    out: HostStack | None,
+) -> tuple[jax.Array | HostStack, dict[str, object]]:
     if cfg.method == "fbp":
         return fbp_volume(geometry, grid, detector, data, cfg, None, out)
-    volume = fourier(
+    volume = fourier_into(
         geometry,
         grid,
         detector,
@@ -132,11 +133,11 @@ def direct_volume(
     detector: Detector,
     data: Samples,
     cfg: FBPConfig | FourierConfig,
-    out: np.ndarray | None,
+    out: HostStack | None,
     *,
     planes: range | None,
     devices: Sequence[Device] | None,
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+) -> tuple[jax.Array | HostStack, dict[str, object]]:
     """Schedule disjoint bands for each worker and sample diagnostics over their native rows."""
     workers = direct_devices(cfg, devices)
     execution = (
@@ -192,10 +193,10 @@ def _scheduled_volume(
     detector: Detector,
     data: Samples,
     cfg: FBPConfig | FourierConfig,
-    out: np.ndarray | None,
+    out: HostStack | None,
     planes: range | None,
     workers: tuple[Device, ...],
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+) -> tuple[jax.Array | HostStack, dict[str, object]]:
     """Fill independent slabs in output order and retain the acquisition's row coordinates."""
     count = max(1, len(workers))
     primary = workers[0] if workers else None
@@ -269,9 +270,10 @@ def _scheduled_volume(
                     progress.step("slabs")
                 progress.check_canceled()
         if parallel and progress.previewing():
+            from tomojax.core.host_volume import mapped
             from tomojax.core.registration import planes as preview_planes
 
-            progress.preview(lambda: preview_planes(output, grid), final=True)
+            progress.preview(lambda: preview_planes(mapped(output), grid), final=True)
 
     return output, {
         **info,
