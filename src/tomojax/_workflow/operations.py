@@ -573,9 +573,7 @@ def reconstruct(
     method when ``slices`` is given): the volume is made in
     host slabs straight into it and returned
     as ``volume``. It must not overlap the scan, and a later failure can leave
-    it partly written. On Linux, writable memmaps are identified reliably across
-    concurrent slabs even after a rename, without disturbing POSIX record locks.
-    Cone CGLS, SIRT and MLEM also use host slabs on their
+    it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their
     own when their volumes would not fit on the device; with a memmapped
     ``out``, CGLS keeps its three work volumes in temporary files beside it.
     CUDA linear Joseph CGLS also supports parallel/laminography host slabs.

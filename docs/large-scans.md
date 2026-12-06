@@ -180,7 +180,7 @@ recon = tj.reconstruct(scan, "fbp", out=volume)  # FDK for cone, FBP for paralle
 volume.flush()
 ```
 
-On Linux, TomoJAX identifies writable `out=` memmaps reliably while concurrent slabs verify the output, even after the file is renamed, without disturbing POSIX record locks. On macOS, reconstructing directly into a NeXus file with `tomojax reconstruct scan.nxs -o volume.nxs`, or through worker or MCP `reconstruct` with a NeXus `path`, works the same way as on Linux. TomoJAX opens the file mapping itself and identifies the output from its open file descriptor when checking it against live inputs. A writable mapping created outside TomoJAX and passed to `out=` can still be refused on macOS when the operating system cannot identify its backing file and a live scan needs protection.
+On macOS, reconstructing directly into a NeXus file with `tomojax reconstruct scan.nxs -o volume.nxs`, or through worker or MCP `reconstruct` with a NeXus `path`, works the same way as on Linux. TomoJAX opens the file mapping itself and identifies the output from its open file descriptor when checking it against live inputs. A writable mapping created outside TomoJAX and passed to `out=` can still be refused on macOS when the operating system cannot identify its backing file and a live scan needs protection.
 
 Input projections and `out=` must not overlap (including separate mappings of the same file). Completed slabs are written as they finish, so an interrupted run can leave partial data on disk (pass `checkpoint=` to resume from the last finished slab). `Reconstruction.info["host_slabs"]` is `True` whenever host slabs are used. Host-slab routes are not differentiable.
 
