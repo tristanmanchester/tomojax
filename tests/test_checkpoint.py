@@ -26,6 +26,55 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+@pytest.mark.parametrize("mappable", [True, False])
+def test_file_slab_is_synchronized_before_recording_its_fingerprint(
+    tmp_path, monkeypatch, mappable
+):
+    import mmap
+
+    from tomojax.core.host_volume import WorkArray
+
+    page = mmap.ALLOCATIONGRANULARITY
+    shape = (8, page // 4)
+    header = 77
+    path = tmp_path / "volume"
+    path.write_bytes(bytes(header + 8 * page))
+    array = WorkArray.from_file(os.open(path, os.O_RDWR), str(path), header, shape, np.float32)
+    flushed = []
+    fsync = os.fsync
+
+    def sync_file(fd):
+        if fd == array.file.descriptor:
+            flushed.append("whole file")
+        return fsync(fd)
+
+    class Window(mmap.mmap):
+        def __new__(cls, descriptor, length, *, offset):
+            if not mappable:
+                raise OSError("file cannot be mapped")
+            obj = super().__new__(cls, descriptor, length, offset=offset)
+            obj.extent = (offset, length)
+            return obj
+
+        def flush(self):
+            flushed.append(self.extent)
+            return super().flush()
+
+    monkeypatch.setattr(mmap, "mmap", Window)
+    monkeypatch.setattr(os, "fsync", sync_file)
+    with checkpoint.opened(tmp_path / "resume") as session:
+        try:
+            # The last addressed byte lies past size * itemsize on this stepped view.
+            with checkpoint.slabs(array[1::2]) as slabs:
+                slabs.add(1, 3)
+                assert flushed == ([(3 * page, 3 * page + header)] if mappable else ["whole file"])
+                saved = session.load("slabs-0/z1-3")
+                assert saved is not None
+                assert "fingerprint" in saved.record
+        finally:
+            array.file.close()
+
+
 @pytest.fixture
 def every_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     """Save at every loop boundary, so a stop at any of them has something to resume."""

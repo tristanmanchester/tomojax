@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Checkpointed reconstructions that write directly to NeXus flush the completed slab before recording it. Other GPUs can keep writing their slabs at the same time.
+
 - Iterative reconstructions of scans wider than the detector fit the material beyond it in about half the time, and truncated cone-beam scans reconstruct with a quarter of the error inside the field of view. A 64³ lab-CT preview on a CPU takes 92 s instead of 196 s. Each fitted volume's exterior is scaled by one gain, keeping cone-beam detector rows with little exterior material from getting over-subtracted.
 - The exact cone-beam backprojector cuts per-sample work by about 14% while keeping the exact transpose of the forward projector. On the three-orbit walnut on one Blackwell GPU, a CGLS or SIRT iteration takes 1.30 s against ASTRA's 1.28 s (whose backprojector is approximate), and 16-subset OS-SART and OSEM sweeps take 1.39 s and 1.34 s against ASTRA's 2.10 s and 1.83 s.
 - Reading FleX-ray projections logs nothing about their empty color map tag, which grayscale frames never use.

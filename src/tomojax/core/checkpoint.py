@@ -549,15 +549,32 @@ def slab_fingerprint(block: HostStack) -> int:
     return zlib.crc32(np.ascontiguousarray(block.reshape(-1)[::stride]).tobytes())
 
 
-def _flush(block: np.ndarray) -> None:
-    """Write a slab of a file mapping to its file."""
+def _flush(block: HostStack) -> None:
+    """Make the pages containing the finished slab durable before recording its fingerprint."""
+    if not block.size:
+        return
+    if isinstance(block, WorkArray):
+        # A file-wide fsync also waits for concurrent writes to other slabs.
+        # Map just this byte range for msync. No output pixels are read or copied.
+        low, high = np.lib.array_utils.byte_bounds(block.layout)
+        start = block.offset + low - block.layout.ctypes.data
+        page = start - start % mmap.ALLOCATIONGRANULARITY
+        try:
+            window = mmap.mmap(block.file.descriptor, start - page + high - low, offset=page)
+        except (OSError, OverflowError):
+            # A file can support positional writes but not a mapping of this size.
+            os.fsync(block.file.descriptor)
+            return
+        with window:
+            window.flush()
+        return
     owner = mapped_storage(block)
     mapping: mmap.mmap | None = getattr(owner, "_mmap", None)
-    if mapping is None:
-        return
-    first = block.ctypes.data - np.frombuffer(mapping, np.uint8).ctypes.data
-    page = first - first % mmap.ALLOCATIONGRANULARITY
-    mapping.flush(page, first + block.nbytes - page)
+    if mapping is not None:
+        low, high = np.lib.array_utils.byte_bounds(block)
+        base = np.frombuffer(mapping, np.uint8).ctypes.data
+        page = low - base - (low - base) % mmap.ALLOCATIONGRANULARITY
+        mapping.flush(page, high - base - page)
 
 
 class Slabs:
@@ -636,16 +653,13 @@ class Slabs:
         arrays: tuple[np.ndarray, ...] = ()
         if self.output is not None:
             planes = self.output[start:stop]
-            if isinstance(planes, WorkArray):
-                os.fsync(planes.file.descriptor)
-            else:
+            if not isinstance(planes, WorkArray):
                 owner = mapped_storage(planes)
                 name = None if owner is None or not owner.flags.writeable else owner.filename
                 if name is None or not Path(name).exists():
                     arrays = (planes,)
-                else:
-                    _flush(planes)
             if not arrays:
+                _flush(planes)
                 record["fingerprint"] = (
                     slab_fingerprint(planes) if fingerprint is None else fingerprint
                 )
