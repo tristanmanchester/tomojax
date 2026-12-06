@@ -235,12 +235,16 @@ impl AppState {
         match self.session_waiting() {
             Some(SessionWait::Restarting) => return format!("Restarting the session on {name}…"),
             Some(SessionWait::Queued(job)) => {
-                return format!("Session queued on {name} as Slurm job {job}");
+                return format!("Session waiting in {name}'s queue (job\u{a0}{job})");
             }
             Some(SessionWait::Starting) => return format!("Starting TomoJAX on {name}…"),
-            Some(SessionWait::Stopped) => return format!("No session on {name}"),
+            Some(SessionWait::Stopped) => {
+                return format!("The session on {name} stopped; the next run starts another");
+            }
             Some(SessionWait::Idle) => return format!("Connected to {name}"),
-            Some(SessionWait::Failed(_)) => return format!("TomoJAX did not start on {name}"),
+            Some(SessionWait::Failed(why)) => {
+                return format!("TomoJAX did not start on {name}: {why}");
+            }
             None => {}
         }
         match self.results_folder_needed() {
@@ -249,7 +253,7 @@ impl AppState {
                 return format!("Checking the results folder on {name}…");
             }
             Some(ResultsFolder::Unusable) => {
-                return format!("Studio can't use the results folder on {name}. Choose another.");
+                return format!("Studio can't use the results folder on {name}");
             }
             None => {}
         }
@@ -258,18 +262,21 @@ impl AppState {
             |owner| owner.status_text(Instant::now()),
         )
     }
-    /// The remote diagnostic for an attempt that needs attention or is waiting to retry.
-    pub(crate) fn connection_problem(&self) -> Option<&str> {
-        self.engine
-            .owner()
-            .filter(|owner| {
-                matches!(
-                    owner.state(),
-                    State::Blocked | State::WrongTomojax | State::Waiting(_)
-                )
-            })
-            .map(Owner::diagnostic)
-            .filter(|message| !message.is_empty())
+    /// What is wrong with the connection when it needs attention, or that it was lost while
+    /// Studio reconnects. A lost connection's last words ("Connection cancelled") are how it
+    /// ended, not why, so they are not shown as the problem.
+    pub(crate) fn connection_problem(&self) -> Option<String> {
+        let owner = self.engine.owner()?;
+        match owner.state() {
+            State::Waiting(_) => Some(format!(
+                "Lost the connection to {}. Studio is reconnecting.",
+                self.remote_project().unwrap_or("the computer")
+            )),
+            State::Blocked | State::WrongTomojax => {
+                Some(owner.diagnostic().to_owned()).filter(|message| !message.is_empty())
+            }
+            _ => None,
+        }
     }
     pub(crate) fn connection_state(&self) -> Option<State> {
         self.engine.owner().map(Owner::state)

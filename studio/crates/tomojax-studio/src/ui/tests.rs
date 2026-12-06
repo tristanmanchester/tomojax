@@ -1269,7 +1269,7 @@ fn the_run_panels_resources_run_the_sentence() {
     };
     assert_eq!(
         super::resources::queue_label(base, &action, Some(&r)),
-        "Run on k11 · 4 GPUs"
+        "Run on the k11 partition · 4 GPUs"
     );
 }
 
@@ -1355,7 +1355,7 @@ fn resources_before_the_worker_reports_come_from_the_saved_connection() {
     state.edit_session_resources();
     let form = &state.resources.editor;
     assert_eq!(form.fields[1].text, "4");
-    assert_eq!(form.fields[3].text, "120");
+    assert_eq!(form.fields[3].text, "2");
 }
 
 #[test]

@@ -373,8 +373,18 @@ impl Resources {
         if let Some(device) = &self.device {
             parts.push(device.clone());
         }
-        parts.extend(self.additional.clone());
-        parts.join(" · ")
+        // An option reads as words: --account=beamtime is "account beamtime".
+        parts.extend(
+            self.additional
+                .iter()
+                .map(|arg| arg.trim_start_matches('-').replacen('=', " ", 1)),
+        );
+        // Each part keeps its number and unit on one line: "16 GB", never "16 / GB".
+        parts
+            .iter()
+            .map(|part| part.replace(' ', "\u{a0}"))
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 }
 
@@ -457,13 +467,13 @@ impl Partition {
     fn too_many_gpus(&self, gpus: u32) -> io::Error {
         invalid(if self.gpu {
             format!(
-                "Partition {} has at most {} GPUs on a node. This job asks for {gpus}.",
+                "The {} partition has at most {} GPUs on a node. This job asks for {gpus}.",
                 self.name,
                 self.gpu_count()
             )
         } else {
             format!(
-                "Partition {} has no GPUs. Choose CPU only, or a partition with GPUs.",
+                "The {} partition has no GPUs. Choose CPU only, or a partition with GPUs.",
                 self.name
             )
         })
@@ -474,7 +484,7 @@ impl Partition {
             "Enter a time limit of at least one minute.".to_owned()
         } else {
             format!(
-                "Partition {} has a time limit of {}. This job asks for {}.",
+                "The {} partition has a time limit of {}. This job asks for {}.",
                 self.name,
                 duration(max),
                 duration(minutes)
@@ -499,7 +509,7 @@ impl Partition {
         }
         if gpus == 0 && !self.cpu {
             return Err(invalid(format!(
-                "Partition {} runs only GPU jobs. Ask for at least one GPU, or choose another partition.",
+                "The {} partition runs only GPU jobs. Ask for at least one GPU, or choose another partition.",
                 self.name
             )));
         }
@@ -541,7 +551,7 @@ impl Partition {
             && n > max
         {
             return Err(invalid(format!(
-                "Partition {} allows {} GB of memory with {}. This job asks for {} GB.",
+                "The {} partition allows {} GB of memory with {}. This job asks for {} GB.",
                 self.name,
                 slurm_gb(max),
                 self::cores(cores),
@@ -647,6 +657,21 @@ mod tests {
             "{text}"
         );
         assert_eq!(Resources::parse_additional(&text).unwrap(), args);
+    }
+
+    #[test]
+    fn a_summary_keeps_numbers_with_their_units_and_words_its_options() {
+        let r = Resources {
+            partition: Some("k11".into()),
+            gpus: Some(2),
+            memory_mib: Some(16 * 1024),
+            additional: vec!["--account=beamtime".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            r.summary(),
+            "k11\u{a0}partition · 2\u{a0}GPUs · 16\u{a0}GB · account\u{a0}beamtime"
+        );
     }
 
     #[test]

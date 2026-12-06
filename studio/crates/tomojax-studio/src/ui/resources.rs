@@ -13,10 +13,10 @@ pub(super) fn queue_label(label: &str, action: &UiAction, r: Option<&Resources>)
     if let Some(r) = r {
         if let Some(partition) = &r.partition {
             return match r.gpus {
-                Some(0) => format!("{verb} on {partition} · CPU"),
-                Some(1) => format!("{verb} on {partition} · 1 GPU"),
-                Some(n) => format!("{verb} on {partition} · {n} GPUs"),
-                None => format!("{verb} on {partition}"),
+                Some(0) => format!("{verb} on the {partition} partition · CPU only"),
+                Some(1) => format!("{verb} on the {partition} partition · 1 GPU"),
+                Some(n) => format!("{verb} on the {partition} partition · {n} GPUs"),
+                None => format!("{verb} on the {partition} partition"),
             };
         }
         if let Some(device) = &r.device {
@@ -87,7 +87,7 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
         _ => (
             "Session resources".to_owned(),
             format!(
-                "The session is the TomoJAX process that answers while you browse, preview and view. On {place} it runs as a Slurm job of its own. Queued jobs ask for their own resources."
+                "The session runs quick runs, single operations and previews. On {place} it is a Slurm job of its own; queued runs ask for their own resources."
             ),
         ),
     };
@@ -143,7 +143,10 @@ fn footer(
         Some(Target::Job(op)) => {
             let (base, ready, action) = state.queue_action(op);
             if ready && state.active_series().is_none() {
-                queue_label(base, &action, plan.as_ref().ok())
+                // A refused request keeps its button's words: what it asks for, not a
+                // different action.
+                let asked = plan.as_ref().ok().cloned().or_else(|| form.request().ok());
+                queue_label(base, &action, asked.as_ref())
             } else {
                 "Use these resources".into()
             }
@@ -182,8 +185,8 @@ fn footer(
             && !state.resources.session.is_empty()
         {
             footer = footer.child(help(format!(
-                "Restarting replaces the session launcher in this connection’s settings, {}.",
-                state.resources.session.join(" ")
+                "Studio saves this choice with {place}.",
+                place = state.remote_project().unwrap_or("this connection")
             )));
         }
     }
@@ -191,9 +194,13 @@ fn footer(
         row()
             .gap(10.)
             .pt(2.)
-            .child(button("resource-cancel", "Cancel", false, true, |s, _| {
-                s.resources.editor.target = None
-            }))
+            .child(button(
+                "resource-cancel",
+                if changing { "Close" } else { "Cancel" },
+                false,
+                true,
+                |s, _| s.resources.editor.target = None,
+            ))
             .child(button("resource-apply", &title, true, enabled, |s, tx| {
                 s.confirm_resources(tx)
             })),
@@ -239,7 +246,7 @@ fn request_sentence(form: &ResourceForm, r: &Resources) -> String {
     if let Some(n) = r.time_minutes {
         text.push_str(&format!(" for up to {}", duration(n)));
     }
-    text.push_str(&format!(" on partition {partition}."));
+    text.push_str(&format!(" on the {partition} partition."));
     let typed = Resources::parse_additional(&form.fields[4].text).unwrap_or_default();
     let (yours, connection): (Vec<_>, Vec<_>) = r
         .additional
@@ -319,10 +326,10 @@ fn slurm_choices(form: &ResourceForm, partitions: &[Partition]) -> El {
     amounts = amounts
         .child(amount(form, 1, "CPU cores", ""))
         .child(amount(form, 2, "Memory", "GB"))
-        .child(amount(form, 3, "Time limit", "minutes"));
+        .child(amount(form, 3, "Time limit", "hours"));
     let limit = match partition.and_then(|p| p.max_minutes.map(|max| (p, max))) {
         Some((p, max)) => format!(
-            "Slurm stops the job when its time limit runs out. Partition {} allows up to {}.",
+            "Slurm stops the job when its time limit runs out. The {} partition allows up to {}.",
             p.name,
             duration(max)
         ),
@@ -367,7 +374,11 @@ fn device_kind(p: &Partition, gpu: bool) -> El {
     col()
         .w_full()
         .gap(8.)
-        .child(strong(format!("CPU or GPU on {name}"), 13., ink()))
+        .child(strong(
+            format!("Processors on the {name} partition"),
+            13.,
+            ink(),
+        ))
         .child(
             row()
                 .key("job-device")

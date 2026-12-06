@@ -294,8 +294,9 @@ fn activity_title(state: &AppState) -> String {
     }
 }
 
-/// The chip's colour, and whether the connection needs the user.
-fn location_tone(state: &AppState) -> (Color, bool) {
+/// The chip's colour, and whether the connection needs the user. The Connections row uses the
+/// same colour, so the two never disagree.
+pub(crate) fn location_tone(state: &AppState) -> (Color, bool) {
     match state.connection_state() {
         None => (forest(), false),
         Some(State::Connected(_)) if state.results_folder_needed().is_some() => (warning(), true),
@@ -310,7 +311,9 @@ fn location_tone(state: &AppState) -> (Color, bool) {
 /// A few words after the machine's name: what still needs doing, else what the session runs on.
 fn location_detail(state: &AppState) -> Option<String> {
     match state.connection_state() {
-        Some(State::LoginNeeded) => return Some("log in needed".into()),
+        Some(State::Connecting) => return Some("connecting".into()),
+        Some(State::LoggingIn) => return Some("logging in".into()),
+        Some(State::LoginNeeded) => return Some("login needed".into()),
         Some(State::Blocked) => return Some("can't connect".into()),
         Some(State::WrongTomojax) => {
             return Some(format!("needs TomoJAX {}", studio_core::TOMOJAX_VERSION));
@@ -329,8 +332,10 @@ fn location_detail(state: &AppState) -> Option<String> {
     match state.session_waiting() {
         Some(SessionWait::Restarting) => return Some("restarting session".into()),
         Some(SessionWait::Queued(_)) => return Some("session queued".into()),
-        Some(SessionWait::Starting) => return Some("starting".into()),
-        Some(SessionWait::Stopped | SessionWait::Idle) => return Some("no session".into()),
+        Some(SessionWait::Starting) => return Some("starting session".into()),
+        // The next run that needs a session starts one, so none yet is not a fault.
+        Some(SessionWait::Idle) => return Some("ready".into()),
+        Some(SessionWait::Stopped) => return Some("session stopped".into()),
         Some(SessionWait::Failed(_)) => return Some("session did not start".into()),
         None => {}
     }

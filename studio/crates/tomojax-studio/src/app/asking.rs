@@ -51,7 +51,6 @@ impl AppState {
             Panel::Closed => (
                 format!("in the {} workspace", self.ui.workspace.title()),
                 self.connection_problem()
-                    .map(str::to_owned)
                     .or_else(|| self.model.error.clone()),
             ),
         };

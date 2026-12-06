@@ -28,6 +28,8 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
             true,
             Action::SetUpTomojax,
         )
+    } else if matches!(state.connection_state(), Some(State::Waiting(_))) {
+        action("failure-retry", "Retry now", false, true, Action::Retry)
     } else {
         action(
             "failure-connections",
@@ -198,12 +200,10 @@ fn catalog(state: &AppState) -> El {
                 ));
             }
             let connection = state.connection_state();
-            let tone = match connection {
-                Some(State::Connected(_)) => forest(),
-                Some(State::Blocked | State::WrongTomojax) => error(),
-                _ => muted(),
-            };
-            status = Some((state.connection_status(), tone));
+            status = Some((
+                state.connection_status(),
+                super::topbar::location_tone(state).0,
+            ));
             if let Some(next) = connection_action(state, connection) {
                 actions = actions.child(next);
             }

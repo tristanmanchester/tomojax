@@ -483,7 +483,16 @@ fn run_row(state: &AppState) -> El {
         .child(
             label(
                 if session_waits && can_run {
-                    format!("{words} Run starts the session first.")
+                    use crate::app::session::SessionWait;
+                    match state.session_waiting() {
+                        Some(SessionWait::Failed(_)) => format!(
+                            "{words} The session did not start; Start session below tries again."
+                        ),
+                        Some(SessionWait::Stopped) => {
+                            format!("{words} The session stopped; Start session below starts it.")
+                        }
+                        _ => format!("{words} Run starts the session first."),
+                    }
                 } else {
                     words
                 },

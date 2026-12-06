@@ -184,15 +184,26 @@ pub(super) fn statusbar(state: &AppState) -> El {
                 .h(24.),
             );
         }
-    } else {
-        let status = if state.model.status.is_empty() {
-            "Create or open a project"
-        } else {
-            &state.model.status
-        };
-        bar = bar.child(label(status, 11., muted()).shrink().min_w(0.).truncate());
     }
-    if state.model.backend.status.ends_with("startup canceled") || state.session_failed.is_some() {
+    let start =
+        state.model.backend.status.ends_with("startup canceled") || state.session_failed.is_some();
+    if work.is_empty() {
+        // Beside Start session, the line says why the session is not running; otherwise the
+        // latest news, if any.
+        let status = if start {
+            state.connection_status()
+        } else {
+            state.model.status.clone()
+        };
+        bar = bar.child(
+            label(status.clone(), 11., muted())
+                .shrink()
+                .min_w(0.)
+                .truncate()
+                .help(status),
+        );
+    }
+    if start {
         bar = bar.child(
             action_button(
                 "start-session",

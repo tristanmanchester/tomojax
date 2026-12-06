@@ -75,14 +75,40 @@ impl Failure {
                 .to_owned(),
         )
     }
+    /// "Studio couldn't `what`: the remote diagnostic. `next`", for a step that does
+    /// something to the computer rather than checking it.
+    fn couldnt(self, what: &str, next: &str) -> Self {
+        if self.status == Status::Interrupted || self.status.needs_login() {
+            return self;
+        }
+        let detail = sentence(&self.message.lines().collect::<Vec<_>>().join(" "));
+        let said = if detail.is_empty() {
+            ".".to_owned()
+        } else {
+            // "Disk quota exceeded" continues the sentence as "disk quota exceeded"; "SSH …"
+            // keeps its capitals.
+            let mut chars = detail.chars();
+            let lower = match (chars.next(), chars.next()) {
+                (Some(first), Some(second)) if second.is_lowercase() => {
+                    first.to_lowercase().chain(detail.chars().skip(1)).collect()
+                }
+                _ => detail.clone(),
+            };
+            format!(": {}", lower.trim_end_matches('.'))
+        };
+        Self::new(
+            self.status,
+            format!("Studio couldn't {what}{said}. {next}")
+                .trim_end()
+                .to_owned(),
+        )
+    }
     fn ssh(message: &str) -> Self {
         if message
             .to_ascii_lowercase()
             .contains("remote host identification has changed")
         {
-            return Self::blocked(
-                "The host key has changed. SSH stopped because another computer may be answering at this address. Verify the new fingerprint with your site administrator before updating the trusted key.",
-            );
+            return Self::blocked(changed_key(message));
         }
         if message.contains("administratively prohibited") {
             return Self::blocked(
@@ -105,6 +131,27 @@ impl Failure {
     }
 }
 /// A diagnostic line as a sentence, so the advice after it reads as a sentence too.
+/// What to do when SSH refuses a computer whose key changed: the key it now sends, and the
+/// command SSH gives for forgetting the old one, both from SSH's own report.
+fn changed_key(report: &str) -> String {
+    let fingerprint = report
+        .split_whitespace()
+        .find(|word| word.starts_with("SHA256:"))
+        .map(|f| format!(" Its new key's fingerprint is {}.", f.trim_end_matches('.')));
+    let forget = report
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("ssh-keygen "))
+        .map_or_else(
+            || "remove its old key from ~/.ssh/known_hosts".to_owned(),
+            |command| format!("run {command}"),
+        );
+    format!(
+        "It answered with a different key than before, so SSH stopped: another computer may be answering at its address.{} Ask your site whether the key changed. If it did, {forget} on this computer, then connect again.",
+        fingerprint.unwrap_or_default()
+    )
+}
+
 fn sentence(line: &str) -> String {
     let line = line.trim();
     if line.is_empty() || line.ends_with(['.', '!', '?', '…']) {
@@ -259,11 +306,47 @@ fn install(
         .map_or("this computer", String::as_str);
     let python = deploy::install(route, option != "--install-cpu", profile.envs.as_deref())
         // The installer's own diagnostic already names the alternatives.
-        .map_err(|e| e.at("Installing TomoJAX", login_host, ""))?;
+        .map_err(|e| {
+            e.couldnt(
+                &format!("install TomoJAX {} on {login_host}", crate::TOMOJAX_VERSION),
+                &format!("Choose an existing Python environment instead, or ask your site how {login_host} reaches the Python package index."),
+            )
+        })?;
     if draft {
         println!("{}", serde_json::Value::String(python));
     } else {
         println!("python = {}", toml::Value::String(python));
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_changed_key_is_shown_with_the_command_that_forgets_the_old_one() {
+        let report = "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!
+The fingerprint for the ED25519 key sent by the remote host is
+SHA256:gcp0O4oNHsCuFIeHSfNdNeb4JL/8w8Pq4Z3ZBoIitHQ.
+Offending ED25519 key in /home/me/.ssh/known_hosts:3
+  remove with:
+  ssh-keygen -f '/home/me/.ssh/known_hosts' -R 'gateway.example'
+Host key verification failed.";
+        let failure = super::Failure::ssh(report);
+        assert_eq!(failure.status, super::Status::Blocked);
+        let words = failure.message;
+        assert!(
+            words.contains("fingerprint is SHA256:gcp0O4oNHsCuFIeHSfNdNeb4JL/8w8Pq4Z3ZBoIitHQ."),
+            "{words}"
+        );
+        assert!(
+            words.contains("run ssh-keygen -f '/home/me/.ssh/known_hosts' -R 'gateway.example' on this computer"),
+            "{words}"
+        );
+        // A report without them still says what to do.
+        let bare = super::Failure::ssh("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!").message;
+        assert!(
+            bare.contains("remove its old key from ~/.ssh/known_hosts"),
+            "{bare}"
+        );
+    }
 }

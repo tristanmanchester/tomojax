@@ -14,10 +14,8 @@ pub(super) fn editor(state: &AppState) -> El {
             .max_w(600.)
             .w_full()
             .gap(12.)
-            .child(strong(format!("{} needs you to log in", login.name), 17., ink()))
-            .child(help(
-                "Studio could not log in without you. Choose Log in… to answer the computer’s questions here.",
-            ))
+            .child(strong(format!("Log in to {}", login.name), 17., ink()))
+            .child(help("Studio could not log in without you."))
             .child(row().pt(4.).child(action(
                 "setup-login",
                 "Log in…",
@@ -337,7 +335,7 @@ fn found(host: &str, site: &studio_core::resources::Site, launcher: &[String]) -
         Some(_) => {
             match launcher_session(launcher).map_or_else(|| site.interactive_session(), Ok) {
                 Ok(session) => format!(
-                    "{host} can queue jobs on Slurm and {here}. Studio asks the queue for a small session ({}) when a run in the session needs it, and you choose the resources of runs in the queue when you run them.",
+                    "{host} can queue jobs on Slurm and {here}. Quick runs ask Slurm for a small session ({}) when you start one. You choose resources for each queued run.",
                     session.summary()
                 ),
                 Err(error) => format!("{host} can queue jobs on Slurm and {here}. {error}"),
@@ -365,12 +363,12 @@ fn advanced_fields(panel: &FilePanel) -> El {
         (
             "Python interpreter",
             "python3",
-            "The Python environment with TomoJAX on the last host.",
+            "The Python environment with TomoJAX on the computer that holds the data.",
         ),
         (
-            "Session launcher",
+            "Session command",
             "Optional",
-            "A command that TomoJAX runs under for interactive work, such as an srun line on a cluster.",
+            "How the computer starts TomoJAX for quick runs, for example srun and its options on a cluster.",
         ),
         ("Job launcher", "", ""),
         (
@@ -431,7 +429,7 @@ fn launcher_choice(chosen: &str) -> El {
         (
             "inline",
             "In the session",
-            "Runs in TomoJAX’s session while Studio is connected. Disconnecting interrupts it.",
+            "Runs while Studio is connected. Closing Studio or losing the connection stops it.",
         ),
         (
             "process",
@@ -480,7 +478,7 @@ mod review_tests {
         .map(str::to_owned)
         .into();
         let said = found("wilson", &site, &launcher);
-        assert!(said.contains("k11 partition"), "{said}");
+        assert!(said.contains("k11\u{a0}partition"), "{said}");
         assert!(!said.contains("cs05r"), "{said}");
     }
 }

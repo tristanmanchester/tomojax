@@ -263,7 +263,7 @@ fn exercise(root: &Path, scene: &str) {
 echo $$ > "$TOMOJAX_CONNECTION_FIXTURE/relay.pid"
 case "$TOMOJAX_CONNECTION_SCENE" in
 login-needed|logging-in|reopen-needs-login) if test "$3" = --login; then sleep 5; else exit 3; fi ;;
-blocked|blocked-project) echo 'Copying Studio'"'"'s helper program on Beamline failed. Disk quota exceeded. Check free space and write access in ~/.cache/tomojax there, then try again.' >&2; exit 5 ;;
+blocked|blocked-project) echo 'Studio couldn'"'"'t copy its helper program to Beamline: disk quota exceeded. Free space in ~/.cache/tomojax on Beamline, or make it writable, then try again.' >&2; exit 5 ;;
 esac
 exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "$@"
 "#,
@@ -863,7 +863,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         state.choose_partition("gpu".into());
         state.resources.editor.fields[0] = rune::TextEdit::new("1");
     }
-    state.resources.editor.fields[3] = rune::TextEdit::new("3");
+    state.resources.editor.fields[3] = rune::TextEdit::new("0.05");
     let queued = |s: &AppState, id: &str| {
         s.project.as_ref().unwrap().document.jobs.iter().any(|j| {
             j.id == id
@@ -889,7 +889,7 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     }
     if scene == "resources-many" {
         state.choose_partition("tomography".into());
-        state.resources.editor.fields[3] = rune::TextEdit::new("240");
+        state.resources.editor.fields[3] = rune::TextEdit::new("4");
         return snap(state, &scene);
     }
     if scene == "session-resources" {
