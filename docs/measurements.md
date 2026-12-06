@@ -60,8 +60,8 @@ Warm FDK on one walnut orbit takes 1.02 s in TomoJAX versus 1.71 s in ASTRA at m
 
 ![Warm SIRT times of TomoJAX, ASTRA and TIGRE on the walnut with one and three orbits, the Nikon seeds and the Zeiss HDtomo scan, each with its common-projector residual.](images/sirt-times.png)
 
-- **Where ASTRA wins:** ASTRA's approximate backprojector is faster per iteration than TomoJAX's exact transpose (0.60 vs 0.72–0.81 s per walnut CGLS update on Blackwell) and faster on walnut OS-SART and OSEM sweeps.
-- **Over-resolved detectors:** on unbinned Walnut 1, 2×2 binning (`scan.binned(2)`) preserves NNLS accuracy and speeds up TomoJAX 3.5×.
+- **Per-iteration cost against ASTRA:** on the three-orbit walnut on one Blackwell card, a CGLS or SIRT iteration takes 1.30 s in TomoJAX and 1.28 s in ASTRA, whose backprojector is approximate. A 16-subset sweep takes 1.39 s for OS-SART and 1.34 s for OSEM in TomoJAX, against 2.10 s and 1.83 s in ASTRA with its column norms held on the GPU. With `exterior="zero"`, ten CGLS iterations from FDK finish in 15.6 s against ASTRA's 15.9 s; the default cylinder exterior adds about 6 s of fitting before the first iteration, and its OSEM update backprojects two images per subset.
+- **Over-resolved detectors:** on one unbinned walnut orbit, a CGLS iteration takes 1.39 s in TomoJAX and 1.15 s in ASTRA on a 501³ grid, and 3.47 s and 3.37 s on a 1001³ grid. 2×2 binning (`scan.binned(2)`) preserves NNLS accuracy and speeds up TomoJAX 3.5×.
 
 ### TV regularization and laminography
 
