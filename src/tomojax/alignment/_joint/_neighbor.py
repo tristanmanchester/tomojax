@@ -66,26 +66,45 @@ def _normal(
     columns: np.ndarray, residual: np.ndarray, mass: np.ndarray, tiles: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Robust optical shift and sandwich covariance with independent detector patches."""
-    z = columns.astype(np.float64).reshape(3, -1)
-    r = residual.ravel()
-    weight = mass.ravel()
-    observed = weight > 0
-    if not observed.any():
-        return np.zeros(3), np.zeros((3, 3)), np.zeros((3, 3))
+    n = len(columns)
+    z = columns.astype(np.float64).reshape(n, 3, -1)
+    r = residual.reshape(n, -1)
+    base = mass.reshape(n, -1)
+    weight = base
+    observed = base > 0
+    complete = observed.all()
+    # With no observed pixels the normal matrix and patch scores are zero.
+    # Give the MAD a defined sample in that case as well.
+    observed[~observed.any(axis=1), 0] = True
+    floor = np.maximum(np.finfo(np.float32).eps * np.max(np.abs(r), axis=1), np.finfo(float).eps)
     for iteration in range(3):
-        gram = (z * weight) @ z.T
+        gram = (z * weight[:, None]) @ z.transpose(0, 2, 1)
         inv = np.linalg.pinv(gram, rcond=1e-10, hermitian=True)
-        shift = inv @ (z @ (r * weight))
-        err = r - shift @ z
-        mad = MAD_TO_SD * np.median(np.abs(err[observed] - np.median(err[observed])))
-        # At machine precision the residual cannot calibrate a smaller shift.
-        sigma = max(mad, np.finfo(np.float32).eps * np.max(np.abs(r)), np.finfo(float).eps)
+        shift = inv @ (z @ (r * weight)[:, :, None])
+        err = r - (shift.transpose(0, 2, 1) @ z)[:, 0]
+        if complete:
+            mad = np.median(np.abs(err - np.median(err, axis=1, keepdims=True)), axis=1)
+        else:
+            samples = np.where(observed, err, np.nan)
+            mad = np.nanmedian(
+                np.abs(samples - np.nanmedian(samples, axis=1, keepdims=True)), axis=1
+            )
+        sigma = np.maximum(MAD_TO_SD * mad, floor)
         if iteration < 2:
-            weight = mass.ravel() / np.maximum(1, np.abs(err) / (1.5 * sigma))
-    scores = np.stack([np.bincount(tiles, row * weight * err, minlength=36) for row in z])
-    covariance = inv @ (scores @ scores.T + gram * sigma**2) @ inv
+            weight = base / np.maximum(1, np.abs(err) / (1.5 * sigma[:, None]))
+    # Accumulate the three patch scores for every view in one reduction.
+    index = tiles + 36 * np.arange(n)[:, None]
+    weighted = weight * err
+    scores = np.stack(
+        [
+            np.bincount(index.ravel(), (row * weighted).ravel(), minlength=36 * n).reshape(n, 36)
+            for row in z.transpose(1, 0, 2)
+        ],
+        axis=1,
+    )
+    covariance = inv @ (scores @ scores.transpose(0, 2, 1) + gram * sigma[:, None, None] ** 2) @ inv
     observable = inv @ gram
-    return shift, covariance, (observable + observable.T) * 0.5
+    return shift[:, :, 0], covariance, (observable + observable.transpose(0, 2, 1)) * 0.5
 
 
 def registration_workspace(views: int, area: int, gathered: int, threads: int) -> tuple[int, int]:
@@ -108,7 +127,7 @@ def _shifts(
     v, u = v - (h - 1) / 2, u - (w - 1) / 2
     footprint = (0, _WIDTH, _WIDTH)
 
-    def slab(start: int) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    def slab(start: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         progress.check_canceled()
         end = min(start + SLAB_VIEWS, n)
         rows = ref[start:end]
@@ -140,10 +159,7 @@ def _shifts(
         count = np.maximum(mass.sum(-1, keepdims=True), np.finfo(np.float32).tiny)
         delta -= (delta * mass).sum(-1, keepdims=True) / count
         columns -= (columns * mass[:, None]).sum(-1, keepdims=True) / count[:, None]
-        return [
-            _normal(z[:, s, s], d[s, s], m[s, s], tiles)
-            for z, d, m in zip(columns, delta, mass, strict=True)
-        ]
+        return _normal(columns[:, :, s, s], delta[:, s, s], mass[:, s, s], tiles)
 
     # Each simultaneous slab holds its own filtered panels. Bound the total on
     # large hosts as well as respecting Slurm's CPU affinity.
@@ -156,9 +172,9 @@ def _shifts(
         result = []
         for part in pool.map(slab, starts):
             progress.check_canceled()
-            result.extend(part)
+            result.append(part)
     shift, covariance, observable = zip(*result, strict=True)
-    return np.stack(shift), np.stack(covariance), np.stack(observable)
+    return np.concatenate(shift), np.concatenate(covariance), np.concatenate(observable)
 
 
 def _absolute_scales(

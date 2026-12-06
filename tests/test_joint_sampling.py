@@ -420,6 +420,24 @@ def test_neighbor_motion_recovers_masked_jitter_and_preserves_a_quadratic_on_eac
     )
 
 
+def test_registration_respects_each_views_observed_pixels_in_a_slab():
+    rng = np.random.default_rng(42)
+    columns = rng.normal(size=(4, 3, 5, 6))
+    truth = rng.normal(size=(4, 3))
+    residual = np.einsum("nk,nkij->nij", truth, columns)
+    weight = np.ones_like(residual)
+    weight[1, :, ::2] = 0
+    weight[2] = 0
+    residual[weight == 0] = 100
+    tiles = np.arange(30)
+    shift, covariance, observable = _neighbor._normal(columns, residual, weight, tiles)
+    valid = [0, 1, 3]
+    np.testing.assert_allclose(shift[valid], truth[valid], atol=1e-12)
+    np.testing.assert_allclose(observable[valid], np.broadcast_to(np.eye(3), (3, 3, 3)), atol=1e-12)
+    for result in (shift, covariance, observable):
+        np.testing.assert_array_equal(result[2], 0)
+
+
 def test_neighbor_registration_keeps_motion_parallel_to_a_straight_wire():
     # A vertical wire measures horizontal translation and rotation. Its image
     # supplies no information about translation along the length of the wire.
