@@ -232,7 +232,8 @@ def validate_reconstruction(
     projections : array-like or None, optional
         Projection array or layout for storage and device placement checks.
     check_samples : bool, optional
-        Inspect measurement values when projections contain acquired samples.
+        Inspect values in supplied projection arrays. Streamed sources are
+        checked as the solver reads each batch.
 
     Raises
     ------
@@ -248,6 +249,9 @@ def validate_reconstruction(
 
     method = config.method
     validate_angles(geometry, method)
+    # Streamed measurements are checked as their contributing rows enter the
+    # solver. Reading them here would repeat the full I/O and correction pass.
+    check_samples = check_samples and not isinstance(projections, ProjectionSource)
     _check_solver_inputs(geometry, config, projections, check_samples=check_samples)
     views = len(geometry.angles)
     if subsets := getattr(config, "subsets", None):
@@ -344,12 +348,7 @@ def _check_solver_inputs(
             if method == "fbp" and isinstance(projections, jax.Array)
             else None,
         )
-    if (
-        method not in {"fourier", "fbp"}
-        and projections is not None
-        and check_samples
-        and not isinstance(projections, ProjectionSource)
-    ):
+    if method not in {"fourier", "fbp"} and projections is not None and check_samples:
         from tomojax.recon._host_arrays import check_measurements
 
         check_measurements(projections, method)
@@ -521,8 +520,9 @@ def reconstruct_arrays(
         volume = volume[planes.start - section.start : planes.stop - section.start : planes.step]
     record["config"] = requested
     if selected_out is not None:
-        selected_out[:] = volume
-        volume = selected_out
+        from tomojax.core.host_volume import fill
+
+        volume = fill(selected_out, volume)
     return volume, record
 
 

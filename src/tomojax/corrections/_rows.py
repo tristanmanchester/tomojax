@@ -197,8 +197,8 @@ class RowReader:
         stop = min(first + self.batch, self.counts.shape[1])
         return self.counts.window(slice(first, stop), slice(None))[:]
 
-    def read(self, first: int, stop: int) -> np.ndarray:
-        """Rows ``first:stop`` of every view: a view of one block, or a copy across two."""
+    def read(self, first: int, stop: int, views: slice | np.ndarray) -> np.ndarray:
+        """Rows ``first:stop`` of the selected views, joining blocks only across a boundary."""
         rows = self.counts.shape[1]
         parts: list[np.ndarray] = []
         at = first
@@ -221,7 +221,7 @@ class RowReader:
                     else None
                 )
             end = min(stop, block + self.batch)
-            parts.append(self.blocks[block][:, at - block : end - block])
+            parts.append(self.blocks[block][views, at - block : end - block])
             at = end
         return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
 
@@ -387,7 +387,7 @@ def corrected_row_source(
                 return corrected._replace(projections=corrected.projections[:, output])
             assert reader is not None
             with read_lock:
-                raw = reader.read(band.start, band.stop)
+                raw = reader.read(band.start, band.stop, slice(None))
             device = current_device()
             raw = raw.astype(raw.dtype.newbyteorder("="), copy=False)
             selected = fields.window(band)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 import math
 import operator
@@ -20,6 +21,7 @@ from tomojax.core.devices import announce
 from tomojax.core.geometry.cone import require_parallel_beam
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.host_transfer import copy_to_host, upload_host
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.validation import (
     validate_angles,
     validate_projection_stack,
@@ -43,8 +45,6 @@ from .fbp import (
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from tomojax.core.projections import ProjectionSource
-
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FBPHostConfig:
@@ -59,7 +59,9 @@ class FBPHostConfig:
     slabs to about half of the free device memory, so a volume that fits is
     reconstructed in one pass.
     Filtering uses ``views_per_batch`` views at a time. Axial CUDA slabs with
-    many batches can stage up to 512 MiB of detector rows when those fit in a
+    raw data read adjacent detector rows together and keep their correction on
+    the GPU when the row band fits. Host arrays with many batches can stage
+    up to 512 MiB of detector rows when those fit in a
     quarter of free device memory, avoiding per-batch host dispatch. Otherwise
     rows are read and transferred with at most two input batches on the device.
     Runtime/compiler caches add memory beyond these arrays. General slabs shrink
@@ -152,16 +154,32 @@ def _stage_rows(
     """
     n, nv, nu = window.shape
     size = 4 * n * nv * nu
-    if backend != "cuda" or n <= 4 * views or size > 512 * 1024**2:
-        return window
     devices = poses.devices()
-    if len(devices) != 1:
+    if backend != "cuda" or len(devices) != 1:
         return window
     device = next(iter(devices))
     free = device_free_memory_bytes(device=device) or 0
-    if size > free // 4:
-        return window
-    return upload_host(window[:], device)
+    source = window.projections
+    if isinstance(source, ProjectionSource) and source.device_rows and size <= free // 8:
+        from tomojax.core.host_volume import host_available_memory_bytes
+
+        room = host_available_memory_bytes()
+        if room is not None and size > room // 4:
+            return window
+        lo, hi = max(0, window.start), min(source.shape[1], window.start + nv)
+        if hi > lo:
+            try:
+                pixels = source.device_rows(lo, hi)
+                padding = (lo - window.start, window.start + nv - hi)
+                return jnp.pad(pixels, ((0, 0), padding, (0, 0))) if any(padding) else pixels
+            except (RuntimeError, MemoryError) as error:
+                if not is_oom_error(error):
+                    raise
+                # Correction can need more native pixels than its binned output.
+                return window
+    if n > 4 * views and size <= min(512 << 20, free // 4):
+        return upload_host(window[:], device)
+    return window
 
 
 class _VolumeWriter:
@@ -373,10 +391,15 @@ def _axial_slabs(
         and slab_bytes <= _output_memory(projections, poses) // 4
     )
     progress.remaining("slabs", -(-grid.nz // depth))
-    with checkpoint.slabs(output) as finished, _VolumeWriter(finished, enabled=enabled) as write:
-        for start, v_start, phase in axial_row_starts(
-            grid.nz, depth, detector.nv, rows, first, step, integer=integer
-        ):
+    starts = list(axial_row_starts(grid.nz, depth, detector.nv, rows, first, step, integer=integer))
+    with (
+        checkpoint.slabs(output) as finished,
+        projections.prefetch(max(0, starts[0][1]), min(detector.nv, starts[-1][1] + rows))
+        if isinstance(projections, ProjectionSource) and len(starts) > 1
+        else nullcontext(),
+        _VolumeWriter(finished, enabled=enabled) as write,
+    ):
+        for start, v_start, phase in starts:
             progress.check_canceled()
             if finished.finished(start, min(start + depth, grid.nz)):
                 continue

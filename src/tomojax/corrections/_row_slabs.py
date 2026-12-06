@@ -53,14 +53,14 @@ def block_rows(shape: tuple[int, int, int], itemsize: int) -> int:
     """Rows per block: a megabyte per view, at least 1 GiB, within the host's room.
 
     The block being corrected, the next one and the one being read take up to an
-    eighth of available host memory, or 1 GiB each on smaller hosts.
+    eighth of available host memory, down to a single detector row per block.
     """
     views, rows, cols = shape
     row = views * cols * itemsize
     size = max(BLOCK_BYTES, views * RUN_BYTES)
     room = host_available_memory_bytes()
     if room is not None:
-        size = min(size, max(BLOCK_BYTES, room // 24))
+        size = min(size, room // 24)
     return max(1, min(rows, size // row))
 
 

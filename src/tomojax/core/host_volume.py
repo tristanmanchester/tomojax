@@ -690,23 +690,26 @@ def store(target: np.ndarray | WorkArray, values: np.ndarray) -> None:
     writing the file. Readers of the mapping see the written values.
     """
     if isinstance(target, WorkArray):
-        found = (target.file.descriptor, target.offset) if target.size else None
+        found = (target.file.descriptor, target.offset)
         layout = target.layout
     else:
-        found, layout = (
-            contiguous_output(target) or (_work_file(target) if target.size else None),
-            target,
-        )
-    if found is None:
-        assert isinstance(target, np.ndarray)
-        target[...] = values
+        if not target.flags.writeable or np.may_share_memory(target, values):
+            target[...] = values
+            return
+        found = contiguous_output(target) or _work_file(target)
+        if found is None:
+            target[...] = values
+            return
+        layout = target
+    # Validate broadcasting before the first write can reach a neighboring slab.
+    values = np.broadcast_to(values, target.shape)
+    if not values.size:
         return
     descriptor, first = found
-    size, starts = _runs(layout)
+    _, starts = _runs(layout)
     flat = np.ascontiguousarray(values, target.dtype).reshape(len(starts), -1)
     for run, start in zip(flat, starts, strict=True):
         write_at(descriptor, run, first + start)
-    assert flat.nbytes == size * len(starts)
 
 
 def fetch(source: np.ndarray | WorkArray, out: np.ndarray) -> np.ndarray:
@@ -851,12 +854,18 @@ def fill(target: Any, initial: Any, *, depth: int = 32) -> Any:
     """
     if isinstance(initial, np.ndarray) and np.shares_memory(initial, target):
         return target
+    if isinstance(target, np.ndarray) and mapped_storage(target) is not None:
+        plane_bytes = math.prod(target.shape[1:]) * target.itemsize
+        depth = min(depth, max(1, (64 << 20) // max(1, plane_bytes)))
+    scalar = initial is None or np.ndim(initial) == 0
     for z0 in range(0, target.shape[0], depth):
         z1 = min(target.shape[0], z0 + depth)
-        if initial is None or np.ndim(initial) == 0:
-            target[z0:z1, :, :] = initial or 0
+        values = (initial or 0) if scalar else initial[z0:z1]
+        if isinstance(target, np.ndarray):
+            store(target[z0:z1], np.asarray(values))
         else:
-            target[z0:z1, :, :] = initial[z0:z1, :, :]
+            target[z0:z1] = values
+        if not scalar:
             release_planes(initial, z0, z1)
         release_planes(target, z0, z1)
     return target

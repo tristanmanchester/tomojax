@@ -18,11 +18,11 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 | Host-slab volume (FBP, FDK, Fourier, MLEM, SIRT) | Volume exceeds half of available RAM |
 | Multi-volume solver state (host-slab CGLS, FISTA-TV, accelerated SIRT) | Combined output and work volumes exceed half of available RAM |
 
-Raw correction reads are bounded by the rows and views requested by the reconstruction.
+For axial FBP and Fourier, the raw reader groups adjacent detector rows into blocks sized for available host memory. Several GPUs can share a block. FBP filters in batches of views and keeps the corrected rows on the computing GPU when they fit. FBP and FDK check streamed measurements for finite values as each batch enters the solver.
 
 `scan.held()` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected. Save it with `tj.save`, or pass your own writable memmap as `out=` so the volume is written straight to a named file (an explicit `out=` array is never moved, and solver work files are placed beside it when `out=` is a memmap).
 
-For a large named output, create the memmap in C order so each axial slab is contiguous. On Linux, FBP, FDK and Fourier can then write whole blocks directly to the file, including when several GPUs produce slabs concurrently. The returned array uses the caller's mapping.
+For a large named output, create the memmap in C order so each axial slab is contiguous. On Linux, FBP, FDK, Fourier and iterative output bands can then write contiguous blocks directly to the file. Several GPUs can write disjoint slabs concurrently. The returned array uses the caller's mapping.
 
 The file for a temporary volume goes in Python's standard temporary directory. A cluster job whose `TMPDIR` points to node-local disk uses that disk automatically. To choose another disk, set `TMPDIR` before starting Python. If the directory lacks enough free space, TomoJAX raises `MemoryError` listing the required size and free space. On Linux systems where `/tmp` is `tmpfs` (RAM-backed), point `TMPDIR` to a fast local disk before loading, or reduce size with `binning=` or `Frames.selected(...)`.
 

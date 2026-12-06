@@ -3,7 +3,8 @@
 ## Unreleased
 
 - `tj.load` opens CWI FleX-ray cone-vector scans directly, including all three source heights of a FIPS walnut. `tj.inspect` lists the geometry tables and the calibration frame counts.
-- FBP, FDK and Fourier write contiguous slabs directly to a named NumPy output file on Linux. This avoids reading the old pages of the volume as each GPU writes its result.
+- Axial FBP reads raw scans in detector-row blocks shared across output slabs. When a corrected band fits on the GPU, filtering and backprojection use it there. FBP and FDK check streamed samples during reconstruction, saving a second read of the scan.
+- FBP, FDK, Fourier and iterative output bands write contiguous slabs directly to a named NumPy output file on Linux. This avoids reading the old pages of the volume as each GPU writes its result.
 
 - Joint alignment on full-turn laminography scans measures how far the specimen extends in depth and includes the edge rays that cross it. This brings both wire families of a tilted mesh into focus without specifying a fit grid. If independent layers leave a detector shift ambiguous, the alignment records the motion reference and its estimated uncertainty in pixels.
 

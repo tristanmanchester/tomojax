@@ -147,12 +147,11 @@ class _RawSource(CorrectedSource):
             return np.asarray(device_read(ids, first, stop))
 
         super().__init__((n, nv, nu), read, size, steps)
-        if (
-            (isinstance(counts, np.ndarray | jax.Array) or hasattr(counts, "window"))
-            and all(s.row_reach() == 0 for s in steps)
-            and size is None
+        if (isinstance(counts, np.ndarray | jax.Array) or hasattr(counts, "window")) and all(
+            s.row_reach() == 0 for s in steps
         ):
-            self.device_rows = lambda first, stop: device_read(np.arange(n), first, stop)
+            if size is None:
+                self.device_rows = lambda first, stop: device_read(np.arange(n), first, stop)
             self.prefetch = raw.prefetch
             self.sampled = raw.sampled
 
@@ -501,8 +500,16 @@ class _RawPixels:
     @contextmanager
     def prefetch(self, first: int, stop: int) -> Generator[Context | None]:
         from tomojax._data import FrameStack
+        from tomojax.core.host_volume import host_available_memory_bytes
 
         if not isinstance(self.counts, FrameStack) or stop <= first:
+            yield
+            return
+        room = host_available_memory_bytes()
+        views, _, cols = self.counts.shape
+        minimum = min(3, stop - first) * views * cols * self.counts.dtype.itemsize
+        if room is not None and minimum > room // 8:
+            # Even one raw row per block exceeds the read-ahead budget.
             yield
             return
         reader = RowReader(self.counts.window(slice(first, stop), slice(None)))
@@ -519,15 +526,11 @@ class _RawPixels:
         cache_band = self.cached.get()
         raw = self.sparse_pixels(ids, band)
         if raw is None:
-            if (
-                cache_band
-                and cache_band[0] <= band.start
-                and band.stop <= cache_band[1]
-                and np.array_equal(ids, np.arange(self.counts.shape[0]))
-            ):
+            if cache_band and cache_band[0] <= band.start and band.stop <= cache_band[1]:
                 start, _, reader = cache_band
+                views = slice(int(ids[0]), int(ids[-1]) + 1) if np.all(np.diff(ids) == 1) else ids
                 with self.lock:
-                    raw = reader.read(band.start - start, band.stop - start)
+                    raw = reader.read(band.start - start, band.stop - start, views)
             else:
                 raw = native_pixels(self.counts, ids, band)
         raw = raw.astype(raw.dtype.newbyteorder("="), copy=False)

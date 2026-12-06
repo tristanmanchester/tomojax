@@ -250,3 +250,34 @@ def test_memmap_slab_writes_keep_the_numpy_header_and_original_file(tmp_path):
     store(private[1:5], -values)
     np.testing.assert_array_equal(private[1:5], -values)
     np.testing.assert_array_equal(np.load(moved), expected)
+
+
+def test_mapped_slab_validates_the_shape_before_writing(tmp_path):
+    from tomojax.core.host_volume import store
+
+    path = tmp_path / "out.npy"
+    target = np.lib.format.open_memmap(path, "w+", np.float32, (5, 3, 4))
+    target[:] = -1
+    target.flush()
+    with pytest.raises(ValueError):
+        store(target[2:3], np.zeros((2, 3, 4), np.float32))
+    np.testing.assert_array_equal(np.load(path), -1)
+    store(target[2:3], np.arange(4, dtype=np.float32))
+    expected = np.full(target.shape, -1, np.float32)
+    expected[2] = np.arange(4)
+    np.testing.assert_array_equal(np.load(path), expected)
+
+
+@pytest.mark.parametrize("method", ["fista", "cgls"])
+def test_selected_iterative_planes_write_only_the_requested_memmap_window(tmp_path, method):
+    scan = tj.simulate("cube", geometry="parallel", size=12, n_views=18).scan
+    selection = range(2, 10, 3)
+    expected = tj.reconstruct(scan, method, iterations=2, slices=selection).volume
+    path = tmp_path / "out.npy"
+    work = np.lib.format.open_memmap(path, "w+", np.float32, (len(selection) + 2, 12, 12))
+    work[:] = -17
+    result = tj.reconstruct(scan, method, iterations=2, slices=selection, out=work[1:-1])
+    assert np.shares_memory(result.volume, work)
+    observed = np.load(path)
+    np.testing.assert_allclose(observed[1:-1], expected, atol=1e-6, rtol=2e-5)
+    np.testing.assert_array_equal(observed[[0, -1]], -17)

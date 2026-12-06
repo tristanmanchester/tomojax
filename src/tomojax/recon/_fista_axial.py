@@ -310,7 +310,7 @@ def automatic_bands(
     solve: Callable[..., tuple[jax.Array | np.ndarray, dict[str, object]]],
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Fit overlapping axial bands with one noise metric and return their disjoint interiors."""
-    from tomojax.core.host_volume import host_array
+    from tomojax.core.host_volume import fill, host_array
     from tomojax.core.registration import planes as preview_planes
 
     _ = validate_fista_config(config)
@@ -348,7 +348,7 @@ def automatic_bands(
                     out=None,
                     reported=reported,
                 )
-            result[a:b] = np.asarray(volume[reported])
+            fill(result[a:b], volume[reported])
             measured, outside = info.pop("measured_sum"), info.pop("outside_sum")
             assert isinstance(measured, float)
             mass += measured
