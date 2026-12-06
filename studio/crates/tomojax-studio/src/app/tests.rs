@@ -2041,3 +2041,28 @@ fn a_binned_result_is_sized_on_its_binned_grid() {
         Some((4 * 5 * 2560 * 2560, false))
     );
 }
+
+#[test]
+fn a_problem_with_a_request_to_tomojax_reaches_the_banner() {
+    let mut state = AppState::init();
+    let problem = "Studio couldn't ask TomoJAX which settings each step takes (closed), so forms can't check their settings. Restart the session to try again.";
+    state.engine_event(EngineEvent::Problem(problem.into()));
+    assert_eq!(state.model.error.as_deref(), Some(problem));
+}
+
+#[test]
+fn memory_tomojax_will_not_free_is_reported_instead_of_retried_forever() {
+    let mut state = AppState::init();
+    // A worker that predates handle closing refuses to close one.
+    let ready = json!({"type":"ready","protocol":1,"progress":2,"versions":{"tomojax":"t","jax":"j"},"capabilities":["status"],"devices":[]});
+    let (engine, _sent) =
+        Engine::connected(Some(serde_json::from_value(ready).unwrap()), 4).unwrap();
+    state.engine = session::Session::local(engine);
+    state
+        .opened
+        .retire(Default::default(), Some("scan-1".into()));
+    state.poll();
+    let error = state.model.error.clone().unwrap();
+    assert!(error.contains("Restart the session to free it"), "{error}");
+    assert!(!state.opened.has_work());
+}

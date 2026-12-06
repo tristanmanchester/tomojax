@@ -605,10 +605,13 @@ impl Imaging {
             .map(|(&id, _)| id)
     }
 
-    pub fn cancel_read(&mut self, id: u32, engine: Option<&mut Engine>) {
-        if let Some(remote) = &mut self.remote {
-            remote.cancel(id, engine);
-        }
+    /// Stop reading slot `id`: its pane stops waiting at once, and TomoJAX is asked to stop
+    /// the read. Returns why that request could not be sent; the read then runs to its end.
+    pub fn cancel_read(&mut self, id: u32, engine: Option<&mut Engine>) -> Result<(), String> {
+        let sent = match &mut self.remote {
+            Some(remote) => remote.cancel(id, engine),
+            None => Ok(()),
+        };
         let mut inbox = self.shared.inbox.locked();
         inbox.desired.remove(&id);
         inbox.pending.remove(&id);
@@ -622,6 +625,8 @@ impl Imaging {
                 ImagingStatus::Idle
             };
         }
+        drop(inbox);
+        sent
     }
 
     pub fn clear(&mut self, slot: u32) {
