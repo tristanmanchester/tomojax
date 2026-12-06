@@ -2,7 +2,7 @@
 //! saved, or a job without one being stopped.
 use super::{controls::*, model::*, tokens::*};
 use crate::AppState;
-use rune::{El, col, el, row};
+use rune::{El, el, row};
 
 /// Shown once the worker says a checkpoint is being saved, or after a moment without word,
 /// so a close that needs no wait never flashes it. Without that word the job has no
@@ -38,16 +38,10 @@ pub(super) fn panel(state: &AppState) -> Option<El> {
             "Quit now stops it at once.",
         )
     };
-    let dialog = col()
-        .key("closing-dialog")
-        .role("dialog")
-        .label(title)
+    let dialog = dialog_card("closing-dialog", title)
         .w(520.)
         .padding(24.)
         .gap(14.)
-        .radius(12.)
-        .fill(paper())
-        .shadow(14., 44., ink().alpha(0.2))
         .modal(false, |_: &mut AppState| {})
         .child(strong(title, 20., ink()))
         .child(label(body, 13., ink()).wrap())

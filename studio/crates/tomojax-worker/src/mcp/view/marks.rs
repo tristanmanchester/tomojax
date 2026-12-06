@@ -3,6 +3,7 @@ use super::{
     Panel,
     draw::{self, Cell},
 };
+use crate::mcp::images::{order, quantile};
 use anyhow::{Result, ensure};
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 use serde::Deserialize;
@@ -166,19 +167,6 @@ pub(super) struct Overlay<'a> {
     pub limits: [f64; 2],
 }
 
-fn order(values: impl Iterator<Item = f64>) -> Vec<f64> {
-    let mut v = values.filter(|x| x.is_finite()).collect::<Vec<_>>();
-    v.sort_unstable_by(f64::total_cmp);
-    v
-}
-fn quantile(v: &[f64], q: f64) -> f64 {
-    if v.is_empty() {
-        return 0.;
-    }
-    let x = q * (v.len() - 1) as f64;
-    let a = v[x.floor() as usize];
-    a + x.fract() * (v[x.ceil() as usize] - a)
-}
 fn reflected(i: isize, n: usize) -> usize {
     let k = i.rem_euclid(2 * n as isize) as usize;
     if k < n { k } else { 2 * n - 1 - k }

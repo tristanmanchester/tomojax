@@ -343,7 +343,7 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
             for amount in Amount::ALL {
                 menu = menu.child(option(
                     format!("run-amount-{amount:?}").to_lowercase(),
-                    &sentence_case(amount.words()),
+                    &studio_core::capitalized(amount.words()),
                     Some(amount.meaning()),
                     state.ui.run.amount == amount,
                     RunAction::SetAmount(amount),
@@ -392,15 +392,6 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
         }
     }
     Some(menu)
-}
-
-/// A menu entry from a word in the sentence: "the middle" reads "The middle".
-fn sentence_case(words: &str) -> String {
-    let mut chars = words.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// The recipe's steps as chips: off, done more than one way, and where the run stops.

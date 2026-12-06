@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 
 use super::Failure;
 
@@ -11,6 +10,17 @@ pub(super) enum Jobs {
     Inline,
     Process,
     Slurm,
+}
+
+impl Jobs {
+    /// The launcher's name, as the worker's `--jobs` takes it.
+    fn name(self) -> &'static str {
+        match self {
+            Jobs::Inline => "inline",
+            Jobs::Process => "process",
+            Jobs::Slurm => "slurm",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -177,11 +187,7 @@ impl Profile {
             ));
         }
         change(&mut doc);
-        let text = doc.to_string();
-        let mut stage = tempfile::NamedTempFile::new_in(parent)?;
-        stage.write_all(text.as_bytes())?;
-        stage.as_file().sync_all()?;
-        stage.persist(&path).map_err(|e| e.error)?;
+        crate::write_atomically(&path, doc.to_string().as_bytes())?;
         Ok(())
     }
 
@@ -213,11 +219,7 @@ impl Profile {
     }
     /// How this connection runs jobs, as the worker names its launcher.
     pub fn launcher(&self) -> Option<&'static str> {
-        self.jobs.map(|jobs| match jobs {
-            Jobs::Inline => "inline",
-            Jobs::Process => "process",
-            Jobs::Slurm => "slurm",
-        })
+        self.jobs.map(Jobs::name)
     }
     /// The interactive session's launcher command, as the worker runs it.
     pub fn session_command(&self) -> Vec<String> {
@@ -233,25 +235,15 @@ impl Profile {
         &self.ssh
     }
 
-    /// The default Slurm options for this connection's jobs, as separate arguments.
-    pub(super) fn sbatch_options(&self) -> Vec<String> {
-        self.sbatch
-            .as_deref()
-            .and_then(shlex::split)
-            .unwrap_or_default()
-    }
-
     pub(super) fn worker_args(&self) -> Vec<String> {
-        let jobs = self.jobs.unwrap_or(if self.ssh.is_empty() {
-            Jobs::Inline
-        } else {
-            Jobs::Process
-        });
-        let jobs = match jobs {
-            Jobs::Inline => "inline",
-            Jobs::Process => "process",
-            Jobs::Slurm => "slurm",
-        };
+        let jobs = self
+            .jobs
+            .unwrap_or(if self.ssh.is_empty() {
+                Jobs::Inline
+            } else {
+                Jobs::Process
+            })
+            .name();
         let mut args = vec![
             "serve".into(),
             "--jobs".into(),

@@ -56,11 +56,10 @@ pub fn live(state: &AppState, compact: bool) -> El {
         )));
     }
     let mut slices = row().gap(10.).w_full().h(if compact { 108. } else { 224. });
-    for (axis, title, mark) in [
-        ("z", "Axial", 40),
-        ("y", "Coronal", 41),
-        ("x", "Sagittal", 42),
-    ] {
+    for ((axis, mark), title) in crate::live::SLOTS
+        .into_iter()
+        .zip(["Axial", "Coronal", "Sagittal"])
+    {
         if let Some(plane) = frame.planes.get(axis) {
             let fixed = plane.fixed.iter().find(|fixed| fixed.name == axis);
             let coordinate = fixed
@@ -264,13 +263,7 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
     let Some(progress) = state
         .project
         .as_ref()
-        .and_then(|project| {
-            project
-                .document
-                .jobs
-                .iter()
-                .find(|stored| stored.id == job.id)
-        })
+        .and_then(|project| project.document.job(&job.id))
         .map(|job| &job.telemetry)
     else {
         return el();
@@ -443,11 +436,7 @@ fn warnings(
         (false, false) => 0,
     };
     let count = strong(
-        format!(
-            "{} recorded warning{}",
-            notes.len(),
-            if notes.len() == 1 { "" } else { "s" }
-        ),
+        crate::wording::plural(notes.len(), "recorded warning"),
         11.,
         warning(),
     );

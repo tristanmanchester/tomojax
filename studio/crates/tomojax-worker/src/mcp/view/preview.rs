@@ -2,7 +2,6 @@
 use super::{Panel, Reader, View, draw, samples};
 use crate::mcp::{
     connection::{Inventory, Session},
-    ledger,
     tools::query,
 };
 use anyhow::{Context, Result, ensure};
@@ -138,9 +137,7 @@ pub(crate) async fn run(
     let panels = reader.preview(product, roi.as_deref()).await;
     let region = product["type"] == "region";
     if !region {
-        let mut release = BTreeSet::new();
-        ledger::tokens(product, &mut release);
-        for token in release {
+        for token in tomojax_jobs::publication::tokens(product) {
             query(session, json!({"type":"release","artifact":token})).await?;
         }
     }

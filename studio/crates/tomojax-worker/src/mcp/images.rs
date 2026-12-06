@@ -109,19 +109,30 @@ pub async fn inspection(session: &Session, array: &ArrayDescriptor) -> Result<Va
     Ok(json!({"type":"image","mimeType":"image/png","data":STANDARD.encode(png)}))
 }
 
+/// The finite values, sorted.
+pub(super) fn order(values: impl Iterator<Item = f64>) -> Vec<f64> {
+    let mut v = values.filter(|x| x.is_finite()).collect::<Vec<_>>();
+    v.sort_unstable_by(f64::total_cmp);
+    v
+}
+
+/// The `q` quantile of sorted values, interpolated linearly between neighbours.
+pub(super) fn quantile(v: &[f64], q: f64) -> f64 {
+    if v.is_empty() {
+        return 0.;
+    }
+    let x = q * (v.len() - 1) as f64;
+    let a = v[x.floor() as usize];
+    a + x.fract() * (v[x.ceil() as usize] - a)
+}
+
 fn gray(samples: &[f64], w: usize, h: usize) -> Result<(Vec<u8>, [f64; 2])> {
     ensure!(w.checked_mul(h) == Some(samples.len()), "Incomplete plane");
-    let mut finite: Vec<_> = samples.iter().copied().filter(|v| v.is_finite()).collect();
-    finite.sort_unstable_by(f64::total_cmp);
-    let percentile = |q: f64| {
-        let x = (finite.len() - 1) as f64 * q;
-        let bottom = finite[x.floor() as usize];
-        bottom + (finite[x.ceil() as usize] - bottom) * x.fract()
-    };
+    let finite = order(samples.iter().copied());
     let [lo, hi] = if finite.is_empty() {
         [0., 1.]
     } else {
-        [percentile(0.005), percentile(0.995)]
+        [quantile(&finite, 0.005), quantile(&finite, 0.995)]
     };
     let hi = if hi > lo { hi } else { lo + 1. };
     let values = samples

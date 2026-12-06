@@ -1,25 +1,17 @@
 use super::*;
-use crate::protocol::{ArrayDescriptor, Coordinates, Storage};
+use crate::protocol::ArrayDescriptor;
+use crate::ui::model::{COMPARE_SLOT, DIFFERENCE_SLOT, MAIN_SLOT};
 
 impl AppState {
     pub(super) fn resolved(&self, descriptor: &ArrayDescriptor) -> ArrayDescriptor {
         let mut descriptor = descriptor.clone();
-        let resolve = |storage: &mut Storage| match storage {
-            Storage::Hdf5 { path, .. } | Storage::Npy { path, .. } => {
-                if let Some(project) = &self.project {
-                    *path = project
-                        .resolve_storage(Path::new(path))
-                        .to_string_lossy()
-                        .into();
-                }
-            }
-            _ => {}
-        };
-        resolve(&mut descriptor.storage);
-        for axis in &mut descriptor.axes {
-            if let Coordinates::Coordinates { values } = &mut axis.coordinates {
-                resolve(values);
-            }
+        if let Some(project) = &self.project {
+            descriptor.map_paths(|path| {
+                *path = project
+                    .resolve_storage(Path::new(path))
+                    .to_string_lossy()
+                    .into();
+            });
         }
         descriptor
     }
@@ -102,6 +94,20 @@ impl AppState {
         }
     }
 
+    /// Whether a pane's plane, or one of the first `compared` compared results, is still
+    /// being read.
+    pub(super) fn planes_loading(&self, compared: usize) -> bool {
+        (1..=8)
+            .chain((0..compared).map(Self::compare_slot))
+            .any(|slot| {
+                matches!(
+                    self.imaging.status(slot),
+                    crate::imaging::ImagingStatus::Loading
+                        | crate::imaging::ImagingStatus::Refining
+                )
+            })
+    }
+
     pub(super) fn preload_planes(&mut self) {
         if self.engine.is_none() {
             self.start_engine();
@@ -118,15 +124,7 @@ impl AppState {
                     || self.files.listing.is_some()
                     || (!self.data_offline()
                         && self.metadata_pending == 0
-                        && (1..=8)
-                            .chain((0..crate::ui::model::COMPARED).map(Self::compare_slot))
-                            .all(|slot| {
-                                !matches!(
-                                    self.imaging.status(slot),
-                                    crate::imaging::ImagingStatus::Loading
-                                        | crate::imaging::ImagingStatus::Refining
-                                )
-                            }))
+                        && !self.planes_loading(crate::ui::model::COMPARED))
                 {
                     break;
                 }
@@ -152,16 +150,7 @@ impl AppState {
                 }
             }
             self.dispatch_planes();
-            if (1..=8)
-                .chain((0..crate::ui::model::COMPARED).map(Self::compare_slot))
-                .all(|slot| {
-                    !matches!(
-                        self.imaging.status(slot),
-                        crate::imaging::ImagingStatus::Loading
-                            | crate::imaging::ImagingStatus::Refining
-                    )
-                })
-            {
+            if !self.planes_loading(crate::ui::model::COMPARED) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -184,8 +173,8 @@ impl AppState {
             return None;
         }
         let data = match mark {
-            9 => self.imaging.plane(kind.mark())?,
-            10 => &self.difference.as_ref()?.1,
+            MAIN_SLOT => self.imaging.plane(kind.mark())?,
+            DIFFERENCE_SLOT => &self.difference.as_ref()?.1,
             slot => self.imaging.plane(slot)?,
         };
         let ([row, col], value) = data.probe(uv)?;
@@ -231,13 +220,13 @@ impl AppState {
                 // As many voxels a side as the 3D pane has pixels.
                 8 => volume = volume.max(edge),
                 1..=5 => pane(mark as usize, false),
-                9 => pane(self.ui.main_view.mark() as usize, true),
-                10 => {
+                MAIN_SLOT => pane(self.ui.main_view.mark() as usize, true),
+                DIFFERENCE_SLOT => {
                     for place in self.ui.compare_pair {
                         pane(Self::compare_slot(place) as usize, true);
                     }
                 }
-                mark if mark >= crate::ui::model::COMPARE_SLOT => pane(mark as usize, true),
+                mark if mark >= COMPARE_SLOT => pane(mark as usize, true),
                 _ => {}
             }
         }
@@ -405,10 +394,31 @@ impl AppState {
     }
 }
 
+/// The histogram and statistics of a plane or volume, as its view shows them.
+fn summary(statistics: &crate::imaging::Statistics) -> PlaneView {
+    let bins = statistics.histogram.len().max(1);
+    PlaneView {
+        histogram: statistics.histogram.clone(),
+        histogram_edges: (0..=bins)
+            .map(|i| {
+                statistics.min as f64
+                    + (statistics.max - statistics.min) as f64 * i as f64 / bins as f64
+            })
+            .collect(),
+        statistics: Some(Statistics {
+            min: statistics.min as f64,
+            max: statistics.max as f64,
+            mean: statistics.mean,
+            std: statistics.std,
+            sampled_pixels: statistics.finite_count,
+        }),
+        ..PlaneView::default()
+    }
+}
+
 pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
     let visible = plane.detail.as_deref().unwrap_or(plane);
     let statistics = &visible.statistics;
-    let bins = statistics.histogram.len().max(1);
     let same_units =
         plane.axes[0].unit == plane.axes[1].unit && plane.axes[0].frame == plane.axes[1].frame;
     let mut view = PlaneView {
@@ -444,21 +454,7 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
             }])
             .collect::<Vec<_>>()
             .join(" · "),
-        range: [statistics.min as f64, statistics.max as f64],
-        histogram: statistics.histogram.clone(),
-        histogram_edges: (0..=bins)
-            .map(|i| {
-                statistics.min as f64
-                    + (statistics.max - statistics.min) as f64 * i as f64 / bins as f64
-            })
-            .collect(),
-        statistics: Some(Statistics {
-            min: statistics.min as f64,
-            max: statistics.max as f64,
-            mean: statistics.mean,
-            std: statistics.std,
-            sampled_pixels: statistics.finite_count,
-        }),
+        ..summary(statistics)
     };
     if statistics.finite_count == 0 || !visible.lossless {
         view.histogram.clear();
@@ -518,7 +514,6 @@ fn default_python() -> PathBuf {
 
 pub(super) fn volume_view(volume: &crate::imaging::VolumeData) -> PlaneView {
     let statistics = &volume.statistics;
-    let bins = statistics.histogram.len().max(1);
     PlaneView {
         available: true,
         pixel_shape: [volume.shape[1], volume.shape[2]],
@@ -535,20 +530,6 @@ pub(super) fn volume_view(volume: &crate::imaging::VolumeData) -> PlaneView {
         } else {
             format!("One sample every {} voxels per axis", volume.stride)
         },
-        range: [statistics.min as f64, statistics.max as f64],
-        histogram: statistics.histogram.clone(),
-        histogram_edges: (0..=bins)
-            .map(|i| {
-                statistics.min as f64
-                    + (statistics.max - statistics.min) as f64 * i as f64 / bins as f64
-            })
-            .collect(),
-        statistics: Some(Statistics {
-            min: statistics.min as f64,
-            max: statistics.max as f64,
-            mean: statistics.mean,
-            std: statistics.std,
-            sampled_pixels: statistics.finite_count,
-        }),
+        ..summary(statistics)
     }
 }

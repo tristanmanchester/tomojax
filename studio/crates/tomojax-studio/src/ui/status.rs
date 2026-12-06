@@ -143,7 +143,7 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
             .project
             .as_ref()
             .filter(|_| !job.unconfirmed)
-            .and_then(|p| p.document.jobs.iter().find(|j| j.id == job.id))
+            .and_then(|p| p.document.job(&job.id))
             .and_then(|j| j.telemetry.current());
         let step = if job.stage.is_empty() || job.unconfirmed {
             job.state_label
@@ -197,8 +197,8 @@ pub(super) fn statusbar(state: &AppState) -> El {
             );
         }
     }
-    let start =
-        state.model.backend.status.ends_with("startup canceled") || state.session_failed.is_some();
+    let start = state.model.backend.status.ends_with("startup canceled")
+        || state.session_failed().is_some();
     if work.is_empty() {
         // Beside Start session, the line says why the session is not running; otherwise the
         // latest news, if any.

@@ -91,6 +91,19 @@ pub fn resources(options: &[String]) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
+/// The Slurm states of a job that ended without completing.
+const STOPPED: [&str; 9] = [
+    "CANCELLED",
+    "FAILED",
+    "TIMEOUT",
+    "OUT_OF_MEMORY",
+    "PREEMPTED",
+    "NODE_FAIL",
+    "BOOT_FAIL",
+    "DEADLINE",
+    "REVOKED",
+];
+
 pub fn batch_command() -> Command {
     let mut command = Command::new("sbatch");
     // Connection options and our identity are the whole submission. Submit-host
@@ -129,12 +142,8 @@ fn checkpoint_options(limit_minutes: Option<u32>) -> [String; 2] {
 }
 
 pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -> io::Result<u64> {
-    let mut command = batch_command();
-    command
-        .args(options)
-        .args(["--parsable", "--ntasks=1", "--open-mode=append"])
-        .arg(format!("--job-name={}", claim.name))
-        .arg(format!("--output={}", dir.join("log.txt").display()));
+    let mut command = job_batch(claim, options);
+    command.arg(format!("--output={}", dir.join("log.txt").display()));
     if checkpoint {
         let limit = claim
             .resources
@@ -159,6 +168,16 @@ pub fn submit(claim: &Claim, dir: &Path, options: &[String], checkpoint: bool) -
     submit_script(command, &script)
 }
 
+/// `sbatch` for one task of the claim's job, with its options first.
+fn job_batch(claim: &Claim, options: &[String]) -> Command {
+    let mut command = batch_command();
+    command
+        .args(options)
+        .args(["--parsable", "--ntasks=1", "--open-mode=append"])
+        .arg(format!("--job-name={}", claim.name));
+    command
+}
+
 fn quote(p: &Path) -> io::Result<String> {
     shlex::try_quote(
         p.to_str()
@@ -174,17 +193,9 @@ pub fn submit_array(
     checkpoint: bool,
     concurrency: std::num::NonZeroUsize,
 ) -> io::Result<u64> {
-    let mut command = batch_command();
+    let resources = claim.resources.as_ref().expect("array allocation");
+    let mut command = job_batch(claim, &resources.arguments());
     command
-        .args(
-            claim
-                .resources
-                .as_ref()
-                .expect("array allocation")
-                .arguments(),
-        )
-        .args(["--parsable", "--ntasks=1", "--open-mode=append"])
-        .arg(format!("--job-name={}", claim.name))
         .arg(format!("--array=0-{}%{concurrency}", dirs.len() - 1))
         .arg(format!(
             "--output={}",
@@ -328,8 +339,7 @@ pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
             | "RESV_DEL_HOLD" => Account::Pending,
             // The batch shell exits with the runner's status: 0 only once it published.
             "COMPLETED" => Account::Finished,
-            "CANCELLED" | "FAILED" | "TIMEOUT" | "OUT_OF_MEMORY" | "PREEMPTED" | "NODE_FAIL"
-            | "BOOT_FAIL" | "DEADLINE" | "REVOKED" => Account::Absent { accounted: true },
+            phase if STOPPED.contains(&phase) => Account::Absent { accounted: true },
             _ => Account::Allocated,
         };
         let reason = fields.next().unwrap_or("");
@@ -354,20 +364,7 @@ pub fn lookup(claim: &Claim, launch: Launch) -> io::Result<Report> {
             let mut f = line.trim().split('|');
             identify(f.next()?, f.next()?)?;
             let phase = f.next()?.split_whitespace().next()?;
-            matches!(
-                phase,
-                "COMPLETED"
-                    | "CANCELLED"
-                    | "FAILED"
-                    | "TIMEOUT"
-                    | "OUT_OF_MEMORY"
-                    | "PREEMPTED"
-                    | "NODE_FAIL"
-                    | "BOOT_FAIL"
-                    | "DEADLINE"
-                    | "REVOKED"
-            )
-            .then_some(phase)
+            (phase == "COMPLETED" || STOPPED.contains(&phase)).then_some(phase)
         })
         .next_back();
     Ok(Report {

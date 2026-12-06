@@ -9,28 +9,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tomojax_jobs::{
-    executor::Executor,
-    locks::Machine,
-    runner::{self, InlineSession},
-    script::Launcher,
-    service::Service,
-};
-
-impl Executor for inline::Stream {
-    fn send(&mut self, line: &Value) -> io::Result<()> {
-        self.send(line)
-    }
-    fn receive(&mut self, timeout: Duration) -> io::Result<Option<Value>> {
-        self.receive(timeout)
-    }
-}
-
-impl InlineSession for inline::Scripts {
-    fn acquire(&self, stopping: &dyn Fn() -> bool) -> io::Result<Box<dyn Executor + '_>> {
-        Ok(Box::new(self.acquire(stopping)?))
-    }
-}
+use tomojax_jobs::{locks::Machine, runner, script::Launcher, service::Service};
 
 fn stored(path: &Path) -> io::Result<Value> {
     let mut header = files::stored(path).map_err(io::Error::other)?;

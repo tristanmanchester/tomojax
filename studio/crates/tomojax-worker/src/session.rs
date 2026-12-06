@@ -88,6 +88,11 @@ struct Token {
     retired: bool,
 }
 
+struct Ready {
+    root: PathBuf,
+    at: Instant,
+}
+
 pub struct Session {
     opts: Options,
     pub out: Outbox,
@@ -96,14 +101,14 @@ pub struct Session {
     pub executor: Option<Executor>,
     generation: u64,
     allocation_sequence: u64,
-    root: Option<PathBuf>,
+    /// The executor's session root and when it said it was ready; none until it has.
+    ready: Option<Ready>,
     detail: Value,
     retry: Instant,
     /// Whether the executor should run. A local process starts at once; a session that a
     /// launcher allocates (srun) holds shared resources, so it starts when work needs it.
     startup_enabled: bool,
     delay: Duration,
-    up: Option<Instant>,
     active: HashMap<String, Active>,
     permanent: HashSet<String>,
     channels: HashMap<String, (Side, u64)>,
@@ -147,12 +152,11 @@ impl Session {
             executor: None,
             generation: 0,
             allocation_sequence: 0,
-            root: None,
+            ready: None,
             detail: Value::Null,
             retry: Instant::now(),
             startup_enabled: local,
             delay: Duration::from_secs(1),
-            up: None,
             active: HashMap::new(),
             permanent: HashSet::new(),
             channels: HashMap::new(),
@@ -226,7 +230,7 @@ impl Session {
     }
     pub fn diagnostic(&mut self, generation: u64, message: String) {
         if self.generation == generation && self.executor.is_some() {
-            if self.root.is_none() {
+            if self.ready.is_none() {
                 self.state("starting", json!(message));
             } else {
                 eprintln!("{message}");
@@ -241,19 +245,20 @@ impl Session {
         let mut value: Value = serde_json::from_slice(&bytes)?;
         if value["type"] == "ready" {
             ensure!(
-                self.root.is_none() && value["protocol"] == 1,
+                self.ready.is_none() && value["protocol"] == 1,
                 "unexpected executor ready"
             );
             let path = value["root"]
                 .as_str()
                 .context("executor did not report its session root")?;
-            self.root = Some(
-                self.executor
+            self.ready = Some(Ready {
+                root: self
+                    .executor
                     .as_ref()
                     .context("executor gone")?
                     .validate_root(path)?,
-            );
-            self.up = Some(Instant::now());
+                at: Instant::now(),
+            });
             self.state("ready", value);
             return self.flush_deferred();
         }
@@ -328,7 +333,7 @@ impl Session {
                 if let (Some(token), Some(path), Some(root)) = (
                     value["artifact"].as_str(),
                     value["path"].as_str(),
-                    self.root.as_ref(),
+                    self.ready.as_ref().map(|ready| &ready.root),
                 ) {
                     let path = PathBuf::from(path);
                     if path.parent() == Some(root.as_path()) {
@@ -366,7 +371,7 @@ impl Session {
             );
             Ok(Some(token.into()))
         } else {
-            if let Some(root) = &self.root {
+            if let Some(Ready { root, .. }) = &self.ready {
                 let resolved = path.canonicalize().unwrap_or(path);
                 ensure!(
                     !resolved.starts_with(root) && !root.starts_with(resolved),
@@ -426,7 +431,7 @@ impl Session {
         let target = cmd["target"].as_str().unwrap_or("");
         match kind {
             "control" => self.active.get(target).map_or(Side::Executor, |a| a.side),
-            "status" if self.root.is_some() => Side::Executor,
+            "status" if self.ready.is_some() => Side::Executor,
             t if CAPABILITIES.contains(&t) => Side::Native,
             _ => Side::Executor,
         }
@@ -533,7 +538,7 @@ impl Session {
     fn forward(&mut self, cmd: &Value, bytes: Vec<u8>) -> Result<()> {
         // Work that needs the session starts it and waits for it.
         self.want();
-        if self.root.is_none() && matches!(cmd["type"].as_str(), Some("status" | "control")) {
+        if self.ready.is_none() && matches!(cmd["type"].as_str(), Some("status" | "control")) {
             bail!(
                 "executor is {}",
                 self.detail["state"].as_str().unwrap_or("starting")
@@ -561,11 +566,11 @@ impl Session {
 
     fn flush_deferred(&mut self) -> Result<()> {
         // Requests wait here until the session that started for them is ready.
-        if self.root.is_none() {
+        if self.ready.is_none() {
             return Ok(());
         }
         if !self.scripts.idle() {
-            if self.root.is_some()
+            if self.ready.is_some()
                 && self
                     .active
                     .values()

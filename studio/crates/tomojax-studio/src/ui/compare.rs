@@ -393,7 +393,7 @@ fn difference(state: &AppState, panes: &[Pane], plane: PlaneKind) -> El {
                 .key("comparison-note"),
         );
     }
-    body.child(image(state, plane, 10, true))
+    body.child(image(state, plane, DIFFERENCE_SLOT, true))
         .child(difference_scale(state, &panes[a].title))
 }
 

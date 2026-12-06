@@ -80,8 +80,8 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         body = body.child(main_area(state).grow(1.).min_w(0.).min_h(0.));
     }
     // The New project dialog floats over the workspace, which keeps its inspector.
-    let creating =
-        state.files.creating && matches!(state.files.panel, crate::app::files::Panel::Connections);
+    let creating = state.files.dialog.is_open()
+        && matches!(state.files.panel, crate::app::files::Panel::Connections);
     if state.model.project.is_some()
         && (creating || matches!(state.files.panel, crate::app::files::Panel::Closed))
         && state.resources.editor.target.is_none()
@@ -126,7 +126,9 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(body)
         .child(separator())
         .child(status::statusbar(state));
-    if state.files.creating && matches!(state.files.panel, crate::app::files::Panel::Connections) {
+    if state.files.dialog.is_open()
+        && matches!(state.files.panel, crate::app::files::Panel::Connections)
+    {
         return result.child(files::new_project(state));
     }
     if state.ui.activity.is_open() && state.ui.workspace != Workspace::Jobs {
@@ -163,7 +165,7 @@ fn main_area(state: &AppState) -> El {
     if state.resources.editor.target.is_some() {
         resources::panel(state, &state.resources.editor)
     } else if !matches!(state.files.panel, crate::app::files::Panel::Closed)
-        && !(state.files.creating
+        && !(state.files.dialog.is_open()
             && matches!(state.files.panel, crate::app::files::Panel::Connections))
     {
         files::view(state)
@@ -192,7 +194,7 @@ fn error_banner(error: &str) -> El {
         .py(10.)
         .gap(12.)
         .items_center()
-        .fill(color([0xFA, 0xEA, 0xE4]))
+        .fill(tokens::error_tint())
         .child(icon(Icon::Alert, 16., tokens::error()))
         .child(label(error, 12., tokens::error()).wrap().grow(1.).min_w(0.))
         .child(icon_button(

@@ -149,22 +149,17 @@ fn lines(text: &str, width: usize) -> Vec<String> {
     out
 }
 pub(super) fn limits(panels: &[Panel], panel: &Panel) -> [f64; 2] {
-    let mut values = panels
-        .iter()
-        .filter(|p| p.unit == panel.unit && p.domain == panel.domain)
-        .flat_map(|p| p.pixels.iter().copied())
-        .filter(|x| x.is_finite())
-        .collect::<Vec<_>>();
-    values.sort_unstable_by(f64::total_cmp);
+    let values = crate::mcp::images::order(
+        panels
+            .iter()
+            .filter(|p| p.unit == panel.unit && p.domain == panel.domain)
+            .flat_map(|p| p.pixels.iter().copied()),
+    );
     if values.is_empty() {
         return [0., 1.];
     }
-    let percentile = |q: f64| {
-        let x = q * (values.len() - 1) as f64;
-        let a = values[x.floor() as usize];
-        a + (values[x.ceil() as usize] - a) * x.fract()
-    };
-    let found = [percentile(0.01), percentile(0.99)];
+    let quantile = |q| crate::mcp::images::quantile(&values, q);
+    let found = [quantile(0.01), quantile(0.99)];
     if found[0] == found[1] {
         [values[0], *values.last().unwrap()]
     } else {

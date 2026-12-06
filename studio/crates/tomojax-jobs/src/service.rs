@@ -367,23 +367,15 @@ pub fn status(dir: &Path) -> io::Result<Value> {
     loop {
         let before = read_files(dir)?;
         let claim = optional(read_claim(dir))?;
+        let settled = (before.receipt && !before.cancel)
+            || matches!(before.launch, Launch::Prevented | Launch::Rejected);
         let report = match &claim {
-            Some(_)
-                if (before.receipt && !before.cancel)
-                    || matches!(before.launch, Launch::Prevented | Launch::Rejected) =>
-            {
-                Report {
-                    account: Account::Absent { accounted: false },
-                    id: None,
-                    detail: String::new(),
-                }
-            }
-            Some(c) => account(dir, c, before.launch).unwrap_or_else(|e| Report {
+            Some(c) if !settled => account(dir, c, before.launch).unwrap_or_else(|e| Report {
                 account: Account::Offline,
                 id: None,
                 detail: e.to_string(),
             }),
-            None => Report {
+            _ => Report {
                 account: Account::Absent { accounted: false },
                 id: None,
                 detail: String::new(),

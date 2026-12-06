@@ -257,10 +257,8 @@ impl Conversation {
     /// Keep it in `dir`, whole: written aside, then moved into place.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let partial = dir.join(format!("{FILE}.partial"));
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(&partial, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&partial, dir.join(FILE)).map_err(|e| e.to_string())
+        crate::write_atomically(&dir.join(FILE), &bytes).map_err(|e| e.to_string())
     }
 
     /// Take in an event: a new entry, or a tool row brought up to date. Pictures are

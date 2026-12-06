@@ -1,8 +1,7 @@
 //! Ask an agent: open the person's own Claude Code or Codex in a terminal with Studio's tools
 //! for that session and a first prompt about what they were doing, or copy the prompt.
 use super::*;
-use std::sync::mpsc;
-use studio_core::agents::{self, Agent, Readiness, Situation};
+use studio_core::agents::{self, Agent, ReadinessChecks, Situation};
 
 /// What a person does with Ask an agent.
 #[derive(Clone)]
@@ -23,8 +22,7 @@ pub(crate) struct Asking {
     /// The open dialog's situation.
     pub open: Option<Situation>,
     /// Each agent's readiness, as the checks the dialog started come back.
-    pub readiness: HashMap<Agent, Readiness>,
-    checks: Option<mpsc::Receiver<(Agent, Readiness)>>,
+    pub readiness: ReadinessChecks,
     /// What the last action did, or why it could not.
     pub said: Option<Result<String, String>>,
 }
@@ -83,32 +81,13 @@ impl AppState {
     fn ask_agent(&mut self, situation: Situation) {
         self.asking.open = Some(situation);
         self.asking.said = None;
-        self.asking.readiness.clear();
-        let (send, receive) = mpsc::channel();
-        self.asking.checks = Some(receive);
         let wake = self.wake.clone();
-        std::thread::spawn(move || {
-            for agent in [Agent::Claude, Agent::Codex] {
-                if send.send((agent, agents::readiness(agent))).is_err() {
-                    return;
-                }
-                wake();
-            }
-        });
+        self.asking.readiness.start(move || wake());
     }
 
     /// Take in the readiness checks that have come back; true when the dialog changes.
     pub(crate) fn poll_asking(&mut self) -> bool {
-        let Some(checks) = &self.asking.checks else {
-            return false;
-        };
-        let found: Vec<_> = checks.try_iter().collect();
-        if self.asking.readiness.len() + found.len() == 2 {
-            self.asking.checks = None;
-        }
-        let changed = !found.is_empty();
-        self.asking.readiness.extend(found);
-        changed
+        !self.asking.readiness.poll().is_empty()
     }
 
     fn open_agent(&mut self, agent: Agent) {

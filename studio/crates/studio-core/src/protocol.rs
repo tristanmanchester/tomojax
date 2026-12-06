@@ -93,21 +93,28 @@ impl ArrayDescriptor {
         Some(shape)
     }
 
-    /// Stores file paths inside `root` relative to it.
-    pub fn relative_to(&mut self, root: &std::path::Path) {
-        let relative = |storage: &mut Storage| {
-            if let Storage::Hdf5 { path, .. } | Storage::Npy { path, .. } = storage
-                && let Ok(inside) = std::path::Path::new(path.as_str()).strip_prefix(root)
-            {
-                *path = inside.to_string_lossy().into();
+    /// Calls `map` on each file path the array and its coordinates are stored in.
+    pub fn map_paths(&mut self, mut map: impl FnMut(&mut String)) {
+        let mut visit = |storage: &mut Storage| {
+            if let Storage::Hdf5 { path, .. } | Storage::Npy { path, .. } = storage {
+                map(path);
             }
         };
-        relative(&mut self.storage);
+        visit(&mut self.storage);
         for axis in &mut self.axes {
             if let Coordinates::Coordinates { values } = &mut axis.coordinates {
-                relative(values);
+                visit(values);
             }
         }
+    }
+
+    /// Stores file paths inside `root` relative to it.
+    pub fn relative_to(&mut self, root: &std::path::Path) {
+        self.map_paths(|path| {
+            if let Ok(inside) = std::path::Path::new(path.as_str()).strip_prefix(root) {
+                *path = inside.to_string_lossy().into();
+            }
+        });
     }
     pub fn artifacts(&self) -> impl Iterator<Item = &str> {
         self.storage
@@ -347,41 +354,6 @@ impl Product {
             Self::Reconstruction { scan, .. } => scan.clone(),
             _ => None,
         }
-    }
-
-    /// Published members, matching the backend's direct member lookup contract.
-    pub fn members(&self) -> BTreeMap<String, Storage> {
-        let Some(handle) = self.handle() else {
-            return BTreeMap::new();
-        };
-        let names: Vec<&str> = match self {
-            Self::Scan { .. } => vec!["self", "scan", "projections", "angles"],
-            Self::Frames { .. } => vec!["self", "counts", "angles"],
-            Self::Simulation { .. } => vec!["self", "scan", "projections", "angles", "phantom"],
-            Self::Reconstruction { scan, .. } if scan.is_some() => {
-                vec!["self", "scan", "projections", "angles", "volume"]
-            }
-            Self::Reconstruction { .. } => vec!["self", "volume"],
-            Self::Alignment { image, .. } if image.is_some() => {
-                vec!["self", "scan", "projections", "angles", "poses", "image"]
-            }
-            Self::Alignment { .. } => vec!["self", "scan", "projections", "angles", "poses"],
-            Self::Feature { .. } => vec!["self", "mask"],
-            Self::Region { .. } => vec!["self"],
-            _ => Vec::new(),
-        };
-        names
-            .into_iter()
-            .map(|name| {
-                (
-                    name.to_owned(),
-                    Storage::Member {
-                        handle: handle.to_owned(),
-                        member: name.to_owned(),
-                    },
-                )
-            })
-            .collect()
     }
 
     pub fn handle(&self) -> Option<&str> {

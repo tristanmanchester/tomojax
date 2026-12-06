@@ -68,13 +68,7 @@ fn on_path(command: &str) -> Option<PathBuf> {
 }
 
 fn run(cmd: &mut Command) -> Result<command::Output, Failure> {
-    command::run_probe(
-        cmd,
-        Duration::from_secs(45),
-        Stage::Local,
-        false,
-        Stdio::null(),
-    )
+    command::probe(cmd, Duration::from_secs(45), Stage::Local)
 }
 
 fn launcher_python() -> Option<PathBuf> {
@@ -393,20 +387,7 @@ fn remote(
 ) -> Result<String, Failure> {
     let depth = profile.hops().len();
     let host = &profile.hops()[depth - 1];
-    let run = |script, timeout| {
-        let output = command::run_probe(
-            &mut route.command(depth, script, true),
-            timeout,
-            Stage::Ssh(command::STARTUP),
-            false,
-            Stdio::null(),
-        )
-        .map_err(|e| route.classify(e, depth))?;
-        if output.code == Some(255) {
-            return Err(route.classify(Failure::ssh(&output.err), depth));
-        }
-        Ok(output)
-    };
+    let run = |script, timeout| route.run(depth, script, timeout, Stdio::null());
     let worker = quote(&program);
     let mut script = format!("exec {worker} discover");
     if profile.sbatch.is_some() || profile.python.is_some() {

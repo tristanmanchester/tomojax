@@ -314,11 +314,6 @@ pub(super) fn volume(
             }
         }
     }
-    let origin_zyx: [f64; 3] = std::array::from_fn(|i| {
-        scales[i]
-            .origin
-            .min(scales[i].coordinate((source_shape[i] - 1) as f64))
-    });
     let spacing_zyx: [f64; 3] = std::array::from_fn(|i| scales[i].spacing.abs());
     let extent_zyx: [f32; 3] =
         std::array::from_fn(|i| (spacing_zyx[i] * source_shape[i] as f64) as f32);
@@ -329,12 +324,10 @@ pub(super) fn volume(
         shape,
         source_shape,
         extent: [extent_zyx[2], extent_zyx[1], extent_zyx[0]],
-        origin: [origin_zyx[2], origin_zyx[1], origin_zyx[0]],
         spacing: [spacing_zyx[2], spacing_zyx[1], spacing_zyx[0]],
         scalar_range: range,
         statistics,
         value_unit: descriptor.unit.clone(),
-        length_unit: scales[0].unit.clone(),
         stride,
     })
 }

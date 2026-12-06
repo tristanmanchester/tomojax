@@ -108,7 +108,7 @@ impl AppState {
     }
 
     fn after_login(&mut self, name: String, tx: &mut Tx) -> Result<(), String> {
-        if self.files.creating {
+        if self.files.dialog.is_open() {
             self.choose_connection(Some(name))
         } else {
             self.file_action(Action::Connections(false), tx)
@@ -210,7 +210,10 @@ impl AppState {
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = next {
-            if self.files.original.is_some() && self.files.review.is_none() && self.files.creating {
+            if self.files.original.is_some()
+                && self.files.review.is_none()
+                && self.files.dialog.is_open()
+            {
                 self.files.panel = Panel::Connections;
             }
             self.files.error = Some(error);

@@ -40,7 +40,7 @@ impl Tasks {
     ) -> Result<CallToolResponse, McpError> {
         let id = Uuid::new_v4().simple().to_string();
         let now = jiff::Timestamp::now().to_string();
-        let state = json!({"taskId":id,"status":"working","statusMessage":format!("Starting {name}"),"createdAt":now,"lastUpdatedAt":now,"ttlMs":86_400_000,"pollIntervalMs":2000});
+        let state = json!({"taskId":id,"status":"working","statusMessage":format!("Starting {name}"),"createdAt":now,"lastUpdatedAt":now,"ttlMs":TTL.as_millis(),"pollIntervalMs":2000});
         let mut created = state.clone();
         created["resultType"] = json!("task");
         created["_meta"] = json!({"io.modelcontextprotocol/serverInfo":identity()});

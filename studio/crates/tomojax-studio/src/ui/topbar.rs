@@ -313,7 +313,7 @@ pub(crate) fn location_tone(state: &AppState) -> (Color, bool) {
     match state.connection_state() {
         None => (forest(), false),
         Some(State::Connected(_)) if state.results_folder_needed().is_some() => (warning(), true),
-        Some(State::Connected(_)) if state.session_failed.is_some() => (warning(), true),
+        Some(State::Connected(_)) if state.session_failed().is_some() => (warning(), true),
         Some(State::Connected(_)) if state.session_waiting().is_some() => (muted(), false),
         Some(State::Connected(_)) => (forest(), false),
         Some(State::LoginNeeded | State::Blocked | State::WrongTomojax) => (warning(), true),

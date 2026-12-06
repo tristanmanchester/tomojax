@@ -234,17 +234,17 @@ fn a_session_that_stops_before_it_is_ready_says_why_and_waits_to_be_asked() {
         &mut state,
         ExecutorState::Gone(json!("executor output ended")),
     );
-    assert_eq!(state.session_failed.as_deref(), Some(missing));
+    assert_eq!(state.session_failed(), Some(missing));
     // Starting it again clears the cause while the new attempt runs.
     event(&mut state, ExecutorState::Starting(serde_json::Value::Null));
-    assert!(state.session_failed.is_none());
+    assert!(state.session_failed().is_none());
     // A session that was ready and then ended is started again by the worker.
     event(&mut state, ExecutorState::Ready(ready()));
     event(
         &mut state,
         ExecutorState::Gone(json!("executor output ended")),
     );
-    assert!(state.session_failed.is_none());
+    assert!(state.session_failed().is_none());
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn a_back_projection_belongs_to_the_projections_it_used() {
             project.capture(&projected.id).unwrap(),
         ],
     );
-    job.script = Some(project::script::Script::build(&job, false, String::new(), None).unwrap());
+    job.script = Some(project::script::Script::build(&job, String::new()).unwrap());
     let id = job.id.clone();
     project.document.jobs.push(job);
     let row=serde_json::from_value(json!({"directory":project.job_directory(&id),"state":"completed","launcher":"process","detail":"","cancel_requested":false,"receipt":{

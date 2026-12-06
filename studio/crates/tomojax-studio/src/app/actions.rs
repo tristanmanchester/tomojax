@@ -166,7 +166,7 @@ impl AppState {
     fn action(&mut self, action: UiAction, tx: &mut Tx) -> Result<(), String> {
         match action {
             UiAction::StackRole(volume) => self.ui.stack.volume = volume,
-            UiAction::OpenStack => self.submit_stack(),
+            UiAction::OpenStack => self.ui.stack.error = self.open_stack().err(),
             UiAction::Files(action) => self.dispatch_file_action(action, tx),
             UiAction::NewProject => self.project_dialog(false, tx)?,
             UiAction::CloseProject => self.close_project()?,
@@ -189,13 +189,6 @@ impl AppState {
                 self.dispatch_file_action(files::Action::Browse(purpose), tx);
             }
             UiAction::SelectAsset { id, extend } => self.select_asset(id, extend)?,
-            UiAction::SelectAllAssets => {
-                self.model.selected_assets = self
-                    .project
-                    .as_ref()
-                    .map(|p| p.document.assets.iter().map(|a| a.id.clone()).collect())
-                    .unwrap_or_default();
-            }
             UiAction::RenameResult => {
                 let id = self
                     .ui
@@ -245,7 +238,6 @@ impl AppState {
                 self.follow_ticks();
                 self.ui.confirm_remove = None;
                 self.imaging.invalidate();
-                self.image_key.clear();
                 self.mark_dirty();
             }
             UiAction::RelinkAsset(id) => {
@@ -280,12 +272,7 @@ impl AppState {
             UiAction::AbandonJob(id) => self.control_job(&id, "abandon")?,
             UiAction::RetryJob(id) => {
                 let project = self.project.as_mut().ok_or("No project")?;
-                let old = project
-                    .document
-                    .jobs
-                    .iter()
-                    .find(|j| j.id == id)
-                    .ok_or("Job not found")?;
+                let old = project.document.job(&id).ok_or("Job not found")?;
                 if old.status.active() {
                     return Err("This job is still active".into());
                 }

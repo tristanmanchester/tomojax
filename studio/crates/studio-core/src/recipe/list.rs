@@ -346,14 +346,7 @@ pub fn fit_name(fit: &Value) -> String {
     match words.as_slice() {
         [] => "Nothing fitted".into(),
         ["centre"] => "Centre only".into(),
-        _ => {
-            let joined = words.join(", ");
-            let mut chars = joined.chars();
-            chars
-                .next()
-                .map(|c| c.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        }
+        _ => crate::capitalized(&words.join(", ")),
     }
 }
 

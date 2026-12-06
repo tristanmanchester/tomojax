@@ -4,8 +4,7 @@
 //! resolved by the scheduler; changing a form or relinking an asset cannot silently
 //! change an already submitted job.
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -207,13 +206,7 @@ impl Asset {
     /// worker result keeps its registration (no reader can recover it from an
     /// array file), with storage that named the old file now naming the new one.
     pub fn relink(&mut self, path: PathBuf, root: &Path) {
-        let resolve = |path: &Path| {
-            if path.is_absolute() {
-                path.to_owned()
-            } else {
-                root.join(path)
-            }
-        };
+        let resolve = |path: &Path| absolute(root, path);
         self.intent += 1;
         let old = resolve(self.path.lexical());
         let new = resolve(&path);
@@ -230,32 +223,22 @@ impl Asset {
             self.arrays.clear();
             return;
         }
-        let repoint = |storage: &mut crate::protocol::Storage| {
-            if let crate::protocol::Storage::Hdf5 { path, .. }
-            | crate::protocol::Storage::Npy { path, .. } = storage
-            {
-                let stored = resolve(Path::new(path.as_str()));
-                let moved = if stored == old {
-                    Some(new.clone())
-                } else {
-                    old_folder
-                        .as_ref()
-                        .zip(new_folder.as_ref())
-                        .and_then(|(from, to)| Some(to.join(stored.strip_prefix(from).ok()?)))
-                };
-                if let Some(moved) = moved {
-                    *path = moved.to_string_lossy().into();
-                }
+        let repoint = |path: &mut String| {
+            let stored = resolve(Path::new(path.as_str()));
+            let moved = if stored == old {
+                Some(new.clone())
+            } else {
+                old_folder
+                    .as_ref()
+                    .zip(new_folder.as_ref())
+                    .and_then(|(from, to)| Some(to.join(stored.strip_prefix(from).ok()?)))
+            };
+            if let Some(moved) = moved {
+                *path = moved.to_string_lossy().into();
             }
         };
         for array in self.arrays.values_mut() {
-            repoint(&mut array.storage);
-            for axis in &mut array.axes {
-                if let crate::protocol::Coordinates::Coordinates { values } = &mut axis.coordinates
-                {
-                    repoint(values);
-                }
-            }
+            array.map_paths(repoint);
             // Paths inside the project stay relative, so the project can move.
             array.relative_to(root);
         }
@@ -344,35 +327,17 @@ pub struct CapturedInput {
 impl CapturedInput {
     /// The asset as a job reads it: its path and array storage made absolute.
     pub fn from_asset(asset: &Asset, root: &Path) -> Self {
-        let absolute = |path: &Path| {
-            if path.is_absolute() {
-                path.to_owned()
-            } else {
-                root.join(path)
-            }
-        };
         let mut arrays = asset.arrays.clone();
-        let resolve = |storage: &mut crate::protocol::Storage| {
-            if let crate::protocol::Storage::Hdf5 { path: stored, .. }
-            | crate::protocol::Storage::Npy { path: stored, .. } = storage
-            {
-                *stored = absolute(Path::new(stored)).to_string_lossy().into();
-            }
-        };
         for array in arrays.values_mut() {
-            resolve(&mut array.storage);
-            for axis in &mut array.axes {
-                if let crate::protocol::Coordinates::Coordinates { values } = &mut axis.coordinates
-                {
-                    resolve(values);
-                }
-            }
+            array.map_paths(|stored| {
+                *stored = absolute(root, Path::new(stored)).to_string_lossy().into();
+            });
         }
         Self {
             asset: asset.id.clone(),
             name: asset.name.clone(),
             kind: asset.kind.clone(),
-            path: absolute(asset.path.lexical()).into(),
+            path: absolute(root, asset.path.lexical()).into(),
             open_parameters: asset.open_parameters.clone(),
             arrays,
         }
@@ -493,6 +458,9 @@ impl Document {
     pub fn asset_mut(&mut self, id: &str) -> Option<&mut Asset> {
         self.assets.iter_mut().find(|a| a.id == id)
     }
+    pub fn job(&self, id: &str) -> Option<&Job> {
+        self.jobs.iter().find(|j| j.id == id)
+    }
     pub fn job_mut(&mut self, id: &str) -> Option<&mut Job> {
         self.jobs.iter_mut().find(|j| j.id == id)
     }
@@ -531,26 +499,6 @@ pub struct Project {
     signal: mpsc::Sender<()>,
     completed: mpsc::Receiver<SaveAck>,
     writer: Option<JoinHandle<()>>,
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or("A project manifest needs a parent directory")?;
-    // Named after the file it replaces, so folder fingerprints can skip it.
-    let mut temp = tempfile::Builder::new()
-        .prefix(path.file_name().unwrap_or_default())
-        .tempfile_in(parent)
-        .map_err(|e| e.to_string())?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    File::open(parent)
-        .and_then(|file| file.sync_all())
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 impl Project {
@@ -609,10 +557,11 @@ impl Project {
             return Err("Enter the results folder as a full path, starting with /".into());
         }
         if create {
-            atomic_write(
+            crate::write_atomically(
                 &manifest,
                 &serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?,
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
         }
         let pending = Arc::new(Mutex::new(None::<Snapshot>));
         let writer_pending = pending.clone();
@@ -624,7 +573,9 @@ impl Project {
                 while work.try_recv().is_ok() {}
                 let snapshot = writer_pending.locked().take();
                 if let Some(snapshot) = snapshot {
-                    let error = atomic_write(&manifest, &snapshot.bytes).err();
+                    let error = crate::write_atomically(&manifest, &snapshot.bytes)
+                        .err()
+                        .map(|e| e.to_string());
                     let _ = ack.send(SaveAck {
                         generation: snapshot.generation,
                         error,
@@ -667,11 +618,7 @@ impl Project {
         self.resolve_storage(path.lexical()).into()
     }
     pub fn resolve_storage(&self, path: &Path) -> PathBuf {
-        if path.is_absolute() {
-            path.into()
-        } else {
-            self.data_root().join(path)
-        }
+        absolute(self.data_root(), path)
     }
     pub fn stored_path(&self, path: &Path) -> WorkerPath {
         path.strip_prefix(self.data_root()).unwrap_or(path).into()
@@ -760,6 +707,15 @@ impl Drop for Project {
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
+    }
+}
+
+/// `path` as it is, or joined to `root` when it is relative.
+fn absolute(root: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_owned()
+    } else {
+        root.join(path)
     }
 }
 

@@ -32,44 +32,35 @@ pub(super) fn modes(state: &AppState) -> El {
         .planes
         .get(&PlaneKind::Volume)
         .is_some_and(|p| p.available);
-    let mut group = row()
-        .key("volume-modes")
-        .role("radiogroup")
-        .label("View")
-        .gap(2.)
-        .padding(2.)
-        .radius(7.)
-        .fill(panel());
-    for (mode, title, enabled) in [
+    let segments = [
         (VolumeMode::Planes, "Planes", true),
         (VolumeMode::ThreeD, "3D", three_d),
         (VolumeMode::Both, "Both", three_d),
-    ] {
+    ]
+    .map(|(mode, title, enabled)| {
         let selected = mode_of(state) == mode;
-        group = group.child(
-            el().key(format!("volume-mode-{}", mode.key()))
-                .role("radio")
-                .label(title)
-                .checked(selected)
-                .focusable(enabled)
-                .disabled(!enabled)
-                .h(30.)
-                .px(12.)
-                .center()
-                .radius(5.)
-                .fill(if selected { paper() } else { panel() })
-                .hover(forest().alpha(0.06))
-                .focus_ring(1.5, 1., forest())
-                .opacity(if enabled { 1. } else { 0.4 })
-                .on_press_tx(move |s: &mut AppState, tx| {
-                    if enabled {
-                        s.dispatch(UiAction::SetVolumeMode(mode), tx)
-                    }
-                })
-                .child(strong(title, 12., if selected { ink() } else { muted() })),
-        );
-    }
-    group
+        el().key(format!("volume-mode-{}", mode.key()))
+            .role("radio")
+            .label(title)
+            .checked(selected)
+            .focusable(enabled)
+            .disabled(!enabled)
+            .h(30.)
+            .px(12.)
+            .center()
+            .radius(5.)
+            .fill(if selected { paper() } else { panel() })
+            .hover(forest().alpha(0.06))
+            .focus_ring(1.5, 1., forest())
+            .opacity(if enabled { 1. } else { 0.4 })
+            .on_press_tx(move |s: &mut AppState, tx| {
+                if enabled {
+                    s.dispatch(UiAction::SetVolumeMode(mode), tx)
+                }
+            })
+            .child(strong(title, 12., if selected { ink() } else { muted() }))
+    });
+    segmented("View", segments).key("volume-modes")
 }
 
 /// The volume in the chosen mode.
@@ -105,7 +96,7 @@ fn planes(state: &AppState) -> El {
         .min_h(180.)
         .w_full()
         .gap(12.)
-        .child(pane(state, main, image(state, main, 9, true), true).grow(1.5))
+        .child(pane(state, main, image(state, main, MAIN_SLOT, true), true).grow(1.5))
         .child(side)
 }
 

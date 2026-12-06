@@ -73,15 +73,9 @@ pub fn shortcuts(state: &AppState) -> El {
             .child(shortcut_item(state, shortcut))
             .child(separator());
     }
-    let mut panel = col()
-        .key("shortcuts-dialog")
-        .role("dialog")
-        .label("Keyboard shortcuts")
+    let mut panel = dialog_card("shortcuts-dialog", "Keyboard shortcuts")
         .w(720.)
         .h(640.)
-        .radius(12.)
-        .fill(paper())
-        .shadow(14., 44., ink().alpha(0.2))
         .modal(true, |s: &mut AppState| s.ui.shortcuts_open = false)
         .focus_return("shortcut-settings")
         .child(

@@ -5,7 +5,6 @@
 use super::{
     Failure, Profile,
     command::{self, Route, quote},
-    diagnostics::Stage,
 };
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -56,18 +55,7 @@ fn shell(
     timeout: Duration,
 ) -> Result<command::Output, Failure> {
     let script = format!("printf '%s\\n' '{BEGIN}' >&2; {script}");
-    let output = command::run_probe(
-        &mut route.command(depth, script, true),
-        timeout,
-        Stage::Ssh(command::STARTUP),
-        false,
-        Stdio::null(),
-    )
-    .map_err(|e| route.classify(e, depth))?;
-    if output.code == Some(255) {
-        return Err(route.classify(Failure::ssh(&output.err), depth));
-    }
-    Ok(output)
+    route.run(depth, script, timeout, Stdio::null())
 }
 
 /// What `--run`, `--test-job`, `--probe` or `--discover` reports about the far host, or
@@ -179,7 +167,7 @@ pub(super) fn test_job(route: &Route<'_>, profile: &Profile) -> Result<Value, Fa
         tiny.cores = Some(2);
         tiny.memory_mib = Some(8 << 10);
         tiny.time_minutes = Some(10);
-        let defaults = profile.sbatch_options();
+        let defaults = profile.job_defaults()?;
         let resources = site
             .resolve(&defaults, &tiny)
             .map_err(|e| Failure::blocked(e.to_string()))?;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::files::ProjectDialog;
 
 pub(in crate::ui) fn dialog(state: &AppState) -> El {
     let panel = &state.files;
@@ -8,7 +9,10 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
         hint,
         note,
         submit,
-    } = words(panel.editing_project, panel.new_connection.is_some());
+    } = words(
+        panel.dialog == ProjectDialog::Settings,
+        panel.new_connection.is_some(),
+    );
     let machine = panel.new_connection.as_deref().unwrap_or("this computer");
     let locations = locations(panel);
     let mut form = col()
@@ -88,7 +92,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
 fn results_field(state: &AppState, machine: &str, hint: &str) -> El {
     let panel = &state.files;
     let local = panel.new_connection.is_none();
-    let suggested = if local && !panel.editing_project {
+    let suggested = if local && panel.dialog != ProjectDialog::Settings {
         state.default_results_folder()
     } else {
         String::new()

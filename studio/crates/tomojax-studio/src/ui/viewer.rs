@@ -383,11 +383,11 @@ fn unavailable(
 }
 
 pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) -> El {
-    let comparison =
-        state.ui.workspace == Workspace::Compare && (mark == 10 || mark >= COMPARE_SLOT);
+    let comparison = state.ui.workspace == Workspace::Compare
+        && (mark == DIFFERENCE_SLOT || mark >= COMPARE_SLOT);
     // Difference reads its first result's slice.
     let place = match mark {
-        10 => state.ui.compare_pair[0],
+        DIFFERENCE_SLOT => state.ui.compare_pair[0],
         mark => mark.saturating_sub(COMPARE_SLOT) as usize,
     };
     let info = if comparison {
@@ -399,7 +399,8 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
     } else {
         state.model.planes.get(&kind)
     };
-    let available = info.is_some_and(|p| p.available) && (mark != 10 || state.difference_ready());
+    let available =
+        info.is_some_and(|p| p.available) && (mark != DIFFERENCE_SLOT || state.difference_ready());
     let mut area = el()
         .key(format!("canvas-area-{mark}"))
         .grow(1.)

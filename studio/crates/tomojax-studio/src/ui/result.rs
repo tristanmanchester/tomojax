@@ -79,11 +79,11 @@ fn facts(state: &AppState, result: &Asset, record: &Record, size: Option<u64>) -
     let mut facts = col()
         .gap(8.)
         .w_full()
-        .child(fact(
+        .child(property_words(
             "How much",
             record.extent.words(rows.as_ref().is_some_and(|r| r.rows)),
         ))
-        .child(fact(
+        .child(property_words(
             "How far",
             rows.as_ref().map_or_else(
                 || crate::app::scans::WHOLE_RECIPE.into(),
@@ -92,30 +92,12 @@ fn facts(state: &AppState, result: &Asset, record: &Record, size: Option<u64>) -
         ))
         .child(property("Made", made));
     if let Some(on) = where_it_ran(record) {
-        facts = facts.child(fact("On", on));
+        facts = facts.child(property_words("On", on));
     }
     if let Some(size) = size {
         facts = facts.child(property("Size", super::files::file_size(size)));
     }
     facts
-}
-
-/// A fact told in words, set as text rather than as a number.
-fn fact(title: &str, value: impl Into<String>) -> El {
-    let value = value.into();
-    row()
-        .w_full()
-        .gap(10.)
-        .justify_between()
-        .items_center()
-        .child(label(title, 11., muted()))
-        .child(
-            label(value.clone(), 11.5, ink())
-                .min_w(0.)
-                .shrink()
-                .truncate()
-                .help(value),
-        )
 }
 
 /// Where a run happened, in words: the Slurm partition and GPUs, or the devices it used.
@@ -150,7 +132,7 @@ fn settings(record: &Record) -> El {
         } else {
             step.way.clone()
         };
-        list = list.child(fact(&step_title(&step.operation), way));
+        list = list.child(property_words(&step_title(&step.operation), way));
     }
     list
 }
@@ -173,7 +155,7 @@ fn everything(state: &AppState, result: &Asset, record: &Record) -> El {
                     lines = lines.child(if value.is_empty() {
                         label(name, 11.5, ink())
                     } else {
-                        fact(&name, value)
+                        property_words(&name, value)
                     });
                 }
             }
@@ -269,9 +251,10 @@ pub(crate) fn found_lines(found: &Value, detector: Option<(usize, f64)>) -> Vec<
                     ),
                 });
             }
-            Value::Number(_) | Value::String(_) | Value::Bool(_) => {
-                out.push((words(name), plain(value)))
-            }
+            Value::Number(_) | Value::String(_) | Value::Bool(_) => out.push((
+                studio_core::capitalized(&name.replace('_', " ")),
+                plain(value),
+            )),
             _ => {}
         }
     }
@@ -284,16 +267,6 @@ pub(crate) fn found_lines(found: &Value, detector: Option<(usize, f64)>) -> Vec<
         walk("", summary, detector, &mut out);
     }
     out
-}
-
-/// A setting's name as words: `max_iterations` reads "Max iterations".
-fn words(name: &str) -> String {
-    let spaced = name.replace('_', " ");
-    let mut chars = spaced.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// A value without JSON's quotes and brackets where it has none of its own.

@@ -9,6 +9,7 @@ use std::sync::{
     mpsc::{self, Receiver, Sender, SyncSender},
 };
 use std::time::Duration;
+use tomojax_jobs::{executor::Executor, runner::InlineSession};
 
 #[derive(Clone)]
 pub struct Scripts {
@@ -36,7 +37,10 @@ impl Scripts {
             ticket: Arc::new(AtomicU64::new(0)),
         }
     }
-    pub fn acquire(&self, stopping: &dyn Fn() -> bool) -> io::Result<Stream> {
+}
+
+impl InlineSession for Scripts {
+    fn acquire(&self, stopping: &dyn Fn() -> bool) -> io::Result<Box<dyn Executor + '_>> {
         let (send, replies) = mpsc::channel();
         let ticket = self.ticket.fetch_add(1, Ordering::Relaxed);
         self.events
@@ -67,18 +71,18 @@ impl Scripts {
                 }
             }
         }
-        Ok(stream)
+        Ok(Box::new(stream))
     }
 }
 
-impl Stream {
-    pub fn send(&mut self, line: &Value) -> io::Result<()> {
+impl Executor for Stream {
+    fn send(&mut self, line: &Value) -> io::Result<()> {
         self.events
             .send(Event::Inline(Action::Send(self.ticket, line.clone())))
             .map_err(io::Error::other)
     }
 
-    pub fn receive(&mut self, timeout: Duration) -> io::Result<Option<Value>> {
+    fn receive(&mut self, timeout: Duration) -> io::Result<Option<Value>> {
         if let Some(ready) = self.first.take() {
             return Ok(Some(ready));
         }

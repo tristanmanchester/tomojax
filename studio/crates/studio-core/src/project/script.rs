@@ -201,12 +201,7 @@ impl CapturedInput {
 }
 
 impl Script {
-    pub fn build(
-        job: &Job,
-        previews: bool,
-        options: String,
-        intent: Option<u64>,
-    ) -> Result<Self, String> {
+    pub fn build(job: &Job, options: String) -> Result<Self, String> {
         let mut lines = Vec::new();
         let mut roles = None;
         let id = |index: usize| format!("{}.open-{index}", job.id);
@@ -283,7 +278,7 @@ impl Script {
                 if op == "plan" {
                     json!({"type":"plan","operation":operation})
                 } else {
-                    json!({"type":"run","operation":operation,"previews":previews && matches!(ran,"align"|"reconstruct")})
+                    json!({"type":"run","operation":operation,"previews":matches!(ran,"align"|"reconstruct")})
                 }
             }
         };
@@ -292,7 +287,7 @@ impl Script {
             lines,
             roles,
             options,
-            intent,
+            intent: None,
             ..Default::default()
         })
     }

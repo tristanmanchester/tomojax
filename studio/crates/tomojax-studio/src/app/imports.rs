@@ -189,6 +189,20 @@ impl AppState {
         }
     }
 
+    /// Read the header of every asset in the project that has not had one read yet.
+    pub(super) fn start_due_metadata(&mut self) {
+        let due: Vec<_> = self
+            .project
+            .iter()
+            .flat_map(|p| &p.document.assets)
+            .filter(|a| a.header_read_due())
+            .map(|a| a.id.clone())
+            .collect();
+        for id in due {
+            self.start_metadata(&id, false);
+        }
+    }
+
     pub(super) fn start_metadata(&mut self, id: &str, inspect: bool) {
         if self.shutting_down || !self.native_data_available() {
             return;
@@ -226,14 +240,7 @@ impl AppState {
 
     pub(super) fn submit_imports(&mut self) {
         let catalog = self.engine.as_ref().and_then(|e| e.catalog());
-        if catalog.is_none()
-            && self
-                .model
-                .backend
-                .capabilities
-                .iter()
-                .any(|c| c == "describe")
-        {
+        if catalog.is_none() && self.model.backend.can("describe") {
             return;
         }
         let settings = if catalog
@@ -289,7 +296,6 @@ impl AppState {
         if reread {
             self.start_metadata(id, true);
         }
-        self.image_key.clear();
         self.mark_dirty();
         self.refresh_model();
         self.refresh_images();

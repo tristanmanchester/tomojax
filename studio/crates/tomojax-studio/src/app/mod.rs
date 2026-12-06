@@ -55,6 +55,7 @@ use crate::{
 use durable::{JobSession, Pending};
 use local::{CANCELED, LocalEvent, LocalMessage, LocalTask, check_cancel};
 pub(crate) use scan_facts::scan_runs_recipe;
+use session::ExecutorRun;
 
 /// The local-task key of copies into a project, which **Cancel copy** stops.
 use serde_json::{Value, json};
@@ -97,12 +98,8 @@ pub struct AppState {
     /// The status line's news and when it came: news goes after a while, so a line about
     /// something finished ("Copied …") does not stay under later work.
     status_since: (String, Instant),
-    /// The executor's last line while starting: why it stopped if it never became ready.
-    executor_said: Option<String>,
-    /// The current session became ready. The worker does not start again one that stopped
-    /// before that; `session_failed` then holds why it stopped.
-    executor_ran: bool,
-    pub(crate) session_failed: Option<String>,
+    /// How the current session's executor got on.
+    executor_run: ExecutorRun,
     /// Studio has asked for a session since the last one ended or was stopped.
     session_asked: bool,
     /// The banner's message when it is about a condition, which ends it (`conditions`).
@@ -148,14 +145,14 @@ pub struct AppState {
     last_autosave: Instant,
     view_history: Vec<project::Workspace>,
     view_future: Vec<project::Workspace>,
-    image_key: String,
     last_interaction: Instant,
-    last_diagnostic: String,
     interacting: bool,
 }
 
 /// How long the status line keeps a piece of news.
 const STATUS_LASTS: Duration = Duration::from_secs(30);
+/// How long after the last orbit, zoom or slice step the view still counts as moving.
+const SETTLING: Duration = Duration::from_millis(160);
 
 impl AppState {
     pub fn init() -> Self {
@@ -186,9 +183,7 @@ impl AppState {
             connection_epoch: 0,
             last_connection_status: String::new(),
             status_since: (String::new(), Instant::now()),
-            executor_said: None,
-            executor_ran: false,
-            session_failed: None,
+            executor_run: ExecutorRun::Quiet,
             session_asked: false,
             condition_message: None,
             results_problem: None,
@@ -234,9 +229,7 @@ impl AppState {
             last_autosave: Instant::now(),
             view_history: Vec::new(),
             view_future: Vec::new(),
-            image_key: String::new(),
             last_interaction: Instant::now() - Duration::from_secs(1),
-            last_diagnostic: String::new(),
             interacting: false,
         };
         state.set_operation("reconstruct", None);
@@ -343,7 +336,7 @@ impl AppState {
 
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        let interacting = self.last_interaction.elapsed() < Duration::from_millis(160);
+        let interacting = self.last_interaction.elapsed() < SETTLING;
         if self.interacting != interacting {
             self.interacting = interacting;
             changed = true;
@@ -508,9 +501,7 @@ impl AppState {
                 }
             }
             EngineEvent::Reply { response, stale } => self.worker_response(response, stale),
-            EngineEvent::Diagnostic(message) => {
-                self.last_diagnostic = message;
-            }
+            EngineEvent::Diagnostic(_) => {}
             EngineEvent::Disconnected { reason, .. } => {
                 if let session::Session::Named { verified, .. } = &mut self.engine {
                     *verified = false;
@@ -599,11 +590,6 @@ impl AppState {
         }
     }
 
-    fn reset_project_view(&mut self) {
-        self.series = Default::default();
-        self.view_history.clear();
-        self.view_future.clear();
-    }
     fn open_project(&mut self, path: &Path, create: bool) -> Result<(), String> {
         self.can_switch_project()?;
         if let Some(current) = self.project.as_ref().filter(|_| !create)
@@ -619,8 +605,6 @@ impl AppState {
         self.flush_workspace()?;
         let connection = self.files.new_connection.take().filter(|_| create);
         let project = Project::open_on(path, create, connection)?;
-        // View undo belongs to the project it was recorded in.
-        self.reset_project_view();
         let document = &project.document;
         let mut context = document.workspace.clone();
         context.selected.retain(|id| document.asset(id).is_some());
@@ -640,22 +624,8 @@ impl AppState {
         } else {
             None
         };
-        let due: Vec<_> = document
-            .assets
-            .iter()
-            .filter(|a| a.header_read_due())
-            .map(|a| a.id.clone())
-            .collect();
         self.preferences.visit(&project.root)?;
-        self.connection_epoch += 1;
-        self.files = files::FilePanel::default();
-        self.project = Some(project);
-        self.switch_agent_panel();
-        self.opened.reset();
-        self.live.clear();
-        self.validation.reset();
-        self.imports.clear();
-        self.ui = UiState::default();
+        self.switch_to(Some(project));
         self.select_project_source();
         self.restore_workspace(&context);
         self.set_workspace(self.ui.workspace);
@@ -670,8 +640,6 @@ impl AppState {
             self.ui.display.indices = self.volume_dimensions().unwrap_or_default().map(|n| n / 2);
             self.center_sinogram = true;
         }
-        self.image_key.clear();
-        self.last_context = Value::Null;
         self.model.error = None;
         self.model.status = if create {
             "Project created"
@@ -681,9 +649,7 @@ impl AppState {
         .into();
         self.refresh_model();
         self.refresh_images();
-        for id in due {
-            self.start_metadata(&id, false);
-        }
+        self.start_due_metadata();
         if self.remote_project().is_none()
             && let Some(input) = self.startup_input.take()
             && input != path

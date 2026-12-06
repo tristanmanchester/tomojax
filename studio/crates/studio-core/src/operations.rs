@@ -6,13 +6,11 @@ pub struct Operation {
 }
 pub struct Group {
     pub title: &'static str,
-    pub reconstruction: bool,
     pub operations: &'static [Operation],
 }
 pub const GROUPS: &[Group] = &[
     Group {
         title: "Acquisition",
-        reconstruction: false,
         operations: &[
             Operation {
                 id: "open",
@@ -38,7 +36,6 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         title: "Detector",
-        reconstruction: false,
         operations: &[
             Operation {
                 id: "correct",
@@ -64,7 +61,6 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         title: "Geometry",
-        reconstruction: false,
         operations: &[
             Operation {
                 id: "poses",
@@ -80,7 +76,6 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         title: "Reconstruction",
-        reconstruction: true,
         operations: &[
             Operation {
                 id: "reconstruct",
@@ -96,7 +91,6 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         title: "Projection",
-        reconstruction: true,
         operations: &[
             Operation {
                 id: "project",

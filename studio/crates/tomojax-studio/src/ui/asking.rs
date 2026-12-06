@@ -16,16 +16,10 @@ pub(super) fn ask_button(key: &str, ask: Ask) -> El {
 pub(super) fn dialog(state: &AppState) -> Option<El> {
     let situation = state.asking.open.as_ref()?;
     let place = situation.connection.as_deref().unwrap_or("this computer");
-    let mut dialog = col()
-        .key("ask-agent-dialog")
-        .role("dialog")
-        .label("Ask an agent")
+    let mut dialog = dialog_card("ask-agent-dialog", "Ask an agent")
         .w(620.)
         .padding(24.)
         .gap(16.)
-        .radius(12.)
-        .fill(paper())
-        .shadow(14., 44., ink().alpha(0.2))
         .modal(true, |s: &mut AppState| s.asking.open = None)
         .child(
             row()

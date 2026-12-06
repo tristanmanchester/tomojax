@@ -39,11 +39,27 @@ pub(crate) enum Panel {
     Browser(Purpose),
 }
 
+/// Whether the connection panels are a step of the project dialog, and which one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ProjectDialog {
+    #[default]
+    Off,
+    /// Making a new project.
+    New,
+    /// Changing the open project's settings.
+    Settings,
+}
+
+impl ProjectDialog {
+    pub fn is_open(self) -> bool {
+        self != Self::Off
+    }
+}
+
 pub(crate) struct FilePanel {
     pub panel: Panel,
     pub names: Vec<String>,
-    pub creating: bool,
-    pub editing_project: bool,
+    pub dialog: ProjectDialog,
     pub project_name: TextEdit,
     pub results_path: TextEdit,
     pub new_connection: Option<String>,
@@ -114,8 +130,7 @@ impl Default for FilePanel {
         Self {
             panel: Panel::Closed,
             names: vec![],
-            creating: false,
-            editing_project: false,
+            dialog: ProjectDialog::Off,
             project_name: Default::default(),
             results_path: Default::default(),
             new_connection: None,
@@ -154,8 +169,7 @@ impl FilePanel {
         self.login_needed = None;
         self.review = None;
         self.new_connection = None;
-        self.creating = false;
-        self.editing_project = false;
+        self.dialog = ProjectDialog::Off;
         self.panel = Panel::Closed;
         self.transfer = None;
         self.listing = None;
@@ -490,12 +504,15 @@ impl AppState {
                 self.files.error = None;
                 self.files.names = saved_connections()?;
                 self.files.panel = Panel::Connections;
-                self.files.creating = creating;
                 if !creating {
-                    self.files.editing_project = false;
+                    self.files.dialog = ProjectDialog::Off;
+                } else if !self.files.dialog.is_open() {
+                    self.files.dialog = ProjectDialog::New;
                 }
             }
-            Action::CreateProject if self.files.editing_project => self.save_project_settings()?,
+            Action::CreateProject if self.files.dialog == ProjectDialog::Settings => {
+                self.save_project_settings()?
+            }
             Action::ChooseProjectFolder => Self::choose_project_folder(tx),
             Action::CreateProject => {
                 self.create_from_dialog()?;
@@ -504,7 +521,7 @@ impl AppState {
             }
             Action::Choose(connection) => {
                 if let Some(name) = &connection
-                    && self.files.creating
+                    && self.files.dialog.is_open()
                     && matches!(self.files.panel, Panel::Editor)
                 {
                     self.edit_connection(Some(name.clone()))?;
@@ -588,7 +605,7 @@ impl AppState {
         {
             self.select_project_source();
         }
-        self.file_action(Action::Connections(self.files.creating), tx)
+        self.file_action(Action::Connections(self.files.dialog.is_open()), tx)
     }
 
     fn remove_connection(&mut self, tx: &mut Tx) -> Result<(), String> {
@@ -602,11 +619,11 @@ impl AppState {
             return Err(format!("This project's scans are on {name}, so it stays."));
         }
         Profile::remove(&name, prior).map_err(|e| e.to_string())?;
-        self.file_action(Action::Connections(self.files.creating), tx)
+        self.file_action(Action::Connections(self.files.dialog.is_open()), tx)
     }
 
     fn choose_connection(&mut self, connection: Option<String>) -> Result<(), String> {
-        if self.files.creating {
+        if self.files.dialog.is_open() {
             if self.files.new_connection != connection {
                 self.files.new_connection = connection;
                 // A connection's saved folder fills the field; on this computer the field stays

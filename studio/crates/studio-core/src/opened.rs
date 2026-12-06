@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use serde_json::{Value, json};
 
 use crate::engine::Engine;
-use crate::progress::JobProgress;
 use crate::project::CapturedInput;
 use crate::protocol::{Output, Product, Progress, Response, ResultValue, Storage};
 
@@ -26,7 +25,7 @@ struct Source {
 /// What a request in flight is for.
 enum Pending {
     /// Opening the source with this key.
-    Open(String, JobProgress),
+    Open(String),
     /// Closing a handle or releasing an artifact.
     Cleanup,
 }
@@ -152,8 +151,7 @@ impl Opened {
             match engine.request(Value::Object(command), Some(&format!("source.{key}"))) {
                 Ok(id) => {
                     source.state = State::Opening(id.clone());
-                    self.pending
-                        .insert(id, Pending::Open(key.clone(), JobProgress::default()));
+                    self.pending.insert(id, Pending::Open(key.clone()));
                 }
                 Err(error) => source.state = State::Failed(error),
             }
@@ -201,14 +199,11 @@ impl Opened {
         let Some(request) = response.request().map(str::to_owned) else {
             return Some(response);
         };
-        let Some(mut pending) = self.pending.remove(&request) else {
+        let Some(pending) = self.pending.remove(&request) else {
             return Some(response);
         };
         let terminal = response.terminal();
-        if let Pending::Open(key, progress) = &mut pending {
-            if !stale && let Response::Progress { record, .. } = &response {
-                progress.apply(&request, record);
-            }
+        if let Pending::Open(key) = &pending {
             let key = key.clone();
             self.opened(&key, &request, response, stale);
         }

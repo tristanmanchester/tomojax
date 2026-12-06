@@ -92,7 +92,6 @@ impl AppState {
         self.switch_zoom_and_pan(&id);
         self.ui.display.indices = self.middle_slices(&id);
         self.model.active_asset = Some(id);
-        self.image_key.clear();
         self.window.restore(None);
         self.center_sinogram = true;
         self.ui.main_view = self.default_view();
@@ -188,7 +187,6 @@ impl AppState {
             Some(id) => self.activate(id),
             None => {
                 self.model.active_asset = None;
-                self.image_key.clear();
             }
         }
     }
@@ -219,7 +217,6 @@ impl AppState {
             }
         }
         self.imaging.invalidate();
-        self.image_key.clear();
         self.refresh_images();
     }
 
@@ -376,13 +373,7 @@ impl AppState {
                 .planes
                 .insert(PlaneKind::Volume, super::pixels::volume_view(volume));
         }
-        let compared = (0..self.model.compared.len()).map(Self::compare_slot);
-        self.model.render_loading = (1..=8).chain(compared).any(|slot| {
-            matches!(
-                self.imaging.status(slot),
-                ImagingStatus::Loading | ImagingStatus::Refining
-            )
-        });
+        self.model.render_loading = self.planes_loading(self.model.compared.len());
         if let ImagingStatus::Error(error) = self.imaging.status(8) {
             self.model.error = Some(error.clone());
         }
@@ -442,7 +433,7 @@ impl AppState {
         let display = self.display_settings();
         let mut items = Vec::new();
         if let Some(frame) = self.live.frame() {
-            for (axis, mark) in [("z", 40), ("y", 41), ("x", 42)] {
+            for (axis, mark) in crate::live::SLOTS {
                 if let Some(data) = frame.planes.get(axis) {
                     items.push(RenderItem::Plane {
                         mark,
@@ -497,7 +488,7 @@ impl AppState {
         }
         if let Some(data) = self.imaging.plane(self.ui.main_view.mark()) {
             items.push(RenderItem::Plane {
-                mark: 9,
+                mark: crate::ui::model::MAIN_SLOT,
                 data: data.clone(),
                 display: display.clone(),
             });
@@ -589,8 +580,8 @@ impl AppState {
                     "Region",
                     format!("μ {mean:.5} {}", crate::ui::unit_name(&data.value_unit)),
                     format!(
-                        "{n} pixel{} · σ {:.5} · range {:.5}–{:.5}{}",
-                        if n == 1 { "" } else { "s" },
+                        "{} · σ {:.5} · range {:.5}–{:.5}{}",
+                        crate::wording::plural(n, "pixel"),
                         std,
                         min,
                         max,

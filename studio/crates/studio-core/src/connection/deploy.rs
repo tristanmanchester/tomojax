@@ -1,7 +1,7 @@
 //! An SSH session runs the same executable as its client, addressed by its digest.
 use super::{
     Failure, Profile,
-    command::{Route, STARTUP, quote, run_probe},
+    command::{Route, STARTUP, probe, quote},
     diagnostics::Stage,
 };
 use flate2::{Compression, write::GzEncoder};
@@ -27,17 +27,7 @@ pub fn worker_path(profile: &Profile, binary: &Path) -> Result<String, Failure> 
         .unwrap_or("this computer");
     let run = |command: String, input: Stdio, timeout: Duration| {
         let depth = profile.hops().len();
-        let output = run_probe(
-            &mut route.command(depth, command, true),
-            timeout,
-            Stage::Ssh(STARTUP),
-            false,
-            input,
-        )
-        .map_err(|e| route.classify(e, depth))?;
-        if output.code == Some(255) {
-            return Err(route.classify(Failure::ssh(output.err.trim()), depth));
-        }
+        let output = route.run(depth, command, timeout, input)?;
         if !output.success {
             return Err(Failure::blocked(output.err));
         }
@@ -253,7 +243,7 @@ fn foreign_worker(arch: &str, binary: &Path) -> Result<PathBuf, Failure> {
 
 fn fetch(command: &mut Command, timeout: Duration) -> Result<(), Failure> {
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = run_probe(command, timeout, Stage::Local, false, Stdio::null())?;
+    let output = probe(command, timeout, Stage::Local)?;
     if output.success {
         Ok(())
     } else {

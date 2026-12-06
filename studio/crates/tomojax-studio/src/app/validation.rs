@@ -33,7 +33,6 @@ pub struct ValidationView {
     pub message: String,
     pub issues: Vec<FieldIssue>,
     pub plan: Option<Product>,
-    pub plan_signature: Option<Value>,
     pub plan_inputs: Option<Value>,
     pub scope: String,
 }
@@ -259,7 +258,6 @@ impl AppState {
         let processing = self.ui.workspace == Workspace::Reconstruct;
         let signature = self.validation_signature();
         let mut changed = self.validation.observe(signature, now);
-        self.validation.view.plan_signature = forms::plan_signature(&self.ui, &self.catalog);
         if (!processing && !self.validating_export()) || self.shutting_down {
             changed |= self.validation.status(Phase::Idle, "");
             self.model.validation = self.validation.view.clone();
@@ -324,12 +322,7 @@ impl AppState {
             return self.validation.status(Phase::Waiting, wait);
         }
         let operation = self.validated_operation_name();
-        if !self
-            .model
-            .backend
-            .capabilities
-            .iter()
-            .any(|name| name == "validate")
+        if !self.model.backend.can("validate")
             || !accepts_operation(&self.catalog, "Validate", operation)
         {
             self.validation.next = Next::Complete;
@@ -636,7 +629,6 @@ impl AppState {
         // Input events can precede poll(): reject an old terminal already in the pipe.
         self.validation
             .observe(self.validation_signature(), Instant::now());
-        self.validation.view.plan_signature = forms::plan_signature(&self.ui, &self.catalog);
         let current = self.validation.current(id, request, *stale);
         if response.terminal() {
             self.validation.requests.remove(id);
@@ -695,12 +687,7 @@ impl AppState {
                             .and_then(|operation| operation["type"].as_str())
                             .unwrap_or("");
                         if accepts_operation(&self.catalog, "Plan", operation)
-                            && self
-                                .model
-                                .backend
-                                .capabilities
-                                .iter()
-                                .any(|name| name == "plan")
+                            && self.model.backend.can("plan")
                         {
                             self.validation.next = Next::Plan;
                             self.validation

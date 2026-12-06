@@ -1,8 +1,10 @@
 //! Translate the worker's public schema into editable, typed draft parameters.
 use crate::protocol::SchemaCatalog;
 use crate::ui::model::{Choice, ParameterKind, ParameterView, UiState};
+use crate::wording::label;
 use rune::TextEdit;
 use serde_json::{Map, Value};
+use studio_core::capitalized;
 
 /// A draft can be incomplete without becoming a global application error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,15 +126,7 @@ pub fn definition(operation: &str) -> String {
     if operation == "plan" {
         return "Reconstruct".into();
     }
-    operation
-        .split('_')
-        .map(|word| {
-            let mut c = word.chars();
-            c.next()
-                .map(|a| a.to_uppercase().to_string() + c.as_str())
-                .unwrap_or_default()
-        })
-        .collect()
+    operation.split('_').map(capitalized).collect()
 }
 
 fn plan_definition(operation: &str) -> Option<(&'static str, &'static str)> {
@@ -154,28 +148,6 @@ pub fn plan_operation(operation: &Value, catalog: &SchemaCatalog) -> Option<Valu
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     values.insert("type".into(), Value::String(tag.into()));
-    Some(Value::Object(values))
-}
-
-/// A source-independent key for retaining a real plan while only an index moves.
-pub fn plan_signature(ui: &UiState, catalog: &SchemaCatalog) -> Option<Value> {
-    let (tag, definition) = plan_definition(&ui.operation)?;
-    let properties = catalog.definition(definition)?["properties"].as_object()?;
-    let mut values = Map::new();
-    values.insert("type".into(), Value::String(tag.into()));
-    for name in properties
-        .keys()
-        .filter(|name| name.as_str() != "type" && name.as_str() != "source")
-    {
-        values.insert(
-            name.clone(),
-            serde_json::json!({
-                "text": ui.parameter_edits.get(name).map(|edit| &edit.text),
-                "choice": ui.parameter_choices.get(name),
-                "toggle": ui.parameter_toggles.get(name),
-            }),
-        );
-    }
     Some(Value::Object(values))
 }
 
@@ -233,10 +205,6 @@ fn accepts(schema: &Value, kind: &str) -> bool {
             .get("anyOf")
             .and_then(Value::as_array)
             .is_some_and(|alternatives| alternatives.iter().any(|a| accepts(a, kind)))
-}
-
-fn label(definition: &str, key: &str) -> String {
-    crate::wording::label(definition, key)
 }
 
 pub fn initialize(
@@ -340,7 +308,7 @@ pub fn initialize(
                     },
                     label: match v {
                         Value::String(s) => crate::wording::choice(&p.name, s)
-                            .map_or_else(|| sentence(&s.replace('_', " ")), str::to_owned),
+                            .map_or_else(|| capitalized(&s.replace('_', " ")), str::to_owned),
                         Value::Null => "Default".into(),
                         Value::Bool(true) => "On".into(),
                         Value::Bool(false) => "Off".into(),
@@ -604,21 +572,12 @@ pub fn default_label(ui: &UiState, view: &ParameterView) -> String {
     };
     match value {
         Value::String(text) if view.kind == ParameterKind::Choice => {
-            format!("Default ({})", sentence(&text.replace('_', " ")))
+            format!("Default ({})", capitalized(&text.replace('_', " ")))
         }
         Value::String(text) => text,
         Value::Null => "Default".into(),
         other => other.to_string(),
     }
-}
-
-/// "reconstruction" → "Reconstruction": schema values shown as labels.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -627,8 +586,8 @@ mod tests {
 
     #[test]
     fn schema_values_and_units_read_as_labels() {
-        assert_eq!(sentence("reconstruction"), "Reconstruction");
-        assert_eq!(sentence(""), "");
+        assert_eq!(capitalized("reconstruction"), "Reconstruction");
+        assert_eq!(capitalized(""), "");
         assert_eq!(crate::ui::unit_name("geometry_length"), "scan unit");
         assert_eq!(crate::ui::unit_name("degree"), "°");
         assert_eq!(crate::ui::unit_name("counts_per_line_integral"), "counts");
@@ -1007,11 +966,5 @@ mod tests {
         assert_eq!(plan["iterations"], 5);
         let mut ui = UiState::default();
         initialize(&mut ui, &catalog, "reconstruct", Some(&operation));
-        let before = plan_signature(&ui, &catalog);
-        ui.parameter_edits
-            .get_mut("iterations")
-            .unwrap()
-            .replace_text("7");
-        assert_ne!(plan_signature(&ui, &catalog), before);
     }
 }

@@ -192,12 +192,10 @@ fn block() -> Arc<VolumeData> {
         shape: [16; 3],
         source_shape: [16; 3],
         extent: [2., 1., 1.],
-        origin: [-0.9375, -0.46875, -0.46875],
         spacing: [0.125, 0.0625, 0.0625],
         scalar_range: [0., 1.],
         statistics: statistics(),
         value_unit: "mm^-1".into(),
-        length_unit: "mm".into(),
         stride: 1,
     })
 }

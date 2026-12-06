@@ -128,6 +128,10 @@ pub enum CompareMode {
 
 /// The most results compared at once.
 pub const COMPARED: usize = 8;
+/// The imaging slot of the large pane, which shows whichever plane is chosen.
+pub const MAIN_SLOT: u32 = 9;
+/// The imaging slot of one compared result minus another.
+pub const DIFFERENCE_SLOT: u32 = 10;
 /// The imaging slot of the first compared result; the others follow it.
 pub const COMPARE_SLOT: u32 = 20;
 
@@ -500,6 +504,13 @@ pub struct BackendView {
     pub capabilities: Vec<String>,
 }
 
+impl BackendView {
+    /// Whether the executor offers this capability.
+    pub fn can(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+}
+
 impl From<crate::protocol::Ready> for BackendView {
     fn from(ready: crate::protocol::Ready) -> Self {
         let (device, status) = match ready.peer {
@@ -544,7 +555,6 @@ pub struct PlaneView {
     pub domain: String,
     /// Where the slice sits and how much of it shows.
     pub quality: String,
-    pub range: [f64; 2],
     pub histogram: Vec<u64>,
     pub histogram_edges: Vec<f64>,
     pub statistics: Option<Statistics>,
@@ -648,7 +658,6 @@ pub enum UiAction {
         id: String,
         extend: bool,
     },
-    SelectAllAssets,
     RelinkAsset(String),
     RenameResult,
     RemoveAsset(String),

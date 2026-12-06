@@ -62,7 +62,11 @@ impl AppState {
         tx: &mut Tx,
     ) -> Result<(), String> {
         self.file_action(Action::Connections(true), tx)?;
-        self.files.editing_project = editing;
+        self.files.dialog = if editing {
+            ProjectDialog::Settings
+        } else {
+            ProjectDialog::New
+        };
         if editing {
             self.edit_project_settings()?;
         } else {
@@ -166,7 +170,6 @@ impl AppState {
             self.live.clear();
             self.form_context = Default::default();
             self.select_project_source();
-            self.image_key.clear();
             self.refresh_images();
         }
         Ok(())

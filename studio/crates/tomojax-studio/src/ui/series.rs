@@ -62,7 +62,7 @@ impl Progress {
             .child(
                 el().h_full()
                     .w_frac(self.fraction(self.running))
-                    .fill(color([0x9C, 0xB8, 0xA2])),
+                    .fill(running()),
             )
     }
 }
@@ -329,12 +329,17 @@ fn plot(
         .child(plot.grow(1.).min_w(0.))
 }
 
+/// The tone of running scans, in the progress bar and its legend.
+fn running() -> rune::Color {
+    color([0x9C, 0xB8, 0xA2])
+}
+
 /// Finished, running, waiting and flagged scans over one bar.
 fn status_card(series: &Series, progress: &Progress) -> El {
     let mut counts = row().gap(16.).items_end();
     for (n, title, tone) in [
         (progress.done, "Done", forest()),
-        (progress.running, "Running", color([0x9C, 0xB8, 0xA2])),
+        (progress.running, "Running", running()),
         (progress.queued, "Queued", line()),
         (progress.concerns, "Need a look", warning()),
     ] {
@@ -602,11 +607,7 @@ pub(super) fn view(state: &AppState, series: &Series) -> El {
                         .gap(6.)
                         .w_full()
                         .child(label(
-                            format!(
-                                "{} {} in",
-                                progress.total,
-                                if progress.total == 1 { "scan" } else { "scans" }
-                            ),
+                            format!("{} in", crate::wording::plural(progress.total, "scan")),
                             12.,
                             muted(),
                         ))

@@ -235,10 +235,9 @@ impl AppState {
             self.jobs.arrays.push((queued.clone(), at_once));
         }
         self.model.status = format!(
-            "Making {results} result{} over {} scan{}.",
-            if results == 1 { "" } else { "s" },
-            queued.len(),
-            if queued.len() == 1 { "" } else { "s" }
+            "Making {} over {}.",
+            crate::wording::plural(results, "result"),
+            crate::wording::plural(queued.len(), "scan")
         );
         self.ui.activity.follow(queued);
         self.refresh_model();
@@ -275,11 +274,8 @@ impl AppState {
     }
 
     fn plans_branches(&self) -> bool {
-        let capabilities = &self.model.backend.capabilities;
-        self.model.backend.ready
-            && ["plan", "fit_store"]
-                .iter()
-                .all(|c| capabilities.iter().any(|have| have == c))
+        let backend = &self.model.backend;
+        backend.ready && backend.can("plan") && backend.can("fit_store")
     }
 
     /// Ask the executor what Overview's run needs, once for each run it would be.

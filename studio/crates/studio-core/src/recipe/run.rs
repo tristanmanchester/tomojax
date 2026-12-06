@@ -38,7 +38,11 @@ impl Extent {
             Self::Middle { count } => format!("{count} {unit}"),
             Self::Every { stride } => format!("Every {}", ordinal(stride, unit)),
             Self::Range { start, stop } => {
-                format!("{} {start} to {}", capital(unit), stop.saturating_sub(1))
+                format!(
+                    "{} {start} to {}",
+                    crate::capitalized(unit),
+                    stop.saturating_sub(1)
+                )
             }
         }
     }
@@ -84,14 +88,6 @@ fn ordinal(n: u32, unit: &str) -> String {
     } else {
         format!("{n}{suffix} {unit}")
     }
-}
-
-fn capital(word: &str) -> String {
-    let mut chars = word.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// Where a run's work happens.

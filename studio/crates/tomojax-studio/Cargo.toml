@@ -22,7 +22,6 @@ wgpu = { version = "~30.0.1", default-features = false, features = ["std", "park
 bytemuck = { version = "1.25", features = ["derive"] }
 half = { version = "2", features = ["bytemuck"] }
 glam = "0.30"
-tempfile.workspace = true
 base64 = "0.22"
 getrandom = "0.4"
 
@@ -31,6 +30,7 @@ getrandom = "0.4"
 xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 sha2 = "0.10"
 proptest.workspace = true
 tomojax-io.workspace = true

@@ -372,10 +372,7 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
 
 fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) -> El {
     if state.remote_project().is_some()
-        && let Some(record) = state
-            .project
-            .as_ref()
-            .and_then(|p| p.document.jobs.iter().find(|j| j.id == job.id))
+        && let Some(record) = state.project.as_ref().and_then(|p| p.document.job(&job.id))
     {
         if state.data_offline() || (record.script.is_some() && !state.job_seen(&job.id)) {
             let seen = record
@@ -598,15 +595,9 @@ pub fn command_palette(state: &AppState) -> El {
                 s.dispatch(UiAction::RunCommand(id), tx);
             }
         });
-    let panel = col()
-        .key("command-dialog")
-        .role("dialog")
-        .label("Command palette")
+    let panel = dialog_card("command-dialog", "Command palette")
         .w(650.)
         .max_h(540.)
-        .radius(12.)
-        .fill(paper())
-        .shadow(14., 44., ink().alpha(0.2))
         .modal(true, |s: &mut AppState| s.ui.palette_open = false)
         .focus_return("command-palette")
         .on_key_preview(move_through_commands)

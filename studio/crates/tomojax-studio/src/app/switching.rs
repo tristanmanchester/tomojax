@@ -40,31 +40,38 @@ impl AppState {
     pub(super) fn close_project(&mut self) -> Result<(), String> {
         self.can_switch_project()?;
         self.flush_workspace()?;
-        self.project = None;
-        self.switch_agent_panel();
-        self.connection_epoch += 1;
-        self.reset_project_view();
-        self.files = Default::default();
-        self.ui = Default::default();
+        self.switch_to(None);
         self.model = Default::default();
         self.engine = session::Session::Closed;
         self.jobs = Default::default();
         self.resources = Default::default();
         self.pending.clear();
-        self.imports.clear();
         self.imaging.invalidate();
         self.imaging.detach();
-        self.opened.reset();
-        self.live.clear();
-        self.validation.reset();
-        self.image_key.clear();
-        self.last_context = Value::Null;
         self.demo = Demo::Off;
         // The start screen's demo needs TomoJAX here, whichever computer the project used.
         if super::runs_local_tomojax() {
             self.start_engine();
         }
         Ok(())
+    }
+
+    /// Make `project` the open one and drop the state that belonged to the last: its
+    /// panels, views, undo history and connection's late replies.
+    pub(super) fn switch_to(&mut self, project: Option<Project>) {
+        self.project = project;
+        self.switch_agent_panel();
+        self.connection_epoch += 1;
+        self.series = Default::default();
+        self.view_history.clear();
+        self.view_future.clear();
+        self.files = Default::default();
+        self.ui = Default::default();
+        self.opened.reset();
+        self.live.clear();
+        self.validation.reset();
+        self.imports.clear();
+        self.last_context = Value::Null;
     }
 
     pub(super) fn can_switch_project(&self) -> Result<(), String> {
