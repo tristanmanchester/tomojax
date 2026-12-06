@@ -50,6 +50,13 @@ def flat_weighting(value: str) -> FlatWeighting:
     raise InvalidParameter("flat_weights", f"flat_weights is 'views' or 'position', not {value!r}")
 
 
+def geometry_name(value: str) -> GeometryName:
+    """Check the name of an acquisition geometry."""
+    if value in ("parallel", "lamino", "cone"):
+        return value
+    raise InvalidParameter("geometry", f"geometry is parallel, lamino or cone, not {value!r}")
+
+
 def method_fit(method: str | None, fit: str | tuple[str, ...] | None) -> tuple[str, ...]:
     """The fit selection as a tuple of names; None selects the method's own fit.
 

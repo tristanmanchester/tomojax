@@ -28,7 +28,7 @@ Continue with [Correct, reconstruct, and inspect](#correct-reconstruct-and-inspe
 
 ## PSI TOMCAT Data Exchange export
 
-From the [TomoBank catalog](https://tomobank.readthedocs.io/), `tomo_00069.h5` (skin) stores counts, flats, darks, and `/exchange/theta`, but omits the pixel pitch. Supply its accompanying calibration (3.7 µm pixels, rotation axis at column 515.5 on 1024 columns) in millimeters:
+From the [TomoBank catalog](https://tomobank.readthedocs.io/), `tomo_00069.h5` (skin) stores counts, flats, darks, and `/exchange/theta`, but omits the pixel pitch and the acquisition geometry. Declare an axial parallel-beam scan and supply its accompanying calibration (3.7 µm pixels, rotation axis at column 515.5 on 1024 columns) in millimeters:
 
 ```python
 import tomojax as tj
@@ -37,6 +37,7 @@ pitch = 3.7e-3  # mm (absent from the HDF5 file)
 axis_column = 515.5
 frames = tj.load_frames(
     "tomo_00069.h5",
+    geometry="parallel",
     detector=tj.Detector(
         1024, 428, pitch, pitch,
         center=((1023 / 2 - axis_column) * pitch, 0),
@@ -48,7 +49,7 @@ frames = tj.load_frames(
 
 ## Elettra SYRMEP Data Exchange export
 
-`tomo_00024.h5` (polystyrene foam, from [TomoBank](https://tomobank.readthedocs.io/)) records its 2.04 µm pitch and `/exchange/theta` angles (which TomoJAX uses directly instead of the inconsistent `angular_step` metadata), with rotation axis at column 972 on 2048 columns:
+`tomo_00024.h5` (polystyrene foam, from [TomoBank](https://tomobank.readthedocs.io/)) records its 2.04 µm pitch and `/exchange/theta` angles (which TomoJAX uses directly instead of the inconsistent `angular_step` metadata), with rotation axis at column 972 on 2048 columns. Like every Data Exchange file, it does not record the acquisition geometry, so declare it:
 
 ```python
 import tomojax as tj
@@ -56,6 +57,7 @@ import tomojax as tj
 pitch = 2.04e-3  # mm
 frames = tj.load_frames(
     "tomo_00024.h5",
+    geometry="parallel",
     detector=tj.Detector(
         2048, 2048, pitch, pitch,
         center=((2047 / 2 - 972) * pitch, 0),

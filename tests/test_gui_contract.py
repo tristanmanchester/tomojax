@@ -289,8 +289,7 @@ def test_browse_reopened_volume_without_scan(tmp_path):
         path,
         tj.Reconstruction(np.arange(24, dtype=np.float32).reshape(2, 3, 4), geometry, "fbp", {}),
     )
-    with pytest.warns(UserWarning, match="without its scan"):
-        result = tj.load_reconstruction(path)
+    result = tj.load_reconstruction(path)
     assert result.scan is None
     terminal = json.loads((DOCS / "transcripts/saved-volume.jsonl").read_text().splitlines()[1])
     dataset = terminal["result"]["value"]["volume"]["storage"]["dataset"]

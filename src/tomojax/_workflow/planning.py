@@ -31,8 +31,9 @@ def require_geometry(scan: Scan, operation: str) -> None:
     if isinstance(acquisition, dict) and acquisition.get("geometry_status") == "not_recorded":
         raise ValueError(
             f"{operation} requires declared acquisition geometry: this file records no "
-            "rotation axis. Pass geometry=... to tj.load, or set open.geometry to "
-            '{"kind": "parallel"} for an axial scan.'
+            'rotation axis. Pass geometry=... to tj.load, such as geometry="parallel" for an '
+            'axial parallel-beam scan (--geometry parallel on the command line, or {"kind": '
+            '"parallel"} as open.geometry).'
         )
 
 

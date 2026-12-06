@@ -29,8 +29,14 @@ from tomojax._loading.frame_sources import (
     selected_frames,
     tiff_frames,
 )
-from tomojax._loading.geometry import center_of, centered, frame_geometry
-from tomojax._parameters import FLAT_WEIGHTS, AnnotationModule, FlatWeighting, flat_weighting
+from tomojax._loading.geometry import DeclaredGeometry, center_of, centered, frame_geometry
+from tomojax._parameters import (
+    FLAT_WEIGHTS,
+    AnnotationModule,
+    FlatWeighting,
+    flat_weighting,
+    geometry_name,
+)
 from tomojax._scan.model import (
     Scan,
     bind_step_geometry,
@@ -54,7 +60,6 @@ from tomojax.geometry import Detector, Grid, ScanGeometry
 from tomojax.io.projection_layout import ProjectionStorage, select_storage
 
 if TYPE_CHECKING:
-    from tomojax._loading.geometry import DeclaredGeometry
     from tomojax.core.projections import ProjectionSource
     import tomojax.corrections
     from tomojax.corrections import Correction
@@ -93,7 +98,7 @@ def load(
     detector: Detector | None = None,
     pixel_size: Annotated[float | tuple[float, float] | None, "geometry_length"] = None,
     grid: Grid | None = None,
-    geometry: ScanGeometry | None = None,
+    geometry: ScanGeometry | DeclaredGeometry | str | None = None,
     exposure_times: Annotated[np.ndarray | float | None, "s"] = None,
     flat_exposure_times: Annotated[np.ndarray | float | None, "s"] = None,
     data_path: str | None = None,
@@ -168,6 +173,7 @@ def load(
     >>> scan = tj.load("Walnut1")  # doctest: +SKIP
     >>> scan = tj.load("tomo.h5", detector=tj.Detector(960, 600, 0.65, 0.65))  # doctest: +SKIP
     """
+    whole, declared = _split_geometry(geometry)
     return load_scan_with_declaration(
         path,
         flats=flats,
@@ -176,7 +182,8 @@ def load(
         detector=detector,
         pixel_size=pixel_size,
         grid=grid,
-        geometry=geometry,
+        geometry=whole,
+        declared=declared,
         exposure_times=exposure_times,
         flat_exposure_times=flat_exposure_times,
         data_path=data_path,
@@ -184,6 +191,17 @@ def load(
         angles_path=angles_path,
         apply_poses=apply_poses,
     )
+
+
+def _split_geometry(
+    geometry: ScanGeometry | DeclaredGeometry | str | None,
+) -> tuple[ScanGeometry | None, DeclaredGeometry | None]:
+    """A whole geometry, or a declaration the file's frames and metadata complete."""
+    if isinstance(geometry, str):
+        return None, DeclaredGeometry(geometry_name(geometry))
+    if isinstance(geometry, DeclaredGeometry):
+        return None, geometry
+    return geometry, None
 
 
 def load_scan_with_declaration(path: str | PathLike[str], **options: Any) -> Scan:
@@ -776,7 +794,7 @@ def load_frames(
     detector: Detector | None = None,
     pixel_size: Annotated[float | tuple[float, float] | None, "geometry_length"] = None,
     grid: Grid | None = None,
-    geometry: ScanGeometry | None = None,
+    geometry: ScanGeometry | DeclaredGeometry | str | None = None,
     exposure_times: Annotated[np.ndarray | float | None, "s"] = None,
     flat_exposure_times: Annotated[np.ndarray | float | None, "s"] = None,
     data_path: str | None = None,
@@ -826,7 +844,8 @@ def load_frames(
     ``instrument/detector/data`` (including links to the same dataset) logs a
     warning (``geometry_status`` "not_recorded"), even when angles or pixel
     sizes are present; you can open and correct the frames, and reconstruction
-    and alignment refuse them until ``geometry`` is declared.
+    and alignment refuse them until ``geometry`` is declared (``geometry="parallel"``
+    for an axial parallel-beam scan).
     Missing dark fields require ``darks=``; use ``darks=0`` only for already
     dark-corrected counts.
 
@@ -865,9 +884,12 @@ def load_frames(
         file or the middle. Not with ``detector`` or ``geometry``.
     grid : Grid or None, optional
         Replacement reconstruction grid.
-    geometry : ScanGeometry or None, optional
+    geometry : ScanGeometry, DeclaredGeometry, str or None, optional
         Complete sample-view geometry, overriding individual metadata while
-        retaining recorded acquisition ``view_positions``.
+        retaining recorded acquisition ``view_positions``; or the kind of
+        acquisition (``"parallel"``, or a :class:`DeclaredGeometry` with a
+        laminography tilt or cone distances), completed from the file's frames,
+        angles and pixel sizes.
     exposure_times : numpy.ndarray or float or None, optional
         Sample exposure durations in seconds, replacing file metadata; requires
         flat frames (not a scalar white level).
@@ -909,6 +931,7 @@ def load_frames(
     >>> frames = tj.load_frames("raw_scan.nxs")  # doctest: +SKIP
     >>> scan = frames.corrected(binning=4)  # doctest: +SKIP
     """
+    whole, declared = _split_geometry(geometry)
     return load_raw_frames_with_declaration(
         path,
         flats=flats,
@@ -917,7 +940,8 @@ def load_frames(
         detector=detector,
         pixel_size=pixel_size,
         grid=grid,
-        geometry=geometry,
+        geometry=whole,
+        declared=declared,
         exposure_times=exposure_times,
         flat_exposure_times=flat_exposure_times,
         data_path=data_path,

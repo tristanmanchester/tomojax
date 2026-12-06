@@ -14,7 +14,7 @@ For raw NXtomo, NeXus, or Data Exchange frames with flats and darks, start with 
 
 ## Prepare TIFF data
 
-TIFF directories are read in natural filename order (`view2` before `view10`), preserving frame order within multi-page files. Supply a matching angle sidecar: either a 1-D `.npy` array or text/CSV with degrees in the first column (leading headers, blank lines, and `#` comments are skipped; angles are not re-sorted).
+TIFF directories are read in natural filename order (`view2` before `view10`), preserving frame order within multi-page files. Supply a matching angle sidecar: either a 1-D `.npy` array or text/CSV with one angle in degrees per line (leading headers, blank lines, and `#` comments are skipped; angles are not re-sorted).
 
 ### Already-corrected absorption projections
 
@@ -104,8 +104,7 @@ FBP streams projections from host memory and switches automatically to host slab
 NeXus scan files (including Diamond/GDA layouts) need no dataset path overrides when they declare a default plot, detector `image_key`, and angular coordinate, though raw frames omit laminography tilt and often pixel pitch (parallel scans without a recorded pitch load in pixel units unless you pass `pixel_size=` or `detector=`). Supply the nominal geometry before aligning, as in [examples/align_laminography.py](../examples/align_laminography.py):
 
 ```python
-geometry = tj.LaminographyGeometry(grid, tj.Detector(nu, nv, pitch, pitch), angles, tilt=35)
-scan = tj.load("scan.nxs", geometry=geometry)
+scan = tj.load("scan.nxs", geometry=tj.DeclaredGeometry("lamino", tilt=35), pixel_size=0.00216)
 result = tj.align(scan, fit=("translations", "tilt", "roll"))
 tj.save("aligned.nxs", result)
 ```

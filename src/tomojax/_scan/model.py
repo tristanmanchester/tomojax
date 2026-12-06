@@ -639,6 +639,8 @@ def _calibration_parts(geometry: ScanGeometry) -> tuple[ScanGeometry, ...]:
 def check_shape(what: str, shape: tuple[int, ...], geometry: ScanGeometry) -> None:
     detector = geometry.detector
     views = len(geometry.angles)
+    if not views:
+        raise ValueError(f"{what}: the geometry has no views; give it at least one angle")
     if tuple(int(s) for s in shape) != (views, detector.nv, detector.nu):
         raise ValueError(
             f"{what} are {tuple(shape)} but the geometry has {views} views of "

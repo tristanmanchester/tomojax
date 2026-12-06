@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import DEFAULT_BUFFER_SIZE
 from itertools import groupby
+import logging
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Literal, cast, overload
@@ -21,6 +22,21 @@ if TYPE_CHECKING:
     from tifffile import TiffFrame, TiffPage
 
 TIFF_SUFFIXES = frozenset({".tif", ".tiff"})
+
+
+class _EmptyColorMap(logging.Filter):
+    """Drop tifffile's error for a color map tag (320) that points at offset 0.
+
+    The CWI FleX-ray scanner writes one into its grayscale projections. Grayscale
+    pages never read a color map, so the pixels are unaffected.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not ("TiffTag 320 @" in message and "invalid value offset 0" in message)
+
+
+logging.getLogger("tifffile").addFilter(_EmptyColorMap())
 # Python 3.14 increased the default buffer; keep sparse read-ahead bounded.
 _BUFFER_LIMIT = 8 * 1024
 _NATURAL_SORT_PARTS = re.compile(r"(\d+)")

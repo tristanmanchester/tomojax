@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Iterative reconstructions of scans wider than the detector fit the material beyond it in about half the time, and truncated cone-beam scans reconstruct with a quarter of the error inside the field of view. A 64³ lab-CT preview on a CPU takes 92 s, not 196 s. Each fitted volume's exterior is scaled by one gain, so in a cone-beam fit, detector rows with little material beyond the detector no longer get many times too much subtracted.
+- Reading FleX-ray projections logs nothing about their empty color map tag, which grayscale frames never use.
+- `tj.load_reconstruction` reads a reconstruction saved without its scan, the default output of `tomojax reconstruct`, without a warning; its `scan` is None and `info["source"]` names the projections.
+- `tomojax align` and MCP `align` mention objects crossing the field of view only when views are flagged, or when there are too few views to check.
+- A scan or frames whose geometry has no views is refused with a message asking for at least one angle. Aligning a single view says alignment needs two or more.
+- An angle file with more than one value on a line, such as an index before the angle, is refused with the line number; an angle file holds one column, the angle in degrees.
+- `tj.load` and `tj.load_frames` take a declared geometry for a file that does not record one, as `tomojax correct --geometry` and worker `open` do: `geometry="parallel"` for an axial Data Exchange or NeXus scan, or `tj.DeclaredGeometry("lamino", tilt=35)` with the tilt or cone distances. The TOMCAT and Elettra recipes declare it.
 - After a joint alignment, FBP reads each native view batch once per output slab. Several GPUs can filter different views for the same slices. On a rolled detector, FBP fits the exterior cylinder once using all views.
 - Calibrating axial FISTA on raw HDF5 scans reads separated detector rows together in groups sized for available host memory. Large samples with ring correction need fewer passes through the scan.
 - `tomojax export` and `tj.export` refuse a destination whose ending no format uses, such as `slice.png`, and list the endings. A trailing `/` names a slice directory, even one with a dot in its name.

@@ -132,6 +132,11 @@ class CompletedRows:
             0.0,
         )
 
+    @property
+    def planes(self) -> bool:
+        """Whether each detector row is fitted as its own plane."""
+        return self.support is not None and self.support.ndim == 2
+
     def fit(
         self,
         geometry: Geometry,

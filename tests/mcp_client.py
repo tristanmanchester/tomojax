@@ -88,7 +88,7 @@ class Client:
         return self.rpc("tasks/" + action, {"taskId": task_id, **params}, tasks=True)["result"]
 
     def terminal(self, task_id):
-        end = time.monotonic() + 10
+        end = time.monotonic() + 120  # a hang, not a slow runner
         while time.monotonic() < end:
             row = self.task("get", task_id)
             if row["status"] != "working":

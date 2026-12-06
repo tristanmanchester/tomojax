@@ -15,12 +15,16 @@ if TYPE_CHECKING:
 
 
 class DisturbedViews(TypedDict):
-    """Scores in acquisition order, the flagged half-open intervals and their measured angles."""
+    """Scores in acquisition order, the flagged half-open intervals and their measured angles.
+
+    The message says what to inspect when views are flagged, or that the check could
+    not run; it is None when the check ran and flagged nothing.
+    """
 
     score: list[float | None]
     ranges: list[list[int]]
     angles: list[list[float]]
-    message: str
+    message: str | None
 
 
 def disturbance_score(
@@ -107,9 +111,9 @@ def disturbed_report(
             "Inspect those projections and pass confirmed ranges to AlignConfig(exclude_views=...)."
         )
     elif np.isfinite(scores).any():
-        message = "No crossing detected in the assessed views."
+        message = None
     else:
-        message = "Too few paired detector measurements to assess a crossing."
+        message = "Too few views to check for an object crossing the field of view."
     return {
         "score": [float(s) if np.isfinite(s) else None for s in scores],
         "ranges": ranges,

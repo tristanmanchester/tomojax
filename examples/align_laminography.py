@@ -3,7 +3,7 @@
 Raw frames record neither the laminography tilt nor, often, the detector pitch,
 and alignment refuses undeclared geometry. This example reads the frame labels
 and rotation angles (recognized Diamond/GDA layouts need no dataset paths),
-declares a laminography geometry from ``--tilt`` and ``--pixel``, and fits the
+declares a laminography geometry with ``--tilt`` and ``--pixel``, and fits the
 selected parameters jointly with the image. Consistency is not physical truth.
 """
 
@@ -12,10 +12,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import numpy as np
-
 import tomojax as tj
-from tomojax.io.api import locate_frames
 
 
 def main() -> None:
@@ -40,25 +37,14 @@ def main() -> None:
     )
     parser.add_argument("-o", "--output", type=Path, help="Save alignment and volume (.nxs)")
     args = parser.parse_args()
-    paths = {
-        "data_path": args.data_path,
-        "angles_path": args.angles_path,
-        "image_key_path": args.image_key_path,
-    }
-    located = locate_frames(str(args.input), **paths)
-    if located.angles is None:
-        parser.error(f"{args.input} records no rotation angles: pass --angles-path")
-    key = located.image_key
-    angles = located.angles if key is None else located.angles[np.asarray(key) == 0]
-    rows, cols, pitch = located.stack.rows, located.stack.cols, args.pixel
-    # A starting region the size of the detector; alignment bounds its resolution.
-    geometry = tj.LaminographyGeometry(
-        tj.Grid(cols, cols, rows, pitch, pitch, pitch),
-        tj.Detector(cols, rows, pitch, pitch),
-        angles,
-        tilt=args.tilt,
+    frames = tj.load_frames(
+        args.input,
+        geometry=tj.DeclaredGeometry("lamino", tilt=args.tilt),
+        pixel_size=args.pixel,
+        data_path=args.data_path,
+        angles_path=args.angles_path,
+        image_key_path=args.image_key_path,
     )
-    frames = tj.load_frames(args.input, geometry=geometry, **paths)
     scan = frames.corrected(binning=args.binning)
     result = tj.align(scan, fit=tuple(args.fit))
     print(result.scan)
