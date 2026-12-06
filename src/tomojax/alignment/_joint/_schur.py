@@ -47,7 +47,7 @@ type SchurOperands = tuple[
     PoseFactor,
     jax.Array,
     jax.Array | None,
-    tuple[jax.Array, jax.Array],
+    tuple[jax.Array, jax.Array, jax.Array],
     float,
     jax.Array,
     jax.Array,
@@ -339,7 +339,7 @@ class ImageSolve:
             factor: PoseFactor,
             free: jax.Array,
             d: jax.Array | None,
-            damping: tuple[jax.Array, jax.Array],
+            damping: tuple[jax.Array, jax.Array, jax.Array],
             lm: float,
             rhs: jax.Array,
             invdiag: jax.Array,
@@ -368,8 +368,8 @@ class ImageSolve:
                 out = out + common.image(common.inverse @ (bv - common.poses @ p))
                 if d is not None:
                     out = out + np.float32(lam) * tv.diffusion(v, d, scales)
-                diagonal, floor = damping
-                out = out + (jnp.float32(lm) * jnp.maximum(diagonal, floor)) * v
+                diagonal, floor, wiener = damping
+                out = out + (jnp.float32(lm) * jnp.maximum(diagonal, floor) + wiener) * v
                 return out * free, r
 
             return krylov_solve(matvec, rhs, invdiag, inner, rtol=image_tolerance, work=r)

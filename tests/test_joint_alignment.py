@@ -690,3 +690,49 @@ def test_sharing_uneven_view_batches_preserves_the_fit(size, views, shift, fit, 
     assert shared.info["placement"]["devices"] == tuple(f"{d.platform}:{d.id}" for d in devices)
     np.testing.assert_array_equal(shared.poses, reference.poses)
     np.testing.assert_array_equal(shared.image, reference.image)
+
+
+@pytest.mark.slow
+@pytest.mark.numerical
+def test_a_laminography_tilt_declared_two_degrees_high_is_fitted_to_the_truth():
+    # Fourteen ellipsoids projected as exact chords, not by the projector, at a 35 deg tilt
+    # with per-view translations and noise at 1% of the peak, declared at 37 deg. Voxels at
+    # the edge of the field, seen by part of the views, took up the tilt error while the
+    # truncated image solve stalled: the fit stopped 0.50 deg high here.
+    rng = np.random.default_rng(0)
+    views, nu, nv = 180, 144, 128
+    beads = []
+    for _ in range(14):
+        centre, radii = rng.uniform([-50, -50, -25], [50, 50, 25]), rng.uniform(4, 15, 3)
+        q = rng.normal(size=4)
+        a, b, c, d = q / np.linalg.norm(q)
+        rotation = np.array([
+            [a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c)],
+            [2 * (b * c + a * d), a * a - b * b + c * c - d * d, 2 * (c * d - a * b)],
+            [2 * (b * d - a * c), 2 * (c * d + a * b), a * a - b * b - c * c + d * d],
+        ])  # fmt: skip
+        beads.append((centre, radii, rotation, rng.uniform(0.02, 0.06)))
+    angles = np.arange(views) * 360 / views
+    detector = tj.Detector(nu, nv, 1, 1)
+    grid = tj.Grid(132, 132, 81, 1, 1, 1)
+    true = tj.LaminographyGeometry(grid, detector, angles, tilt=35.0)
+    t = np.deg2rad(angles)
+    shifts = np.column_stack([
+        0.9 * np.sin(2 * t + 0.22) + 1.2 * np.cos(5 * t),
+        1.2 * np.sin(3 * t - 0.54) + 0.8 * np.cos(4 * t),
+    ]) + rng.normal(0, 0.35, (views, 2))  # fmt: skip
+    v, u = np.mgrid[:nv, :nu] - np.array([(nv - 1) / 2, (nu - 1) / 2])[:, None, None]
+    data = np.zeros((views, nv, nu))
+    for i in range(views):
+        m = np.asarray(true.pose_matrix(i))
+        start = (u - shifts[i, 0])[..., None] * m[0, :3] + (v - shifts[i, 1])[..., None] * m[2, :3]
+        for centre, radii, rotation, density in beads:
+            ray, point = (rotation.T @ m[1, :3]) / radii, ((start - centre) @ rotation) / radii
+            aa, bb = ray @ ray, point @ ray
+            miss = np.sum(point**2, -1) - bb * bb / aa
+            data[i] += 2 * density / np.sqrt(aa) * np.sqrt(np.maximum(0, 1 - miss))
+    data += rng.normal(0, 0.01 * np.percentile(data, 99.5), data.shape)
+    declared = tj.LaminographyGeometry(grid, detector, angles, tilt=37.0)
+    scan = tj.Scan(data.astype(np.float32), declared)
+    result = tj.align(scan, fit=("center", "translations", "tilt"))
+    assert abs(result.info["calibration"]["tilt"]["value"] - 35.0) < 0.05

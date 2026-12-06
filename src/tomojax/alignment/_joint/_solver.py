@@ -105,7 +105,7 @@ type _SchurShapes = tuple[
     FactorShape,
     jax.ShapeDtypeStruct,
     jax.ShapeDtypeStruct | None,
-    tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct],
+    tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct, jax.ShapeDtypeStruct],
     float,
     jax.ShapeDtypeStruct,
     jax.ShapeDtypeStruct,
@@ -250,7 +250,7 @@ def _gain_ratio(actual: float, predicted: float) -> float:
 class _StepContext(NamedTuple):
     """What every step from one linearization shares, whatever its damping.
 
-    The LM damping diagonal is max(dd, damping_floor), recovered from dd at its two uses.
+    The image damping (dd, floor, ``tv.wiener``) is lm max(dd, floor) + wiener.
     """
 
     q: Coefficients
@@ -260,7 +260,7 @@ class _StepContext(NamedTuple):
     gram: jax.Array
     residual: ArrayStack
     common: _common.Common
-    damping_floor: jax.Array
+    damping: tuple[jax.Array, jax.Array, jax.Array]
     d: jax.Array | None
     gx: jax.Array
     wpose: jax.Array
@@ -293,10 +293,11 @@ class _Level:
         scales: tuple[float, float, float],
         delta: float,
         inner: int,
+        noise: float,
         spatial: jax.Array | float = 1.0,
         image_tolerance: float = 0.03,
     ) -> None:
-        self.ops, self.prior, self.lam, self.delta = ops, prior, lam, delta
+        self.ops, self.prior, self.lam, self.delta, self.noise = ops, prior, lam, delta, noise
         self.image_tolerance, self.spatial = image_tolerance, spatial
         self._made = None
         self.tv_value = jax.jit(partial(tv.energy, eps=eps, scales=scales))
@@ -428,11 +429,9 @@ class _Level:
         common = jax.eval_shape(_common.Common, *parts)
         poses = jax.eval_shape(partial(_common.PoseSolve.build, prior.solve), factor, common)
         free = jax.ShapeDtypeStruct(ops.shape, np.bool_)
-        d = volume if self.lam else None
-        precision = stack("precision") if weighted else None
-        damping = (volume, jax.ShapeDtypeStruct((), jnp.float32))
-        head = (q, stack("sw"), stack("j"), factor, free, d, damping, 1.0, volume, volume)
-        return (*head, precision, common, poses, stack("r"))
+        d, scalar = volume if self.lam else None, jax.ShapeDtypeStruct((), jnp.float32)
+        head = (q, stack("sw"), stack("j"), factor, free, d, (volume, scalar, scalar), 1.0, volume)
+        return (*head, volume, stack("precision") if weighted else None, common, poses, stack("r"))
 
     def _write[**P](
         self,
@@ -661,7 +660,7 @@ class _Level:
             gram=gram,
             residual=residual,
             common=common,
-            damping_floor=jnp.maximum(dd.max(), 1e-8) * 1e-4,
+            damping=(dd, jnp.maximum(dd.max(), 1e-8) * 1e-4, tv.wiener(x, self.noise)),
             d=d,
             gx=gx,
             wpose=wpose,
@@ -684,7 +683,7 @@ class _Level:
         rhs = self._write(
             "step", self.rhs, k.q, k.sw, k.j, sp, k.gx, k.free, self.precision, common
         )
-        invdiag = self._write("invdiag", self.inverse, k.d, k.dd, k.damping_floor, lm)
+        invdiag = self._write("invdiag", self.inverse, k.d, *k.damping, lm)
         linear_step = self.schur(
             k.q,
             k.sw,
@@ -692,7 +691,7 @@ class _Level:
             factor,
             k.free,
             k.d,
-            (k.dd, k.damping_floor),
+            k.damping,
             lm,
             rhs,
             invdiag,
@@ -930,6 +929,7 @@ def solve(
             inner=budget.image_iterations,
             spatial=jax.device_put(visibility_gradient(ops)) if weight and visibility else 1.0,
             image_tolerance=budget.image_tolerance,
+            noise=pose_sigma,
         )
         stacks = level.place(y, precision, placement, x0=x0)
         try:
