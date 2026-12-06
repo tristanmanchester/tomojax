@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Large raw reconstructions transfer detector-row bands to CUDA GPUs faster. The CPU gathers rows from different views while the GPU receives the previous group.
+
 - In full-turn laminography, default FISTA-TV models fine structure just beyond the sides of each output band. This reduces copies of a focused layer that appeared at the edges of neighboring slices.
 - Studio, the CLI, and worker or MCP reconstructions with a NeXus output path write FBP, FDK, and Fourier slabs before mapping the volume. This speeds up saving large reconstructions on GPFS.
 - `tj.load` and `tj.load_frames` open CWI FleX-ray cone-vector scans directly (an orbit folder, a `.geom` file, or a parent directory holding all three source heights of a FIPS walnut, with per-orbit flat and dark fields). `tj.inspect` lists the geometry tables, omitted closing views, grid source, and calibration frame counts. `Scan.from_astra` uses ASTRA's default volume window bounds when `vol_geom` omits them.

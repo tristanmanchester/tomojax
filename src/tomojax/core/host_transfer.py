@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from itertools import product
 import math
@@ -75,10 +76,60 @@ def allocate_device(
     return result
 
 
+def _upload_rows(
+    source: np.ndarray, layout: tuple[int, int, int], destination: int, stream: cp.cuda.Stream
+) -> None:
+    """Gather strided host rows while the previous contiguous tile crosses the device link."""
+    import cupy as cp
+
+    width, pitch, rows = layout
+    tile_bytes = 16 << 20
+    rows_per_tile, columns = tile_bytes // width, width // source.itemsize
+    buffers: list[np.ndarray] = []
+    if rows_per_tile >= 4 and source.nbytes > tile_bytes:
+        try:
+            buffers = [
+                np.ndarray(
+                    (rows_per_tile, columns),
+                    source.dtype,
+                    buffer=cp.cuda.alloc_pinned_memory(tile_bytes),
+                )
+                for _ in range(2)
+            ]
+        except cp.cuda.runtime.CUDARuntimeError as error:
+            if error.status != 2:  # cudaErrorMemoryAllocation: pageable rows can still be uploaded.
+                raise
+    if not buffers:
+        cp.cuda.runtime.memcpy2DAsync(
+            destination, width, source.ctypes.data, pitch, width, rows,
+            cp.cuda.runtime.memcpyHostToDevice, stream.ptr,
+        )  # fmt: skip
+        stream.synchronize()
+        return
+
+    source_rows = source.reshape(rows, columns)
+    with ThreadPoolExecutor(4, thread_name_prefix="tomojax-pack") as packers:
+        try:
+            for index, first in enumerate(range(0, rows, rows_per_tile)):
+                count = min(rows_per_tile, rows - first)
+                packed = buffers[index % 2][:count]
+                band = source_rows[first : first + count]
+                _ = list(packers.map(np.copyto, np.array_split(packed, 4), np.array_split(band, 4)))
+                # Finish the previous tile before its buffer is reused on the next iteration.
+                stream.synchronize()
+                cp.cuda.runtime.memcpyAsync(
+                    destination + first * width, packed.ctypes.data, packed.nbytes,
+                    cp.cuda.runtime.memcpyHostToDevice, stream.ptr,
+                )  # fmt: skip
+        finally:
+            stream.synchronize()
+
+
 def upload_host(array: np.ndarray, device: Device) -> jax.Array:
     """Upload without array-sized pinned staging; never donate the caller's input.
 
-    Regular row windows copy directly; other strided inputs are packed once.
+    Large pitched windows use two pinned tiles of at most 16 MiB each.
+    Smaller row windows copy directly. Other strided inputs are packed once.
     CPU uploads own a private host copy. CUDA storage belongs to JAX's allocator;
     copies complete on the current CuPy stream before returning. On either
     platform the caller may immediately reuse host storage.
@@ -103,14 +154,10 @@ def upload_host(array: np.ndarray, device: Device) -> jax.Array:
                 target.data.ptr, source.ctypes.data, source.nbytes,
                 cp.cuda.runtime.memcpyHostToDevice, stream.ptr,
             )  # fmt: skip
+            stream.synchronize()
         else:
             assert layout is not None
-            width, pitch, rows = layout
-            cp.cuda.runtime.memcpy2DAsync(
-                target.data.ptr, width, source.ctypes.data, pitch, width, rows,
-                cp.cuda.runtime.memcpyHostToDevice, stream.ptr,
-            )  # fmt: skip
-        stream.synchronize()
+            _upload_rows(source, layout, target.data.ptr, stream)
         return result
 
 

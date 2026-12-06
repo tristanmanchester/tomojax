@@ -18,7 +18,7 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 | Host-slab volume (FBP, FDK, Fourier, MLEM, SIRT) | Volume exceeds half of available RAM |
 | Multi-volume solver state (host-slab CGLS, FISTA-TV, accelerated SIRT) | Combined output and work volumes exceed half of available RAM |
 
-Pass a raw scan from `tj.load` or `Frames.corrected(...)` straight to `tj.reconstruct` without calling `scan.held()`. Axial FBP, FDK, and Fourier read the scan once in bounded detector-row blocks sized for available host memory, share those reads across GPUs, and validate samples during reconstruction.
+Pass a raw scan from `tj.load` or `Frames.corrected(...)` straight to `tj.reconstruct` without calling `scan.held()`. Axial FBP, FDK, and Fourier read the scan once in bounded detector-row blocks sized for available host memory, share those reads across GPUs, and validate samples during reconstruction. When a GPU needs a few rows from each view in a large block, CPU threads gather them into two pinned buffers of up to 16 MiB each. The GPU receives one buffer while the CPU fills the other.
 
 For FBP, FDK, or Fourier, give the CLI `-o volume.nxs`, set a NeXus `path` in the worker or MCP server, or save the reconstruction from Studio. On Linux, TomoJAX fills the output file before mapping its pixels. This speeds up writes on parallel filesystems such as GPFS. Several GPUs can write separate slabs at the same time.
 

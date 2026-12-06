@@ -74,6 +74,27 @@ def test_host_transfers_copy_pitched_windows_without_touching_padding(axis):
     np.testing.assert_array_equal(target, expected)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("pinned", [True, False])
+def test_upload_pitched_rows_across_tiles_before_host_reuse(pinned, monkeypatch):
+    import cupy as cp
+
+    if not pinned:
+
+        def unavailable(_size):
+            raise cp.cuda.runtime.CUDARuntimeError(2)
+
+        monkeypatch.setattr(cp.cuda, "alloc_pinned_memory", unavailable)
+    # Seven rows per view do not divide the transfer tile. The last tile is partial.
+    bits = np.arange(4001 * 9 * 512, dtype=np.uint32).reshape(4001, 9, 512)
+    window = bits[:, 1:8].view(np.float32)
+    expected = bits[:, 1:8].copy()
+    with cp.cuda.Stream(non_blocking=True):
+        uploaded = upload_host(window, jax.devices()[0])
+    bits.fill(0)
+    np.testing.assert_array_equal(np.asarray(uploaded).view(np.uint32), expected)
+
+
 @pytest.mark.parametrize("shape", [(), (0, 3), (7, 5, 3), (2, 3, 4, 5)])
 @pytest.mark.parametrize("layout", ["C", "F", "reversed"])
 def test_download_casting_and_transposed_device_layout(shape, layout):
