@@ -336,7 +336,7 @@ fn explore(state: &AppState) -> El {
     {
         sections.insert(0, display_section(state));
     } else {
-        sections.push(display(state));
+        sections.push(section("Display", display(state)));
     }
     sections.extend(super::plane_inspector::readouts(state, kind));
     if !state.active_export_format().is_empty() {
@@ -463,51 +463,42 @@ fn display(state: &AppState) -> El {
         histogram_across(info)
     };
     if let Some((counts, range)) = shown {
-        body = body.child(histogram(&counts, range));
+        body = body.child(histogram(&counts, range, state.current_window()));
     }
     if let Some(plane) = info.filter(|p| !p.units.is_empty()) {
         body = body.child(label(format!("Unit: {}", unit_name(&plane.units)), 11., muted()).wrap());
     }
+    body = body.child(
+        row()
+            .key("window-limits")
+            .gap(8.)
+            .items_end()
+            // Enter applies the typed window, and so does leaving the two fields.
+            .on_focus_within_change(|s: &mut AppState, focused, tx| {
+                if !focused && s.window.edited() {
+                    s.dispatch(UiAction::ApplyWindow, tx)
+                }
+            })
+            .child(submit_field(
+                "window-low",
+                state.window.field(0),
+                "Minimum",
+                UiAction::ApplyWindow,
+                |s| s.window.field_mut(0),
+            ))
+            .child(submit_field(
+                "window-high",
+                state.window.field(1),
+                "Maximum",
+                UiAction::ApplyWindow,
+                |s| s.window.field_mut(1),
+            ))
+            .child(
+                action_button("auto-window", "Auto", false, ready, UiAction::AutoWindow)
+                    .help("The window that fits the values on screen"),
+            ),
+    );
     body = body
-        .child(
-            row()
-                .gap(8.)
-                .child(submit_field(
-                    "window-low",
-                    state.window.field(0),
-                    "Minimum",
-                    UiAction::ApplyWindow,
-                    |s| s.window.field_mut(0),
-                ))
-                .child(submit_field(
-                    "window-high",
-                    state.window.field(1),
-                    "Maximum",
-                    UiAction::ApplyWindow,
-                    |s| s.window.field_mut(1),
-                )),
-        )
-        .child(
-            row()
-                .gap(8.)
-                .child(
-                    action_button(
-                        "apply-window",
-                        "Apply window",
-                        false,
-                        ready,
-                        UiAction::ApplyWindow,
-                    )
-                    .grow(1.),
-                )
-                .child(action_button(
-                    "auto-window",
-                    "Auto",
-                    false,
-                    ready,
-                    UiAction::AutoWindow,
-                )),
-        )
         .child(if volume::visible(state) {
             el()
         } else {
@@ -520,14 +511,16 @@ fn display(state: &AppState) -> El {
             ready,
             |s, tx| s.dispatch(UiAction::SetInvert(!s.ui.display.invert), tx),
         ));
-    section("Display window", body)
+    body
 }
 
 fn comparison(state: &AppState) -> El {
     let mut body = super::compare::inspector(state);
     // A difference is drawn on its own window, symmetric about zero.
     if state.ui.compare_mode != CompareMode::Difference {
-        body = body.child(separator()).child(display(state));
+        body = body
+            .child(separator())
+            .child(section("Display", display(state)));
     }
     body
 }

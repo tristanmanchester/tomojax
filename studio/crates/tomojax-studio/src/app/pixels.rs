@@ -424,6 +424,7 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
         units: plane.value_unit.clone(),
         index: plane.index,
         count: plane.count,
+        domain: plane.domain.replace('_', " "),
         // Position first: it is what changes as the slice moves.
         quality: plane
             .fixed
@@ -436,14 +437,11 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
                     plane.axes[0].spacing,
                 )
             })
-            .chain([
-                plane.domain.replace('_', " "),
-                if visible.stride == 1 {
-                    "full resolution".into()
-                } else {
-                    format!("showing 1 in {} pixels", visible.stride)
-                },
-            ])
+            .chain([if visible.stride == 1 {
+                "full resolution".into()
+            } else {
+                format!("showing 1 in {} pixels", visible.stride)
+            }])
             .collect::<Vec<_>>()
             .join(" · "),
         range: [statistics.min as f64, statistics.max as f64],
@@ -530,6 +528,8 @@ pub(super) fn volume_view(volume: &crate::imaging::VolumeData) -> PlaneView {
         units: volume.value_unit.clone(),
         index: 0,
         count: 1,
+        // The 3D view's line is about sampling; its values are the slices' values.
+        domain: String::new(),
         quality: if volume.stride == 1 {
             "full resolution".into()
         } else {

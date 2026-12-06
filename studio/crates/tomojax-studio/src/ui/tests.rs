@@ -640,6 +640,20 @@ fn explorer_labels_physical_pitch_and_keeps_one_save_status() {
 }
 
 #[test]
+fn a_volume_without_a_pixel_size_does_not_claim_one() {
+    let (_dir, mut state) = viewing_state();
+    state.model.assets[0].voxel_pitch = Some([1.; 3]);
+    state.model.assets[0].units = "pixel".into();
+    let rt = runtime(state, (1540., 980.));
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "48 × 40 × 32 voxels"),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("voxels of")), "{texts:?}");
+}
+
+#[test]
 fn job_row_shows_one_status_and_preserves_stage_detail() {
     let (_dir, mut state) = project_state();
     state.ui.workspace = Workspace::Jobs;

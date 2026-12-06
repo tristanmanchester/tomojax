@@ -38,17 +38,16 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
     } else {
         0.
     };
-    let caption = if state.ui.workspace == Workspace::Compare {
-        state
-            .model
-            .comparison_planes
-            .iter()
-            .flatten()
-            .next()
-            .map_or("", |p| p.quality.as_str())
+    let plane = if state.ui.workspace == Workspace::Compare {
+        state.model.comparison_planes.iter().flatten().next()
     } else {
-        info.map_or("", |p| p.quality.as_str())
+        info
     };
+    // A side pane is too narrow for what the values are; the main pane leads with it.
+    let caption = plane.map_or_else(String::new, |p| match p.domain.as_str() {
+        domain if main && !domain.is_empty() => format!("{domain} · {}", p.quality),
+        _ => p.quality.clone(),
+    });
     // With no image yet the slider keeps its place but shows nothing to read.
     let shown = if count > 0 { 1. } else { 0. };
     // A raw scan's frames hold its flats and darks among the projections, so its slider
@@ -84,7 +83,7 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
                 format!("image-index-{}", kind.title().to_lowercase())
             },
             kind.title(),
-            caption,
+            &caption,
             (value, 1. / count.saturating_sub(1).max(1) as f32),
             &counter,
             count > 1,

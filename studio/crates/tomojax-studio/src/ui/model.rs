@@ -540,6 +540,9 @@ pub struct PlaneView {
     pub units: String,
     pub index: usize,
     pub count: usize,
+    /// What the values are ("attenuation"), which the main pane's line leads with.
+    pub domain: String,
+    /// Where the slice sits and how much of it shows.
     pub quality: String,
     pub range: [f64; 2],
     pub histogram: Vec<u64>,

@@ -223,8 +223,12 @@ pub(super) fn scale_bar(
         col()
             .key(format!("scale-bar-{mark}"))
             .gap(3.)
-            .padding(5.)
+            .px(7.)
+            .py(5.)
+            // One small plate on every pane, whether the bar sits over the image or beside it.
+            .radius(5.)
             .fill(canvas_bg().alpha(0.8))
+            .border(1., canvas_muted().alpha(0.3))
             .child(number(caption, 11., canvas_ink()))
             .child(
                 el().w((length / span * f64::from(points)) as f32)

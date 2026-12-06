@@ -205,7 +205,9 @@ fn details(state: &AppState, asset: &AssetView) -> Vec<String> {
                 .join(" × "),
         );
     }
-    if let Some([x, y, z]) = asset.voxel_pitch {
+    // A file with no pixel size measures in pixels, so its voxels are 1 px by definition.
+    let unmeasured = asset.units == "pixel" && asset.voxel_pitch == Some([1.; 3]);
+    if let Some([x, y, z]) = asset.voxel_pitch.filter(|_| !unmeasured) {
         let (scale, unit) = crate::ui::format::length_scale(x.max(y).max(z), &asset.units);
         let pitch = if x == y && y == z {
             compact_number(x * scale)
