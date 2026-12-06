@@ -126,6 +126,17 @@ Checkpointing (`checkpoint=DIR`) a 64-row CGLS run on one V100S adds 1.6% wall t
 
 ## Alignment
 
+### An 8,000-view joint fit
+
+On a synthetic half turn with 8,000 native 2,160 × 2,560 projections of beads and a crossing rig, `tj.align` fitted the centre, per-view translations, tilt, and roll. The shared image used 730 angular groups. Each of the 8,000 poses then received an update from its own projection. The times include correction and first-use compilation in fresh processes on Diamond V100S GPUs. The grouped runs also include opening the raw file.
+
+| Fit | One GPU | Four GPUs | Landmark RMS | Worst view |
+|---|---:|---:|---:|---:|
+| Previous joint fit | 2,588 s | 1,612 s | 3.904 px | 37.615 px |
+| Grouped image and individual poses | 461 s | 363 s | 2.440 px | 5.879 px |
+
+The errors are native detector pixels at 27 landmarks after fixing one rigid motion of the object. FBP from all 8,000 views at 16× detector binning reduced the image RMS error from 8.723% to 8.160% of the analytic specimen’s contrast. The former worst view, 7990, went from 37.615 to 0.544 px. [Synthetic scan generator](../bench/synthetic_scan.py)
+
 ### Known-pose twins and real scans
 
 `tj.align` with its default settings on one GPU; times start once the scan is decoded. Native-pitch twins add drift, slips, 0.1° angular jitter, column offsets, and 20,000-photon noise; landmark RMS is in native pixels after removing one rigid gauge.
