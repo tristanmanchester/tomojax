@@ -33,7 +33,6 @@ pub struct ValidationView {
     pub message: String,
     pub issues: Vec<FieldIssue>,
     pub plan: Option<Product>,
-    pub plan_signature: Option<Value>,
     pub plan_inputs: Option<Value>,
     pub scope: String,
 }
@@ -259,7 +258,6 @@ impl AppState {
         let processing = self.ui.workspace == Workspace::Reconstruct;
         let signature = self.validation_signature();
         let mut changed = self.validation.observe(signature, now);
-        self.validation.view.plan_signature = forms::plan_signature(&self.ui, &self.catalog);
         if (!processing && !self.validating_export()) || self.shutting_down {
             changed |= self.validation.status(Phase::Idle, "");
             self.model.validation = self.validation.view.clone();
@@ -636,7 +634,6 @@ impl AppState {
         // Input events can precede poll(): reject an old terminal already in the pipe.
         self.validation
             .observe(self.validation_signature(), Instant::now());
-        self.validation.view.plan_signature = forms::plan_signature(&self.ui, &self.catalog);
         let current = self.validation.current(id, request, *stale);
         if response.terminal() {
             self.validation.requests.remove(id);

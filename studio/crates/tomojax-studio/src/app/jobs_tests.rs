@@ -12,29 +12,26 @@ fn source(state: &mut AppState, directory: &Path) -> CapturedInput {
 }
 
 #[test]
-fn durable_commands_request_previews_only_for_a_connected_consumer() {
+fn durable_commands_request_previews_only_where_a_preview_has_a_consumer() {
     let directory = tempfile::tempdir().unwrap();
     let mut state = AppState::init();
     let input = source(&mut state, directory.path());
     let mut job = Job::new("reconstruct", json!({"method":"cgls"}), vec![input]);
-    let command = |state: &AppState, job: &Job| {
-        project::script::Script::build(job, state.live.enabled(), String::new(), None)
+    let command = |job: &Job| {
+        project::script::Script::build(job, true, String::new(), None)
             .unwrap()
             .lines
             .pop()
             .unwrap()["command"]
             .clone()
     };
-    assert_eq!(command(&state, &job)["previews"], true);
-    state.live.set_enabled(false);
-    assert_eq!(command(&state, &job)["previews"], false);
-    state.live.set_enabled(true);
+    assert_eq!(command(&job)["previews"], true);
     job.operation = "align".into();
-    assert_eq!(command(&state, &job)["previews"], true);
+    assert_eq!(command(&job)["previews"], true);
     for operation in ["correct", "simulate", "crop"] {
         job.operation = operation.into();
         assert_eq!(
-            command(&state, &job)["previews"],
+            command(&job)["previews"],
             false,
             "{operation} has no live preview consumer"
         );

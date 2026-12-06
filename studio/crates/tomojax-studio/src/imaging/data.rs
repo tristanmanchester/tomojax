@@ -321,23 +321,6 @@ impl PlaneData {
         });
         Ok(delta[0].hypot(delta[1]))
     }
-
-    /// Samples a registered line in displayed pixel coordinates, preserving missing pixels.
-    pub fn profile(&self, from: [f64; 2], to: [f64; 2], count: usize) -> Vec<Option<f32>> {
-        let count = count.clamp(2, 2048);
-        (0..count)
-            .map(|i| {
-                let t = i as f64 / (count - 1) as f64;
-                let row = (from[0] + t * (to[0] - from[0])).round();
-                let col = (from[1] + t * (to[1] - from[1])).round();
-                if row < 0. || col < 0. {
-                    None
-                } else {
-                    self.sample(row as usize, col as usize)
-                }
-            })
-            .collect()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -351,12 +334,10 @@ pub struct VolumeData {
     pub source_shape: [usize; 3],
     /// Physical voxel-edge extent in x,y,z. Anisotropy is retained by the ray marcher.
     pub extent: [f32; 3],
-    pub origin: [f64; 3],
     pub spacing: [f64; 3],
     pub scalar_range: [f32; 2],
     pub statistics: Statistics,
     pub value_unit: String,
-    pub length_unit: String,
     pub stride: usize,
 }
 

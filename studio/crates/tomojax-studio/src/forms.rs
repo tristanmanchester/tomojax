@@ -157,28 +157,6 @@ pub fn plan_operation(operation: &Value, catalog: &SchemaCatalog) -> Option<Valu
     Some(Value::Object(values))
 }
 
-/// A source-independent key for retaining a real plan while only an index moves.
-pub fn plan_signature(ui: &UiState, catalog: &SchemaCatalog) -> Option<Value> {
-    let (tag, definition) = plan_definition(&ui.operation)?;
-    let properties = catalog.definition(definition)?["properties"].as_object()?;
-    let mut values = Map::new();
-    values.insert("type".into(), Value::String(tag.into()));
-    for name in properties
-        .keys()
-        .filter(|name| name.as_str() != "type" && name.as_str() != "source")
-    {
-        values.insert(
-            name.clone(),
-            serde_json::json!({
-                "text": ui.parameter_edits.get(name).map(|edit| &edit.text),
-                "choice": ui.parameter_choices.get(name),
-                "toggle": ui.parameter_toggles.get(name),
-            }),
-        );
-    }
-    Some(Value::Object(values))
-}
-
 /// Settings a form never shows: where the input and output are, set by the item and the
 /// destination chosen, and those a run sets itself (its slices from the Scans page's run, its
 /// result's record).
@@ -1007,11 +985,5 @@ mod tests {
         assert_eq!(plan["iterations"], 5);
         let mut ui = UiState::default();
         initialize(&mut ui, &catalog, "reconstruct", Some(&operation));
-        let before = plan_signature(&ui, &catalog);
-        ui.parameter_edits
-            .get_mut("iterations")
-            .unwrap()
-            .replace_text("7");
-        assert_ne!(plan_signature(&ui, &catalog), before);
     }
 }

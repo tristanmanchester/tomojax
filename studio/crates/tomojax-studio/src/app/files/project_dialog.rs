@@ -166,7 +166,6 @@ impl AppState {
             self.live.clear();
             self.form_context = Default::default();
             self.select_project_source();
-            self.image_key.clear();
             self.refresh_images();
         }
         Ok(())

@@ -189,13 +189,6 @@ impl AppState {
                 self.dispatch_file_action(files::Action::Browse(purpose), tx);
             }
             UiAction::SelectAsset { id, extend } => self.select_asset(id, extend)?,
-            UiAction::SelectAllAssets => {
-                self.model.selected_assets = self
-                    .project
-                    .as_ref()
-                    .map(|p| p.document.assets.iter().map(|a| a.id.clone()).collect())
-                    .unwrap_or_default();
-            }
             UiAction::RenameResult => {
                 let id = self
                     .ui
@@ -245,7 +238,6 @@ impl AppState {
                 self.follow_ticks();
                 self.ui.confirm_remove = None;
                 self.imaging.invalidate();
-                self.image_key.clear();
                 self.mark_dirty();
             }
             UiAction::RelinkAsset(id) => {

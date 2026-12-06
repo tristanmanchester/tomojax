@@ -57,7 +57,6 @@ impl AppState {
         self.opened.reset();
         self.live.clear();
         self.validation.reset();
-        self.image_key.clear();
         self.last_context = Value::Null;
         self.demo = Demo::Off;
         // The start screen's demo needs TomoJAX here, whichever computer the project used.

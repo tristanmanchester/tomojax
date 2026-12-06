@@ -648,7 +648,6 @@ pub enum UiAction {
         id: String,
         extend: bool,
     },
-    SelectAllAssets,
     RelinkAsset(String),
     RenameResult,
     RemoveAsset(String),

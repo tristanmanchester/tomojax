@@ -382,7 +382,6 @@ impl AppState {
         self.imaging.invalidate();
         self.imaging.bind(engine);
         self.live.bind(engine.files());
-        self.image_key.clear();
         self.refresh_images();
         let due: Vec<_> = self
             .project

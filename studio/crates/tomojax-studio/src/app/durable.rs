@@ -70,7 +70,7 @@ impl AppState {
             let script = match job.script.take() {
                 Some(script) => script,
                 None => {
-                    let mut script = Script::build(job, self.live.enabled(), String::new(), None)?;
+                    let mut script = Script::build(job, true, String::new(), None)?;
                     script.resources = self.job_resources(&job.operation)?;
                     script
                 }
@@ -661,7 +661,7 @@ impl AppState {
             None => {
                 let mut script = Script::build(
                     &job,
-                    self.live.enabled(),
+                    true,
                     j.script
                         .as_ref()
                         .map(|s| s.options.clone())

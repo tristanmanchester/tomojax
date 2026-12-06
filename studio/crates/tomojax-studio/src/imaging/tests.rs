@@ -221,7 +221,6 @@ fn signed_spacings_orient_volumes_without_changing_quantitative_slice_order() {
     )
     .unwrap();
     assert_eq!(volume.extent, [2.5, 8., 9.]);
-    assert_eq!(volume.origin, [-4., 4., 11.]);
     let first = half::f16::from_bits(volume.texels[0]).to_f32() * 234.;
     assert!(
         (first - 4.).abs() < 0.01,

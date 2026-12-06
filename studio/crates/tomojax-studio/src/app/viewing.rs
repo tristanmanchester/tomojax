@@ -92,7 +92,6 @@ impl AppState {
         self.switch_zoom_and_pan(&id);
         self.ui.display.indices = self.middle_slices(&id);
         self.model.active_asset = Some(id);
-        self.image_key.clear();
         self.window.restore(None);
         self.center_sinogram = true;
         self.ui.main_view = self.default_view();
@@ -188,7 +187,6 @@ impl AppState {
             Some(id) => self.activate(id),
             None => {
                 self.model.active_asset = None;
-                self.image_key.clear();
             }
         }
     }
@@ -219,7 +217,6 @@ impl AppState {
             }
         }
         self.imaging.invalidate();
-        self.image_key.clear();
         self.refresh_images();
     }
 

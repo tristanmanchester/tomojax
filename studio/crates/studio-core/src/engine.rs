@@ -467,10 +467,6 @@ impl Engine {
         )
     }
 
-    pub fn release(&mut self, artifact: &str) -> Result<String, String> {
-        self.request(json!({"type":"release","artifact":artifact}), None)
-    }
-
     pub fn close_handle(&mut self, handle: &str) -> Result<String, String> {
         self.request(json!({"type":"close","handle":handle}), None)
     }

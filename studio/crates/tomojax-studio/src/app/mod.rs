@@ -148,9 +148,7 @@ pub struct AppState {
     last_autosave: Instant,
     view_history: Vec<project::Workspace>,
     view_future: Vec<project::Workspace>,
-    image_key: String,
     last_interaction: Instant,
-    last_diagnostic: String,
     interacting: bool,
 }
 
@@ -234,9 +232,7 @@ impl AppState {
             last_autosave: Instant::now(),
             view_history: Vec::new(),
             view_future: Vec::new(),
-            image_key: String::new(),
             last_interaction: Instant::now() - Duration::from_secs(1),
-            last_diagnostic: String::new(),
             interacting: false,
         };
         state.set_operation("reconstruct", None);
@@ -508,9 +504,7 @@ impl AppState {
                 }
             }
             EngineEvent::Reply { response, stale } => self.worker_response(response, stale),
-            EngineEvent::Diagnostic(message) => {
-                self.last_diagnostic = message;
-            }
+            EngineEvent::Diagnostic(_) => {}
             EngineEvent::Disconnected { reason, .. } => {
                 if let session::Session::Named { verified, .. } = &mut self.engine {
                     *verified = false;
@@ -670,7 +664,6 @@ impl AppState {
             self.ui.display.indices = self.volume_dimensions().unwrap_or_default().map(|n| n / 2);
             self.center_sinogram = true;
         }
-        self.image_key.clear();
         self.last_context = Value::Null;
         self.model.error = None;
         self.model.status = if create {

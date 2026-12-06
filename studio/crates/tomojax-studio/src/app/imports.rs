@@ -289,7 +289,6 @@ impl AppState {
         if reread {
             self.start_metadata(id, true);
         }
-        self.image_key.clear();
         self.mark_dirty();
         self.refresh_model();
         self.refresh_images();

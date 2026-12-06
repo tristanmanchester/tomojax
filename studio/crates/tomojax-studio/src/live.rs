@@ -71,7 +71,6 @@ type Reader = Arc<dyn Fn(&SolverPreview) -> Result<LiveFrame, String> + Send + S
 
 pub struct LivePreviews {
     files: Option<FileReads>,
-    enabled: bool,
     generation: u64,
     desired: Option<Arc<SolverPreview>>,
     displayed: Option<u64>,
@@ -128,7 +127,6 @@ impl LivePreviews {
         });
         Self {
             files: None,
-            enabled: true,
             generation: 0,
             desired: None,
             displayed: None,
@@ -145,15 +143,6 @@ impl LivePreviews {
         self.files = Some(files);
     }
 
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-    pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-        if !enabled {
-            self.clear();
-        }
-    }
     pub fn set_waker(&mut self, wake: rune::Waker) {
         *self.shared.wake.locked() = wake;
     }
@@ -168,9 +157,6 @@ impl LivePreviews {
             .as_ref()
             .is_some_and(|s| Some(s.generation) != self.displayed)
     }
-    pub fn pending_info(&self) -> Option<&SolverPreviewInfo> {
-        self.desired.as_ref().map(|s| &s.info)
-    }
 
     pub fn accept_published(
         &mut self,
@@ -182,11 +168,10 @@ impl LivePreviews {
         else {
             return;
         };
-        if !self.enabled
-            || self
-                .publication
-                .as_ref()
-                .is_some_and(|(id, g)| id == &job.id && g == generation)
+        if self
+            .publication
+            .as_ref()
+            .is_some_and(|(id, g)| id == &job.id && g == generation)
         {
             return;
         }
@@ -219,7 +204,7 @@ impl LivePreviews {
     ) {
         self.generation += 1;
         let generation = self.generation;
-        if !self.enabled || self.thread.is_none() {
+        if self.thread.is_none() {
             return;
         }
         let preview = Arc::new(SolverPreview {
