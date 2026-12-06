@@ -52,6 +52,23 @@ fn stack_question_changes_from_rotation_angles_to_slice_settings() {
     find(&rt, "stack-darks");
 }
 
+/// Scans is where an import lands: a TIFF stack there asks its question beside its images,
+/// instead of the page offering to add a first scan.
+#[test]
+fn a_tiff_stack_asks_its_question_on_the_scans_page() {
+    let (_temp, mut state) = viewing_state();
+    let asset = &mut state.project.as_mut().unwrap().document.assets[0];
+    asset.kind = "image_stack".into();
+    asset.inspection = serde_json::json!({"image_stack": true, "image_count": 512});
+    state.ui.inspector_open = true;
+    state.set_workspace(super::model::Workspace::Scans);
+    let rt = runtime(state, (1540., 980.));
+    find(&rt, "stack-angles");
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Image 257 of 512"), "{tree}");
+    assert!(!tree.contains("Add a scan to start"), "{tree}");
+}
+
 #[test]
 fn keyboard_moves_through_scans_and_runs_the_one_shown() {
     let (temp, mut state) = viewing_state();

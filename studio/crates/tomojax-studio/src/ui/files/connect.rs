@@ -244,9 +244,9 @@ fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
                     review.profile.results.as_deref().unwrap_or(&report.home),
                 ))
                 .child(help(if ready {
-                    "Suggested. Use connection takes you to confirm this project’s results folder."
+                    "Suggested. You confirm this project’s results folder when you use the connection."
                 } else {
-                    "Suggested. Once TomoJAX is ready here, Use connection takes you to confirm this project’s results folder."
+                    "Suggested. Once TomoJAX is ready here, you confirm this project’s results folder when you use the connection."
                 })),
         ))
         .child(footer.child(action(

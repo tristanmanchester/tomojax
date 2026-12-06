@@ -96,7 +96,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         body = body.child(el().w(1.).h_full().fill(line())).child(
             if let Some(series) = state.active_series() {
                 series::inspector(state, series)
-            } else if state.ui.workspace == Workspace::Scans {
+            } else if state.ui.workspace == Workspace::Scans && !state.stack_question() {
                 scans::read_panel(state)
             } else {
                 inspector::view(state)
@@ -175,9 +175,10 @@ fn main_area(state: &AppState) -> El {
         overview::page(state)
     } else if let Some(series) = state.active_series() {
         series::view(state, series)
-    } else if state.ui.workspace == Workspace::Scans {
+    } else if state.ui.workspace == Workspace::Scans && !state.stack_question() {
         scans::page(state)
     } else {
+        // A TIFF stack waiting for its question shows its images beside it, on every page.
         viewer::workspace(state)
     }
 }

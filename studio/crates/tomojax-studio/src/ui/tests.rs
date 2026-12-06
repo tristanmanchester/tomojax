@@ -2297,3 +2297,43 @@ fn the_compare_toolbar_keeps_fit_at_the_smallest_window() {
         );
     }
 }
+
+/// With the agent beside it the results table is too narrow for every column; each result's
+/// name keeps room to be read, with how much and how far under it.
+#[test]
+fn a_narrow_results_table_keeps_each_name_readable() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1440., 900.));
+    click(&mut rt, crate::ui::scans::PLACE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-place-queue");
+    settle(&mut rt);
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    rt.update(|s, _| {
+        s.switch_agent_panel();
+        s.agent_panel.open = true;
+    });
+    settle(&mut rt);
+    assert!(find(&rt, "scan-results").rect[2] < 560.);
+    let name = last_job(&rt).planned[0].name.clone();
+    let row = find(
+        &rt,
+        &format!("result-row-{}", crate::app::scans::slug(&name)),
+    )
+    .rect;
+    let inside =
+        |e: &ElementInfo| e.rect[1] >= row[1] && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5;
+    let texts: Vec<_> = rt.elements().into_iter().filter(inside).collect();
+    let shown = |words: &str| {
+        texts
+            .iter()
+            .find(|e| e.text.as_deref() == Some(words))
+            .map(|e| e.rect[2])
+            .unwrap_or_else(|| panic!("{words} is not in the row"))
+    };
+    assert!(shown(&name) > 120., "{name} is cut to {}", shown(&name));
+    let much = last_job(&rt).planned[0].extent.words(false);
+    assert!(shown(&much) > 40., "{much} is cut to {}", shown(&much));
+    assert!(shown(crate::app::scans::WHOLE_RECIPE) > 40.);
+}
