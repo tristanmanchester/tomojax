@@ -108,8 +108,8 @@
   ],
   "single_use_helpers": {
     "tiny": 60,
-    "forwarders": 8,
-    "chained": 6
+    "forwarders": 7,
+    "chained": 5
   },
   "positional_options": [],
   "params5_mentions": 0,

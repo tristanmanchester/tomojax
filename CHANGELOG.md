@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After a joint alignment, FBP reads each native view batch once per output slab. Several GPUs can filter different views for the same slices. On a rolled detector, FBP fits the exterior cylinder once using all views.
 - Calibrating axial FISTA on raw HDF5 scans reads separated detector rows together in groups sized for available host memory. Large samples with ring correction need fewer passes through the scan.
 - `tomojax export` and `tj.export` refuse a destination whose ending no format uses, such as `slice.png`, and list the endings. A trailing `/` names a slice directory, even one with a dot in its name.
 - `tomojax inspect` says a file needs the arguments under **Issues** when it does, such as darks a Zeiss scan does not hold. It shows the pixel size a file records without a whole detector.

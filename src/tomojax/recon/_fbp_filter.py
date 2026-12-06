@@ -14,7 +14,7 @@ from tomojax.core.projections import ProjectionSource
 from tomojax.geometry.coverage import conjugate_weights, full_parallel_turn, outer_edge
 
 from ._continuation import Continuation, continued_columns, parallel_axis_distance
-from ._row_filter import filter_rows, filtered_profiles
+from ._row_filter import filter_rows, filtered_profiles, output_columns
 from .filters import get_fbp_filter_np, rfft_filter_array
 
 if TYPE_CHECKING:
@@ -40,22 +40,12 @@ def horizontal_projections(
         return data, detector, cfg, full_turn
     layout = DetectorRows(detector, roll, full_turn)
     panel = layout.filter_detector(cfg.exterior)
-    if isinstance(data, ProjectionSource):
-
-        def read(ids: np.ndarray, first: int, stop: int) -> np.ndarray:
-            # Oblique continuation fits each chord across the scan. Use all
-            # views for that chord, then take the requested views.
-            shared = cfg.exterior == "cylinder" and not layout.quarter_turn
-            source = data if shared else data.subset(ids, slice(None), slice(None))
-            out = np.empty((len(ids), stop - first, panel.nu), np.float32)
-            for i in range(first, stop):
-                chord = layout.parallel_band(source, i, i + 1, native=0, exterior=cfg.exterior)
-                out[:, i - first] = chord[ids if shared else slice(None), 0]
-            return out
-
-        rows = ProjectionSource((len(data), panel.nv, panel.nu), read)
-    else:
+    if layout.quarter_turn and not isinstance(data, ProjectionSource):
         rows = layout.parallel_band(data, 0, layout.horizontal.nv, native=0, exterior=cfg.exterior)
+    else:
+        from ._fbp_chords import HorizontalRows
+
+        rows = HorizontalRows(data, layout, cfg.exterior, cfg.devices)
     if layout.quarter_turn:
         return rows, panel, cfg, full_turn
     # Each oblique chord already carries its own weights and fitted tails.
@@ -166,3 +156,51 @@ def ramp_rows(rows: jnp.ndarray, filter: RowFilter, detector: Detector) -> jnp.n
     place = partial(jnp.asarray, dtype=rows.dtype)
     low, high = fits.amplitudes(place, rows[..., : fits.window], rows[..., -fits.window :], radius)
     return result + low * profiles[0] + high * profiles[1]
+
+
+def fft_length(n: int) -> int:
+    """Linear-convolution length matching ``get_fbp_filter_np``'s padding."""
+    return max(64, 1 << (2 * int(n) - 1).bit_length())
+
+
+def oblique_filter(
+    continued: jnp.ndarray,
+    params: jnp.ndarray,
+    spectrum: jnp.ndarray,
+    arc_length: jnp.ndarray,
+    detector: Detector,
+    pad_v: int,
+) -> jnp.ndarray:
+    """Apply the angular coverage and directional ramp on the two-dimensional frequency grid."""
+    rows = jnp.pad(continued, ((0, 0), (pad_v, pad_v), (0, 0)))
+    n_u, n_v = 2 * (spectrum.shape[0] - 1), fft_length(detector.nv)
+    transformed = jnp.fft.rfft2(rows, s=(n_v, n_u))
+    fu = jnp.fft.rfftfreq(n_u, detector.du).astype(jnp.float32)[None, None, :]
+    fv = jnp.fft.fftfreq(n_v, detector.dv).astype(jnp.float32)[None, :, None]
+    t_u, t_v, c_u, c_v, phase, weight = (params[:, i, None, None] for i in range(6))
+    along = t_u * fu + t_v * fv
+    axial = c_u * fu + c_v * fv
+    # A zero ramp coordinate is the limit of nearby frequencies, not a double root.
+    # The second intersection falls on the acquired arc when its half-angle
+    # lies between the two endpoint rays (angles are taken modulo pi).
+    z = jnp.where(along == 0, 1e-30, along)
+    first, last = phase * 0.5, (arc_length - phase) * 0.5
+    left = jnp.sin(first) * axial - jnp.cos(first) * z
+    right = jnp.sin(last) * axial + jnp.cos(last) * z
+    inside = (left == 0) | (((left > 0) == (right > 0)) & (right != 0))
+    count = 1.0 + ((arc_length == jnp.float32(2 * np.pi)) | inside).astype(jnp.float32)
+    row_ramp = jnp.abs(t_v) <= 1e-6 * jnp.abs(t_u)
+    window = spectrum / jnp.maximum(jnp.abs(fu[0, 0]), spectrum[0])
+    # A rolled detector needs the ramp along a u-v diagonal; keep the finite-kernel DC term.
+    # Its window (Hann, Shepp-Logan) follows the frequency along that ramp, not along u.
+    length = jnp.hypot(t_u, t_v)
+    offset = jnp.clip(
+        jnp.abs(along) * (n_u * detector.du) / jnp.maximum(length, 1e-30), 0, len(window) - 1
+    )
+    lower = jnp.minimum(offset.astype(jnp.int32), len(window) - 2)
+    along_window = window[lower] + (offset - lower) * (window[lower + 1] - window[lower])
+    oblique = jnp.where((fu == 0) & (fv == 0), length * spectrum[0], jnp.abs(along) * along_window)
+    ramp = jnp.where(row_ramp, jnp.abs(t_u) * spectrum, oblique)
+    filtered = jnp.fft.irfft2(transformed * (ramp * weight / count), s=(n_v, n_u))
+    first = (continued.shape[-1] - detector.nu) // 2
+    return output_columns(filtered[:, : detector.nv], first, detector.nu)

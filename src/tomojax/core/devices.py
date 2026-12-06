@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from jax.typing import ArrayLike
 
     from tomojax._typed_arrays import Device
+    from tomojax.wire.progress import PreparationName
 
 VIEWS = "views"  # the mesh axis the views are split along
 
@@ -134,6 +135,8 @@ def sum_batches(
     views: int,
     batch_size: int,
     partials: Callable[[Device | None, range, BatchRanges], Generator[jax.Array]],
+    *,
+    preparation: PreparationName = "dispatch_backprojection",
 ) -> jax.Array:
     """Drive independent device accumulators to the same work boundary, then report on the owner.
 
@@ -179,7 +182,7 @@ def sum_batches(
         pool = jobs.enter_context(ThreadPoolExecutor(len(shares))) if split is not None else None
         for first, end in progress.chunks(max(counts)) if task is not None else [(0, max(counts))]:
             indices = [index for index, count in enumerate(counts) if count > first]
-            with progress.preparing("dispatch_backprojection", first):
+            with progress.preparing(preparation, first):
                 results = map(dispatch, indices) if pool is None else pool.map(dispatch, indices)
                 for index, volume in results:
                     if counts[index] <= end:

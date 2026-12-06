@@ -58,7 +58,8 @@ def test_reads_native_halos_and_fits_each_requested_row_once(monkeypatch):
     np.testing.assert_array_equal(first[[1, 0], -1], second[:, 0])
 
 
-def test_prefetched_raw_batches_match_selected_views_across_flat_intervals():
+@pytest.mark.parametrize("steps", [(), (Rings(),)])
+def test_prefetched_raw_batches_match_selected_views_across_flat_intervals(steps):
     n, nv, nu = 11, 6, 8
     nominal = tj.ParallelGeometry(
         tj.Grid(nu, nu, nv, 1, 1, 1), tj.Detector(nu, nv, 1, 1), np.arange(n) * 15
@@ -72,9 +73,17 @@ def test_prefetched_raw_batches_match_selected_views_across_flat_intervals():
         flats=flats,
         flat_positions=np.array([0, 5, 10]),
     )
-    source = frames.corrected(views_per_batch=4).projections
+    source = frames.corrected(*steps, views_per_batch=4).projections
     with pytest.raises(ValueError, match="positive"):
         list(source.batches(0))
+    assert list(source.batches(2, views=slice(5, 5))) == []
+    with pytest.raises(ValueError, match="consecutive"):
+        list(source.batches(2, views=slice(None, None, 2)))
+    selected = list(source.batches(3, views=slice(2, 10)))
+    assert [start for start, _ in selected] == [2, 5, 8]
+    np.testing.assert_array_equal(
+        np.concatenate([block for _, block in selected]), source.views(slice(2, 10))
+    )
     batches = list(source.batches(3))
     assert [start for start, _ in batches] == [0, 3, 6, 9]
     np.testing.assert_array_equal(

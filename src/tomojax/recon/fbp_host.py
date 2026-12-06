@@ -29,13 +29,13 @@ from tomojax.core.validation import (
 from tomojax.geometry import Detector, Geometry, Grid, grid_volume_origin
 
 from ._backend import reconstruction_backend
-from ._fbp_filter import horizontal_projections
+from ._fbp_filter import fft_length, horizontal_projections
 from ._host_arrays import ProjectionRows, validate_host_arrays
 from .fbp import (
     FBPConfig,
     fbp_from_host,
-    fft_length,
     filter_detector,
+    parallel_filter_batch_size,
     parallel_filter_detector,
     row_filter,
     supports_parallel_fbp_z_integer,
@@ -481,12 +481,11 @@ def _general_slabs(
         separable=separable,
         full_turn=full_turn,
     )
-    batch = min(views, projections.shape[0])
+    rows = detector_f.nv if separable else fft_length(detector_f.nv)
+    transform = 2 * (spectrum.spectrum.shape[0] - 1)
+    batch = min(views, parallel_filter_batch_size(len(poses), rows, transform))
     if slices is None:
-        # Filtering workspace: padded real batch plus its complex spectrum.
-        rows = 1 if separable else fft_length(detector_f.nv)
-        transform = spectrum.spectrum.shape[0]
-        workspace = 16 * batch * max(rows, detector_f.nv) * (transform + detector_f.nu)
+        workspace = 16 * batch * rows * (transform + detector_f.nu)
         free = _output_memory(projections, poses) or 2**30
         slices = max(1, (free // 2 - workspace) // (4 * grid.nx * grid.ny))
     depth = min(slices, grid.nz)
@@ -502,20 +501,22 @@ def _general_slabs(
             )
             volume = None
             try:
-                volume = fbp_from_host(
-                    host_poses,
-                    projections,
-                    np.asarray(view_scale, np.float32),
-                    np.asarray(params, np.float32),
-                    spectrum,
-                    float(arc_length),
-                    grid=slab,
-                    detector=detector_f,
-                    backend=backend,
-                    batch_size=batch,
-                    separable=separable,
-                    check_finite=True,
-                )
+                with progress.task("backproject", "backproject filtered views", None, "batches"):
+                    volume = fbp_from_host(
+                        host_poses,
+                        projections,
+                        np.asarray(view_scale, np.float32),
+                        np.asarray(params, np.float32),
+                        spectrum,
+                        float(arc_length),
+                        grid=slab,
+                        detector=detector_f,
+                        backend=backend,
+                        batch_size=batch,
+                        separable=separable,
+                        check_finite=True,
+                        devices=cfg.devices,
+                    )
                 target = output[start : start + count]
                 copy_to_host(volume[:count], target)
             except Exception as error:

@@ -14,7 +14,14 @@ from tomojax import _parameters, progress
 from tomojax._parameters import Filter, check_backend, normalize_filter
 from tomojax._typed_arrays import Device
 from tomojax.backends.api import is_oom_error
-from tomojax.core.devices import BatchRanges, announce, as_devices, sum_batches, view_split
+from tomojax.core.devices import (
+    BatchRanges,
+    ViewSplit,
+    announce,
+    as_devices,
+    sum_batches,
+    view_split,
+)
 from tomojax.core.geometry import Detector, Geometry, Grid, grid_volume_origin
 from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.parallel import ParallelGeometry
@@ -30,10 +37,18 @@ from tomojax.errors import InvalidParameter
 
 from ._backend import reconstruction_backend
 from ._detector_rows import lattice_geometry
-from ._fbp_filter import RowFilter, continued_rows, horizontal_projections, ramp_rows, row_filter
+from ._fbp_chords import HorizontalRows
+from ._fbp_filter import (
+    RowFilter,
+    continued_rows,
+    fft_length,
+    horizontal_projections,
+    oblique_filter,
+    ramp_rows,
+    row_filter,
+)
 from ._fbp_weights import fbp_weights
 from ._host_arrays import ProjectionRows
-from ._row_filter import output_columns
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -165,11 +180,6 @@ def _backproject_voxels_jax(
     return jax.lax.scan(body, init, (poses, filtered))[0]
 
 
-def fft_length(n: int) -> int:
-    """Linear-convolution length matching ``get_fbp_filter_np``'s padding."""
-    return max(64, 1 << (2 * int(n) - 1).bit_length())
-
-
 def _filter_views(
     rows: jnp.ndarray,
     view_scale: jnp.ndarray,
@@ -190,30 +200,8 @@ def _filter_views(
     if separable:
         filtered = _filter_rows_bounded(rows, view_scale, filter, detector)
         return jnp.pad(filtered, ((0, 0), (pad_v, pad_v), (0, 0))) if pad_v else filtered
-    spectrum = filter.spectrum
     continued = continued_rows(rows, detector, filter.radius2)
-    rows = jnp.pad(continued, ((0, 0), (pad_v, pad_v), (0, 0)))
-    n_u, n_v = 2 * (spectrum.shape[0] - 1), fft_length(detector.nv)
-    transformed = jnp.fft.rfft2(rows, s=(n_v, n_u))
-    fu = jnp.fft.rfftfreq(n_u, detector.du).astype(jnp.float32)[None, None, :]
-    fv = jnp.fft.fftfreq(n_v, detector.dv).astype(jnp.float32)[None, :, None]
-    t_u, t_v, c_u, c_v, phase, weight = (params[:, i, None, None] for i in range(6))
-    along = t_u * fu + t_v * fv
-    axial = c_u * fu + c_v * fv
-    # A zero ramp coordinate is the limit of nearby frequencies, not a double root.
-    other = jnp.mod(phase - 2 * jnp.arctan2(jnp.where(along == 0, 1e-30, along), axial), 2 * np.pi)
-    count = 1.0 + (other < arc_length).astype(jnp.float32)
-    row_ramp = jnp.abs(t_v) <= 1e-6 * jnp.abs(t_u)
-    window = spectrum / jnp.maximum(jnp.abs(fu[0, 0]), spectrum[0])
-    # A rolled detector needs the ramp along a u-v diagonal; keep the finite-kernel DC term.
-    # Its window (Hann, Shepp-Logan) follows the frequency along that ramp, not along u.
-    length = jnp.hypot(t_u, t_v)
-    along_window = jnp.interp(jnp.abs(along) / jnp.maximum(length, 1e-30), fu[0, 0], window)
-    oblique = jnp.where((fu == 0) & (fv == 0), length * spectrum[0], jnp.abs(along) * along_window)
-    ramp = jnp.where(row_ramp, jnp.abs(t_u) * spectrum, oblique)
-    filtered = jnp.fft.irfft2(transformed * (ramp * weight / count), s=(n_v, n_u))
-    first = (continued.shape[-1] - detector.nu) // 2
-    return output_columns(filtered[:, : detector.nv], first, detector.nu)
+    return oblique_filter(continued, params, filter.spectrum, arc_length, detector, pad_v)
 
 
 _FILTER_WORKSPACE_BYTES = 128 * 1024**2
@@ -472,6 +460,7 @@ def fbp_from_host(
     z_mode: str = "general",
     check_finite: bool = False,
     cache_filtered: bool = False,
+    devices: Device | Sequence[Device] | None = None,
 ) -> jnp.ndarray:
     """Stream host projections through the device in fixed-size view batches.
 
@@ -497,6 +486,24 @@ def fbp_from_host(
             check_finite=check_finite,
             cache_filtered=cache_filtered,
         )
+    split = view_split(devices, len(poses))
+    if split is not None or progress.for_unit("batches") is not None:
+        plan = _Plan(
+            poses=jnp.asarray(poses),
+            projections=projections,
+            view_scale=view_scale,
+            params=params,
+            arc_length=arc_length,
+            separable=separable,
+            filter=filter,
+            grid=grid,
+            detector=detector,
+            backend=backend,
+            batch=batch_size,
+            z_mode=z_mode,
+            check_finite=check_finite,
+        )
+        return plan.sum(split)
     return next(
         _host_batches(
             poses,
@@ -533,29 +540,43 @@ def _host_batches(
     z_mode: str,
     check_finite: bool,
     groups: BatchRanges,
+    offset: int = 0,
 ) -> Generator[jax.Array]:
-    n = projections.shape[0]
+    n = len(poses)
     b = min(batch_size, n)
+    rectified = (
+        projections.batches_for(range(offset, offset + n), b)
+        if isinstance(projections, HorizontalRows)
+        else None
+    )
 
     def batch(start: int) -> tuple[jnp.ndarray, ...]:
         stop = min(start + b, n)
+        if rectified is None:
+            rows = np.asarray(projections[offset + start : offset + stop], np.float32)
+            if check_finite and not np.isfinite(rows).all():
+                raise InvalidParameter("source", "fbp_host: projections must be finite in FP32")
+            pixels = jax.device_put(rows)
+        else:
+            pixels = next(rectified)
+            if check_finite and not bool(finite_projections(pixels)):
+                raise InvalidParameter("source", "fbp_host: projections must be finite in FP32")
+        arrays = (
+            jax.device_put(poses[start:stop]),
+            pixels,
+            jax.device_put(view_scale[start:stop]),
+            jax.device_put(params[start:stop]),
+        )
         pad = b - (stop - start)
-        rows = np.asarray(projections[start:stop], dtype=np.float32)
-        if check_finite and not np.isfinite(rows).all():
-            raise InvalidParameter("source", "fbp_host: projections must be finite in FP32")
-        arrays: list[np.ndarray] = [
-            poses[start:stop],
-            rows,
-            view_scale[start:stop],
-            params[start:stop],
-        ]
-        if pad:
-            # Zero-weight views repeat the last pose and contribute nothing.
-            arrays = [
-                np.concatenate([a, np.repeat(a[-1:], pad, axis=0) * (0 if i in (1, 2) else 1)])
-                for i, a in enumerate(arrays)
-            ]
-        return tuple(jax.device_put(np.asarray(a, np.float32)) for a in arrays)
+        if not pad:
+            return arrays
+        # A padded view has zero data and weight but retains a valid pose.
+        return tuple(
+            jnp.pad(
+                a, ((0, pad), *((0, 0),) * (a.ndim - 1)), mode="edge" if i in (0, 3) else "constant"
+            )
+            for i, a in enumerate(arrays)
+        )
 
     accum = jnp.zeros((grid.nz, grid.ny, grid.nx), jnp.float32)
     pending = batch(0)
@@ -665,7 +686,9 @@ class _Plan:
     """One scan's FBP: its exact view weights, filter and backprojector (see :func:`_plan`)."""
 
     poses: jnp.ndarray
-    projections: jnp.ndarray | np.ndarray | ProjectionSource  # host arrays stream batch by batch
+    projections: (
+        jnp.ndarray | np.ndarray | ProjectionSource | ProjectionRows
+    )  # host arrays stream batch by batch
     view_scale: np.ndarray
     params: np.ndarray
     arc_length: float
@@ -676,6 +699,13 @@ class _Plan:
     backend: str
     batch: int
     z_mode: str
+    check_finite: bool = False
+
+    def sum(self, split: ViewSplit | None) -> jax.Array:
+        """Prepare shared detector chords before the device workers take their views."""
+        if isinstance(self.projections, HorizontalRows):
+            self.projections.prepare()
+        return sum_batches(split, len(self.poses), self.batch, self.backprojected)
 
     def backprojected(
         self,
@@ -718,14 +748,15 @@ class _Plan:
                 else:
                     for acc in _host_batches(
                         np.asarray(self.poses, np.float32)[part],
-                        self.projections[part],
+                        self.projections,
                         self.view_scale[part],
                         self.params[part],
-                        self.filter,
+                        put(self.filter),
                         self.arc_length,
                         batch_size=size,
                         groups=groups,
-                        check_finite=False,
+                        check_finite=self.check_finite,
+                        offset=views.start,
                         **options,
                     ):
                         yield acc.block_until_ready()
@@ -946,5 +977,5 @@ def parallel_fbp(
         split = view_split(cfg.devices, n_views)
         if split is None:
             announce(array=proj)
-        acc = sum_batches(split, n_views, plan.batch, plan.backprojected)
+        acc = plan.sum(split)
         return acc.block_until_ready() if progress.for_unit("batches") is not None else acc

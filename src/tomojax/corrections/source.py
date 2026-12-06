@@ -157,15 +157,23 @@ class _RawSource(CorrectedSource):
             self.prefetch = raw.prefetch
             self.sampled = raw.sampled
 
-    def _batches(self, size: int) -> Iterator[tuple[int, jax.Array]]:
+    def _batches(self, size: int, selected: range) -> Iterator[tuple[int, jax.Array]]:
         """Keep calibration on the device until the next flat interval or the end of the sweep."""
-        n, nv, nu = self.shape
+        _, nv, nu = self.shape
         tables = lru_cache(maxsize=1)(self.calibration().device_fields)
         band, local = preview_window(self.steps, (nv, nu), 0, nv, 1)
-        for start, stop, raw in view_batches(self.counts, n, size):
+        for start, stop, raw in view_batches(self.counts, len(selected), size, selected):
             yield (
-                start,
-                self.apply(np.arange(start, stop), 0, nv, band, local, as_device(raw), tables),
+                start + selected.start,
+                self.apply(
+                    np.arange(selected.start + start, selected.start + stop),
+                    0,
+                    nv,
+                    band,
+                    local,
+                    as_device(raw),
+                    tables,
+                ),
             )
 
 
@@ -180,42 +188,71 @@ def _row_fit(value: object) -> Fit:
     return tuple(_row_fit(part) for part in parts)
 
 
-class _RowFits:
+class _RowFits(ProjectionSource):
     """Cache each native row of a step's fit, including across overlapping requests."""
 
     def __init__(
-        self, source: ProjectionSource, step: Step, store: fit_store.FitStore | None = None
+        self,
+        source: ProjectionSource,
+        step: Step,
+        store: fit_store.FitStore | None,
+        batch: int | None,
     ) -> None:
+        super().__init__(source.shape, self._read, batch=batch)
+        self.batch = min(self.batch, source.batch)
         self.store = store
         self.source = source
         self.step = step
-        self.rows: dict[int, Fit] = {}
+        self.fits: dict[int, Fit] = {}
         self.locks = [RLock() for _ in range(source.shape[1])]
         self.depth = slab_rows(*source.shape, 1)
 
-    def sampled(self, rows: np.ndarray, views: np.ndarray, gather: GatherRows) -> None:
+        self.sampled = self._sampled
+        self.prefetch = source.prefetch
+        self.device_rows = self._all_rows
+        self.row_batch = self.depth
+
+    def _batches(self, size: int, selected: range) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
+        nv = self.shape[1]
+        self.restore(0, nv)
+        if len(self.fits) < nv:
+            end = min(selected.start + size, selected.stop)
+            yield selected.start, self._read(np.arange(selected.start, end), 0, nv)
+            selected = range(end, selected.stop)
+        if selected:
+            fit = jax.tree.map(
+                lambda *x: as_device(np.stack(x)), *(self.fits[i] for i in range(nv))
+            )
+            for first, data in self.source.batches(
+                size, views=slice(selected.start, selected.stop)
+            ):
+                yield first, self.step.apply_fit(jax.device_put(data, current_device()), fit)
+
+    def _sampled(self, rows: np.ndarray, views: np.ndarray, gather: GatherRows) -> None:
         indices: list[int] = memoryview(np.ascontiguousarray(rows.ravel(), np.int64)).tolist()
         required = set(indices)
         if self.store is not None:
-            missing = sorted(required.difference(self.rows))
+            missing = sorted(required.difference(self.fits))
             for _, group in groupby(enumerate(missing), key=lambda pair: pair[1] - pair[0]):
                 interval = [row for _, row in group]
                 self.restore(interval[0], interval[-1] + 1)
-        ids = views if required <= self.rows.keys() else np.arange(len(self.source))
+        ids = views if required <= self.fits.keys() else np.arange(len(self.source))
         self.source.sampled(rows, ids, gather)
 
     def restore(self, first: int, stop: int) -> None:
-        if self.store is not None and any(i not in self.rows for i in range(first, stop)):
-            with self.locks[first]:
-                for i, data in self.store.read(first, stop).items():
-                    self.rows[i] = _row_fit(fit_store.unpack(data, object))
+        if self.store is not None and any(i not in self.fits for i in range(first, stop)):
+            # A committed row is immutable. Overlapping readers can restore it independently.
+            for i, data in self.store.read(first, stop).items():
+                if i not in self.fits:
+                    self.fits[i] = _row_fit(fit_store.unpack(data, object))
 
     def device(self, views: ViewIDs, first: int, stop: int) -> jax.Array:
         with ExitStack() as locked:
             for i in range(first, stop):
-                _ = locked.enter_context(self.locks[i])
+                if i not in self.fits:
+                    _ = locked.enter_context(self.locks[i])
             self.restore(first, stop)
-            cached = [i in self.rows for i in range(first, stop)]
+            cached = [i in self.fits for i in range(first, stop)]
             if any(cached) and not all(cached):
                 import jax.numpy as jnp
 
@@ -225,7 +262,7 @@ class _RowFits:
             all_views = np.array_equal(views, np.arange(len(self.source)))
             if all(cached):
                 fit: Fit = jax.tree.map(
-                    lambda *x: np.stack(x), *(self.rows[i] for i in range(first, stop))
+                    lambda *x: np.stack(x), *(self.fits[i] for i in range(first, stop))
                 )
                 data = (
                     self.source.device_rows(first, stop)
@@ -240,38 +277,46 @@ class _RowFits:
                 )
                 fit = self.step.fit(data)
                 saved: Fit = jax.device_get(fit)
-                for i in range(first, stop):
-                    self.rows[i] = jax.tree.map(lambda x, i=i: x[i - first], saved)
+                learned = {
+                    i: jax.tree.map(lambda x, i=i: x[i - first], saved) for i in range(first, stop)
+                }
                 if self.store is not None:
                     previous = self.store.save(
-                        (i, fit_store.pack(self.rows[i])) for i in range(first, stop)
+                        (i, fit_store.pack(learned[i])) for i in range(first, stop)
                     )
                     if previous:
                         for i, data_bytes in previous.items():
-                            self.rows[i] = _row_fit(fit_store.unpack(data_bytes, object))
+                            learned[i] = _row_fit(fit_store.unpack(data_bytes, object))
                         fit = jax.tree.map(
-                            lambda *x: np.stack(x), *(self.rows[i] for i in range(first, stop))
+                            lambda *x: np.stack(x), *(learned[i] for i in range(first, stop))
                         )
+                self.fits.update(learned)
                 if not all_views:
                     data = data[views]
             return self.step.apply_fit(data, fit)
 
-    def read(self, views: ViewIDs, first: int, stop: int) -> np.ndarray:
+    def _read(self, views: ViewIDs, first: int, stop: int) -> np.ndarray:
         if not len(views) or stop == first:
             return np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
-        if stop - first <= self.depth:
+        depth = self.depth
+        if len(views) < len(self.source) and stop - first > depth:
+            self.restore(first, stop)
+            if all(row in self.fits for row in range(first, stop)):
+                # Only the selected views are needed once the row fit is known.
+                depth = slab_rows(len(views), stop - first, self.source.shape[2], 1)
+        if stop - first <= depth:
             return np.asarray(self.device(views, first, stop))
         result = np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
-        for lo in range(first, stop, self.depth):
-            hi = min(stop, lo + self.depth)
+        for lo in range(first, stop, depth):
+            hi = min(stop, lo + depth)
             result[:, lo - first : hi - first] = self.device(views, lo, hi)
         return result
 
-    def device_rows(self, first: int, stop: int) -> jax.Array:
+    def _all_rows(self, first: int, stop: int) -> jax.Array:
         views = np.arange(len(self.source))
         if stop - first <= self.depth:
             return self.device(views, first, stop)
-        return as_device(self.read(views, first, stop))
+        return as_device(self._read(views, first, stop))
 
 
 class _Findings:
@@ -359,13 +404,7 @@ def apply_source(
             kept = kept[keep]
             record = Correction(record.name, record.settings, found)
         elif step.whole_rows:
-            fitted = _RowFits(source, step, store)
-            result = ProjectionSource(source.shape, fitted.read, batch=batch)
-            result.device_rows = fitted.device_rows
-            result.prefetch = source.prefetch
-            result.sampled = fitted.sampled
-            result.row_batch = fitted.depth
-            source = result
+            source = _RowFits(source, step, store, batch)
         else:
             source = pixel_step(source, step, batch)
         records.append(record)

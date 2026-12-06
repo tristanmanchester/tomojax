@@ -88,16 +88,24 @@ class ProjectionSource:
             raise IndexError("detector rows outside the source")
         return self.read(np.arange(len(self))[batch], first, stop)
 
-    def batches(self, size: int) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
-        """Yield consecutive whole-view blocks, at most `size` views at a time."""
+    def batches(
+        self, size: int, *, views: slice | None = None
+    ) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
+        """Yield full panels in groups of min(size, self.batch), with a shorter final group.
+
+        The offset of each group is its first view in the original stack.
+        """
         if size < 1:
             raise ValueError("the view batch size must be positive")
-        if len(self):
-            yield from self._batches(min(size, self.batch))
+        selected = range(len(self))[views or slice(None)]
+        if selected.step != 1:
+            raise ValueError("view batches require consecutive views")
+        if selected:
+            yield from self._batches(min(size, self.batch), selected)
 
-    def _batches(self, size: int) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
-        for start in range(0, len(self), size):
-            yield start, self.views(slice(start, start + size))
+    def _batches(self, size: int, selected: range) -> Iterator[tuple[int, np.ndarray | jax.Array]]:
+        for start in range(selected.start, selected.stop, size):
+            yield start, self.views(slice(start, min(start + size, selected.stop)))
 
     def held(self, *, device_bytes: int | None = None) -> np.ndarray | jax.Array:
         """Hold once for repeated passes, reserving the consumer's estimated working set."""
