@@ -108,8 +108,9 @@ def load(
     Zeiss, FleX-ray or ESRF acquisition, or a TIFF stack) is
     corrected with the standard chain, as ``load_frames(path, ...).corrected()``:
     dark subtraction, flat division and ``-log``; :attr:`Scan.corrections`
-    records it. For CWI FleX-ray data, an orbit folder loads one source height
-    and its parent scan folder loads all heights with their own flat and dark fields.
+    records it. For CWI FleX-ray data, an orbit folder loads one source height,
+    a ``.geom`` file selects that geometry table explicitly, and a parent scan
+    folder loads all numbered orbits with their own flat and dark fields.
     The returned scan corrects detector rows or view batches on
     demand as reconstruction, alignment, backprojection, or saving reads them;
     call :meth:`Scan.held` when you need the whole corrected array. Bracketing
@@ -808,10 +809,12 @@ def load_frames(
     psi command for the same frame dataset; a recognized command mislabeled as
     mm is read in degrees with a warning, and discovered paths and this
     correction stay in source metadata.
-    CWI FleX-ray orbit folders pair portrait TIFFs in reverse order with the
-    recorded cone vectors. The corrected geometry takes precedence over the
-    original. Pass a geometry file to choose it explicitly. Each orbit uses
-    its own mean flat and dark fields and omits a repeated closing view.
+    CWI FleX-ray orbit folders (and parent scan folders holding numbered
+    ``Projections/tubeV*`` orbits) pair portrait TIFFs in reverse order with
+    the recorded cone vectors. The corrected geometry takes precedence over the
+    original; pass a ``.geom`` file to choose it explicitly. Each orbit uses
+    its own mean flat and dark fields, omits a repeated closing view, and
+    defaults to the 501-cubed 0.1 mm reference grid unless ``grid=`` is passed.
     Generic TIFF stacks without acquisition metadata need ``angles`` (degrees) and
     ``flats`` (frames or one level). A parallel-beam file with no recorded pixel
     size loads in pixel units (pitch 1, ``length_unit`` "pixel"), and

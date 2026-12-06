@@ -49,7 +49,7 @@ def inspect(path: str | PathLike[str]) -> Inspection:
     saved poses, memory estimates and a saved volume, and what loading the file
     as a scan reads (``loading``: ``length_unit`` loaded in, such as ``"mm"``
     for a raw acquisition that records its pixel size or ``"pixel"`` when none
-    is recorded, where its rotation centre comes from, full-turn parallel orbit
+    is recorded, where its rotation center comes from, full-turn parallel orbit
     coverage such as ``full_turn``, ``axis_to_edge_px``, ``field_of_view_px``,
     ``overlap_px``, and ``central_gap_px``, frames a stopped scan leaves out, or
     the argument it needs).
@@ -64,8 +64,9 @@ def inspect(path: str | PathLike[str]) -> Inspection:
 
     For CWI FleX-ray scans, ``loading["geometry_files"]`` lists the cone-vector
     table used for each orbit, ``repeated_endpoints`` counts the closing views
-    omitted, and ``grid_source`` describes the
-    reconstruction grid. The vector tables record lengths in millimetres.
+    omitted, ``grid_source`` describes the reconstruction grid, and
+    ``flats_darks`` reports the flat and dark frame counts. The vector tables
+    record lengths in millimeters.
 
     For a checkpoint directory (``checkpoint=`` of a stopped run),
     ``checkpoint`` reports the saved run, how it was requested, save

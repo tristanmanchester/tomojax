@@ -736,10 +736,12 @@ def fdk_host(
     """FDK with host input and output, reconstructed in z slabs on the device.
 
     Accepts NumPy arrays and memmaps; ``out`` may be a writable ``(nz, ny, nx)``
-    FP32 memmap. Each slab filters a bounded band containing the rows it projects
-    onto in any calibrated view, so projections and volume can both exceed device
-    memory. With several ``config.fdk.devices``, each device
-    reconstructs its own slabs, so the volume may exceed every one of them.
+    FP32 memmap (use a C-ordered memmap of a named file so Linux writes
+    contiguous axial slabs straight to disk). Each slab filters a bounded band
+    containing the rows it projects onto in any calibrated view, so projections
+    and volume can both exceed device memory. With several ``config.fdk.devices``,
+    each device reconstructs its own slabs, so the volume may exceed every one
+    of them.
 
     Input and output storage must not overlap. Input storage must remain
     unchanged until the call finishes; sampled projections must be finite in

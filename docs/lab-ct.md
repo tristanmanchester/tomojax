@@ -1,6 +1,6 @@
 # Lab cone-beam CT
 
-TomoJAX reconstructs and aligns lab cone-beam CT scans (point source, flat detector, turntable) from Nikon `.xtekct`, Zeiss `.txrm`, SkyScan logs, ASTRA geometries, or generic TIFF folders, including multi-orbit acquisitions.
+TomoJAX reconstructs and aligns lab cone-beam CT scans (point source, flat detector, turntable) from Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray cone-vector folders, SkyScan logs, ASTRA geometries, or generic TIFF folders, including multi-orbit acquisitions.
 
 ## Import
 
@@ -193,12 +193,12 @@ middle = tj.load("Walnut1/Projections/tubeV2")
 fdk = tj.reconstruct(middle, "fbp")                 # FDK on the middle turn
 ```
 
-The reader recognises an orbit by its `scan_geom_corrected.geom` or
+The reader recognizes an orbit by its `scan_geom_corrected.geom` or
 `scan_geom_original.geom` table alongside numbered `scan_*.tif` projections.
 It prefers the corrected table because the authors registered the source
-heights against one another. It uses the original table when that is the only
-one available. To work from the scanner calibration even when both exist,
-pass the original file itself.
+heights against one another, and uses the original table when that is the only
+one present. To load the uncorrected scanner calibration when both exist, pass
+the `.geom` file itself.
 
 ```python
 from pathlib import Path
@@ -210,18 +210,19 @@ original = tj.Scan.combine([
 aligned = tj.align(original)
 ```
 
-Each geometry row gives the source, detector centre and two pixel vectors in
-millimetres. The TIFFs run in reverse order relative to the table. The reader
-turns the portrait images into detector rows and columns and drops the final
-geometry row and its exposure when the orbit closes on its first position.
-It subtracts the orbit's mean dark (`di*.tif`), divides by its mean flat
-(`io*.tif`) after dark subtraction, and takes the negative logarithm.
-The geometry files omit the reconstruction grid. The default is the published
-walnut reference grid, 501³ voxels at 0.1 mm centred on the origin. Pass
-`grid=` for another field of view or sampling. `tj.inspect(path)` reports the
-tables, grid source, detector pitch, views kept, repeated endpoints omitted,
-and calibration frame counts. Some walnut calibration TIFFs have a malformed
-optional colour-map tag. `tifffile` reports it and reads the greyscale counts.
+Each geometry row gives the source, detector center, and two pixel vectors in
+millimeters. The TIFFs run in reverse order relative to the table. The reader
+turns the portrait images into detector rows and columns and omits the closing
+geometry row and exposure when the orbit repeats its first position. It
+subtracts each orbit's mean dark (`di*.tif`), divides by its mean flat
+(`io*.tif`) after dark subtraction, and takes the negative logarithm. Because
+the geometry files omit the reconstruction grid, loading defaults to the
+published walnut reference grid, 501³ voxels at 0.1 mm centered on the origin;
+pass `grid=` for another field of view or sampling. `tj.inspect(path)` (and
+`tomojax inspect`) reports the geometry tables, grid source, detector pitch,
+views kept, omitted closing views, and calibration frame counts. Some walnut
+calibration TIFFs carry a malformed optional color-map tag; `tifffile` logs it
+and reads the grayscale counts.
 [Acquisition and reconstruction methods](https://doi.org/10.1038/s41597-019-0235-y)
 
 ## Try one FIPS walnut orbit on a CPU
@@ -241,7 +242,7 @@ tj.save("walnut-fdk.nxs", tj.reconstruct(preview, "fbp"))
 
 ## Multi-orbit scans
 
-Scans whose source/detector arrangement changes between orbits or stacked sections use `ConeSegments` (created by `tj.Scan.from_astra` or `tj.Scan.combine([a, b, c])`). Iterative solvers reconstruct all segments jointly; `warm_start=True` averages each segment's FDK volume when every segment covers an arc FDK supports. FDK is an approximate inverse for multiple source heights.
+Scans whose source/detector arrangement changes between orbits or stacked sections use `ConeSegments` (created by `tj.load` on a multi-orbit FleX-ray directory, `tj.Scan.from_astra`, or `tj.Scan.combine([a, b, c])`). Iterative solvers reconstruct all segments jointly; `warm_start=True` averages each segment's FDK volume when every segment covers an arc FDK supports. FDK is an approximate inverse for multiple source heights.
 
 Because recorded orbit heights often drift slightly, run `tj.align(scan)` to register all segments jointly (only relative orbit heights are observable, so the combined object can shift slightly in absolute z). [examples/align_walnut_orbits.py](../examples/align_walnut_orbits.py) runs the full three-orbit FIPS walnut workflow at 2 × 2 binning in ~6 minutes on an 8 GB GPU, recovering orbit heights within 0.04 mm of the authors' calibration ([walnut alignment measurements](measurements.md#known-pose-twins-and-real-scans)).
 

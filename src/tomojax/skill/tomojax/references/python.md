@@ -37,6 +37,11 @@ Read that call's output in Python with `handles[projection_id]`.
 
 ## Memory-mapped reconstruction
 
+Create a C-ordered `float32` memmap backed by a named file (`open_memmap` uses
+C order by default) and pass it as `out=`. On Linux, FBP, FDK, Fourier, and
+host-slab iterative solvers write finished axial slabs straight to that file,
+with several GPUs writing disjoint slabs in parallel.
+
 ```python
 out = np.lib.format.open_memmap("reconstruction.npy", mode="w+", dtype="float32",
                                 shape=scan.grid.shape)

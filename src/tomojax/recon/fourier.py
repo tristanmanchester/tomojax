@@ -162,9 +162,10 @@ def fourier(
 
     Input may be a NumPy array, a memmap, or a raw scan's on-demand
     ``ProjectionSource``; output stays in a NumPy array or memmap, with float32
-    output in ``(nz, ny, nx)`` order. New outputs are C-contiguous for downstream volume
-    operations, backed by owned demand-paged host storage; supplied output storage
-    is preserved.
+    output in ``(nz, ny, nx)`` order. New outputs are C-contiguous for downstream
+    volume operations, backed by owned demand-paged host storage; supplied output
+    storage is preserved. Use a C-ordered memmap of a named file for ``out`` so
+    Linux writes contiguous axial slabs straight to disk.
     Their storage must not overlap. Completed slabs are
     written immediately, so a later failure may leave partial output. Input
     storage must remain unchanged during the call. This routine is not

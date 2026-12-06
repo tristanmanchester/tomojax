@@ -386,7 +386,9 @@ class Scan:
         ``proj_geom`` is a ``cone`` or ``cone_vec`` geometry and ``vol_geom`` a
         3-D volume geometry, as ``astra.create_proj_geom`` and
         ``astra.create_vol_geom`` make them. The scan's grid is the ASTRA
-        volume, and both libraries use ``(z, y, x)`` volume arrays. The fitted
+        volume, with unspecified window edges defaulting to half the axis count
+        on either side of zero (matching ``astra.create_vol_geom(ny, nx, nz)``);
+        both libraries use ``(z, y, x)`` volume arrays. The fitted
         circular orbit is the scan's geometry; any
         departure from it (tilts, wobble, per-view corrections) becomes
         :attr:`poses`. ASTRA turns the source and detector about the object

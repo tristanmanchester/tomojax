@@ -571,7 +571,10 @@ def reconstruct(
     host-slab projector, and ``sirt`` and ``mlem`` on cone beams (and for any
     method when ``slices`` is given): the volume is made in
     host slabs straight into it and returned
-    as ``volume``. Use a C-ordered memmap for contiguous axial writes.
+    as ``volume``. Use a C-ordered memmap of a named file (for example from
+    ``np.lib.format.open_memmap``): on Linux, FBP, FDK, Fourier, and host-slab
+    iterative output bands write contiguous axial slabs straight to that file,
+    with several GPUs writing disjoint slabs concurrently.
     It must not overlap the scan, and a later failure can leave
     it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their
     own when their volumes would not fit on the device; with a memmapped
@@ -713,9 +716,11 @@ def reconstruct(
     Raises
     ------
     ValueError
-        If the method, configuration, or options are incompatible, or if
-        ``checkpoint`` holds another run's state, unrelated files, an
-        incompatible format, or an active lock (``InvalidParameter``).
+        If the method, configuration, or options are incompatible, if streamed
+        or resident measurements are nonfinite in FP32 (checked as batches enter
+        the solver for streamed FBP, FDK, and Fourier), or if ``checkpoint``
+        holds another run's state, unrelated files, an incompatible format, or
+        an active lock (``InvalidParameter``).
     tomojax.errors.Canceled
         If canceled through a :class:`tomojax.progress.Control`, or if SIGTERM
         stops a checkpointed run on the main thread; when ``checkpoint`` is set,

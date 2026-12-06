@@ -101,6 +101,7 @@ Validation of recognized raw acquisitions reports missing detector/axis metadata
 and flat/dark references, using the same requirements as frame loading.
 `tj.inspect(path)` includes a `loading` section (`LoadingReport`: `full_turn`,
 `axis_to_edge_px`, `field_of_view_px`, `overlap_px`, `central_gap_px`,
+`geometry_files`, `repeated_endpoints`, `grid_source`,
 `length_unit`, `center`, `geometry`, `frame_records`, or `message` naming a
 missing argument)
 describing what loading reads from the file alone; given a checkpoint directory,
@@ -109,7 +110,7 @@ acquisition that records its pixel size reports `length_unit: "mm"`, the unit
 it loads in; a parallel-beam file without a recorded pixel size loads in pixel
 units (pitch 1, `length_unit: "pixel"`), and you can pass `pixel_size=`,
 `detector=`, or `--pixel-size` for physical units. A file without a recorded
-axial centre loads with the centre at the middle of the detector and
+axial center loads with the center at the middle of the detector and
 `detector_center_status="not_recorded"`; fit it with `tj.align(scan, fit="center")`
 or supply `detector=`. A raw HDF5 file whose selected frames are outside `data/projections`,
 `projections`, and `instrument/detector/data` in its acquisition entry
@@ -125,7 +126,7 @@ missing input.
 `data_path`, `image_key_path`, and `angles_path` apply to saved HDF5 scans as
 well as raw acquisitions across eager and lazy loads, CLI, worker, and MCP.
 Bliss accepts `data_path` to select its sequence; fixed-layout formats (TIFF,
-MATLAB phase, Nikon, SkyScan, Zeiss, and EDF) reject these paths. Supplying
+MATLAB phase, Nikon, SkyScan, Zeiss, FleX-ray, and EDF) reject these paths. Supplying
 `flats` or `darks` on an unlabeled projection stack identifies its values as
 detector counts in any storage dtype (including floating-point counts); files
 with a recorded log correction or PSI phase measurement reject flat/dark
@@ -205,6 +206,19 @@ detector's `--detector-roll`, `--detector-pitch` and `--detector-yaw` for cone d
 offset in pixels is multiplied by `du`/`dv`. See the
 [real scan guide](../../../docs/real-laminography.md) for measured geometry and
 for the distinction between raw intensities and corrected absorption.
+
+## CWI FleX-ray acquisitions
+
+`tj.load` and `tj.load_frames` recognize CWI FleX-ray cone-vector scans from an
+orbit folder containing `scan_geom_corrected.geom` or `scan_geom_original.geom`
+with numbered `scan_*.tif` projections, a parent directory containing numbered
+`Projections/tubeV*` orbit folders, or an explicit `.geom` file. Opening a
+parent folder joins the numbered orbits in order on a shared grid (default
+501³ at 0.1 mm unless `grid=` is passed), keeping each orbit's source height,
+detector position, and flat (`io*.tif`) and dark (`di*.tif`) fields. When both
+tables exist, `scan_geom_corrected.geom` takes precedence unless you pass
+`scan_geom_original.geom` explicitly. Repeated closing views are omitted. See
+[Load a CWI FleX-ray scan](../../../docs/lab-ct.md#load-a-cwi-flex-ray-scan).
 
 ## SkyScan corrected acquisitions
 

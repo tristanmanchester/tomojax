@@ -261,10 +261,12 @@ def fbp_host(
     Accept NumPy arrays, including memmaps, or device arrays and return a float32
     NumPy array. Automatically allocated output uses C order with contiguous
     axial (z) slabs in owned demand-paged host storage.
-    ``out`` may be a writable memmap. Writes complete before returning, but
-    a later failure can leave a partially written output. Input storage must
-    remain unchanged until the call finishes. This host-returning routine is
-    not differentiable. Use :func:`fbp` for device-resident output.
+    ``out`` may be a writable memmap; use a C-ordered memmap of a named file so
+    Linux writes contiguous axial slabs straight to disk. Writes complete before
+    returning, but a later failure can leave a partially written output. Input
+    storage must remain unchanged until the call finishes; sampled projections
+    must be finite in FP32. This host-returning routine is not differentiable.
+    Use :func:`fbp` for device-resident output.
 
     Supports every parallel-beam geometry (axial, laminography, arbitrary axis,
     rolled detectors, and posed scans), with the same angular and offset-detector

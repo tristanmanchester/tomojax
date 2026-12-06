@@ -43,8 +43,9 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
 - `inspect`: `tj.inspect`, describing a dataset and checking that it can be reconstructed;
   `--json` prints the report as JSON. Its Loading section says what loading reads from the
   file alone: full-turn parallel orbit dimensions (field diameter, overlap, or central gap
-  when the axis is known), the length unit loaded in (`"mm"` when a raw acquisition records
-  its pixel size, or `"pixel"` when no pixel size is recorded), a rotation centre
+  when the axis is known), cone-vector geometry tables, omitted closing views, and grid source
+  for CWI FleX-ray scans, the length unit loaded in (`"mm"` when a raw acquisition records
+  its pixel size, or `"pixel"` when no pixel size is recorded), a rotation center
   or geometry the file does not record, or the frames a stopped scan was cut to. Given a checkpoint
   directory, it reports the stopped run instead. `--preview-dir DIR` writes PNGs: the central
   projection when the file holds projections, and slices named

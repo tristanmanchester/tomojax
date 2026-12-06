@@ -401,6 +401,8 @@ def reconstruct_arrays(
     Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
     method when ``planes`` is given, matching the selected output shape), and
     forces host slabs; it is returned without allocating another full volume.
+    Use a C-ordered memmap of a named file so Linux writes contiguous axial
+    slabs straight to the file.
 
     Parameters
     ----------
@@ -421,8 +423,9 @@ def reconstruct_arrays(
         Start iterative reconstruction from FBP or FDK. Default is False.
     out : numpy.ndarray or None, optional
         Writable float32 ``(nz, ny, nx)`` host storage for FBP/FDK, Fourier,
-        CUDA Joseph FISTA, or cone-beam CGLS, SIRT and MLEM. None selects storage;
-        other methods do not accept out.
+        CUDA Joseph FISTA, host-slab CGLS, or cone-beam SIRT and MLEM. Use a
+        C-ordered memmap of a named file for direct slab writes on Linux. None
+        selects storage; other methods do not accept out.
 
     planes : range or None, optional
         Original output indices when the supplied grid describes selected direct planes.
