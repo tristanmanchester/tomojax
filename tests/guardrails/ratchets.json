@@ -79,7 +79,7 @@
   },
   "cuda_kernels": 48,
   "cuda_switches": 37,
-  "environment_reads": 21,
+  "environment_reads": 20,
   "suppressions": {
     "noqa": 3,
     "type: ignore": 2,
@@ -107,8 +107,8 @@
     "src/tomojax/recon/fourier.py::C901::_run_host_pipeline"
   ],
   "single_use_helpers": {
-    "tiny": 59,
-    "forwarders": 7,
+    "tiny": 58,
+    "forwarders": 6,
     "chained": 5
   },
   "positional_options": [],
