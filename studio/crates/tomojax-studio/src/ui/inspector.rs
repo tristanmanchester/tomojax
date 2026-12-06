@@ -455,8 +455,14 @@ fn display(state: &AppState) -> El {
         state.model.active().is_some()
     };
     let mut body = col().gap(12.);
-    if let Some(plane) = info.filter(|p| !p.histogram.is_empty()) {
-        body = body.child(histogram(plane));
+    // Compared results share one window, so the histogram under it shows them all.
+    let shown = if comparison {
+        histogram_across(state.model.comparison_planes.iter().flatten())
+    } else {
+        histogram_across(info)
+    };
+    if let Some((counts, range)) = shown {
+        body = body.child(histogram(&counts, range));
     }
     if let Some(plane) = info.filter(|p| !p.units.is_empty()) {
         body = body.child(label(format!("Unit: {}", unit_name(&plane.units)), 11., muted()).wrap());
@@ -526,7 +532,7 @@ fn comparison(state: &AppState) -> El {
 }
 
 mod display;
-use display::{display_section, histogram};
+use display::{display_section, histogram, histogram_across};
 mod plan;
 use plan::plan_details;
 /// What One operation shows before there is a scan to show.

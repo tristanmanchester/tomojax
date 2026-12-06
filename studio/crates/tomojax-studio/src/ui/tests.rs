@@ -669,7 +669,7 @@ fn job_row_shows_one_status_and_preserves_stage_detail() {
 }
 
 /// `count` results of the viewed volume, compared.
-fn comparison_state(count: usize) -> (TempDir, AppState) {
+pub(super) fn comparison_state(count: usize) -> (TempDir, AppState) {
     let (directory, mut state) = viewing_state();
     state.ui.workspace = Workspace::Compare;
     let asset = state.project.as_ref().unwrap().document.assets[0].clone();

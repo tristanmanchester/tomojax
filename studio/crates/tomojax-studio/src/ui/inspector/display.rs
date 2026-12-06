@@ -46,11 +46,11 @@ pub(super) fn display_section(state: &AppState) -> El {
     section
 }
 
-pub(super) fn histogram(plane: &PlaneView) -> El {
-    let max = plane.histogram.iter().copied().max().unwrap_or(1).max(1) as f32;
-    let count = plane.histogram.len().max(2);
-    let points: Vec<_> = plane
-        .histogram
+/// Counts in equal-width bins from `low` to `high`, drawn with that range under it.
+pub(super) fn histogram(counts: &[u64], [low, high]: [f64; 2]) -> El {
+    let max = counts.iter().copied().max().unwrap_or(1).max(1) as f32;
+    let count = counts.len().max(2);
+    let points: Vec<_> = counts
         .iter()
         .enumerate()
         .map(|(i, &v)| {
@@ -79,27 +79,100 @@ pub(super) fn histogram(plane: &PlaneView) -> El {
         .child(
             row()
                 .justify_between()
-                .child(number(
-                    compact_number(
-                        plane
-                            .histogram_edges
-                            .first()
-                            .copied()
-                            .unwrap_or(plane.range[0]),
-                    ),
-                    11.,
-                    muted(),
-                ))
-                .child(number(
-                    compact_number(
-                        plane
-                            .histogram_edges
-                            .last()
-                            .copied()
-                            .unwrap_or(plane.range[1]),
-                    ),
-                    11.,
-                    muted(),
-                )),
+                .child(number(compact_number(low), 11., muted()))
+                .child(number(compact_number(high), 11., muted())),
         )
+}
+
+/// The histograms of `planes` on one range spanning them all, so a display window shared
+/// by compared results falls on it. Each bin's count is shared among the bins it overlaps.
+pub(crate) fn histogram_across<'a>(
+    planes: impl IntoIterator<Item = &'a PlaneView>,
+) -> Option<(Vec<u64>, [f64; 2])> {
+    let planes: Vec<_> = planes
+        .into_iter()
+        .filter(|p| !p.histogram.is_empty())
+        .collect();
+    let range = |p: &PlaneView| [p.histogram_edges[0], p.histogram_edges[p.histogram.len()]];
+    let [low, high] = planes
+        .iter()
+        .map(|p| range(p))
+        .reduce(|[low, high], [l, h]| [low.min(l), high.max(h)])?;
+    let bins = planes.iter().map(|p| p.histogram.len()).max()?;
+    let scale = bins as f64 / (high - low).max(f64::EPSILON);
+    let mut counts = vec![0.; bins];
+    for plane in planes {
+        for (i, &n) in plane.histogram.iter().enumerate() {
+            let [start, end] = [i, i + 1].map(|edge| (plane.histogram_edges[edge] - low) * scale);
+            let first = (start.floor() as usize).min(bins - 1);
+            let last = (end.ceil() as usize).clamp(first + 1, bins);
+            for (bin, total) in counts.iter_mut().enumerate().take(last).skip(first) {
+                let overlap = end.min(bin as f64 + 1.) - start.max(bin as f64);
+                *total += if end > start {
+                    n as f64 * overlap.max(0.) / (end - start)
+                } else {
+                    n as f64
+                };
+            }
+        }
+    }
+    Some((
+        counts.iter().map(|c| c.round() as u64).collect(),
+        [low, high],
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{comparison_state, runtime};
+
+    fn plane(counts: &[u64], [low, high]: [f64; 2]) -> PlaneView {
+        let bins = counts.len();
+        PlaneView {
+            available: true,
+            pixel_shape: [16, 16],
+            spacing: [1., 1.],
+            axes: ["y".into(), "x".into()],
+            units: "1/mm".into(),
+            index: 16,
+            count: 32,
+            histogram: counts.to_vec(),
+            histogram_edges: (0..=bins)
+                .map(|i| low + (high - low) * i as f64 / bins as f64)
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Compared results share one display window, and Auto spans every result's own window.
+    /// The histogram under the window spans every result too, so the window's edges fall on
+    /// it, and each result's counts sit where its values are.
+    #[test]
+    fn a_comparison_histogram_spans_every_compared_result() {
+        let narrow = plane(&[0, 4, 4, 0], [-9., 10.]);
+        let wide = plane(&[2, 2, 2, 2], [-26.25, 15.75]);
+        assert_eq!(
+            histogram_across([&narrow]),
+            Some((vec![0, 4, 4, 0], [-9., 10.]))
+        );
+        // On the shared range the narrow result's values, -4.25 to 5.25, fill one bin.
+        assert_eq!(
+            histogram_across([&narrow, &wide]),
+            Some((vec![2, 2, 10, 2], [-26.25, 15.75]))
+        );
+
+        let (_directory, mut state) = comparison_state(2);
+        state.model.comparison_planes = vec![Some(narrow), Some(wide)];
+        let runtime = runtime(state, (1540., 980.));
+        let text: Vec<_> = runtime
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect();
+        for edge in ["-26.25", "15.75"] {
+            assert!(text.iter().any(|t| t == edge), "{edge} in {text:?}");
+        }
+        assert!(!text.iter().any(|t| t == "-9" || t == "10"), "{text:?}");
+    }
 }
