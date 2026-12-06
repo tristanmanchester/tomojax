@@ -88,7 +88,10 @@ when the budget was exhausted), and `termination` (`"noise_score"`,
 
 On a complete circular laminography orbit, default FISTA-TV models the coarse
 attenuation along each oblique ray, then solves for native-resolution structure
-in the requested depth bands. Each band fits the same data and uses the same
+in the requested depth bands. Each native-resolution band extends sideways by
+the distance a ray travels across it (up to the edge of the coarse model) and
+writes only the requested field, keeping fine structure just outside the output
+out of neighboring slice edges. Each band fits the same data and uses the same
 stopping rule in a trial and a whole volume. See [FISTA slice trials](../../../docs/large-scans.md#stream-raw-frames-directly-into-slabs).
 
 For an unposed, unrolled axial parallel scan whose detector rows and grid

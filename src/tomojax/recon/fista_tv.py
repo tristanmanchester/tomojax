@@ -187,6 +187,11 @@ class FISTAConfig:
     weight, native detector neighborhoods calibrate the noise. Each requested
     plane comes from a 32-plane band with extra TV neighbors and a common
     stopping test. The acquisition fixes the bands for trial and whole runs.
+    On a full-turn laminography scan, default automatic FISTA fits a coarse
+    background through the full depth and refines only the native-resolution
+    bands containing requested slices, extending each band sideways by the
+    distance a ray travels across it (up to the edge of the coarse model) and
+    writing only the requested field.
 
     Against synthetic truth FISTA-TV is more accurate than FBP. On phase-contrast
     data it renders propagation fringes as smooth bands where FBP keeps them.
