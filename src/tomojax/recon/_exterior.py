@@ -608,6 +608,7 @@ def _background(
                 native=native,
                 axial=independent and native,
                 oblique=oblique,
+                planes=independent,
             )
             if oblique is not None:
                 blocks = oblique.measured_rays(blocks, positive=config.method == "mlem")
@@ -666,9 +667,11 @@ def _model(
     native: bool,
     axial: bool,
     oblique: ObliqueExterior | None,
+    planes: bool,
 ) -> Iterator[tuple[slice[int, int, None], Float32Array | CuPyValue]]:
     views, nv, _ = data.shape
-    coarse = CGLSConfig(iterations=50)
+    # Fit the smooth exterior, not the noise of the synthetic continued rays.
+    coarse = CGLSConfig(iterations=20)
     d, wide = sample.detector, sample.grid
     edge = scan_outer_edge(geometry, d) if oblique is None else None
     if oblique is None and not sample.has_edge_signal(data, edge):
@@ -710,7 +713,14 @@ def _model(
         residual[part] = completed.data[part, :, d.nu : 2 * d.nu] - block[..., d.nu : 2 * d.nu]
     if completed.support is not None:
         residual *= completed.support[..., d.nu : 2 * d.nu]
-    scale = np.divide(mass, predicted, out=np.zeros_like(mass), where=predicted > 0)
+    # One gain matches each fitted volume's exterior to the attenuation measured on
+    # its unseen rays: one for a coupled fit, one per plane for independent planes.
+    # A gain per row of a coupled fit divides by the small predictions of rows the
+    # exterior barely reaches and multiplies their background many times over.
+    fits = np.arange(d.nv) if planes or completed.planes else np.zeros(d.nv, np.intp)
+    agreement = np.bincount(fits, mass * predicted)
+    power = np.bincount(fits, predicted * predicted)
+    scale = np.divide(agreement, power, out=np.zeros_like(power), where=power > 0)[fits]
     if not scale.any():
         return
     fitted = poses[:: view_stride(geometry, wide)]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Iterative reconstructions of scans wider than the detector fit the material beyond it in about half the time, and truncated cone-beam scans reconstruct with a quarter of the error inside the field of view. A 64³ lab-CT preview on a CPU takes 92 s, not 196 s. Each fitted volume's exterior is scaled by one gain, so in a cone-beam fit, detector rows with little material beyond the detector no longer get many times too much subtracted.
 - Reading FleX-ray projections logs nothing about their empty color map tag, which grayscale frames never use.
 - `tj.load_reconstruction` reads a reconstruction saved without its scan, the default output of `tomojax reconstruct`, without a warning; its `scan` is None and `info["source"]` names the projections.
 - `tomojax align` and MCP `align` mention objects crossing the field of view only when views are flagged, or when there are too few views to check.

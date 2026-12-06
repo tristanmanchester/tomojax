@@ -121,6 +121,26 @@ def test_sparse_views_preserve_the_flat_material_between_pores() -> None:
     assert recovered.mean() == pytest.approx(MU + contrast, abs=0.04 * contrast)
 
 
+def test_a_truncated_cone_phantom_keeps_its_rows_where_little_lies_outside() -> None:
+    # The 3-D Shepp phantom thins towards its top and bottom, so those rows carry
+    # little attenuation beyond the detector. A gain fitted per row divided by
+    # their small exterior predictions and doubled the error inside the field.
+    n = 32
+    sim = tj.simulate("shepp", size=n, n_views=60, geometry="cone", seed=1)
+    nu = sim.scan.detector.nu
+    scan = sim.scan.cropped(slice(None), slice(nu // 4, nu - nu // 4))
+    lo, hi = n // 4, n - n // 4
+    g = sim.scan.grid
+    grid = tj.Grid(hi - lo, hi - lo, g.nz, g.vx, g.vy, g.vz, vol_center=(0.0, 0.0, 0.0))
+    volume = np.asarray(tj.reconstruct(scan, "cgls", grid=grid, iterations=20).volume)
+    truth = np.asarray(sim.phantom)[:, lo:hi, lo:hi]
+    yy, xx = np.mgrid[: hi - lo, : hi - lo] - (hi - lo - 1) / 2
+    inside = np.broadcast_to(np.hypot(yy, xx) < (hi - lo) / 2 - 1, volume.shape)
+    error = np.linalg.norm((volume - truth)[inside]) / np.linalg.norm(truth[inside])
+    # Per-row gains gave 0.093; zero beyond the detector gives more.
+    assert error < 0.065
+
+
 @pytest.mark.parametrize("method", ["cgls", "fista"])
 def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     import jax
