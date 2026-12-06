@@ -1,5 +1,6 @@
 //! The Scans page's run: which recipe, how much of each scan, how far through the recipe,
 //! and where it runs; and what each scan's runs have made.
+use super::recipes::RecipeAction;
 use super::*;
 use std::collections::BTreeSet;
 use studio_core::recipe::expand::{Expansion, Made, Planned, Target, expand, operation_title};
@@ -70,6 +71,8 @@ impl Default for RunDraft {
 pub enum RunAction {
     /// The scan picks this recipe for its runs.
     PickRecipe(String),
+    /// A copy of the scan's recipe, picked by the scan and opened to change.
+    NewRecipe,
     SetAmount(Amount),
     StopAfter(Option<String>),
     SetPlace(Where),
@@ -161,6 +164,18 @@ impl AppState {
                 }
                 self.ui.run.stop_after = None;
                 self.mark_dirty();
+            }
+            RunAction::NewRecipe => {
+                let current = self
+                    .page_scan()
+                    .and_then(|scan| self.scan_recipe(scan))
+                    .ok_or("Choose a scan first")?
+                    .id
+                    .clone();
+                self.recipe_edit(RecipeAction::Show(current))?;
+                self.recipe_edit(RecipeAction::Duplicate)?;
+                let copy = self.shown_recipe().ok_or("Make a recipe first")?.id.clone();
+                self.run_action(RunAction::PickRecipe(copy))?;
             }
             RunAction::SetAmount(amount) => self.ui.run.amount = amount,
             RunAction::StopAfter(step) => self.ui.run.stop_after = step,

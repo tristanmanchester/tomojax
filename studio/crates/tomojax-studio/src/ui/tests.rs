@@ -1903,6 +1903,128 @@ fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
 }
 
 #[test]
+fn a_new_recipe_from_the_scans_menu_is_a_copy_the_scan_uses() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 1100.));
+    let usual = rt.state.shown_recipe().unwrap().clone();
+    click(&mut rt, crate::ui::scans::RECIPE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-recipe-new");
+    settle(&mut rt);
+    let document = &rt.state.project.as_ref().unwrap().document;
+    assert_eq!(document.recipes.len(), 2);
+    let copy = rt.state.shown_recipe().unwrap();
+    assert_ne!(copy.id, usual.id);
+    assert_eq!(copy.name, format!("{} copy", usual.name));
+    assert_eq!(copy.steps.len(), usual.steps.len());
+    assert_eq!(document.assets[0].recipe.as_deref(), Some(copy.id.as_str()));
+    assert_eq!(rt.state.ui.workspace, Workspace::Recipes);
+}
+
+#[test]
+fn the_add_a_step_menu_opens_in_view() {
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    // An open step's settings push the menu below the fold of a short window.
+    let reconstruct = state.shown_recipe().unwrap().steps[2].id.clone();
+    state.ui.recipe.open_step = Some(reconstruct.clone());
+    state.ui.recipe.all_settings.insert(reconstruct);
+    let mut rt = runtime(state, (1440., 640.));
+    rt.update(|s, tx| {
+        s.dispatch(
+            UiAction::Recipe(crate::app::recipes::RecipeAction::ToggleAdding),
+            tx,
+        )
+    });
+    settle(&mut rt);
+    let first = find(&rt, &format!("add-{}", rt.state.step_catalogue()[0]));
+    assert!(first.focused, "the menu's first step takes focus");
+    let menu = find(&rt, "add-step-menu").rect;
+    assert!(
+        menu[1] + menu[3] <= 640.,
+        "menu ends at {}",
+        menu[1] + menu[3]
+    );
+}
+
+#[test]
+fn a_removal_can_be_undone_until_the_next_edit() {
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    let mut rt = runtime(state, (1540., 1100.));
+    let recipe = |rt: &Runtime<AppState>| rt.state.shown_recipe().unwrap().clone();
+    let operations = |rt: &Runtime<AppState>| -> Vec<String> {
+        recipe(rt)
+            .steps
+            .iter()
+            .map(|s| s.operation.clone())
+            .collect()
+    };
+    let keys = |rt: &Runtime<AppState>| -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.key).collect()
+    };
+    // Add a step offers only the steps the recipe does not have yet.
+    click(&mut rt, "add-step");
+    settle(&mut rt);
+    let offered = keys(&rt);
+    for has in ["add-flat_dark", "add-align", "add-reconstruct"] {
+        assert!(!offered.iter().any(|k| k == has), "{has} offered again");
+    }
+    assert!(offered.iter().any(|k| k == "add-export"), "{offered:?}");
+    click(&mut rt, "add-step");
+    settle(&mut rt);
+
+    // Removing a step says what went and puts it back, ways and place included, on Undo.
+    let before = recipe(&rt);
+    let align = before.steps[1].id.clone();
+    click(&mut rt, &format!("step-remove-{align}"));
+    settle(&mut rt);
+    assert_eq!(operations(&rt), ["flat_dark", "reconstruct"]);
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "Removed the Align step."),
+        "{texts:?}"
+    );
+    click(&mut rt, "undo-removal");
+    settle(&mut rt);
+    assert_eq!(recipe(&rt), before);
+    assert!(!keys(&rt).iter().any(|k| k == "recipe-removed"));
+
+    // Another edit keeps the removal: Undo goes rather than undoing that edit too.
+    click(&mut rt, &format!("step-remove-{align}"));
+    settle(&mut rt);
+    let reconstruct = recipe(&rt).steps[1].id.clone();
+    click(&mut rt, &format!("step-on-{reconstruct}"));
+    settle(&mut rt);
+    assert!(!keys(&rt).iter().any(|k| k == "undo-removal"));
+    assert_eq!(operations(&rt), ["flat_dark", "reconstruct"]);
+
+    // Deleting a recipe a scan picked: Undo gives the scan its pick back.
+    click(&mut rt, "duplicate-recipe");
+    settle(&mut rt);
+    let copy = recipe(&rt).id;
+    let scan = rt.state.project.as_ref().unwrap().document.assets[0]
+        .id
+        .clone();
+    let pick = |rt: &Runtime<AppState>| {
+        let document = &rt.state.project.as_ref().unwrap().document;
+        document.asset(&scan).unwrap().recipe.clone()
+    };
+    rt.update(|s, _| {
+        let document = &mut s.project.as_mut().unwrap().document;
+        document.asset_mut(&scan).unwrap().recipe = Some(copy.clone());
+    });
+    click(&mut rt, "delete-recipe");
+    settle(&mut rt);
+    assert_eq!(pick(&rt), None);
+    assert_eq!(rt.state.project.as_ref().unwrap().document.recipes.len(), 1);
+    click(&mut rt, "undo-removal");
+    settle(&mut rt);
+    assert_eq!(pick(&rt), Some(copy.clone()));
+    assert_eq!(recipe(&rt).id, copy);
+}
+
+#[test]
 fn a_failed_run_says_why_on_the_scan_and_counts_as_no_result() {
     let (_dir, mut state) = scans_state();
     state

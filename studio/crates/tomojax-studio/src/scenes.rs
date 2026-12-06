@@ -154,6 +154,16 @@ pub const SCENES: &[Scene] = &[
             s.ui.recipe.vary_values = rune::TextEdit::new("20, 50, 100");
         }
     }),
+    ("recipe-removed", |s| {
+        branches(s);
+        let align = s
+            .shown_recipe()
+            .and_then(|r| r.steps.iter().find(|step| step.operation == "align"))
+            .map(|step| step.id.clone());
+        if let Some(align) = align {
+            let _ = s.recipe_edit(crate::app::recipes::RecipeAction::Remove(align));
+        }
+    }),
     ("recipe-add", |s| {
         s.set_workspace(Workspace::Recipes);
         s.ui.recipe.adding = true;

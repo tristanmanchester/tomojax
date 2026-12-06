@@ -251,7 +251,17 @@ impl AppState {
                     tx.blur();
                 }
             }
-            UiAction::Recipe(action) => self.recipe_edit(action)?,
+            UiAction::Recipe(action) => {
+                let opening = matches!(action, super::recipes::RecipeAction::ToggleAdding)
+                    && !self.ui.recipe.adding;
+                self.recipe_edit(action)?;
+                // The menu opens below the recipe's steps, often below the fold: the page
+                // scrolls to it and its first step takes focus.
+                if let Some(first) = self.step_catalogue().first().filter(|_| opening) {
+                    tx.scroll_into_view("add-step-menu");
+                    tx.focus_when_shown(format!("add-{first}"), tx.focus_visible());
+                }
+            }
             UiAction::PinCentre(column) => self.pin_centre(column)?,
             UiAction::SetGeometryKind(kind) => self.ui.geometry.kind = kind,
             UiAction::PauseJob(id) => self.control_job(&id, "pause")?,

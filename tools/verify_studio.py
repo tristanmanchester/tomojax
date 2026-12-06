@@ -149,6 +149,7 @@ MENU_VIEWS = {
     "recipe-ways": "recipes",
     "recipe-four-ways": "recipes",
     "recipe-vary": "recipes",
+    "recipe-removed": "recipes",
     "recipe-add": "recipes",
     "volume-planes": "jobs",
     "volume-3d": "jobs",

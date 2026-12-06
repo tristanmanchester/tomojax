@@ -330,6 +330,12 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
                     RunAction::PickRecipe(r.id.clone()),
                 ));
             }
+            menu = menu.child(separator()).child(super::topbar::menu_item(
+                "run-recipe-new",
+                "New recipe…",
+                Some("A copy of this recipe to change, used by this scan"),
+                |s, tx| s.dispatch(act(RunAction::NewRecipe), tx),
+            ));
         }
         AMOUNT_DIAL => {
             for amount in Amount::ALL {
