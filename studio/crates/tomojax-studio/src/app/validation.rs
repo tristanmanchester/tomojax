@@ -322,12 +322,7 @@ impl AppState {
             return self.validation.status(Phase::Waiting, wait);
         }
         let operation = self.validated_operation_name();
-        if !self
-            .model
-            .backend
-            .capabilities
-            .iter()
-            .any(|name| name == "validate")
+        if !self.model.backend.can("validate")
             || !accepts_operation(&self.catalog, "Validate", operation)
         {
             self.validation.next = Next::Complete;
@@ -692,12 +687,7 @@ impl AppState {
                             .and_then(|operation| operation["type"].as_str())
                             .unwrap_or("");
                         if accepts_operation(&self.catalog, "Plan", operation)
-                            && self
-                                .model
-                                .backend
-                                .capabilities
-                                .iter()
-                                .any(|name| name == "plan")
+                            && self.model.backend.can("plan")
                         {
                             self.validation.next = Next::Plan;
                             self.validation

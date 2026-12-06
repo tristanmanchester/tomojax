@@ -500,6 +500,13 @@ pub struct BackendView {
     pub capabilities: Vec<String>,
 }
 
+impl BackendView {
+    /// Whether the executor offers this capability.
+    pub fn can(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+}
+
 impl From<crate::protocol::Ready> for BackendView {
     fn from(ready: crate::protocol::Ready) -> Self {
         let (device, status) = match ready.peer {

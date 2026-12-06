@@ -372,10 +372,7 @@ fn job_body(state: &AppState, job: &JobView, mut body: El, compact: bool, expand
 
 fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) -> El {
     if state.remote_project().is_some()
-        && let Some(record) = state
-            .project
-            .as_ref()
-            .and_then(|p| p.document.jobs.iter().find(|j| j.id == job.id))
+        && let Some(record) = state.project.as_ref().and_then(|p| p.document.job(&job.id))
     {
         if state.data_offline() || (record.script.is_some() && !state.job_seen(&job.id)) {
             let seen = record

@@ -143,7 +143,7 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
             .project
             .as_ref()
             .filter(|_| !job.unconfirmed)
-            .and_then(|p| p.document.jobs.iter().find(|j| j.id == job.id))
+            .and_then(|p| p.document.job(&job.id))
             .and_then(|j| j.telemetry.current());
         let step = if job.stage.is_empty() || job.unconfirmed {
             job.state_label

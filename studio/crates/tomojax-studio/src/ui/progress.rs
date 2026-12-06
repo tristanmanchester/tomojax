@@ -264,13 +264,7 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
     let Some(progress) = state
         .project
         .as_ref()
-        .and_then(|project| {
-            project
-                .document
-                .jobs
-                .iter()
-                .find(|stored| stored.id == job.id)
-        })
+        .and_then(|project| project.document.job(&job.id))
         .map(|job| &job.telemetry)
     else {
         return el();

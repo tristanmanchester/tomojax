@@ -231,11 +231,7 @@ impl AppState {
 
     /// Whether the executor keeps fits and writes records into result files (protocol E4).
     pub(crate) fn fit_store(&self) -> bool {
-        self.model
-            .backend
-            .capabilities
-            .iter()
-            .any(|c| c == "fit_store")
+        self.model.backend.can("fit_store")
     }
 
     /// The keys of results that exist or are being made, so a run makes only what is new.

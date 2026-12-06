@@ -274,11 +274,8 @@ impl AppState {
     }
 
     fn plans_branches(&self) -> bool {
-        let capabilities = &self.model.backend.capabilities;
-        self.model.backend.ready
-            && ["plan", "fit_store"]
-                .iter()
-                .all(|c| capabilities.iter().any(|have| have == c))
+        let backend = &self.model.backend;
+        backend.ready && backend.can("plan") && backend.can("fit_store")
     }
 
     /// Ask the executor what Overview's run needs, once for each run it would be.

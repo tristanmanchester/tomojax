@@ -272,12 +272,7 @@ impl AppState {
             UiAction::AbandonJob(id) => self.control_job(&id, "abandon")?,
             UiAction::RetryJob(id) => {
                 let project = self.project.as_mut().ok_or("No project")?;
-                let old = project
-                    .document
-                    .jobs
-                    .iter()
-                    .find(|j| j.id == id)
-                    .ok_or("Job not found")?;
+                let old = project.document.job(&id).ok_or("Job not found")?;
                 if old.status.active() {
                     return Err("This job is still active".into());
                 }

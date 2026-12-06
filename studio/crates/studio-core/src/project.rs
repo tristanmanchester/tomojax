@@ -493,6 +493,9 @@ impl Document {
     pub fn asset_mut(&mut self, id: &str) -> Option<&mut Asset> {
         self.assets.iter_mut().find(|a| a.id == id)
     }
+    pub fn job(&self, id: &str) -> Option<&Job> {
+        self.jobs.iter().find(|j| j.id == id)
+    }
     pub fn job_mut(&mut self, id: &str) -> Option<&mut Job> {
         self.jobs.iter_mut().find(|j| j.id == id)
     }

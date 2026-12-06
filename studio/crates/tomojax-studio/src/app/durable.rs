@@ -213,13 +213,7 @@ impl AppState {
         for (_, id) in due.into_iter().take(read_slots) {
             self.jobs.reads.remove(&id);
             let Some(p) = &self.project else { return };
-            let Some(script) = p
-                .document
-                .jobs
-                .iter()
-                .find(|j| j.id == id)
-                .and_then(|j| j.script.as_ref())
-            else {
+            let Some(script) = p.document.job(&id).and_then(|j| j.script.as_ref()) else {
                 continue;
             };
             let offset = script.offset;
@@ -263,7 +257,7 @@ impl AppState {
                 if room == 0 || staging.contains(id.as_str()) {
                     continue;
                 }
-                let Some(job) = project.document.jobs.iter().find(|j| &j.id == id) else {
+                let Some(job) = project.document.job(id) else {
                     continue;
                 };
                 let Some(script) = job.script.as_ref() else {
@@ -282,9 +276,7 @@ impl AppState {
             }
             let resources = project
                 .document
-                .jobs
-                .iter()
-                .find(|j| j.id == ids[0])
+                .job(&ids[0])
                 .and_then(|j| j.script.as_ref())
                 .and_then(|s| s.resources.as_ref());
             let directories: Vec<_> = ids.iter().map(|id| project.job_directory(id)).collect();
@@ -413,7 +405,7 @@ impl AppState {
     ) {
         let selected = self.selected_inputs();
         let Some(p) = &mut self.project else { return };
-        let job = p.document.jobs.iter().find(|j| j.id == id);
+        let job = p.document.job(&id);
         let recipe = job.is_some_and(|j| j.operation == studio_core::recipe::RUN);
         // A run's results join the scan's results table; they do not take over the page.
         let activate =
@@ -451,7 +443,7 @@ impl AppState {
             }
         };
         let ended = was_active.then(|| super::jobs::ended(p, &id)).flatten();
-        let made = made_results(p.document.jobs.iter().find(|j| j.id == id));
+        let made = made_results(p.document.job(&id));
         self.jobs.observed.insert(id.clone());
         if let Some(interval) = next_read(&row, focused) {
             self.jobs
@@ -570,12 +562,7 @@ impl AppState {
 
     pub(super) fn control_job(&mut self, id: &str, action: &str) -> Result<(), String> {
         let p = self.project.as_ref().ok_or("Open a project first")?;
-        let j = p
-            .document
-            .jobs
-            .iter()
-            .find(|j| j.id == id)
-            .ok_or("Job not found")?;
+        let j = p.document.job(id).ok_or("Job not found")?;
         if action == "resume" && matches!(j.status, JobStatus::Canceled | JobStatus::Interrupted) {
             let script = j.script.as_ref().ok_or("This job has no checkpoint")?;
             if !self
@@ -648,12 +635,7 @@ impl AppState {
         }) {
             return Err("Another job is already resuming from this checkpoint".into());
         }
-        let j = p
-            .document
-            .jobs
-            .iter()
-            .find(|j| j.id == id)
-            .ok_or("Job no longer in project")?;
+        let j = p.document.job(id).ok_or("Job no longer in project")?;
         let mut job = j.resubmit();
         // A recipe's run comes back with its own script; other jobs build theirs again.
         let mut script = match job.script.take() {
