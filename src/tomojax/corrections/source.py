@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import Context, ContextVar
 from functools import cache, cached_property, lru_cache, partial
 from itertools import groupby
@@ -36,6 +36,8 @@ from .calibration import Calibration, row_window
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
+
+    from tomojax.core.projections import GatherRows
 
     from ._steps import Fit, Step
 
@@ -191,10 +193,8 @@ class _RowFits:
         self.locks = [RLock() for _ in range(source.shape[1])]
         self.depth = slab_rows(*source.shape, 1)
 
-    def sampled(
-        self, rows: np.ndarray, views: np.ndarray
-    ) -> AbstractContextManager[Context | None]:
-        indices: list[int] = memoryview(np.ascontiguousarray(rows, np.int64)).tolist()
+    def sampled(self, rows: np.ndarray, views: np.ndarray, gather: GatherRows) -> None:
+        indices: list[int] = memoryview(np.ascontiguousarray(rows.ravel(), np.int64)).tolist()
         required = set(indices)
         if self.store is not None:
             missing = sorted(required.difference(self.rows))
@@ -202,7 +202,7 @@ class _RowFits:
                 interval = [row for _, row in group]
                 self.restore(interval[0], interval[-1] + 1)
         ids = views if required <= self.rows.keys() else np.arange(len(self.source))
-        return self.source.sampled(rows, ids)
+        self.source.sampled(rows, ids, gather)
 
     def restore(self, first: int, stop: int) -> None:
         if self.store is not None and any(i not in self.rows for i in range(first, stop)):
@@ -411,8 +411,8 @@ def binned_source(source: ProjectionSource, factor: int) -> ProjectionSource:
         (views, height // factor, width // factor), read, native_rows=factor
     )
     result.prefetch = lambda lo, hi: source.prefetch(lo * factor, hi * factor)
-    result.sampled = lambda rs, vs: source.sampled(
-        (rs[:, None] * factor + np.arange(factor)).ravel(), vs
+    result.sampled = lambda rs, vs, gather: source.sampled(
+        rs[..., None] * factor + np.arange(factor), vs, gather
     )
     if device_rows := source.device_rows:
         result.device_rows = lambda lo, hi: mean_detector_pixels(
@@ -456,31 +456,40 @@ class _RawPixels:
             "sampled_raw_rows", default=None
         )
 
-    @contextmanager
-    def sampled(self, rows: np.ndarray, views: np.ndarray) -> Generator[Context | None]:
+    def sampled(self, rows: np.ndarray, views: np.ndarray, gather: GatherRows) -> None:
+        """Gather logical rows in groups whose raw detector pixels fit in an eighth of free RAM."""
         from tomojax._data import Hdf5Frames
         from tomojax.core.host_volume import host_available_memory_bytes
 
         if not isinstance(self.counts, Hdf5Frames) or not len(views):
-            yield
+            gather(slice(None), None)
             return
-        need = len(views) * len(rows) * self.counts.shape[2] * self.counts.dtype.itemsize
-        if need > min(4 << 30, (host_available_memory_bytes() or 0) // 8):
-            yield
+        counts = self.counts
+        row_bytes = len(views) * rows[0].size * counts.shape[2] * counts.dtype.itemsize
+        group = (host_available_memory_bytes() or 0) // (8 * row_bytes)
+        if group < 1:
+            gather(slice(None), None)
             return
-        rows = np.unique(rows)
-        packed = self.counts.sampled_rows(views, rows)
-        if packed is None:
-            yield
-            return
-        sample = views, rows, packed
-        token = self.sparse.set(sample)
-        try:
-            binding = Context()
-            _ = binding.run(self.sparse.set, sample)
-            yield binding
-        finally:
-            self.sparse.reset(token)
+
+        def gather_part(part: slice) -> bool:
+            native = np.unique(rows[part])
+            packed = counts.sampled_rows(views, native)
+            if packed is None:
+                return False
+            sample = views, native, packed
+            token = self.sparse.set(sample)
+            try:
+                binding = Context()
+                _ = binding.run(self.sparse.set, sample)
+                gather(part, binding)
+            finally:
+                self.sparse.reset(token)
+            return True
+
+        for start in range(0, len(rows), group):
+            if not gather_part(slice(start, start + group)):
+                gather(slice(start, None), None)
+                return
 
     def sparse_pixels(self, ids: ViewIDs, band: slice[int, int, None]) -> np.ndarray | None:
         sample = self.sparse.get()
