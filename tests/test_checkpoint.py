@@ -659,3 +659,38 @@ def test_the_command_line_stops_and_resumes(tmp_path: Path, stop: signal.Signals
 
 if __name__ == "__main__":
     _killable_sirt(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+
+
+@pytest.mark.gpu
+def test_initialized_fista_keeps_checkpoint_volumes_in_public_axes(tmp_path: Path) -> None:
+    from tomojax.recon import FISTAConfig, fista
+
+    grid = tj.Grid(9, 7, 5, 1.2, 0.8, 0.7)
+    panel = tj.Detector(11, 9, 1.0, 0.9)
+    geometry = tj.LaminographyGeometry(grid, panel, np.arange(12) * 30.0, tilt=35)
+    rng = np.random.default_rng(907)
+    seed = rng.normal(size=grid.shape).astype(np.float32)
+    data = rng.normal(size=(12, 9, 11)).astype(np.float32)
+    path = tmp_path / "run"
+
+    def run(iterations: int, backend: str):
+        config = FISTAConfig(
+            iterations=iterations, backend=backend, tv_weight=0.02, lipschitz=80, stream=False
+        )
+        return np.asarray(fista(geometry, grid, panel, data, init_x=seed, config=config)[0])
+
+    run_reference = run(1, "jax")
+    with (
+        pytest.raises(Canceled),
+        checkpoint.checkpointing(path, described={}, operation="fista"),
+        progress.watch(_terminated_after(1)),
+    ):
+        run(4, "cuda")
+    with checkpoint.checkpointing(path, described={}, operation="fista"):
+        manifest = json.loads((path / "checkpoint.json").read_text())
+        entry = manifest["entries"]["solve-0"]
+        saved = np.load(path / entry["directory"] / "0.npy")
+        # A reader of an interrupted warm solve sees z, y, x, even on a cube.
+        np.testing.assert_allclose(saved, run_reference, atol=1e-5, rtol=2e-5)
+        resumed = run(4, "cuda")
+    np.testing.assert_array_equal(resumed, run(4, "cuda"))
