@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -56,12 +56,11 @@ impl Server {
                         });
                 }
             })?;
-        let mut server = Self {
+        let server = Self {
             port,
             tokens,
             file: None,
         };
-        server.file = server.publish().ok();
         Ok((server, Bridge::new(requests)))
     }
 
@@ -84,13 +83,24 @@ impl Server {
 
     /// Write `studio-<pid>.json` with the address and a token, readable by this account only,
     /// so the person's own tools (`tomojax-studio control`) find this Studio.
-    fn publish(&self) -> std::io::Result<PathBuf> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    pub(crate) fn publish(&mut self) -> Result<(), String> {
         let dir = connection_dir();
+        self.file = Some(self.write_record(&dir).map_err(|e| {
+            format!(
+                "Studio couldn't write the file that lets tomojax-studio control find this \
+                 window ({e}). Check that you can write to {}, then restart Studio.",
+                dir.display()
+            )
+        })?);
+        Ok(())
+    }
+
+    fn write_record(&self, dir: &Path) -> std::io::Result<PathBuf> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(&dir)?;
+            .create(dir)?;
         let path = dir.join(format!("studio-{}.json", std::process::id()));
         let record = json!({"url": self.url(), "token": self.issue()?, "pid": std::process::id()});
         let partial = path.with_extension("partial");
@@ -429,4 +439,34 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {}},
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Server;
+
+    /// Run in a child process, so its runtime folder can be one Studio can't write in.
+    #[test]
+    fn a_connection_file_studio_cannot_write_is_an_error_that_says_where() {
+        if std::env::var_os("TOMOJAX_TEST_RUNTIME").is_none() {
+            let root = tempfile::tempdir().unwrap();
+            let blocked = root.path().join("not-a-folder");
+            std::fs::write(&blocked, b"").unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "agent::http::tests::a_connection_file_studio_cannot_write_is_an_error_that_says_where",
+                ])
+                .env("TOMOJAX_TEST_RUNTIME", "1")
+                .env("XDG_RUNTIME_DIR", &blocked)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let (mut server, _bridge) = Server::start(std::sync::Arc::new(|| {})).unwrap();
+        let problem = server.publish().unwrap_err();
+        assert!(problem.contains("not-a-folder"), "{problem}");
+        assert!(problem.contains("restart Studio"), "{problem}");
+    }
 }

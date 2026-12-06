@@ -27,13 +27,17 @@ pub(crate) fn run(size: (f32, f32), scale: f32) -> i32 {
             }
         })
     };
-    let (server, bridge) = match Server::start(wake.clone()) {
+    let (mut server, bridge) = match Server::start(wake.clone()) {
         Ok(started) => started,
         Err(error) => {
             eprintln!("Studio could not listen for agents: {error}");
             return 1;
         }
     };
+    if let Err(problem) = server.publish() {
+        eprintln!("{problem}");
+        return 1;
+    }
     eprintln!(
         "TomoJAX Studio is running without a window. Agents connect at {}",
         server.url()

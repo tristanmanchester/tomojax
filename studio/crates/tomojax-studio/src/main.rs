@@ -190,13 +190,23 @@ fn main() {
     let wake = handle.clone();
     let agents = agent::Server::start(std::sync::Arc::new(move || wake.update(|_, _| {})));
     let (server, bridge) = match agents {
-        Ok((server, bridge)) => {
+        Ok((mut server, bridge)) => {
             let access = server.access();
-            handle.update(move |s: &mut AppState, _| s.asking.access = Some(access));
+            let published = server.publish();
+            handle.update(move |s: &mut AppState, _| {
+                s.asking.access = Some(access);
+                if let Err(problem) = published {
+                    s.model.error = Some(problem);
+                }
+            });
             (Some(server), Some(bridge))
         }
         Err(error) => {
-            eprintln!("Studio could not listen for agents: {error}");
+            let problem = format!(
+                "Studio couldn't listen for agents ({error}), so neither the agent panel nor \
+                 tomojax-studio control can reach this window. Restart Studio to try again."
+            );
+            handle.update(move |s: &mut AppState, _| s.model.error = Some(problem));
             (None, None)
         }
     };
