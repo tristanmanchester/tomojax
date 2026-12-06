@@ -167,7 +167,20 @@ class _Woodbury(NamedTuple):
         )
 
 
-type _LocalFactor = tuple[_Woodbury | _spline_solve.Factor, jax.Array, jax.Array | None, jax.Array]
+class _Independent(NamedTuple):
+    """Inverse of each view's local pose block when the prior has no links."""
+
+    inverse: jax.Array
+
+    def solve(self, rhs: jax.Array) -> jax.Array:
+        n, local, _ = self.inverse.shape
+        rows = rhs.reshape(n, local, -1)
+        return (self.inverse @ rows).reshape(rhs.shape)
+
+
+type _LocalFactor = tuple[
+    _Independent | _Woodbury | _spline_solve.Factor, jax.Array, jax.Array | None, jax.Array
+]
 type PoseFactor = tuple[_LocalFactor | None, jax.Array, jax.Array, jax.Array | None]
 # eval_shape preserves the factor's tuple tree and replaces its leaves with shapes.
 type FactorShape = tuple[jax.ShapeDtypeStruct | FactorShape | None, ...]
@@ -555,15 +568,22 @@ class MotionPrior:
 
     def _apply(self, m: PriorMatrices, p: jax.Array, w: jax.Array) -> jax.Array:
         local = p[: self.local_size]
-        jump = self._residual(m, self._laplacian(self._residual(m, local), w))
-        return jnp.concatenate([jump + m.rotation_precision * local, jnp.zeros(self.nglobal)])
+        result = m.rotation_precision * local
+        if not self.independent:
+            result = result + self._residual(m, self._laplacian(self._residual(m, local), w))
+        return jnp.concatenate([result, jnp.zeros(self.nglobal)])
 
     def _local_factor(
         self, m: PriorMatrices, blocks: jax.Array, w: jax.Array, *, innovation: bool = False
     ) -> _LocalFactor:
         blocks = blocks[:, : self.nlocal, : self.nlocal]
         blocks = blocks + jax.vmap(jnp.diag)(m.rotation_precision.reshape(self.n, self.nlocal))
-        if m.chain is None:
+        if self.independent and (not innovation or m.chain is None):
+            # The gauge and shared calibration still couple the views through
+            # the border below. A long implicit drift basis also constrains
+            # an innovation step inside the spline factor.
+            base = _Independent(_inverse(blocks))
+        elif m.chain is None:
             u = m.U[:, :0] if innovation else m.U
             tri = _Tridiagonal.build(blocks, w)
             base = _Woodbury.build(tri, u, self._laplacian(u, w))

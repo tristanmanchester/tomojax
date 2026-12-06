@@ -94,20 +94,27 @@ class EdgeFilter:
         self.ku = _kernel(smoothing * ratios[0])
         self.kv = _kernel(smoothing * ratios[1])
 
+    @staticmethod
+    def _smooth_axis(a: jax.Array, kernel: list[float], axis: int) -> jax.Array:
+        radius = len(kernel) // 2
+        width = a.shape[axis]
+        reach = min(radius, width - 1)
+        padding = [(0, 0)] * a.ndim
+        padding[axis] = (reach, reach)
+        padded = jnp.pad(a, padding)
+        weights = jnp.asarray(kernel[radius - reach : radius + reach + 1], a.dtype)
+
+        def add_tap(i: jax.Array, total: jax.Array) -> jax.Array:
+            neighbor = jax.lax.dynamic_slice_in_dim(padded, i, width, axis=axis)
+            return total + neighbor * weights[i]
+
+        # Long native-pixel filters occur inside several compiled projection
+        # passes. Bound the number of copies of their body in each program.
+        return jax.lax.fori_loop(0, len(weights), add_tap, jnp.zeros_like(a), unroll=8)
+
     def smooth(self, a: jax.Array) -> jax.Array:
         """Zero-extended separable Gaussian; symmetric, so its own transpose."""
-        for kernel, axis in ((self.ku, -1), (self.kv, -2)):
-            radius = len(kernel) // 2
-            width = a.shape[axis]
-            reach = min(radius, width - 1)
-            padding = [(0, 0)] * a.ndim
-            padding[axis] = (reach, reach)
-            padded = jnp.pad(a, padding)
-            a = jax.lax.full_like(a, 0)
-            for start, weight in enumerate(kernel[radius - reach : radius + reach + 1]):
-                neighbor = jax.lax.slice_in_dim(padded, start, start + width, axis=axis)
-                a = a + neighbor * weight
-        return a
+        return self._smooth_axis(self._smooth_axis(a, self.ku, -1), self.kv, -2)
 
     def forward(self, a: jax.Array, precision: jax.Array | np.ndarray) -> jax.Array:
         """H a."""

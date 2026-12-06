@@ -92,15 +92,20 @@ def _dense_constrained(h, constraints, rhs):
 
 
 @pytest.mark.parametrize("dofs", [2, 5])
-def test_global_pose_solves_match_dense_constrained_systems(dofs):
+@pytest.mark.parametrize("independent", [False, True])
+def test_global_pose_solves_match_dense_constrained_systems(dofs, independent):
     views, k = 37, dofs
     rng = np.random.default_rng(5)
     gauge = rng.normal(size=(k * views, 6))
     with jax.enable_x64(True):
-        prior = MotionPrior(views, gauge, knot_spacing=(10,) * k, delta=0.02)
+        prior = MotionPrior(
+            views, gauge, knot_spacing=(10,) * k, delta=0.02, independent=independent
+        )
         a = rng.normal(size=(views, k, k))
         blocks = np.einsum("nij,nkj->nik", a, a) + 0.5 * np.eye(k)
         w = rng.uniform(0.1, 2.0, (views - 1, k))  # one weight per link and column
+        if independent:
+            w.fill(0)
         rhs = rng.normal(size=k * views)
         f = np.zeros((k * views, k * views))
         for i in range(views):

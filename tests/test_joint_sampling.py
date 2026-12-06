@@ -262,6 +262,18 @@ def test_image_nodes_follow_the_magnified_corner_motion_and_each_acquisition():
     np.testing.assert_array_equal(cone, [0, 4, 8, 9, 13, 17])
 
 
+def test_equal_weight_image_nodes_represent_equal_numbers_of_exposures_per_orbit():
+    grid = tj.Grid(4, 4, 4, 1, 1, 1)
+    detector = tj.Detector(16, 16, 1, 1)
+    # The first half moves slowly enough to skip three views at a time.
+    # A two-view stride resolves both halves with the same exposure weight.
+    travel = np.r_[0, np.cumsum([0.24] * 6 + [0.46] * 5)]
+    poses = np.tile(np.eye(4), (len(travel), 1, 1))
+    poses[:, 0, 3] = travel
+    nodes = _fit.image_views(grid, detector, 1, poses, None, 0.0, _fit.ViewOrder(len(poses)))
+    np.testing.assert_array_equal(nodes, [0, 2, 4, 6, 8, 10, 11])
+
+
 def test_two_subpixel_steps_cannot_be_merged_across_an_unresolved_interval():
     grid = tj.Grid(4, 4, 4, 1, 1, 1)
     detector = tj.Detector(16, 16, 1, 1)

@@ -59,7 +59,8 @@ def image_views(
 ) -> NDArray[np.intp]:
     """Select actual exposures at one working pixel of projected corner travel.
 
-    Space the samples in accumulated detector displacement. Keep the two
+    Use a common exposure stride on each arc so equal-weight image observations
+    represent equal numbers of measured views, up to the final interval. Keep the two
     endpoints of every connected arc, both sides of each unresolved gap, and
     repeated exposures at stationary geometry.
     """
@@ -74,13 +75,13 @@ def image_views(
     selected: list[int] = []
     for group in np.split(np.arange(len(poses)), np.flatnonzero(breaks) + 1):
         arc = np.r_[0.0, np.cumsum(steps[group[:-1]])]
-        first = 0
-        selected.append(int(group[first]))
-        while first < len(group) - 1:
-            # Rounding an evenly spaced node can leave a gap wider than a pixel.
-            # Take the last actual exposure inside the resolved interval.
-            first = max(first + 1, int(np.searchsorted(arc, arc[first] + 1, side="right")) - 1)
-            selected.append(int(group[first]))
+        # The first exposure beyond each one-pixel window bounds the stride.
+        # Windows that reach the end of the arc impose no further restriction.
+        beyond = np.searchsorted(arc, arc + 1, side="right")
+        starts = np.flatnonzero(beyond < len(arc))
+        stride = max(1, int(np.min(beyond[starts] - starts - 1, initial=len(arc) - 1)))
+        selected.extend(group[:-1:stride].tolist())
+        selected.append(int(group[-1]))
     return np.asarray(selected, dtype=np.intp)
 
 
