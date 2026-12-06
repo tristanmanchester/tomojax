@@ -5,12 +5,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.signal.windows import tukey
+from scipy.stats import norm
 
 # Quadrature over the measured transverse spectrum, stratified by its power.
 SPECTRAL_SAMPLES = 192
 PATCH_SIDE = 144
+# Opposite-view matching, in survey pixels: the scale of the smooth projected mass removed before
+# matching, the pose error tolerated across an epipolar line, and the shifts along the line whose
+# correlation is the background for each depth.
+TEXTURE_SCALE = 8.0
+EPIPOLAR_BAND = 3
+BACKGROUND_SHIFTS = (-24, -17, -10, 10, 17, 24)
+# Probability of reporting material at some depth where there is none.
+FALSE_DEPTH_RATE = 1e-3
 
 
 @dataclass(frozen=True)
@@ -105,3 +114,72 @@ class PatchSpectrum:
         if not power.any():
             return np.array([-span, span]) / 2
         return np.interp([0.01, 0.99], np.cumsum(power) / power.sum(), z[field])
+
+
+def matched_depths(
+    frames: np.ndarray, panel: np.ndarray, v_over_u: float, span: float
+) -> tuple[float, float] | None:
+    """Return the depth interval where opposite views of the same material line up.
+
+    Mapping one view onto its opposite through the plane at depth zero leaves
+    material at depth z displaced by z times a fixed detector vector, along the
+    epipolar line. Material at depth z makes the two views correlate more at
+    that lag than at nearby lags along the line, whether its texture is fine or
+    coarse. The aliases of periodic texture move with the viewing angle and
+    raise every lag alike. Depths are in survey detector pixels; None means no
+    depth stands out from the background.
+    """
+    _, rows, columns = frames.shape
+    azimuth = np.arctan2(panel[:, 0, 1], panel[:, 0, 0])
+    turn = np.angle(np.exp(1j * (azimuth[None, :] - azimuth[:, None] - np.pi)))
+    partner = np.argmin(abs(turn), axis=1)
+    pairs = sorted({(min(i, j), max(i, j)) for i, j in enumerate(partner) if i != j})
+    if len(pairs) < 3:
+        return None
+    texture = frames - gaussian_filter(frames, (0, TEXTURE_SCALE, TEXTURE_SCALE))
+    window = tukey(rows, 0.3)[:, None] * tukey(columns, 0.3)[None]
+    y, x = np.mgrid[:rows, :columns].astype(float)
+    detector = np.stack((x - (columns - 1) / 2, (y - (rows - 1) / 2) * v_over_u)).reshape(2, -1)
+    depth = np.arange(-np.floor(span / 2), np.floor(span / 2) + 1)
+    shape = (2 * rows, 2 * columns)
+    excess = np.empty((len(pairs), len(depth)))
+    outside = np.zeros(len(depth), bool)
+    for n, (i, j) in enumerate(pairs):
+        plane = panel[j, :, :2] @ np.linalg.inv(panel[i, :, :2])
+        shift = panel[j, :, 3] - plane @ panel[i, :, 3]
+        step = np.linalg.solve(plane, panel[j, :, 2] - plane @ panel[i, :, 2])
+        u, v = plane @ detector + shift[:, None]
+        coordinates = [v / v_over_u + (rows - 1) / 2, u + (columns - 1) / 2]
+        moved = map_coordinates(texture[j], coordinates, order=1).reshape(rows, columns)
+        first, second = texture[i] * window, moved * window
+        spectrum = np.conj(np.fft.rfft2(first, shape)) * np.fft.rfft2(second, shape)
+        correlation = np.fft.fftshift(np.fft.irfft2(spectrum, shape))
+        correlation /= np.sqrt(np.sum(first**2) * np.sum(second**2)) or 1.0
+        # Lags in (row, column) pixels: along the epipolar line, shifted along it for the
+        # background, and spread across it by the tolerated pose error.
+        along = np.array([step[1] / v_over_u, step[0]])
+        unit = along / np.linalg.norm(along)
+        across = np.array([-unit[1], unit[0]])
+        shifts = np.array((0, *BACKGROUND_SHIFTS))
+        band = np.arange(-EPIPOLAR_BAND, EPIPOLAR_BAND + 1)
+        lag = (
+            depth[None, None, :, None] * along[:, None, None, None]
+            + shifts[None, :, None, None] * unit[:, None, None, None]
+            + band[None, None, None, :] * across[:, None, None, None]
+        )
+        # Compare lines only at depths where all of them lie inside the correlation.
+        outside |= np.any(abs(lag) > np.array(shape)[:, None, None, None] / 2 - 1, axis=(0, 1, 3))
+        values = map_coordinates(
+            correlation, lag + np.array(shape)[:, None, None, None] / 2, order=1
+        )
+        lines = values.max(axis=-1)
+        excess[n] = lines[0] - np.median(lines[1:], axis=0)
+    depth, excess = depth[~outside], excess[:, ~outside]
+    spread = excess.std(axis=0, ddof=1)
+    score = excess.mean(axis=0) / np.where(spread > 0, spread, np.inf)
+    # Neighbouring pairs see nearly the same views, so the scores of the depths,
+    # most of them empty, calibrate the background instead of the pair count.
+    middle = np.median(score)
+    scale = 1.4826 * np.median(abs(score - middle))
+    found = depth[score - middle > norm.isf(FALSE_DEPTH_RATE / len(depth)) * scale]
+    return (float(found.min()), float(found.max())) if len(found) else None

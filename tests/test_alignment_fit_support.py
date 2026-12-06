@@ -157,3 +157,62 @@ def test_separated_line_textures_report_the_unobservable_layer_motion():
     )
     # Detector noise and finite sampling perturb the measured wire directions.
     assert abs(offset) * np.sqrt(np.mean(np.sum(motion**2, axis=1))) < 0.01
+
+
+def sheets(layers, *, views=72, tilt=35.0, seed=3):
+    """Analytic projections of laterally infinite sheets, each a texture function at a height."""
+    detector = tj.Detector(128, 96, 1, 1)
+    geometry = tj.LaminographyGeometry(
+        tj.Grid(128, 128, 96, 1, 1, 1), detector, np.arange(views) * 360 / views, tilt=tilt
+    )
+    poses = np.array([geometry.pose_matrix(i) for i in range(views)])[:, [0, 2]]
+    v, u = np.indices((detector.nv, detector.nu))
+    uv = np.stack((u - (detector.nu - 1) / 2, v - (detector.nv - 1) / 2)).reshape(2, -1)
+    frames = np.zeros((views, detector.nv, detector.nu))
+    for k, pose in enumerate(poses):
+        for height, texture in layers:
+            x, y = np.linalg.solve(pose[:, :2], uv - pose[:, 2:3] * height - pose[:, 3:4])
+            frames[k] += texture(x, y).reshape(detector.nv, detector.nu)
+    frames += np.random.default_rng(seed).normal(0, 0.02, frames.shape)
+    return frames, poses, geometry
+
+
+def waves(seed, count, low, high, amplitude=1.0):
+    """A sum of plane waves with random directions and wavenumbers in [low, high] per pixel."""
+    rng = np.random.default_rng(seed)
+    angle = rng.uniform(0, np.pi, count)
+    number = rng.uniform(low, high, count)
+    phase = rng.uniform(0, 2 * np.pi, count)
+    k = number[:, None] * np.column_stack((np.cos(angle), np.sin(angle)))
+    return (
+        lambda x, y: amplitude
+        * np.cos(np.outer(x, k[:, 0]) + np.outer(y, k[:, 1]) + phase).sum(axis=1)
+        / np.sqrt(count)
+    )
+
+
+def test_a_periodic_sheet_keeps_a_thin_working_grid():
+    # A lattice matches itself at many lags between opposite views. Only its
+    # own layer, 6 pixels above the center, holds material.
+    def lattice(x, y):
+        return np.cos(2 * np.pi * x / 5) + np.cos(2 * np.pi * y / 5)
+
+    frames, _, geometry = sheets([(6.0, lattice)])
+    work = tj.align(tj.Scan(frames.astype(np.float32), geometry), config=FIT).grid
+    assert work is not None
+    low = grid_volume_origin(work)[2] - work.vz / 2
+    assert low <= 6 <= low + work.nz * work.vz
+    assert work.nz * work.vz < 30
+
+
+def test_working_grid_reaches_smooth_material_far_from_the_textured_layer():
+    # A dense smooth disc 40 pixels below a finely textured sheet has texture
+    # only at its rim, too little power for the texture spectra to place it.
+    def disc(x, y):
+        return 3.0 * (x**2 + y**2 < 20**2)
+
+    frames, _, geometry = sheets([(0.0, waves(1, 40, 0.5, 1.0)), (-40.0, disc)])
+    work = tj.align(tj.Scan(frames.astype(np.float32), geometry), config=FIT).grid
+    assert work is not None
+    low = grid_volume_origin(work)[2] - work.vz / 2
+    assert low <= -40 <= low + work.nz * work.vz

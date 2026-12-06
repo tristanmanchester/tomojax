@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The laminography joint fit's survey now also finds material where views half a turn apart line up, so the working grid holds smooth material whose edges lie far from the textured layer, such as a large bubble. On Diamond K11 scan 54013, a ruby sphere beside a bubble, a free tilt fit lands at −35.17° for an instrument value of −35.2° (it drifted to −37.2°), and the bubble's edge no longer doubles. A deeper grid keeps the same number of depth samples, so the default fit takes 185 s against 163 s before. Thin samples such as the K11 TEM grid keep their grids.
 - Joint alignment damps each step's image solve by the ratio of noise variance to signal power without changing the objective. Laminography tilt fits that start 2° too high no longer stall at the edges of the field and converge within 0.05° of the true tilt.
 - Iterative reconstructions with the default cylinder exterior keep the coarse exterior fit in memory for the session and reuse it on later solves of the same pixels and geometry (such as repeated `tj.reconstruct` calls, Studio trials, or worker requests). On the three-orbit walnut on one Blackwell GPU, the exterior adds 4.5 s to the first solve and 2.2 s to later ones, instead of 6.4 s to each.
 - When Studio cannot read a project's agent conversation file (`conversation.json`), it moves the file aside as `conversation.unreadable.json` instead of overwriting it and opens a fresh conversation with a note naming where the earlier file was kept; if the file cannot be moved, the panel says so and leaves the file untouched.

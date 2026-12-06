@@ -11,7 +11,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 from tomojax.geometry import Detector, Grid, grid_volume_origin
 from tomojax.geometry.coverage import detector_axes, full_rotation
 
-from .depth_profile import PatchSpectrum
+from .depth_profile import PatchSpectrum, matched_depths
 from .depth_shear import DepthReference, depth_reference
 
 
@@ -122,6 +122,7 @@ def _working_grid(
     max_voxels: int,
     radius: float,
     bounds: tuple[float, float],
+    textured: float,
     axial: float,
     origin: np.ndarray,
 ) -> Grid:
@@ -131,7 +132,9 @@ def _working_grid(
     # row pitch and its lateral extent at the available detector resolution.
     footprint = binning * max(native.du, native.dv)
     lateral = max(footprint, 2 * radius / resolution)
-    dz = max(footprint, binning * native.dv / axial)
+    # Keep the depth samples that resolve the textured layer and spread them
+    # over any smooth material found beyond it.
+    dz = max(footprint, binning * native.dv / axial) * max(1.0, (bounds[1] - bounds[0]) / textured)
     nx = 2 * math.ceil(radius / lateral) + 5
     bottom = math.floor(bounds[0] / dz - 0.5)
     top = math.ceil(bounds[1] / dz + 0.5)
@@ -207,6 +210,12 @@ def measure_support(
     middle, half = mass_interval(frames, panel, aspect)
     if half:
         low, high = min(low, middle - half), max(high, middle + half)
+    # Texture spectra miss smooth material whose edges lie far from the central
+    # layer, such as the walls of a bubble. Opposite views locate them directly.
+    textured = (high - low) * pitch
+    matched = matched_depths(frames, panel, aspect, span)
+    if matched is not None:
+        low, high = min(low, matched[0]), max(high, matched[1])
     radius = (
         max(
             np.max(
@@ -225,6 +234,7 @@ def measure_support(
         max_voxels,
         radius,
         (low * pitch, high * pitch),
+        textured,
         float(np.median(axial)),
         origin,
     )
