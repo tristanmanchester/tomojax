@@ -15,7 +15,7 @@ def test_step_records_the_raw_pose_proposal_before_line_search_scaling(monkeypat
     n = 60
     image, state = jnp.ones(1), jnp.zeros(2 * n)
     level = object.__new__(_solver._Level)
-    level.lam, level.precision, level.image_tolerance = 0, None, 0.03
+    level.lam, level.precision, level.image_tolerance, level.noise = 0, None, 0.03, 0.0
     # The level's volumes as one-voxel arrays; the step holds the solution the Schur solve wrote.
     level.stacks = {name: jnp.ones(1) for name in ("invdiag", "step")}
     level.stacks |= {"r": None, "factor": None, "free": jnp.ones(1, bool)}

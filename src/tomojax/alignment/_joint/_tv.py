@@ -79,16 +79,30 @@ def inverse(
     d: jax.Array | None,
     dd: jax.Array,
     floor: jax.Array,
+    wiener: jax.Array | float,
     lm: float,
     *,
     lam: float,
     scales: tuple[float, float, float],
 ) -> jax.Array:
     """Inverse diagonal of the damped data and TV normal matrix."""
-    value = dd + jnp.asarray(lm, dtype=np.float32) * jnp.maximum(dd, floor)
+    value = dd + jnp.asarray(lm, dtype=np.float32) * jnp.maximum(dd, floor) + wiener
     if d is not None:
         value = value + np.float32(lam) * diagonal(d, scales)
     return 1 / jnp.maximum(value, np.float32(1e-8))
+
+
+@jax.jit
+def wiener(x: jax.Array, noise: float) -> jax.Array:
+    """Step damping: the noise variance over the mean square of the positive voxels.
+
+    A Gauss-Newton step damped by it treats each voxel as a Wiener prior of the
+    object's signal power: a voxel the data barely see moves no further than that
+    signal could reach. The objective has no such term, so its minimum is unchanged.
+    """
+    positive = x > 0
+    power = jnp.sum(jnp.where(positive, x * x, 0), dtype=F64) / jnp.maximum(jnp.sum(positive), 1)
+    return (noise**2 / power).astype(np.float32)
 
 
 def dot(a: jax.Array, b: jax.Array) -> jax.Array:
