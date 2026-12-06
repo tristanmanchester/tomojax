@@ -248,7 +248,9 @@ impl Profile {
         &self.ssh
     }
 
-    pub(super) fn worker_args(&self) -> Vec<String> {
+    /// The worker's arguments. A Slurm connection without a session command asks for one
+    /// sized from the partitions it found; before it has looked, for one modest core.
+    pub(super) fn worker_args(&self) -> Result<Vec<String>, Failure> {
         let jobs = self
             .jobs
             .unwrap_or(if self.ssh.is_empty() {
@@ -264,19 +266,27 @@ impl Profile {
             "--idle-exit".into(),
             "120".into(),
         ];
-        let session = self.session.clone().or_else(|| {
-            if jobs != "slurm" {
-                return None;
+        let session = match (&self.session, &self.site) {
+            (Some(session), _) => Some(session.clone()),
+            (None, _) if jobs != "slurm" => None,
+            (None, Some(site)) if site.partitions.is_some() => {
+                let request = site
+                    .interactive_session()
+                    .map(|r| r.arguments())
+                    .and_then(|args| {
+                        shlex::try_join(args.iter().map(String::as_str))
+                            .map_err(std::io::Error::other)
+                    })
+                    .map_err(|e| {
+                        Failure::blocked(format!(
+                            "Studio couldn't choose what to ask Slurm for to run the session: \
+                             {e} Set the session command in the connection's settings."
+                        ))
+                    })?;
+                Some(format!("srun --unbuffered {request}"))
             }
-            let request = self
-                .site
-                .as_ref()
-                .and_then(|site| site.interactive_session().ok())
-                .map(|r| r.arguments())
-                .and_then(|args| shlex::try_join(args.iter().map(String::as_str)).ok())
-                .unwrap_or_else(|| "--cpus-per-task=1 --mem=2048M".into());
-            Some(format!("srun --unbuffered {request}"))
-        });
+            (None, _) => Some("srun --unbuffered --cpus-per-task=1 --mem=2048M".into()),
+        };
         for (flag, value) in [
             ("--sbatch", &self.sbatch),
             ("--session", &session),
@@ -287,13 +297,35 @@ impl Profile {
                 args.extend([flag.to_owned(), value.clone()]);
             }
         }
-        args
+        Ok(args)
     }
 }
 
 #[cfg(test)]
 mod session_tests {
     use super::Profile;
+
+    #[test]
+    fn a_slurm_session_studio_cannot_size_is_an_error_that_says_what_to_set() {
+        let profile = |site: serde_json::Value| -> Profile {
+            serde_json::from_value(
+                serde_json::json!({"ssh": ["host"], "jobs": "slurm", "site": site}),
+            )
+            .unwrap()
+        };
+        let error = profile(serde_json::json!({"partitions": []}))
+            .worker_args()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no Slurm partition"), "{error}");
+        assert!(error.contains("Set the session command"), "{error}");
+        // Before Studio has looked at the partitions, the session asks for one core.
+        let args = profile(serde_json::json!({})).worker_args().unwrap();
+        assert!(
+            args.contains(&"srun --unbuffered --cpus-per-task=1 --mem=2048M".to_owned()),
+            "{args:?}"
+        );
+    }
 
     #[test]
     fn a_connection_names_its_launcher_and_session_command() {

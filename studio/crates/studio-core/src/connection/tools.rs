@@ -4,7 +4,7 @@
 //! tool fails with `LoginNeeded` and Studio asks the person to log in.
 use super::{
     Failure, Profile,
-    command::{self, Route, quote},
+    command::{self, Output, Route, quote},
 };
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -121,16 +121,14 @@ if command -v quota >/dev/null 2>&1; then
 fi
 printf '{"uv":"%s","uv_module":%s,"python3":"%s","home":"%s","home_device":"%s","home_free_kib":"%s"}\n' "$uv" "$module" "$python" "$HOME" "$home" "$avail"
 "#;
-    let parse = |out: &str| -> Value {
-        out.lines()
-            .rev()
-            .find_map(|l| serde_json::from_str(l).ok())
-            .unwrap_or(Value::Null)
+    let hop = |depth: usize| -> Result<Value, Failure> {
+        let output = shell(route, depth, probe.into(), Duration::from_secs(60))?;
+        probe_report(&output, &profile.hops()[depth - 1])
     };
-    let first = parse(&shell(route, 1, probe.into(), Duration::from_secs(60))?.out);
+    let first = hop(1)?;
     let depth = profile.hops().len();
     let shared = if depth > 1 {
-        let last = parse(&shell(route, depth, probe.into(), Duration::from_secs(60))?.out);
+        let last = hop(depth)?;
         json!(first["home_device"] == last["home_device"] && first["home"] == last["home"])
     } else {
         json!(true)
@@ -138,6 +136,29 @@ printf '{"uv":"%s","uv_module":%s,"python3":"%s","home":"%s","home_device":"%s",
     let mut report = first;
     report["home_shared_with_data_host"] = shared;
     Ok(report)
+}
+
+/// The report a host's install probe printed last, or why there is none.
+fn probe_report(output: &Output, host: &str) -> Result<Value, Failure> {
+    output
+        .out
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok().filter(Value::is_object))
+        .ok_or_else(|| {
+            let errors = remote_errors(&output.err);
+            let said: Vec<&str> = errors.lines().rev().take(4).collect();
+            let said = said.into_iter().rev().collect::<Vec<_>>().join(" ");
+            let said = if said.is_empty() {
+                String::new()
+            } else {
+                format!(" It said: {said}")
+            };
+            Failure::blocked(format!(
+                "Studio couldn't find out what {host} has for installing TomoJAX.{said} \
+                 Check that you can log in to {host} and run commands there, then try again."
+            ))
+        })
 }
 
 /// Queue a job that imports TomoJAX on a compute node and lists its devices, wait for it,
@@ -215,4 +236,26 @@ sacct -n -X -j "$id" -o State,Elapsed,NodeList 2>/dev/null | head -n 1 >&2
         None => result["output"] = json!(tail(&output.out)),
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_whose_install_probe_prints_no_report_is_an_error_naming_it() {
+        let output = |out: &str, err: &str| Output {
+            success: true,
+            code: Some(0),
+            out: out.into(),
+            err: err.into(),
+        };
+        let error = probe_report(&output("", "bash: df: command not found\n"), "beamline")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("beamline"), "{error}");
+        assert!(error.contains("df: command not found"), "{error}");
+        let report = probe_report(&output("motd\n{\"home\":\"/home/a\"}\n", ""), "b").unwrap();
+        assert_eq!(report["home"], "/home/a");
+    }
 }

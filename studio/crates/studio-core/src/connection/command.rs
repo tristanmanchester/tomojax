@@ -273,11 +273,11 @@ impl<'a> Route<'a> {
         cmd
     }
 
-    pub fn worker(&self, profile: &Profile, program: &str) -> Command {
+    pub fn worker(&self, profile: &Profile, program: &str) -> Result<Command, Failure> {
         let mut args = vec![program.to_string()];
-        args.extend(profile.worker_args());
+        args.extend(profile.worker_args()?);
         let exec = format!("LC_ALL=C exec {}", shell_command(&args));
-        self.command(self.hops.len(), exec, true)
+        Ok(self.command(self.hops.len(), exec, true))
     }
 
     /// Run `script` on hop `depth` (1 is the first host) without a login prompt. SSH's own

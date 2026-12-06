@@ -258,10 +258,10 @@ pub fn connect(
     }
     let program = executable(&profile)?;
     let mut command = if let Some(route) = &route {
-        route.worker(&profile, &program)
+        route.worker(&profile, &program)?
     } else {
         let mut cmd = Command::new(program);
-        cmd.args(profile.worker_args());
+        cmd.args(profile.worker_args()?);
         cmd
     };
     match stream::session(
