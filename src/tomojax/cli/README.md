@@ -131,7 +131,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
 - `align`: estimate the named geometry corrections with `tj.align`, on top of the poses saved in
   the input unless `--no-apply-poses`. On an unposed, unrolled, well-sampled axial parallel scan,
   `--fit center` measures the rotation center directly across the detector width from the half-turn
-  sinogram or the strip shared by opposing views of a full turn without writing a working image; pass `--method joint` (or `--grid`,
+  sinogram or the strip shared by opposing views of a full turn (recording `agreement` and warning
+  below 0.5, as when a laminography scan is opened as parallel) without writing a working image; pass `--method joint` (or `--grid`,
   `--region`, `--config`, or a joint solver option) for a joint image-and-center fit, which starts
   from the measured center. For cone data, `--fit center` fits detector-u and detector-v jointly;
   `--fit translations tilt roll` adds shared setup angles to per-view shifts, and

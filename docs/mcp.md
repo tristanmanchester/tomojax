@@ -123,7 +123,7 @@ tomojax-studio://<project>/run/<run id>
 
 A result's key comes from the scan as it was read, the settings of every step that made it, and how much of the scan it covers, so the same result made again has the same key. `plane`, `slice` and `window` are optional. A link opens through `studio_open` or `tomojax-studio control open`; Studio does not register itself with the desktop to open these links from other programs.
 
-The server listens on 127.0.0.1 only and answers a request only when it carries a bearer token Studio issued. Studio writes the address and a token to `studio-<pid>.json` in your runtime directory (`$XDG_RUNTIME_DIR/tomojax` on Linux), readable by your account alone, and removes the file when it closes. Requests from web pages are refused.
+The server listens on 127.0.0.1 only and answers a request only when it carries a bearer token Studio issued. Studio writes the address and a token to `studio-<pid>.json` in your runtime directory (`$XDG_RUNTIME_DIR/tomojax` on Linux), readable by your account alone, and removes the file when it closes. If Studio cannot listen for agent requests or write that file, the window reports the error (and `--no-window` exits, because agents need the file to reach it). Requests from web pages are refused.
 
 From a shell, `tomojax-studio control` calls the same tools on the newest running Studio:
 
@@ -140,7 +140,7 @@ tomojax-studio control open '{"link":"tomojax-studio://…/result/…?plane=axia
 
 ### The agent panel
 
-**Ask about this** in Studio's top bar opens the agent panel beside the page, with what the page shows already named in the message box. The panel holds one conversation per project with your own Claude Code or Codex. Studio starts the program you have installed, on your own sign-in, and keeps the conversation in the project's `agent` folder, so it carries on when the project opens again. **New conversation** starts afresh.
+**Ask about this** in Studio's top bar opens the agent panel beside the page, with what the page shows already named in the message box. The panel holds one conversation per project with your own Claude Code or Codex. Studio starts the program you have installed, on your own sign-in, and keeps the conversation in the project's `agent` folder, so it carries on when the project opens again. If Studio cannot read `conversation.json`, it moves the file aside as `conversation.unreadable.json` instead of overwriting it and opens a fresh conversation with a note naming the kept file; if the file cannot be moved, the panel reports the error and leaves the file untouched. **New conversation** starts afresh.
 
 The agent in the panel has Studio's window tools and nothing else: it cannot run commands, read or change files, or use other MCP servers. Claude Code runs with no tools of its own, none of your settings, hooks or servers, and its permission requests answered by Studio, which allows only Studio's tools. Codex runs in a read-only sandbox with its shell tool off, and Studio declines every command or file change it asks to make. Reading the window, listing the project, opening a link, waiting and taking a picture run straight away. An action in the window (a click, typing, a key) waits in the panel for **Approve** or **Decline**, and **Approve every action in this conversation** stops asking until the conversation ends.
 

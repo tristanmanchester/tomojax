@@ -629,7 +629,10 @@ def reconstruct(
     those continued rows (skipped when the detector edges are zero or no
     extended rays miss the grid), scaled by one gain per fitted volume (one for
     a coupled cone-beam fit, and one per plane where axial planes are fitted
-    independently, so a slice trial matches the whole volume). Before projecting
+    independently, so a slice trial matches the whole volume). TomoJAX keeps
+    that coarse fit in memory for the session and reuses it on later solves of
+    the same pixels and geometry, refitting automatically if the pixels or
+    geometry change. Before projecting
     that exterior onto the measured rays, TomoJAX
     averages the exterior attenuation in-plane at the angular resolution set by
     the fitted view spacing, preventing coarse-fit lattice artifacts on
@@ -951,9 +954,12 @@ def align(
     stationary detector structure, and linear flat-field drift. On a full turn
     (including offset-detector half-acquisition), it matches angular contrast
     across opposing view pairs on their shared detector strip (falling back to half-turn focus if no
-    positive-margin peak is found), and expands a detector-derived grid out to
-    the far detector edge while keeping it centered on the axis. Both direct
-    paths leave ``result.image`` and ``result.grid`` as None.
+    positive-margin peak is found), records how well rays half a turn apart
+    agree at the fitted center as ``agreement`` (close to 1 on a parallel turn,
+    warning below 0.5 that the center does not describe the scan, as when a
+    laminography scan is declared parallel), and expands a detector-derived
+    grid out to the far detector edge while keeping it centered on the axis.
+    Both direct paths leave ``result.image`` and ``result.grid`` as None.
 
     Passing ``method="joint"``, ``grid``, ``region``, ``config``, any joint
     solver keyword, a multi-parameter ``fit`` or another geometry runs the
@@ -1046,8 +1052,9 @@ def align(
         (``info["method"] == "sinogram-focus"``) and ``method="opposite-views"``
         leave ``image`` and ``grid`` as None and record their diagnostics in
         ``info["diagnostics"]`` (``focus_px``, ``binning``, ``views``, ``pairs``
-        for half-turn focus, or ``estimator``, ``pairs``, ``rows``, and
-        ``overlap_px`` and ``agreement`` for full-turn opposing-ray correlation;
+        for half-turn focus, or ``estimator``, ``pairs``, ``rows``,
+        ``overlap_px``, and ``agreement`` for full-turn opposing-ray
+        correlation (warning when ``agreement`` is below 0.5);
         per-pair constraints and consistency statistics for
         ``opposite-views``). Joint fits record resolved settings in
         ``info["config"]``, convergence diagnostics in ``info["report"]``,

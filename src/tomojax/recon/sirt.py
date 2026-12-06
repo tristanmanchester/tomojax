@@ -86,7 +86,8 @@ class SIRTConfig:
     exterior : {"cylinder", "zero"}, optional
         Model for material beyond the detector in tj.reconstruct.
         "cylinder" estimates the exterior contribution from
-        a coarse fit to cylinder-continued detector rows and subtracts it before
+        a coarse fit to cylinder-continued detector rows (reused by later solves
+        of the same pixels and geometry in the session) and subtracts it before
         the solve; "zero" fits the measured data directly. An analytic warm start
         uses the same setting. Direct sirt() calls fit supplied data as given.
         Default is 'cylinder'.

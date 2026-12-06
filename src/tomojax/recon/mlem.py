@@ -106,10 +106,11 @@ class MLEMConfig:
     exterior : {"cylinder", "zero"}, optional
         Model for material beyond the detector in tj.reconstruct.
         "cylinder" estimates the nonnegative exterior
-        contribution from a coarse fit to cylinder-continued detector rows and
-        adds it to the predicted counts in each update; "zero" fits the measured
-        data directly. An analytic warm start uses the same setting. Direct
-        mlem() calls fit supplied data as given. Default is 'cylinder'.
+        contribution from a coarse fit to cylinder-continued detector rows
+        (reused by later solves of the same pixels and geometry in the session)
+        and adds it to the predicted counts in each update; "zero" fits the
+        measured data directly. An analytic warm start uses the same setting.
+        Direct mlem() calls fit supplied data as given. Default is 'cylinder'.
     iterations : int, optional
         Maximum number of solver updates. For SIRT and MLEM, an update is a complete
         subset sweep. Default is 50.

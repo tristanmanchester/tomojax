@@ -247,7 +247,10 @@ The numerical primitives fit the data they receive, and `tj.reconstruct` handles
 
 For iterative reconstruction, a coarse 20-iteration fit to the completed rows
 estimates the exterior contribution to each measured ray (skipped when the
-detector edges are zero or every extended ray intersects the grid). One gain per
+detector edges are zero or every extended ray intersects the grid). TomoJAX
+keeps that coarse fit in memory for the session and reuses it on later solves
+of the same pixels and geometry, refitting automatically if the pixels or
+geometry change. One gain per
 fitted volume scales that estimate to the attenuation measured on the continued
 rays (one for a coupled cone-beam fit, and one per plane where axial planes are
 fitted independently, so a trial on a few planes matches the whole volume). With
