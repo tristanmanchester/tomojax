@@ -168,9 +168,9 @@ def copy_to_host(
         else:
             # Any packing done by get() belongs to this copy, not CuPy's shared pool.
             with cp.cuda.using_allocator(None):
-                for window in _copy_windows(
-                    target.shape, max(source.dtype.itemsize, target.itemsize)
-                ):
+                # The downloaded tile stays alive while NumPy casts it for pwrite.
+                tile_bytes = source.dtype.itemsize + (0 if same_dtype else target.itemsize)
+                for window in _copy_windows(target.shape, tile_bytes):
                     part = source[window]
                     temporary = np.empty(part.shape, source.dtype)
                     part.get(out=temporary, blocking=True)
