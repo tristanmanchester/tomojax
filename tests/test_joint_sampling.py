@@ -247,6 +247,38 @@ def test_image_prior_uses_the_rolled_and_cropped_detector_footprint():
     np.testing.assert_allclose(weight[:, 2, 2], [0, 0, 1, 0, 0], atol=1e-6)
 
 
+def test_image_nodes_follow_the_magnified_corner_motion_and_each_acquisition():
+    grid = tj.Grid(4, 4, 4, 1, 1, 1)
+    detector = tj.Detector(16, 16, 1, 1)
+    at = np.tile(np.arange(9), 2)
+    order = _fit.ViewOrder(len(at), at)
+    poses = np.tile(np.eye(4), (len(at), 1, 1))
+    poses[:, 0, 3] = at / 8
+    flat = _fit.image_cells(grid, detector, 1, poses, None, 0.0, order)
+    np.testing.assert_array_equal(flat, [0, 1, 8, 9, 10, 17, 18])
+    # Source y=-12, closest box face y=-2: projection magnifies the motion 20/10.
+    frame = [[0, 8, 0], [1, 0, 0], [0, 0, 1], [0, -12, 0]]
+    cone = _fit.image_cells(grid, detector, 1, poses, np.tile(frame, (len(at), 1, 1)), 0.0, order)
+    np.testing.assert_array_equal(cone, [0, 1, 4, 7, 8, 9, 10, 13, 16, 17, 18])
+
+
+@pytest.mark.slow
+def test_angular_sampling_still_fits_a_jump_between_image_nodes():
+    grid, detector, n = tj.Grid(12, 12, 6, 1, 1, 1), tj.Detector(18, 8, 1, 1), 256
+    geometry = tj.ParallelGeometry(grid, detector, np.linspace(0, 180, n, endpoint=False))
+    z, y, x = np.indices(grid.shape)
+    volume = np.exp(-((x - 3.4) ** 2 + (y - 7.1) ** 2 + (z - 1.8) ** 2) / 3).astype(np.float32)
+    nominal = np.asarray(stack_view_poses(geometry, n))
+    scan = tj.Scan(np.zeros((n, 8, 18), np.float32), geometry)
+    shifts = np.zeros((n, 6))
+    shifts[1, 3] = 0.8
+    data = np.asarray(tj.project(scan.with_poses(shifts).geometry, volume))
+    _, _, table, info = _fit.fit_poses(data, nominal, grid, detector)
+    assert table is not None and info["image_view_count"] < n
+    assert info["measured_poses"] is not None and info["measured_poses"]["steps"]
+    assert table[1, 3] - 0.5 * (table[0, 3] + table[2, 3]) == pytest.approx(0.8, abs=0.12)
+
+
 def test_row_fitted_input_reads_each_row_once_across_detector_blocks_and_noise_windows():
     from tomojax.core.projections import ProjectionSource
 
@@ -268,3 +300,46 @@ def test_row_fitted_input_reads_each_row_once_across_detector_blocks_and_noise_w
     for (values, weights), (want, mask) in zip(actual, expected, strict=True):
         np.testing.assert_array_equal(values, want)
         np.testing.assert_array_equal(weights, mask)
+
+
+def test_cell_predictions_follow_irregular_times_and_account_for_missing_rays():
+    times = np.array([3, 4, 6, 9, 13])
+    data = np.broadcast_to((1 + 0.3 * times)[:, None, None], (5, 1, 5)).copy()
+    precision = np.full(data.shape, 0.45, np.float32)
+    precision[2, 0, 1] = 0  # Bracketed missing central ray.
+    precision[[0, 1, 3, 4], 0, 2] = 0  # Only the measured node.
+    precision[[0, 1, 2, 4], 0, 3] = 0  # A single off-node ray cannot establish a slope.
+    data[2, 0, 4] += 12  # Inconsistent with a locally linear angular projection.
+    value, weight = _fit.angular_observations(data, precision, np.array([0, 5]), times, 0.01)
+    np.testing.assert_allclose(value[0, 0, :3], 2.8, atol=2e-7, rtol=0)
+    assert 0 < weight[0, 0, 1] < weight[0, 0, 0]
+    assert weight[0, 0, 2] == pytest.approx(0.45 / 5)
+    assert weight[0, 0, 3] == 0
+    assert weight[0, 0, 4] < 0.001 * weight[0, 0, 0]
+
+
+@pytest.mark.slow
+def test_grouped_cone_fit_recovers_a_shared_horizontal_center_without_local_poses():
+    from tomojax.alignment._integration import cone_frames  # check-public-imports: allow-private
+
+    grid = tj.Grid(8, 8, 6, 0.8, 0.8, 1.1)
+    detector = tj.Detector(23, 18, 0.9, 1.2)
+    angles = np.linspace(0, 360, 360, endpoint=False)
+    geometry = tj.ConeGeometry(grid, detector, angles, tj.ConeBeam(40, 65), tilt=16)
+    measured = replace(geometry, detector=replace(detector, center=(0.25, -0.2)))
+    z, y, x = np.indices(grid.shape)
+    volume = np.exp(-((x - 2.8) ** 2 + (y - 4.1) ** 2 + (z - 2.3) ** 2) / 3.3).astype(np.float32)
+    data = np.asarray(tj.project(measured, volume))
+    _, _, local, info = _fit.fit_poses(
+        data,
+        stack_view_poses(geometry, len(angles)),
+        grid,
+        detector,
+        fit="center",
+        frames=cone_frames(geometry),
+        keep_grid=True,
+    )
+    assert local is None and info["image_view_count"] < len(angles)
+    center = info["calibration"]["center"]
+    assert isinstance(center, tuple)
+    assert center[0] == pytest.approx(0.25 / detector.du, abs=0.01)

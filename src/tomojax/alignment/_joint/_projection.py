@@ -395,7 +395,7 @@ class Projection:
         self.grid, self.detector = grid, detector
         self.column_attenuation, self.masked = column_attenuation, masked
         self.cone = bool(cone)
-        self.interpolation = interpolation
+        self.interpolation: Interpolation = interpolation
         self.dofs = 6 if self.cone else 5
         self.backend = backend or ("cuda" if cuda_backend() else "jax")
         self.diagonal_kind = "normal_row_sum" if self.cone else "normal_diagonal"

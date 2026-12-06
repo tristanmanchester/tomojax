@@ -217,6 +217,8 @@ impl TaskProgress {
             "image" | "initial_image_update" => "Making a first image",
             "opposite-views" => "Matching opposite views",
             "refine" => "Refining the alignment",
+            "fit_measured_poses" => "Fitting the motion of every view",
+            "group_alignment_views" => "Combining nearby views for the alignment image",
             "step" => return Cow::Owned(numbered("Update", &self.label)),
             "linearize" => "Measuring how the image and poses change",
             "solve" => "Solving for the image and poses",
