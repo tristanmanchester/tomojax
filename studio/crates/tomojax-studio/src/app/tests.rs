@@ -522,6 +522,27 @@ fn exporting_a_standalone_reconstruction_leaves_out_the_scan_it_lacks() {
 }
 
 #[test]
+fn export_chooses_its_folder_in_studios_own_browser() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
+    let mut volume = ramp_volume(directory.path(), "recon", 2);
+    volume.kind = "reconstruction".into();
+    let id = volume.id.clone();
+    state.project.as_mut().unwrap().document.assets.push(volume);
+    state.model.active_asset = Some(id.clone());
+    let mut tx = rune::Tx::default();
+    state.dispatch(UiAction::Export("nxs".into()), &mut tx);
+    assert_eq!(state.model.error, None);
+    match &state.files.panel {
+        files::Panel::Browser(files::Purpose::Export { name, asset, .. }) => {
+            assert_eq!((name.as_str(), asset), ("recon.nxs", &id));
+        }
+        _ => panic!("Export opened no browser"),
+    }
+}
+
+#[test]
 fn corrections_edited_as_json_survive_reopening() {
     let mut state = AppState::init();
     state.set_operation("correct", None);

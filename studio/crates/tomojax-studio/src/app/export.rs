@@ -3,7 +3,7 @@ use super::*;
 use crate::project::Job;
 use crate::protocol::{ExportFormat, Storage};
 use crate::ui::model::Export;
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
 impl Export {
     pub(super) fn for_asset(asset: &project::Asset) -> Self {
@@ -172,6 +172,9 @@ impl AppState {
         Ok(out)
     }
 
+    /// Choose where `format` writes the active result, in Studio's own file browser on the
+    /// machine that holds the project: the result is written into the chosen folder under
+    /// its own name.
     pub(super) fn export_dialog(&mut self, format: &str, tx: &mut Tx) -> Result<(), String> {
         let id = self
             .model
@@ -187,65 +190,18 @@ impl AppState {
             .export_formats
             .iter()
             .find(|f| f.name == format);
-        let folder = format == "array" || entry.is_some_and(|f| f.layout == "directory");
         let suffix = entry
             .map(|f| f.suffixes.first().map_or("-slices", String::as_str))
             .unwrap_or(if format == "array" { "-array" } else { ".nxs" });
         let name = format!("{}{suffix}", input.name.replace(['/', '\\', ':'], "_"));
-        if self.remote_project().is_some() {
-            return self.file_action(
-                files::Action::Browse(files::Purpose::Export {
-                    format: format.into(),
-                    name,
-                    asset: input.asset,
-                }),
-                tx,
-            );
-        }
-        let format = format.to_string();
-        let destination =
-            conditions::Condition::ExportDestination(input.asset.clone(), format.clone());
-        let chosen = destination.clone();
-        let choose = move |state: &mut AppState, path: PathBuf| {
-            if state.active_export_format() != format
-                || state.model.active_asset.as_ref() != Some(&input.asset)
-            {
-                return;
-            }
-            state.resolve(&chosen);
-            if state.interchange_format().is_some() {
-                state.ui.export_path = Some(path);
-            } else if let Err(error) = state.queue_export(input, path, &format) {
-                state.report(chosen, error);
-            }
-        };
-        if folder {
-            tx.open_folder(
-                FileDialogOptions {
-                    title: format!("Choose the parent directory for {name}"),
-                    ..Default::default()
-                },
-                move |s: &mut AppState, result, _| match result {
-                    Ok(Some(parent)) => choose(s, parent.join(&name)),
-                    Err(e) => s.report(destination, e.to_string()),
-                    Ok(None) => {}
-                },
-            );
-        } else {
-            tx.save_file(
-                FileDialogOptions {
-                    title: "Choose destination".into(),
-                    file_name: Some(name),
-                    ..Default::default()
-                },
-                move |s: &mut AppState, result, _| match result {
-                    Ok(Some(path)) => choose(s, path),
-                    Err(e) => s.report(destination, e.to_string()),
-                    Ok(None) => {}
-                },
-            );
-        }
-        Ok(())
+        self.file_action(
+            files::Action::Browse(files::Purpose::Export {
+                format: format.into(),
+                name,
+                asset: input.asset,
+            }),
+            tx,
+        )
     }
 
     pub(super) fn queue_current_export(&mut self) -> Result<(), String> {
