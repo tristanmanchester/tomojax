@@ -306,7 +306,7 @@ impl Engine {
         })
     }
 
-    pub(crate) fn abort(&mut self, reason: &str) {
+    pub(crate) fn abort(&mut self, reason: impl Into<String>) {
         self.lifecycle = Lifecycle::Failed(reason.into());
         let _ = self.terminate.send(());
     }
@@ -543,8 +543,7 @@ impl Engine {
                 closing.done = true;
                 return (events, true);
             }
-            self.lifecycle = Lifecycle::Failed("TomoJAX couldn't reach a point to stop cleanly in time, so its unfinished work was interrupted".into());
-            let _ = self.terminate.send(());
+            self.abort("TomoJAX couldn't reach a point to stop cleanly in time, so its unfinished work was interrupted");
             closing.forced = true;
             closing.deadline = Instant::now() + Duration::from_secs(1);
         }
@@ -555,9 +554,7 @@ impl Engine {
         match response {
             Response::Ready(ready) => {
                 if self.ready.is_some() || !ready.supported() {
-                    self.lifecycle =
-                        Lifecycle::Failed("Unsupported or repeated worker handshake".into());
-                    let _ = self.terminate.send(());
+                    self.abort("Unsupported or repeated worker handshake");
                     return;
                 }
                 self.ready = Some(ready.clone());
@@ -567,8 +564,7 @@ impl Engine {
                         && ready.capabilities.iter().any(|tag| tag == "describe")
                         && let Err(error) = self.request(json!({"type":"describe"}), None)
                     {
-                        self.lifecycle = Lifecycle::Failed(error);
-                        let _ = self.terminate.send(());
+                        self.abort(error);
                     }
                 }
                 events.push(EngineEvent::Ready(ready));
@@ -602,16 +598,14 @@ impl Engine {
                         match SchemaCatalog::new(parameters.clone()) {
                             Ok(catalog) => self.catalog = Some(catalog),
                             Err(error) => {
-                                self.lifecycle = Lifecycle::Failed(error);
-                                let _ = self.terminate.send(());
+                                self.abort(error);
                             }
                         }
                     }
                     events.push(EngineEvent::Reply { response, stale });
                 }
                 Err(error) => {
-                    self.lifecycle = Lifecycle::Failed(error);
-                    let _ = self.terminate.send(());
+                    self.abort(error);
                 }
             },
         }
@@ -630,8 +624,7 @@ impl Engine {
                 Incoming::Response(response) => self.receive(*response, &mut events),
                 Incoming::Diagnostic(message) => events.push(EngineEvent::Diagnostic(message)),
                 Incoming::Fault(message) => {
-                    self.lifecycle = Lifecycle::Failed(message);
-                    let _ = self.terminate.send(());
+                    self.abort(message);
                 }
                 Incoming::Exited { code, description } => {
                     let normal = self.lifecycle == Lifecycle::Stopping && code == Some(0);

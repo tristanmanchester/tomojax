@@ -225,30 +225,17 @@ impl Made {
             .made
             .clone()
             .unwrap_or_else(|| record(job, &job.planned[index]));
-        let planned = &mut job.planned[index];
-        planned.asset = Some(id.clone());
+        job.planned[index].asset = Some(id.clone());
         match &self.product.output {
             Published::Dataset { path, arrays } => {
                 if assets.iter().any(|a| a.id == id) {
                     return Ok(None);
                 }
-                let path = path.lexical();
-                let mut asset =
-                    Asset::at(path.strip_prefix(root).unwrap_or(path).into(), true, false);
-                asset.id.clone_from(&id);
-                asset.kind.clone_from(&self.product.product);
-                asset.method.clone_from(&self.product.method);
-                asset.name.clone_from(&planned.name);
+                let mut asset = self
+                    .product
+                    .asset(&id, job, assets, root, path.lexical(), arrays);
+                asset.name.clone_from(&job.planned[index].name);
                 asset.parent = job.inputs.first().map(|i| i.asset.clone());
-                asset.simulated = job
-                    .inputs
-                    .iter()
-                    .any(|i| assets.iter().any(|a| a.id == i.asset && a.simulated));
-                asset.provenance = Some(self.product.manifest.clone());
-                asset.arrays.clone_from(arrays);
-                for a in asset.arrays.values_mut() {
-                    a.relative_to(root);
-                }
                 asset.made = Some(made);
                 assets.push(asset);
                 Ok(Some(id))
@@ -378,10 +365,7 @@ impl Product {
         if assets.iter().any(|a| a.id == id) {
             return None;
         }
-        let mut asset = Asset::at(path.strip_prefix(root).unwrap_or(path).into(), true, false);
-        asset.id.clone_from(&id);
-        asset.kind.clone_from(&self.product);
-        asset.method.clone_from(&self.method);
+        let mut asset = self.asset(&id, job, assets, root, path, arrays);
         asset.name = job.result_name(&job.subject(), self.method.as_deref());
         asset.parent = job
             .script
@@ -390,18 +374,35 @@ impl Product {
             .map_or(Some(0), |r| r.parent())
             .and_then(|i| job.inputs.get(i))
             .map(|i| i.asset.clone());
-        asset.simulated = job.operation == "simulate"
-            || job
-                .inputs
-                .iter()
-                .any(|i| assets.iter().any(|a| a.id == i.asset && a.simulated));
+        asset.simulated |= job.operation == "simulate";
+        assets.push(asset);
+        Some(id)
+    }
+
+    /// The asset for a dataset this product wrote, simulated when any of the job's inputs is.
+    fn asset(
+        &self,
+        id: &str,
+        job: &Job,
+        assets: &[Asset],
+        root: &Path,
+        path: &Path,
+        arrays: &Arrays,
+    ) -> Asset {
+        let mut asset = Asset::at(path.strip_prefix(root).unwrap_or(path).into(), true, false);
+        asset.id = id.to_owned();
+        asset.kind.clone_from(&self.product);
+        asset.method.clone_from(&self.method);
+        asset.simulated = job
+            .inputs
+            .iter()
+            .any(|i| assets.iter().any(|a| a.id == i.asset && a.simulated));
         asset.provenance = Some(self.manifest.clone());
         asset.arrays.clone_from(arrays);
         for a in asset.arrays.values_mut() {
             a.relative_to(root);
         }
-        assets.push(asset);
-        Some(id)
+        asset
     }
 }
 

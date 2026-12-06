@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use studio_core::project::is_hdf5;
 use studio_core::protocol::{ArrayDescriptor, Axis, Coordinates, Storage};
 
 /// Suggested input kind, registered file arrays and the metadata-only report.
@@ -25,16 +26,6 @@ const ANGLES: [&str; 3] = [
     "sample/transformations/rotation_angle",
     "data/rotation_angle",
 ];
-
-fn is_hdf5(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ["h5", "hdf5", "hdf", "nxs", "nx"]
-                .iter()
-                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
-        })
-}
 
 /// Frames of each image key (sample 0, flat 1, dark 2) and the first sample frame,
 /// leaving out those an `image_key_control` beside the keys marks as return or
