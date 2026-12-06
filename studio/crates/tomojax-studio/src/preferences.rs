@@ -2,7 +2,6 @@
 use rune::{Chord, KeyPlatform};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The canonical binding text for a pressed key combination, or None while only modifiers are
@@ -200,12 +199,8 @@ impl Preferences {
         let path = Self::path();
         let parent = path.parent().ok_or("Invalid preferences path")?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-        file.write_all(&serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?)
-            .and_then(|()| file.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        file.persist(path).map_err(|e| e.to_string())?;
-        Ok(())
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        studio_core::write_atomically(&path, &bytes).map_err(|e| e.to_string())
     }
     pub fn visit(&mut self, path: &Path) -> Result<(), String> {
         self.recent.retain(|p| p != path);

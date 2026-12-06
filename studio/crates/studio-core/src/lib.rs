@@ -30,6 +30,25 @@ pub fn capitalized(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Replace the file at `path` with `bytes` whole: written beside it under its name, synced,
+/// then moved into place, so a crash leaves either the old file or the new one.
+pub fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other(format!("{} has no parent folder", path.display())))?;
+    // Named after the file it replaces, so folder fingerprints can skip it.
+    let mut temp = tempfile::Builder::new()
+        .prefix(path.file_name().unwrap_or_default())
+        .tempfile_in(parent)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 /// Python package version paired with these native binaries.
 pub const TOMOJAX_VERSION: &str = env!("TOMOJAX_VERSION");
 pub use tomojax_jobs::resources;

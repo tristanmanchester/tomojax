@@ -1,25 +1,16 @@
 use super::*;
-use crate::protocol::{ArrayDescriptor, Coordinates, Storage};
+use crate::protocol::ArrayDescriptor;
 
 impl AppState {
     pub(super) fn resolved(&self, descriptor: &ArrayDescriptor) -> ArrayDescriptor {
         let mut descriptor = descriptor.clone();
-        let resolve = |storage: &mut Storage| match storage {
-            Storage::Hdf5 { path, .. } | Storage::Npy { path, .. } => {
-                if let Some(project) = &self.project {
-                    *path = project
-                        .resolve_storage(Path::new(path))
-                        .to_string_lossy()
-                        .into();
-                }
-            }
-            _ => {}
-        };
-        resolve(&mut descriptor.storage);
-        for axis in &mut descriptor.axes {
-            if let Coordinates::Coordinates { values } = &mut axis.coordinates {
-                resolve(values);
-            }
+        if let Some(project) = &self.project {
+            descriptor.map_paths(|path| {
+                *path = project
+                    .resolve_storage(Path::new(path))
+                    .to_string_lossy()
+                    .into();
+            });
         }
         descriptor
     }

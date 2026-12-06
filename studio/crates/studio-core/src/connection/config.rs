@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 
 use super::Failure;
 
@@ -177,11 +176,7 @@ impl Profile {
             ));
         }
         change(&mut doc);
-        let text = doc.to_string();
-        let mut stage = tempfile::NamedTempFile::new_in(parent)?;
-        stage.write_all(text.as_bytes())?;
-        stage.as_file().sync_all()?;
-        stage.persist(&path).map_err(|e| e.error)?;
+        crate::write_atomically(&path, doc.to_string().as_bytes())?;
         Ok(())
     }
 

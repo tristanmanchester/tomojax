@@ -29,18 +29,12 @@ pub(super) struct Output {
     pub out: String,
     pub err: String,
 }
-fn probe(command: &mut Command, timeout: Duration, stage: Stage) -> Result<Output, Failure> {
-    run_probe(command, timeout, stage, false, Stdio::null())
-}
-
-pub(super) fn run_probe(
+pub(super) fn probe(
     command: &mut Command,
     timeout: Duration,
     stage: Stage,
-    interactive: bool,
-    input: Stdio,
 ) -> Result<Output, Failure> {
-    probe_with_progress(command, timeout, stage, interactive, input, false)
+    probe_with_progress(command, timeout, stage, false, Stdio::null(), false)
 }
 
 pub(super) fn probe_with_progress(
@@ -284,6 +278,30 @@ impl<'a> Route<'a> {
         args.extend(profile.worker_args());
         let exec = format!("LC_ALL=C exec {}", shell_command(&args));
         self.command(self.hops.len(), exec, true)
+    }
+
+    /// Run `script` on hop `depth` (1 is the first host) without a login prompt. SSH's own
+    /// failure (exit 255) is an error; the script's is in the output.
+    pub(super) fn run(
+        &self,
+        depth: usize,
+        script: String,
+        timeout: Duration,
+        input: Stdio,
+    ) -> Result<Output, Failure> {
+        let output = probe_with_progress(
+            &mut self.command(depth, script, true),
+            timeout,
+            Stage::Ssh(STARTUP),
+            false,
+            input,
+            false,
+        )
+        .map_err(|e| self.classify(e, depth))?;
+        if output.code == Some(255) {
+            return Err(self.classify(Failure::ssh(output.err.trim()), depth));
+        }
+        Ok(output)
     }
 
     pub fn classify(&self, error: Failure, depth: usize) -> Failure {
