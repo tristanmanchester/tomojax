@@ -107,6 +107,48 @@ def test_binning_and_cropping_bound_each_native_read():
     np.testing.assert_array_equal(result, expected)
 
 
+@pytest.mark.parametrize("rows_in_memory", [0, 2, 4])
+def test_sparse_binned_ring_sample_groups_native_rows_within_host_memory(
+    tmp_path, monkeypatch, rows_in_memory
+):
+    import h5py
+
+    from tomojax.io.api import locate_frames
+
+    n, height, width = 12, 16, 10
+    values = np.random.default_rng(42).integers(50, 200, (n, height, width), dtype=np.uint16)
+    path = tmp_path / "counts.h5"
+    with h5py.File(path, "w") as file:
+        file.create_dataset("data", data=values, chunks=(1, height, width))
+    geometry = tj.ParallelGeometry(
+        tj.Grid(width, width, height, 1, 1, 1), tj.Detector(width, height, 1, 1), np.arange(n) * 15
+    )
+    views = np.array([7, 1, 7])[:, None]
+    rows = np.array([5, 1, 7, 0, 1])
+    expected = tj.Frames(values, geometry, white_level=200).corrected(Rings(), binning=2)
+    panel = expected.projections.rows(0, height // 2)
+
+    counts = locate_frames(str(path), data_path="/data").stack
+    source = tj.Frames(counts, geometry, white_level=200).corrected(Rings(), binning=2)
+    groups = []
+    read = type(counts).sampled_rows
+
+    def sampled(stack, ids, native):
+        np.testing.assert_array_equal(ids, np.arange(n))
+        groups.append(native.tolist())
+        return read(stack, ids, native)
+
+    row_bytes = n * 2 * width * values.itemsize
+    monkeypatch.setattr(type(counts), "sampled_rows", sampled)
+    monkeypatch.setattr(
+        "tomojax.core.host_volume.host_available_memory_bytes",
+        lambda: 8 * rows_in_memory * row_bytes,
+    )
+    np.testing.assert_array_equal(source.projections[views, rows, 1::2], panel[views, rows, 1::2])
+    native = [0, 1, 2, 3, 10, 11, 14, 15]
+    assert groups == {0: [], 2: [native[:4], native[4:]], 4: [native]}[rows_in_memory]
+
+
 def test_holding_a_cropped_panel_reads_complete_rows_within_the_native_batch_budget():
     data = np.arange(20 * 40 * 3, dtype=np.float32).reshape(20, 40, 3)
     calls = []

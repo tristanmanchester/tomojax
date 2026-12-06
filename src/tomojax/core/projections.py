@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
+from contextvars import Context
 import math
 from typing import TYPE_CHECKING
 
@@ -13,13 +14,12 @@ import numpy as np
 from tomojax import progress
 
 if TYPE_CHECKING:
-    from contextvars import Context
-
     import jax
     from numpy.typing import NDArray
 
 type AxisIndex = int | slice | np.ndarray
 type Read = Callable[[np.ndarray, int, int], np.ndarray]
+type GatherRows = Callable[[slice, Context | None], None]
 
 
 def read_batches(
@@ -57,8 +57,8 @@ class ProjectionSource:
         self.prefetch: Callable[[int, int], AbstractContextManager[Context | None]] = (
             lambda _lo, _hi: nullcontext()
         )
-        self.sampled: Callable[[np.ndarray, np.ndarray], AbstractContextManager[Context | None]] = (
-            lambda _rows, _views: nullcontext()
+        self.sampled: Callable[[np.ndarray, np.ndarray, GatherRows], None] = (
+            lambda _rows, _views, gather: gather(slice(None), None)
         )
         self.batch = min(shape[0], batch or max(1, (64 << 20) // (4 * shape[1] * shape[2])))
 
@@ -204,8 +204,8 @@ class ProjectionSource:
 
         result = self.transformed((len(ids), len(window), width), read)
         result.checkpoint_input = ("subset", self, ids, rows, cols)
-        result.sampled = lambda rs, vs: self.sampled(
-            window.start + rs * window.step, np.unique(ids[vs])
+        result.sampled = lambda rs, vs, gather: self.sampled(
+            window.start + rs * window.step, np.unique(ids[vs]), gather
         )
         if window.step == 1 and np.array_equal(ids, np.arange(len(self))):
             result.prefetch = lambda lo, hi: self.prefetch(window.start + lo, window.start + hi)
@@ -272,7 +272,9 @@ class ProjectionSource:
 
         unique = np.unique(ri).astype(np.int64)
         rows = memoryview(unique).tolist()
-        with self.sampled(unique, np.unique(vi)) if len(unique) > 1 else nullcontext() as binding:
+
+        def gather_group(part: slice, binding: Context | None) -> None:
+            indices = range(len(rows))[part]
             if self.row_batch and len(unique) > 1:
                 import jax
 
@@ -280,23 +282,23 @@ class ProjectionSource:
 
                 devices = shared_devices() or local_devices()
                 if len(devices) > 1 and devices[0].platform == "gpu":
+                    context = binding or Context()
 
                     def gather_on(index: int) -> None:
                         with jax.default_device(devices[index % len(devices)]):
                             gather(rows[index])
 
-                    def placed(index: int) -> None:
-                        if binding is None:
-                            gather_on(index)
-                        else:
-                            binding.copy().run(gather_on, index)
-
                     with ThreadPoolExecutor(len(devices)) as pool:
-                        for _ in pool.map(placed, range(len(unique))):
+                        for _ in pool.map(lambda i: context.copy().run(gather_on, i), indices):
                             progress.check_canceled()
-                    return samples.reshape((*vi.shape, width))
-            for row in rows:
-                gather(row)
+                    return
+            for index in indices:
+                gather(rows[index])
+
+        if len(rows) > 1:
+            self.sampled(unique, np.unique(vi), gather_group)
+        else:
+            gather_group(slice(None), None)
         return samples.reshape((*vi.shape, width))
 
 

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - After a joint alignment, FBP reads each native view batch once per output slab. Several GPUs can filter different views for the same slices. On a rolled detector, FBP fits the exterior cylinder once using all views.
-
+- Calibrating axial FISTA on raw HDF5 scans reads separated detector rows together in groups sized for available host memory. Large samples with ring correction need fewer passes through the scan.
 - Large raw reconstructions transfer detector-row bands to CUDA GPUs faster. The CPU gathers rows from different views while the GPU receives the previous group.
 - In full-turn laminography, default FISTA-TV extends each native-resolution band sideways by the distance a ray travels across it. Fine structure just outside the output stays out of neighboring slice edges.
 - Studio, the CLI, and worker or MCP reconstructions with a NeXus output path write FBP, FDK, and Fourier volumes without mapping the file first. This speeds up saving large reconstructions on cluster filesystems such as GPFS.
