@@ -16,7 +16,7 @@ from tomojax._typed_arrays import max_float, min_float
 from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import require_parallel_beam
-from tomojax.core.host_volume import gather_views, host_available_memory_bytes, usable_cores
+from tomojax.core.host_volume import gather_views, host_available_memory_bytes, store, usable_cores
 from tomojax.core.projections import ProjectionSource
 from tomojax.core.validation import validate_projection_stack
 from tomojax.errors import InvalidParameter
@@ -239,7 +239,7 @@ def fourier(
 
         def write(start: int, volume: np.ndarray) -> None:
             stop = min(start + depth, grid.nz)
-            output[start:stop] = volume
+            store(output[start:stop], volume)
             finished.add(start, stop)
 
         while True:

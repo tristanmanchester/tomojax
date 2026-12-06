@@ -22,7 +22,9 @@ Raw correction reads are bounded by the rows and views requested by the reconstr
 
 `scan.held()` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected. Save it with `tj.save`, or pass your own writable memmap as `out=` so the volume is written straight to a named file (an explicit `out=` array is never moved, and solver work files are placed beside it when `out=` is a memmap).
 
-The file goes in Python's standard temporary directory. A cluster job whose `TMPDIR` points to node-local disk uses that disk automatically. To choose another disk, set `TMPDIR` before starting Python. If the directory lacks enough free space, TomoJAX raises `MemoryError` listing the required size and free space. On Linux systems where `/tmp` is `tmpfs` (RAM-backed), point `TMPDIR` to a fast local disk before loading, or reduce size with `binning=` or `Frames.selected(...)`.
+For a large named output, create the memmap in C order so each axial slab is contiguous. On Linux, FBP, FDK and Fourier can then write whole blocks directly to the file, including when several GPUs produce slabs concurrently. The returned array uses the caller's mapping.
+
+The file for a temporary volume goes in Python's standard temporary directory. A cluster job whose `TMPDIR` points to node-local disk uses that disk automatically. To choose another disk, set `TMPDIR` before starting Python. If the directory lacks enough free space, TomoJAX raises `MemoryError` listing the required size and free space. On Linux systems where `/tmp` is `tmpfs` (RAM-backed), point `TMPDIR` to a fast local disk before loading, or reduce size with `binning=` or `Frames.selected(...)`.
 
 ## What has to fit on the GPU
 

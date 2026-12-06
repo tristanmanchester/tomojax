@@ -571,7 +571,8 @@ def reconstruct(
     host-slab projector, and ``sirt`` and ``mlem`` on cone beams (and for any
     method when ``slices`` is given): the volume is made in
     host slabs straight into it and returned
-    as ``volume``. It must not overlap the scan, and a later failure can leave
+    as ``volume``. Use a C-ordered memmap for contiguous axial writes.
+    It must not overlap the scan, and a later failure can leave
     it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their
     own when their volumes would not fit on the device; with a memmapped
     ``out``, CGLS keeps its three work volumes in temporary files beside it.
