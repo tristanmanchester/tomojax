@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     import jax
     from numpy.typing import NDArray
 
+    from tomojax.core.multires import LinearAxis
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .cgls import CGLSConfig
@@ -272,3 +273,59 @@ def axial_fit(
             kernels["xpay"](gradient, cp.asarray(beta), direction)
             gamma, verified = next_gamma, check
         return np.ascontiguousarray(x.get().transpose(2, 1, 0))
+
+
+@cache
+def _lift() -> CuPyValue:
+    cp = array_module()
+    return cp.ElementwiseKernel(
+        "float32 projected, raw float32 residual, raw float32 amplitude, "
+        "raw int64 x, raw float32 wx, raw int64 y, raw float32 wy, "
+        "int32 nu, int32 nv, int32 cu, int32 cv, bool positive",
+        "float32 value",
+        """
+        int u = i % nu, v = i / nu % nv, view = i / (nu * nv);
+        int lo = x[u], hi = min(lo + 1, cu - 1), bottom = y[v];
+        int a = (view * cv + bottom) * cu, b = (view * cv + min(bottom + 1, cv - 1)) * cu;
+        float left = residual[a+lo] + (residual[a+hi] - residual[a+lo]) * wx[u];
+        float right = residual[b+lo] + (residual[b+hi] - residual[b+lo]) * wx[u];
+        value = (projected + (left + (right - left) * wy[v])) * amplitude[v];
+        if (positive) value = fmaxf(0.f, value);
+        """,
+        "exterior_interpolate",
+        options=("--fmad=false",),
+    )
+
+
+def interpolate(
+    projected: Iterator[tuple[slice[int, int, None], CuPyValue]],
+    residual: Float32Array,
+    amplitude: Float32Array,
+    horizontal: LinearAxis,
+    vertical: LinearAxis,
+    *,
+    positive: bool,
+) -> Iterator[tuple[slice[int, int, None], CuPyValue]]:
+    """Interpolate the coarse mismatch and scale the modeled rays on the active device."""
+    cp = array_module()
+    with native_device(cp):
+        weights = tuple(
+            cp.asarray(a)
+            for a in (
+                amplitude,
+                horizontal.lower,
+                horizontal.fraction,
+                vertical.lower,
+                vertical.fraction,
+            )
+        )
+        dims = tuple(
+            map(
+                np.int32,
+                (len(horizontal.lower), len(vertical.lower), residual.shape[2], residual.shape[1]),
+            )
+        )
+        for part, block in projected:
+            progress.check_canceled()
+            value = _lift()(block, cp.asarray(residual[part]), *weights, *dims, positive)
+            yield part, value

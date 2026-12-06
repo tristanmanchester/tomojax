@@ -100,7 +100,8 @@ def remove_exterior(
         with checkpoint.scope(f"alignment-exterior-{start}-{stop}"):
             # A broad image pedestal suffices for reconstruction at known poses.
             # Pose derivatives are sensitive to errors left in the spatial variation
-            # of that pedestal. Allow one Krylov step per resolved detector column.
+            # of that pedestal: remove the coarse data the fitted volume does not
+            # explain with the exterior. Allow one Krylov step per resolved column.
             predicted, _ = outside_data(
                 geometry,
                 grid,
@@ -108,6 +109,7 @@ def remove_exterior(
                 sample,
                 CGLSConfig(),
                 coarse_iterations=max(20, sampling_columns(w)),
+                unexplained=True,
             )
         if predicted is None:
             continue

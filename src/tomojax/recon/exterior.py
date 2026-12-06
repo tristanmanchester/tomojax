@@ -21,6 +21,7 @@ from tomojax._typed_arrays import (
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import cone_parts
 from tomojax.core.host_volume import host_array, usable_cores
+from tomojax.core.multires import LinearAxis
 from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, grid_volume_origin
 from tomojax.geometry.coverage import group_repeats, scan_outer_edge
 
@@ -332,8 +333,8 @@ def storage(
     shape = (views, d.nv, 3 * d.nu)
     completed = 4 * math.prod(shape)
     volume = 4 * math.prod(wide.shape)
-    # Completed rows survive through reprojection. A streamed host result and the
-    # extended exterior lattice can coexist.
+    # Completed rows, and for a pose fit their measured-column residual, survive through
+    # reprojection. A streamed host result and the extended exterior lattice can coexist.
     block = min(views, max(1, (16 << 20) // (4 * detector.nv * detector.nu)))
     images = 4 * block * detector.nv * detector.nu
     project = 4 * (wide.nz + 2) * wide.ny * wide.nx + images
@@ -346,7 +347,7 @@ def storage(
     # In-plane smoothing uses two float32 weight planes and one work plane
     # beside the fitted and exterior volumes.
     fit = max(3 * volume, 2 * volume + 12 * wide.nx * wide.ny)
-    host = full_data + completed + fit + 4 * images + mask + support
+    host = full_data + completed + completed // 3 + fit + 4 * images + mask + support
     fitted_shape = (len(range(0, views, view_stride(geometry, wide))), *shape[1:])
     device = max(resident_bytes(wide, fitted_shape), project)
     return host, device + (full_data if turns else 0)
@@ -486,8 +487,15 @@ def outside_data(
     config: CGLSConfig | FISTAConfig | SIRTConfig | MLEMConfig | SPDHGConfig,
     *,
     coarse_iterations: int = 20,
+    unexplained: bool = False,
 ) -> tuple[np.ndarray | jax.Array | None, float]:
-    """Estimate an additive ray background and its share of measured attenuation."""
+    """Estimate an additive ray background and its share of measured attenuation.
+
+    The background is the calibrated exterior's projection. ``unexplained`` adds,
+    on the measured rays and before calibration, the coarse data that the fitted
+    volume does not explain: a pose fit removes every smooth pedestal it cannot
+    model, while a reconstruction keeps the material inside its grid.
+    """
     from ._fbp_storage import first_device
 
     # Every fine device fits the same fixed exterior. Consult the first selected
@@ -503,6 +511,7 @@ def outside_data(
             positive=config.method == "mlem",
             room=room,
             native=native,
+            unexplained=unexplained,
         )
         if native and result is not None:
             # The fine JAX solve cannot reuse cached CuPy blocks from the fit.
@@ -567,6 +576,7 @@ def _background(
     positive: bool,
     room: int | None,
     native: bool,
+    unexplained: bool,
 ) -> tuple[np.ndarray | jax.Array | None, float]:
     from ._axial_slabs import independent_planes
 
@@ -638,6 +648,7 @@ def _background(
                 axial=independent and native,
                 oblique=oblique,
                 planes=independent,
+                unexplained=unexplained,
             )
             if oblique is not None:
                 blocks = oblique.measured_rays(blocks, positive=positive)
@@ -677,6 +688,7 @@ def _model(
     axial: bool,
     oblique: ObliqueExterior | None,
     planes: bool,
+    unexplained: bool,
 ) -> Iterator[tuple[slice[int, int, None], Float32Array | CuPyValue]]:
     views, nv, _ = data.shape
     d, wide = sample.detector, sample.grid
@@ -709,6 +721,7 @@ def _model(
     # does not have the measured scan's noise law.
     volume, native = completed.fit(geometry, wide, complete, coarse, native=native, axial=axial)
     predicted: Float64Array = np.zeros(d.nv)
+    residual: Float32Array = host_array((views, d.nv, d.nu))
     for part, projected in _project(geometry, complete, wide, poses, volume, coarse, native=native):
         block = numpy_float32_array(
             projected if isinstance(projected, np.ndarray) else projected.get()
@@ -716,6 +729,9 @@ def _model(
         predicted += (
             np.sum(block, axis=(0, 2), where=completed.unseen[part], dtype=np.float64) / views
         )
+        residual[part] = completed.data[part, :, d.nu : 2 * d.nu] - block[..., d.nu : 2 * d.nu]
+    if completed.support is not None:
+        residual *= completed.support[..., d.nu : 2 * d.nu]
     # One gain matches each fitted volume's exterior to the attenuation measured on
     # its unseen rays: one for a coupled fit, one per plane for independent planes.
     # A gain per row of a coupled fit divides by the small predictions of rows the
@@ -729,23 +745,64 @@ def _model(
     fitted = poses[:: view_stride(geometry, wide)]
     opposite = completed.support is None and cone_parts(geometry, detector) is None
     outside = sample.exterior(volume, grid, fitted, opposite_rays=opposite)
-    # The background is the calibrated exterior alone: its attenuation times the gain of
-    # its plane (planes and coarse rows coincide where each has its own gain), so the
-    # projector carries the gain onto every measured ray. The coarse fit's residual on
-    # the measured rays is mostly material inside the grid that 20 updates did not fit;
-    # adding it took that material out of the data and let the gain scale it.
-    planes_z = np.linspace(0, d.nv - 1, len(outside))
-    outside *= np.interp(planes_z, np.arange(d.nv), scale).astype(np.float32)[:, None, None]
-    if positive:
-        # Expected counts need a nonnegative exterior attenuation, and so line integrals.
-        _ = np.maximum(outside, 0, out=outside)
     # A coarsened z lattice interpolates the edge row through a half-cell
     # beyond its end centers. At native z sampling the known grid extent
     # already defines the footprint, including diverging cone rays.
     if wide.nz < grid.nz:
         outside = np.concatenate([outside[:1], outside, outside[-1:]])
         wide = replace(wide, nz=wide.nz + 2)
-    yield from _project(geometry, detector, wide, poses, outside, coarse, native=native)
+    # A reconstruction keeps the grid's material: the residual is mostly what 20 coarse
+    # updates did not fit inside it. A pose fit removes what it cannot model.
+    projected = _project(geometry, detector, wide, poses, outside, coarse, native=native)
+    yield from _interpolate(
+        projected,
+        residual if unexplained else None,
+        scale,
+        detector,
+        native=native,
+        positive=positive,
+    )
+
+
+def _interpolate(
+    projected: Iterator[tuple[slice[int, int, None], Float32Array | CuPyValue]],
+    residual: Float32Array | None,
+    scale: Float64Array,
+    detector: Detector,
+    *,
+    native: bool,
+    positive: bool,
+) -> Iterator[tuple[slice[int, int, None], Float32Array | CuPyValue]]:
+    """Calibrate each measured row by its coarse row's gain, after lifting any residual."""
+    nv, nu = detector.nv, detector.nu
+    rows = len(scale)
+    row = (np.arange(nv) + 0.5) * rows / nv - 0.5
+    amplitude = np.interp(row, np.arange(rows), scale).astype(np.float32)[:, None]
+    vertical = LinearAxis.cells(rows, nv)
+    if native and residual is not None:
+        from ._exterior_cuda import interpolate
+
+        horizontal = LinearAxis.cells(residual.shape[2], nu)
+        yield from interpolate(
+            projected, residual, amplitude, horizontal, vertical, positive=positive
+        )
+        return
+    gain = None
+    for part, block in projected:
+        progress.check_canceled()
+        corrected = block
+        if residual is not None:
+            mismatch = LinearAxis.cells(residual.shape[2], nu).interpolate(residual[part])
+            mismatch = vertical.interpolate(mismatch.swapaxes(1, 2)).swapaxes(1, 2)
+            corrected = block + mismatch
+        if gain is None:  # on the device of the projected rays
+            from ._cgls_cuda import array_module
+
+            gain = amplitude if isinstance(block, np.ndarray) else array_module().asarray(amplitude)
+        corrected = corrected * gain
+        if positive:
+            corrected[corrected < 0] = 0
+        yield part, corrected
 
 
 def subtract_background(
