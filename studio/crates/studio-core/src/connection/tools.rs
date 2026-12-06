@@ -167,7 +167,7 @@ pub(super) fn test_job(route: &Route<'_>, profile: &Profile) -> Result<Value, Fa
         tiny.cores = Some(2);
         tiny.memory_mib = Some(8 << 10);
         tiny.time_minutes = Some(10);
-        let defaults = profile.sbatch_options();
+        let defaults = profile.job_defaults()?;
         let resources = site
             .resolve(&defaults, &tiny)
             .map_err(|e| Failure::blocked(e.to_string()))?;

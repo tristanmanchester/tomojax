@@ -587,7 +587,7 @@ fn a_back_projection_belongs_to_the_projections_it_used() {
             project.capture(&projected.id).unwrap(),
         ],
     );
-    job.script = Some(project::script::Script::build(&job, false, String::new(), None).unwrap());
+    job.script = Some(project::script::Script::build(&job, String::new()).unwrap());
     let id = job.id.clone();
     project.document.jobs.push(job);
     let row=serde_json::from_value(json!({"directory":project.job_directory(&id),"state":"completed","launcher":"process","detail":"","cancel_requested":false,"receipt":{

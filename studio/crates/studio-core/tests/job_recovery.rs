@@ -12,7 +12,9 @@ fn submit(p: &mut Project, op: &str, params: serde_json::Value, inputs: &[String
         a.intent += 1;
         a.intent
     });
-    job.script = Some(Script::build(&job, false, String::new(), intent).unwrap());
+    let mut script = Script::build(&job, String::new()).unwrap();
+    script.intent = intent;
+    job.script = Some(script);
     let id = job.id.clone();
     p.document.jobs.push(job);
     id

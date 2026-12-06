@@ -18,7 +18,7 @@ fn durable_commands_request_previews_only_where_a_preview_has_a_consumer() {
     let input = source(&mut state, directory.path());
     let mut job = Job::new("reconstruct", json!({"method":"cgls"}), vec![input]);
     let command = |job: &Job| {
-        project::script::Script::build(job, true, String::new(), None)
+        project::script::Script::build(job, String::new())
             .unwrap()
             .lines
             .pop()
@@ -591,7 +591,7 @@ fn a_running_job_that_will_outlast_its_time_limit_says_so() {
     let mut state = AppState::init();
     let input = source(&mut state, directory.path());
     let mut job = Job::new("reconstruct", json!({"method":"fbp"}), vec![input]);
-    let mut script = project::script::Script::build(&job, false, String::new(), None).unwrap();
+    let mut script = project::script::Script::build(&job, String::new()).unwrap();
     script.resources = Some(studio_core::resources::Resources {
         time_minutes: Some(60),
         ..Default::default()
@@ -635,7 +635,7 @@ fn a_job_not_heard_of_since_the_project_opened_reads_as_last_seen() {
     let input = source(&mut state, directory.path());
     let scan = input.asset.clone();
     let mut job = Job::new("reconstruct", json!({"method":"fbp"}), vec![input]);
-    let mut script = project::script::Script::build(&job, false, String::new(), None).unwrap();
+    let mut script = project::script::Script::build(&job, String::new()).unwrap();
     script.seen = Some(1);
     job.script = Some(script);
     job.status = JobStatus::Running;
