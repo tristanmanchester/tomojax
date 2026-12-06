@@ -192,13 +192,7 @@ def simulate_config(
 
     with progress.task("simulate", cfg.phantom, None, ""):
         announce()
-        has_placement = (
-            grid is not None and (grid.vol_origin is not None or grid.vol_center is not None)
-        ) or (detector is not None and detector.center != (0.0, 0.0))
-        if has_placement:
-            data = _datasets.simulate(cfg, grid=grid, detector=detector)
-        else:
-            data = _datasets.simulate(cfg)
+        data = _datasets.simulate(cfg, grid=grid, detector=detector)
         metadata = NXTomoMetadata.from_dataset(cast("Mapping[str, Any]", data))
         metadata.volume = None
         metadata.sample_name, metadata.source_name = cfg.phantom, "TomoJAX simulator"

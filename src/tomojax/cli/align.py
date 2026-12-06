@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
     from tomojax.alignment import AlignConfig
     from tomojax.cli._watch import WatchDirectory
+    from tomojax.cli.config import ConfigMetadata
     from tomojax.wire.progress import Result
 
 LOG = logging.getLogger(__name__)
@@ -233,7 +234,7 @@ def _validate_opposite_views(
 
 def _resolved_settings(
     args: _Args,
-    metadata: Mapping[str, object],
+    metadata: ConfigMetadata,
     scan: Scan,
     result: Alignment,
     *,
@@ -245,11 +246,7 @@ def _resolved_settings(
     return {
         "input_path": args.data,
         "output_path": args.out,
-        "config_path": metadata["config_path"],
-        "config_file_values": metadata["config_file_values"],
-        "explicit_cli_keys": metadata["explicit_cli_keys"],
-        "effective_options": metadata["effective_options"],
-        "settings": metadata["settings"],
+        **metadata,
         "input_projection_shape": list(np.shape(scan.projections)),
         "input_poses": scan.poses is not None,
         "fit": list(fit),
@@ -377,7 +374,7 @@ def main() -> int:
 def _run(
     parser: ProgressParser,
     args: _Args,
-    metadata: Mapping[str, object],
+    metadata: ConfigMetadata,
     config: AlignConfig | None,
     watch: WatchDirectory | None,
 ) -> Result | None:
@@ -400,7 +397,7 @@ def _run(
 
 def _solve(
     args: _Args,
-    metadata: Mapping[str, object],
+    metadata: ConfigMetadata,
     config: AlignConfig | None,
     watch: WatchDirectory | None,
     scan: Scan,
