@@ -17,12 +17,13 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
+from typing import TYPE_CHECKING, Any, Literal, overload
 import weakref
 
 import numpy as np
 
 from tomojax import progress
+from tomojax.core._mapped_file import MappedRegion, mapped_region as _mapped_region, mapped_writer
 from tomojax.core.projections import ProjectionSource
 
 if TYPE_CHECKING:
@@ -548,81 +549,13 @@ def _owned_descriptor(array: np.ndarray) -> int | None:
     return None
 
 
-def _mapped_file_stat(bounds: str, backing: mmap.mmap | None) -> os.stat_result | None:
-    """Stat the mapping's open file, including when its directory entry was replaced."""
-    mapped = Path("/proc/self/map_files") / bounds
-    try:
-        return mapped.stat()
-    except PermissionError:
-        # Unprivileged Linux permits readlink on our mapping but can deny stat.
-        # NumPy's mmap retains an open descriptor for the same directory entry.
-        name = mapped.readlink()
-        if backing is not None:
-            # Python's mmap also supports trackfd=False. size() requires its
-            # retained descriptor, so an unrelated open file cannot stand in.
-            _ = backing.size()
-    found = None
-    for fd in Path("/proc/self/fd").iterdir():
-        try:
-            if fd.readlink() != name:
-                continue
-            # Recheck the name after pinning the slot: another thread can reuse
-            # it. Closing an O_PATH handle preserves the process's record locks.
-            pinned = os.open(fd, os.O_PATH)
-        except FileNotFoundError:
-            continue
-        try:
-            if Path(f"/proc/self/fd/{pinned}").readlink() != name:
-                continue
-            stat = os.fstat(pinned)
-        finally:
-            os.close(pinned)
-        if found is not None and not os.path.samestat(found, stat):
-            return None  # Distinct open generations can have the same deleted name.
-        found = stat
-    return found if mapped.readlink() == name else None
-
-
-class _MappedRegion(NamedTuple):
-    identity: tuple[int, int] | None
-    offset: int
-    file_backed: bool
-    shared: bool
-
-
-def _mapped_region(address: int, *, backing: mmap.mmap | None = None) -> _MappedRegion | None:
-    """Backing file, byte offset and write-through status of a virtual address."""
-    try:
-        with Path("/proc/self/maps").open() as regions:
-            for line in regions:
-                bounds, permissions, offset, _, inode, *_ = line.split(maxsplit=5)
-                low, high = (int(value, 16) for value in bounds.split("-"))
-                if low <= address < high:
-                    # The device in maps is the superblock device. On Btrfs it
-                    # differs from the subvolume device returned by stat/fstat.
-                    identity = None
-                    with suppress(OSError):
-                        stat = _mapped_file_stat(bounds, backing)
-                        if stat is not None:
-                            identity = stat.st_dev, stat.st_ino
-                    return _MappedRegion(
-                        identity,
-                        int(offset, 16) + address - low,
-                        inode != "0",
-                        permissions.endswith("s"),
-                    )
-    except OSError:
-        pass
-    return None
-
-
 def mapped_file_offset(address: int, file: os.stat_result) -> int | None:
     """Byte offset of a mapped address in the same open file."""
     region = _mapped_region(address)
     return region.offset if region and region.identity == (file.st_dev, file.st_ino) else None
 
 
-def _buffer_region(backing: mmap.mmap) -> _MappedRegion | None:
+def _buffer_region(backing: mmap.mmap) -> MappedRegion | None:
     return _mapped_region(np.frombuffer(backing, np.uint8).ctypes.data, backing=backing)
 
 
@@ -722,6 +655,18 @@ def _work_file(array: np.ndarray) -> tuple[int, int] | None:
     return None
 
 
+def contiguous_output(array: np.ndarray) -> tuple[int, int] | None:
+    """File descriptor and byte position for a contiguous writable slab, if available."""
+    if not array.flags.c_contiguous or not array.flags.writeable or not array.size:
+        return None
+    if (owned := _work_file(array)) is not None:
+        return owned
+    owner = mapped_storage(array)
+    if owner is None or owner.mode not in {"w+", "r+"} or owner.filename is None:
+        return None
+    return mapped_writer(owner, array)
+
+
 def _runs(array: np.ndarray) -> tuple[int, list[int]]:
     """The bytes of each contiguous run of ``array`` and where each run starts, relative to it."""
     shape, strides, size = array.shape, array.strides, array.itemsize
@@ -748,7 +693,10 @@ def store(target: np.ndarray | WorkArray, values: np.ndarray) -> None:
         found = (target.file.descriptor, target.offset) if target.size else None
         layout = target.layout
     else:
-        found, layout = _work_file(target) if target.size else None, target
+        found, layout = (
+            contiguous_output(target) or (_work_file(target) if target.size else None),
+            target,
+        )
     if found is None:
         assert isinstance(target, np.ndarray)
         target[...] = values

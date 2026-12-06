@@ -227,3 +227,26 @@ def test_writable_dataset_mapping_uses_the_open_generation_without_procfs(tmp_pa
         np.testing.assert_array_equal(file["data"][...], 7)
     with h5py.File(source) as file:
         np.testing.assert_array_equal(file["data"][...], 1)
+
+
+def test_memmap_slab_writes_keep_the_numpy_header_and_original_file(tmp_path):
+    from tomojax.core.host_volume import store
+
+    original = tmp_path / "volume.npy"
+    work = np.lib.format.open_memmap(original, "w+", np.float32, (8, 3, 5))
+    work[:] = -1
+    values = np.arange(60, dtype=np.float32).reshape(4, 3, 5)
+    store(np.asarray(work)[1:3], values[:2])
+    moved = original.rename(tmp_path / "moved.npy")
+    np.save(original, np.zeros(work.shape, np.float32))
+    store(work[3:5], values[2:])
+    expected = np.full(work.shape, -1, np.float32)
+    expected[1:5] = values
+    np.testing.assert_array_equal(work, expected)
+    np.testing.assert_array_equal(np.load(moved), expected)
+    np.testing.assert_array_equal(np.load(original), 0)
+
+    private = np.load(moved, mmap_mode="c")
+    store(private[1:5], -values)
+    np.testing.assert_array_equal(private[1:5], -values)
+    np.testing.assert_array_equal(np.load(moved), expected)

@@ -105,3 +105,15 @@ def test_download_broadcasts_without_modifying_host_padding():
     copy_to_host(source, target[:, 0])
     np.testing.assert_array_equal(target[:, 0], np.broadcast_to(np.arange(5), (3, 5)))
     np.testing.assert_array_equal(target[:, 1], -1)
+
+
+def test_download_to_a_cropped_numpy_file(tmp_path):
+    path = tmp_path / "out.npy"
+    target = np.lib.format.open_memmap(path, "w+", dtype=np.float64, shape=(5, 6, 7))
+    target[:] = -1
+    values = np.arange(2 * 6 * 7, dtype=np.float32).reshape(2, 6, 7)
+    copy_to_host(jnp.asarray(values), np.asarray(target)[2:4], casting="safe")
+    expected = np.full(target.shape, -1.0)
+    expected[2:4] = values
+    np.testing.assert_array_equal(target, expected)
+    np.testing.assert_array_equal(np.load(path), expected)

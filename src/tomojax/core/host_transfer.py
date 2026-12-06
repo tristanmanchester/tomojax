@@ -124,12 +124,24 @@ def copy_to_host(
     use at most 64 MiB of host and device scratch. ``casting`` follows NumPy's
     copy rules; by default the source and destination dtypes must match.
     """
+    from tomojax.core.host_volume import contiguous_output, write_at
+
     device = next(iter(array.devices()))
-    if device.platform != "gpu":
-        np.copyto(target, np.asarray(array), casting=casting)
-        return
+    file = contiguous_output(target)
     if not np.can_cast(array.dtype, target.dtype, casting=casting):
         raise TypeError(f"Cannot cast {array.dtype} to {target.dtype} with casting={casting!r}")
+    if device.platform != "gpu":
+        values = np.asarray(array)
+        if file is None:
+            np.copyto(target, values, casting=casting)
+        else:
+            values = np.broadcast_to(values, target.shape)
+            position = file[1]
+            for window in _copy_windows(target.shape, target.itemsize):
+                tile = np.ascontiguousarray(values[window], dtype=target.dtype)
+                write_at(file[0], tile, position)
+                position += tile.nbytes
+        return
     import cupy as cp
 
     with cp.cuda.Device(device.local_hardware_id):
@@ -140,12 +152,12 @@ def copy_to_host(
             source.flags.f_contiguous and target.flags.f_contiguous
         )
         layout = _pitched_rows(target)
-        if same_dtype and matching:
+        if file is None and same_dtype and matching:
             cp.cuda.runtime.memcpyAsync(
                 target.ctypes.data, source.data.ptr, target.nbytes,
                 cp.cuda.runtime.memcpyDeviceToHost, stream.ptr,
             )  # fmt: skip
-        elif same_dtype and source.flags.c_contiguous and layout is not None:
+        elif file is None and same_dtype and source.flags.c_contiguous and layout is not None:
             width, pitch, rows = layout
             cp.cuda.runtime.memcpy2DAsync(
                 target.ctypes.data, pitch, source.data.ptr, width, width, rows,
@@ -154,11 +166,18 @@ def copy_to_host(
         else:
             # Any packing done by get() belongs to this copy, not CuPy's shared pool.
             with cp.cuda.using_allocator(None):
-                for window in _copy_windows(target.shape, source.dtype.itemsize):
+                for window in _copy_windows(
+                    target.shape, max(source.dtype.itemsize, target.itemsize)
+                ):
                     part = source[window]
                     temporary = np.empty(part.shape, source.dtype)
                     part.get(out=temporary, blocking=True)
-                    np.copyto(target[window] if window else target, temporary, casting=casting)
+                    tile = target[window] if window else target
+                    if file is None:
+                        np.copyto(tile, temporary, casting=casting)
+                    else:
+                        position = file[1] + tile.ctypes.data - target.ctypes.data
+                        write_at(file[0], temporary.astype(target.dtype, copy=False), position)
                     del temporary
             return
         stream.synchronize()
