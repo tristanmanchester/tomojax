@@ -2091,3 +2091,49 @@ fn reopening_a_project_with_an_unreadable_conversation_keeps_it_and_says_so() {
     );
     reopened.shutdown();
 }
+
+/// Connection settings Studio can't use are reported where the person acts on them. Run in
+/// a child process, so its own settings folder holds the connections.
+#[test]
+fn connection_settings_studio_cannot_use_are_reported() {
+    let Some(config) = std::env::var_os("TOMOJAX_TEST_CONFIG") else {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::tests::connection_settings_studio_cannot_use_are_reported",
+            ])
+            .env("TOMOJAX_TEST_CONFIG", root.path())
+            .env("XDG_CONFIG_HOME", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let catalog = Path::new(&config).join("tomojax/connections.toml");
+    std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    std::fs::write(
+        &catalog,
+        "[beamline]\nssh = [\"host\"]\nsbatch = \"-p 'k11\"\n",
+    )
+    .unwrap();
+    let mut state = AppState::init();
+    state
+        .open_project(&Path::new(&config).join("project"), true)
+        .unwrap();
+    state.project.as_mut().unwrap().document.connection = Some("beamline".into());
+    state.select_project_source();
+    let error = state.model.error.take().unwrap_or_default();
+    assert!(error.contains("quote that is never closed"), "{error}");
+
+    std::fs::write(&catalog, "[beamline\n").unwrap();
+    state.select_project_source();
+    let error = state.model.error.take().unwrap_or_default();
+    assert!(
+        error.contains("couldn't read the settings of beamline"),
+        "{error}"
+    );
+    assert!(error.contains("Fix the file"), "{error}");
+    state.shutdown();
+}

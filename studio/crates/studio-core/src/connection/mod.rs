@@ -286,7 +286,7 @@ pub fn connect(
 /// Keep the profile that arrives on stdin, as the setup screen writes it, under `name`.
 fn save(name: &str) -> Result<i32, Failure> {
     let profile = read_profile(name, true)?;
-    let prior = Profile::load(name).ok();
+    let prior = Profile::find(name)?;
     Profile::save(name, prior.as_ref(), &profile)?;
     println!("{}", serde_json::json!({"saved": name}));
     Ok(0)

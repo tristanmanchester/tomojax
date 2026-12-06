@@ -64,12 +64,15 @@ impl Profile {
                 ..Self::default()
             });
         }
-        let mut profiles = Self::catalog()?;
-        let profile = profiles
-            .remove(name)
+        let profile = Self::find(name)?
             .ok_or_else(|| Failure::blocked(format!("No connection named {name:?}")))?;
         profile.validate()?;
         Ok(profile)
+    }
+
+    /// The saved connection `name` as written, or none when there is no such connection.
+    pub fn find(name: &str) -> Result<Option<Self>, Failure> {
+        Ok(Self::catalog()?.remove(name))
     }
 
     fn config_path() -> Result<PathBuf, Failure> {
@@ -89,7 +92,13 @@ impl Profile {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
             Err(e) => return Err(e.into()),
         };
-        toml::from_str(&contents).map_err(|e| Failure::blocked(format!("{}: {e}", path.display())))
+        toml::from_str(&contents).map_err(|e| {
+            Failure::blocked(format!(
+                "Studio couldn't read the saved connections in {}. Fix the file, or move it \
+                 aside to start again. {e}",
+                path.display()
+            ))
+        })
     }
 
     pub(super) fn validate(&self) -> Result<(), Failure> {
@@ -210,8 +219,12 @@ impl Profile {
     }
 
     pub fn job_defaults(&self) -> Result<Vec<String>, Failure> {
-        shlex::split(self.sbatch.as_deref().unwrap_or(""))
-            .ok_or_else(|| Failure::blocked("Unclosed quote in scheduler defaults"))
+        shlex::split(self.sbatch.as_deref().unwrap_or("")).ok_or_else(|| {
+            Failure::blocked(
+                "The job options have a quote that is never closed. Close it in the \
+                     connection's settings.",
+            )
+        })
     }
 
     pub fn python(&self) -> Option<&str> {

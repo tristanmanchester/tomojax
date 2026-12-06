@@ -381,7 +381,10 @@ impl AppState {
         if let Err(error) = result {
             self.imaging.invalidate();
             self.refresh_plane_model();
-            self.files.names = files::saved_connections().unwrap_or_default();
+            match files::saved_connections() {
+                Ok(names) => self.files.names = names,
+                Err(problem) => self.files.error = Some(problem),
+            }
             self.files.dialog = files::ProjectDialog::Off;
             self.files.panel = files::Panel::Connections;
             self.results_problem = Some(error.clone());
