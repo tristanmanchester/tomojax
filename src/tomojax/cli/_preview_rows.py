@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 import tomojax as tj
-from tomojax import interactive, progress
+from tomojax import interactive
 from tomojax._scan.model import (
     bind_step_geometry,
     binned_geometry,
@@ -170,59 +170,3 @@ class DetectorPreview:
             geometry, grid=grid, detector=detector_window(slice(first, stop), slice(None), detector)
         )
         return tj.Scan(band.after, geometry, self.item.name, source=self.item.source)
-
-
-class CenterRows:
-    """Read each row requested by the center estimator once, retaining its native index."""
-
-    def __init__(self, preview: DetectorPreview) -> None:
-        self.preview = preview
-        geometry = preview.geometry
-        self.shape = (len(geometry.angles), geometry.detector.nv, geometry.detector.nu)
-        self.rows: dict[int, np.ndarray] = {}
-
-    def read_rows(self, rows: list[int]) -> None:
-        """Gather all uncached rows in one pass through the acquisition."""
-        rows = [row for row in dict.fromkeys(rows) if row not in self.rows]
-        if not rows:
-            return
-        preview = self.preview
-        item = preview.item
-        assert isinstance(item, tj.Frames)
-        assert preview.prepared is not None
-        counts = preview.counts
-        assert counts is not None
-        if len(rows) == 1 or isinstance(counts, np.ndarray):
-            for row in rows:
-                self.rows[row] = preview.band((row, row + 1), preview.steps).after[:, 0]
-            return
-        # A separate seek in every view for every sampled row is expensive on
-        # network storage. Gather those rows in a sequential pass over the views.
-        views, height, width = counts.shape
-        batch = max(1, (256 << 20) // (height * width * counts.dtype.itemsize))
-        packed = np.empty((len(rows), views, width), counts.dtype)
-        with progress.task("load", "Reading detector rows for the centre", views, "views"):
-            active = progress.for_unit("views")
-            for start in range(0, views, batch):
-                progress.check_canceled()
-                stop = min(start + batch, views)
-                packed[:, start:stop] = counts[start:stop][:, rows].swapaxes(0, 1)
-                if active is not None:
-                    active.advance(stop, {})
-        for i, row in enumerate(rows):
-            progress.check_canceled()
-            fields = preview.prepared.fields.window(slice(row, row + 1))
-            corrected = preview.prepared._replace(fields=fields).correct(
-                packed[i, :, None],
-                preview.steps,
-                epsilon=preview.epsilon,
-                linear_limit=item.linear_limit,
-            )
-            self.rows[row] = corrected.projections[:, 0]
-
-    def __getitem__(self, key: tuple[np.ndarray, np.ndarray | int, slice]) -> np.ndarray:
-        views, rows, columns = key
-        picked: list[int] = memoryview(np.asarray(rows, dtype=np.intp).ravel()).tolist()
-        self.read_rows(picked)
-        result = [self.rows[row][views.ravel(), columns] for row in picked]
-        return result[0] if np.ndim(rows) == 0 else np.stack(result, axis=1)

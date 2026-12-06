@@ -68,7 +68,6 @@ class Credit(Record):
 
 
 PixelBytes = Annotated[int, msgspec.Meta(ge=65536, le=1048576)]
-INITIAL_PIXEL_CREDIT = 262144
 
 
 class PixelWindow(Record):

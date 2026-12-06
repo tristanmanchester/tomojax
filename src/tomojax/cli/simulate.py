@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import fields, replace
 import os
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, get_args
 
 from tomojax._parameters import GeometryName, Phantom
 from tomojax.cli._options import add_config, add_output, check_paths, hide_expert
@@ -39,9 +39,6 @@ class _Args(argparse.Namespace):
     translation_sigma: float
     seed: int
     transfer_guard: str
-
-
-TransferGuardName = Literal["off", "log", "disallow"]
 
 
 _PUBLIC = (
