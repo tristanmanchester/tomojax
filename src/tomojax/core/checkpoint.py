@@ -48,7 +48,7 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core.files import replaced_when_complete
-from tomojax.core.host_volume import mapped_storage
+from tomojax.core.host_volume import HostStack, WorkArray, mapped_storage, store
 from tomojax.core.input_files import check_checkpoint, publishing
 from tomojax.core.projections import ProjectionSource
 from tomojax.errors import Canceled, InvalidParameter
@@ -536,10 +536,17 @@ def loop(kind: str = "solve") -> Generator[Loop]:
         yield Loop(session, session.claim(place.prefix + kind))
 
 
-def slab_fingerprint(block: np.ndarray) -> int:
+def slab_fingerprint(block: HostStack) -> int:
     """Checksum of the sampled output values used to verify a resumed slab."""
-    flat = block.reshape(-1)
-    return zlib.crc32(np.ascontiguousarray(flat[:: max(1, flat.size // _SAMPLE)]).tobytes())
+    stride = max(1, block.size // _SAMPLE)
+    if isinstance(block, WorkArray):
+        checksum = offset = 0
+        for _, part in block.blocks():
+            sample = part.reshape(-1)[(-offset) % stride :: stride]
+            checksum = zlib.crc32(np.ascontiguousarray(sample), checksum)
+            offset += part.size
+        return checksum
+    return zlib.crc32(np.ascontiguousarray(block.reshape(-1)[::stride]).tobytes())
 
 
 def _flush(block: np.ndarray) -> None:
@@ -562,7 +569,7 @@ class Slabs:
     each finished slab.
     """
 
-    def __init__(self, session: Session | None, key: str, output: np.ndarray | None) -> None:
+    def __init__(self, session: Session | None, key: str, output: HostStack | None) -> None:
         self.session, self.key, self.output = session, key, output
         self.done: list[tuple[int, int]] = []
         self.reports: dict[tuple[int, int], dict[str, JsonValue]] = {}
@@ -575,7 +582,7 @@ class Slabs:
             if output is not None:
                 planes = output[start:stop]
                 if "fingerprint" not in saved.record:
-                    np.copyto(planes, saved.arrays[0])
+                    store(planes, saved.arrays[0])
                 elif slab_fingerprint(planes) != saved.record["fingerprint"]:
                     session.discard(name)  # the file no longer holds these planes
                     continue
@@ -629,22 +636,26 @@ class Slabs:
         arrays: tuple[np.ndarray, ...] = ()
         if self.output is not None:
             planes = self.output[start:stop]
-            owner = mapped_storage(planes)  # a named file outlives the process; scratch does not
-            name = None if owner is None or not owner.flags.writeable else owner.filename
-            if name is not None and Path(name).exists():
-                _flush(planes)
+            if isinstance(planes, WorkArray):
+                os.fsync(planes.file.descriptor)
+            else:
+                owner = mapped_storage(planes)
+                name = None if owner is None or not owner.flags.writeable else owner.filename
+                if name is None or not Path(name).exists():
+                    arrays = (planes,)
+                else:
+                    _flush(planes)
+            if not arrays:
                 record["fingerprint"] = (
                     slab_fingerprint(planes) if fingerprint is None else fingerprint
                 )
-            else:
-                arrays = (planes,)
         session.save(f"{self.key}/z{start}-{stop}", arrays, record)
         self.done.append((start, stop))
         session.stop_if_requested()
 
 
 @contextmanager
-def slabs(output: np.ndarray | None = None) -> Generator[Slabs]:
+def slabs(output: HostStack | None = None) -> Generator[Slabs]:
     """The finished slabs of the slab loop at this place in the run (none without a checkpoint)."""
     place = _place.get()
     if place is None:

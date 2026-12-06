@@ -8,7 +8,6 @@ from contextlib import closing, nullcontext
 from typing import TYPE_CHECKING
 
 import jax
-import numpy as np
 
 from tomojax import progress
 from tomojax._typed_arrays import max_float, min_float
@@ -29,6 +28,7 @@ if TYPE_CHECKING:
     from concurrent.futures import Future
 
     from tomojax._typed_arrays import Device
+    from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Grid, ScanGeometry
 
     from ._fourier_backend import FourierPlan, PendingSlab
@@ -43,10 +43,10 @@ def device_volume(
     detector: Detector,
     data: ProjectionSource,
     cfg: FourierConfig,
-    out: np.ndarray | None,
+    out: HostStack | None,
     devices: tuple[Device, ...],
     planes: range | None,
-) -> np.ndarray:
+) -> HostStack:
     """Read corrected rows onto the device owning their FFT, checkpointing finished writes."""
     sample = sampling_coordinates(geometry, grid, detector, cfg.exterior)
     output = validate_host_arrays(data, out, grid.shape)
@@ -114,7 +114,7 @@ def _solve(
     cfg: FourierConfig,
     sample: FourierSampling,
     data: ProjectionSource,
-    output: np.ndarray,
+    output: HostStack,
     *,
     durable: bool,
     previews: SlabPlanes | None,
@@ -175,7 +175,7 @@ def _enqueue(
 
 def _write(
     device: Device,
-    output: np.ndarray,
+    output: HostStack,
     first: int,
     job: PendingSlab,
     previews: SlabPlanes | None,

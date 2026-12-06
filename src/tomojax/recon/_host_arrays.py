@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.host_volume import WorkArray
 from tomojax.core.projections import ProjectionSource
 
 if TYPE_CHECKING:
     import jax
 
+    from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Geometry, Grid
 
 
@@ -63,15 +65,15 @@ def check_measurements(projections: np.ndarray | jax.Array | ProjectionSource, m
             raise InvalidParameter("source", f"{method}: projections must be {domain}")
 
 
-def validate_host_arrays(
+def validate_host_arrays[T: HostStack](
     projections: np.ndarray | jax.Array | ProjectionSource,
-    out: np.ndarray | None,
+    out: T | None,
     shape: tuple[int, int, int],
     context: str = "fbp_host",
     *,
     device_input: bool = False,
     copies: int = 1,
-) -> np.ndarray:
+) -> np.ndarray | T:
     """Check host input/output arrays and allocate the output volume if needed.
 
     ``device_input`` also accepts a JAX array, which cannot overlap host storage.
@@ -96,14 +98,23 @@ def validate_host_arrays(
         from tomojax.core.host_volume import host_array
 
         return host_array(shape, copies=copies)
-    if not isinstance(out, np.ndarray) or out.shape != shape or out.dtype != np.float32:
+    if not isinstance(out, np.ndarray | WorkArray) or out.shape != shape or out.dtype != np.float32:
         raise ValueError(f"{context}: out must be a float32 NumPy array with the volume shape")
+    if isinstance(out, WorkArray):
+        out.check_destination(projections)
+    else:
+        _check_host_output(projections, out, context)
+    return out
+
+
+def _check_host_output(projections: object, out: np.ndarray, context: str) -> None:
+    """Check that the NumPy destination is writable and distinct from input storage."""
     if not out.flags.writeable:
         raise ValueError(f"{context}: out must be writable")
     from tomojax.core.host_volume import mapping_owner, output_mapping
 
     output_map = output_mapping(out, field="out")
-    if host_input and np.may_share_memory(projections, out):
+    if isinstance(projections, np.ndarray) and np.may_share_memory(projections, out):
         raise ValueError(f"{context}: input and output storage must not overlap")
     input_map = mapping_owner(projections)
     if input_map is not None and output_map is not None:
@@ -112,7 +123,6 @@ def validate_host_arrays(
         source, target = file_identity(input_map), file_identity(output_map)
         if source is None or target is None or source == target:
             raise ValueError(f"{context}: memory-mapped input and output require separate files")
-    return out
 
 
 def iterative_outputs(

@@ -17,15 +17,12 @@ if TYPE_CHECKING:
     import h5py
     import numpy as np
 
+    from tomojax.core.host_volume import WorkArray
 
-def map_output_dataset(dataset: h5py.Dataset) -> np.memmap:
-    """Map the allocated pixels of a contiguous NeXus volume into a writable array.
 
-    Use a separate open descriptor so NumPy can seek without moving HDF5's file
-    position or retaining its write lock. Check the descriptor before NumPy can
-    extend or write the file.
-    """
-    from tomojax.core.host_volume import FileMapping
+def output_dataset(dataset: h5py.Dataset) -> WorkArray | np.memmap:
+    """Open the allocated pixels for positional slab writes independently of HDF5's seeks."""
+    from tomojax.core.host_volume import FileMapping, WorkArray
 
     file = dataset.file
     offset = dataset.id.get_offset()
@@ -33,7 +30,13 @@ def map_output_dataset(dataset: h5py.Dataset) -> np.memmap:
     assert offset is not None
     with Path(file.filename).open("r+b") as stream:
         if not os.path.samestat(os.fstat(stream.fileno()), os.fstat(file.id.get_vfd_handle())):
-            raise OSError(f"{file.filename}: the reconstruction file was replaced before mapping")
+            raise OSError(
+                f"{file.filename}: the reconstruction file was replaced before opening its pixels"
+            )
+        if hasattr(os, "pwrite") and hasattr(os, "preadv"):
+            return WorkArray.from_file(
+                os.dup(stream.fileno()), stream.name, offset, dataset.shape, dataset.dtype
+            )
         return FileMapping(stream, dataset.dtype, "r+", offset=offset, shape=dataset.shape)
 
 

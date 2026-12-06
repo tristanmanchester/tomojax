@@ -14,7 +14,10 @@ import numpy as np
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    import cupy as cp
+
     from tomojax._typed_arrays import Device
+    from tomojax.core.host_volume import HostStack
 
 
 def _copy_windows(shape: tuple[int, ...], itemsize: int) -> Iterator[tuple[slice, ...]]:
@@ -113,7 +116,7 @@ def upload_host(array: np.ndarray, device: Device) -> jax.Array:
 
 def copy_to_host(
     array: jax.Array,
-    target: np.ndarray,
+    target: HostStack,
     *,
     casting: Literal["no", "equiv", "safe", "same_kind", "unsafe"] = "no",
 ) -> None:
@@ -124,62 +127,96 @@ def copy_to_host(
     use at most 64 MiB of host and device scratch. ``casting`` follows NumPy's
     copy rules; by default the source and destination dtypes must match.
     """
-    from tomojax.core.host_volume import contiguous_output, write_at
+    from tomojax.core.host_volume import WorkArray, contiguous_output, write_at
 
     device = next(iter(array.devices()))
-    if not target.flags.writeable:
+    if isinstance(target, np.ndarray) and not target.flags.writeable:
         raise ValueError("destination is read-only")
     if not np.can_cast(array.dtype, target.dtype, casting=casting):
         raise TypeError(f"Cannot cast {array.dtype} to {target.dtype} with casting={casting!r}")
-    file = contiguous_output(target)
+    if isinstance(target, WorkArray):
+        if not target.layout.flags.c_contiguous:
+            raise ValueError("device output needs a contiguous file window")
+        file = target.file.descriptor, target.offset
+    else:
+        file = contiguous_output(target)
     if device.platform != "gpu":
         values = np.asarray(array)
         if file is None:
+            assert isinstance(target, np.ndarray)
             np.copyto(target, values, casting=casting)
         else:
             values = np.broadcast_to(values, target.shape)
-            position = file[1]
-            for window in _copy_windows(target.shape, target.itemsize):
+            descriptor, position = file
+            for window in _copy_windows(target.shape, target.dtype.itemsize):
                 tile = np.ascontiguousarray(values[window], dtype=target.dtype)
-                write_at(file[0], tile, position)
+                write_at(descriptor, tile, position)
                 position += tile.nbytes
         return
+    _download(array, target, file, device, casting)
+
+
+def _download(
+    array: jax.Array,
+    target: HostStack,
+    file: tuple[int, int] | None,
+    device: Device,
+    casting: Literal["no", "equiv", "safe", "same_kind", "unsafe"],
+) -> None:
+    """Download to a host buffer or a file, packing or converting at most one tile at a time."""
     import cupy as cp
+
+    from tomojax.core.host_volume import write_at
 
     with cp.cuda.Device(device.local_hardware_id):
         source = cp.broadcast_to(cp.from_dlpack(array), target.shape)
-        stream = cp.cuda.get_current_stream()
-        same_dtype = target.dtype == source.dtype
-        matching = (source.flags.c_contiguous and target.flags.c_contiguous) or (
-            source.flags.f_contiguous and target.flags.f_contiguous
-        )
-        layout = _pitched_rows(target)
-        if file is None and same_dtype and matching:
-            cp.cuda.runtime.memcpyAsync(
-                target.ctypes.data, source.data.ptr, target.nbytes,
-                cp.cuda.runtime.memcpyDeviceToHost, stream.ptr,
-            )  # fmt: skip
-        elif file is None and same_dtype and source.flags.c_contiguous and layout is not None:
-            width, pitch, rows = layout
-            cp.cuda.runtime.memcpy2DAsync(
-                target.ctypes.data, pitch, source.data.ptr, width, width, rows,
-                cp.cuda.runtime.memcpyDeviceToHost, stream.ptr,
-            )  # fmt: skip
-        else:
-            # Any packing done by get() belongs to this copy, not CuPy's shared pool.
-            with cp.cuda.using_allocator(None):
-                # The downloaded tile stays alive while NumPy casts it for pwrite.
-                tile_bytes = source.dtype.itemsize + (0 if same_dtype else target.itemsize)
-                for window in _copy_windows(target.shape, tile_bytes):
-                    part = source[window]
-                    temporary = np.empty(part.shape, source.dtype)
-                    part.get(out=temporary, blocking=True)
-                    tile = target[window] if window else target
-                    if file is None:
-                        np.copyto(tile, temporary, casting=casting)
-                    else:
-                        position = file[1] + tile.ctypes.data - target.ctypes.data
-                        write_at(file[0], temporary.astype(target.dtype, copy=False), position)
-                    del temporary
+        if (
+            isinstance(target, np.ndarray)
+            and file is None
+            and target.dtype == source.dtype
+            and _direct_download(source, target)
+        ):
             return
-        stream.synchronize()
+        with cp.cuda.using_allocator(None):
+            # get() may pack strided device data. Release its scratch after each tile.
+            tile_bytes = source.dtype.itemsize + (
+                0 if source.dtype == target.dtype else target.dtype.itemsize
+            )
+            position = file[1] if file is not None else 0
+            for window in _copy_windows(target.shape, tile_bytes):
+                part = source[window]
+                temporary = np.empty(part.shape, source.dtype)
+                part.get(out=temporary, blocking=True)
+                if file is None:
+                    assert isinstance(target, np.ndarray)
+                    np.copyto(target[window] if window else target, temporary, casting=casting)
+                else:
+                    tile = temporary.astype(target.dtype, copy=False)
+                    write_at(file[0], tile, position)
+                    position += tile.nbytes
+                    del tile
+                del temporary
+
+
+def _direct_download(source: cp.ndarray, target: np.ndarray) -> bool:
+    """Copy matching layouts in place, including a contiguous source and pitched host rows."""
+    import cupy as cp
+
+    stream = cp.cuda.get_current_stream()
+    if (source.flags.c_contiguous and target.flags.c_contiguous) or (
+        source.flags.f_contiguous and target.flags.f_contiguous
+    ):
+        cp.cuda.runtime.memcpyAsync(
+            target.ctypes.data, source.data.ptr, target.nbytes,
+            cp.cuda.runtime.memcpyDeviceToHost, stream.ptr,
+        )  # fmt: skip
+    elif source.flags.c_contiguous and (layout := _pitched_rows(target)) is not None:
+        width, pitch, rows = layout
+        cp.cuda.runtime.memcpy2DAsync(
+            target.ctypes.data, pitch, source.data.ptr, width, width, rows,
+            cp.cuda.runtime.memcpyDeviceToHost, stream.ptr,
+        )  # fmt: skip
+    else:
+        return False
+    stream.synchronize()
+    return True

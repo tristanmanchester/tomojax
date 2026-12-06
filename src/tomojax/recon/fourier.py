@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     import jax
 
+    from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Grid, ScanGeometry
 
     from ._fourier_backend import PendingSlab
@@ -119,7 +120,6 @@ class FourierConfig:
             )
 
 
-@progress.task("reconstruct", "fourier", None, "slabs")
 def fourier(
     geometry: ScanGeometry,
     grid: Grid,
@@ -212,6 +212,22 @@ def fourier(
     >>> volume.shape
     (1, 4, 4)
     """
+    from tomojax.core.host_volume import mapped
+
+    return mapped(fourier_into(geometry, grid, detector, projections, config=config, out=out))
+
+
+@progress.task("reconstruct", "fourier", None, "slabs")
+def fourier_into(
+    geometry: ScanGeometry,
+    grid: Grid,
+    detector: Detector,
+    projections: np.ndarray | ProjectionSource,
+    *,
+    config: FourierConfig | None = None,
+    out: HostStack | None = None,
+) -> HostStack:
+    """Reconstruct each Fourier slab in the supplied host storage."""
     cfg = FourierConfig() if config is None else config
     backend = resolve_fourier_backend(cfg.backend)
     shape = grid.shape

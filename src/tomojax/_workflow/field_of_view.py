@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from tomojax._scan.model import Scan
     from tomojax._workflow.region import RegionEstimate
+    from tomojax.core.host_volume import WorkArray
 
 # The regions by name: the box every view sees ("auto", "bbox"), its largest cube or
 # cylinder about the axis ("cube", "cyl", which also zeros outside it).
@@ -127,6 +128,16 @@ def cylinder_support(grid: Grid, cylinder: Cylinder) -> np.ndarray:
     # hypot avoids squaring physical lengths, which can underflow or overflow.
     inside = np.hypot(x[None, :], y[:, None]) <= cylinder.radius + tolerance
     return np.broadcast_to(inside, (grid.nz, grid.ny, grid.nx)).copy()
+
+
+def mask_file_cylinder(volume: WorkArray, grid: Grid, cylinder: Cylinder) -> None:
+    """Zero exterior voxels in a private volume in bounded reads and writes."""
+    from tomojax.core.host_volume import store
+
+    outside = ~cylinder_support(replace(grid, nz=1), cylinder)[0]
+    for first, block in volume.blocks():
+        block[:, outside] = 0
+        store(volume[first : first + len(block)], block)
 
 
 def zero_outside_cylinder(

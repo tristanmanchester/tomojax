@@ -45,6 +45,8 @@ from .fbp import (
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from tomojax.core.host_volume import HostStack
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FBPHostConfig:
@@ -196,7 +198,7 @@ class _VolumeWriter:
     def __enter__(self) -> _VolumeWriter:
         return self
 
-    def __call__(self, volume: jax.Array, target: np.ndarray, start: int, count: int) -> None:
+    def __call__(self, volume: jax.Array, target: HostStack, start: int, count: int) -> None:
         def store() -> None:
             # The closure owns the device slab until its synchronous copy ends;
             # no array-sized JAX host mirror outlives that transfer.
@@ -246,7 +248,6 @@ def _output_memory(projections: np.ndarray | jax.Array | ProjectionSource, poses
     return device_free_memory_bytes(device=device) or 0
 
 
-@progress.task("reconstruct", "fbp", None, "slabs")
 def fbp_host(
     geometry: Geometry,
     grid: Grid,
@@ -303,6 +304,22 @@ def fbp_host(
     ValueError
         If shapes, geometry or solver settings are incompatible with this method.
     """
+    from tomojax.core.host_volume import mapped
+
+    return mapped(fbp_into(geometry, grid, detector, projections, config=config, out=out))
+
+
+@progress.task("reconstruct", "fbp", None, "slabs")
+def fbp_into(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    *,
+    config: FBPHostConfig | None = None,
+    out: HostStack | None = None,
+) -> HostStack:
+    """Filter and backproject directly into the selected host volume."""
     require_parallel_beam(geometry, "fbp_host")
     cfg = FBPHostConfig() if config is None else config
     fbp_cfg = cfg.fbp
@@ -361,13 +378,13 @@ def _axial_slabs(
     detector: Detector,
     projections: np.ndarray | jax.Array | ProjectionSource,
     fbp_cfg: FBPConfig,
-    output: np.ndarray,
+    output: HostStack,
     backend: str,
     slices: int | None,
     views: int,
     *,
     full_turn: bool,
-) -> np.ndarray:
+) -> HostStack:
     """Filter contributing rows in a fixed local frame, including fitted shifts."""
     n_views = len(projections)
     host_poses = np.asarray(poses, np.float32)
@@ -387,9 +404,12 @@ def _axial_slabs(
     slab_bytes = 4 * grid.nx * grid.ny * depth
     # Bound the previous result, its packed transfer and the current result;
     # leave the remaining memory for input/filter workspaces and runtime caches.
+    from tomojax.core.host_volume import WorkArray
+
+    layout = output.layout if isinstance(output, WorkArray) else output
     enabled = (
         grid.nz > depth
-        and (output.flags.f_contiguous or output.flags.c_contiguous)
+        and (layout.flags.f_contiguous or layout.flags.c_contiguous)
         and slab_bytes <= _output_memory(projections, poses) // 4
     )
     progress.remaining("slabs", -(-grid.nz // depth))
@@ -441,14 +461,14 @@ def _general_slabs(
     detector: Detector,
     projections: np.ndarray | jax.Array | ProjectionSource,
     cfg: FBPConfig,
-    output: np.ndarray,
+    output: HostStack,
     backend: str,
     slices: int | None,
     views: int,
     *,
     full_turn: bool,
     reference: Grid,
-) -> np.ndarray:
+) -> HostStack:
     """Reconstruct z-slabs, streaming every view batch once per slab."""
     view_scale, params, arc_length, separable = view_weights(poses, cfg.scale)
     host_poses = np.asarray(poses, np.float32)
