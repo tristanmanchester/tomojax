@@ -34,19 +34,21 @@ def _bin(values: Float32Array, count: int, axis: int) -> Float32Array:
     length = int(values.shape[axis])
     if length == count:
         return values
-    source = values.swapaxes(axis, -1)
     if length % count == 0:
+        source = values.swapaxes(axis, -1)
         shape = (*map(int, source.shape[:-1]), count, length // count)
-        means = source.reshape(shape).mean(axis=-1, dtype=np.float32)
-    else:
-        edges = np.linspace(0, length, count + 1, dtype=np.float64)
-        cell = edges.astype(np.intp)
-        totals = np.add.reduceat(source, cell[:-1], axis=-1, dtype=np.float64)
-        partial = (edges[1:-1] - cell[1:-1]) * source[..., cell[1:-1]]
-        totals[..., :-1] += partial
-        totals[..., 1:] -= partial
-        means = (totals * (count / length)).astype(np.float32)
-    return means.swapaxes(axis, -1)
+        return source.reshape(shape).mean(axis=-1, dtype=np.float32).swapaxes(axis, -1)
+    # Sum along the axis in place: a strided last axis makes reduceat many times slower.
+    axis %= values.ndim
+    edges = np.linspace(0, length, count + 1, dtype=np.float64)
+    cell = edges.astype(np.intp)
+    totals = np.add.reduceat(values, cell[:-1], axis=axis, dtype=np.float64)
+    inner = (slice(None),) * axis
+    shape = (-1,) + (1,) * (values.ndim - axis - 1)
+    partial = (edges[1:-1] - cell[1:-1]).reshape(shape) * np.take(values, cell[1:-1], axis=axis)
+    totals[(*inner, slice(None, -1))] += partial
+    totals[(*inner, slice(1, None))] -= partial
+    return (totals * (count / length)).astype(np.float32)
 
 
 def detector_means(values: Float32Array, detector: Detector) -> Float32Array:

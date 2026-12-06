@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import math
@@ -19,7 +20,7 @@ from tomojax._typed_arrays import (
 )
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import cone_parts
-from tomojax.core.host_volume import host_array
+from tomojax.core.host_volume import host_array, usable_cores
 from tomojax.core.multires import LinearAxis
 from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, grid_volume_origin
 from tomojax.geometry.coverage import group_repeats, scan_outer_edge
@@ -235,15 +236,23 @@ class _Sampling:
         full: Float32Array = host_array((views, d.nv, 3 * d.nu), copies=4)
         middle = full[..., d.nu : 2 * d.nu]
         batch = max(1, (16 << 20) // (4 * nv * nu))
-        for i in range(0, views, batch):
-            progress.check_canceled()
-            block = data[i : i + batch]
+
+        def average(first: int) -> None:
+            block = data[first : first + batch]
             if not isinstance(block, np.ndarray) and not hasattr(block, "devices"):
                 from ._exterior_cuda import host_detector_block
 
-                block = host_detector_block(block, d.nu)
+                with block.device:  # a worker thread starts on CuPy's default device
+                    block = host_detector_block(block, d.nu)
             host = np.asarray(block, dtype=np.float32)
-            middle[i : i + batch] = detector_means(host, d)
+            middle[first : first + batch] = detector_means(host, d)
+
+        # NumPy releases the GIL in its reductions: independent view blocks bin in parallel.
+        # Eight blocks in flight saturate host memory bandwidth and bound their scratch.
+        starts = range(0, views, batch)
+        with ThreadPoolExecutor(min(usable_cores(), len(starts), 8)) as pool:
+            for _ in pool.map(average, starts):
+                progress.check_canceled()
         fit = Continuation(axis_distance(geometry, d, d.nu), d.nu, d.nu, edge=edge)
         radius = fit.stack_radius(middle)[None]
         batch = max(1, (16 << 20) // (8 * d.nv * d.nu))

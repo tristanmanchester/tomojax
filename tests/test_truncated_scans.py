@@ -221,6 +221,21 @@ def test_checkpoint_preserves_the_exterior_during_the_final_fit(tmp_path) -> Non
     assert resumed.info["truncation"] == plain.info["truncation"]
 
 
+@pytest.mark.parametrize("method", ["cgls", "mlem"])
+def test_repeated_and_edited_scans_get_the_exterior_their_pixels_give(method) -> None:
+    # Later solves of the same pixels reuse the exterior fit, even from another scan
+    # object; pixels edited in place are fitted again. Doubling every pixel doubles
+    # each step of the fit and of the solve exactly, so the volume doubles to the bit.
+    scan = _cone(width=32, views=96)
+    options = {"warm_start": True, "iterations": 2}
+    first = np.asarray(tj.reconstruct(scan, method, **options).volume)
+    same = tj.Scan(np.array(scan.projections), scan.geometry)
+    np.testing.assert_array_equal(tj.reconstruct(same, method, **options).volume, first)
+
+    scan.projections[...] *= 2
+    np.testing.assert_array_equal(tj.reconstruct(scan, method, **options).volume, 2 * first)
+
+
 def test_fdk_recovers_a_cylinder_wider_than_the_detector() -> None:
     rec = tj.reconstruct(_cone(), "fbp", config=FBPConfig(exterior="cylinder"))
     level, bowl = _level_and_bowl(rec.volume)
