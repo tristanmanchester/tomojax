@@ -83,6 +83,10 @@ pub(crate) struct ConnectionAttempt {
     pub task: SetupTask,
     pub progress: String,
     pub target: SetupTarget,
+    /// When the step began, so a long wait shows it is still going.
+    pub started: std::time::Instant,
+    /// The whole seconds last drawn, so the screen redraws once a second.
+    pub shown_seconds: u64,
 }
 
 pub(crate) struct HostReview {

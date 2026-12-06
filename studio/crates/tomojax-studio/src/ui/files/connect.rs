@@ -61,7 +61,7 @@ fn address_form(panel: &FilePanel) -> El {
         )
         .child(disclosure(
             "advanced-connection",
-            "Advanced",
+            "Advanced settings",
             panel.advanced,
             |s, _| s.files.advanced = !s.files.advanced,
         ));
@@ -143,6 +143,7 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
             "Creating a Python environment for TomoJAX. This can take a few minutes.",
         ),
     };
+    let seconds = attempt.started.elapsed().as_secs();
     col()
         .max_w(600.)
         .w_full()
@@ -152,6 +153,12 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
             detail
         } else {
             &attempt.progress
+        }))
+        .children((seconds >= 2).then(|| {
+            help(format!(
+                "{} so far",
+                crate::ui::format::time_left(seconds as f64)
+            ))
         }))
 }
 
@@ -189,9 +196,11 @@ fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
                 .child(path_text(
                     review.profile.results.as_deref().unwrap_or(&report.home),
                 ))
-                .child(help(
-                    "Suggested. You confirm this project’s results folder in the next step.",
-                )),
+                .child(help(if ready {
+                    "Suggested. Use connection takes you to confirm this project’s results folder."
+                } else {
+                    "Suggested. Once TomoJAX is ready here, Use connection takes you to confirm this project’s results folder."
+                })),
         ))
         .child(footer.child(action(
             "edit-setup",
@@ -240,6 +249,12 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
     if let Some(path) = path {
         body = body.child(path_text(path));
     }
+    // What went wrong getting TomoJAX belongs to the section, not to the field above it.
+    if let Some(message) = &panel.error {
+        body = body.child(problem("ssh-form-error", message));
+    }
+    // Both buttons take one width, so the two fields end together.
+    const BUTTON: f32 = 230.;
     body = body.child(
         row()
             .w_full()
@@ -257,13 +272,16 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
                 )
                 .grow(1.),
             )
-            .child(action(
-                "install",
-                "Install matching TomoJAX",
-                true,
-                true,
-                Action::Setup(SetupAction::Install),
-            )),
+            .child(
+                action(
+                    "install",
+                    "Install matching TomoJAX",
+                    true,
+                    true,
+                    Action::Setup(SetupAction::Install),
+                )
+                .w(BUTTON),
+            ),
     );
     body = body.child(help(
         "TomoJAX with its GPU libraries takes about 7 GB, in a folder the compute nodes also see. A home folder on a cluster is often too small; a project or scratch folder works.",
@@ -285,21 +303,20 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
                 )
                 .grow(1.),
             )
-            .child(action(
-                "check-python",
-                "Check environment",
-                false,
-                !panel.editor[2].text.trim().is_empty(),
-                Action::Setup(SetupAction::CheckPython),
-            )),
+            .child(
+                action(
+                    "check-python",
+                    "Check environment",
+                    false,
+                    !panel.editor[2].text.trim().is_empty(),
+                    Action::Setup(SetupAction::CheckPython),
+                )
+                .w(BUTTON),
+            ),
     );
-    body = body.child(help(
-        "Enter its path on the computer. Its compute nodes must see the same path.",
-    ));
-    if let Some(message) = &panel.error {
-        body = body.child(problem("ssh-form-error", message));
-    }
-    body
+    body.child(help(
+        "Enter its path on the computer, then Check environment. Its compute nodes must see the same path.",
+    ))
 }
 
 /// What was found, in plain words: where interactive work and runs would go.

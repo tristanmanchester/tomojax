@@ -83,6 +83,8 @@ impl AppState {
         self.files.setup = Some(ConnectionAttempt {
             task,
             progress: String::new(),
+            started: std::time::Instant::now(),
+            shown_seconds: 0,
             target: SetupTarget {
                 name,
                 profile,
@@ -166,16 +168,19 @@ impl AppState {
         let result = match attempt.task.poll() {
             Ok(None) => {
                 tx.wake_after(Duration::from_millis(120));
-                if attempt.task.step != SetupStep::Login
-                    && let Ok(lines) = attempt.task.progress()
-                {
-                    let latest = lines.lines().last().unwrap_or("").to_owned();
-                    if latest != attempt.progress {
-                        attempt.progress = latest;
-                        return true;
-                    }
+                if attempt.task.step == SetupStep::Login {
+                    return false;
                 }
-                return false;
+                let mut changed = false;
+                if let Ok(lines) = attempt.task.progress() {
+                    let latest = lines.lines().last().unwrap_or("").to_owned();
+                    changed = latest != attempt.progress;
+                    attempt.progress = latest;
+                }
+                let seconds = attempt.started.elapsed().as_secs();
+                changed |= seconds != attempt.shown_seconds;
+                attempt.shown_seconds = seconds;
+                return changed;
             }
             Ok(Some(reply)) => Ok(reply),
             Err(error) => Err(error),

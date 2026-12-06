@@ -309,7 +309,7 @@ fn install(
         .map_err(|e| {
             e.couldnt(
                 &format!("install TomoJAX {} on {login_host}", crate::TOMOJAX_VERSION),
-                &format!("Choose an existing Python environment instead, or ask your site how {login_host} reaches the Python package index."),
+                "",
             )
         })?;
     if draft {
