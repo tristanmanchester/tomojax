@@ -163,14 +163,10 @@ impl AppState {
 
     pub(super) fn release_output(&mut self, output: &Output) {
         if let Some(handle) = output.value.handle() {
-            self.release_handle(handle);
+            self.opened.retire(Default::default(), Some(handle.into()));
         } else {
             self.retire_output(output);
         }
-    }
-
-    fn release_handle(&mut self, handle: &str) {
-        self.opened.retire(Default::default(), Some(handle.into()));
     }
 }
 

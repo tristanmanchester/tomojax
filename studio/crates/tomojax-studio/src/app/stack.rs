@@ -58,11 +58,7 @@ impl AppState {
         self.ui.inspector_open = true;
     }
 
-    pub(super) fn submit_stack(&mut self) {
-        self.ui.stack.error = self.open_stack().err();
-    }
-
-    fn open_stack(&mut self) -> Result<(), String> {
+    pub(super) fn open_stack(&mut self) -> Result<(), String> {
         let files = self
             .file_reads()
             .ok_or("Connect to the data machine first")?;

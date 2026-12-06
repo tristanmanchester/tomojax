@@ -383,16 +383,7 @@ impl AppState {
         self.imaging.bind(engine);
         self.live.bind(engine.files());
         self.refresh_images();
-        let due: Vec<_> = self
-            .project
-            .iter()
-            .flat_map(|p| &p.document.assets)
-            .filter(|a| a.header_read_due())
-            .map(|a| a.id.clone())
-            .collect();
-        for id in due {
-            self.start_metadata(&id, false);
-        }
+        self.start_due_metadata();
         // What the user asked for while the folder was being chosen or checked goes on now.
         if let Some(purpose) = self.files.after_results.take()
             && let Err(error) = self.browse(purpose)

@@ -166,7 +166,7 @@ impl AppState {
     fn action(&mut self, action: UiAction, tx: &mut Tx) -> Result<(), String> {
         match action {
             UiAction::StackRole(volume) => self.ui.stack.volume = volume,
-            UiAction::OpenStack => self.submit_stack(),
+            UiAction::OpenStack => self.ui.stack.error = self.open_stack().err(),
             UiAction::Files(action) => self.dispatch_file_action(action, tx),
             UiAction::NewProject => self.project_dialog(false, tx)?,
             UiAction::CloseProject => self.close_project()?,

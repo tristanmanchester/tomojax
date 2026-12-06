@@ -154,6 +154,8 @@ pub struct AppState {
 
 /// How long the status line keeps a piece of news.
 const STATUS_LASTS: Duration = Duration::from_secs(30);
+/// How long after the last orbit, zoom or slice step the view still counts as moving.
+const SETTLING: Duration = Duration::from_millis(160);
 
 impl AppState {
     pub fn init() -> Self {
@@ -339,7 +341,7 @@ impl AppState {
 
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        let interacting = self.last_interaction.elapsed() < Duration::from_millis(160);
+        let interacting = self.last_interaction.elapsed() < SETTLING;
         if self.interacting != interacting {
             self.interacting = interacting;
             changed = true;
@@ -593,11 +595,6 @@ impl AppState {
         }
     }
 
-    fn reset_project_view(&mut self) {
-        self.series = Default::default();
-        self.view_history.clear();
-        self.view_future.clear();
-    }
     fn open_project(&mut self, path: &Path, create: bool) -> Result<(), String> {
         self.can_switch_project()?;
         if let Some(current) = self.project.as_ref().filter(|_| !create)
@@ -613,8 +610,6 @@ impl AppState {
         self.flush_workspace()?;
         let connection = self.files.new_connection.take().filter(|_| create);
         let project = Project::open_on(path, create, connection)?;
-        // View undo belongs to the project it was recorded in.
-        self.reset_project_view();
         let document = &project.document;
         let mut context = document.workspace.clone();
         context.selected.retain(|id| document.asset(id).is_some());
@@ -634,22 +629,8 @@ impl AppState {
         } else {
             None
         };
-        let due: Vec<_> = document
-            .assets
-            .iter()
-            .filter(|a| a.header_read_due())
-            .map(|a| a.id.clone())
-            .collect();
         self.preferences.visit(&project.root)?;
-        self.connection_epoch += 1;
-        self.files = files::FilePanel::default();
-        self.project = Some(project);
-        self.switch_agent_panel();
-        self.opened.reset();
-        self.live.clear();
-        self.validation.reset();
-        self.imports.clear();
-        self.ui = UiState::default();
+        self.switch_to(Some(project));
         self.select_project_source();
         self.restore_workspace(&context);
         self.set_workspace(self.ui.workspace);
@@ -664,7 +645,6 @@ impl AppState {
             self.ui.display.indices = self.volume_dimensions().unwrap_or_default().map(|n| n / 2);
             self.center_sinogram = true;
         }
-        self.last_context = Value::Null;
         self.model.error = None;
         self.model.status = if create {
             "Project created"
@@ -674,9 +654,7 @@ impl AppState {
         .into();
         self.refresh_model();
         self.refresh_images();
-        for id in due {
-            self.start_metadata(&id, false);
-        }
+        self.start_due_metadata();
         if self.remote_project().is_none()
             && let Some(input) = self.startup_input.take()
             && input != path

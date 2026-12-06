@@ -189,6 +189,20 @@ impl AppState {
         }
     }
 
+    /// Read the header of every asset in the project that has not had one read yet.
+    pub(super) fn start_due_metadata(&mut self) {
+        let due: Vec<_> = self
+            .project
+            .iter()
+            .flat_map(|p| &p.document.assets)
+            .filter(|a| a.header_read_due())
+            .map(|a| a.id.clone())
+            .collect();
+        for id in due {
+            self.start_metadata(&id, false);
+        }
+    }
+
     pub(super) fn start_metadata(&mut self, id: &str, inspect: bool) {
         if self.shutting_down || !self.native_data_available() {
             return;

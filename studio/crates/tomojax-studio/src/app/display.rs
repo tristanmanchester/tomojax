@@ -79,7 +79,7 @@ impl AppState {
             clip_max,
             brightest: self.ui.display.brightest,
             opacity_curve: self.ui.display.opacity_curve,
-            interacting: self.last_interaction.elapsed() < Duration::from_millis(160),
+            interacting: self.last_interaction.elapsed() < super::SETTLING,
             ..Default::default()
         }
     }
