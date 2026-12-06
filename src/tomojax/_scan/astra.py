@@ -61,11 +61,16 @@ def cone_vectors(proj_geom: Mapping[str, Any]) -> np.ndarray:
 
 
 def grid_from_astra(vol_geom: Mapping[str, Any]) -> Grid:
-    """The TomoJAX grid of an ASTRA 3-D volume geometry (array ``(z, y, x)``)."""
+    """Read ASTRA window edges, which default to half the axis count either side of zero."""
     nx, ny, nz = (int(vol_geom[k]) for k in ("GridColCount", "GridRowCount", "GridSliceCount"))
     window = vol_geom.get("option", vol_geom)
-    low = np.array([float(window[f"WindowMin{a}"]) for a in "XYZ"])
-    high = np.array([float(window[f"WindowMax{a}"]) for a in "XYZ"])
+    half = np.array([nx, ny, nz]) / 2
+    low = np.array(
+        [float(window.get(f"WindowMin{a}", -h)) for a, h in zip("XYZ", half, strict=True)]
+    )
+    high = np.array(
+        [float(window.get(f"WindowMax{a}", h)) for a, h in zip("XYZ", half, strict=True)]
+    )
     vx, vy, vz = ((high - low) / np.array([nx, ny, nz])).tolist()
     cx, cy, cz = ((high + low) / 2).tolist()
     return Grid(nx, ny, nz, vx, vy, vz, vol_center=(cx, cy, cz))

@@ -87,6 +87,25 @@ def test_a_circular_astra_scan_needs_no_pose_corrections():
     assert scan.grid.vx == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize(
+    ("options", "pitch", "center"),
+    [
+        ({}, (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)),
+        ({"option": {"WindowMaxY": 6}}, (1.0, 2.0, 1.0), (0.0, 2.0, 0.0)),
+    ],
+)
+def test_astra_defaults_each_unspecified_window_edge(options, pitch, center):
+    projection = {
+        "type": "cone_vec",
+        "DetectorRowCount": 2,
+        "DetectorColCount": 3,
+        "Vectors": _circle_vectors(1.0),
+    }
+    volume = {"GridColCount": 3, "GridRowCount": 4, "GridSliceCount": 5, **options}
+    scan = tj.Scan.from_astra(np.zeros((2, 20, 3), np.float32), projection, volume)
+    assert scan.grid == tj.Grid(3, 4, 5, *pitch, vol_center=center)
+
+
 def test_a_detector_that_moves_relative_to_the_source_is_refused():
     angles = np.linspace(0.0, 2 * np.pi, 8, endpoint=False)
     s, c = np.sin(angles), np.cos(angles)
