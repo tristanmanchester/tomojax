@@ -320,8 +320,6 @@ def test_cell_predictions_follow_irregular_times_and_account_for_missing_rays():
 
 @pytest.mark.slow
 def test_grouped_cone_fit_recovers_a_shared_horizontal_center_without_local_poses():
-    from tomojax.alignment._integration import cone_frames  # check-public-imports: allow-private
-
     grid = tj.Grid(8, 8, 6, 0.8, 0.8, 1.1)
     detector = tj.Detector(23, 18, 0.9, 1.2)
     angles = np.linspace(0, 360, 360, endpoint=False)
@@ -330,16 +328,8 @@ def test_grouped_cone_fit_recovers_a_shared_horizontal_center_without_local_pose
     z, y, x = np.indices(grid.shape)
     volume = np.exp(-((x - 2.8) ** 2 + (y - 4.1) ** 2 + (z - 2.3) ** 2) / 3.3).astype(np.float32)
     data = np.asarray(tj.project(measured, volume))
-    _, _, local, info = _fit.fit_poses(
-        data,
-        stack_view_poses(geometry, len(angles)),
-        grid,
-        detector,
-        fit="center",
-        frames=cone_frames(geometry),
-        keep_grid=True,
-    )
-    assert local is None and info["image_view_count"] < len(angles)
-    center = info["calibration"]["center"]
-    assert isinstance(center, tuple)
-    assert center[0] == pytest.approx(0.25 / detector.du, abs=0.01)
+    result = tj.align(tj.Scan(data, geometry), fit="center", grid=grid, method="joint")
+    assert result.info["image_view_count"] < len(angles)
+    np.testing.assert_array_equal(result.poses, np.zeros((len(angles), 6)))
+    horizontal, _ = result.info["calibration"]["center"]["change"]
+    assert horizontal == pytest.approx(0.25 / detector.du, abs=0.01)
