@@ -845,8 +845,10 @@ def fbp(
     With the default ``exterior="cylinder"``, FBP extends each side of a
     measured row before filtering. The extension projects a uniform cylinder
     about the rotation axis, with one radius for the detector row fitted to its
-    views' fall toward both edges, and each view's amplitudes taken from its own
-    edge values. A row that ends at zero continues as zero. For an object wider
+    views' fall toward both edges (fitted once across all views for each
+    horizontal line on a rolled detector and reused across view batches), and
+    each view's amplitudes taken from its own edge values. A row that ends at
+    zero continues as zero. For an object wider
     than the detector this removes the bright rim and bowl of a zero exterior
     and leaves the interior's absolute level as accurate as the cylinder model
     (non-cylindrical exteriors such as a square bar retain partial cupping and

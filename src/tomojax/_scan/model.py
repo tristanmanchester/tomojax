@@ -102,8 +102,9 @@ class Scan:
     Raises
     ------
     ValueError
-        If projection dimensions disagree with the detector or view count, or
-        view_positions has the wrong length or nonfinite values.
+        If the geometry has no views, projection dimensions disagree with the
+        detector or view count, or view_positions has the wrong length or
+        nonfinite values.
 
     Examples
     --------

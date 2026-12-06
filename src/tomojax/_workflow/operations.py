@@ -590,12 +590,16 @@ def reconstruct(
     ``config`` is from :mod:`tomojax.recon`; keywords replace its fields.
     Mismatched config classes or unknown keywords raise ``ValueError``.
 
-    Fourier, FBP and FDK assign independent volume bands to the visible devices.
+    Fourier, FBP and FDK assign independent volume bands to the visible devices
+    (for oblique or rolled-detector FBP on host projections, each GPU filters a
+    share of the views and their partial slabs are summed).
     Use ``devices=`` to select a subset. On CUDA with a raw scan, Fourier keeps
     one reusable FFT plan and its buffers per GPU across slabs, reads corrected
     rows directly onto the owning GPU, and delivers nested reader progress and
     observer exceptions (including out-of-memory exceptions from the observer) on
-    the calling thread. CGLS and FISTA can share views across
+    the calling thread. On a rolled detector, FBP reads each native view batch
+    once per slab and fits each horizontal line's exterior cylinder once across
+    all views. CGLS and FISTA can share views across
     the requested devices, each projecting its share against the full volume.
     FISTA also shares automatic TV calibration. For resident float32 CUDA volumes
     of at least 64 MiB it can distribute its gradient reduction and TV update
@@ -621,9 +625,12 @@ def reconstruct(
 
     For iterative methods (``cgls``, ``sirt``, ``fista``, ``spdhg``, ``mlem``),
     ``exterior="cylinder"`` estimates the part of each measured line integral
-    formed outside the reconstruction grid from a coarse fit to those continued
-    rows (skipped when the detector edges are zero or no extended rays miss the
-    grid). Before projecting that exterior onto the measured rays, TomoJAX
+    formed outside the reconstruction grid from a coarse 20-iteration fit to
+    those continued rows (skipped when the detector edges are zero or no
+    extended rays miss the grid), scaled by one gain per fitted volume (one for
+    a coupled cone-beam fit, and one per plane where axial planes are fitted
+    independently, so a slice trial matches the whole volume). Before projecting
+    that exterior onto the measured rays, TomoJAX
     averages the exterior attenuation in-plane at the angular resolution set by
     the fitted view spacing, preventing coarse-fit lattice artifacts on
     few-view scans. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once
@@ -1057,10 +1064,10 @@ def align(
     Raises
     ------
     ValueError
-        If the fit selection is empty, repeated, or unknown, the method does
-        not fit it, the geometry has not been declared, or ``checkpoint`` holds
-        another run's state, unrelated files, an incompatible format, or an
-        active lock (``InvalidParameter``).
+        If the scan has fewer than two views, the fit selection is empty,
+        repeated, or unknown, the method does not fit it, the geometry has not
+        been declared, or ``checkpoint`` holds another run's state, unrelated
+        files, an incompatible format, or an active lock (``InvalidParameter``).
     tomojax.errors.Canceled
         If canceled through a :class:`tomojax.progress.Control`, or if SIGTERM
         stops a checkpointed run on the main thread; when ``checkpoint`` is set,

@@ -41,12 +41,14 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
 ## Commands
 
 - `inspect`: `tj.inspect`, describing a dataset and checking that it can be reconstructed;
-  `--json` prints the report as JSON. Its Loading section says what loading reads from the
-  file alone: full-turn parallel orbit dimensions (field diameter, overlap, or central gap
-  when the axis is known), cone-vector geometry tables, omitted closing views, and grid source
-  for CWI FleX-ray scans, the length unit loaded in (`"mm"` when a raw acquisition records
-  its pixel size, or `"pixel"` when no pixel size is recorded), a rotation center
-  or geometry the file does not record, or the frames a stopped scan was cut to. Given a checkpoint
+  `--json` prints the report as JSON. Its Loading section says whether the file loads with
+  no further arguments or needs the arguments under `Issues`, and reports full-turn parallel
+  orbit dimensions (field diameter, overlap, or central gap when the axis is known),
+  cone-vector geometry tables, omitted closing views, and grid source for CWI FleX-ray scans,
+  the length unit loaded in (`"mm"` when a raw acquisition records its pixel size, or `"pixel"`
+  when no pixel size is recorded), recorded pixel pitches even without a whole detector, a
+  rotation center or geometry the file does not record, or the frames a stopped scan was cut
+  to. Given a checkpoint
   directory, it reports the stopped run instead. `--preview-dir DIR` writes PNGs: the central
   projection when the file holds projections, and slices named
   `slice_<axis>_<index>.png`. A saved reconstruction's slices are read from the file
@@ -137,8 +139,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   `--image-iterations`, `--tolerance`, `--interpolation` and `--resolution` are `tj.align`'s
   keywords; a `--config` file sets the other `tomojax.alignment.AlignConfig` fields
   (including `exclude_views`, `detector_columns`, and `image_tv_weight = "coverage"`).
-  Joint fits print the `disturbed_views` screening summary when an object may cross the
-  field of view.
+  Joint fits print the `disturbed_views` screening summary when views are flagged
+  or the check cannot run.
   `--method opposite-views` runs the pair-only center check from near-opposite views without an
   image. `--grid` sets image sampling. `--checkpoint DIR` saves finished resolution levels,
   within-level solver state, and refinement poses in `DIR` so a killed fit resumes when the
@@ -149,9 +151,10 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   budget for a joint fit, along with estimated memory.
 - `export`: `tj.export`, writing one registered member (volume, scan projections or
   sinograms, or feature mask) as ImageJ TIFF (`.tif`, `.tiff`), OME-TIFF (`.ome.tif`,
-  `.ome.tiff`), a TIFF slice directory, raw binary (`.raw`), MetaImage (`.mhd`),
-  AmiraMesh (`.am`), NeXus NXdata (`.h5`, `.hdf5`, `.nxs`), or OME-Zarr 0.5 (`.zarr`,
-  `.ome.zarr`, with `tomojax[zarr]`) according to OUTPUT, with optional `--crop`,
+  `.ome.tiff`), a TIFF slice directory (a path with no suffix or ending in `/`), raw binary
+  (`.raw`), MetaImage (`.mhd`), AmiraMesh (`.am`), NeXus NXdata (`.h5`, `.hdf5`, `.nxs`), or
+  OME-Zarr 0.5 (`.zarr`, `.ome.zarr`, with `tomojax[zarr]`) according to OUTPUT, refusing
+  unrecognized file endings with the list of valid endings. Accepts optional `--crop`,
   `--binning`, `--axis`, `--dtype`, `--range`, `--compress`, and `--member`. Use
   `--dry-run` to inspect the files, axes, value mapping, and space estimates before
   writing. See [export](../../../docs/export.md).

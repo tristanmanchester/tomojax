@@ -45,7 +45,8 @@ def inspect(path: str | PathLike[str]) -> Inspection:
     For a dataset or acquisition, reads metadata and scans the projections in
     blocks for extrema, the mean and nonfinite counts. Percentiles use a
     bounded sample of views. The report includes projection shape and type,
-    the angles, geometry, detector, flats and darks, the corrections recorded,
+    the angles, geometry, detector (including recorded pixel sizes even without
+    a whole detector), flats and darks, the corrections recorded,
     saved poses, memory estimates and a saved volume, and what loading the file
     as a scan reads (``loading``: ``length_unit`` loaded in, such as ``"mm"``
     for a raw acquisition that records its pixel size or ``"pixel"`` when none
@@ -55,7 +56,9 @@ def inspect(path: str | PathLike[str]) -> Inspection:
     the argument it needs).
     ``valid`` is True when the checks performed for that format find no issues
     in ``issues`` (frame layout, angles, sample frames, and raw calibration for
-    recognized acquisitions). A raw HDF5 file whose selected frames are outside
+    recognized acquisitions); when ``issues`` is nonempty, formatted CLI output
+    states that loading needs the arguments listed under ``Issues``. A raw HDF5
+    file whose selected frames are outside
     ``data/projections``, ``projections``, and ``instrument/detector/data``
     (including links to the same dataset) reports
     ``loading["geometry"] == "not_recorded"`` even when angles or pixel sizes
@@ -459,9 +462,11 @@ def export(
     Parameters
     ----------
     path : str or path-like
-        Destination. The longest matching suffix selects the format. A directory
-        with no recognized suffix holds numbered TIFF slices. For HDF5, append
-        ``::/entry/group/signal`` to choose the dataset.
+        Destination. The longest matching suffix selects the format; an
+        unrecognized file ending (such as ``slice.png``) is refused with the
+        list of valid endings. A path with no suffix or ending in ``/`` names a
+        directory of numbered TIFF slices (even when the folder name contains a
+        dot). For HDF5, append ``::/entry/group/signal`` to choose the dataset.
         Files and directories are checked against live inputs, including physical aliases.
     item : Reconstruction, Alignment, Simulation or Scan
         Reconstruction volume, alignment working image, simulation phantom or scan projections.
@@ -491,7 +496,9 @@ def export(
     Raises
     ------
     ValueError
-        If the selection, value mapping or destination is incompatible with the member.
+        If the selection, value mapping or destination is incompatible with the
+        member, or if ``path`` has an unrecognized file ending
+        (``InvalidParameter``).
 
     Examples
     --------

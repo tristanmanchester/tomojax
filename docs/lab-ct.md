@@ -194,7 +194,8 @@ fdk = tj.reconstruct(middle, "fbp")                 # FDK on the middle turn
 ```
 
 The reader recognizes an orbit by its `scan_geom_corrected.geom` or
-`scan_geom_original.geom` table alongside numbered `scan_*.tif` projections.
+`scan_geom_original.geom` table alongside numbered `scan_*.tif` projections
+(missing or extra projection files raise an error naming the mismatched file).
 It prefers the corrected table because the authors registered the source
 heights against one another, and uses the original table when that is the only
 one present. To load the uncorrected scanner calibration when both exist, pass
@@ -220,9 +221,7 @@ the geometry files omit the reconstruction grid, loading defaults to the
 published walnut reference grid, 501³ voxels at 0.1 mm centered on the origin;
 pass `grid=` for another field of view or sampling. `tj.inspect(path)` (and
 `tomojax inspect`) reports the geometry tables, grid source, detector pitch,
-views kept, omitted closing views, and calibration frame counts. Some walnut
-calibration TIFFs carry a malformed optional color-map tag; `tifffile` logs it
-and reads the grayscale counts.
+views kept, omitted closing views, and calibration frame counts.
 [Acquisition and reconstruction methods](https://doi.org/10.1038/s41597-019-0235-y)
 
 ## Try one FIPS walnut orbit on a CPU
