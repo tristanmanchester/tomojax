@@ -102,6 +102,12 @@ echo "Node-local environment ready in ${SECONDS}s"
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 export TOMOJAX_TEST_PYTHON=$py
 "$py" -c 'import jax,sys; devices=jax.devices("gpu"); print(devices); assert len(devices)==int(sys.argv[1])' "$count"
+# Crate sources unpack with 2006 dates, which /dls/tmp expires at once, so they
+# unpack on node-local disk beside a copy of the shared download cache.
+crates=/tmp/tomojax-gate-cargo-$(id -un)
+mkdir -p "$crates/registry"
+cp -a -u "$CARGO_HOME/registry/index" "$CARGO_HOME/registry/cache" "$crates/registry/"
+export CARGO_HOME=$crates
 (cd studio && cargo build --locked -p tomojax-worker)
 TOMOJAX_REQUIRE_CUDA=1 "$py" tools/smoke_accelerator.py
 IFS=, read -ra cards <<< "${CUDA_VISIBLE_DEVICES:?Slurm must publish the allocated GPU IDs}"
