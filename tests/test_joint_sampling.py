@@ -245,3 +245,26 @@ def test_image_prior_uses_the_rolled_and_cropped_detector_footprint():
     weight = _visibility.visibility_gradient(ops)
     # The high-column crop removes lab-z = 1 and 2 after a quarter turn.
     np.testing.assert_allclose(weight[:, 2, 2], [0, 0, 1, 0, 0], atol=1e-6)
+
+
+def test_row_fitted_input_reads_each_row_once_across_detector_blocks_and_noise_windows():
+    from tomojax.core.projections import ProjectionSource
+
+    data = np.random.default_rng(42).normal(size=(23, 21, 33)).astype(np.float32)
+    data[:, 6:12, 12:18] = np.nan
+    requests = []
+
+    def read(views, lo, hi):
+        np.testing.assert_array_equal(views, np.arange(len(data)))
+        requests.append((lo, hi))
+        return data[:, lo:hi]
+
+    source = ProjectionSource(data.shape, read)
+    source.row_batch = 5
+    expected, scale, sigma = _fit._read(data, [6, 3], window=(18, 30))
+    actual, factor, noise = _fit._read(source, [6, 3], window=(18, 30))
+    assert requests == [(0, 5), (5, 10), (10, 15), (15, 18)]
+    assert factor == scale and noise == sigma
+    for (values, weights), (want, mask) in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(values, want)
+        np.testing.assert_array_equal(weights, mask)

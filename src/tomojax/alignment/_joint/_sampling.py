@@ -15,6 +15,7 @@ from tomojax.core.host_volume import gather_views, mapping_owner, release_planes
 from tomojax.core.projections import ProjectionSource
 
 from ._noise import Windows, estimate_noise
+from ._row_sampling import read_rows
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -147,31 +148,19 @@ def _slabs(measured: ViewReader, batch: int) -> Iterator[tuple[int, np.ndarray |
             yield start, measured[start:stop]
 
 
-def read_levels(
+def _view_levels(
     measured: ViewReader,
     bins: Sequence[int],
-    views_per_batch: int = 16,
-    *,
-    window: tuple[int, int] | None = None,
-) -> tuple[list[Binned], float | np.float64, float]:
-    """What the levels take from the frames, in one front-to-back pass over them.
-
-    Returns each binning's block means over complete b x b pixel blocks and observed
-    fraction, the power of two bringing the observations near one, and the native-pixel
-    noise SD (``estimate_noise``). Each slab of views is converted to FP32 once and gives
-    all of them: a block mean uses only its finite pixels and its precision is their
-    fraction, None when every pixel is finite; the scale comes from about 16 evenly spaced
-    views and the noise windows are gathered from the same slab. If every sampled
-    contrast intersects a mask, lower-order windows are sampled after the sweep.
-    """
-    n, nv, nu = measured.shape
-    if window is not None:
-        nv, nu = window
+    views_per_batch: int,
+    shape: tuple[int, int, int],
+    noise: Windows,
+    step: int,
+) -> tuple[list[Binned], np.float32]:
+    """Collect all detector resolutions and noise samples in native view order."""
+    n, nv, nu = shape
+    peak = np.float32(0)
     means = [np.empty((n, nv // b, nu // b), np.float32) for b in bins]
     weights: list[np.ndarray | None] = [None] * len(bins)
-    step = max(1, n // 16)
-    peak = np.float32(0)
-    noise = Windows((n, nv, nu))
     # Keep one slab in flight. Independent frames share the host memory bandwidth.
     workers = min(
         views_per_batch, usable_cores(), max(1, views_per_batch * nv * nu * 4 // (8 << 20))
@@ -195,11 +184,39 @@ def read_levels(
                 start = section.stop
             if isinstance(measured, np.ndarray):
                 release_planes(measured, s, stop)
+    return list(zip(means, weights, strict=True)), peak
+
+
+def read_levels(
+    measured: ViewReader,
+    bins: Sequence[int],
+    views_per_batch: int = 16,
+    *,
+    window: tuple[int, int] | None = None,
+) -> tuple[list[Binned], float | np.float64, float]:
+    """Collect all levels in the source's preferred order, by view or by detector row.
+
+    Returns each binning's block means over complete b x b pixel blocks and observed
+    fraction, the power of two bringing the observations near one, and the native-pixel
+    noise SD (``estimate_noise``). Each slab of views is converted to FP32 once and gives
+    all of them: a block mean uses only its finite pixels and its precision is their
+    fraction, None when every pixel is finite; the scale comes from about 16 evenly spaced
+    views and the noise windows are gathered from the same slab. If every sampled
+    contrast intersects a mask, lower-order windows are sampled after the sweep.
+    """
+    n, nv, nu = measured.shape
+    if window is not None:
+        nv, nu = window
+    step = max(1, n // 16)
+    noise = Windows((n, nv, nu))
+    if isinstance(measured, ProjectionSource) and measured.row_batch is not None:
+        binned, peak = read_rows(measured, measured.row_batch, (n, nv, nu), bins, noise, step)
+    else:
+        binned, peak = _view_levels(measured, bins, views_per_batch, (n, nv, nu), noise, step)
     scale = 2.0 ** -np.round(np.log2(peak)) if peak > 0 else 1.0
     sd = noise.sd()
     if sd is None:  # no first-order window wholly finite: lower orders, gathered directly
         sd = estimate_noise(measured, dtype=np.float32, window=window)
         if isinstance(measured, np.ndarray):
             release_planes(measured, 0, n)
-    binned = list(zip(means, weights, strict=True))
     return binned, scale, sd
