@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator, Sequence
 from dataclasses import replace
 from functools import partial
 from threading import RLock
@@ -15,11 +15,11 @@ import numpy as np
 from tomojax import progress
 from tomojax._parameters import Exterior
 from tomojax._typed_arrays import Device
-from tomojax.core.devices import current_device
+from tomojax.core.devices import BatchRanges, as_devices, current_device, sum_batches, view_split
 from tomojax.core.projections import ProjectionSource, read_batches
 from tomojax.geometry.coverage import conjugate_weights, outer_edge
 
-from ._continuation import Continuation, parallel_axis_distance, radius_views
+from ._continuation import Continuation, parallel_axis_distance
 from ._detector_rows import DetectorRows, RowSamples
 
 type Taps = tuple[tuple[jax.Array, jax.Array], ...]
@@ -76,7 +76,9 @@ class HorizontalRows(ProjectionSource):
         source: ProjectionSource | np.ndarray | jax.Array,
         layout: DetectorRows,
         exterior: Exterior,
+        devices: Device | Sequence[Device] | None = None,
     ) -> None:
+        self.devices = as_devices(devices)
         self.source = source
         self.layout = layout
         self.extend = exterior == "cylinder" and not layout.quarter_turn
@@ -94,6 +96,53 @@ class HorizontalRows(ProjectionSource):
             else self.source[ids, first:stop]
         )
         return jax.device_put(data, current_device()).astype(jnp.float32)
+
+    def _frames(self, views: range, count: int, native: int, end: int) -> Iterator[jax.Array]:
+        if isinstance(self.source, ProjectionSource) and (native, end) == (0, self.source.shape[1]):
+            for _, block in self.source.batches(count, views=slice(views.start, views.stop)):
+                yield jax.device_put(block, current_device()).astype(jnp.float32)
+        else:
+            for start in range(views.start, views.stop, count):
+                yield self._native(slice(start, min(start + count, views.stop)), native, end)
+
+    def _edge_mean_square(self, samples: RowSamples, native: int, end: int) -> np.ndarray:
+        raw = self.layout.measured
+        taps = (_taps(samples, samples.v, raw.nv, native), _taps(samples, samples.u, raw.nu, 0))
+        batch = max(1, (256 << 20) // (4 * (end - native) * raw.nu))
+        if isinstance(self.source, ProjectionSource):
+            batch = min(batch, self.source.batch)
+        ordinary_precision = jax.config.x64_enabled
+
+        def partials(
+            device: Device | None, views: range, groups: BatchRanges
+        ) -> Generator[jax.Array]:
+            rows, cols = jax.device_put(taps, device)
+            with jax.enable_x64(True):
+                total = jnp.zeros(samples.u.shape, jnp.float64)
+            blocks = self._frames(views, batch, native, end)
+            for group in groups(batch):
+                for _ in group:
+                    with jax.enable_x64(ordinary_precision):
+                        frames = next(blocks)
+                    with jax.enable_x64(True):
+                        total = (
+                            total + _interpolate(frames, rows, cols, squares=True)
+                        ).block_until_ready()
+                yield total
+
+        count = len(self.source)
+        with (
+            progress.task("estimate_exterior_projection", "fit detector edges", None, "batches"),
+            jax.enable_x64(True),
+        ):
+            total = sum_batches(
+                view_split(self.devices, count),
+                count,
+                batch,
+                partials,
+                preparation="fit_detector_rows",
+            )
+            return np.asarray(total) / count
 
     def _plan(self, first: int, stop: int, native: int) -> _Panel:
         layout = self.layout
@@ -125,18 +174,12 @@ class HorizontalRows(ProjectionSource):
             edge_samples = RowSamples(
                 samples.u[r, columns], samples.v[r, columns], samples.edge_slopes
             )
-            squares = np.zeros(columns.shape, np.float64)
-            ids = radius_views(len(self.source)) if len(r) else np.empty(0, np.int64)
             end = layout.band(det, first, stop)[1]
-            batch = max(1, (128 << 20) // (4 * (end - native) * raw.nu))
-            edge_rows = _taps(edge_samples, edge_samples.v, raw.nv, native)
-            edge_cols = _taps(edge_samples, edge_samples.u, raw.nu, 0)
-            for i in range(0, len(ids), batch):
-                progress.check_canceled()
-                block = self._native(ids[i : i + batch], native, end)
-                with jax.enable_x64(True):
-                    squares += np.asarray(_interpolate(block, edge_rows, edge_cols, squares=True))
-            squares /= max(1, len(ids))
+            squares = (
+                self._edge_mean_square(edge_samples, native, end)
+                if len(r)
+                else np.empty(columns.shape)
+            )
             for i, (a, b) in enumerate(zip(lo.tolist(), hi.tolist(), strict=True)):
                 width = b - a
                 if width == 0:
@@ -178,16 +221,32 @@ class HorizontalRows(ProjectionSource):
                 self._placed[device] = jax.device_put(self._panel, device)
             return self._placed[device]
 
+    def prepare(self) -> None:
+        """Fit full-panel chords on the coordinator before dispatching filtered views."""
+        with jax.default_device(self.devices[0] if self.devices else current_device()):
+            self._on_device(0, self.shape[1], 0)
+
     def batches_for(self, views: range, size: int) -> Iterator[jax.Array]:
         """Read adjacent frames together and emit fixed filter batches on the current device."""
         stop = self.shape[1]
         panel = self._on_device(0, stop, 0)
         rows, cols = self.source.shape[1:]
         count = size * max(1, (256 << 20) // (size * rows * cols * 4))
-        for start in range(views.start, views.stop, count):
-            frames = self._native(slice(start, min(start + count, views.stop)), 0, rows)
-            for i in range(0, len(frames), size):
-                yield _rectify(frames[i : i + size], panel)
+        parts = []
+        held = 0
+        for frames in self._frames(views, count, 0, rows):
+            start = 0
+            while start < len(frames):
+                take = min(size - held, len(frames) - start)
+                parts.append(frames[start : start + take])
+                held += take
+                start += take
+                if held == size:
+                    yield _rectify(parts[0] if len(parts) == 1 else jnp.concatenate(parts), panel)
+                    parts.clear()
+                    held = 0
+        if parts:
+            yield _rectify(parts[0] if len(parts) == 1 else jnp.concatenate(parts), panel)
 
     def _read(self, ids: np.ndarray, first: int, stop: int) -> np.ndarray:
         if len(ids) == 0 or first == stop:

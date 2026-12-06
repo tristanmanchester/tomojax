@@ -14,7 +14,14 @@ from tomojax import _parameters, progress
 from tomojax._parameters import Filter, check_backend, normalize_filter
 from tomojax._typed_arrays import Device
 from tomojax.backends.api import is_oom_error
-from tomojax.core.devices import BatchRanges, announce, as_devices, sum_batches, view_split
+from tomojax.core.devices import (
+    BatchRanges,
+    ViewSplit,
+    announce,
+    as_devices,
+    sum_batches,
+    view_split,
+)
 from tomojax.core.geometry import Detector, Geometry, Grid, grid_volume_origin
 from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.parallel import ParallelGeometry
@@ -30,6 +37,7 @@ from tomojax.errors import InvalidParameter
 
 from ._backend import reconstruction_backend
 from ._detector_rows import lattice_geometry
+from ._fbp_chords import HorizontalRows
 from ._fbp_filter import (
     RowFilter,
     continued_rows,
@@ -495,7 +503,7 @@ def fbp_from_host(
             z_mode=z_mode,
             check_finite=check_finite,
         )
-        return sum_batches(split, len(poses), batch_size, plan.backprojected)
+        return plan.sum(split)
     return next(
         _host_batches(
             poses,
@@ -534,8 +542,6 @@ def _host_batches(
     groups: BatchRanges,
     offset: int = 0,
 ) -> Generator[jax.Array]:
-    from ._fbp_chords import HorizontalRows
-
     n = len(poses)
     b = min(batch_size, n)
     rectified = (
@@ -694,6 +700,12 @@ class _Plan:
     batch: int
     z_mode: str
     check_finite: bool = False
+
+    def sum(self, split: ViewSplit | None) -> jax.Array:
+        """Prepare shared detector chords before the device workers take their views."""
+        if isinstance(self.projections, HorizontalRows):
+            self.projections.prepare()
+        return sum_batches(split, len(self.poses), self.batch, self.backprojected)
 
     def backprojected(
         self,
@@ -965,5 +977,5 @@ def parallel_fbp(
         split = view_split(cfg.devices, n_views)
         if split is None:
             announce(array=proj)
-        acc = sum_batches(split, n_views, plan.batch, plan.backprojected)
+        acc = plan.sum(split)
         return acc.block_until_ready() if progress.for_unit("batches") is not None else acc

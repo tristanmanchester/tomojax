@@ -128,7 +128,7 @@ def view_workspace_bytes(counts: CalibrationFrames, batch: int, steps: Sequence[
 
 
 def view_batches(
-    counts: CalibrationFrames, views: int, batch: int, indices: np.ndarray | None = None
+    counts: CalibrationFrames, views: int, batch: int, indices: np.ndarray | range | None = None
 ) -> Generator[tuple[int, int, np.ndarray]]:
     """``(start, stop, frames)`` for each batch of views, the next read while one is used.
 
@@ -141,7 +141,10 @@ def view_batches(
 
     def read(start: int) -> np.ndarray:
         which = slice(start, min(start + block, views))
-        frames = np.asarray(counts[which if indices is None else indices[which]])
+        selection = which if indices is None else indices[which]
+        if isinstance(selection, range):
+            selection = slice(selection.start, selection.stop, selection.step)
+        frames = np.asarray(counts[selection])
         # Device arrays use native byte order; leave ordinary batches as views.
         return frames.astype(frames.dtype.newbyteorder("="), copy=False)
 

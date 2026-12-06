@@ -209,7 +209,7 @@ Geometry-specific slab behavior:
 
 ### Stream raw frames directly into slabs
 
-Open a raw scan with `tj.load` or `Frames.corrected(...)` and select the output planes on its grid with `slices=`. A contiguous range reads only the contributing detector rows for axial FBP and Fourier, including the extra rows reached by fitted shifts. FDK projects the corners of each band to find the detector rows it needs. Laminography and scans with fitted out-of-plane rotations may need the full detector even for a single slice. The two-dimensional filter couples detector rows before backprojection. FBP reads each native view batch once per slab. On a rolled detector it fits each horizontal line's cylinder from up to 256 evenly spaced views and reuses the fit across batches.
+Open a raw scan with `tj.load` or `Frames.corrected(...)` and select the output planes on its grid with `slices=`. A contiguous range reads only the contributing detector rows for axial FBP and Fourier, including the extra rows reached by fitted shifts. FDK projects the corners of each band to find the detector rows it needs. Laminography and scans with fitted out-of-plane rotations may need the full detector even for a single slice. The two-dimensional filter couples detector rows before backprojection. FBP reads each native view batch once per slab. On a rolled detector it fits each horizontal line's cylinder from all views and reuses the fit across batches.
 
 ```python
 import tomojax as tj

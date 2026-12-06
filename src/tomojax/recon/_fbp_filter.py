@@ -45,7 +45,7 @@ def horizontal_projections(
     else:
         from ._fbp_chords import HorizontalRows
 
-        rows = HorizontalRows(data, layout, cfg.exterior)
+        rows = HorizontalRows(data, layout, cfg.exterior, cfg.devices)
     if layout.quarter_turn:
         return rows, panel, cfg, full_turn
     # Each oblique chord already carries its own weights and fitted tails.
