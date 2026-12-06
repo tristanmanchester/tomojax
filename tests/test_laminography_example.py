@@ -60,9 +60,13 @@ def test_automatic_route_keeps_native_data_and_declared_geometry(explicit, monke
         disturbance_positions,
         schedule,
         depth_reference,
+        sample_geometry,
         config=None,
     ):
         assert depth_reference is None  # The 24-degree arc cannot survey layer depth.
+        measured = sample_geometry(np.array([1, 3]), 1, (detector.nv, detector.nu))
+        np.testing.assert_array_equal(measured.angles, scan.angles[[1, 3]])
+        assert measured.detector == detector
         assert initial_center == 0
         assert disturbance_positions is None
         assert projections is scan.projections and d == detector and keep_grid == explicit
