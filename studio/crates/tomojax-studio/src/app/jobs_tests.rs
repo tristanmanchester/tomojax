@@ -673,5 +673,26 @@ fn a_job_not_heard_of_since_the_project_opened_reads_as_last_seen() {
     state.refresh_model();
     assert_eq!(view(&state).state_label, "Running");
     assert_eq!(state.model.active_jobs(), 1);
-    assert_eq!(row(&state).activity, Some((JobStatus::Running, None)));
+    let running = ItemActivity {
+        status: JobStatus::Running,
+        progress: None,
+        reading: false,
+    };
+    assert_eq!(row(&state).activity, Some(running));
+    // A job that only reads the scan's file is said to be reading it.
+    let job = state
+        .project
+        .as_mut()
+        .unwrap()
+        .document
+        .jobs
+        .last_mut()
+        .unwrap();
+    job.operation = "inspect".into();
+    state.refresh_model();
+    let reading = ItemActivity {
+        reading: true,
+        ..running
+    };
+    assert_eq!(row(&state).activity, Some(reading));
 }

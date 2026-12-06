@@ -32,7 +32,7 @@ pub(super) enum LocalEvent {
         selection: Vec<String>,
     },
     Metadata {
-        inspect_if_unknown: bool,
+        inspect: bool,
         intent: u64,
         asset: String,
         result: Result<Option<local::HeaderMetadata>, String>,

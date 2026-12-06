@@ -2,7 +2,7 @@
 mod drag;
 mod empty;
 pub(super) mod fit;
-mod footer;
+pub(crate) mod footer;
 mod keyboard;
 mod labels;
 mod marks;
@@ -371,6 +371,8 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
             "Loading image…"
         } else if state.model.active().is_some_and(|a| a.missing) {
             "Scan file not found"
+        } else if state.reading_active() {
+            "Reading the file…"
         } else if kind == PlaneKind::Volume {
             "No volume"
         } else {

@@ -444,7 +444,7 @@ fn header_metadata_keeps_worker_registered_arrays() {
     let mut arrays = std::collections::BTreeMap::new();
     arrays.insert("projections".to_owned(), header);
     state.local_event(LocalEvent::Metadata {
-        inspect_if_unknown: true,
+        inspect: true,
         intent: 0,
         asset: id.clone(),
         result: Ok(Some(("scan".into(), arrays, json!({})))),
@@ -457,7 +457,7 @@ fn header_metadata_keeps_worker_registered_arrays() {
     let asset = project.document.asset_mut(&id).unwrap();
     asset.kind = "scan".into();
     state.local_event(LocalEvent::Metadata {
-        inspect_if_unknown: true,
+        inspect: true,
         intent: 0,
         asset: id.clone(),
         result: Ok(Some((
@@ -468,6 +468,31 @@ fn header_metadata_keeps_worker_registered_arrays() {
     });
     let asset = state.project.as_ref().unwrap().document.asset(&id).unwrap();
     assert_eq!(asset.kind, "scan");
+    // The worker registered the result; TomoJAX does not read it again.
+    assert!(state.imports.is_empty());
+}
+
+#[test]
+fn a_new_scan_is_read_by_tomojax_after_its_header() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = AppState::init();
+    state.project = Some(Project::open(&directory.path().join("project"), true).unwrap());
+    let scan = Asset::input(directory.path().join("k11-67208.nxs"), false);
+    let id = scan.id.clone();
+    state.project.as_mut().unwrap().document.assets.push(scan);
+    let read = |inspect| LocalEvent::Metadata {
+        inspect,
+        intent: 0,
+        asset: id.clone(),
+        result: Ok(Some(("scan".into(), Default::default(), json!({})))),
+    };
+    // Reopening a project shows what its scans held; nothing is read again.
+    state.local_event(read(false));
+    assert!(state.imports.is_empty());
+    // A scan just added is shown from its header, then read by TomoJAX, which knows
+    // angles and geometry the header does not.
+    state.local_event(read(true));
+    assert_eq!(state.imports.iter().collect::<Vec<_>>(), [&(id.clone(), 0)]);
 }
 
 #[test]

@@ -39,7 +39,14 @@ fn is_hdf5(path: &Path) -> bool {
 /// Frames of each image key (sample 0, flat 1, dark 2) and the first sample frame,
 /// leaving out those an `image_key_control` beside the keys marks as return or
 /// alignment images (-1).
-fn key_counts(file: &hdf5::File, path: &str) -> Result<([usize; 3], Option<usize>), String> {
+/// What each stored frame is, as runs of one kind in file order: `[first, count, kind]`, the
+/// kind one of "projection", "flat", "dark" or "left out".
+type FrameRuns = Vec<(usize, usize, &'static str)>;
+
+fn key_counts(
+    file: &hdf5::File,
+    path: &str,
+) -> Result<([usize; 3], Option<usize>, FrameRuns), String> {
     let read = |name: &str| -> Result<Vec<i64>, String> {
         file.dataset(name)
             .and_then(|keys| keys.read_raw::<i64>())
@@ -54,20 +61,27 @@ fn key_counts(file: &hdf5::File, path: &str) -> Result<([usize; 3], Option<usize
     };
     let mut counts = [0usize; 3];
     let mut first = None;
+    let mut runs: FrameRuns = vec![];
     for (i, key) in read(path)?.iter().enumerate() {
         let kept = control
             .as_ref()
             .is_none_or(|values| values.get(i) != Some(&-1));
-        if let Ok(kind @ 0..=2) = usize::try_from(*key)
-            && kept
-        {
-            counts[kind] += 1;
-            if kind == 0 && first.is_none() {
-                first = Some(i);
+        let role = match usize::try_from(*key) {
+            Ok(kind @ 0..=2) if kept => {
+                counts[kind] += 1;
+                if kind == 0 && first.is_none() {
+                    first = Some(i);
+                }
+                ["projection", "flat", "dark"][kind]
             }
+            _ => "left out",
+        };
+        match runs.last_mut() {
+            Some((_, count, last)) if *last == role => *count += 1,
+            _ => runs.push((i, 1, role)),
         }
     }
-    Ok((counts, first))
+    Ok((counts, first, runs))
 }
 
 /// Whether the frames read from `frames` are one of TomoJAX's projection layouts in the
@@ -169,12 +183,12 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
         .filter(|name| file.link_exists(name))
         .or_else(|| frames.and_then(|frames| only_per_frame(&file, "image_key", frames)));
     let key_found = image_key.is_some();
-    let (counts, first_sample) = match &image_key {
+    let (counts, first_sample, frame_runs) = match &image_key {
         Some(path) => {
-            let (counts, first) = key_counts(&file, path)?;
-            (Some(counts), first)
+            let (counts, first, runs) = key_counts(&file, path)?;
+            (Some(counts), first, Some(runs))
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     let sample_count = counts.map(|c| c[0]);
     let flat_count = counts.map(|c| c[1]);
@@ -188,7 +202,7 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
         "geometry":{"found":geometry_type.is_some(),"type":geometry_type,"meta_found":false,"meta_keys":[]},
         "detector_metadata":detector,
         "flats_darks":{"image_key_found":key_found,"image_key_path":image_key,
-            "sample_count":sample_count,"first_sample":first_sample,
+            "sample_count":sample_count,"first_sample":first_sample,"frame_runs":frame_runs,
             "flat_count":flat_count,"dark_count":dark_count,
             "flats_present":if flat_found{Some(true)}else{None},"darks_present":if dark_found{Some(true)}else{None}},
         "alignment":{"found":false,"params_found":false},
@@ -1097,6 +1111,15 @@ mod tests {
         assert_eq!(report["flats_darks"]["flat_count"], 1);
         assert_eq!(report["flats_darks"]["dark_count"], 1);
         assert_eq!(report["flats_darks"]["flats_present"], true);
+        assert_eq!(
+            report["flats_darks"]["frame_runs"],
+            serde_json::json!([
+                [0, 1, "projection"],
+                [1, 1, "flat"],
+                [2, 1, "dark"],
+                [3, 1, "left out"]
+            ])
+        );
         assert!(!arrays.contains_key("projections"));
         assert_eq!(arrays["counts"].axes[0].name, "frame");
         assert_eq!(arrays["counts"].domain, "counts");
@@ -1122,6 +1145,10 @@ mod tests {
         assert_eq!(report["flats_darks"]["flat_count"], 1);
         assert_eq!(report["flats_darks"]["dark_count"], 1);
         assert_eq!(report["flats_darks"]["darks_present"], true);
+        assert_eq!(
+            report["flats_darks"]["frame_runs"],
+            serde_json::json!([[0, 1, "flat"], [1, 2, "projection"], [3, 1, "dark"]])
+        );
         assert!(!arrays.contains_key("projections"));
         assert_eq!(arrays["counts"].axes[0].name, "frame");
         assert_eq!(arrays["counts"].domain, "counts");

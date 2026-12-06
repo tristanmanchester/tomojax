@@ -2095,3 +2095,24 @@ fn arrow_keys_choose_a_command_while_the_search_keeps_focus() {
     assert_eq!(runtime.state.ui.command_query.text, "image");
     assert_eq!(runtime.state.ui.command_index(), 0);
 }
+
+#[test]
+fn a_raw_frame_is_counted_among_frames_of_its_kind() {
+    use super::viewer::footer::frame_role;
+    // Flats, then projections split by a mid-scan flat, then darks.
+    let runs = serde_json::json!([
+        [0, 3, "flat"],
+        [3, 4, "projection"],
+        [7, 2, "flat"],
+        [9, 5, "projection"],
+        [14, 2, "dark"]
+    ]);
+    let at = |index| frame_role(&runs, index).unwrap();
+    assert_eq!(at(0), ("Flat".into(), 1, 5));
+    assert_eq!(at(3), ("Projection".into(), 1, 9));
+    assert_eq!(at(8), ("Flat".into(), 5, 5));
+    assert_eq!(at(9), ("Projection".into(), 5, 9));
+    assert_eq!(at(15), ("Dark".into(), 2, 2));
+    assert_eq!(frame_role(&runs, 16), None);
+    assert_eq!(frame_role(&serde_json::Value::Null, 0), None);
+}

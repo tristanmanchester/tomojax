@@ -28,13 +28,17 @@ pub(super) fn activity(
     jobs: &[Job],
     id: &str,
     unconfirmed: impl Fn(&Job) -> bool,
-) -> Option<(JobStatus, Option<f32>)> {
+) -> Option<ItemActivity> {
     jobs.iter()
         .filter(|job| job.inputs.iter().any(|i| i.asset == id))
         .max_by_key(|job| job.submitted)
         .filter(|job| !matches!(job.status, JobStatus::Completed | JobStatus::Canceled))
         .filter(|job| !unconfirmed(job))
-        .map(|job| (job.status, job.progress))
+        .map(|job| ItemActivity {
+            status: job.status,
+            progress: job.progress,
+            reading: matches!(job.operation.as_str(), "inspect" | "open"),
+        })
 }
 
 /// The format a project item was read from, named as people know it.

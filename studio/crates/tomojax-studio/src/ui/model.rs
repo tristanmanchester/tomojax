@@ -461,7 +461,7 @@ pub struct AssetView {
     /// The file format it was read from: "NeXus", "TIFF stack".
     pub format: &'static str,
     /// The latest job that took this item as input, while it still needs watching.
-    pub activity: Option<(JobStatus, Option<f32>)>,
+    pub activity: Option<ItemActivity>,
 }
 pub use crate::project::JobStatus;
 
@@ -776,4 +776,13 @@ impl UiState {
     pub fn choose_command(&mut self, index: usize) {
         self.command_choice = (self.command_query.text.clone(), index);
     }
+}
+
+/// The latest job that took a project item as input: how far it is, and whether it only reads
+/// the item's file, which the scan list says as "Reading".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemActivity {
+    pub status: JobStatus,
+    pub progress: Option<f32>,
+    pub reading: bool,
 }

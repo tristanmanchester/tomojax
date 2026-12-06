@@ -778,11 +778,17 @@ fn slider_on(
                         .truncate()
                         .help(caption),
                 )
-                .child(number(
-                    formatted,
-                    11.,
-                    if dark { canvas_ink() } else { muted() },
-                )),
+                .child({
+                    // A word ahead of the figures ("Flat 3 / 38") reads in the text face.
+                    let ink = if dark { canvas_ink() } else { muted() };
+                    let split = formatted.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+                    let (word, figures) = formatted.split_at(split);
+                    row()
+                        .gap(4.)
+                        .items_center()
+                        .children((!word.is_empty()).then(|| label(word.trim_end(), 11., ink)))
+                        .child(number(figures, 11., ink))
+                }),
         )
         .child(track)
 }

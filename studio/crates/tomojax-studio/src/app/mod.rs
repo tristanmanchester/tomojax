@@ -468,12 +468,12 @@ impl AppState {
                 }
             },
             LocalEvent::Metadata {
-                inspect_if_unknown,
+                inspect,
                 asset: id,
                 intent,
                 result,
             } => {
-                self.metadata_read(&id, intent, inspect_if_unknown, result);
+                self.metadata_read(&id, intent, inspect, result);
             }
         }
     }

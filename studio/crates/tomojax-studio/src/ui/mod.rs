@@ -684,10 +684,15 @@ fn status_word(asset: &AssetView) -> Option<El> {
     if asset.missing {
         return Some(strong("Missing", 11.5, error()));
     }
-    let (status, progress) = asset.activity?;
+    let ItemActivity {
+        status,
+        progress,
+        reading,
+    } = asset.activity?;
     Some(match status {
         JobStatus::Running => match progress {
             Some(p) => number(format!("{:.0}%", p * 100.), 11.5, forest()),
+            None if reading => strong("Reading", 11.5, forest()),
             None => strong("Running", 11.5, forest()),
         },
         JobStatus::Queued => strong("Queued", 11.5, muted()),
