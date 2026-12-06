@@ -13,6 +13,8 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
 - A faster or lower-residual result only counts once the reconstruction or pose
   error has been checked too: `tools/check_numerical_equivalence.py` compares
   both with a baseline saved before the change.
+- Results must match to a precision that matters physically, not bit for bit: a
+  difference below the equivalence check's tolerance is no difference.
 - Real data is within a few orders of magnitude of 1 in sensible units; do not
   engineer for values like 1e-30 or 1e30.
 - Fix a method that gets a case wrong; do not detect the case and bypass it

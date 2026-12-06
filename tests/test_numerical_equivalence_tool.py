@@ -1,4 +1,4 @@
-"""tools/check_numerical_equivalence.py: ULP distances, the pose gauge, and the pass/fail verdicts."""
+"""tools/check_numerical_equivalence.py: the pose gauge and the pass/fail verdicts."""
 
 from __future__ import annotations
 
@@ -33,98 +33,139 @@ def _tool() -> ModuleType:
 tool = _tool()
 
 
-def _steps(value: float, k: int) -> np.float32:
-    """``value`` moved ``k`` representable float32 values towards +inf, one at a time."""
-    x = np.float32(value)
-    for _ in range(k):
-        x = np.nextafter(x, np.float32(np.inf), dtype=np.float32)
-    return x
-
-
-@pytest.mark.surface
-def test_ulp_distance_counts_representable_floats_between_values():
-    a = np.array([1.0, -2.5, 0.0, 1e-3, 3.0], np.float32)
-    b = np.array([_steps(1.0, 1), _steps(-2.5, 7), -0.0, _steps(1e-3, 300), 3.0], np.float32)
-    np.testing.assert_array_equal(tool.ulp_distance(a, b), [1, 7, 0, 300, 0])
-    tiny = np.float32(1e-45)  # the smallest subnormal: zero lies one step either side of it
-    assert tool.ulp_distance(np.array([tiny]), np.array([-tiny]))[0] == 2
-    # 1.0 is 0x3F800000 steps above zero, and -1.0 as many below it.
-    assert tool.ulp_distance(np.array([1.0]), np.array([-1.0]))[0] == 2 * 0x3F800000
-
-
 def _case(method="cgls"):
     return tool.Case("parallel", method, 8, 6, None if method in ("fbp", "align") else 5)
 
 
-def _measured(case, error, outputs):
-    metrics = {case.error_metric: list(error), "residual": [0.1] * len(error)}
-    return tool.Measured(case, metrics, [np.asarray(o, np.float32) for o in outputs])
+def _measured(case, output, *, error=0.1, scale=1.0):
+    metrics = {case.error_metric: error, "residual": 0.1, "cold_seconds": 2.0, "warm_seconds": 1.0}
+    return tool.Measured(case, metrics, np.asarray(output, np.float32), scale)
 
 
-def _baseline(case, error, reference, spread=()):
-    metrics = {case.error_metric: list(error)}
-    return tool.BaselineCase(case, metrics, list(spread), np.asarray(reference, np.float32))
+def _baseline(case, output, *, error=0.1):
+    return tool.BaselineCase(case, {case.error_metric: error}, np.asarray(output, np.float32))
 
 
 def _verdicts(current, baseline, tolerance=0.01):
     return {c.name: c.passed for c in tool.compare(current, baseline, tolerance=tolerance)}
 
 
-@pytest.mark.surface
-@pytest.mark.parametrize("method", ["cgls", "align"])
-def test_an_error_beyond_the_tolerance_fails_and_one_within_passes(method):
-    case, out = _case(method), np.ones(4)
-    baseline = _baseline(case, [0.100, 0.098], out)
-    assert _verdicts(_measured(case, [0.1009], [out]), baseline) == {"error": True, "ulp": True}
-    assert _verdicts(_measured(case, [0.1011], [out]), baseline)["error"] is False
-    assert _verdicts(_measured(case, [float("nan")], [out]), baseline)["error"] is False
-    # The median repeat is judged: one unlucky repeat out of three does not fail, and one
-    # lucky repeat does not pass.
-    assert _verdicts(_measured(case, [0.09, 0.2, 0.095], [out] * 3), baseline)["error"] is True
-    assert _verdicts(_measured(case, [0.09, 0.2, 0.15], [out] * 3), baseline)["error"] is False
+def _volume():
+    """An asymmetric 20 x 12 x 9 volume like a phantom: dark background, bright features.
+
+    Its contrast is 1 and its root-mean-square about 0.27, so a difference
+    spread over every voxel and one confined to a single voxel trip different
+    limits.
+    """
+    z, y, x = np.mgrid[:20, :12, :9]
+    volume = 0.6 * (((z - 8) / 6) ** 2 + ((y - 5) / 4) ** 2 + ((x - 3) / 3) ** 2 < 1)
+    volume[14:17, 2:5, 5:8] = 1.0
+    return volume.astype(np.float32)
 
 
 @pytest.mark.surface
-def test_without_measured_spread_a_single_ulp_fails():
-    case, out = _case(), np.linspace(-1, 1, 10, dtype=np.float32)
-    baseline = _baseline(case, [0.1], out)
-    assert _verdicts(_measured(case, [0.1], [out]), baseline)["ulp"] is True
-    nudged = out.copy()
-    nudged[3] = _steps(nudged[3], 1)
-    assert _verdicts(_measured(case, [0.1], [nudged]), baseline) == {"error": True, "ulp": False}
-
-
-@pytest.mark.surface
-def test_a_difference_within_the_baseline_spread_passes_and_beyond_it_fails():
+def test_a_reordered_float32_sum_matches():
+    # The same volume summed from 400 float32 parts front to back and back to front: the
+    # rounding differs in most bright voxels, and that is all that differs.
+    rng = np.random.default_rng(3)
+    parts = (_volume() / 400 * rng.uniform(0.5, 1.5, (400, 1, 1, 1))).astype(np.float32)
+    forward, backward = np.zeros_like(parts[0]), np.zeros_like(parts[0])
+    for part in parts:
+        forward += part
+    for part in parts[::-1]:
+        backward += part
+    assert np.count_nonzero(forward != backward) > np.count_nonzero(forward) // 2
     case = _case()
-    reference = np.full(100, 0.5, np.float32)
-
-    def moved(n_voxels, k):
-        out = reference.copy()
-        out[:n_voxels] = _steps(0.5, k)
-        return out
-
-    # The baseline's repeats sat up to 3 ULP off in a few voxels; the median voxel never moved.
-    spread = [tool.UlpStats(0.0, 2), tool.UlpStats(0.0, 3)]
-    baseline = _baseline(case, [0.1], reference, spread)
-    assert _verdicts(_measured(case, [0.1], [moved(5, 3)]), baseline)["ulp"] is True
-    assert _verdicts(_measured(case, [0.1], [moved(5, 4)]), baseline)["ulp"] is False
-    # Every voxel moving by 1 ULP is a change, even though no single voxel left the spread.
-    assert _verdicts(_measured(case, [0.1], [moved(100, 1)]), baseline)["ulp"] is False
-    # One repeat inside the spread is enough: the others may be noise drawn further out.
-    repeats = [moved(5, 9), moved(5, 2), moved(5, 9)]
-    assert _verdicts(_measured(case, [0.1] * 3, repeats), baseline)["ulp"] is True
-    # That one repeat must be inside on both counts: a small median from one repeat and a
-    # small maximum from another are not a repeat inside the spread.
-    repeats = [moved(5, 4), moved(100, 1)]
-    assert _verdicts(_measured(case, [0.1] * 2, repeats), baseline)["ulp"] is False
+    assert _verdicts(_measured(case, backward), _baseline(case, forward)) == {
+        "error": True,
+        "difference": True,
+    }
 
 
 @pytest.mark.surface
-def test_a_changed_output_shape_fails_the_ulp_check():
-    case = _case()
-    baseline = _baseline(case, [0.1], np.zeros((2, 3)))
-    assert _verdicts(_measured(case, [0.1], [np.zeros((3, 2))]), baseline)["ulp"] is False
+def test_a_constant_offset_fails_though_no_voxel_moved_past_its_own_limit():
+    # A 5e-4 offset everywhere, as a filter's lost DC term gives: a quarter of the per-voxel
+    # limit, but twice the RMS limit relative to this mostly dark volume. A 1e-4 offset is
+    # inside both.
+    case, volume = _case(), _volume()
+    assert _verdicts(_measured(case, volume + 1e-4), _baseline(case, volume))["difference"]
+    assert not _verdicts(_measured(case, volume + 5e-4), _baseline(case, volume))["difference"]
+
+
+@pytest.mark.surface
+@pytest.mark.parametrize("sign", [1, -1])
+def test_one_voxel_moved_past_the_limit_fails_though_the_rms_barely_moved(sign):
+    # One voxel 3e-3 of the contrast out, as a hot pixel or edge artefact gives: the RMS
+    # moves by 2.6e-4 of the volume's, well inside its limit. The contrast is 2, so a check
+    # that forgot to divide by it would also fail the voxel 1.5e-3 of the contrast out.
+    case, volume = _case(), 2 * _volume()
+    inside, outside = volume.copy(), volume.copy()
+    inside[3, 7, 1] += sign * 3e-3
+    outside[3, 7, 1] += sign * 6e-3
+    baseline = _baseline(case, volume)
+    assert _verdicts(_measured(case, inside, scale=2.0), baseline)["difference"] is True
+    assert _verdicts(_measured(case, outside, scale=2.0), baseline)["difference"] is False
+
+
+@pytest.mark.surface
+def test_a_nan_or_a_changed_shape_fails_the_difference_check():
+    case, volume = _case(), _volume()
+    broken = volume.copy()
+    broken[0, 0, 0] = np.nan
+    assert _verdicts(_measured(case, broken), _baseline(case, volume))["difference"] is False
+    turned = volume.transpose(2, 1, 0)
+    assert _verdicts(_measured(case, turned), _baseline(case, volume))["difference"] is False
+    align, poses = _case("align"), np.zeros((6, 3))
+    lost = poses.copy()
+    lost[2, 0] = np.nan
+    assert _verdicts(_measured(align, lost), _baseline(align, poses))["difference"] is False
+
+
+@pytest.mark.surface
+@pytest.mark.parametrize("sign", [1, -1])
+def test_a_translation_moved_past_a_hundredth_of_a_voxel_fails(sign):
+    # Voxels of 0.5: 0.004 is 0.008 voxel and passes, 0.006 is 0.012 voxel and fails (a
+    # check in length units would pass it).
+    case = _case("align")
+    poses = np.random.default_rng(4).normal(size=(30, 3))
+    near, far = poses.copy(), poses.copy()
+    near[17, 1] += sign * 0.004
+    far[17, 1] += sign * 0.006
+    baseline = _baseline(case, poses)
+    assert _verdicts(_measured(case, near, scale=0.5), baseline)["difference"] is True
+    assert _verdicts(_measured(case, far, scale=0.5), baseline)["difference"] is False
+
+
+@pytest.mark.surface
+@pytest.mark.parametrize(
+    ("method", "scale", "limit"),
+    [
+        # NRMSE 0.1: 1% of it, plus 1e-3, the most an output within the RMS limit can add.
+        ("cgls", 1.0, 0.102),
+        # Pose error 0.1 with voxels of 0.5: 1% of it, plus 0.01 voxel = 0.005.
+        ("align", 0.5, 0.106),
+    ],
+)
+def test_an_error_beyond_the_tolerance_fails_and_one_within_passes(method, scale, limit):
+    case, output = _case(method), np.ones((4, 3))
+    baseline = _baseline(case, output, error=0.1)
+
+    def verdicts(error):
+        return _verdicts(_measured(case, output, error=error, scale=scale), baseline)
+
+    assert verdicts(limit - 1e-4) == {"error": True, "difference": True}
+    assert verdicts(limit + 1e-4)["error"] is False
+    assert verdicts(float("nan"))["error"] is False
+
+
+@pytest.mark.surface
+def test_float_noise_in_an_accurate_alignment_passes_the_error_check():
+    # Measured: one float32 step of noise in the projections moved a quick parallel alignment's
+    # pose error from 0.00815 to 0.00798 voxel, 2%; the other way would be as likely.
+    case, poses = _case("align"), np.zeros((6, 3))
+    baseline = _baseline(case, poses, error=0.00815)
+    assert _verdicts(_measured(case, poses, error=0.00832), baseline)["error"] is True
+    assert _verdicts(_measured(case, poses, error=0.02), baseline)["error"] is False
 
 
 @pytest.mark.surface
@@ -173,19 +214,15 @@ def test_a_shift_along_a_tilted_rotation_axis_is_gauge_but_one_moved_view_is_not
 @pytest.mark.surface
 def test_a_saved_baseline_reads_back_unchanged(tmp_path):
     case = _case()
-    first = np.linspace(-1, 1, 6, dtype=np.float32).reshape(2, 3)
-    second = first.copy()
-    second[1, 2] = _steps(second[1, 2], 2)
-    outputs = [first, second]
-    measured = tool.Measured(case, {"nrmse": [0.25, 0.5], "seconds": [1.0, 2.0]}, outputs)
+    output = np.linspace(-1, 1, 6, dtype=np.float32).reshape(2, 3)
+    measured = _measured(case, output, error=0.25)
     path = tmp_path / "baseline.npz"
     tool.save_baseline(path, "gpu", [measured])
     loaded = tool.load_baseline(path)
     assert loaded.device == "gpu"
     restored = loaded.cases[case.name]
     assert restored.case == case and restored.metrics == measured.metrics
-    assert restored.spread == [tool.UlpStats(0.0, 2)]
-    np.testing.assert_array_equal(restored.reference, outputs[0])
+    np.testing.assert_array_equal(restored.output, output)
     with pytest.raises(FileExistsError):
         tool.save_baseline(path, "gpu", [measured])
 
@@ -197,7 +234,6 @@ def test_a_saved_baseline_reads_back_unchanged(tmp_path):
         ["--quick", "--compare-baseline", "{baseline}"],
         ["--json-out", "{baseline}"],
         ["--compare-baseline", "{junk}"],
-        ["--repeats", "0"],
     ],
 )
 def test_usage_errors_exit_2_before_any_work(tmp_path, arguments):
@@ -246,32 +282,38 @@ def test_a_cpu_baseline_compares_equal_and_injected_regressions_exit_1(tmp_path)
     saved = run("--quick", "--save-baseline", baseline)
     assert saved.returncode == 0, saved.stderr
     record = tmp_path / "record.json"
-    assert run("--compare-baseline", baseline, "--json-out", record).returncode == 0
+    compared = run("--compare-baseline", baseline, "--json-out", record)
+    assert compared.returncode == 0, compared.stdout
     saved = json.loads(record.read_text())
-    assert saved["passed"] is True and [c["case"]["method"] for c in saved["cases"]] == [
-        "fbp",
-        "cgls",
-    ]
+    assert saved["passed"] is True
+    assert [c["case"]["method"] for c in saved["cases"]] == ["fbp", "cgls"]
     assert all(check["passed"] for c in saved["cases"] for check in c["checks"])
 
-    def one_ulp_off(volume):
+    def rounded_differently(volume):
+        # Most voxels one or two float32 steps away, as a reordered sum leaves them.
+        steps = np.random.default_rng(6).integers(-2, 3, volume.shape)
+        return (volume * (1 + steps * np.finfo(np.float32).eps)).astype(np.float32)
+
+    noisy = tmp_path / "noisy.npz"
+    _rewrite(baseline, noisy, array=rounded_differently)
+    assert run("--compare-baseline", noisy).returncode == 0
+
+    def one_voxel_off(volume):
         volume = volume.copy()
-        volume.flat[volume.size // 2] = _steps(volume.flat[volume.size // 2], 1)
+        volume.flat[volume.size // 2] += 0.01  # 1% of the Shepp-Logan phantom's contrast
         return volume
 
     nudged = tmp_path / "nudged.npz"
-    _rewrite(baseline, nudged, array=one_ulp_off)
+    _rewrite(baseline, nudged, array=one_voxel_off)
     failed = run("--compare-baseline", nudged)
-    assert failed.returncode == 1 and "parallel/fbp ulp:" in failed.stdout
+    assert failed.returncode == 1 and "parallel/fbp difference:" in failed.stdout
 
     def more_accurate(meta):
-        meta["cases"][1]["metrics"]["nrmse"] = [
-            0.95 * e for e in meta["cases"][1]["metrics"]["nrmse"]
-        ]
+        meta["cases"][1]["metrics"]["nrmse"] *= 0.95
         return meta
 
     stricter = tmp_path / "stricter.npz"
     _rewrite(baseline, stricter, meta=more_accurate)
     failed = run("--compare-baseline", stricter)
     assert failed.returncode == 1
-    assert "parallel/cgls error:" in failed.stdout and "ulp:" not in failed.stdout
+    assert "parallel/cgls error:" in failed.stdout and "difference:" not in failed.stdout

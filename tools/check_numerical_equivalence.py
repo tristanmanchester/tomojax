@@ -1,4 +1,4 @@
-"""Check that a change keeps TomoJAX's results as accurate as, and numerically equal to, before.
+"""Check that a change keeps TomoJAX's results as accurate as, and equal to, before.
 
 Each case simulates a standard phantom (Shepp-Logan for parallel and cone
 beams, the laminography disk for laminography), then reconstructs it, or
@@ -9,17 +9,26 @@ wall time.
 ``--save-baseline`` records these with each case's output. ``--compare-baseline``
 reruns the baseline's cases and fails (exit status 1) when
 
-* the ground-truth error (NRMSE, or pose error for alignment) exceeds the
-  worst baseline repeat by more than ``--tolerance`` (relative), or
-* the outputs are further from the baseline's, in float32 units in the last
-  place (ULP), than the baseline's own repeats are from each other.
+* the ground-truth error (NRMSE, or pose error for alignment) is worse than
+  the baseline's, or
+* the output is not equal to the baseline's.
 
-A GPU does not repeat its reductions bit for bit, so one rerun can differ from
-the baseline by chance and a 1-vs-1 comparison proves nothing. Each case
-therefore runs ``--repeats`` times (5 on a GPU) to measure that spread. A CPU
-is bit-exact: one run suffices and any difference fails. Residual and time
-are reported, never judged: a lower residual or a faster run only counts at
-an equal or lower error.
+"Equal" means equal to a precision that matters physically, not bit for bit.
+A reconstruction matches when the root-mean-square of its difference from the
+baseline is at most 1e-3 of the baseline volume's own, and no voxel differs by
+more than 2e-3 of the phantom's contrast (its brightest minus its darkest
+value), under half a grey level on an 8-bit display of that contrast. An
+alignment matches when no fitted translation differs by more than 0.01 voxel.
+Differences this small are far below the noise of any real scan. One float32
+step of noise in the projections, what a reordered sum leaves, moves FBP,
+SIRT and FISTA by about 1e-6 of the contrast, CGLS by up to 1e-3 and
+alignment by up to 0.002 voxel. The ground-truth error may rise by
+``--tolerance`` plus what a difference within these limits could add, since
+float noise moves a small error by more than 1%.
+
+Each case runs twice: the first run includes compilation, the second is timed
+warm and judged. Residual and time are reported, never judged: a lower
+residual or a faster run only counts at an equal or lower error.
 
 Typical use::
 
@@ -36,7 +45,6 @@ import json
 import math
 import os
 from pathlib import Path
-import statistics
 import sys
 import time
 from typing import TYPE_CHECKING, Literal, cast
@@ -67,6 +75,12 @@ PHANTOMS: dict[Geometry, Literal["shepp", "lamino_disk"]] = {
 }
 # Standard deviation of the simulated per-view shifts that alignment must recover, in voxels.
 SHIFT_SIGMA = 1.0
+# Largest root-mean-square difference from the baseline volume, relative to the baseline's.
+VOLUME_RMS = 1e-3
+# Largest difference in any voxel, as a fraction of the phantom's contrast.
+VOXEL = 2e-3
+# Largest difference in any fitted translation, in voxels.
+POSE = 0.01
 
 
 @dataclass(frozen=True)
@@ -103,67 +117,27 @@ def plan_cases(
 
 
 @dataclass(frozen=True)
-class UlpStats:
-    """Median and maximum per-voxel float32 ULP distance between two outputs."""
+class Measured:
+    """A case's metrics and output from this process.
 
-    median: float
-    max: int
-
-    def within(self, envelope: UlpStats) -> bool:
-        """Whether neither the median nor the maximum exceeds ``envelope``'s."""
-        return self.median <= envelope.median and self.max <= envelope.max
-
-
-def ulp_distance(a: npt.ArrayLike, b: npt.ArrayLike) -> npt.NDArray[np.int64]:
-    """Per-element distance between two float32 arrays in units in the last place.
-
-    Adjacent floats are 1 apart, ``+0.0`` and ``-0.0`` are 0 apart, and the
-    count runs through zero: the smallest positive and negative subnormals are
-    2 apart.
+    ``scale`` is the size differences are judged against: the phantom's
+    contrast for a reconstruction, the voxel size for an alignment's
+    translations.
     """
 
-    def ordered(x: npt.ArrayLike) -> npt.NDArray[np.int64]:
-        bits = np.ascontiguousarray(x, dtype=np.float32).view(np.int32).astype(np.int64)
-        return np.where(bits < 0, -(bits & 0x7FFFFFFF), bits)
-
-    return np.abs(ordered(a) - ordered(b))
-
-
-def ulp_stats(a: Float32Array, b: Float32Array) -> UlpStats:
-    """Summarize :func:`ulp_distance` over all voxels."""
-    distance = ulp_distance(a, b)
-    return UlpStats(float(np.quantile(distance, 0.5)), int(np.max(distance)))
-
-
-def spread_envelope(spread: Sequence[UlpStats]) -> UlpStats:
-    """The largest median and maximum among repeat-to-repeat distances; zero for one run."""
-    return UlpStats(
-        max((s.median for s in spread), default=0.0), max((s.max for s in spread), default=0)
-    )
-
-
-@dataclass(frozen=True)
-class Measured:
-    """A case's metrics (one value per repeat) and outputs from this process."""
-
     case: Case
-    metrics: dict[str, list[float]]
-    outputs: list[Float32Array]
-
-    @property
-    def spread(self) -> list[UlpStats]:
-        """How far repeats 2..N landed from repeat 1: this device's run-to-run noise."""
-        return [ulp_stats(out, self.outputs[0]) for out in self.outputs[1:]]
+    metrics: dict[str, float]
+    output: Float32Array
+    scale: float
 
 
 @dataclass(frozen=True)
 class BaselineCase:
-    """A case as a baseline recorded it: metrics, run-to-run spread, and repeat 1's output."""
+    """A case as a baseline recorded it: its metrics and output."""
 
     case: Case
-    metrics: dict[str, list[float]]
-    spread: list[UlpStats]
-    reference: Float32Array
+    metrics: dict[str, float]
+    output: Float32Array
 
 
 @dataclass(frozen=True)
@@ -178,7 +152,7 @@ class Baseline:
 class Check:
     """One pass/fail judgment of a case against its baseline."""
 
-    name: Literal["error", "ulp"]
+    name: Literal["error", "difference"]
     passed: bool
     detail: str
 
@@ -201,8 +175,8 @@ def pose_error(estimated: np.ndarray, true: np.ndarray, geometry: ScanGeometry) 
     return float(np.linalg.norm(remaining)) / math.sqrt(n_views)
 
 
-def measure(case: Case, repeats: int) -> Measured:
-    """Simulate ``case`` once, then run its method ``repeats`` times and score each run."""
+def measure(case: Case) -> Measured:
+    """Simulate ``case``, run its method twice (cold, then warm) and score the warm run."""
     import tomojax as tj
 
     simulation = tj.simulate(
@@ -214,88 +188,93 @@ def measure(case: Case, repeats: int) -> Measured:
     )
     scan, truth = simulation.scan, simulation.phantom
     measured = np.asarray(scan.projections)
-    metrics: dict[str, list[float]] = {}
-    outputs: list[Float32Array] = []
-    for _ in range(repeats):
-        start = time.perf_counter()
+
+    def run() -> tuple[np.ndarray, ScanGeometry, Float32Array, dict[str, float]]:
         if case.method == "align":
             result = tj.align(scan, fit="translations", grid=scan.grid)
             if result.image is None or simulation.true_poses is None:
                 raise RuntimeError("aligning a simulated scan must give an image and true poses")
-            volume = np.asarray(result.image)
-            seconds = time.perf_counter() - start
-            geometry = result.scan.geometry
             values = {"pose_error": pose_error(result.poses, simulation.true_poses, scan.geometry)}
             # The fitted translations: float32 in the fit, so the float32 cast is exact.
             output = result.poses[:, 3:].astype(np.float32)
-        else:
-            recon = tj.reconstruct(scan, case.method, iterations=case.iterations)
-            volume = np.asarray(recon.volume)
-            seconds = time.perf_counter() - start
-            geometry = recon.geometry
-            difference = volume - truth
-            values = {
-                "nrmse": float(np.linalg.norm(difference) / np.linalg.norm(truth)),
-                "rmse": float(np.linalg.norm(difference)) / math.sqrt(difference.size),
-            }
-            output = volume.astype(np.float32, copy=False)
-        predicted = np.asarray(tj.project(geometry, volume))
-        values["residual"] = float(np.linalg.norm(predicted - measured) / np.linalg.norm(measured))
-        values["seconds"] = seconds
-        for key, value in values.items():
-            metrics.setdefault(key, []).append(value)
-        outputs.append(output)
-    return Measured(case, metrics, outputs)
+            return np.asarray(result.image), result.scan.geometry, output, values
+        recon = tj.reconstruct(scan, case.method, iterations=case.iterations)
+        volume = np.asarray(recon.volume)
+        difference = volume - truth
+        values = {
+            "nrmse": float(np.linalg.norm(difference) / np.linalg.norm(truth)),
+            "rmse": float(np.linalg.norm(difference)) / math.sqrt(difference.size),
+        }
+        return volume, recon.geometry, volume.astype(np.float32, copy=False), values
+
+    start = time.perf_counter()
+    _ = run()
+    cold = time.perf_counter() - start
+    start = time.perf_counter()
+    volume, geometry, output, values = run()
+    warm = time.perf_counter() - start
+    predicted = np.asarray(tj.project(geometry, volume))
+    values["residual"] = float(np.linalg.norm(predicted - measured) / np.linalg.norm(measured))
+    values["cold_seconds"], values["warm_seconds"] = cold, warm
+    # Simulated voxels are cubes, so one edge is the voxel size.
+    scale = scan.grid.vx if case.method == "align" else float(np.ptp(truth))
+    return Measured(case, values, output, scale)
+
+
+def difference(current: Measured, baseline: BaselineCase) -> Check:
+    """Whether ``current``'s output equals ``baseline``'s to a physically meaningful precision.
+
+    The limits are the module constants :data:`VOLUME_RMS`, :data:`VOXEL` and
+    :data:`POSE`; the module docstring says what they mean.
+    """
+    if current.output.shape != baseline.output.shape:
+        return Check(
+            "difference",
+            False,
+            f"output shape {current.output.shape}, baseline {baseline.output.shape}",
+        )
+    change = current.output.astype(np.float64) - baseline.output
+    # "At most the limit" fails a NaN, where "not above it" would pass one.
+    largest = float(np.max(np.abs(change))) / current.scale
+    if current.case.method == "align":
+        return Check("difference", largest <= POSE, f"largest {largest:.2g} voxel (limit {POSE:g})")
+    rms = float(np.linalg.norm(change) / np.linalg.norm(baseline.output))
+    detail = (
+        f"RMS {rms:.2g} of the baseline's (limit {VOLUME_RMS:g}), "
+        f"largest {largest:.2g} of contrast (limit {VOXEL:g})"
+    )
+    return Check("difference", rms <= VOLUME_RMS and largest <= VOXEL, detail)
 
 
 def compare(current: Measured, baseline: BaselineCase, *, tolerance: float) -> list[Check]:
-    """Judge ``current`` against ``baseline``: its ground-truth error and its ULP distance."""
+    """Judge ``current`` against ``baseline``: its ground-truth error and its output difference.
+
+    The error may rise by ``tolerance`` (relative) plus as much as an output
+    within the difference limits could add: :data:`VOLUME_RMS` to an NRMSE,
+    :data:`POSE` voxel to a pose error.
+    """
     metric = current.case.error_metric
-    value = statistics.median(current.metrics[metric])
-    worst = max(baseline.metrics[metric])
-    limit = worst * (1 + tolerance)
-    # "At most the limit" fails a NaN error, where "not above it" would pass one.
-    detail = f"{metric} {value:.4g}, limit {limit:.4g} (baseline worst {worst:.4g})"
-    error = Check("error", value <= limit, detail)
-    shape = baseline.reference.shape
-    if any(out.shape != shape for out in current.outputs):
-        changed = current.outputs[0].shape
-        return [error, Check("ulp", False, f"output shape {changed}, baseline {shape}")]
-    # A rank test. For unchanged code each current repeat is one more draw of the baseline's
-    # run-to-run noise, so every one of n repeats landing beyond all m baseline distances has
-    # probability 1 / C(n + m, n): 1/126 for 5 repeats on both sides. On a bit-exact CPU the
-    # baseline spread is zero and any difference fails.
-    envelope = spread_envelope(baseline.spread)
-    best = closest(current.outputs, baseline.reference, envelope)
-    detail = f"ULP median/max {best.median:g}/{best.max}, spread {envelope.median:g}/{envelope.max}"
-    return [error, Check("ulp", best.within(envelope), detail)]
-
-
-def closest(
-    outputs: Sequence[Float32Array], reference: Float32Array, envelope: UlpStats
-) -> UlpStats:
-    """The repeat nearest ``reference``: one within ``envelope`` if any is, else by maximum."""
-    distances = [ulp_stats(out, reference) for out in outputs]
-    return min(distances, key=lambda d: (not d.within(envelope), d.max, d.median))
+    value, before = current.metrics[metric], baseline.metrics[metric]
+    allowance = POSE * current.scale if metric == "pose_error" else VOLUME_RMS
+    limit = before * (1 + tolerance) + allowance
+    detail = f"{metric} {value:.4g}, limit {limit:.4g} (baseline {before:.4g})"
+    return [Check("error", value <= limit, detail), difference(current, baseline)]
 
 
 def save_baseline(path: Path, device: Device, measured: Sequence[Measured]) -> None:
-    """Write metrics and spread as ``meta.json`` and each case's first output as ``.npy``.
+    """Write the metrics as ``meta.json`` and each case's output as ``.npy``.
 
     The file is a zip that ``numpy.load`` also reads; it refuses an existing ``path``.
     """
     meta: dict[str, object] = {
         "device": device,
-        "cases": [
-            {"case": asdict(m.case), "metrics": m.metrics, "spread": [asdict(s) for s in m.spread]}
-            for m in measured
-        ],
+        "cases": [{"case": asdict(m.case), "metrics": m.metrics} for m in measured],
     }
     with zipfile.ZipFile(path, "x") as archive:
         archive.writestr("meta.json", json.dumps(meta, indent=1))
         for i, m in enumerate(measured):
             with archive.open(f"output_{i}.npy", "w") as stream:
-                np.lib.format.write_array(stream, m.outputs[0], allow_pickle=False)
+                np.lib.format.write_array(stream, m.output, allow_pickle=False)
 
 
 def load_baseline(path: Path) -> Baseline:
@@ -315,18 +294,14 @@ def load_baseline(path: Path) -> Baseline:
                 None if iterations is None else _int(iterations, f"cases[{i}] iterations"),
             )
             raw_metrics = _record(raw.get("metrics"), f"{case.name} metrics")
-            metrics = {k: _floats(v, f"{case.name} {k}") for k, v in raw_metrics.items()}
+            metrics = {k: _float(v, f"{case.name} {k}") for k, v in raw_metrics.items()}
             if case.error_metric not in metrics:
                 raise ValueError(f"{case.name} has no {case.error_metric}")
-            spread = [
-                UlpStats(_floats([s.get("median")], "median")[0], _int(s.get("max"), "max"))
-                for s in _records(raw.get("spread"), f"{case.name} spread")
-            ]
             with archive.open(f"output_{i}.npy") as stream:
-                reference = np.lib.format.read_array(stream, allow_pickle=False)
-            if reference.dtype != np.float32:
-                raise ValueError(f"{case.name} output is {reference.dtype}, not float32")
-            cases[case.name] = BaselineCase(case, metrics, spread, reference)
+                output = np.lib.format.read_array(stream, allow_pickle=False)
+            if output.dtype != np.float32:
+                raise ValueError(f"{case.name} output is {output.dtype}, not float32")
+            cases[case.name] = BaselineCase(case, metrics, output)
     return Baseline(device, cases)
 
 
@@ -355,44 +330,28 @@ def _int(value: object, where: str) -> int:
     return value
 
 
-def _floats(value: object, where: str) -> list[float]:
-    if not isinstance(value, list) or not value:
-        raise ValueError(f"{where} must be a non-empty list of numbers")
-    out: list[float] = []
-    for v in cast("list[object]", value):
-        if not isinstance(v, int | float) or isinstance(v, bool):
-            raise ValueError(f"{where} must hold numbers, not {v!r}")
-        out.append(float(v))
-    return out
+def _float(value: object, where: str) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise ValueError(f"{where} must be a number, not {value!r}")
+    return float(value)
 
 
-def summary_table(
-    measured: Sequence[Measured], checks: Mapping[str, list[Check]], baseline: Baseline | None
-) -> str:
+def summary_table(measured: Sequence[Measured], checks: Mapping[str, list[Check]]) -> str:
     """One row per case, then each failed check spelled out."""
-    header = ("case", "error", "residual", "first s", "rest s", "ULP med/max", "spread", "result")
+    header = ("case", "error", "residual", "cold s", "warm s", "result")
     rows: list[tuple[str, ...]] = [header]
     failures: list[str] = []
     for m in measured:
-        case, metrics, seconds = m.case, m.metrics, m.metrics["seconds"]
-        reference = None if baseline is None else baseline.cases[case.name]
-        ulp = "-"
-        envelope = spread_envelope(m.spread if reference is None else reference.spread)
-        if reference is not None and all(o.shape == reference.reference.shape for o in m.outputs):
-            best = closest(m.outputs, reference.reference, envelope)
-            ulp = f"{best.median:g}/{best.max}"
-        judged = checks.get(case.name, [])
+        judged = checks.get(m.case.name, [])
         result = "-" if not judged else "PASS" if all(c.passed for c in judged) else "FAIL"
-        failures += [f"{case.name} {c.name}: {c.detail}" for c in judged if not c.passed]
+        failures += [f"{m.case.name} {c.name}: {c.detail}" for c in judged if not c.passed]
         rows.append(
             (
-                case.name,
-                f"{case.error_metric} {statistics.median(metrics[case.error_metric]):.4g}",
-                f"{statistics.median(metrics['residual']):.4g}",
-                f"{seconds[0]:.2f}",
-                f"{statistics.median(seconds[1:]):.2f}" if len(seconds) > 1 else "-",
-                ulp,
-                f"{envelope.median:g}/{envelope.max}",
+                m.case.name,
+                f"{m.case.error_metric} {m.metrics[m.case.error_metric]:.4g}",
+                f"{m.metrics['residual']:.4g}",
+                f"{m.metrics['cold_seconds']:.2f}",
+                f"{m.metrics['warm_seconds']:.2f}",
                 result,
             )
         )
@@ -410,7 +369,6 @@ class Options(argparse.Namespace):
     geometries: list[Geometry] | None = None
     methods: list[Method] | None = None
     device: Device | None = None
-    repeats: int | None = None
     tolerance: float = 0.01
     save_baseline: Path | None = None
     compare_baseline: Path | None = None
@@ -419,7 +377,7 @@ class Options(argparse.Namespace):
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Check reconstruction and pose error, and ULP equivalence to a baseline.",
+        description="Check reconstruction and pose error, and that outputs match a baseline.",
         epilog="Exit status: 0 all checks pass, 1 a check failed, 2 usage error.",
     )
     _ = parser.add_argument("--quick", action="store_true", help="small cases for a CPU")
@@ -428,7 +386,6 @@ def _parser() -> argparse.ArgumentParser:
         "--methods", nargs="+", choices=METHODS, help=f"default: {' '.join(DEFAULT_METHODS)}"
     )
     _ = parser.add_argument("--device", choices=DEVICES, help="default: JAX's default backend")
-    _ = parser.add_argument("--repeats", type=int, help="runs per case (default 5 gpu, 1 cpu)")
     _ = parser.add_argument("--tolerance", type=float, help="relative error growth allowed (0.01)")
     baseline = parser.add_mutually_exclusive_group()
     _ = baseline.add_argument("--save-baseline", type=Path, metavar="NPZ")
@@ -441,8 +398,6 @@ def _parse(argv: Sequence[str] | None) -> tuple[Options, Baseline | None, argpar
     """Parse and check the command line and read the baseline, all before JAX starts."""
     parser = _parser()
     options = parser.parse_args(argv, namespace=Options())
-    if options.repeats is not None and options.repeats < 1:
-        parser.error("--repeats must be at least 1")
     for path in (options.save_baseline, options.json_out):
         if path is not None and path.exists():
             parser.error(f"{path} exists; choose a new path")
@@ -477,7 +432,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"--device {options.device} requested but JAX runs on {device}")
     if baseline is not None and baseline.device != device:
         parser.error(f"the baseline ran on {baseline.device}; compare on the same device")
-    repeats = options.repeats or (5 if device == "gpu" else 1)
     cases = (
         plan_cases(
             options.geometries or GEOMETRIES,
@@ -491,15 +445,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     measured: list[Measured] = []
     checks: dict[str, list[Check]] = {}
     for case in cases:
-        print(f"running {case.name} x{repeats}", file=sys.stderr, flush=True)
-        m = measure(case, repeats)
+        print(f"running {case.name}", file=sys.stderr, flush=True)
+        m = measure(case)
         measured.append(m)
         if baseline is not None:
             checks[case.name] = compare(m, baseline.cases[case.name], tolerance=options.tolerance)
     passed = all(c.passed for judged in checks.values() for c in judged)
 
-    print(f"device {device}, {repeats} repeat(s) per case")
-    print(summary_table(measured, checks, baseline))
+    print(f"device {device}")
+    print(summary_table(measured, checks))
     if baseline is not None:
         print("PASS" if passed else "FAIL")
     if options.save_baseline is not None:
@@ -507,7 +461,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if options.json_out is not None:
         record: dict[str, object] = {
             "device": device,
-            "repeats": repeats,
             "tolerance": options.tolerance,
             "baseline": None if options.compare_baseline is None else str(options.compare_baseline),
             "passed": passed,
@@ -515,7 +468,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {
                     "case": asdict(m.case),
                     "metrics": m.metrics,
-                    "spread": [asdict(s) for s in m.spread],
                     "checks": [asdict(c) for c in checks.get(m.case.name, [])],
                 }
                 for m in measured
