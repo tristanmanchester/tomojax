@@ -1967,22 +1967,56 @@ fn a_binned_result_is_sized_on_its_binned_grid() {
         step("flat_dark", json!({"binning": 8})),
         step("reconstruct", json!({"method": "fista"})),
     ];
+    let size = |scan: &Asset, steps: &Vec<MadeStep>, extent, centre| {
+        crate::app::scans::result_bytes(scan, &planned(steps.clone(), extent), centre)
+            .map(|w| (w.bytes, w.at_least))
+    };
     // 320 × 320 × 270 values of four bytes: about 111 MB, not the 57 GB of the full grid.
     assert_eq!(
-        crate::app::scans::result_bytes(&scan, &planned(binned.clone(), Extent::Whole)),
-        Some(4 * 270 * 320 * 320)
+        size(&scan, &binned, Extent::Whole, None),
+        Some((4 * 270 * 320 * 320, false))
     );
     // A trial's slices count on the binned grid.
     assert_eq!(
-        crate::app::scans::result_bytes(&scan, &planned(binned, Extent::Middle { count: 5 })),
-        Some(4 * 5 * 320 * 320)
+        size(&scan, &binned, Extent::Middle { count: 5 }, None),
+        Some((4 * 5 * 320 * 320, false))
     );
     let cropped = vec![
         step("crop", json!({"rows": [100, 300], "cols": [0, 1000]})),
         step("reconstruct", json!({})),
     ];
     assert_eq!(
-        crate::app::scans::result_bytes(&scan, &planned(cropped, Extent::Whole)),
-        Some(4 * 200 * 1000 * 1000)
+        size(&scan, &cropped, Extent::Whole, None),
+        Some((4 * 200 * 1000 * 1000, false))
+    );
+
+    // A full turn of a parallel scan holds the circle its axis sweeps: with the axis at
+    // column 1000 of 2560, 279.5 columns left of the middle, slices are 2560 + 559 wide;
+    // binned by 8, the axis sits 34.9375 columns from the middle of 320: 390 wide.
+    let mut turn = scan.clone();
+    turn.take_inspection(json!({"geometry": {"type": "parallel"},
+        "angles": {"coverage": 359.955, "count": 8000, "units": "degree"}}));
+    let plain = vec![step("reconstruct", json!({}))];
+    let middle = Extent::Middle { count: 5 };
+    assert_eq!(
+        size(&turn, &plain, middle, Some(1000.)),
+        Some((4 * 5 * 3119 * 3119, false))
+    );
+    assert_eq!(
+        size(&turn, &binned, middle, Some(1000.)),
+        Some((4 * 5 * 390 * 390, false))
+    );
+    // Before a run has found the axis, the detector's width is the least it writes.
+    assert_eq!(
+        size(&turn, &plain, middle, None),
+        Some((4 * 5 * 2560 * 2560, true))
+    );
+    // Half a turn keeps the detector's width.
+    let mut half = scan.clone();
+    half.take_inspection(json!({"geometry": {"type": "parallel"},
+        "angles": {"coverage": 179.98, "count": 8000, "units": "degree"}}));
+    assert_eq!(
+        size(&half, &plain, middle, Some(1000.)),
+        Some((4 * 5 * 2560 * 2560, false))
     );
 }

@@ -40,7 +40,7 @@ pub(super) fn form(state: &AppState) -> El {
         let count = files["count"].as_u64().unwrap_or_default();
         let bytes = details["payload_bytes"].as_u64().unwrap_or_default();
         body = body.child(property(
-            "Output",
+            "Writes",
             format!(
                 "{count} file{} · {}",
                 if count == 1 { "" } else { "s" },

@@ -40,6 +40,12 @@ impl AppState {
             .find_map(|j| j.found.column)
     }
 
+    /// The detector column the scan's next run will most likely find its centre at: the one
+    /// pinned, else the one its latest alignment found.
+    pub(crate) fn known_centre(&self, scan: &Asset) -> Option<f64> {
+        pinned_column(scan).or_else(|| self.found_centre(scan))
+    }
+
     /// Make `column` the scan's centre of rotation, which its runs then do not fit; `None`
     /// lets runs fit it again.
     pub(super) fn pin_centre(&mut self, column: Option<f64>) -> Result<(), String> {

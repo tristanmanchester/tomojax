@@ -118,7 +118,7 @@ fn run_card(state: &AppState, making: usize) -> El {
             false,
         ),
         Ok((0, _, _)) => ("Everything here is made already.".to_owned(), false),
-        Ok((results, scans, bytes)) => (
+        Ok((results, scans, writes)) => (
             format!(
                 "Makes {results} result{} over {scans} scan{}{}{}.",
                 if *results == 1 { "" } else { "s" },
@@ -131,8 +131,8 @@ fn run_card(state: &AppState, making: usize) -> El {
                 } else {
                     String::new()
                 },
-                if *bytes > 0 {
-                    format!(". Writes about {}", super::files::file_size(*bytes))
+                if writes.bytes > 0 {
+                    format!(". Writes {}", writes.words())
                 } else {
                     String::new()
                 }

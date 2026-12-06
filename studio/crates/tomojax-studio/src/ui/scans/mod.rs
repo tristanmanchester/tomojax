@@ -458,7 +458,7 @@ fn run_row(state: &AppState) -> El {
                 1 => words.push_str(" 1 is being made."),
                 n => words.push_str(&format!(" {n} are being made.")),
             }
-            let bytes = (preview.bytes > 0).then_some(preview.bytes);
+            let bytes = (preview.writes.bytes > 0).then_some(preview.writes);
             (words, !preview.planned.is_empty(), bytes)
         }
         Err(error) => (error.clone(), false, None),
@@ -496,12 +496,8 @@ fn run_row(state: &AppState) -> El {
             .grow(1.)
             .min_w(0.),
         );
-    if let Some(bytes) = size {
-        line = line.child(label(
-            format!("Writes about {}", crate::ui::files::file_size(bytes)),
-            11.5,
-            muted(),
-        ));
+    if let Some(writes) = size {
+        line = line.child(label(format!("Writes {}", writes.words()), 11.5, muted()));
     }
     // How long a run like this took last time, and whether the queue's limit stops it.
     let resources = match state.ui.run.place {

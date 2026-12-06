@@ -25,11 +25,13 @@ pub(crate) fn panel(state: &AppState, result: &Asset) -> El {
         .key("result-panel")
         .gap(18.)
         .w_full()
-        .child(section("This result", facts(state, result, record, size)))
-        .child(section("Settings that made it", settings(record)));
-    if state.ui.result_record_open {
-        body = body.child(everything(state, result, record));
-    }
+        .child(section("This result", facts(state, result, record, size)));
+    // The full record lists every step with its settings, so it takes the short list's place.
+    body = if state.ui.result_record_open {
+        body.child(everything(state, result, record))
+    } else {
+        body.child(section("Settings that made it", settings(record)))
+    };
     body = body.child(
         quiet_button(
             "result-record",
@@ -194,16 +196,10 @@ fn everything(state: &AppState, result: &Asset, record: &Record) -> El {
                 .child(lines),
         );
     }
-    let found: Vec<(String, String)> = record
-        .found
-        .as_object()
-        .into_iter()
-        .flat_map(|by_line| by_line.values())
-        .filter_map(Value::as_object)
-        .flat_map(|summary| summary.iter())
-        .filter(|(_, v)| v.is_number() || v.is_string() || v.is_boolean())
-        .map(|(name, value)| (words(name), plain(value)))
-        .collect();
+    let detector = state
+        .result_scan(result)
+        .and_then(crate::app::scan_facts::detector_columns);
+    let found = found_lines(&record.found, detector);
     if !found.is_empty() {
         let mut lines = col().gap(6.).w_full();
         for (name, value) in found {
@@ -237,6 +233,59 @@ fn everything(state: &AppState, result: &Asset, record: &Record) -> El {
     body.child(section("Where and when", when))
 }
 
+/// What the run found, as lines to read: each value by the name of what it measures. A fit
+/// reports a global like the centre as `{"value", "change"}` under its group; the value is
+/// what was found. The centre is told as the detector column it sits at when the scan's
+/// detector is known (`(columns, pitch)`), as the scan's heading tells it.
+pub(crate) fn found_lines(found: &Value, detector: Option<(usize, f64)>) -> Vec<(String, String)> {
+    fn walk(
+        name: &str,
+        value: &Value,
+        detector: Option<(usize, f64)>,
+        out: &mut Vec<(String, String)>,
+    ) {
+        match value {
+            Value::Object(fields) if fields.contains_key("value") => {
+                walk(name, &fields["value"], detector, out)
+            }
+            Value::Object(fields) => {
+                for (key, value) in fields {
+                    walk(key, value, detector, out);
+                }
+            }
+            Value::Number(n) if name == "center" => {
+                let offset = n.as_f64().unwrap_or_default();
+                out.push(match detector {
+                    Some((columns, pitch)) => (
+                        "Centre of rotation".into(),
+                        format!(
+                            "column {}",
+                            super::column((columns as f64 - 1.) / 2. - offset / pitch)
+                        ),
+                    ),
+                    None => (
+                        "Centre of rotation, from the detector's middle".into(),
+                        plain(value),
+                    ),
+                });
+            }
+            Value::Number(_) | Value::String(_) | Value::Bool(_) => {
+                out.push((words(name), plain(value)))
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for summary in found
+        .as_object()
+        .into_iter()
+        .flat_map(|by_line| by_line.values())
+    {
+        walk("", summary, detector, &mut out);
+    }
+    out
+}
+
 /// A setting's name as words: `max_iterations` reads "Max iterations".
 fn words(name: &str) -> String {
     let spaced = name.replace('_', " ");
@@ -261,16 +310,16 @@ fn plain(value: &Value) -> String {
 
 /// For a trial: what the whole scan like it costs, and the button that runs it.
 fn whole_scan(state: &AppState, result: &Asset) -> El {
-    let (took, bytes) = state.whole_like_cost(&result.id);
-    let cost = match (took, bytes) {
-        (Some(ms), Some(bytes)) => format!(
-            "The whole scan with these settings takes about {} and writes about {}.",
+    let (took, writes) = state.whole_like_cost(&result.id);
+    let cost = match (took, writes) {
+        (Some(ms), Some(writes)) => format!(
+            "The whole scan with these settings takes about {} and writes {}.",
             super::time_left(ms as f64 / 1000.),
-            super::files::file_size(bytes)
+            writes.words()
         ),
-        (None, Some(bytes)) => format!(
-            "The whole scan with these settings writes about {}.",
-            super::files::file_size(bytes)
+        (None, Some(writes)) => format!(
+            "The whole scan with these settings writes {}.",
+            writes.words()
         ),
         _ => "Runs the whole scan with exactly these settings.".to_owned(),
     };

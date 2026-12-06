@@ -2116,3 +2116,21 @@ fn a_raw_frame_is_counted_among_frames_of_its_kind() {
     assert_eq!(frame_role(&runs, 16), None);
     assert_eq!(frame_role(&serde_json::Value::Null, 0), None);
 }
+
+#[test]
+fn a_result_record_tells_the_centre_it_found_as_a_column() {
+    use super::result::found_lines;
+    // A fit 13.5 detector units left of the middle of 11 columns 0.5 units apart: column 32.
+    let found = serde_json::json!({"job:2": {
+        "calibration": {"center": {"value": -13.5, "change": -13.5}},
+        "pixels_without_light": 4,
+    }});
+    assert_eq!(
+        found_lines(&found, Some((11, 0.5))),
+        [
+            ("Centre of rotation".to_owned(), "column 32".to_owned()),
+            ("Pixels without light".to_owned(), "4".to_owned()),
+        ]
+    );
+    assert_eq!(found_lines(&serde_json::Value::Null, None), []);
+}

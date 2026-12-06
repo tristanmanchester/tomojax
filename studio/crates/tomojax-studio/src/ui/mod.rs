@@ -15,7 +15,7 @@ pub mod corrections;
 mod export;
 #[cfg(test)]
 mod failure_tests;
-mod files;
+pub(crate) mod files;
 mod format;
 #[cfg(test)]
 mod format_tests;
@@ -36,7 +36,7 @@ mod plane_inspector;
 mod progress;
 pub(crate) mod recipes;
 mod resources;
-mod result;
+pub(crate) mod result;
 pub(crate) mod scans;
 mod series;
 mod shortcuts;

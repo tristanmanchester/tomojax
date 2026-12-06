@@ -371,10 +371,10 @@ impl AppState {
 
     /// What an Overview run would make: how many results over how many scans, and about how
     /// many bytes.
-    pub(crate) fn overview_preview(&self) -> Result<(usize, usize, u64), String> {
+    pub(crate) fn overview_preview(&self) -> Result<(usize, usize, scans::Writes), String> {
         let known = self.known_keys();
         let doc = &self.project.as_ref().ok_or("Open a project")?.document;
-        let (mut results, mut scans, mut bytes) = (0, 0, 0);
+        let (mut results, mut scans, mut writes) = (0, 0, scans::Writes::default());
         for run in self.overview_runs()? {
             for id in &run.scans {
                 let scan = doc.asset(id).ok_or("A scan is missing")?;
@@ -388,12 +388,12 @@ impl AppState {
                     scans += 1;
                 }
                 results += new.len();
-                bytes += new
+                writes += new
                     .iter()
-                    .filter_map(|r| scans::result_bytes(scan, r))
-                    .sum::<u64>();
+                    .filter_map(|r| scans::result_bytes(scan, r, self.known_centre(scan)))
+                    .sum();
             }
         }
-        Ok((results, scans, bytes))
+        Ok((results, scans, writes))
     }
 }
