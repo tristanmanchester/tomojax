@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax.core.geometry.views import host_view_poses
+from tomojax.core.host_volume import store
 from tomojax.core.multires import scale_grid
 from tomojax.geometry import (
     Detector,
@@ -73,7 +74,7 @@ class Band:
             weight = np.asarray(0.5 + 0.5 * np.sin(np.pi * phase), np.float32)[:, None, None]
             earlier = volume[a : a + shared]
             earlier += weight * (pixels[:shared] - earlier)
-        volume[a + shared : b] = pixels[shared:]
+        store(volume[a + shared : b], pixels[shared:])
         return b
 
 

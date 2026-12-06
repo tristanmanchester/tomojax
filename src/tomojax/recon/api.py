@@ -521,8 +521,9 @@ def reconstruct_arrays(
         volume = volume[planes.start - section.start : planes.stop - section.start : planes.step]
     record["config"] = requested
     if selected_out is not None:
-        selected_out[:] = volume
-        volume = selected_out
+        from tomojax.core.host_volume import fill
+
+        volume = fill(selected_out, volume)
     return volume, record
 
 

@@ -117,7 +117,7 @@ def copy_to_host(
     *,
     casting: Literal["no", "equiv", "safe", "same_kind", "unsafe"] = "no",
 ) -> None:
-    """Copy into owned storage without host staging for contiguous or row windows.
+    """Copy into host storage, writing contiguous file-backed slabs in bounded tiles.
 
     The copy is complete on return. Neither the source device array nor storage
     outside the destination view is modified. Other layouts and dtype conversions
@@ -127,9 +127,11 @@ def copy_to_host(
     from tomojax.core.host_volume import contiguous_output, write_at
 
     device = next(iter(array.devices()))
-    file = contiguous_output(target)
+    if not target.flags.writeable:
+        raise ValueError("destination is read-only")
     if not np.can_cast(array.dtype, target.dtype, casting=casting):
         raise TypeError(f"Cannot cast {array.dtype} to {target.dtype} with casting={casting!r}")
+    file = contiguous_output(target)
     if device.platform != "gpu":
         values = np.asarray(array)
         if file is None:
