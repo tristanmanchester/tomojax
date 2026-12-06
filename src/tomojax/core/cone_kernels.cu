@@ -25,6 +25,15 @@ __device__ __forceinline__ int floor_split(float x, float& whole)
     whole = __fsub_rn(t, magic);
     return __float_as_int(t) - 0x4B400000;
 }
+// 1/x rounded to nearest: __frcp_rn's own fast path (approximation, then one Newton step
+// in FMA), the same bits for every x whose reciprocal is normal, without its call to a
+// slow path for the others. Ray directions are far from both ends of the float range.
+__device__ __forceinline__ float reciprocal(float x)
+{
+    float r;
+    asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(r) : "f"(x));
+    return __fmaf_rn(r, -__fmaf_rn(x, r, -1.f), r);
+}
 // Joseph's bilinear sample of the taps at p, p + sc, p + sb, p + sb + sc (zero outside nb x nc),
 // rounded in the one order every forward path uses; inside, the taps load without tests.
 __device__ __forceinline__ float bilinear(const float* p, long sb, long sc, int b0, int c0, int nb,
@@ -203,7 +212,7 @@ __device__ float ray_sum(const float* __restrict__ vol, const float* c, float fu
     long sa = SEL(a, s0, s1, 1L), sb = SEL(b, s0, s1, 1L), sc = SEL(cc, s0, s1, 1L);
     float ra = SEL(a, r0, r1, r2), rb = SEL(b, r0, r1, r2), rc = SEL(cc, r0, r1, r2);
     float Sa = c[a], Sb = c[b], Sc = c[cc];
-    float inv = __frcp_rn(ra);
+    float inv = reciprocal(ra);
     float lo = -1e30f, hi = 1e30f;
     float slope = rb * inv, base = Sb - Sa * slope;
     if (fabsf(slope) < 1e-12f) { if (base <= -1.f || base >= (float)nb) live = false; }
@@ -299,7 +308,7 @@ __device__ float ray_sum(const float* __restrict__ vol, const float* c, float fu
     long sa = SEL(a, s0, s1, s2), sb = SEL(b, s0, s1, s2), sc = SEL(cc, s0, s1, s2);
     float ra = SEL(a, r0, r1, r2), rb = SEL(b, r0, r1, r2), rc = SEL(cc, r0, r1, r2);
     float Sa = c[a], Sb = c[b], Sc = c[cc];
-    float inv = __frcp_rn(ra);
+    float inv = reciprocal(ra);
     float lo = -1e30f, hi = 1e30f;
     float slope = rb * inv, base = Sb - Sa * slope;
     if (fabsf(slope) < 1e-12f) { if (base <= -1.f || base >= (float)nb) live = false; }
@@ -323,7 +332,7 @@ __device__ float register_ray_sum(const float* __restrict__ vol,const float* c,f
     float r0,r1,r2;ray_of(c,fu,fv,r0,r1,r2);
     int a=ray_axis(r0,r1,r2);
     if(!__all_sync(0xffffffffu,!live || a==0))return ray_sum<Offset>(vol,c,fu,fv,nx,ny,nz,live);
-    float inv=__frcp_rn(r0),rb=r1,rc=r2;
+    float inv=reciprocal(r0),rb=r1,rc=r2;
     float lo=-1e30f,hi=1e30f;
     float slope=rb*inv,base=c[1]-c[0]*slope;
     if(fabsf(slope)<1e-12f){if(base<=-1.f || base>=(float)ny)live=false;}
@@ -522,7 +531,7 @@ __device__ float ray_sum(const float* __restrict__ vol, const float* c, float fu
     long sa = SEL(a, s0, s1, s2), sb = SEL(b, s0, s1, s2), sc = SEL(cc, s0, s1, s2);
     float ra = SEL(a, r0, r1, r2), rb = SEL(b, r0, r1, r2), rc = SEL(cc, r0, r1, r2);
     float Sa = c[a], Sb = c[b], Sc = c[cc];
-    float inv = __frcp_rn(ra);
+    float inv = reciprocal(ra);
     float lo = -1e30f, hi = 1e30f;
     float slope = rb * inv, base = Sb - Sa * slope;
     if (fabsf(slope) < 1e-12f) { if (base <= -1.f || base >= (float)nb) live = false; }
@@ -546,7 +555,7 @@ __device__ float register_ray_sum(const float* __restrict__ vol,const float* c,f
     float r0,r1,r2;ray_of(c,fu,fv,r0,r1,r2);
     int a=ray_axis(r0,r1,r2);
     if(!__syncthreads_and(!live || a==0))return ray_sum<Offset>(vol,c,fu,fv,nx,ny,nz,live);
-    float inv=__frcp_rn(r0),rb=r1,rc=r2;
+    float inv=reciprocal(r0),rb=r1,rc=r2;
     float lo=-1e30f,hi=1e30f;
     float slope=rb*inv,base=c[1]-c[0]*slope;
     if(fabsf(slope)<1e-12f){if(base<=-1.f || base>=(float)ny)live=false;}
@@ -693,7 +702,7 @@ __device__ float box_sum(const float* c, float fu, float fv, int nx, int ny, int
     int a=ray_axis(r0, r1, r2), b=a==0?1:0, cc=a==2?1:2;
     int na=SEL(a, nx, ny, nz), nb=SEL(b, nx, ny, nz), nc=SEL(cc, nx, ny, nz);
     float ra=SEL(a, r0, r1, r2), rb=SEL(b, r0, r1, r2), rc=SEL(cc, r0, r1, r2);
-    float Sa=c[a], Sb=c[b], Sc=c[cc], inv=__frcp_rn(ra);
+    float Sa=c[a], Sb=c[b], Sc=c[cc], inv=reciprocal(ra);
     // Retain ordinary FP's outer plane bounds.
     float lo=-1e30f, hi=1e30f;
     float slope=rb*inv, base=Sb-Sa*slope;
@@ -1054,13 +1063,17 @@ extern "C" __global__ void sep_adjoint_thin(
 
 // Adds x, in units of 1/scale, to a two-word fixed-point cell: the whole units to p[0]
 // and the fraction, in units of 1/(scale fine), to p[words] (see plane_tile). Integer
-// shared atomics are native; float ones are compare-and-swap loops.
+// shared atomics are native; float ones are compare-and-swap loops. Both words stay
+// below 2^22 in magnitude, where adding 1.5 * 2^23 rounds to the nearest integer and
+// leaves it in the low bits: the FP32 pipe converts, not the slower conversion unit.
 __device__ __forceinline__ void add_fixed(int* p, int words, float x, float scale, float fine)
 {
-    float y = x * scale, whole = rintf(y);
+    const float magic = 12582912.f;  // 1.5 * 2^23
+    float y = x * scale, t = __fadd_rn(y, magic), whole = __fsub_rn(t, magic);
     // y - whole is exact (Sterbenz), and so is its power-of-two scaling.
-    atomicAdd(p, (int)whole);
-    atomicAdd(p + words, __float2int_rn((y - whole) * fine));
+    float f = __fmaf_rn(__fsub_rn(y, whole), fine, magic);
+    atomicAdd(p, __float_as_int(t) - 0x4B400000);
+    atomicAdd(p + words, __float_as_int(f) - 0x4B400000);
 }
 
 // Adds x0, x2 (the left column) if left, and x1, x3 (the right column) if right.
@@ -1166,11 +1179,12 @@ __device__ __forceinline__ float footprint_peak(const unsigned* peak, int view, 
 //
 // The tile accumulates in fixed point, exactly and so in any order. Each cell's sum is
 // below a bound B (over the views, the peak weighted magnitude of the image tiles under
-// the footprint times the rays per cell), and the scale 2^(30 - e), with B < 2^e,
-// keeps every partial sum of whole units within 2^30. A second word holds each
+// the footprint times the rays per cell), and the scale 2^(22 - e), with B < 2^e,
+// keeps every partial sum of whole units within 2^22. A second word holds each
 // addition's fraction in units of 2^-f; with at most m additions per cell (the rays per
-// cell), f = 31 - ceil(log2 m) keeps that word's sum within 2^30 too. A cell thus sums
-// its float additions exactly down to 2^-(30 + f) B, and rounds once when written.
+// cell), f = min(31 - ceil(log2 m), 22) keeps that word's sum within 2^30 and each
+// addition's within 2^21. A cell thus sums its float additions exactly down to
+// 2^-(22 + f) B, and rounds once when written.
 // VMAX is the run-list capacity passed by the cone CUDA module.
 // Plane-tile kernels' threads per block (set by the compiler options), and the blocks
 // per SM their registers allow.
@@ -1183,6 +1197,58 @@ __device__ __forceinline__ float footprint_peak(const unsigned* peak, int view, 
 #ifndef WIDE_BLOCKS
 #define WIDE_BLOCKS 4
 #endif
+// Whether every ray of pixels [ulo, uhi] x [vlo, vhi] has plane axis a, by a margin far
+// beyond rounding, so each ray's own test would agree. A ray is affine in (u, v): if its
+// a component keeps one sign at the box's corners, it does inside, and the dominance
+// margins |r_a| - |r_b| and |r_a| - |r_c| are then concave, so least at a corner.
+__device__ __forceinline__ bool axis_uniform(const float* c, int a, int ulo, int uhi, int vlo, int vhi)
+{
+    float size = fabsf(c[0]) + fabsf(c[1]) + fabsf(c[2]) + fabsf(c[3]) + fabsf(c[4]) + fabsf(c[5])
+        + (fabsf(c[6]) + fabsf(c[7]) + fabsf(c[8])) * fmaxf(fabsf((float)ulo), fabsf((float)uhi))
+        + (fabsf(c[9]) + fabsf(c[10]) + fabsf(c[11])) * fmaxf(fabsf((float)vlo), fabsf((float)vhi));
+    float margin = size * 3.0517578125e-05f;  // 2^-15: ray_of rounds within ~2^-22 of size
+    float least = 1e30f, sign = 0.f;
+    bool same = true;
+    #pragma unroll
+    for (int q = 0; q < 4; ++q) {
+        float r0, r1, r2;
+        ray_of(c, (float)(q & 1 ? uhi : ulo), (float)(q & 2 ? vhi : vlo), r0, r1, r2);
+        float ra = SEL(a, r0, r1, r2), s = ra > 0.f ? 1.f : -1.f;
+        same = same && (q == 0 || s == sign);
+        sign = s;
+        least = fminf(least, fminf(s * ra - fabsf(a == 0 ? r1 : r0), s * ra - fabsf(a == 2 ? r1 : r2)));
+    }
+    return same && least > margin;
+}
+
+// A run's crossings of the tile's planes. Rows past the run's last, fvlast, repeat it
+// (their pixels load as zero), and rays with another plane axis cross at -1e9, which the
+// cell test rejects. UNIFORM: every ray of the view's footprint has axis a.
+template <bool UNIFORM, int PLANES, int RUN>
+__device__ __forceinline__ void run_crossings(
+    float (&fbs)[PLANES][RUN], float (&fcs)[PLANES][RUN], float fv0, float fvlast, float ra,
+    float rb, float rc, float Sa, float Sb, float Sc, float DVa, float DVb, float DVc, int a, int k)
+{
+    #pragma unroll
+    for (int i = 0; i < RUN; ++i) {
+        float fv = fminf(__fadd_rn(fv0, (float)i), fvlast);  // exact: integers below 2^24
+        float r_a = __fsub_rn(__fmaf_rn(fv, DVa, ra), Sa);
+        float r_b = __fsub_rn(__fmaf_rn(fv, DVb, rb), Sb);
+        float r_c = __fsub_rn(__fmaf_rn(fv, DVc, rc), Sc);
+        float aa = fabsf(r_a), ab = fabsf(r_b), ac = fabsf(r_c);
+        float inverse = reciprocal(r_a);
+        bool hit = UNIFORM || ((a == 0 ? aa >= ab : aa > ab) && (a == 2 ? aa > ac : aa >= ac));
+        #pragma unroll
+        for (int plane = 0; plane < PLANES; ++plane) {
+            // Preserve each plane's original FP32 crossing, not a recurrence.
+            float K = __fsub_rn((float)(k + plane), Sa);
+            float t_ = __fmul_rn(K, inverse);
+            fbs[plane][i] = hit ? __fmaf_rn(t_, r_b, Sb) : -1e9f;
+            fcs[plane][i] = __fmaf_rn(t_, r_c, Sc);
+        }
+    }
+}
+
 // Record a view's detector runs and the reciprocal used to decode their indices.
 template<int RUN>
 __device__ __forceinline__ int detector_runs(
@@ -1215,6 +1281,7 @@ __device__ __forceinline__ void plane_tile(
     __shared__ unsigned long long run_magic[VMAX];  // ceil(2^40 / runs): q / runs = q * magic >> 40
     __shared__ int first[VMAX + 1]; // each view's first run in the block's list
     __shared__ int touched;         // whether any view's footprint met the tile
+    __shared__ bool uniform_axis[VMAX];  // whether every footprint ray has plane axis a
     int b = a == 0 ? 1 : 0, cc = a == 2 ? 1 : 2;
     int na = SEL(a, nx, ny, nz), nb = SEL(b, nx, ny, nz), nc = SEL(cc, nx, ny, nz);
     // Private storage keeps planes in grid x: concurrent blocks share footprints.
@@ -1242,8 +1309,10 @@ __device__ __forceinline__ void plane_tile(
                     bound[r] += footprint_peak(peak, view, r, ulo, uhi, vlo, vhi, nu, nv) * rays;
                 bound[RHS] += rays;
                 // All views fit the shared run list. Fill it while the bounds are in registers.
-                if (SINGLE_BATCH)
+                if (SINGLE_BATCH) {
                     ready_runs = detector_runs<RUN>(ulo, uhi, vlo, vhi, foot[t], run_magic[t]);
+                    uniform_axis[t] = axis_uniform(c, a, ulo, uhi, vlo, vhi);
+                }
             }
         }
         #pragma unroll
@@ -1262,8 +1331,8 @@ __device__ __forceinline__ void plane_tile(
                 for (int r = 0; r < RHS; ++r) sums[r] += partial[r][w];
             }
             frexpf(fmaxf(additions, 1.f), &e);  // additions < 2^e
-            fine[0] = ldexpf(1.f, min(31 - e, 30));
-            fine[1] = ldexpf(1.f, -min(31 - e, 30));
+            fine[0] = ldexpf(1.f, min(31 - e, 22));
+            fine[1] = ldexpf(1.f, -min(31 - e, 22));
             #pragma unroll
             for (int r = 0; r < RHS; ++r) {
                 float sum = sums[r];
@@ -1271,8 +1340,8 @@ __device__ __forceinline__ void plane_tile(
                 frexpf(sum, &e);
                 e = max(e, -96);
                 bool finite = sum <= 3.4028235e38f;
-                scale[r] = finite ? ldexpf(1.f, 30 - e) : 0.f;
-                unit[r] = sum == 0.f ? 0.f : (finite ? ldexpf(1.f, e - 30) : __int_as_float(0x7fc00000));
+                scale[r] = finite ? ldexpf(1.f, 22 - e) : 0.f;
+                unit[r] = sum == 0.f ? 0.f : (finite ? ldexpf(1.f, e - 22) : __int_as_float(0x7fc00000));
             }
         }
         __syncthreads();
@@ -1299,6 +1368,7 @@ __device__ __forceinline__ void plane_tile(
                 && tile_footprint<PLANES>(c, ab, a, b, cc, b0, nb0, c0, nc0, k, na, nu, nv,
                                           ulo, uhi, vlo, vhi, rays)) {
                 runs_here = detector_runs<RUN>(ulo, uhi, vlo, vhi, foot[t], run_magic[t]);
+                uniform_axis[t] = axis_uniform(c, a, ulo, uhi, vlo, vhi);
             }
         }
         if (t < 32) {  // each view's first run: a prefix sum over the (<= 32) views
@@ -1318,6 +1388,7 @@ __device__ __forceinline__ void plane_tile(
         unsigned long long inverse_runs = 0;
         const float* image = img;
         float Sa = 0.f, Sb = 0.f, Sc = 0.f, DVa = 0.f, DVb = 0.f, DVc = 0.f;
+        bool uniform = false;
         for (int p = t; p < total; p += blockDim.x) {
             while (p >= first[w + 1]) ++w;
             const float* c = cf[w];
@@ -1325,6 +1396,7 @@ __device__ __forceinline__ void plane_tile(
                 cw = w;
                 ulo = foot[w][0]; vlo = foot[w][1]; wv = foot[w][2]; runs = foot[w][3];
                 inverse_runs = run_magic[w];
+                uniform = uniform_axis[w];
                 image = img + (long)(start + w) * nu * nv;
                 Sa = c[0]; Sb = c[1]; Sc = c[2];
                 DVa = c[9]; DVb = c[10]; DVc = c[11];
@@ -1348,29 +1420,14 @@ __device__ __forceinline__ void plane_tile(
                 values[0][i] = v0 + i < v1 ? __ldg(col + v0 + i) : 0.f;
                 if (RHS == 2) values[1][i] = v0 + i < v1 ? __ldg(col1 + v0 + i) : 0.f;
             }
-            // The run's crossings of plane k first, independent of each other, so their
-            // divisions overlap; then their cells, in order.
-            float fbs[PLANES][RUN], fcs[PLANES][RUN];
-            #pragma unroll
-            for (int i = 0; i < RUN; ++i) {
-                float fv = __fadd_rn(fv0, (float)i);  // exact: integers below 2^24
-                float r_a = __fsub_rn(__fmaf_rn(fv, DVa, ra), Sa);
-                float r_b = __fsub_rn(__fmaf_rn(fv, DVb, rb), Sb);
-                float r_c = __fsub_rn(__fmaf_rn(fv, DVc, rc), Sc);
-                float aa = fabsf(r_a), ab = fabsf(r_b), ac = fabsf(r_c);
-                float inverse = __frcp_rn(r_a);
-                bool hit = v0 + i < v1
-                    && (a == 0 ? aa >= ab : aa > ab)
-                    && (a == 2 ? aa > ac : aa >= ac);
-                #pragma unroll
-                for (int plane = 0; plane < PLANES; ++plane) {
-                    // Preserve each plane's original FP32 crossing, not a recurrence.
-                    float K = __fsub_rn((float)(k + plane), Sa);
-                    float t_ = __fmul_rn(K, inverse);
-                    fbs[plane][i] = hit && (PLANES == 1 || k + plane < na) ? __fmaf_rn(t_, r_b, Sb) : -1e9f;
-                    fcs[plane][i] = __fmaf_rn(t_, r_c, Sc);
-                }
-            }
+            // The run's crossings of the planes first, independent of each other, so their
+            // divisions overlap; then their cells, in order. A plane past the volume's last
+            // is sampled like the others and never written back.
+            float fbs[PLANES][RUN], fcs[PLANES][RUN], fvlast = (float)(v1 - 1);
+            if (uniform)
+                run_crossings<true>(fbs, fcs, fv0, fvlast, ra, rb, rc, Sa, Sb, Sc, DVa, DVb, DVc, a, k);
+            else
+                run_crossings<false>(fbs, fcs, fv0, fvlast, ra, rb, rc, Sa, Sb, Sc, DVa, DVb, DVc, a, k);
             #pragma unroll
             for (int plane = 0; plane < PLANES; ++plane) {
                 int cb = -100, ccj = -100;
@@ -1496,7 +1553,7 @@ __device__ void cone_pose_derivative(
     long s1=VOLUME_Z_FAST?nz:nx, s2=VOLUME_Z_FAST?1:(long)nx*ny;
     long sa=SEL(a,s0,s1,s2), sb=SEL(b,s0,s1,s2), sc=SEL(cc,s0,s1,s2);
     float ra=SEL(a,r0,r1,r2), rb=SEL(b,r0,r1,r2), rc=SEL(cc,r0,r1,r2);
-    float Sa=c[a], Sb=c[b], Sc=c[cc], inv=__frcp_rn(ra);
+    float Sa=c[a], Sb=c[b], Sc=c[cc], inv=reciprocal(ra);
     float slopeb=rb*inv, slopec=rc*inv;
     float lo=0.f, hi=(float)(na-1), base=Sb-Sa*slopeb;
     if(fabsf(slopeb)<1e-12f) { if(base < -1.f || base > (float)nb) live=false; }
