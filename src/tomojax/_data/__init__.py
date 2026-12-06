@@ -16,6 +16,7 @@ from tomojax._data._io_acquisition import (
     calibration_issues,
 )
 from tomojax._data._io_frames import (
+    NXTOMO_FRAME_PATHS,
     Hdf5Frames,
     LocatedFrames,
     PinnedFrames,
@@ -41,6 +42,7 @@ from tomojax._data._record import array_record, feature_record, metadata_record,
 from tomojax._data.geometry_meta import LoadedGeometryMeta, build_geometry_from_meta, views_of
 
 __all__ = [
+    "NXTOMO_FRAME_PATHS",
     "ROTATION_ANGLE_PATHS",
     "FrameStack",
     "Hdf5Frames",

@@ -107,7 +107,7 @@
     "src/tomojax/recon/fourier.py::C901::_run_host_pipeline"
   ],
   "single_use_helpers": {
-    "tiny": 60,
+    "tiny": 59,
     "forwarders": 7,
     "chained": 5
   },

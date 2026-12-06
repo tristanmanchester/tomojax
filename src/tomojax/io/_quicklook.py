@@ -6,25 +6,12 @@ from pathlib import Path
 
 import h5py
 
+from tomojax._data import NXTOMO_FRAME_PATHS
 from tomojax._typed_arrays import numpy_float32_array, write_image
 from tomojax.core.input_files import reading
 from tomojax.recon.quicklook import scale_to_uint8
 
 type PathLike = str | Path
-
-_PROJECTION_PATHS = (
-    "/entry/instrument/detector/data",
-    "/entry/data/projections",
-    "/entry/projections",
-)
-
-
-def _projection_dataset(file: h5py.File) -> h5py.Dataset | None:
-    for path in _PROJECTION_PATHS:
-        obj = file.get(path)
-        if isinstance(obj, h5py.Dataset):
-            return obj
-    return None
 
 
 def save_projection_quicklook(input_path: PathLike, output_path: PathLike) -> Path:
@@ -55,7 +42,8 @@ def save_projection_quicklook(input_path: PathLike, output_path: PathLike) -> Pa
     out_path = Path(output_path)
     with reading(in_path):
         with h5py.File(in_path, "r") as file:
-            dataset = _projection_dataset(file)
+            found = (file.get(path) for path in NXTOMO_FRAME_PATHS)
+            dataset = next((d for d in found if isinstance(d, h5py.Dataset)), None)
             if dataset is None:
                 raise KeyError("Could not find projections dataset under /entry")
             if dataset.ndim != 3:
