@@ -260,7 +260,7 @@ impl AppState {
             UiAction::SetOperation(operation) => self.set_operation(&operation, None),
             UiAction::QueueOperation(operation) => self.queue_operation(&operation)?,
             UiAction::CancelFileTask(id) => self.cancel_file_task(&id),
-            UiAction::CancelImageRead(slot) => self.imaging.cancel_read(slot, self.engine.as_mut()),
+            UiAction::CancelImageRead(id) => self.imaging.cancel_read(id, self.engine.as_mut())?,
             UiAction::SessionStartup(enabled) => self.session_startup(enabled)?,
             UiAction::Run(action) => self.run_on_page(action, tx)?,
             UiAction::Recipe(action) => self.recipe_on_page(action, tx)?,

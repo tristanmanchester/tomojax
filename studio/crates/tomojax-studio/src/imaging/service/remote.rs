@@ -296,15 +296,20 @@ impl Remote {
         })
     }
 
-    pub(super) fn cancel(&mut self, slot: u32, engine: Option<&mut Engine>) {
+    pub(super) fn cancel(&mut self, slot: u32, engine: Option<&mut Engine>) -> Result<(), String> {
         self.clear(slot);
         if let Some(engine) = engine {
             for (id, flight) in &self.flights {
                 if flight.request.slot == slot {
-                    let _ = engine.control(id, "cancel");
+                    engine.control(id, "cancel").map_err(|error| {
+                        format!(
+                            "Studio couldn't stop the image read: {error}. It finishes by itself."
+                        )
+                    })?;
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn clear(&mut self, slot: u32) {

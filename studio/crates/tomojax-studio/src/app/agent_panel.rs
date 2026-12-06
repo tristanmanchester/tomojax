@@ -198,8 +198,15 @@ impl AppState {
                 panel.pictures.clear();
                 panel.problem = None;
                 panel.conversation = Conversation::default();
-                if let Some(dir) = &panel.dir {
-                    let _ = std::fs::remove_dir_all(dir.join("pictures"));
+                if let Some(dir) = &panel.dir
+                    && let Err(error) = std::fs::remove_dir_all(dir.join("pictures"))
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    panel.problem = Some(format!(
+                        "Studio couldn't delete the earlier conversation's pictures ({error}). \
+                         They stay in {}; delete them there if you want the space back.",
+                        dir.join("pictures").display()
+                    ));
                 }
                 panel.save();
             }
@@ -249,9 +256,15 @@ impl AppState {
         self.agent_panel.decline_all();
         let approvals = std::mem::take(&mut self.agent_panel.approvals);
         let dir = self.project.as_ref().map(|p| p.root.join("agent"));
+        let (conversation, problem) = match dir.as_deref().map(Conversation::load) {
+            None => (Conversation::default(), None),
+            Some(Ok(conversation)) => (conversation, None),
+            Some(Err(problem)) => (Conversation::default(), Some(problem)),
+        };
         self.agent_panel = AgentPanel {
             open: open && dir.is_some(),
-            conversation: dir.as_deref().map(Conversation::load).unwrap_or_default(),
+            conversation,
+            problem,
             dir,
             readiness,
             // Decided, so the window answers the agent that asked before it stops.

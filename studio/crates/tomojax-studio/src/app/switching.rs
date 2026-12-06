@@ -42,6 +42,7 @@ impl AppState {
         self.flush_workspace()?;
         self.switch_to(None);
         self.model = Default::default();
+        self.executor_run = session::ExecutorRun::Absent;
         self.engine = session::Session::Closed;
         self.jobs = Default::default();
         self.resources = Default::default();

@@ -348,7 +348,9 @@ fn location_detail(state: &AppState) -> Option<String> {
         Some(SessionWait::Starting) => return Some("starting session".into()),
         // The next run that needs a session starts one, so none yet is not a fault.
         Some(SessionWait::Idle) => return Some("ready".into()),
-        Some(SessionWait::Stopped) => return Some("session stopped".into()),
+        Some(SessionWait::Stopped(_) | SessionWait::Canceled) => {
+            return Some("session stopped".into());
+        }
         Some(SessionWait::Failed(_)) => return Some("session did not start".into()),
         None => {}
     }
@@ -586,15 +588,14 @@ fn needed_action(state: &AppState) -> Option<El> {
 }
 
 /// What the session is doing, in words, and for one that did not start, what to do.
-fn session_state(state: &AppState, wait: &Option<SessionWait>) -> El {
+fn session_state(wait: &Option<SessionWait>) -> El {
     let text = match wait {
         Some(SessionWait::Idle) => "No session runs now. Studio starts one when you run in the session or open One operation, and it ends when you press Stop or its time limit is reached.".to_owned(),
-        Some(SessionWait::Stopped) if state.model.backend.status.ends_with("startup canceled") => {
+        Some(SessionWait::Canceled) => {
             "Session startup was canceled. Studio starts one again when a setting or preview needs it.".to_owned()
         }
-        Some(SessionWait::Stopped) => format!(
-            "{}. Studio starts a new session when a setting or preview needs one.",
-            state.model.backend.status.replacen(super::super::app::session::STOPPED, "The session ended", 1)
+        Some(SessionWait::Stopped(why)) => format!(
+            "The session ended: {why}. Studio starts a new session when a setting or preview needs one."
         ),
         Some(SessionWait::Failed(why)) => format!(
             "The session stopped before TomoJAX was ready, so Studio is not starting it again: {why}"
@@ -673,11 +674,16 @@ fn session_section(state: &AppState) -> El {
             .w_full(),
         );
     let wait = state.session_waiting();
-    section = section.child(session_state(state, &wait));
+    section = section.child(session_state(&wait));
     if state.can_control_startup() {
         let running = !matches!(
             wait,
-            Some(SessionWait::Idle | SessionWait::Stopped | SessionWait::Failed(_))
+            Some(
+                SessionWait::Idle
+                    | SessionWait::Stopped(_)
+                    | SessionWait::Canceled
+                    | SessionWait::Failed(_)
+            )
         );
         section = section.child(
             button(

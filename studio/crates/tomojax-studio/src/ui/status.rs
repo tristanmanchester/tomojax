@@ -70,7 +70,8 @@ impl<'a> Work<'a> {
 
 fn interactive(state: &AppState) -> Vec<Work<'_>> {
     let mut work = Vec::new();
-    if state.model.backend.status.starts_with("Starting TomoJAX") {
+    use crate::app::session::ExecutorRun;
+    if matches!(state.executor_run(), ExecutorRun::Starting(_)) {
         let title = if state.remote_project().is_some() {
             state.connection_status()
         } else {
@@ -197,8 +198,10 @@ pub(super) fn statusbar(state: &AppState) -> El {
             );
         }
     }
-    let start = state.model.backend.status.ends_with("startup canceled")
-        || state.session_failed().is_some();
+    let start = matches!(
+        state.executor_run(),
+        crate::app::session::ExecutorRun::Canceled | crate::app::session::ExecutorRun::Failed(_)
+    );
     if work.is_empty() {
         // Beside Start session, the line says why the session is not running; otherwise the
         // latest news, if any.

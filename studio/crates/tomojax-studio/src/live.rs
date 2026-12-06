@@ -178,13 +178,22 @@ impl LivePreviews {
         {
             return;
         }
+        self.publication = Some((job.id.clone(), generation.into()));
+        let record = serde_json::from_value(preview["record"].clone());
         let Ok(studio_core::protocol::Progress::Preview {
             arrays, task, time, ..
-        }) = serde_json::from_value(preview["record"].clone())
+        }) = record
         else {
+            let why = record
+                .err()
+                .map_or("it isn't a preview".into(), |e| e.to_string());
+            self.error = Some(format!(
+                "Studio can't read the latest preview of {} ({why}). Install the same \
+                 version of TomoJAX here and where the job runs.",
+                job.name
+            ));
             return;
         };
-        self.publication = Some((job.id.clone(), generation.into()));
         let position = job
             .telemetry
             .task(request, task)
@@ -533,5 +542,20 @@ mod tests {
         // Display buffers remain independent from the retired worker files.
         assert_eq!(frame.planes["z"].values.as_ref(), [1., 2., 3., 4.]);
         assert_eq!(frame.poses.unwrap().row(0).unwrap()[0], precise);
+    }
+
+    #[test]
+    fn a_published_preview_studio_cannot_read_says_so_once() {
+        let mut live = LivePreviews::with_reader(Arc::new(|_| Err("not read".into())));
+        let job = studio_core::project::Job::new("reconstruct", serde_json::json!({}), vec![]);
+        let preview = serde_json::json!({"generation":"g1","request":"run",
+            "record":{"schema":2,"event":"preview","arrays":"not a map"}});
+        live.accept_published(&job, &preview);
+        let error = live.error().unwrap_or_default().to_owned();
+        assert!(error.contains("can't read the latest preview"), "{error}");
+        // The same publication is not read again.
+        live.error = None;
+        live.accept_published(&job, &preview);
+        assert_eq!(live.error(), None);
     }
 }

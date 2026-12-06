@@ -56,15 +56,25 @@ impl AppState {
     pub(super) fn select_project_source(&mut self) {
         self.jobs = JobSession::default();
         self.resources = Default::default();
-        if let Some(profile) = self
-            .remote_project()
-            .and_then(|name| studio_core::connection::Profile::load(name).ok())
-        {
+        if let Some(name) = self.remote_project() {
             // What the connection says, until its worker reports what it runs with.
-            self.resources.defaults = profile.job_defaults().unwrap_or_default();
-            self.resources.session = profile.session_command();
-            self.resources.launcher = profile.launcher();
-            self.resources.site = profile.site;
+            match studio_core::connection::Profile::load(name) {
+                Ok(profile) => {
+                    match profile.job_defaults() {
+                        Ok(defaults) => self.resources.defaults = defaults,
+                        Err(error) => self.model.error = Some(error.to_string()),
+                    }
+                    self.resources.session = profile.session_command();
+                    self.resources.launcher = profile.launcher();
+                    self.resources.site = profile.site;
+                }
+                Err(error) => {
+                    self.model.error = Some(format!(
+                        "Studio couldn't read the settings of {name}: {error}. Fix them under \
+                         Connections, then reopen the project."
+                    ));
+                }
+            }
         }
         self.pending.clear();
         self.imports.clear();
@@ -75,6 +85,7 @@ impl AppState {
             self.live.disconnected();
             self.imaging.detach();
             self.model.backend = Default::default();
+            self.executor_run = session::ExecutorRun::Absent;
         }
         if let Some(name) = self.remote_project() {
             self.engine = match session::Session::named(name, self.wake.clone()) {
@@ -201,7 +212,7 @@ impl AppState {
             }
             Err(error) => self.model.error = Some(error),
         }
-        self.model.backend.status = "Starting TomoJAX".into();
+        self.executor_run = session::ExecutorRun::Starting(None);
     }
 
     pub fn render_panes(&mut self, sizes: &[(u32, f32)]) -> Vec<crate::volume::RenderItem> {

@@ -6,6 +6,10 @@
 
 mod files;
 pub use files::FileReads;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub use test_support::Sent;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -40,7 +44,10 @@ pub enum EngineEvent {
         response: Response,
         stale: bool,
     },
+    /// A line the worker wrote to its error output: its log, not a failure by itself.
     Diagnostic(String),
+    /// Something Studio asked of TomoJAX failed, in words for the person.
+    Problem(String),
     Disconnected {
         code: Option<i32>,
         reason: String,
@@ -149,6 +156,8 @@ pub struct Engine {
     outgoing: Option<mpsc::SyncSender<Outgoing>>,
     terminate: mpsc::Sender<()>,
     supervisor: Option<JoinHandle<()>>,
+    /// The last line the worker wrote to its error output: why it stopped, if it crashes.
+    said: Option<String>,
     _workspace: tempfile::TempDir,
 }
 
@@ -302,6 +311,7 @@ impl Engine {
             outgoing: Some(outgoing),
             terminate,
             supervisor: Some(supervisor),
+            said: None,
             _workspace: workspace,
         })
     }
@@ -362,6 +372,18 @@ impl Engine {
 
     /// Queue a complete immutable command. Its terminal, not sending, establishes outcome.
     pub fn request(&mut self, command: Value, channel: Option<&str>) -> Result<String, String> {
+        self.try_request(command, channel)?
+            .ok_or_else(|| "TomoJAX is still receiving earlier requests. Try again".into())
+    }
+
+    /// Send `command` and return its request id, or `None` while the line to TomoJAX is
+    /// still full of earlier requests, so the caller can send it again later. Every other
+    /// refusal is an error.
+    pub fn try_request(
+        &mut self,
+        command: Value,
+        channel: Option<&str>,
+    ) -> Result<Option<String>, String> {
         let tag = command
             .get("type")
             .and_then(Value::as_str)
@@ -431,18 +453,18 @@ impl Engine {
             );
         }
         line.push(b'\n');
-        self.outgoing
+        match self
+            .outgoing
             .as_ref()
             .ok_or("The connection to TomoJAX is closed")?
             .try_send(Outgoing::Line(line))
-            .map_err(|e| match e {
-                mpsc::TrySendError::Full(_) => {
-                    "TomoJAX is still receiving earlier requests. Try again".to_owned()
-                }
-                mpsc::TrySendError::Disconnected(_) => {
-                    "The connection to TomoJAX is closed".to_owned()
-                }
-            })?;
+        {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => return Ok(None),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("The connection to TomoJAX is closed".into());
+            }
+        }
         self.requests.pending.insert(
             id.clone(),
             Pending {
@@ -454,7 +476,7 @@ impl Engine {
         if shutdown {
             self.lifecycle = Lifecycle::Stopping;
         }
-        Ok(id)
+        Ok(Some(id))
     }
 
     pub fn control(&mut self, target: &str, action: &str) -> Result<String, String> {
@@ -497,7 +519,9 @@ impl Engine {
         if matches!(self.lifecycle, Lifecycle::Ready | Lifecycle::Starting) {
             match self.shutdown() {
                 Ok(id) => request = Some(id),
-                Err(error) => events.push(EngineEvent::Diagnostic(error)),
+                Err(error) => events.push(EngineEvent::Problem(format!(
+                    "Studio couldn't ask TomoJAX to stop cleanly ({error}), so it stops it now."
+                ))),
             }
         }
         let closing = Closing {
@@ -539,7 +563,9 @@ impl Engine {
         }
         if Instant::now() >= closing.deadline {
             if closing.forced {
-                events.push(EngineEvent::Diagnostic("TomoJAX is still stopping".into()));
+                events.push(EngineEvent::Problem(
+                    "TomoJAX is still stopping. Studio closes without waiting for it.".into(),
+                ));
                 closing.done = true;
                 return (events, true);
             }
@@ -581,7 +607,9 @@ impl Engine {
                     && self.lifecycle == Lifecycle::Ready
                     && let Err(error) = self.request(json!({"type":"describe"}), None)
                 {
-                    events.push(EngineEvent::Diagnostic(error));
+                    events.push(EngineEvent::Problem(format!(
+                        "Studio couldn't ask TomoJAX which settings each step takes ({error}), so forms can't check their settings. Restart the session to try again."
+                    )));
                 }
                 events.push(EngineEvent::Reply {
                     response: Response::Executor(state),
@@ -622,7 +650,10 @@ impl Engine {
         for message in messages {
             match message {
                 Incoming::Response(response) => self.receive(*response, &mut events),
-                Incoming::Diagnostic(message) => events.push(EngineEvent::Diagnostic(message)),
+                Incoming::Diagnostic(message) => {
+                    self.said = Some(message.clone());
+                    events.push(EngineEvent::Diagnostic(message));
+                }
                 Incoming::Fault(message) => {
                     self.abort(message);
                 }
@@ -631,9 +662,14 @@ impl Engine {
                     let reason = match &self.lifecycle {
                         Lifecycle::Failed(message) => message.clone(),
                         _ if normal => "TomoJAX shut down cleanly".into(),
-                        _ => format!(
-                            "TomoJAX disconnected ({description}); check which results were saved before you retry"
-                        ),
+                        _ => match &self.said {
+                            Some(said) => format!(
+                                "TomoJAX disconnected ({description}). It last said: {said}. Check which results were saved before you retry"
+                            ),
+                            None => format!(
+                                "TomoJAX disconnected ({description}); check which results were saved before you retry"
+                            ),
+                        },
                     };
                     self.lifecycle = if normal {
                         Lifecycle::Exited
@@ -779,21 +815,7 @@ mod tests {
 
     #[test]
     fn a_full_execution_queue_still_admits_replacement_on_its_existing_channel() {
-        let (outgoing, received) = mpsc::sync_channel(2);
-        let (terminate, _) = mpsc::channel();
-        let mut engine = Engine {
-            lifecycle: Lifecycle::Ready,
-            ready: None,
-            executor: None,
-            catalog: None,
-            requests: Requests::default(),
-            files: FileReads::new(outgoing.clone()),
-            incoming: None,
-            outgoing: Some(outgoing),
-            terminate,
-            supervisor: None,
-            _workspace: tempfile::tempdir().unwrap(),
-        };
+        let (mut engine, sent) = Engine::connected(None, 2).unwrap();
         for index in 0..EXECUTION_LIMIT {
             engine.requests.pending.insert(
                 format!("queued-{index}"),
@@ -813,12 +835,58 @@ mod tests {
                 .is_err()
         );
         let replacement = engine.request(command, Some("preview.slice")).unwrap();
-        let Outgoing::Line(line) = received.try_recv().unwrap() else {
-            panic!("expected replacement request");
-        };
-        let envelope: Value = serde_json::from_slice(&line).unwrap();
-        assert_eq!(envelope["id"], replacement);
-        assert_eq!(envelope["channel"], "preview.slice");
+        let envelopes = sent.envelopes();
+        assert_eq!(envelopes.len(), 1);
+        assert_eq!(envelopes[0]["id"], replacement);
+        assert_eq!(envelopes[0]["channel"], "preview.slice");
         assert_eq!(engine.execution_capacity(), 0);
+    }
+
+    #[test]
+    fn a_worker_that_crashes_is_reported_with_the_last_line_it_wrote() {
+        let (mut engine, _sent) = Engine::connected(None, 2).unwrap();
+        let (send, incoming) = mpsc::sync_channel(4);
+        engine.incoming = Some(incoming);
+        send.send(Incoming::Diagnostic(
+            "MemoryError: cannot allocate 8 GiB".into(),
+        ))
+        .unwrap();
+        send.send(Incoming::Exited {
+            code: Some(1),
+            description: "exit status: 1".into(),
+        })
+        .unwrap();
+        let reason = engine
+            .poll()
+            .into_iter()
+            .find_map(|event| match event {
+                EngineEvent::Disconnected { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            reason.contains("It last said: MemoryError: cannot allocate 8 GiB"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn an_executor_whose_settings_cannot_be_asked_for_is_a_problem_the_person_sees() {
+        let (mut engine, _sent) = Engine::connected(None, 2).unwrap();
+        engine.outgoing = None;
+        let executor = serde_json::from_value(json!({"type":"ready","protocol":1,"progress":2,"versions":{"tomojax":"t","jax":"j"},"capabilities":[],"devices":[]})).unwrap();
+        let mut events = Vec::new();
+        engine.receive(
+            Response::Executor(crate::protocol::ExecutorState::Ready(executor)),
+            &mut events,
+        );
+        let problem = events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Problem(problem) => Some(problem),
+                _ => None,
+            })
+            .unwrap();
+        assert!(problem.contains("Restart the session"), "{problem}");
     }
 }

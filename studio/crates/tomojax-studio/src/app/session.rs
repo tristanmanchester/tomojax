@@ -37,18 +37,16 @@ pub(crate) enum SessionWait {
     Queued(String),
     /// TomoJAX is starting.
     Starting,
-    /// The session ended or was stopped; the next work that needs one starts it.
-    Stopped,
+    /// The session ended or was stopped, for this reason; the next work that needs one
+    /// starts it.
+    Stopped(String),
+    /// The person canceled its startup; the next work that needs one starts it.
+    Canceled,
     /// TomoJAX stopped before it was ready, for this reason; it starts again only when asked.
     Failed(String),
     /// No session runs yet; the first setting tried or step previewed starts one.
     Idle,
 }
-
-/// How the backend status begins once TomoJAX has stopped.
-pub(crate) const STOPPED: &str = "TomoJAX stopped";
-/// The backend status while no session runs and none is starting.
-pub(crate) const NO_SESSION: &str = "No session";
 
 impl Session {
     pub fn local(engine: Engine) -> Self {
@@ -154,23 +152,22 @@ impl AppState {
         if self.model.backend.ready {
             return None;
         }
-        if self.model.backend.status.starts_with(STOPPED) {
-            return Some(match self.session_failed() {
-                Some(why) => SessionWait::Failed(why.to_owned()),
-                None => SessionWait::Stopped,
-            });
-        }
-        if self.model.backend.status == NO_SESSION {
-            return Some(SessionWait::Idle);
-        }
-        let said = match &self.executor_run {
-            ExecutorRun::Starting(said) => said.as_deref(),
-            _ => None,
-        };
-        Some(match said.and_then(srun_queued) {
-            Some(job) => SessionWait::Queued(job.to_owned()),
-            None => SessionWait::Starting,
+        Some(match &self.executor_run {
+            ExecutorRun::Stopped(why) => SessionWait::Stopped(why.clone()),
+            ExecutorRun::Canceled => SessionWait::Canceled,
+            ExecutorRun::Failed(why) => SessionWait::Failed(why.clone()),
+            ExecutorRun::Idle => SessionWait::Idle,
+            ExecutorRun::Starting(said) => match said.as_deref().and_then(srun_queued) {
+                Some(job) => SessionWait::Queued(job.to_owned()),
+                None => SessionWait::Starting,
+            },
+            ExecutorRun::Absent | ExecutorRun::Ran => SessionWait::Starting,
         })
+    }
+
+    /// How the session's TomoJAX got on, from the worker's news of it.
+    pub(crate) fn executor_run(&self) -> &ExecutorRun {
+        &self.executor_run
     }
 
     /// Why the session stopped before it became ready; the worker does not start it again.
@@ -209,7 +206,7 @@ impl AppState {
                 format!("Waiting for Slurm to start the session on {name} (job {job})…")
             }
             Some(SessionWait::Restarting) => format!("Restarting the session on {name}…"),
-            Some(SessionWait::Stopped) => {
+            Some(SessionWait::Stopped(_) | SessionWait::Canceled) => {
                 format!("No TomoJAX session is running on {name}. Start one to go on.")
             }
             Some(SessionWait::Failed(_)) => format!(
@@ -225,7 +222,7 @@ impl AppState {
         self.can_control_startup()
             && matches!(
                 self.session_waiting(),
-                Some(SessionWait::Stopped | SessionWait::Failed(_))
+                Some(SessionWait::Stopped(_) | SessionWait::Canceled | SessionWait::Failed(_))
             )
     }
 
@@ -258,7 +255,7 @@ impl AppState {
                 return format!("Session waiting in the queue{on} (job\u{a0}{job})");
             }
             Some(SessionWait::Starting) => return format!("Starting TomoJAX{on}…"),
-            Some(SessionWait::Stopped) => {
+            Some(SessionWait::Stopped(_) | SessionWait::Canceled) => {
                 return format!("The session{on} stopped; the next run starts another");
             }
             Some(SessionWait::Idle) => return format!("Connected{to}"),
@@ -381,7 +378,10 @@ impl AppState {
         if let Err(error) = result {
             self.imaging.invalidate();
             self.refresh_plane_model();
-            self.files.names = files::saved_connections().unwrap_or_default();
+            match files::saved_connections() {
+                Ok(names) => self.files.names = names,
+                Err(problem) => self.files.error = Some(problem),
+            }
             self.files.dialog = files::ProjectDialog::Off;
             self.files.panel = files::Panel::Connections;
             self.results_problem = Some(error.clone());
@@ -412,10 +412,7 @@ impl AppState {
         match state {
             ExecutorState::Idle(_) => {
                 self.model.backend.ready = false;
-                self.model.backend.status = NO_SESSION.into();
-                if matches!(self.executor_run, ExecutorRun::Starting(_)) {
-                    self.executor_run = ExecutorRun::Quiet;
-                }
+                self.executor_run = ExecutorRun::Idle;
                 self.session_asked = false;
             }
             ExecutorState::Ready(ready) => {
@@ -425,7 +422,8 @@ impl AppState {
             ExecutorState::Starting(detail) => {
                 // A generation that is starting has not been ready, whatever came before it.
                 self.model.backend.ready = false;
-                let mut said = match std::mem::replace(&mut self.executor_run, ExecutorRun::Quiet) {
+                let mut said = match std::mem::replace(&mut self.executor_run, ExecutorRun::Absent)
+                {
                     ExecutorRun::Starting(said) => said,
                     _ => None,
                 };
@@ -440,16 +438,12 @@ impl AppState {
                     _ => {}
                 }
                 self.executor_run = ExecutorRun::Starting(said);
-                self.model.backend.status = detail.as_str().map_or_else(
-                    || "Starting TomoJAX".into(),
-                    |message| format!("Starting TomoJAX · {}", launcher_news(message)),
-                );
             }
             ExecutorState::Gone(detail) => {
                 self.model.backend.ready = false;
                 // An executor that never started says why on its last line (Python's
                 // "No module named 'tomojax'"); the worker only knows its output ended.
-                let run = std::mem::replace(&mut self.executor_run, ExecutorRun::Quiet);
+                let run = std::mem::replace(&mut self.executor_run, ExecutorRun::Absent);
                 let said = match &run {
                     ExecutorRun::Starting(said) => said.clone(),
                     _ => None,
@@ -460,21 +454,18 @@ impl AppState {
                     detail.as_str(),
                     Some("Session startup canceled" | "Session stopped")
                 );
+                let ended = || reason.clone().unwrap_or_else(|| "it ended".into());
                 self.executor_run = match run {
-                    ExecutorRun::Ran => ExecutorRun::Quiet,
                     // A cancel keeps the cause of an earlier failure.
                     failed @ ExecutorRun::Failed(_) if canceled => failed,
-                    _ if canceled => ExecutorRun::Quiet,
+                    _ if detail.as_str() == Some("Session startup canceled") => {
+                        ExecutorRun::Canceled
+                    }
+                    ExecutorRun::Ran => ExecutorRun::Stopped(ended()),
+                    _ if canceled => ExecutorRun::Stopped(ended()),
                     _ => ExecutorRun::Failed(
-                        reason
-                            .clone()
-                            .unwrap_or_else(|| "it ended without saying why".into()),
+                        reason.unwrap_or_else(|| "it ended without saying why".into()),
                     ),
-                };
-                self.model.backend.status = if detail.as_str() == Some("Session startup canceled") {
-                    format!("{STOPPED} · startup canceled")
-                } else {
-                    format!("{STOPPED}: {}", reason.as_deref().unwrap_or("it ended"))
                 };
                 self.session_asked = false;
                 // The worker still reads stored planes, so the panes keep their pictures and
@@ -482,25 +473,29 @@ impl AppState {
                 self.live.disconnected();
             }
             // The connection stops on this; its banner offers to set up TomoJAX.
-            ExecutorState::Refused(detail) => {
+            ExecutorState::Refused(_) => {
                 self.model.backend.ready = false;
-                self.model.backend.status = detail
-                    .as_str()
-                    .map_or_else(|| detail.to_string(), str::to_owned);
+                self.executor_run = ExecutorRun::Absent;
             }
         }
     }
 }
 
 /// How the current session's executor got on, from the worker's news of it.
-#[derive(Debug)]
-pub(super) enum ExecutorRun {
-    /// Nothing to report: no session yet, or one that was ready or stopped as asked.
-    Quiet,
+#[derive(Debug, PartialEq)]
+pub(crate) enum ExecutorRun {
+    /// No news: no worker yet, a project viewed without TomoJAX, or the line to it closed.
+    Absent,
+    /// No session runs and none is starting; the next work that needs one starts it.
+    Idle,
     /// Starting, with its last line so far: why it stopped if it never becomes ready.
     Starting(Option<String>),
     /// It became ready.
     Ran,
+    /// It ended after it was ready, or was stopped, for this reason.
+    Stopped(String),
+    /// The person canceled its startup.
+    Canceled,
     /// It stopped before it became ready, for this reason.
     Failed(String),
 }
@@ -510,32 +505,4 @@ fn srun_queued(message: &str) -> Option<&str> {
     message
         .strip_prefix("srun: job ")?
         .strip_suffix(" queued and waiting for resources")
-}
-
-/// srun's own progress lines, in Studio's words; anything else as the launcher said it.
-pub(crate) fn launcher_news(message: &str) -> String {
-    if let Some(id) = srun_queued(message) {
-        return format!("waiting in the Slurm queue as job {id}");
-    }
-    if let Some(id) = message
-        .strip_prefix("srun: job ")
-        .and_then(|rest| rest.strip_suffix(" has been allocated resources"))
-    {
-        return format!("Slurm job {id} has its resources");
-    }
-    message.to_owned()
-}
-
-#[cfg(test)]
-#[test]
-fn srun_progress_reads_as_a_queue_position() {
-    assert_eq!(
-        launcher_news("srun: job 808 queued and waiting for resources"),
-        "waiting in the Slurm queue as job 808"
-    );
-    assert_eq!(
-        launcher_news("srun: job 808 has been allocated resources"),
-        "Slurm job 808 has its resources"
-    );
-    assert_eq!(launcher_news("Loading modules"), "Loading modules");
 }

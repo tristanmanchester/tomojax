@@ -258,10 +258,10 @@ pub fn connect(
     }
     let program = executable(&profile)?;
     let mut command = if let Some(route) = &route {
-        route.worker(&profile, &program)
+        route.worker(&profile, &program)?
     } else {
         let mut cmd = Command::new(program);
-        cmd.args(profile.worker_args());
+        cmd.args(profile.worker_args()?);
         cmd
     };
     match stream::session(
@@ -286,7 +286,7 @@ pub fn connect(
 /// Keep the profile that arrives on stdin, as the setup screen writes it, under `name`.
 fn save(name: &str) -> Result<i32, Failure> {
     let profile = read_profile(name, true)?;
-    let prior = Profile::load(name).ok();
+    let prior = Profile::find(name)?;
     Profile::save(name, prior.as_ref(), &profile)?;
     println!("{}", serde_json::json!({"saved": name}));
     Ok(0)

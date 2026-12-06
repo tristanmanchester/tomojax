@@ -246,12 +246,45 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// The conversation kept in `dir`, or a new one.
-    pub fn load(dir: &Path) -> Self {
-        std::fs::read(dir.join(FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// The conversation kept in `dir`, or a new one. A file Studio can't read is moved
+    /// aside, kept for the person, and the new conversation opens with a note saying where.
+    /// When even that fails, the error says so; the file stays as it is, because a folder
+    /// Studio can't move a file in is one it can't save into either.
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let path = dir.join(FILE);
+        let cause = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => e.to_string(),
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(conversation) => return Ok(conversation),
+                Err(e) => e.to_string(),
+            },
+        };
+        let aside = (1..)
+            .map(|n| match n {
+                1 => dir.join("conversation.unreadable.json"),
+                n => dir.join(format!("conversation.unreadable-{n}.json")),
+            })
+            .find(|p| !p.exists())
+            .unwrap_or_default();
+        std::fs::rename(&path, &aside).map_err(|e| {
+            format!(
+                "Studio couldn't read the earlier agent conversation ({cause}) or move it \
+                 aside ({e}), so it keeps no new one. Check {} and its folder, then reopen \
+                 the project.",
+                path.display()
+            )
+        })?;
+        Ok(Self {
+            items: vec![Item::Note {
+                text: format!(
+                    "Studio couldn't read the earlier conversation ({cause}), so this one \
+                     starts afresh. The earlier one is kept in {}.",
+                    aside.display()
+                ),
+            }],
+            ..Self::default()
+        })
     }
 
     /// Keep it in `dir`, whole: written aside, then moved into place.

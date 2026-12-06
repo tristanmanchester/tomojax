@@ -486,4 +486,25 @@ fn difference_takes_pixels_only_on_a_shared_grid() {
     assert!(left.difference(&shifted).is_none());
 }
 
+#[test]
+fn stopping_a_read_tomojax_cannot_be_told_of_says_so_and_frees_the_pane() {
+    // The line to TomoJAX holds one request: the read fills it, so the cancel can't go.
+    let (mut engine, sent) = studio_core::engine::Engine::connected(None, 1).unwrap();
+    let mut images = Imaging::default();
+    images.bind(&engine);
+    let data = descriptor(
+        Storage::Npy {
+            path: "/data/ramp.npy".into(),
+            artifact: None,
+        },
+        [4, 51, 73],
+    );
+    images.request_plane(1, data, 0, 2, 64).unwrap();
+    images.dispatch(&mut engine, &[], super::PlanePriority::Main(1));
+    let error = images.cancel_read(1, Some(&mut engine)).unwrap_err();
+    assert!(error.contains("couldn't stop the image read"), "{error}");
+    assert_eq!(images.status(1), &ImagingStatus::Idle);
+    assert_eq!(sent.envelopes().len(), 1);
+}
+
 mod remote;

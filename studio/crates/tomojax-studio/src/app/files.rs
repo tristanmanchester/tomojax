@@ -298,8 +298,8 @@ impl AppState {
             .get(self.machine())
             .cloned();
         let profile = Profile::load(self.machine())
-            .ok()
-            .and_then(|p| p.results)
+            .map_err(|e| e.to_string())?
+            .results
             .map(|s| WorkerPath::from(s.as_str()));
         self.files.panel = Panel::Browser(Purpose::Results);
         let project = self
@@ -598,7 +598,7 @@ impl AppState {
     /// jobs use them.
     fn save_connection(&mut self, tx: &mut Tx) -> Result<(), String> {
         let (name, profile) = self.connection_draft()?;
-        let before = Profile::load(&name).ok();
+        let before = Profile::find(&name).map_err(|e| e.to_string())?;
         Profile::save(&name, self.files.original.as_ref(), &profile).map_err(|e| e.to_string())?;
         if self.remote_project() == Some(name.as_str())
             && before.is_none_or(|before| !before.same_session(&profile))

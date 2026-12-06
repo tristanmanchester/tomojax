@@ -29,6 +29,10 @@ zstd = { version = "0.13", default-features = false }
 pco = "1.1"
 zune-jpeg = "0.5"
 
+[features]
+# A worker-less engine other crates' tests drive (Engine::connected).
+test-support = []
+
 [dev-dependencies]
 proptest.workspace = true
 stateright = "0.31"

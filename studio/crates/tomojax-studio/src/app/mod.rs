@@ -183,7 +183,7 @@ impl AppState {
             connection_epoch: 0,
             last_connection_status: String::new(),
             status_since: (String::new(), Instant::now()),
-            executor_run: ExecutorRun::Quiet,
+            executor_run: ExecutorRun::Absent,
             session_asked: false,
             condition_message: None,
             results_problem: None,
@@ -274,7 +274,7 @@ impl AppState {
                 self.preload_planes();
             }
             if self.remote_project().is_none() {
-                self.model.backend.status = "Viewing saved project".into();
+                self.executor_run = ExecutorRun::Absent;
             }
             return;
         }
@@ -379,9 +379,13 @@ impl AppState {
             changed |= self.sync_recipe_text();
         }
         changed |= self.sync_scan_geometry();
-        if let Some(engine) = self.engine.as_mut() {
-            self.opened
-                .poll(engine, |tokens| self.imaging.artifacts_in_use(tokens));
+        if let Some(engine) = self.engine.as_mut()
+            && let Some(problem) = self
+                .opened
+                .poll(engine, |tokens| self.imaging.artifacts_in_use(tokens))
+        {
+            self.model.error = Some(problem);
+            changed = true;
         }
         if self.model.backend.ready && !self.shutting_down {
             if self.demo == Demo::Create {
@@ -397,9 +401,9 @@ impl AppState {
             if self.demo == Demo::Simulate {
                 self.demo = Demo::Off;
                 self.set_operation("simulate", None);
-                let _ = self
-                    .queue_operation("simulate")
-                    .map_err(|e| self.model.error = Some(e));
+                if let Err(error) = self.queue_operation("simulate") {
+                    self.model.error = Some(error);
+                }
             }
             self.submit_imports();
         }
@@ -494,14 +498,16 @@ impl AppState {
                 self.session_ready();
                 self.model.backend = ready.into();
                 self.model.backend.ready = false;
-                self.model.backend.status = "Starting TomoJAX".into();
+                self.executor_run = ExecutorRun::Starting(None);
                 if let Some(engine) = self.engine.as_ref() {
                     self.imaging.bind(engine);
                     self.live.bind(engine.files());
                 }
             }
             EngineEvent::Reply { response, stale } => self.worker_response(response, stale),
-            EngineEvent::Diagnostic(_) => {}
+            // The worker's log goes to Studio's own; a crash's reason quotes its last line.
+            EngineEvent::Diagnostic(line) => eprintln!("TomoJAX: {line}"),
+            EngineEvent::Problem(problem) => self.model.error = Some(problem),
             EngineEvent::Disconnected { reason, .. } => {
                 if let session::Session::Named { verified, .. } = &mut self.engine {
                     *verified = false;
@@ -519,7 +525,7 @@ impl AppState {
                 self.refresh_plane_model();
                 self.live.disconnected();
                 self.model.backend.ready = false;
-                self.model.backend.status = "Disconnected from TomoJAX".into();
+                self.executor_run = ExecutorRun::Absent;
                 self.jobs = JobSession::default();
                 self.imports.clear();
                 self.pending.clear();
@@ -673,8 +679,11 @@ impl AppState {
         self.opened.reset();
         self.imaging.shutdown();
         self.live.shutdown();
-        if let Some(engine) = self.engine.as_mut() {
-            self.opened.poll(engine, |_| false);
+        // Studio is closing, so what could not be freed ends with the session.
+        if let Some(engine) = self.engine.as_mut()
+            && let Some(problem) = self.opened.poll(engine, |_| false)
+        {
+            eprintln!("{problem}");
         }
         if let Some(engine) = self.engine.as_mut() {
             let events = engine.drain_shutdown(Duration::from_secs(3));

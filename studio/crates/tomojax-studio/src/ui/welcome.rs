@@ -11,7 +11,8 @@ fn without_tomojax(state: &AppState) -> Option<El> {
     if backend.ready {
         return None;
     }
-    let Some(reason) = backend.status.strip_prefix("TomoJAX stopped: ") else {
+    use crate::app::session::ExecutorRun;
+    let (ExecutorRun::Stopped(reason) | ExecutorRun::Failed(reason)) = state.executor_run() else {
         return Some(
             help("The demo opens once TomoJAX is running on this computer.").key("without-tomojax"),
         );

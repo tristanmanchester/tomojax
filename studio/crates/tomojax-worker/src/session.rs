@@ -130,6 +130,17 @@ pub struct Session {
     held: Vec<(Request, Vec<u8>)>,
 }
 
+/// Whether a Slurm session command asks for no GPU. Another launcher asks Slurm nothing.
+fn asks_for_no_gpu(session: &[String]) -> Result<bool> {
+    use tomojax_jobs::session_resources::SessionLauncher;
+    if !SessionLauncher::is_srun(session) {
+        return Ok(false);
+    }
+    SessionLauncher::parse(session)
+        .cpu_only()
+        .context("TomoJAX couldn't read the Slurm options of the session command")
+}
+
 impl Session {
     pub fn new(opts: Options, events: SyncSender<Event>) -> Result<Self> {
         let mut out = Outbox::default();
@@ -139,11 +150,8 @@ impl Session {
         out.send(ready);
         let jobs = crate::jobs::service(&opts, crate::inline::Scripts::new(events.clone()))?;
         let placement = crate::jobs::Placement::new(opts.jobs)?;
-        let cpu_only = placement.as_ref().is_some_and(|p| p.cpu_only())
-            || (tomojax_jobs::session_resources::SessionLauncher::is_srun(&opts.session)
-                && tomojax_jobs::session_resources::SessionLauncher::parse(&opts.session)
-                    .cpu_only()
-                    .unwrap_or(false));
+        let cpu_only =
+            placement.as_ref().is_some_and(|p| p.cpu_only()) || asks_for_no_gpu(&opts.session)?;
         Ok(Self {
             opts,
             out,
@@ -754,5 +762,28 @@ impl Session {
         {
             self.gone(self.generation, e.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_for_no_gpu;
+
+    fn words(command: &str) -> Vec<String> {
+        command.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_session_command_slurm_options_that_cannot_be_read_stop_the_worker() {
+        let error = asks_for_no_gpu(&words("srun --cpus-per-task=lots -u"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Slurm options of the session command"),
+            "{error}"
+        );
+        assert!(asks_for_no_gpu(&words("srun --cpus-per-task=4 -u")).unwrap());
+        assert!(!asks_for_no_gpu(&words("srun --gpus=1 -u")).unwrap());
+        assert!(!asks_for_no_gpu(&words("env A=1")).unwrap());
     }
 }

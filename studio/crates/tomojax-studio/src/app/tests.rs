@@ -191,7 +191,10 @@ fn a_stopped_executor_leaves_the_stored_planes_on_screen_and_readable() {
         ))),
         false,
     );
-    assert!(state.model.backend.status.starts_with("TomoJAX stopped"));
+    assert!(matches!(
+        state.executor_run(),
+        session::ExecutorRun::Stopped(_) | session::ExecutorRun::Failed(_)
+    ));
     let plane = state
         .imaging
         .plane(4)
@@ -245,6 +248,32 @@ fn a_session_that_stops_before_it_is_ready_says_why_and_waits_to_be_asked() {
         ExecutorState::Gone(json!("executor output ended")),
     );
     assert!(state.session_failed().is_none());
+    assert_eq!(
+        state.executor_run(),
+        &session::ExecutorRun::Stopped("executor output ended".into())
+    );
+    // Canceling a start is the person's choice: it offers Start session, and is no failure.
+    event(&mut state, ExecutorState::Starting(serde_json::Value::Null));
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("Session startup canceled")),
+    );
+    assert_eq!(state.executor_run(), &session::ExecutorRun::Canceled);
+    assert!(state.session_failed().is_none());
+    // A cancel after a failure keeps the failure's reason.
+    event(&mut state, ExecutorState::Starting(json!(missing)));
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("executor output ended")),
+    );
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("Session startup canceled")),
+    );
+    assert_eq!(state.session_failed(), Some(missing));
+    // A worker with no session running is idle, whatever came before.
+    event(&mut state, ExecutorState::Idle(serde_json::Value::Null));
+    assert_eq!(state.executor_run(), &session::ExecutorRun::Idle);
 }
 
 #[test]
@@ -1647,8 +1676,8 @@ fn without_tomojax_the_start_screen_says_why_and_offers_another_computer() {
         false,
     );
     assert_eq!(
-        state.model.backend.status,
-        "TomoJAX stopped: ModuleNotFoundError: No module named 'tomojax'"
+        state.executor_run(),
+        &session::ExecutorRun::Failed("ModuleNotFoundError: No module named 'tomojax'".into())
     );
     let mut runtime = rune::Runtime::new(
         state,
@@ -2039,5 +2068,126 @@ fn a_binned_result_is_sized_on_its_binned_grid() {
     assert_eq!(
         size(&half, &plain, middle, Some(1000.)),
         Some((4 * 5 * 2560 * 2560, false))
+    );
+}
+
+#[test]
+fn a_problem_with_a_request_to_tomojax_reaches_the_banner() {
+    let mut state = AppState::init();
+    let problem = "Studio couldn't ask TomoJAX which settings each step takes (closed), so forms can't check their settings. Restart the session to try again.";
+    state.engine_event(EngineEvent::Problem(problem.into()));
+    assert_eq!(state.model.error.as_deref(), Some(problem));
+}
+
+#[test]
+fn memory_tomojax_will_not_free_is_reported_instead_of_retried_forever() {
+    let mut state = AppState::init();
+    // A worker that predates handle closing refuses to close one.
+    let ready = json!({"type":"ready","protocol":1,"progress":2,"versions":{"tomojax":"t","jax":"j"},"capabilities":["status"],"devices":[]});
+    let (engine, _sent) =
+        Engine::connected(Some(serde_json::from_value(ready).unwrap()), 4).unwrap();
+    state.engine = session::Session::local(engine);
+    state
+        .opened
+        .retire(Default::default(), Some("scan-1".into()));
+    state.poll();
+    let error = state.model.error.clone().unwrap();
+    assert!(error.contains("Restart the session to free it"), "{error}");
+    assert!(!state.opened.has_work());
+}
+
+#[test]
+fn reopening_a_project_with_an_unreadable_conversation_keeps_it_and_says_so() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    let mut state = AppState::init();
+    state.open_project(&root, true).unwrap();
+    state.shutdown();
+    drop(state);
+    std::fs::create_dir_all(root.join("agent")).unwrap();
+    std::fs::write(root.join("agent/conversation.json"), b"{").unwrap();
+    let mut reopened = AppState::init();
+    reopened.open_project(&root, false).unwrap();
+    let [studio_core::agents::panel::Item::Note { text }] =
+        reopened.agent_panel.conversation.items.as_slice()
+    else {
+        panic!("{:?}", reopened.agent_panel.conversation.items)
+    };
+    assert!(text.contains("conversation.unreadable.json"), "{text}");
+    assert_eq!(
+        std::fs::read(root.join("agent/conversation.unreadable.json")).unwrap(),
+        b"{"
+    );
+    reopened.shutdown();
+}
+
+/// Connection settings Studio can't use are reported where the person acts on them. Run in
+/// a child process, so its own settings folder holds the connections.
+#[test]
+fn connection_settings_studio_cannot_use_are_reported() {
+    let Some(config) = std::env::var_os("TOMOJAX_TEST_CONFIG") else {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::tests::connection_settings_studio_cannot_use_are_reported",
+            ])
+            .env("TOMOJAX_TEST_CONFIG", root.path())
+            .env("XDG_CONFIG_HOME", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let catalog = Path::new(&config).join("tomojax/connections.toml");
+    std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    std::fs::write(
+        &catalog,
+        "[beamline]\nssh = [\"host\"]\nsbatch = \"-p 'k11\"\n",
+    )
+    .unwrap();
+    let mut state = AppState::init();
+    state
+        .open_project(&Path::new(&config).join("project"), true)
+        .unwrap();
+    state.project.as_mut().unwrap().document.connection = Some("beamline".into());
+    state.select_project_source();
+    let error = state.model.error.take().unwrap_or_default();
+    assert!(error.contains("quote that is never closed"), "{error}");
+
+    std::fs::write(&catalog, "[beamline\n").unwrap();
+    state.select_project_source();
+    let error = state.model.error.take().unwrap_or_default();
+    assert!(
+        error.contains("couldn't read the settings of beamline"),
+        "{error}"
+    );
+    assert!(error.contains("Fix the file"), "{error}");
+    state.shutdown();
+}
+
+#[test]
+fn a_canceled_start_offers_start_session_in_the_status_bar() {
+    use crate::protocol::ExecutorState;
+    let (_directory, mut state) = registered_projection_fixture();
+    for executor in [
+        ExecutorState::Starting(serde_json::Value::Null),
+        ExecutorState::Gone(json!("Session startup canceled")),
+    ] {
+        state.worker_response(Response::Executor(executor), false);
+    }
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::ui::view,
+        (1440., 900.),
+        rune::Env::new(false, 1.),
+    );
+    runtime.frame(0.);
+    assert!(
+        runtime
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("start-session") && e.focusable)
     );
 }

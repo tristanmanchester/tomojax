@@ -76,6 +76,7 @@ impl Client {
                     }
                 }
                 EngineEvent::Diagnostic(message) => eprintln!("worker: {message}"),
+                EngineEvent::Problem(problem) => panic!("{problem}"),
                 EngineEvent::Disconnected { reason, .. } => {
                     panic!("Unexpected worker exit: {reason}")
                 }
