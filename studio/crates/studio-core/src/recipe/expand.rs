@@ -126,13 +126,18 @@ pub struct Target<'a> {
     /// The scan's results made or being made: a new result with one's name and extent is named
     /// by what makes it different.
     pub others: &'a [Made],
+    /// The centre of rotation this run is pinned to, in words ("centre at column 150"), or
+    /// `None` when the run fits it or takes the file's.
+    pub centre: Option<String>,
 }
 
-/// A result of the scan that exists or is being made: its name, extent and the steps it did.
+/// A result of the scan that exists or is being made: its name, extent, the steps it did and
+/// the centre it was pinned to, in words.
 pub struct Made {
     pub name: String,
     pub extent: Extent,
     pub done: Vec<MadeStep>,
+    pub centre: Option<String>,
 }
 
 pub fn expand(run: &Run, target: &Target<'_>) -> Result<Expansion, String> {
@@ -544,7 +549,15 @@ impl<'a> Script<'a> {
         else {
             return name;
         };
-        if let Some(change) = record::difference(done, &newest.done)
+        // A result that differs from the newest only by its pinned centre is named by that
+        // centre, as when several centres are tried to judge which is right.
+        let centre = (self.target.centre != newest.centre).then(|| {
+            self.target
+                .centre
+                .clone()
+                .unwrap_or_else(|| "centre not pinned".into())
+        });
+        if let Some(change) = record::difference(done, &newest.done).or(centre)
             && !used(&format!("{name} · {change}"))
         {
             return format!("{name} · {change}");
@@ -787,6 +800,7 @@ mod tests {
                 fit_store,
                 taken: &taken,
                 others: &[],
+                centre: None,
             },
         )
         .unwrap()
@@ -1082,6 +1096,7 @@ mod tests {
             fit_store: false,
             taken: &taken,
             others: &[],
+            centre: None,
         };
         let e = expand(&run, &target).unwrap();
         assert_eq!(ops(&e), ["open", "correct", "reconstruct"]);
@@ -1144,6 +1159,7 @@ mod tests {
                 fit_store: false,
                 taken: &taken,
                 others: &[],
+                centre: None,
             },
         )
         .unwrap();
@@ -1170,6 +1186,7 @@ mod tests {
                 fit_store: false,
                 taken: &taken,
                 others: &[],
+                centre: None,
             },
         )
         .unwrap();
@@ -1186,6 +1203,7 @@ mod tests {
             name: name.into(),
             extent,
             done: done(p),
+            centre: None,
         };
         let mut rings = Recipe::usual();
         rings.add_step(crate::recipe::RecipeStep::new(
@@ -1196,6 +1214,24 @@ mod tests {
             )],
         ));
         let changed = Run::new(&rings, vec![], Extent::Whole, None, Where::Queue);
+        let named_at = |run: &Run, others: &[Made], centre: Option<&str>| {
+            expand(
+                run,
+                &Target {
+                    job: "j",
+                    input: &input,
+                    results: &results,
+                    fit_store: false,
+                    taken: &taken,
+                    others,
+                    centre: centre.map(str::to_owned),
+                },
+            )
+            .unwrap()
+            .results[0]
+                .name
+                .clone()
+        };
         let named = |others: &[Made]| {
             expand(
                 &changed,
@@ -1206,6 +1242,7 @@ mod tests {
                     fit_store: false,
                     taken: &taken,
                     others,
+                    centre: None,
                 },
             )
             .unwrap()
@@ -1230,5 +1267,20 @@ mod tests {
             ),
         ];
         assert_eq!(named(&both), "Usual treatment · version 2");
+        // Trying centres: the same recipe pinned to another column is named by its centre,
+        // and going back to fitting it says so.
+        let same = Run::new(&Recipe::usual(), vec![], Extent::Whole, None, Where::Queue);
+        assert_eq!(
+            named_at(&same, &before, Some("centre at column 150")),
+            "Usual treatment · centre at column 150"
+        );
+        let pinned = [Made {
+            centre: Some("centre at column 150".into()),
+            ..made("Usual treatment", Extent::Whole, first)
+        }];
+        assert_eq!(
+            named_at(&same, &pinned, None),
+            "Usual treatment · centre not pinned"
+        );
     }
 }

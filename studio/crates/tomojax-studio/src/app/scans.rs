@@ -373,6 +373,7 @@ impl AppState {
                 .any(|a| root.join(a.path.lexical()).to_string_lossy() == path)
         };
         let others = self.scan_made(&scan.id);
+        let centre = pinned_words(scan, &input.open_parameters);
         expand(
             run,
             &Target {
@@ -382,6 +383,7 @@ impl AppState {
                 fit_store: self.fit_store(),
                 taken: &taken,
                 others: &others,
+                centre,
             },
         )
     }
@@ -392,6 +394,8 @@ impl AppState {
             return vec![];
         };
         let doc = &project.document;
+        let scan_asset = doc.asset(scan);
+        let centre = |open: &Value| scan_asset.and_then(|s| pinned_words(s, open));
         let done = |steps: &[MadeStep]| -> Vec<MadeStep> {
             steps
                 .iter()
@@ -409,17 +413,22 @@ impl AppState {
                     name: a.name.clone(),
                     extent: record.extent,
                     done: done(&record.steps),
+                    centre: centre(&record.source.open),
                 })
             });
         let coming = doc
             .jobs
             .iter()
             .filter(|j| j.status.active() && j.inputs.iter().any(|i| i.asset == scan))
-            .flat_map(|j| &j.planned)
-            .map(|p| Made {
+            .flat_map(|j| {
+                let open = j.inputs.first().map(|i| &i.open_parameters);
+                j.planned.iter().map(move |p| (p, open))
+            })
+            .map(|(p, open)| Made {
                 name: p.name.clone(),
                 extent: p.extent,
                 done: done(&p.steps),
+                centre: open.and_then(&centre),
             });
         made.chain(coming).collect()
     }
@@ -828,6 +837,16 @@ fn parallel_full_turn(scan: &Asset) -> bool {
     geometry.as_deref() == Some("parallel")
         && count >= 3
         && degrees * count as f64 / (count - 1) as f64 >= 359.5
+}
+
+/// The centre of rotation `open` pins `scan` to, in words: "centre at column 150".
+fn pinned_words(scan: &Asset, open: &Value) -> Option<String> {
+    let offset = open["geometry"]["detector_center"][0].as_f64()?;
+    let (columns, pitch) = super::scan_facts::detector_columns(scan)?;
+    Some(format!(
+        "centre at column {}",
+        crate::ui::column((columns as f64 - 1.) / 2. - offset / pitch)
+    ))
 }
 
 /// A name as a key: lower case, with each run of other characters made one dash.

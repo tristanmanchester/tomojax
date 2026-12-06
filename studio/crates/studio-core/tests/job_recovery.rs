@@ -218,6 +218,7 @@ fn a_runs_results_become_assets_with_their_records() {
             fit_store: false,
             taken: &taken,
             others: &[],
+            centre: None,
         },
     )
     .unwrap();
