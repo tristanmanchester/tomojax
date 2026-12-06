@@ -165,6 +165,12 @@ fn a_checkpoints_saves_are_counted_from_its_manifest() {
     )
     .unwrap();
     assert_eq!(checkpoint_saves(&job, Launcher::Slurm).unwrap(), [4]);
+    // A record cut short is an error, not a checkpoint that never saved.
+    fs::write(checkpoint.join("checkpoint.json"), r#"{"next":4,"ent"#).unwrap();
+    let error = checkpoint_saves(&job, Launcher::Slurm)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("can't be read"), "{error}");
 }
 
 #[test]

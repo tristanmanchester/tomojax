@@ -228,11 +228,25 @@ pub fn checkpoint_saves(dir: &Path, launcher: Launcher) -> io::Result<Vec<u64>> 
     prepare(dir, launcher, &mut read_script(dir)?)?
         .into_iter()
         .map(|(_, path)| {
-            let manifest = optional(fs::read(path.join("checkpoint.json")))?;
-            Ok(manifest
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|m| m["next"].as_u64())
-                .unwrap_or(0))
+            let file = path.join("checkpoint.json");
+            let Some(bytes) = optional(fs::read(&file))? else {
+                return Ok(0);
+            };
+            serde_json::from_slice::<Value>(&bytes)
+                .map_err(io::Error::other)
+                .and_then(|manifest| {
+                    manifest["next"]
+                        .as_u64()
+                        .ok_or_else(|| io::Error::other("it has no save count"))
+                })
+                .map_err(|e| {
+                    io::Error::other(format!(
+                        "The job's checkpoint record {} can't be read ({e}). Delete the folder \
+                         {} to run the job from the start.",
+                        file.display(),
+                        path.display()
+                    ))
+                })
         })
         .collect()
 }
