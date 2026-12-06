@@ -1,6 +1,6 @@
 //! Challenges for a new connection and a reopened project use the same field.
 use super::*;
-use studio_core::connection::Challenge;
+use studio_core::connection::{Challenge, Prompted};
 
 pub(crate) fn focus_question(prompt: &studio_core::connection::SshPrompt, tx: &mut Tx) {
     match prompt.challenge {
@@ -28,12 +28,20 @@ impl AppState {
         };
         tx.wake_after(Duration::from_millis(50));
         match login.next_prompt() {
-            Ok(Some(prompt)) => {
+            Ok(Some(Prompted::Question(prompt))) => {
                 self.files.answer = TextEdit::new("").secure();
                 focus_question(&prompt, tx);
                 self.files.prompt = Some(prompt);
                 true
             }
+            // The answer being typed stays; only the note above it changes.
+            Ok(Some(Prompted::Reason(reason))) => match &mut self.files.prompt {
+                Some(prompt) => {
+                    prompt.retry = Some(reason);
+                    true
+                }
+                None => false,
+            },
             Ok(None) => false,
             Err(error) => {
                 self.close_file_panel(tx);

@@ -107,12 +107,33 @@ pub fn relay_prompt() -> io::Result<()> {
     out.flush()
 }
 
+/// What a poll found: a new question, or why SSH asked the open question again.
+#[derive(Debug)]
+pub enum Prompted {
+    Question(SshPrompt),
+    /// SSH writes its reason (a refused password, a rejected code) to stderr, which reaches
+    /// Studio through the connector and can arrive after the repeated question.
+    Reason(String),
+}
+
 pub(super) struct Prompts {
     listener: UnixListener,
     _directory: tempfile::TempDir,
     receiving: Option<(UnixStream, Vec<u8>)>,
     answering: Option<UnixStream>,
     previous: Option<(String, Challenge)>,
+    /// The open question is a repeat whose reason has not arrived yet.
+    awaiting_reason: bool,
+}
+
+const ASKED_AGAIN: &str = "SSH asked again. Check your answer and try again.";
+
+/// The last line SSH wrote since the previous answer, without the connector's own progress.
+fn reason(diagnostic: &str) -> Option<&str> {
+    diagnostic
+        .lines()
+        .rev()
+        .find(|s| !s.trim().is_empty() && !s.starts_with("SSH ") && !s.ends_with(" answered"))
 }
 
 impl Prompts {
@@ -130,13 +151,21 @@ impl Prompts {
             receiving: None,
             answering: None,
             previous: None,
+            awaiting_reason: false,
         })
     }
 
     /// Called on the Studio event loop. An incomplete request never blocks a frame.
-    pub fn poll(&mut self, diagnostic: &str) -> Result<Option<SshPrompt>, Failure> {
+    /// `diagnostic` is what SSH wrote to stderr since the last answer.
+    pub fn poll(&mut self, diagnostic: &str) -> Result<Option<Prompted>, Failure> {
         if self.answering.is_some() {
-            return Ok(None);
+            return Ok(match reason(diagnostic) {
+                Some(reason) if self.awaiting_reason => {
+                    self.awaiting_reason = false;
+                    Some(Prompted::Reason(reason.to_owned()))
+                }
+                _ => None,
+            });
         }
         if self.receiving.is_none() {
             match self.listener.accept() {
@@ -172,23 +201,16 @@ impl Prompts {
             .as_ref()
             .is_some_and(|(host, q)| host == &prompt.host && q == &prompt.challenge)
         {
-            prompt.retry = Some(
-                diagnostic
-                    .lines()
-                    .rev()
-                    .find(|s| {
-                        !s.trim().is_empty() && !s.starts_with("SSH ") && !s.ends_with(" answered")
-                    })
-                    .unwrap_or("SSH asked again. Check your answer and try again.")
-                    .to_owned(),
-            );
+            let found = reason(diagnostic);
+            self.awaiting_reason = found.is_none();
+            prompt.retry = Some(found.unwrap_or(ASKED_AGAIN).to_owned());
         }
         self.previous = Some((prompt.host.clone(), prompt.challenge.clone()));
         self.answering = Some(stream);
         if matches!(prompt.challenge, Challenge::Notice(_)) {
             self.answer("")?;
         }
-        Ok(Some(prompt))
+        Ok(Some(Prompted::Question(prompt)))
     }
 
     pub fn answer(&mut self, answer: &str) -> Result<(), Failure> {
@@ -196,11 +218,72 @@ impl Prompts {
             .answering
             .take()
             .ok_or_else(|| Failure::blocked("This SSH question has ended"))?;
+        self.awaiting_reason = false;
         if answer.len() > MAX_FRAME {
             return Err(Failure::blocked("SSH response is too long"));
         }
         stream.write_all(&(answer.len() as u32).to_be_bytes())?;
         stream.write_all(answer.as_bytes())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(command: &Command, question: &str) -> UnixStream {
+        let socket = command
+            .get_envs()
+            .find_map(|(name, value)| (name == SOCKET).then_some(value).flatten())
+            .unwrap();
+        let stream = UnixStream::connect(socket).unwrap();
+        let request = Request {
+            host: "gateway".into(),
+            hop: 1,
+            total: 1,
+            question: question.into(),
+            hint: String::new(),
+        };
+        serde_json::to_writer(&stream, &request).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        stream
+    }
+
+    fn question(prompts: &mut Prompts, diagnostic: &str) -> SshPrompt {
+        for _ in 0..2000 {
+            match prompts.poll(diagnostic).unwrap() {
+                Some(Prompted::Question(prompt)) => return prompt,
+                Some(Prompted::Reason(reason)) => panic!("reason {reason:?} before a question"),
+                None => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+        panic!("no question arrived");
+    }
+
+    #[test]
+    fn a_reason_that_arrives_after_the_repeated_question_fills_it_in_once() {
+        let mut command = Command::new("ssh");
+        let mut prompts = Prompts::open(&mut command).unwrap();
+        let _first = ask(&command, "password:");
+        assert_eq!(question(&mut prompts, "").retry, None);
+        prompts.answer("wrong").unwrap();
+
+        let _again = ask(&command, "password:");
+        let repeated = question(&mut prompts, "");
+        assert_eq!(repeated.retry.as_deref(), Some(ASKED_AGAIN));
+        assert!(prompts.poll("SSH connecting to gateway").unwrap().is_none());
+        let late = "SSH connecting to gateway\nPermission denied, please try again.";
+        assert!(matches!(
+            prompts.poll(late).unwrap(),
+            Some(Prompted::Reason(r)) if r == "Permission denied, please try again."
+        ));
+        assert!(prompts.poll(late).unwrap().is_none());
+        prompts.answer("still wrong").unwrap();
+
+        let _third = ask(&command, "password:");
+        let early = "Permission denied, please try again.";
+        assert_eq!(question(&mut prompts, early).retry.as_deref(), Some(early));
+        assert!(prompts.poll(early).unwrap().is_none());
     }
 }

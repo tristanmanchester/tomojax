@@ -576,17 +576,50 @@ fn cancelling_a_login_closes_its_active_prompt() {
     );
 }
 
+/// The repeated questions each mode answers wrongly first must say why SSH asked again.
+fn awaiting_reason(
+    mode: &str,
+    questions: &[(usize, &str)],
+    prompt: &studio_core::connection::SshPrompt,
+) -> bool {
+    use studio_core::connection::Challenge;
+    let retry = prompt.retry.as_deref().unwrap_or("");
+    let Challenge::Answer(question) = &prompt.challenge else {
+        return false;
+    };
+    if mode == "otp" && prompt.hop == 2 && questions.last() == Some(&(2, "code")) {
+        let rejected = "Your token code was rejected.";
+        !question.contains(rejected) && !retry.contains(rejected)
+    } else if mode == "login" && prompt.hop == 1 && questions.len() == 2 {
+        !retry.contains("try again")
+    } else {
+        false
+    }
+}
+
 /// The parent creates the private daemon and this client gets the fixture's
 /// PATH and config in a fresh process, like a running Studio window.
 pub(super) fn drive_studio_login(name: &str, mode: &str, worker: &Path) {
-    use studio_core::connection::{Challenge, Profile, SetupStep, SetupTask};
+    use studio_core::connection::{Challenge, Profile, Prompted, SetupStep, SetupTask};
     let profile = Profile::load(name).unwrap();
     let mut login = SetupTask::draft(worker, &profile, worker, SetupStep::Login).unwrap();
     let mut questions = Vec::new();
+    let mut open = None;
     let deadline = Instant::now() + Duration::from_secs(35);
     loop {
-        assert!(Instant::now() < deadline, "{mode} {questions:?}");
-        if let Some(prompt) = login.next_prompt().unwrap() {
+        assert!(Instant::now() < deadline, "{mode} {questions:?} {open:?}");
+        match login.next_prompt().unwrap() {
+            Some(Prompted::Question(prompt)) => open = Some(prompt),
+            Some(Prompted::Reason(reason)) => {
+                open.as_mut().expect("a reason follows its question").retry = Some(reason)
+            }
+            None => {}
+        }
+        // A repeated question is answered once it says why SSH asked again, as a person would.
+        let waiting = open
+            .as_ref()
+            .is_some_and(|prompt| awaiting_reason(mode, &questions, prompt));
+        if !waiting && let Some(prompt) = open.take() {
             assert!(
                 matches!(mode, "login" | "otp"),
                 "unexpected prompt for {mode}"
@@ -604,16 +637,6 @@ pub(super) fn drive_studio_login(name: &str, mode: &str, worker: &Path) {
                     } else {
                         assert!(q.trim().ends_with("One-time code from your token:"), "{q}");
                         if questions.last() == Some(&(2, "code")) {
-                            assert!(
-                                q.contains("Your token code was rejected.")
-                                    || prompt
-                                        .retry
-                                        .as_deref()
-                                        .unwrap_or("")
-                                        .contains("Your token code was rejected."),
-                                "question {q:?}, retry {:?}",
-                                prompt.retry
-                            );
                             ("code", "219306")
                         } else {
                             ("code", "wrong")
@@ -625,9 +648,6 @@ pub(super) fn drive_studio_login(name: &str, mode: &str, worker: &Path) {
                     if mode == "login" && prompt.hop == 1 && questions.len() == 1 {
                         ("password", "wrong")
                     } else {
-                        if mode == "login" && prompt.hop == 1 {
-                            assert!(prompt.retry.as_deref().unwrap().contains("try again"));
-                        }
                         ("password", "fixture-password")
                     }
                 }

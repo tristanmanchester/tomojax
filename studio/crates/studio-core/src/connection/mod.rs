@@ -10,7 +10,7 @@ pub use deploy::worker_path;
 pub use discovery::{Discovery, inspect_host, inspect_site};
 pub mod process;
 mod prompt;
-pub use prompt::{Challenge, SshPrompt, relay_prompt};
+pub use prompt::{Challenge, Prompted, SshPrompt, relay_prompt};
 mod registry;
 pub use registry::Registry;
 mod stream;

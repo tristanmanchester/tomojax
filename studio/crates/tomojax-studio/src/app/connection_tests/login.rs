@@ -2,6 +2,8 @@
 use super::*;
 use studio_core::connection::Challenge;
 
+const ASKED_AGAIN: &str = "SSH asked again. Check your answer and try again.";
+
 const GATEWAY: &str = "scientist@gateway.example";
 const DATA: &str = "scientist@beamline.example";
 const KEY: &str = "SHA256:gcp0O4oNHsCuFIeHSfNdNeb4JL/8w8Pq4Z3ZBoIitHQ";
@@ -29,7 +31,10 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])?")
     question="scientist@gateway.example's password:"
     answer=$("$SSH_ASKPASS" "$question")
     if test "$answer" != accepted; then
-        echo "Permission denied, please try again." >&2
+        # The connector relays SSH's stderr, so the reason can reach Studio after the
+        # repeated question. Hold it until the test has started typing the new answer.
+        (for _ in $(seq 300); do test -e "$base/reason-now" && break; sleep 0.05; done
+         echo "Permission denied, please try again." >&2) &
         answer=$("$SSH_ASKPASS" "$question")
     fi
     test "$answer" = accepted
@@ -122,13 +127,10 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
                         && e.focused)
             );
         }
-        if step == "retry" {
-            assert_eq!(
-                prompt.retry.as_deref(),
-                Some("Permission denied, please try again.")
-            );
-        }
         assert!(rt.state.files.answer.is_secure() && rt.state.files.answer.text.is_empty());
+        if step == "retry" {
+            type_before_the_reason(&mut rt, root, reply, start, until);
+        }
         if scene.strip_prefix("prompt-") == Some(step) {
             return snap(rt.state, scene);
         }
@@ -137,23 +139,60 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
             return;
         }
         if matches!(expected, Challenge::Answer(_)) {
-            let event = |key| rune::KeyEvent {
-                key,
-                mods: Default::default(),
-            };
-            rt.key(event(rune::Key::Text(reply.into())));
+            if step != "retry" {
+                rt.key(text_key(rune::Key::Text(reply.into())));
+            }
             rt.frame(start.elapsed().as_secs_f64());
             assert_eq!(
                 rt.state.files.answer.text, reply,
                 "field should receive typing immediately"
             );
-            rt.key(event(rune::Key::Enter));
+            rt.key(text_key(rune::Key::Enter));
             rt.frame(start.elapsed().as_secs_f64());
         } else {
             rt.update(|s, tx| s.file_action(Action::AnswerSsh, tx).unwrap());
         }
         assert!(rt.state.files.prompt.is_none() && rt.state.files.answer.text.is_empty());
     }
+}
+
+fn text_key(key: rune::Key) -> rune::KeyEvent {
+    rune::KeyEvent {
+        key,
+        mods: Default::default(),
+    }
+}
+
+/// The fixture holds SSH's reason until the answer is being typed, so the reason fills in the
+/// open question's note late and must leave the typing in place.
+fn type_before_the_reason(
+    rt: &mut rune::Runtime<AppState>,
+    root: &Path,
+    reply: &str,
+    start: Instant,
+    until: Instant,
+) {
+    let retry =
+        |rt: &rune::Runtime<AppState>| rt.state.files.prompt.as_ref().unwrap().retry.clone();
+    assert_eq!(retry(rt).as_deref(), Some(ASKED_AGAIN));
+    rt.key(text_key(rune::Key::Text(reply.into())));
+    fs::write(root.join("reason-now"), "").unwrap();
+    while retry(rt).as_deref() == Some(ASKED_AGAIN) {
+        rt.update(|s, tx| {
+            s.poll_ssh_prompt(tx);
+        });
+        rt.frame(start.elapsed().as_secs_f64());
+        assert!(Instant::now() < until, "SSH's reason never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        retry(rt).as_deref(),
+        Some("Permission denied, please try again.")
+    );
+    assert_eq!(
+        rt.state.files.answer.text, reply,
+        "the late reason kept the typing"
+    );
 }
 
 fn cancel_on_second_hop(rt: &mut rune::Runtime<AppState>, root: &Path, until: Instant) {

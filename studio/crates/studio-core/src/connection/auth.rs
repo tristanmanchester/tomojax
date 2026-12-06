@@ -130,10 +130,10 @@ impl SetupTask {
         Ok(String::from_utf8_lossy(&bytes[..size]).trim().into())
     }
 
-    pub fn next_prompt(&mut self) -> Result<Option<super::SshPrompt>, Failure> {
-        let reason = self.diagnostics_since(self.answered_at, 4096)?;
+    pub fn next_prompt(&mut self) -> Result<Option<super::Prompted>, Failure> {
+        let diagnostic = self.diagnostics_since(self.answered_at, 4096)?;
         match &mut self.prompts {
-            Some(prompts) => prompts.poll(&reason),
+            Some(prompts) => prompts.poll(&diagnostic),
             None => Ok(None),
         }
     }
