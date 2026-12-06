@@ -71,7 +71,7 @@ TomoJAX FISTA-TV reaches 0.075 relative L2 error in 0.32 s warm. TIGRE FISTA rea
 
 In laminography, automatic nonnegative FISTA-TV cuts FBP's measured-band error roughly in half (0.17 to 0.074 on rock). It also lowers missing-cone error from 0.32 to 0.18.
 
-With its default settings SPDHG-TV matches FISTA-TV's held-out error on Diamond K11 scan 52567 (ratio 1.000 on 1,000 views and 0.999 on 7,000). On one RTX PRO 6000 Blackwell it takes 6.39 s against 8.43 s for 1,000 views, and 18.38 s against 62.77 s for all 8,000.
+On detector row 1080 of DIAD scan 52567, default SPDHG-TV and FISTA-TV predicted 192 withheld views with nearly equal error. The ratio of their mean squared errors (SPDHG/FISTA) was 1.000 with 1,000 training views and 0.999 with 7,000. On one RTX PRO 6000 Blackwell, SPDHG-TV and FISTA-TV took 6.81 s and 8.45 s for 1,000 views, and 18.79 s and 64.18 s for all 8,000. Times are medians of three warm solves and exclude reading the data and fitting the shared exterior.
 
 ## Scaling and memory
 
@@ -161,7 +161,7 @@ On a corrected synthetic scan the size of a DIAD scan (8,000 views of 2,160 × 2
 | Correction | Measured effect | Cost and limit |
 | --- | --- | --- |
 | Analytic cylinder continuation | On truncated phantoms, offset 4–99% → 0.1–6%, rim 60–1024% → 0.3–6%. Cropped Walnut 1 FDK rim: 548% → 23% | Negligible on V100S, up to 5% on Blackwell. Non-cylindrical exteriors keep partial cupping |
-| Iterative cylinder exterior | On two 16-row DIAD bands, SPDHG central ROI NRMSE fell from 0.240 to 0.160 and from 0.733 to 0.400 | Gaussian solvers subtract the exterior estimate once per fit. On the first band, each subsequent SIRT update took 0.53 s on V100S and 0.125 s on Blackwell with either exterior setting. MLEM includes the estimate in each Poisson update |
+| Iterative cylinder exterior | On 16-row DIAD bands reconstructed from 1,000 views, fitting the exterior reduced SPDHG-TV error against all-view FBP from 0.240 to 0.170 on scan 52567 and from 0.733 to 0.400 on 52579 (central slice, NRMSE inside 90% of the field radius) | Gaussian solvers subtract the exterior estimate once per fit. On scan 52567, each subsequent SIRT update took about 0.53 s on V100S and 0.125 s on Blackwell with either exterior setting. MLEM includes the estimate in each Poisson update |
 | Bracketing flat fields (`flat_weights="views"`) | Halves RMS error on stage-shadowed DIAD flats while leaving clean scans unchanged. Beat position interpolation in 618 of 1,056 fault simulations (355 ties, 83 losses) | Adds ~2 s on an 8,000-view DIAD scan. Worst loss (0.34 SD) occurs under broad shadows with little open beam |
 | Ring correction (`Rings()`) | Halves median fine-ring RMS on DIAD half-turns (0.29 → 0.13) and I13 full-turns (0.27 → 0.14). Alters off-axis structure far less than Algotom 1.7 | Adds ~10 s (half turn) or ~20 s (full turn) on V100S, 15 MiB VRAM. Swirls remain; features within 15 px of the axis are ambiguous with detector offsets |
 
