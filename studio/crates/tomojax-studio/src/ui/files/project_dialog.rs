@@ -49,8 +49,10 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
             "",
             hint,
             |s| &mut s.files.results_path,
-        ))
-        .child(info_note(note));
+        ));
+    if let Some(note) = note {
+        form = form.child(info_note(note));
+    }
     if let Some(error) = &panel.error {
         form = form.child(problem("project-dialog-error", error));
     }
@@ -91,7 +93,8 @@ struct Words {
     title: &'static str,
     intro: &'static str,
     hint: &'static str,
-    note: &'static str,
+    /// What the folder choice means, when the intro has not said it.
+    note: Option<&'static str>,
     submit: &'static str,
 }
 
@@ -101,8 +104,10 @@ fn words(editing: bool, remote: bool) -> Words {
             title: "Project settings",
             intro: "Rename the project, or tell Studio where its results folder is now.",
             hint: "Full path to the results folder",
-            note: "Studio does not move or copy files. If you moved the results folder, enter \
-                   where it is now.",
+            note: Some(
+                "Studio does not move or copy files. If you moved the results folder, enter \
+                 where it is now.",
+            ),
             submit: "Save settings",
         }
     } else {
@@ -115,12 +120,10 @@ fn words(editing: bool, remote: bool) -> Words {
             } else {
                 "Full path to a new results folder"
             },
-            note: if remote {
-                "Studio creates a folder with the project name inside the folder you choose."
-            } else {
-                "Scans and jobs use paths on the machine you pick. This computer keeps the \
-                   project file."
-            },
+            // The intro already says where the project file is kept.
+            note: remote.then_some(
+                "Studio creates a folder with the project name inside the folder you choose.",
+            ),
             submit: "Create project",
         }
     }

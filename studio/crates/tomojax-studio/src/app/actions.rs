@@ -308,8 +308,8 @@ impl AppState {
             UiAction::Export(format) => self.export_dialog(&format, tx)?,
             UiAction::ShowPalette => {
                 self.ui.palette_open = true;
-                self.ui.command_index = 0;
                 self.ui.command_query.replace_text("");
+                self.ui.choose_command(0);
                 tx.focus("command-search", true);
             }
             UiAction::RunCommand(id) => {

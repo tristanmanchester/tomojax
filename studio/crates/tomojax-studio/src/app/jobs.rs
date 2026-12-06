@@ -255,7 +255,16 @@ impl JobView {
                         .unwrap_or_else(|| s.options.clone())
                 })
                 .unwrap_or_default(),
-            devices: script.map(|s| s.devices.join(", ")).unwrap_or_default(),
+            devices: script
+                .map(|s| {
+                    let names: Vec<_> = s
+                        .devices
+                        .iter()
+                        .map(|d| crate::ui::device_name(d))
+                        .collect();
+                    names.join(", ")
+                })
+                .unwrap_or_default(),
             elapsed: job.started.map(|start| {
                 let seconds =
                     job.finished.unwrap_or_else(now_ms).saturating_sub(start) as f64 / 1000.;

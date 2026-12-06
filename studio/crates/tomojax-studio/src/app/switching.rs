@@ -60,6 +60,10 @@ impl AppState {
         self.image_key.clear();
         self.last_context = Value::Null;
         self.demo = Demo::Off;
+        // The start screen's demo needs TomoJAX here, whichever computer the project used.
+        if super::runs_local_tomojax() {
+            self.start_engine();
+        }
         Ok(())
     }
 

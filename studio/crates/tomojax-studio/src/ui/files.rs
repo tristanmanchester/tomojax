@@ -377,7 +377,12 @@ fn file_rows(
     list: &crate::protocol::Listing,
     selected: Option<&(studio_core::worker_path::WorkerPath, u64)>,
 ) -> El {
-    for (i, item) in list.entries.iter().enumerate() {
+    // Hidden files and folders stay out of the way; a typed path still opens one.
+    let shown = list
+        .entries
+        .iter()
+        .filter(|item| !(list.directory && item.name.starts_with('.')));
+    for (i, item) in shown.enumerate() {
         let path = if list.directory {
             list.path.join(&item.name)
         } else {

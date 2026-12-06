@@ -473,21 +473,26 @@ pub fn section(title: &str, body: El) -> El {
         .child(body)
 }
 
+/// A label and a value read as data, such as a count or a length, in the data face.
 pub fn property(title: &str, value: impl Into<String>) -> El {
     let value = value.into();
+    property_row(title, number(value.clone(), 11., ink()), value)
+}
+
+/// A label and a value said in words, such as "Not recorded in the file", in the text face.
+pub fn property_words(title: &str, value: impl Into<String>) -> El {
+    let value = value.into();
+    property_row(title, label(value.clone(), 11.5, ink()), value)
+}
+
+fn property_row(title: &str, shown: El, value: String) -> El {
     row()
         .w_full()
         .gap(10.)
         .justify_between()
         .items_center()
         .child(label(title, 11., muted()))
-        .child(
-            number(value.clone(), 11., ink())
-                .min_w(0.)
-                .shrink()
-                .truncate()
-                .help(value),
-        )
+        .child(shown.min_w(0.).shrink().truncate().help(value))
 }
 
 /// A property whose value is worth reading whole, such as a list of requested resources:

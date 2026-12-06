@@ -51,7 +51,9 @@ mod welcome;
 
 use crate::AppState;
 use controls::*;
-pub(crate) use format::{column, compact_number, coordinate, length, time_left, unit_name, when};
+pub(crate) use format::{
+    column, compact_number, coordinate, count, device_name, length, time_left, unit_name, when,
+};
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
 use tokens::*;

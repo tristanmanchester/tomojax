@@ -635,7 +635,7 @@ fn explorer_labels_physical_pitch_and_keeps_one_save_status() {
     assert!(
         elements
             .iter()
-            .any(|e| e.text.as_deref() == Some("Explore") && e.path.contains("inspector"))
+            .any(|e| e.text.as_deref() == Some("Data") && e.path.contains("inspector"))
     );
 }
 
@@ -2053,4 +2053,45 @@ fn a_trial_result_runs_the_whole_scan_like_it_lends_its_settings_and_deletes_wit
     assert!(!file.exists());
     let doc = &rt.state.project.as_ref().unwrap().document;
     assert!(doc.asset("made-1").is_none());
+}
+
+#[test]
+fn arrow_keys_choose_a_command_while_the_search_keeps_focus() {
+    let mut state = AppState::init();
+    state.ui.palette_open = true;
+    let mut runtime = runtime(state, (1180., 780.));
+    let press = |runtime: &mut Runtime<AppState>, key| {
+        runtime.key(rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        });
+        runtime.frame(1. / 60.);
+    };
+    let options = |runtime: &Runtime<AppState>| {
+        runtime
+            .elements()
+            .into_iter()
+            .filter(|e| e.role == "option")
+            .count()
+    };
+    assert!(
+        options(&runtime) >= 3,
+        "the palette must list several commands"
+    );
+    press(&mut runtime, rune::Key::Down);
+    press(&mut runtime, rune::Key::Down);
+    assert_eq!(runtime.state.ui.command_index(), 2);
+    assert!(find(&runtime, "command-search").focused);
+    press(&mut runtime, rune::Key::Up);
+    assert_eq!(runtime.state.ui.command_index(), 1);
+    let count = options(&runtime);
+    for _ in 0..count + 5 {
+        press(&mut runtime, rune::Key::Down);
+    }
+    assert_eq!(runtime.state.ui.command_index(), count - 1);
+    // A new search starts again at its first match.
+    runtime.paste("image");
+    runtime.frame(1. / 60.);
+    assert_eq!(runtime.state.ui.command_query.text, "image");
+    assert_eq!(runtime.state.ui.command_index(), 0);
 }
