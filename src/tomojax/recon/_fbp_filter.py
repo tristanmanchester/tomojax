@@ -164,16 +164,14 @@ def fft_length(n: int) -> int:
 
 
 def oblique_filter(
-    rows: jnp.ndarray,
+    continued: jnp.ndarray,
     params: jnp.ndarray,
-    filter: RowFilter,
+    spectrum: jnp.ndarray,
     arc_length: jnp.ndarray,
     detector: Detector,
     pad_v: int,
 ) -> jnp.ndarray:
     """Apply the angular coverage and directional ramp on the two-dimensional frequency grid."""
-    spectrum = filter.spectrum
-    continued = continued_rows(rows, detector, filter.radius2)
     rows = jnp.pad(continued, ((0, 0), (pad_v, pad_v), (0, 0)))
     n_u, n_v = 2 * (spectrum.shape[0] - 1), fft_length(detector.nv)
     transformed = jnp.fft.rfft2(rows, s=(n_v, n_u))

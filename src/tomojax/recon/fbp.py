@@ -32,6 +32,7 @@ from ._backend import reconstruction_backend
 from ._detector_rows import lattice_geometry
 from ._fbp_filter import (
     RowFilter,
+    continued_rows,
     fft_length,
     horizontal_projections,
     oblique_filter,
@@ -191,7 +192,8 @@ def _filter_views(
     if separable:
         filtered = _filter_rows_bounded(rows, view_scale, filter, detector)
         return jnp.pad(filtered, ((0, 0), (pad_v, pad_v), (0, 0))) if pad_v else filtered
-    return oblique_filter(rows, params, filter, arc_length, detector, pad_v)
+    continued = continued_rows(rows, detector, filter.radius2)
+    return oblique_filter(continued, params, filter.spectrum, arc_length, detector, pad_v)
 
 
 _FILTER_WORKSPACE_BYTES = 128 * 1024**2
