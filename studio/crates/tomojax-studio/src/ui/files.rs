@@ -201,7 +201,7 @@ fn catalog(state: &AppState) -> El {
             }
             let connection = state.connection_state();
             status = Some((
-                state.connection_status(),
+                state.connection_words(None),
                 super::topbar::location_tone(state).0,
             ));
             if let Some(next) = connection_action(state, connection) {
@@ -287,7 +287,8 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     let panel = &state.files;
     let mut content = col().gap(12.).w_full();
     let name = state.remote_project().unwrap_or("This computer");
-    content = content.child(strong(name, 14., forest()));
+    // Which computer's files these are: a caption, not a link.
+    content = content.child(strong(name, 13., muted()));
     if *purpose == Purpose::Results {
         let project = state
             .project
@@ -395,8 +396,13 @@ fn file_rows(
         } else {
             Action::Select(path, item.size)
         };
+        // A scan's own file (a Nikon .xtekct, a Zeiss .txrm) is named by its format and
+        // marked like an HDF5 scan; other files stay plain.
+        let format = crate::app::describing::file_format(&item.name, false);
+        let scan = item.hdf5 || (!open && !format.is_empty());
         let kind = match item.kind.as_str() {
             _ if item.hdf5 => "HDF5",
+            _ if scan => format,
             "directory" => "Folder",
             "symlink" => "Link",
             "file" => "File",
@@ -430,7 +436,7 @@ fn file_rows(
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.dispatch(UiAction::Files(act.clone()), tx)
                 })
-                .child(if open || item.hdf5 {
+                .child(if open || scan {
                     icon(
                         if open { Icon::Folder } else { Icon::Layers },
                         15.,
@@ -545,11 +551,13 @@ fn folder_links(state: &AppState, content: El) -> El {
         .get(state.remote_project().unwrap_or("local"))
         .filter(|recent| !recent.is_empty())
     {
-        links = links
-            .child(el().w(1.).h(20.).fill(line()))
-            .child(label("Recent", 11., muted()));
+        // Recent folders get a row of their own, named, rather than a label among buttons.
+        let mut recents = row()
+            .gap(6.)
+            .items_center()
+            .child(label("Recent folders", 12., muted()).mr(4.));
         for (i, path) in recent.iter().take(3).enumerate() {
-            links = links.child(
+            recents = recents.child(
                 action(
                     &format!("recent-folder-{i}"),
                     path.name(),
@@ -560,6 +568,7 @@ fn folder_links(state: &AppState, content: El) -> El {
                 .help(path.to_string()),
             );
         }
+        return content.child(links).child(recents);
     }
     content.child(links)
 }
@@ -584,10 +593,13 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     };
     let mut actions = row().gap(8.);
     if let Some(accept) = accept {
+        // Importing the folder on screen is a choice to make, not the default: it leads only
+        // once something in it is chosen.
+        let lead = *purpose != Purpose::Import || selected.is_some();
         actions = actions.child(action(
             "choose-worker-path",
             accept,
-            true,
+            lead,
             enabled && (*purpose != Purpose::Results || (list.writable && selected.is_none())),
             Action::Accept,
         ));

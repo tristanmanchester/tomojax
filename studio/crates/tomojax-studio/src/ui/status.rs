@@ -8,6 +8,8 @@ pub(super) struct Work<'a> {
     action: Option<UiAction>,
     /// A short warning after the time left, such as a job running past its time limit.
     warning: Option<&'static str>,
+    /// What the cancel button stops, in its own words.
+    cancel: &'static str,
 }
 
 impl<'a> Work<'a> {
@@ -21,7 +23,13 @@ impl<'a> Work<'a> {
             task: task.map(std::borrow::Cow::Borrowed),
             action,
             warning: None,
+            cancel: "Cancel",
         }
+    }
+
+    fn cancelling(mut self, words: &'static str) -> Self {
+        self.cancel = words;
+        self
     }
 
     fn line(&self, key: &str) -> El {
@@ -50,7 +58,7 @@ impl<'a> Work<'a> {
         }
         if let Some(action) = self.action.clone() {
             line_view = line_view.child(
-                quiet_button(key, "Cancel", false, move |s, tx| {
+                quiet_button(key, self.cancel, false, move |s, tx| {
                     s.dispatch(action.clone(), tx)
                 })
                 .h(24.),
@@ -68,13 +76,16 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
         } else {
             "Starting TomoJAX".into()
         };
-        work.push(Work::new(
-            title,
-            None,
-            state
-                .can_control_startup()
-                .then_some(UiAction::SessionStartup(false)),
-        ));
+        work.push(
+            Work::new(
+                title,
+                None,
+                state
+                    .can_control_startup()
+                    .then_some(UiAction::SessionStartup(false)),
+            )
+            .cancelling("Cancel start"),
+        );
     }
     if state.opened.opening() {
         work.push(Work::new("Opening the scan", None, None));
@@ -85,6 +96,7 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
             task: task.map(std::borrow::Cow::Owned),
             action: Some(UiAction::CancelFileTask(id.into())),
             warning: None,
+            cancel: "Cancel",
         });
     }
     let mut reads: Vec<_> = state.imaging.pending_reads().collect();
@@ -94,11 +106,10 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
             .imaging
             .volume_progress(slot)
             .map_or_else(|| "Reading image data".into(), |p| p.caption());
-        work.push(Work::new(
-            title,
-            None,
-            Some(UiAction::CancelImageRead(slot)),
-        ));
+        work.push(
+            Work::new(title, None, Some(UiAction::CancelImageRead(slot)))
+                .cancelling("Stop reading"),
+        );
     }
     work
 }
@@ -143,7 +154,8 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
             format!("{} · {step}", job.name),
             task,
             Some(UiAction::CancelJob(job.id.clone())),
-        );
+        )
+        .cancelling("Cancel job");
         if job.over_time_limit.is_some() {
             line.warning = Some("past its time limit");
         }

@@ -43,7 +43,7 @@ fn processing(state: &AppState) -> El {
     if state.ui.operation == "open" {
         body = body.child(import_controls(state));
     }
-    body = body.child(validation_summary(state));
+    body = body.children(validation_summary(state));
     let mut params = col().gap(15.);
     let mut advanced = 0;
     for parameter in &state.model.parameters {
@@ -88,11 +88,12 @@ fn processing(state: &AppState) -> El {
     if let Some(plan) = &state.model.validation.plan {
         body = body.child(separator()).child(plan_details(state, plan));
     }
+    // One scan is the one on screen; only a choice of several needs counting.
     let selection = state.model.selection_count();
-    if selection > 0 {
+    if selection > 1 {
         body = body
             .child(separator())
-            .child(property("Selected inputs", selection.to_string()));
+            .child(property("Scans chosen", selection.to_string()));
     }
     body
 }
@@ -108,7 +109,7 @@ fn import_controls(state: &AppState) -> El {
                 .child(
                     action_button(
                         "inspector-import-files",
-                        "Add files",
+                        "Add scans",
                         false,
                         true,
                         UiAction::ImportFiles,
@@ -118,7 +119,7 @@ fn import_controls(state: &AppState) -> El {
                 .child(
                     action_button(
                         "inspector-import-folder",
-                        "Add folder",
+                        "Add a folder as a series",
                         false,
                         true,
                         UiAction::ImportFolder,

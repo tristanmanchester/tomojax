@@ -30,7 +30,7 @@ pub(super) fn empty_project(state: &AppState) -> El {
                         ))
                         .child(action_button(
                             "empty-add-folder",
-                            "Add folder",
+                            "Add a folder as a series",
                             false,
                             true,
                             UiAction::ImportFolder,
@@ -38,14 +38,24 @@ pub(super) fn empty_project(state: &AppState) -> El {
                 )
                 .child(separator().mt(10.))
                 .child(
-                    action_button(
-                        "empty-simulate",
-                        "Simulate a scan",
-                        false,
-                        state.model.backend.ready,
-                        UiAction::Simulate,
-                    )
-                    .max_w(190.),
+                    row()
+                        .gap(12.)
+                        .items_center()
+                        .child(
+                            action_button(
+                                "empty-simulate",
+                                "Simulate a scan",
+                                false,
+                                state.model.backend.ready,
+                                UiAction::Simulate,
+                            )
+                            .max_w(190.),
+                        )
+                        // TomoJAX makes the scan, so the button waits for it and says so.
+                        .children(
+                            (!state.model.backend.ready)
+                                .then(|| help(state.tomojax_wait()).key("empty-simulate-wait")),
+                        ),
                 ),
         )
 }

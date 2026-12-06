@@ -42,7 +42,7 @@ pub(super) fn activity(
 }
 
 /// The format a project item was read from, named as people know it.
-pub(super) fn file_format(path: &str, folder: bool) -> &'static str {
+pub(crate) fn file_format(path: &str, folder: bool) -> &'static str {
     let ext = path
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())

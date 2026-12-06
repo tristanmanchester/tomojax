@@ -203,7 +203,7 @@ impl AppState {
             Some(SessionWait::Failed(_)) => format!(
                 "The session on {name} did not start. Start it again once its reason, shown under {name} at the top, is fixed."
             ),
-            None => "Waiting for TomoJAX".into(),
+            None => "Waiting for TomoJAX to start…".into(),
         }
     }
 
@@ -230,37 +230,66 @@ impl AppState {
             .is_some_and(|r| r.capabilities.iter().any(|c| c == "session_startup"))
     }
 
+    /// The connection's state in a sentence that names the computer.
     pub(crate) fn connection_status(&self) -> String {
-        let name = self.remote_project().unwrap_or("the connection");
+        self.connection_words(Some(self.remote_project().unwrap_or("the connection")))
+    }
+
+    /// The connection's state in a sentence, naming the computer only when `name` is given:
+    /// beside the computer's name, as on the Connections page, it goes without.
+    pub(crate) fn connection_words(&self, name: Option<&str>) -> String {
+        let on = name.map(|n| format!(" on {n}")).unwrap_or_default();
+        let to = name.map(|n| format!(" to {n}")).unwrap_or_default();
         match self.session_waiting() {
-            Some(SessionWait::Restarting) => return format!("Restarting the session on {name}…"),
+            Some(SessionWait::Restarting) => return format!("Restarting the session{on}…"),
             Some(SessionWait::Queued(job)) => {
-                return format!("Session waiting in {name}'s queue (job\u{a0}{job})");
+                return format!("Session waiting in the queue{on} (job\u{a0}{job})");
             }
-            Some(SessionWait::Starting) => return format!("Starting TomoJAX on {name}…"),
+            Some(SessionWait::Starting) => return format!("Starting TomoJAX{on}…"),
             Some(SessionWait::Stopped) => {
-                return format!("The session on {name} stopped; the next run starts another");
+                return format!("The session{on} stopped; the next run starts another");
             }
-            Some(SessionWait::Idle) => return format!("Connected to {name}"),
+            Some(SessionWait::Idle) => return format!("Connected{to}"),
             Some(SessionWait::Failed(why)) => {
-                return format!("TomoJAX did not start on {name}: {why}");
+                return format!("TomoJAX did not start{on}: {why}");
             }
             None => {}
         }
         match self.results_folder_needed() {
-            Some(ResultsFolder::Choose) => return format!("Choose a results folder on {name}"),
+            Some(ResultsFolder::Choose) => return format!("Choose a results folder{on}"),
             Some(ResultsFolder::Checking) => {
-                return format!("Checking the results folder on {name}…");
+                return format!("Checking the results folder{on}…");
             }
             Some(ResultsFolder::Unusable) => {
-                return format!("Studio can't use the results folder on {name}");
+                return format!("Studio can't use the results folder{on}");
             }
             None => {}
         }
-        self.engine.owner().map_or_else(
-            || "This computer".into(),
-            |owner| owner.status_text(Instant::now()),
-        )
+        let Some(owner) = self.engine.owner() else {
+            return "This computer".into();
+        };
+        match owner.state() {
+            State::Closed => "Not connected".into(),
+            State::Connecting if !owner.diagnostic().is_empty() => owner.diagnostic().to_owned(),
+            State::Connecting => format!("Connecting{to}…"),
+            State::Connected(_) => format!("Connected{to}"),
+            State::Waiting(at) => format!(
+                "Reconnecting in {} s",
+                at.saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+                    .ceil() as u64
+            ),
+            State::LoginNeeded => match name {
+                Some(name) => format!("{name} needs you to log in"),
+                None => "Needs you to log in".into(),
+            },
+            State::LoggingIn => format!("Logging in{to}…"),
+            State::Blocked => format!("Can't connect{to}"),
+            State::WrongTomojax => match name {
+                Some(name) => format!("{name} needs TomoJAX {}", studio_core::TOMOJAX_VERSION),
+                None => format!("Needs TomoJAX {}", studio_core::TOMOJAX_VERSION),
+            },
+        }
     }
     /// What is wrong with the connection when it needs attention, or that it was lost while
     /// Studio reconnects. A lost connection's last words ("Connection cancelled") are how it
