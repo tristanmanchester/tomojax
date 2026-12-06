@@ -170,9 +170,12 @@ pub fn quick_metadata(path: &Path) -> Result<Option<HeaderMetadata>, String> {
     // leave out. They are found as the worker finds them: at the detector, else
     // the file's only per-frame dataset named `image_key`.
     let frames = projection["n_views"].as_u64().map(|n| n as usize);
-    let image_key = Some(at("instrument/detector/image_key"))
-        .filter(|name| file.link_exists(name))
-        .or_else(|| frames.and_then(|frames| only_per_frame(&file, "image_key", frames)));
+    let image_key = match (at("instrument/detector/image_key"), frames) {
+        (name, _) if file.link_exists(&name) => Some(name),
+        (_, Some(frames)) => only_per_frame(&file, "image_key", frames)
+            .map_err(|error| format!("Cannot look through the file for image keys: {error}"))?,
+        (_, None) => None,
+    };
     let key_found = image_key.is_some();
     let (counts, first_sample, frame_runs) = match &image_key {
         Some(path) => {
@@ -298,17 +301,17 @@ pub fn reads_other_files(path: &Path) -> Result<bool, String> {
 }
 
 /// The path of the file's only dataset named `name` holding one value per frame.
-fn only_per_frame(file: &hdf5::File, name: &str, frames: usize) -> Option<String> {
+fn only_per_frame(file: &hdf5::File, name: &str, frames: usize) -> hdf5::Result<Option<String>> {
     let mut found = Vec::new();
-    let mut groups = vec![file.group("/").ok()?];
+    let mut groups = vec![file.group("/")?];
     while let Some(group) = groups.pop() {
         let mut links = Vec::new();
-        let _ = group.iter_visit_default(|link, info| {
+        group.iter_visit_default(|link, info| {
             if info.link_type == hdf5::LinkType::Hard {
                 links.push(link.to_owned());
             }
             Ok(())
-        });
+        })?;
         for link in links {
             if let Ok(child) = group.group(&link) {
                 groups.push(child);
@@ -320,7 +323,7 @@ fn only_per_frame(file: &hdf5::File, name: &str, frames: usize) -> Option<String
             }
         }
     }
-    (found.len() == 1).then(|| found.remove(0))
+    Ok((found.len() == 1).then(|| found.remove(0)))
 }
 
 pub fn suggested_kind(report: &Value) -> &'static str {

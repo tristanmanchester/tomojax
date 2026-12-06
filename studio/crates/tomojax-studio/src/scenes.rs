@@ -76,17 +76,17 @@ pub const SCENES: &[Scene] = &[
     }),
     ("compare-results", |s| {
         let made = made_results(s);
-        let _ = s.compare_results(made);
+        set_up(s.compare_results(made));
     }),
     ("compare-flip", |s| {
         let made = made_results(s);
-        let _ = s.compare_results(made);
+        set_up(s.compare_results(made));
         s.ui.compare_mode = crate::ui::model::CompareMode::Flip;
         s.ui.compare_flip = 1;
     }),
     ("compare-difference", |s| {
         let made = made_results(s);
-        let _ = s.compare_results(made);
+        set_up(s.compare_results(made));
         s.ui.compare_mode = crate::ui::model::CompareMode::Difference;
     }),
     ("overview", |s| {
@@ -163,7 +163,7 @@ pub const SCENES: &[Scene] = &[
             .and_then(|r| r.steps.iter().find(|step| step.operation == "align"))
             .map(|step| step.id.clone());
         if let Some(align) = align {
-            let _ = s.recipe_edit(crate::app::recipes::RecipeAction::Remove(align));
+            set_up(s.recipe_edit(crate::app::recipes::RecipeAction::Remove(align)));
         }
     }),
     ("recipe-add", |s| {
@@ -244,6 +244,13 @@ pub const SCENES: &[Scene] = &[
 ];
 
 /// The Scans page on the project's scan.
+/// A scene that can't be set up isn't the screen it names, so its capture stops here.
+fn set_up(step: Result<(), String>) {
+    if let Err(error) = step {
+        panic!("The scene couldn't be set up: {error}");
+    }
+}
+
 fn scans(s: &mut AppState) {
     let select = UiAction::SelectAsset {
         id: "scan".into(),
