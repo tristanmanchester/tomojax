@@ -119,8 +119,8 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(error) = &state.model.error {
         result = result.child(error_banner(error));
     }
-    if let Some(failure) = files::failure_banner(state) {
-        result = result.child(failure);
+    if let Some(banner) = files::connection_banner(state) {
+        result = result.child(banner);
     }
     result = result
         .child(body)
