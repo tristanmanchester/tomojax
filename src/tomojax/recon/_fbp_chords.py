@@ -106,6 +106,12 @@ class HorizontalRows(ProjectionSource):
         lo, hi = layout.limits(det, rows)
         x = np.arange(det.nu)
         measured = ((x >= lo[:, None]) & (x < hi[:, None])).astype(np.float32)
+        full_turn = layout.full_parallel_turn and not layout.quarter_turn
+        centers = det.center[0] + (lo + (hi - lo - det.nu) / 2) * det.du
+        if full_turn:
+            for i in np.flatnonzero((hi > lo) & (centers != 0)):
+                a, b = lo.item(i), hi.item(i)
+                measured[i, a:b] = conjugate_weights(b - a, centers.item(i) / det.du)
         coefficients = profiles = None
         if self.extend:
             coefficients = np.zeros((2, len(rows), det.nu), np.float32)
@@ -135,7 +141,7 @@ class HorizontalRows(ProjectionSource):
                 width = b - a
                 if width == 0:
                     continue
-                center = det.center[0] + (a + (width - det.nu) / 2) * det.du
+                center = centers.item(i)
                 chord = replace(det, nu=width, center=(center, det.center[1]))
                 edge = outer_edge(center, full_turn=layout.full_parallel_turn)
                 fits = Continuation(
@@ -150,8 +156,6 @@ class HorizontalRows(ProjectionSource):
                 coefficients[1, i, b - fits.window : b] = high
                 profiles[0, i, det.nu + a - width : det.nu + a] = before
                 profiles[1, i, det.nu + b : det.nu + b + width] = after
-                if edge is not None:
-                    measured[i, a:b] = conjugate_weights(width, center / det.du)
 
         return _Panel(
             _taps(samples, samples.u, raw.nu, 0),
