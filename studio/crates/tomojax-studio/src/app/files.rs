@@ -535,7 +535,7 @@ impl AppState {
                 tx.focus_when_shown("host", true);
             }
             Action::Save => self.save_connection(tx)?,
-            Action::ShowLocal(file) => show_in_folder(&file)?,
+            Action::ShowLocal(file) => tx.reveal_path(&file).map_err(|e| e.to_string())?,
             Action::Remove(false) => self.files.removing = !self.files.removing,
             Action::Remove(true) => self.remove_connection(tx)?,
             Action::Retry => {
@@ -807,21 +807,3 @@ fn outside_source(parent: &WorkerPath, name: &str, source: Option<&WorkerPath>) 
 
 #[cfg(test)]
 mod tests;
-
-/// Show a file in this computer's file manager: selected in Finder, its folder elsewhere.
-fn show_in_folder(file: &Path) -> Result<(), String> {
-    let mut command = if cfg!(target_os = "macos") {
-        let mut open = std::process::Command::new("open");
-        open.arg("-R").arg(file);
-        open
-    } else {
-        let mut open = std::process::Command::new("xdg-open");
-        open.arg(file.parent().unwrap_or(file));
-        open
-    };
-    // The file manager outlives its launcher; a thread reaps the launcher when it exits.
-    command
-        .spawn()
-        .map(|mut child| drop(std::thread::spawn(move || child.wait())))
-        .map_err(|e| format!("Studio couldn't open the folder: {e}"))
-}
