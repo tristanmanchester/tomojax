@@ -249,6 +249,14 @@ class Continuation:
             tails.append(amplitude * ((radius2 - reach) / drop).clip(0.0, 1.0) ** half)
         return tails[0], tails[1]
 
+    def chord_profiles(self, radius2: Host) -> tuple[Host, Host, Host, Host]:
+        """Edge-sample weights and unit-height tails for repeated views of one fitted chord."""
+        basis = np.eye(self.window)
+        low, high = self.amplitudes(np.asarray, basis, basis, radius2)
+        unit = np.ones_like(radius2)
+        before, after = self.tails(np.asarray, unit, unit, radius2)
+        return np.ravel(low), np.ravel(high), np.ravel(before), np.ravel(after)
+
     def continued(
         self, place: Place, rows: Rows, radius2: Rows, *, quadrature: bool = True
     ) -> tuple[Rows, Rows]:

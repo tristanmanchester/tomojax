@@ -85,7 +85,7 @@ def _bands(
     detector: Detector,
     planes: range | None,
     workers: int,
-) -> tuple[list[Band], np.ndarray, bool]:
+) -> tuple[list[Band], np.ndarray, bool, bool]:
     """Output intervals and the union of measured rows contributing to their interpolation."""
     cone = is_cone_beam(geometry)
     poses = host_view_poses(geometry, len(geometry.angles))
@@ -93,9 +93,8 @@ def _bands(
         poses = np.asarray(
             [geometry.pose_matrix(i) for i in range(len(geometry.angles))], np.float32
         )
-    axial = not (cone or getattr(geometry, "detector_roll", 0)) and np.all(
-        poses[:, 2, :3] == [0, 0, 1]
-    )
+    oblique = not np.all(poses[:, 2, :3] == [0, 0, 1])
+    axial = not (cone or getattr(geometry, "detector_roll", 0) or oblique)
     origin = grid_volume_origin(grid)
     depth = 1 if planes and planes.step > 1 else -(-grid.nz // workers)
     if workers > 1:
@@ -124,7 +123,7 @@ def _bands(
         covered[lo:hi] = True
         bands.append((z, stop, slab, lo, hi))
 
-    return bands, np.flatnonzero(covered), bool(axial)
+    return bands, np.flatnonzero(covered), axial, oblique
 
 
 def direct_volume(
@@ -147,7 +146,7 @@ def direct_volume(
         from ._fourier_devices import device_volume
 
         volume = device_volume(geometry, grid, detector, data, cfg, out, workers, planes)
-        _, rows, _ = _bands(geometry, grid, detector, planes, len(workers))
+        _, rows, _, _ = _bands(geometry, grid, detector, planes, len(workers))
         record: dict[str, object] = {
             "host_slabs": True,
             "backend": "cupy",
@@ -201,17 +200,56 @@ def _scheduled_volume(
     count = max(1, len(workers))
     primary = workers[0] if workers else None
     cone = is_cone_beam(geometry)
-    if planes is None and (count == 1 or cone):
-        if cone and cfg.method == "fbp" and len(workers) > 1:
-            cfg = replace(cfg, devices=workers)
+    if planes is not None or (count > 1 and not cone):
+        bands, rows, axial, oblique = _bands(geometry, grid, detector, planes, count)
+        output = validate_host_arrays(data, out, grid.shape, device_input=True)
+        if not (
+            cfg.method == "fbp"
+            and not cone
+            and oblique
+            and isinstance(data, ProjectionSource | np.ndarray)
+        ):
+            return _run_bands(
+                geometry,
+                detector,
+                data,
+                cfg,
+                output,
+                grid,
+                planes,
+                workers,
+                bands,
+                rows,
+                axial=axial,
+            )
+        # Oblique parallel FBP filters the full panel. Share its views for one common slab.
+        out = output
+    if cfg.method == "fbp" and count > 1:
+        cfg = replace(cfg, devices=workers)
+        if out is None:
             out = validate_host_arrays(data, out, grid.shape, device_input=True)
-        with _placement(primary, cfg):
-            volume, info = _solve(geometry, grid, detector, data, cfg, out)
-        info["truncation"] = truncation_record(geometry, detector, data)
-        return volume, info
+    with _placement(primary, cfg):
+        volume, info = _solve(geometry, grid, detector, data, cfg, out)
+    info["truncation"] = truncation_record(geometry, detector, data)
+    return volume, info
 
-    output = validate_host_arrays(data, out, grid.shape, device_input=True)
-    bands, rows, axial = _bands(geometry, grid, detector, planes, count)
+
+def _run_bands(
+    geometry: ScanGeometry,
+    detector: Detector,
+    data: Samples,
+    cfg: FBPConfig | FourierConfig,
+    output: HostStack,
+    grid: Grid,
+    planes: range | None,
+    workers: tuple[Device, ...],
+    bands: list[Band],
+    rows: np.ndarray,
+    *,
+    axial: bool,
+) -> tuple[HostStack, dict[str, object]]:
+    """Schedule disjoint detector or output bands and checkpoint completed groups."""
+    count = max(1, len(workers))
 
     def solve(index: int) -> dict[str, object]:
         z, stop, slab, lo, hi = bands[index]

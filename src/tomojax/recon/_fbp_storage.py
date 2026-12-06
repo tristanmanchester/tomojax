@@ -208,6 +208,5 @@ def _host_fbp(
     from .fbp_host import FBPHostConfig, fbp_into
 
     host = FBPHostConfig(fbp=cfg)
-    # Slabs are not shared among devices; the first selected one does the work.
     with first_device(cfg):
         return fbp_into(geometry, grid, detector, projections, config=host, out=out)

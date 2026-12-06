@@ -174,7 +174,19 @@ class ChordSample:
                 edge_slopes=group[0].samples.edge_slopes,
             )
             views = group[0].views
-            blocks = [samples.read(data, first, views[i : i + 4]) for i in range(0, len(views), 4)]
+            if isinstance(data, ProjectionSource):
+                # Correct each native window once for all taps of the sampled chords.
+                lo = min(c.native[0] for c in group) - first
+                hi = max(c.native[1] for c in group) - first
+                batch = max(1, (64 << 20) // (4 * (hi - lo) * data.shape[2]))
+                blocks = [
+                    samples.read(data.views(views[i : i + batch], lo, hi), first + lo)
+                    for i in range(0, len(views), batch)
+                ]
+            else:
+                blocks = [
+                    samples.read(data, first, views[i : i + 4]) for i in range(0, len(views), 4)
+                ]
             values = np.concatenate(blocks)
             at = 0
             for chord in group:

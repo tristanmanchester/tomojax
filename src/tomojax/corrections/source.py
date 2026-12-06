@@ -206,14 +206,16 @@ class _RowFits:
 
     def restore(self, first: int, stop: int) -> None:
         if self.store is not None and any(i not in self.rows for i in range(first, stop)):
-            with self.locks[first]:
-                for i, data in self.store.read(first, stop).items():
+            # A committed row is immutable. Overlapping readers can restore it independently.
+            for i, data in self.store.read(first, stop).items():
+                if i not in self.rows:
                     self.rows[i] = _row_fit(fit_store.unpack(data, object))
 
     def device(self, views: ViewIDs, first: int, stop: int) -> jax.Array:
         with ExitStack() as locked:
             for i in range(first, stop):
-                _ = locked.enter_context(self.locks[i])
+                if i not in self.rows:
+                    _ = locked.enter_context(self.locks[i])
             self.restore(first, stop)
             cached = [i in self.rows for i in range(first, stop)]
             if any(cached) and not all(cached):
@@ -240,18 +242,20 @@ class _RowFits:
                 )
                 fit = self.step.fit(data)
                 saved: Fit = jax.device_get(fit)
-                for i in range(first, stop):
-                    self.rows[i] = jax.tree.map(lambda x, i=i: x[i - first], saved)
+                learned = {
+                    i: jax.tree.map(lambda x, i=i: x[i - first], saved) for i in range(first, stop)
+                }
                 if self.store is not None:
                     previous = self.store.save(
-                        (i, fit_store.pack(self.rows[i])) for i in range(first, stop)
+                        (i, fit_store.pack(learned[i])) for i in range(first, stop)
                     )
                     if previous:
                         for i, data_bytes in previous.items():
-                            self.rows[i] = _row_fit(fit_store.unpack(data_bytes, object))
+                            learned[i] = _row_fit(fit_store.unpack(data_bytes, object))
                         fit = jax.tree.map(
-                            lambda *x: np.stack(x), *(self.rows[i] for i in range(first, stop))
+                            lambda *x: np.stack(x), *(learned[i] for i in range(first, stop))
                         )
+                self.rows.update(learned)
                 if not all_views:
                     data = data[views]
             return self.step.apply_fit(data, fit)
@@ -259,11 +263,17 @@ class _RowFits:
     def read(self, views: ViewIDs, first: int, stop: int) -> np.ndarray:
         if not len(views) or stop == first:
             return np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
-        if stop - first <= self.depth:
+        depth = self.depth
+        if len(views) < len(self.source) and stop - first > depth:
+            self.restore(first, stop)
+            if all(row in self.rows for row in range(first, stop)):
+                # Only the selected views are needed once the row fit is known.
+                depth = slab_rows(len(views), stop - first, self.source.shape[2], 1)
+        if stop - first <= depth:
             return np.asarray(self.device(views, first, stop))
         result = np.empty((len(views), stop - first, self.source.shape[2]), np.float32)
-        for lo in range(first, stop, self.depth):
-            hi = min(stop, lo + self.depth)
+        for lo in range(first, stop, depth):
+            hi = min(stop, lo + depth)
             result[:, lo - first : hi - first] = self.device(views, lo, hi)
         return result
 

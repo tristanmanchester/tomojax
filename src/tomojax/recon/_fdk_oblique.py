@@ -316,15 +316,11 @@ class FilteredChords:
                 if fit is None or radius is None:
                     continue
                 left, right = lo.item(r), hi.item(r)
-                basis = np.eye(fit.window)
-                low, high = fit.amplitudes(np.asarray, basis, basis, radius)
-                coeff[0, r, left : left + fit.window] = low.ravel()
-                coeff[1, r, right - fit.window : right] = high.ravel()
-                low, high = fit.tails(
-                    np.asarray, np.ones_like(radius), np.ones_like(radius), radius
-                )
-                tails[0, r, pad + left - fit.pad : pad + left] = low.ravel()
-                tails[1, r, pad + right : pad + right + fit.pad] = high.ravel()
+                low, high, before, after = fit.chord_profiles(radius)
+                coeff[0, r, left : left + fit.window] = low
+                coeff[1, r, right - fit.window : right] = high
+                tails[0, r, pad + left - fit.pad : pad + left] = before
+                tails[1, r, pad + right : pad + right + fit.pad] = after
             arrays.extend((coeff, tails))
         return tuple(upload_host(np.asarray(a, np.float32), device) for a in arrays)
 
