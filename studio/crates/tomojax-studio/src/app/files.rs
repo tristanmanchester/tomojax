@@ -63,6 +63,8 @@ pub(crate) struct FilePanel {
     pub path: TextEdit,
     pub listing: Option<Listing>,
     pub selected: Option<(WorkerPath, u64)>,
+    /// The files picked to add as scans, in the order picked; each click adds or drops one.
+    pub picked: Vec<WorkerPath>,
     /// The members of the selected HDF5 file that could not be opened, each with why.
     pub unreadable: Option<(WorkerPath, std::collections::BTreeMap<String, String>)>,
     /// How the last copy between the computers went, with the file it made on this computer.
@@ -131,6 +133,7 @@ impl Default for FilePanel {
             path: Default::default(),
             listing: None,
             selected: None,
+            picked: Vec::new(),
             unreadable: None,
             transfer: None,
             loading: false,
@@ -156,6 +159,7 @@ impl FilePanel {
         self.transfer = None;
         self.listing = None;
         self.selected = None;
+        self.picked.clear();
         self.loading = false;
         self.revision += 1;
     }
@@ -189,6 +193,8 @@ pub enum Action {
     Connections(bool),
     NewConnection,
     CreateProject,
+    /// Pick the new project's results folder on this computer with the system's folder dialog.
+    ChooseProjectFolder,
     Setup(SetupAction),
     Choose(Option<String>),
     Edit(Option<String>),
@@ -323,6 +329,7 @@ impl AppState {
         self.files.loading = true;
         self.files.selected = None;
         if !append {
+            self.files.picked.clear();
             self.files.listing = None;
         }
         self.spawn_local(None, move |_| {
@@ -334,6 +341,15 @@ impl AppState {
     fn select_file(&mut self, path: WorkerPath, size: u64) {
         self.files.selected = Some((path.clone(), size));
         self.files.unreadable = None;
+        // Adding scans takes several: a click picks a file, a second click drops it.
+        if matches!(self.files.panel, Panel::Browser(Purpose::Import)) {
+            if let Some(at) = self.files.picked.iter().position(|p| *p == path) {
+                self.files.picked.remove(at);
+                self.files.selected = None;
+                return;
+            }
+            self.files.picked.push(path.clone());
+        }
         let adding = matches!(
             self.files.panel,
             Panel::Browser(Purpose::FirstScan | Purpose::Import)
@@ -502,6 +518,7 @@ impl AppState {
                 }
             }
             Action::CreateProject if self.files.editing_project => self.save_project_settings()?,
+            Action::ChooseProjectFolder => Self::choose_project_folder(tx),
             Action::CreateProject => {
                 self.create_from_dialog()?;
                 // A new project's first step is adding a scan; focus waits on that button.
@@ -623,7 +640,13 @@ impl AppState {
         if self.files.creating {
             if self.files.new_connection != connection {
                 self.files.new_connection = connection;
-                self.files.results_path = TextEdit::new(self.default_results_folder());
+                // A connection's saved folder fills the field; on this computer the field stays
+                // blank and its placeholder follows the project name.
+                self.files.results_path = if self.files.new_connection.is_some() {
+                    TextEdit::new(self.default_results_folder())
+                } else {
+                    TextEdit::default()
+                };
             }
             self.files.panel = Panel::Connections;
         } else if self.data_offline()

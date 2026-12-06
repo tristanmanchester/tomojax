@@ -12,7 +12,11 @@ impl AppState {
         let list = self.files.listing.as_ref().ok_or("Choose a folder")?;
         // A path typed but not yet opened is where the person means: open it first.
         let typed = self.files.path.text.trim();
-        if self.files.selected.is_none() && !typed.is_empty() && typed != list.path.to_string() {
+        if self.files.selected.is_none()
+            && self.files.picked.is_empty()
+            && !typed.is_empty()
+            && typed != list.path.to_string()
+        {
             let typed = typed.into();
             return self.list_folder(Some(typed), None);
         }
@@ -55,6 +59,15 @@ impl AppState {
                 }
                 self.claim_results(files, path, doc.name.clone(), doc.id.clone(), false);
                 return Ok(());
+            }
+            Purpose::Import if !self.files.picked.is_empty() => {
+                let picked = std::mem::take(&mut self.files.picked);
+                self.import_selected(
+                    picked
+                        .into_iter()
+                        .map(|file| (file.lexical().into(), false))
+                        .collect(),
+                )
             }
             Purpose::Import => self.import_selected(vec![(path.lexical().into(), folder)]),
             Purpose::Series => {

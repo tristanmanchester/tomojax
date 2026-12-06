@@ -98,7 +98,7 @@ pub fn view(state: &AppState) -> El {
             let title = match purpose {
                 Purpose::Results => "Where should this project save results?",
                 Purpose::FirstScan => "Choose the first scan",
-                Purpose::Import => "Import a scan",
+                Purpose::Import => "Add scans",
                 Purpose::Series => "Add a folder as a series",
                 Purpose::Folder => "Import an acquisition folder",
                 Purpose::Relink(..) => "Find the scan's file",
@@ -355,7 +355,8 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
         content = content.child(warning);
     }
     content = content.child(separator());
-    content = file_rows(content, list, selected);
+    let adding = matches!(purpose, Purpose::FirstScan | Purpose::Import);
+    content = file_rows(content, list, selected, &panel.picked, adding);
     if list.after.is_some() {
         content = content.child(action(
             "more-files",
@@ -368,10 +369,13 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     content
 }
 
+/// The folder's entries. While `adding` scans, files that are not scans read quieter.
 fn file_rows(
     mut content: El,
     list: &crate::protocol::Listing,
     selected: Option<&(studio_core::worker_path::WorkerPath, u64)>,
+    picked: &[studio_core::worker_path::WorkerPath],
+    adding: bool,
 ) -> El {
     // Hidden files and folders stay out of the way; a typed path still opens one.
     let shown = list
@@ -385,7 +389,7 @@ fn file_rows(
             list.path.clone()
         };
         let open = item.kind == "directory" || item.kind == "symlink";
-        let chosen = selected.is_some_and(|(p, _)| p == &path);
+        let chosen = picked.contains(&path) || selected.is_some_and(|(p, _)| p == &path);
         let act = if open {
             Action::List(Some(path))
         } else {
@@ -441,7 +445,20 @@ fn file_rows(
                     // Plain files carry no glyph, so folders and scans stand out.
                     el().size(15., 15.)
                 })
-                .child(strong(&item.name, 12., ink()).grow(1.).min_w(0.).truncate())
+                .child(
+                    strong(
+                        &item.name,
+                        12.,
+                        if adding && !open && !scan {
+                            muted()
+                        } else {
+                            ink()
+                        },
+                    )
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate(),
+                )
                 .child(number(detail, 12., muted())),
         );
     }
@@ -605,11 +622,12 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     let panel = &state.files;
     let selected = panel.selected.as_ref();
     let enabled = !panel.loading;
-    // Import takes the chosen file or folder, or with nothing chosen the folder shown.
-    let import = selected.map_or_else(
-        || "Import this folder".to_owned(),
-        |(path, _)| format!("Import {}", path.name()),
-    );
+    // Adding takes the files picked, or with none picked the folder shown.
+    let import = match panel.picked.as_slice() {
+        [] => "Add this folder".to_owned(),
+        [one] => format!("Add {}", one.name()),
+        many => format!("Add {} scans", many.len()),
+    };
     let accept = match purpose {
         Purpose::Results | Purpose::Export { .. } => Some("Use this folder"),
         Purpose::Series => Some("Add series"),
@@ -624,7 +642,7 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     if let Some(accept) = accept {
         // Importing the folder on screen is a choice to make, not the default: it leads only
         // once something in it is chosen.
-        let lead = *purpose != Purpose::Import || selected.is_some();
+        let lead = *purpose != Purpose::Import || !panel.picked.is_empty();
         actions = actions.child(action(
             "choose-worker-path",
             accept,

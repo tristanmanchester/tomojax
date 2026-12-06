@@ -42,14 +42,7 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
                 .child(label("Where the data lives and jobs run", 11., muted()))
                 .child(locations),
         )
-        .child(field_hint(
-            "project-results",
-            &panel.results_path,
-            &format!("Results folder on {machine}"),
-            "",
-            hint,
-            |s| &mut s.files.results_path,
-        ));
+        .child(results_field(state, machine, hint));
     if let Some(note) = note {
         form = form.child(info_note(note));
     }
@@ -81,11 +74,54 @@ pub(in crate::ui) fn dialog(state: &AppState) -> El {
                         submit,
                         true,
                         !panel.project_name.text.trim().is_empty()
-                            && !panel.results_path.text.trim().is_empty(),
+                            && !(panel.results_path.text.trim().is_empty()
+                                && (panel.new_connection.is_some()
+                                    || state.default_results_folder().is_empty())),
                         Action::CreateProject,
                     )),
             ),
         )
+}
+
+/// The results folder field. A blank field on this computer stands for a folder named after the
+/// project, which the placeholder shows; Choose… opens the system's folder dialog.
+fn results_field(state: &AppState, machine: &str, hint: &str) -> El {
+    let panel = &state.files;
+    let local = panel.new_connection.is_none();
+    let suggested = if local && !panel.editing_project {
+        state.default_results_folder()
+    } else {
+        String::new()
+    };
+    let placeholder = if suggested.is_empty() {
+        hint.to_owned()
+    } else {
+        suggested
+    };
+    let title = format!("Results folder on {machine}");
+    let field = field_hint(
+        "project-results",
+        &panel.results_path,
+        &title,
+        "",
+        &placeholder,
+        |s| &mut s.files.results_path,
+    );
+    if !local {
+        return field;
+    }
+    row()
+        .gap(8.)
+        .items_end()
+        .w_full()
+        .child(field.grow(1.).min_w(0.))
+        .child(action(
+            "choose-project-folder",
+            "Choose…",
+            false,
+            true,
+            Action::ChooseProjectFolder,
+        ))
 }
 
 /// The dialog's words for making a project, or for changing the open one.

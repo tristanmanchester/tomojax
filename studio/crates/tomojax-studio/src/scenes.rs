@@ -34,6 +34,8 @@ pub const SCENES: &[Scene] = &[
     ("new-project", |s| {
         s.files.creating = true;
         s.files.panel = crate::app::files::Panel::Connections;
+        // A typed name shows the results folder a blank field stands for.
+        s.files.project_name = rune::TextEdit::new("Walnut");
     }),
     ("scans", |s| scans(s)),
     ("scans-recipe", |s| {
