@@ -71,6 +71,11 @@ impl AppState {
             .iter()
             .find(|s| &s.id == id)
     }
+    /// The active series with the latest run of each of its members.
+    fn active_series_runs(&self) -> Option<(&Series, Vec<Option<&project::Job>>)> {
+        let series = self.active_series()?;
+        Some((series, series.runs(&self.project.as_ref()?.document)))
+    }
     pub(crate) fn show_series(&mut self, id: &str) {
         self.ui.workspace = Workspace::Scans;
         self.series = SeriesView {
@@ -196,14 +201,11 @@ impl AppState {
     }
 
     pub(crate) fn choose_series_scan(&mut self, index: usize, shift: bool) {
-        let Some(series) = self.active_series() else {
-            return;
-        };
-        let Some(project) = self.project.as_ref() else {
+        let Some((series, runs)) = self.active_series_runs() else {
             return;
         };
         let total = series.members.len();
-        let mut visible = self.series.visible(series, &series.runs(&project.document));
+        let mut visible = self.series.visible(series, &runs);
         if !visible.contains(&index) {
             self.series.reviewing = false;
             visible = (0..total).collect();
@@ -224,16 +226,10 @@ impl AppState {
     }
 
     pub(crate) fn review_next(&mut self) {
-        let Some(series) = self.active_series() else {
+        let Some((series, runs)) = self.active_series_runs() else {
             return;
         };
-        let Some(project) = self.project.as_ref() else {
-            return;
-        };
-        let next = series
-            .review(&series.runs(&project.document))
-            .first()
-            .map(|c| c.index);
+        let next = series.review(&runs).first().map(|c| c.index);
         self.series.reviewing = next.is_some();
         self.series.page = 0;
         if let Some(index) = next {
@@ -243,17 +239,10 @@ impl AppState {
 
     /// The scan after (or before) the shown one among those that need a look, round the end.
     pub(crate) fn review_step(&mut self, forward: bool) {
-        let Some(series) = self.active_series() else {
+        let Some((series, runs)) = self.active_series_runs() else {
             return;
         };
-        let Some(project) = self.project.as_ref() else {
-            return;
-        };
-        let review: Vec<usize> = series
-            .review(&series.runs(&project.document))
-            .iter()
-            .map(|c| c.index)
-            .collect();
+        let review: Vec<usize> = series.review(&runs).iter().map(|c| c.index).collect();
         let at = review.iter().position(|&i| i == self.series.anchor);
         let next = match (at, forward) {
             (None, _) => review.first(),
@@ -330,16 +319,13 @@ impl AppState {
     }
 
     pub(crate) fn changed_scans(&self) -> Vec<String> {
-        let Some(series) = self.active_series() else {
-            return vec![];
-        };
-        let Some(project) = self.project.as_ref() else {
+        let Some((series, runs)) = self.active_series_runs() else {
             return vec![];
         };
         series
             .members
             .iter()
-            .zip(series.runs(&project.document))
+            .zip(runs)
             .filter_map(|(m, run)| {
                 if m.excluded || run.is_some_and(|j| j.status.active()) {
                     return None;
@@ -473,13 +459,10 @@ impl AppState {
         if !self.model.backend.ready || self.local_job("series-thumbnail") {
             return;
         }
-        let Some(series) = self.active_series() else {
+        let (Some((series, runs)), Some(project)) = (self.active_series_runs(), &self.project)
+        else {
             return;
         };
-        let Some(project) = self.project.as_ref() else {
-            return;
-        };
-        let runs = series.runs(&project.document);
         let indices = self.series.visible(series, &runs);
         let sinogram = self.series.sinogram;
         let next = indices
