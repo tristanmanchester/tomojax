@@ -70,6 +70,14 @@ class Parameters:
         self.local_size = self.n * self.nlocal
         self.size = self.local_size + self.nglobal
 
+    def starting_state(self, center: float) -> np.ndarray | None:
+        """Start the shared center coordinate at its measured correction, in native pixels."""
+        if "center_u" not in self.globals:
+            return None
+        state = np.zeros(self.size, np.float64)
+        state[self.local_size] = center
+        return state
+
     def expand(self, state: jax.Array | np.ndarray) -> jax.Array:
         """Broadcast the shared border into ``(views, columns)`` projector rows."""
         state = jnp.asarray(state).reshape(self.size)

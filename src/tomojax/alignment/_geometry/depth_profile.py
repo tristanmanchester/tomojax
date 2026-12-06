@@ -1,0 +1,107 @@
+"""Axial distributions of texture measured on a tilted parallel-ray orbit."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.ndimage import map_coordinates
+from scipy.signal.windows import tukey
+
+# Quadrature over the measured transverse spectrum, stratified by its power.
+SPECTRAL_SAMPLES = 192
+PATCH_SIDE = 144
+
+
+@dataclass(frozen=True)
+class PatchSpectrum:
+    """Fourier coefficients in sample-plane coordinates, one spectrum per measured view."""
+
+    frequency: np.ndarray
+    values: np.ndarray
+    power: np.ndarray
+
+    @classmethod
+    def measure(
+        cls,
+        frames: np.ndarray,
+        panel: np.ndarray,
+        v_over_u: float,
+        center: np.ndarray,
+        width: float,
+    ) -> PatchSpectrum:
+        """Rectify the same patch of the nominal plane onto each physical detector."""
+        count, rows, columns = frames.shape
+        side = 2 * max(1, min(PATCH_SIDE // 2, int(width) // 2))
+        y, x = np.mgrid[:side, :side] - (side - 1) / 2
+        xy = np.stack((x + center[0], y + center[1])).reshape(2, -1)
+        taper = tukey(side, 0.5)
+        window = taper[:, None] * taper
+        norm = window.sum()
+        ky, kx = np.meshgrid(np.fft.fftfreq(side), np.fft.rfftfreq(side), indexing="ij")
+        radius = np.hypot(kx, ky)
+        # Exclude the window's central lobe and frequencies lost to rectification.
+        resolved = (radius >= 2 / side) & (radius < 0.35)
+        values = np.empty((count, np.count_nonzero(resolved)), np.complex64)
+        for i, (frame, pose) in enumerate(zip(frames, panel, strict=True)):
+            u, v = pose[:, :2] @ xy + pose[:, 3:4]
+            sample = map_coordinates(
+                frame, [v / v_over_u + (rows - 1) / 2, u + (columns - 1) / 2], order=1
+            ).reshape(side, side)
+            values[i] = np.fft.rfft2((sample - np.sum(sample * window) / norm) * window)[resolved]
+        return cls(
+            np.column_stack((kx[resolved], ky[resolved])), values, np.mean(abs(values) ** 2, axis=0)
+        )
+
+    def bounds(self, slopes: np.ndarray, span: float) -> np.ndarray:
+        """Enclose 98% of the measured axial power, in survey detector pixels.
+
+        A transverse frequency k observes the axial frequency q = k · B at ray
+        slope B. A translation changes its phase. Its magnitude still measures
+        the spread in depth. Estimate that spread independently on the two
+        angular branches and place it at the peak of their coherent sum.
+        """
+        cdf = np.cumsum(self.power, dtype=np.float64)
+        if not len(cdf) or cdf[-1] == 0:
+            return np.array([-span, span]) / 2
+        samples = (np.arange(SPECTRAL_SAMPLES) + 0.5) * cdf[-1] / SPECTRAL_SAMPLES
+        modes, counts = np.unique(np.searchsorted(cdf, samples), return_counts=True)
+        k = self.frequency[modes]
+        q = slopes @ k.T
+        step = 1.0 / max(1.0, np.max(abs(q)) / 0.49)
+        # The survey measures a finite axial field. Its outer half estimates background.
+        nz = 1 << max(1, int(np.ceil(np.log2(2 * span / step))))
+        fq = np.fft.fftshift(np.fft.fftfreq(nz, step))
+        z = (np.arange(nz) - nz // 2) * step
+        field = np.flatnonzero(abs(z) < span / 2)
+        curve = np.zeros(nz)
+        branch = slopes[:, 1, None] * k[:, 0] - slopes[:, 0, None] * k[:, 1]
+        for j, mode in enumerate(modes):
+            plus = np.flatnonzero(branch[:, j] >= 0)
+            minus = np.flatnonzero(branch[:, j] < 0)
+            if min(len(plus), len(minus)) < 2:
+                continue
+            axial = q[:, j]
+            low = max(axial[plus].min(), axial[minus].min())
+            high = min(axial[plus].max(), axial[minus].max())
+            use = np.flatnonzero((fq > low) & (fq < high))
+            if len(use) < 3:
+                continue
+            window = np.sin(np.pi * (fq[use] - low) / (high - low))
+            focus = np.zeros(nz, np.complex128)
+            magnitudes = []
+            for group in (plus, minus):
+                take = group[np.argsort(axial[group])]
+                coefficient = np.interp(fq[use], axial[take], self.values[take, mode])
+                spectrum = np.zeros(nz, np.complex128)
+                spectrum[use] = coefficient * window
+                focus += np.fft.fftshift(np.fft.ifft(spectrum))
+                spectrum[use] = abs(coefficient) * window
+                magnitudes.append(np.fft.fftshift(np.fft.ifft(spectrum)))
+            center = field[np.argmax(abs(focus[field]))] - nz // 2
+            shared = (magnitudes[0] * magnitudes[1].conj()).real
+            curve += (counts[j] / float(self.power[mode])) * np.roll(shared, center)
+        power = np.maximum(0, curve[field] - np.median(curve[abs(z) >= span / 2]))
+        if not power.any():
+            return np.array([-span, span]) / 2
+        return np.interp([0.01, 0.99], np.cumsum(power) / power.sum(), z[field])

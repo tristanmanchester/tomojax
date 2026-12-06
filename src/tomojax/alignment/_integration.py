@@ -9,6 +9,7 @@ import numpy as np
 from tomojax.alignment._geometry.center_focus import angular_focus
 from tomojax.alignment._geometry.center_registration import paired_center
 from tomojax.alignment._geometry.detector_center import CenterSelection, opposite_samples
+from tomojax.alignment._geometry.fit_support import FitSupport, measure_support, survey_orbit
 from tomojax.alignment._joint._disturbance import disturbed_report
 from tomojax.alignment._joint._fit import FitSchedule, fit_poses, fit_schedule
 from tomojax.alignment._joint._parameters import parse_fit
@@ -19,7 +20,10 @@ from tomojax.geometry import ParallelGeometry
 if TYPE_CHECKING:
     import jax
 
+    from tomojax.alignment._joint import _fit
     from tomojax.geometry import ScanGeometry
+
+    FitRecord = _fit.FitRecord
 
 
 def acquisition_segments(
@@ -80,6 +84,7 @@ def cone_frames(geometry: ScanGeometry) -> np.ndarray | None:
 __all__ = [
     "CenterSelection",
     "FitSchedule",
+    "FitSupport",
     "acquisition_segments",
     "angular_focus",
     "cone_frames",
@@ -87,7 +92,9 @@ __all__ = [
     "fit_poses",
     "fit_schedule",
     "initial_center_change",
+    "measure_support",
     "opposite_samples",
     "parse_fit",
+    "survey_orbit",
     "trajectory_positions",
 ]

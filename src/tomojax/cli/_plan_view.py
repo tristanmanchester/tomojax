@@ -99,6 +99,10 @@ def plan_lines(scan: tj.Scan, work: Work, placement: Placement) -> list[tuple[st
     rows = [("method", "joint image and geometry fit")]
     if work.grid is not None:
         rows.append(("grid", grid_text(work.grid, unit)))
+    if work.survey:
+        rows.append(
+            ("working grid", "estimated below, measured from the projections during the fit")
+        )
     for level in work.schedule.levels:
         budget = level.budget
         rows.append(

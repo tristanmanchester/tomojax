@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import math
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
 from tomojax._parameters import method_fit
-from tomojax._scan.model import Reconstruction, describe, rebuild, record_of, with_grid
+from tomojax._scan.model import Reconstruction, rebuild, record_of, with_grid
 from tomojax._workflow.planning import require_geometry, resolve_grid
 from tomojax.alignment._integration import (
     CenterSelection,
@@ -17,7 +18,9 @@ from tomojax.alignment._integration import (
     disturbed_report,
     fit_poses,
     initial_center_change,
+    measure_support,
     opposite_samples,
+    survey_orbit,
     trajectory_positions,
 )
 from tomojax.backends.api import is_oom_error
@@ -26,12 +29,14 @@ from tomojax.geometry import stack_view_poses
 from tomojax.progress import warn
 
 if TYPE_CHECKING:
+    import jax
+
     from tomojax._parameters import Fit, RegionName
     from tomojax._scan.model import Alignment, Scan
     from tomojax._workflow.field_of_view import Cylinder
     from tomojax._workflow.region import RegionEstimate
     from tomojax.alignment import AlignConfig
-    from tomojax.alignment._integration import FitSchedule
+    from tomojax.alignment._integration import FitRecord, FitSchedule, FitSupport
     from tomojax.geometry import Grid
 
 
@@ -66,45 +71,67 @@ def interpolate_updates(
     return fitted
 
 
-def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
-    """Jointly fit one image and the selected global and per-view parameters."""
-    from tomojax._workflow.calibration import publish_calibration
+def _survey_size(scan: Scan, views: int) -> tuple[int, int]:
+    detector = scan.detector
+    factor = min(detector.nu, detector.nv, max(1, math.ceil(max(detector.nu, detector.nv) / 384)))
+    return min(views, 96), factor
 
+
+def _survey(scan: Scan, poses: np.ndarray, roll: float, config: AlignConfig) -> FitSupport | None:
+    """Read an angular sample, keeping only the survey resolution in host memory."""
+    from tomojax._scan.model import binned_geometry
+    from tomojax.core.array_ops import mean_detector_pixels
+    from tomojax.progress import check_canceled
+
+    count, factor = _survey_size(scan, len(poses))
+    indices = np.arange(count) * len(poses) // count
+    detector = scan.detector
+    survey = binned_geometry(scan.geometry, factor).detector
+    frames = np.empty((count, survey.nv, survey.nu), np.float32)
+    for k, view in enumerate(indices):
+        check_canceled()
+        image = np.asarray(scan.projections[int(view)], dtype=np.float32)
+        frames[k] = mean_detector_pixels(image[None], factor)[0]
+    return measure_support(
+        frames,
+        poses[indices],
+        survey,
+        detector,
+        scan.grid,
+        roll,
+        config.resolution,
+        config.max_voxels,
+    )
+
+
+def _fit_kept(
+    scan: Scan, plan: JointSelection, motion_at: np.ndarray | None, segments: np.ndarray
+) -> tuple[jax.Array, Grid, np.ndarray | None, FitRecord, FitSupport | None]:
+    """Solve on the retained views and the support chosen for those observations."""
     grid = plan.grid
-    if grid is not None:
-        scan = with_grid(scan, grid)
-    original = scan
-    frames = plan.frames
-    segments = acquisition_segments(scan.geometry, scan.view_positions)
-    kept = plan.kept if plan.kept is not None else np.arange(len(segments))
-    motion_at = scan.view_positions
-    if plan.kept is not None:
-        # A gap can hide a clock reset when the next retained timestamp is larger.
-        clocks = acquisition_segments(scan.geometry, motion_at, separate_orbits=False)
-        scan = scan.selected(kept)
-        motion_at = trajectory_positions(scan.view_positions, clocks[kept])
-    views = len(scan.angles)
-    native = (scan.detector.du, scan.detector.dv)
-    _, metadata, _, _ = describe(scan.geometry)
     initial_center = (
         initial_center_change(scan.geometry, scan.projections, scan.view_positions)
         if "center" in plan.fit
         else 0.0
     )
+    poses = np.asarray(stack_view_poses(scan.geometry, len(scan.angles)), np.float64)
+    roll = float(getattr(scan.geometry, "detector_roll", 0.0))
+    support = _survey(scan, poses, roll, plan.config) if plan.survey else None
     try:
         volume, working, fitted, record = fit_poses(
             scan.projections,
-            np.asarray(stack_view_poses(scan.geometry, views), np.float64),
-            scan.grid,
+            poses,
+            support.grid if support is not None else scan.grid,
             scan.detector,
             fit=plan.fit,
             initial_center=initial_center,
-            keep_grid=grid is not None,
-            frames=frames,
-            detector_roll=float(cast("float", metadata.get("detector_roll", 0.0))),
+            keep_grid=grid is not None or support is not None,
+            frames=plan.frames,
+            detector_roll=roll,
             view_positions=motion_at,
-            disturbance_positions=trajectory_positions(scan.view_positions, segments[kept]),
-            schedule=plan.schedule,
+            disturbance_positions=trajectory_positions(scan.view_positions, segments),
+            schedule=plan.schedule if support is None else None,
+            depth_reference=support.reference if support is not None else None,
             config=plan.config,
         )
     except Exception as exc:
@@ -115,6 +142,27 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
             "was given: an explicit grid= is used as given, at its full resolution. Omit grid= "
             "to let the fit bound its own working scale."
         ) from exc
+    return volume, working, fitted, record, support
+
+
+def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
+    """Jointly fit one image and the selected global and per-view parameters."""
+    from tomojax._workflow.calibration import publish_calibration
+
+    grid = plan.grid
+    if grid is not None:
+        scan = with_grid(scan, grid)
+    original = scan
+    segments = acquisition_segments(scan.geometry, scan.view_positions)
+    kept = plan.kept if plan.kept is not None else np.arange(len(segments))
+    motion_at = scan.view_positions
+    if plan.kept is not None:
+        # A gap can hide a clock reset when the next retained timestamp is larger.
+        clocks = acquisition_segments(scan.geometry, motion_at, separate_orbits=False)
+        scan = scan.selected(kept)
+        motion_at = trajectory_positions(scan.view_positions, clocks[kept])
+    volume, working, fitted, record, support = _fit_kept(scan, plan, motion_at, segments[kept])
+    native = (scan.detector.du, scan.detector.dv)
     changes = record["calibration"]
     if plan.kept is not None:
         if fitted is not None:
@@ -126,6 +174,18 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
     corrected, values = publish_calibration(original, fitted, changes, native_pixel_size=native)
     calibration = {name: {"value": values[name], "change": changes[name]} for name in changes}
     info = {**record, "method": "joint_volume_pose", "calibration": calibration}
+    if support is not None and "translations" in plan.fit:
+        reference = support.reference
+        if len(reference.shears):
+            cast("list[str]", record["report"]["advisories"]).append(
+                "Layer depth and a periodic detector shift can explain the same projections. "
+                "The fit uses motion at other angular frequencies as its shift reference."
+            )
+        info["depth_reference"] = {
+            "unresolved_shears": len(reference.shears),
+            "motion_uncertainty_px": reference.motion_sd.tolist(),
+            "axis_weights": reference.axis_weights.T.tolist(),
+        }
     scores = np.full(len(segments), np.nan)
     scores[kept] = record["disturbance_score"]
     del info["disturbance_score"]
@@ -178,6 +238,35 @@ class JointSelection:
     schedule: FitSchedule
     frames: np.ndarray | None
     kept: np.ndarray | None
+    survey: bool
+
+
+def survey_memory(scan: Scan, views: int, config: AlignConfig) -> tuple[int, int]:
+    """Bound the survey scratch and padded working-image cells before sampling any pixels."""
+    d = scan.detector
+    count, factor = _survey_size(scan, views)
+    area = (d.nv // factor) * (d.nu // factor)
+    # A native frame, sample and validity array, the FP32 difference and its
+    # FP64 centered absolute values for the noise median, and patch spectra.
+    host = 4 * d.nv * d.nu + 32 * count * area
+    # Rounding each half-width up and adding the border costs at most six cells. The
+    # z padding on either end rounds up to a multiple of the coarsest levels.
+    area = min(config.max_voxels, (config.resolution + 6) ** 2)
+    cells = (
+        math.ceil((1 + 2 * config.margin) * config.max_voxels) + 2 * math.lcm(*config.levels) * area
+    )
+    return host, cells
+
+
+def _survey_geometry(scan: Scan, kept: np.ndarray | None) -> bool:
+    from tomojax.geometry import LaminographyGeometry, RotationAxisGeometry
+
+    if not isinstance(
+        getattr(scan.geometry, "base", scan.geometry), LaminographyGeometry | RotationAxisGeometry
+    ):
+        return False
+    poses = np.asarray(stack_view_poses(scan.geometry, len(scan.angles)))
+    return survey_orbit(poses if kept is None else poses[kept], scan.detector, scan.grid)
 
 
 def resolve_alignment(
@@ -255,7 +344,8 @@ def resolve_alignment(
     schedule = fit_schedule(
         scan.grid, scan.detector, cone, keep_grid=grid is not None, config=config
     )
-    return JointSelection(names, grid, config, cylinder, info, schedule, frames, kept)
+    survey = grid is None and _survey_geometry(scan, kept)
+    return JointSelection(names, grid, config, cylinder, info, schedule, frames, kept, survey)
 
 
 def transfer_alignment(

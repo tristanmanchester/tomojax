@@ -119,17 +119,23 @@ def estimate(
                 hosts += views * rows * cols * scan.projections.dtype.itemsize
         bins = [level.binning for level in plan.schedule.levels]
         data = [4 * views * (rows // b) * (cols // b) for b in bins]
-        hosts += 2 * sum(data)
+        host_work = 2 * sum(data)
         # Image state and the observation, precision, prediction and derivative stacks.
         state = max(
             4 * math.prod(level.grid.shape) * 6 + pixels * 8
             for level, pixels in zip(plan.schedule.levels, data, strict=True)
         )
+        if plan.survey:
+            from tomojax._workflow.smooth_alignment import survey_memory
+
+            scratch, cells = survey_memory(scan, views, plan.config)
+            host_work = max(host_work, scratch)
+            state = max(state, 4 * cells * 6 + max(data) * 8)
         slabbed = available is not None and state > available
         return Placement(
             devices,
             "slabbed" if slabbed else "resident",
-            hosts + (max(data) if slabbed else 0),
+            hosts + host_work + (max(data) if slabbed else 0),
             state,
             snapshot,
         )

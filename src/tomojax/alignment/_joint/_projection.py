@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from tomojax.alignment._config import Interpolation
+    from tomojax.alignment._geometry.depth_shear import DepthReference
     from tomojax.core.geometry.base import Detector, Grid
 
 
@@ -131,8 +132,9 @@ def fit_gauge(
     fit: Sequence[str],
     pivot: tuple[float, float],
     frames: np.ndarray | jax.Array | None = None,
+    depth_reference: DepthReference | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None]:
-    """The fit's gauge columns and their constraint rows (None for parallel beams).
+    """The fit's gauge columns and the rows that fix their coordinates.
 
     The rigid object motions (:func:`rigid_gauge`, or :func:`cone_gauge` with its
     constraint for a cone beam) and the per-view patterns a fitted tilt or roll
@@ -148,6 +150,11 @@ def fit_gauge(
     if patterns is not None:
         gauge = np.column_stack([gauge, patterns])
         constraint = None if constraint is None else np.column_stack([constraint, patterns])
+    if depth_reference is not None and len(depth_reference.shears) and "translations" in fit:
+        physical = np.asarray(scales)
+        tangents, rows = depth_reference.columns(np.asarray(nominal), (physical[3], physical[4]))
+        constraint = np.column_stack((gauge if constraint is None else constraint, rows))
+        gauge = np.column_stack((gauge, tangents))
     return gauge, constraint
 
 

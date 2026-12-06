@@ -363,7 +363,9 @@ def test_public_joint_alignment_composes_saved_nested_poses(monkeypatch, tmp_pat
         view_positions,
         disturbance_positions,
         schedule,
+        depth_reference,
     ):
+        assert depth_reference is None
         assert initial_center == 0
         assert disturbance_positions is None
         assert fit == ("translations", "rotations")

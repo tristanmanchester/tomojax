@@ -47,7 +47,11 @@ def plan_product(
             for level in work.schedule.levels
         )
         return p.JointPlan(
-            ("Joint fit. Working grids extending beyond the volume include padding.",),
+            (
+                "The fit measures its working grid from the projections. Grid sizes are estimates."
+                if work.survey
+                else "Joint fit. Working grids extending beyond the volume include padding.",
+            ),
             levels,
             placement,
         )

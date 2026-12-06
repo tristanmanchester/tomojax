@@ -59,6 +59,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import ArrayLike
 
+    from tomojax.alignment._geometry.depth_shear import DepthReference
+
     from ._parameters import CalibrationCorrections
     from ._refine import RefinementRecord
     from ._report import AlignmentReport
@@ -458,6 +460,7 @@ def fit_poses(
     declared_poses: np.ndarray | None = None,
     initial_center: float = 0.0,
     schedule: FitSchedule | None = None,
+    depth_reference: DepthReference | None = None,
     placement: Mapping[str, Place] | None = None,
     config: AlignConfig | None = None,
 ) -> tuple[jax.Array, Grid, np.ndarray | None, FitRecord]:
@@ -480,9 +483,7 @@ def fit_poses(
     tests follow them, and None means consecutive. ``disturbance_positions`` restart
     at explicit orbit boundaries to compare columns within each detector trajectory.
     ``declared_poses`` are the
-    geometry's poses before any corrections, which set a cone's magnification and so
-    the working scale: the problem's size is a property of the scan as declared, so a
-    start or restart from a different pose table fits on the same grid. None uses
+    geometry's poses before any corrections, which set a cone fit's magnification. None uses
     ``nominal_poses``, which are the declared ones when no corrections are attached.
     ``placement`` forces the levels' stacks to "device" or "host" by name
     (``_stacks.ORDER``); None plans each level from the device's room. ``config`` is
@@ -511,12 +512,11 @@ def fit_poses(
         base, dbin, margin = schedule.base, schedule.detector_binning, schedule.margin
         bins = [level.binning for level in schedule.levels]
         drop_v, drop_u, center, frames = _fit_detector(detector, bins, frames)
-        gauge, constraint = fit_gauge(poses, pose_scales, parameters.fit, detector.center, frames)
+        gauge_args = (poses, pose_scales, parameters.fit, detector.center, frames)
+        gauge, constraint = fit_gauge(*gauge_args, depth_reference=depth_reference)
         config = resolve_align_config(config, parameters.fit, cone=frames is not None)
-        x = last = p = None
-        if "center_u" in parameters.globals:
-            p = np.zeros(parameters.size, np.float64)
-            p[parameters.local_size] = initial_center
+        x = last = None
+        p = parameters.starting_state(initial_center)
         order = ViewOrder(len(y0), view_positions)
         prior = None
         levels: list[FitLevelRecord] = []
