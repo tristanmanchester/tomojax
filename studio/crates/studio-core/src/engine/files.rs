@@ -21,6 +21,8 @@ struct Routes {
     closed: bool,
 }
 
+const LOST: &str = "Lost the connection to the files. Reconnect, then try again.";
+
 #[derive(Clone)]
 pub struct FileReads {
     routes: Arc<Mutex<Routes>>,
@@ -39,6 +41,27 @@ impl FileReads {
         self.start(command, None, None)
     }
 
+    /// Ask the worker to stop request `target`. It waits for room on the line, outside the
+    /// routes lock, so a busy line delays it rather than dropping it; nothing waits on its
+    /// reply.
+    fn cancel(&self, target: &str) -> Result<(), String> {
+        let id = {
+            let mut routes = self.routes.locked();
+            if routes.closed {
+                return Err(LOST.into());
+            }
+            routes.next += 1;
+            format!("file-{}", routes.next)
+        };
+        let command = json!({"type":"control","target":target,"action":"cancel"});
+        let mut line =
+            serde_json::to_vec(&json!({"id":id, "command":command})).map_err(|e| e.to_string())?;
+        line.push(b'\n');
+        self.writer
+            .send(Outgoing::Line(line))
+            .map_err(|_| LOST.to_owned())
+    }
+
     fn start(
         &self,
         command: Value,
@@ -48,16 +71,22 @@ impl FileReads {
         let (send, receive) = mpsc::channel();
         let mut routes = self.routes.locked();
         if routes.closed {
-            return Err("Lost the connection to the files. Reconnect, then try again.".into());
+            return Err(LOST.into());
         }
         routes.next += 1;
         let id = format!("file-{}", routes.next);
         let mut line =
             serde_json::to_vec(&json!({"id":id, "command":command})).map_err(|e| e.to_string())?;
         line.push(b'\n');
+        // Under the routes lock, waiting for room could hold up the replies that make room.
         self.writer
             .try_send(Outgoing::Line(line))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => {
+                    "TomoJAX is still receiving earlier requests. Try again.".to_owned()
+                }
+                mpsc::TrySendError::Disconnected(_) => LOST.to_owned(),
+            })?;
         if let Some(stage) = download {
             routes.downloads.insert(id.clone(), Ok(stage));
         }
@@ -72,11 +101,7 @@ impl FileReads {
 
     pub fn request(&self, command: Value) -> Result<ResultValue, String> {
         let (_, receive) = self.send(command)?;
-        Self::result(
-            receive
-                .recv()
-                .map_err(|_| "Lost the connection to the files. Reconnect, then try again.")?,
-        )
+        Self::result(receive.recv().map_err(|_| LOST)?)
     }
 
     pub fn list(
@@ -177,10 +202,15 @@ impl FileReads {
             let mut send = send;
             send()
         };
-        if result.is_err() {
-            let _ = self.send(json!({"type":"control","target":id,"action":"cancel"}));
+        if let Err(error) = result {
+            // The worker stops receiving the file; a cancel that can't be sent means the
+            // connection, and the upload with it, is gone.
+            return Err(match self.cancel(&id) {
+                Ok(()) => error,
+                Err(lost) => format!("{error}. {lost}"),
+            });
         }
-        result
+        Ok(())
     }
 
     pub fn request_cancelable(
@@ -194,13 +224,11 @@ impl FileReads {
             match receive.recv_timeout(std::time::Duration::from_millis(50)) {
                 Ok(response) => return Self::result(response),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(
-                        "Lost the connection to the files. Reconnect, then try again.".into(),
-                    );
+                    return Err(LOST.into());
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if !stopping && canceled.load(std::sync::atomic::Ordering::Acquire) {
-                        self.send(json!({"type":"control","target":id,"action":"cancel"}))?;
+                        self.cancel(&id)?;
                         stopping = true;
                     }
                 }
@@ -260,6 +288,29 @@ impl FileReads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancel_waits_for_room_on_a_busy_line_instead_of_being_dropped() {
+        let (writer, lines) = mpsc::sync_channel(1);
+        let files = FileReads::new(writer);
+        let canceled = Arc::new(AtomicBool::new(true));
+        let reads = files.clone();
+        let read =
+            std::thread::spawn(move || reads.request_cancelable(json!({"type":"copy"}), &canceled));
+        let line = || match lines.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Outgoing::Line(bytes)) => serde_json::from_slice::<Value>(&bytes).unwrap(),
+            other => panic!("expected a line, got {}", other.is_ok()),
+        };
+        // The copy request fills the line, so the cancel that follows it must wait.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let copy = line();
+        let cancel = line();
+        assert_eq!(cancel["command"]["action"], "cancel");
+        assert_eq!(cancel["command"]["target"], copy["id"]);
+        files.close();
+        drop(lines);
+        assert!(read.join().unwrap().is_err());
+    }
 
     #[test]
     fn concurrent_file_reads_keep_their_own_progress_until_the_terminal() {
