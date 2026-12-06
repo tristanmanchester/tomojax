@@ -137,8 +137,9 @@ def test_a_truncated_cone_phantom_keeps_its_rows_where_little_lies_outside() -> 
     yy, xx = np.mgrid[: hi - lo, : hi - lo] - (hi - lo - 1) / 2
     inside = np.broadcast_to(np.hypot(yy, xx) < (hi - lo) / 2 - 1, volume.shape)
     error = np.linalg.norm((volume - truth)[inside]) / np.linalg.norm(truth[inside])
-    # Per-row gains gave 0.093; zero beyond the detector gives more.
-    assert error < 0.065
+    # Per-row gains gave 0.093; zero beyond the detector gives more. Adding the coarse
+    # fit's residual to the background, inside material it had not fitted, gave 0.056.
+    assert error < 0.05
 
 
 @pytest.mark.parametrize("method", ["cgls", "fista"])
