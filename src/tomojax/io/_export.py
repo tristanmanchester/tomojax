@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import msgspec
 import numpy as np
@@ -26,6 +26,9 @@ from tomojax.io import _export_formats as formats
 from tomojax.io._export_data import Blocks, Crop, ExportSource, Selection, Values
 from tomojax.io._export_formats import Document, Format, format_for
 from tomojax.io._export_resume import Journal, continuing, partial_path, prior_state
+
+if TYPE_CHECKING:
+    from os import PathLike
 
 
 def existing_parent(path: Path) -> Path:
@@ -160,8 +163,8 @@ def install_export(
         Final destinations and their completed temporary paths.
     fmt : Format
         Destination layout.
-    path : Path
-        Primary destination.
+    path : str or path-like
+        Primary destination; a trailing separator names a slice directory.
     force : bool
         Replace an existing output.
     undo : ExitStack
@@ -434,7 +437,7 @@ def _resume_request(
 
 
 def plan_export(
-    path: Path,
+    path: str | PathLike[str],
     source: ExportSource,
     *,
     dtype: str | None = None,

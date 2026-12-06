@@ -452,13 +452,23 @@ def format_for(path: Path) -> Format:
     )
 
 
-def destination(path: Path, selection: Selection) -> tuple[Path, Format, Document]:
+def destination(
+    path: str | os.PathLike[str], selection: Selection
+) -> tuple[Path, Format, Document]:
     """Resolve a container and the format's internal path once before staging."""
     container, separator, dataset = os.fspath(path).partition("::")
     path = Path(container)
     if not path.name or path.name == "..":
         raise InvalidParameter("path", "expected an output file or directory name")
     fmt = format_for(path)
+    # A slice directory is named without a file ending, or with a trailing separator.
+    if not fmt.suffixes and path.suffix and not container.endswith(("/", os.sep)):
+        endings = ", ".join(suffix for f in FORMATS for suffix in f.suffixes)
+        raise InvalidParameter(
+            "path",
+            f"no export format ends in {path.suffix}: use {endings}, "
+            f"or {path.name}/ for a directory of TIFF slices",
+        )
     if separator and fmt.settings is None:
         raise InvalidParameter("path", "only HDF5 accepts ::/group/signal")
     settings = fmt.settings(selection, dataset if separator else None) if fmt.settings else {}

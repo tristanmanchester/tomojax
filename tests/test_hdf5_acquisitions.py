@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import tomojax as tj
-from tomojax.io.api import locate_frames, read_acquisition
+from tomojax.io.api import format_inspection_report, locate_frames, read_acquisition
 
 
 @pytest.mark.parametrize("recorded", [False, True])
@@ -33,6 +33,8 @@ def test_data_exchange_preserves_syrmep_units_and_leaves_an_unrecorded_center_at
     meta = raw.record.geometry_metadata["acquisition"]
     np.testing.assert_allclose(meta["detector_pixel_size"], [0.00204, 0.00306])
     assert tj.inspect(path)["loading"]["geometry"] == "not_recorded"
+    # The recorded pitches show even though the file records no whole detector.
+    assert "pixel size:        0.00204 x 0.00306" in format_inspection_report(tj.inspect(path))
     assert meta["beamline"] == "Syrmep" and meta["length_unit"] == "mm"
     if recorded:  # pitches and no center: the middle, and the record says none was recorded
         loaded = tj.load_frames(path)
