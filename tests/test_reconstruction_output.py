@@ -258,6 +258,7 @@ def test_mapped_slab_validates_the_shape_before_writing(tmp_path):
     path = tmp_path / "out.npy"
     target = np.lib.format.open_memmap(path, "w+", np.float32, (5, 3, 4))
     target[:] = -1
+    target.flush()
     with pytest.raises(ValueError):
         store(target[2:3], np.zeros((2, 3, 4), np.float32))
     np.testing.assert_array_equal(np.load(path), -1)
