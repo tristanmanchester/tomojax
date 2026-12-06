@@ -89,10 +89,31 @@ class EdgeFilter:
     the smoothed precision avoids artificial edges at masks and borders.
     """
 
-    def __init__(self, ratios: tuple[float, float], smoothing: float = 8.0) -> None:
-        """``smoothing`` is the local mean's width in native pixels; ``ratios`` scale it."""
+    def __init__(
+        self,
+        ratios: tuple[float, float],
+        smoothing: float = 8.0,
+        *,
+        full_panel: tuple[int, int] | None = None,
+    ) -> None:
+        """Scale the native smoothing width. A full panel has uniform weights within each view."""
         self.ku = _kernel(smoothing * ratios[0])
         self.kv = _kernel(smoothing * ratios[1])
+
+        def mass(size: int, kernel: list[float]) -> np.ndarray:
+            radius = len(kernel) // 2
+            return np.convolve(np.ones(size), kernel)[radius : radius + size]
+
+        self.mass = (
+            None
+            if full_panel is None
+            else (mass(full_panel[0], self.kv), mass(full_panel[1], self.ku))
+        )
+
+    @staticmethod
+    def _normalize_panel(value: jax.Array, mass: tuple[np.ndarray, np.ndarray]) -> jax.Array:
+        v, u = mass
+        return value / (jnp.asarray(v[:, None]) * jnp.asarray(u)).astype(value.dtype)
 
     @staticmethod
     def _smooth_axis(a: jax.Array, kernel: list[float], axis: int) -> jax.Array:
@@ -121,6 +142,9 @@ class EdgeFilter:
         p = jnp.asarray(precision, jnp.float32)
         m = p > 0
         a = jnp.where(m, a, 0).astype(jnp.float32)
+        if self.mass is not None:
+            centered = a - jnp.mean(a, axis=-1, keepdims=True)
+            return centered - self._normalize_panel(self.smooth(centered), self.mass)
         rows = jnp.maximum(jnp.sum(p, axis=-1, keepdims=True), jnp.finfo(jnp.float32).tiny)
         a = jnp.where(m, a - jnp.sum(p * a, axis=-1, keepdims=True) / rows, 0)
         den = jnp.maximum(self.smooth(p), jnp.finfo(jnp.float32).tiny)
@@ -131,6 +155,9 @@ class EdgeFilter:
         p = jnp.asarray(precision, jnp.float32)
         m = p > 0
         z = jnp.where(m, z, 0).astype(jnp.float32)
+        if self.mass is not None:
+            q = z - self.smooth(self._normalize_panel(z, self.mass))
+            return q - jnp.mean(q, axis=-1, keepdims=True)
         den = jnp.maximum(self.smooth(p), jnp.finfo(jnp.float32).tiny)
         q = jnp.where(m, z - p * self.smooth(z / den), 0)
         rows = jnp.maximum(jnp.sum(p, axis=-1, keepdims=True), jnp.finfo(jnp.float32).tiny)
@@ -161,7 +188,8 @@ class EdgeObjective:
 
     def __init__(self, ops: Operators, smoothing: float) -> None:
         self.ops = ops
-        self.filter = EdgeFilter(ops.ratios, smoothing)
+        full_panel = None if ops.projection.masked else (ops.detector.nv, ops.detector.nu)
+        self.filter = EdgeFilter(ops.ratios, smoothing, full_panel=full_panel)
         self.stats = jax.jit(self._stats)
         self.value = jax.jit(self._value)
         self.consistency = jax.jit(self._consistency)

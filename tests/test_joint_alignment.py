@@ -134,6 +134,20 @@ def test_edge_smoothing_matches_zero_extended_gaussian_without_gpu_convolutions(
     assert "stablehlo.convolution" not in smooth.lower(a).as_text()
 
 
+def test_full_panel_filter_matches_measured_weights_at_borders_and_padding_views():
+    rng = np.random.default_rng(42)
+    a, z = (jnp.asarray(rng.normal(size=(4, 3, 9, 17)), jnp.float32) for _ in range(2))
+    weight = np.ones((4, 1, 9, 17), np.float32)
+    weight[-1] = 0
+    full = EdgeFilter((0.5, 0.75), full_panel=(9, 17))
+    measured = EdgeFilter((0.5, 0.75))
+    np.testing.assert_allclose(full.forward(a, weight), measured.forward(a, weight), atol=1e-6)
+    np.testing.assert_allclose(full.transpose(z, weight), measured.transpose(z, weight), atol=1e-6)
+    np.testing.assert_allclose(
+        jnp.vdot(full.forward(a, weight), z), jnp.vdot(a, full.transpose(z, weight)), atol=2e-5
+    )
+
+
 def test_edge_filter_transpose_is_exact_with_masks_and_odd_sizes():
     rng = np.random.default_rng(6)
     shape = (3, 13, 17)
