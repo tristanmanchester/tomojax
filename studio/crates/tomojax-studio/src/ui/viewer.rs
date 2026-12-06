@@ -337,6 +337,51 @@ fn image_toolbar(state: &AppState, kind: PlaneKind) -> El {
         .child(zoom_controls(state))
 }
 
+/// What a pane shows in place of an image, and why. `loading` is a compared result whose
+/// slice is on its way.
+fn unavailable(
+    state: &AppState,
+    kind: PlaneKind,
+    comparison: bool,
+    place: usize,
+    loading: bool,
+) -> El {
+    let message = if state.data_offline() {
+        "Not connected"
+    } else if comparison && state.compared_slice_missing(place) {
+        "Not in this result"
+    } else if state.model.render_loading || (comparison && loading) {
+        "Loading image…"
+    } else if state.model.active().is_some_and(|a| a.missing) {
+        "Scan file not found"
+    } else if state.reading_active() {
+        "Reading the file…"
+    } else if kind == PlaneKind::Volume {
+        "No volume"
+    } else {
+        "Nothing selected"
+    };
+    col()
+        .center()
+        .gap(12.)
+        .padding(24.)
+        .max_w(400.)
+        .child(icon(
+            if kind == PlaneKind::Volume {
+                Icon::Cube
+            } else {
+                Icon::Layers
+            },
+            28.,
+            canvas_muted(),
+        ))
+        .child(
+            label(message, 13., canvas_muted())
+                .wrap()
+                .align(rune::Align::Center),
+        )
+}
+
 pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) -> El {
     let comparison =
         state.ui.workspace == Workspace::Compare && (mark == 10 || mark >= COMPARE_SLOT);
@@ -365,42 +410,7 @@ pub fn image(state: &AppState, kind: PlaneKind, mark: u32, interactive: bool) ->
         .fill(canvas_bg())
         .clip_rounded(0.);
     if !available {
-        let message = if state.data_offline() {
-            "Not connected"
-        } else if comparison && state.compared_slice_missing(place) {
-            "Not in this result"
-        } else if state.model.render_loading || (comparison && info.is_some()) {
-            "Loading image…"
-        } else if state.model.active().is_some_and(|a| a.missing) {
-            "Scan file not found"
-        } else if state.reading_active() {
-            "Reading the file…"
-        } else if kind == PlaneKind::Volume {
-            "No volume"
-        } else {
-            "Nothing selected"
-        };
-        return area.child(
-            col()
-                .center()
-                .gap(12.)
-                .padding(24.)
-                .max_w(400.)
-                .child(icon(
-                    if kind == PlaneKind::Volume {
-                        Icon::Cube
-                    } else {
-                        Icon::Layers
-                    },
-                    28.,
-                    canvas_muted(),
-                ))
-                .child(
-                    label(message, 13., canvas_muted())
-                        .wrap()
-                        .align(rune::Align::Center),
-                ),
-        );
+        return area.child(unavailable(state, kind, comparison, place, info.is_some()));
     }
     let mut surface = el()
         .key(format!("scientific-canvas-{mark}"))

@@ -2,6 +2,18 @@
 use super::*;
 
 impl AppState {
+    /// Check the project connection's Python again and offer to install or choose TomoJAX.
+    pub(super) fn set_up_tomojax(&mut self, tx: &mut Tx) -> Result<(), String> {
+        let name = self
+            .remote_project()
+            .ok_or("This project runs on this computer")?
+            .to_owned();
+        self.file_action(Action::Connections(false), tx)?;
+        self.edit_connection(Some(name))?;
+        let (name, profile) = self.connection_draft()?;
+        self.start_setup(name, profile, SetupStep::Discover, false)
+    }
+
     pub(super) fn edit_connection(&mut self, name: Option<String>) -> Result<(), String> {
         let profile = name
             .as_deref()

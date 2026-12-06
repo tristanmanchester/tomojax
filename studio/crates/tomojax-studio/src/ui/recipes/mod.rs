@@ -196,27 +196,7 @@ fn editor(state: &AppState, recipe: &Recipe) -> El {
                 )),
         );
     if let Some(removed) = &state.ui.recipe.removed {
-        body = body.child(
-            row()
-                .key("recipe-removed")
-                .role("status")
-                .gap(10.)
-                .items_center()
-                .w_full()
-                .px(12.)
-                .py(6.)
-                .radius(8.)
-                .fill(panel())
-                .child(icon(Icon::Undo, 14., muted()))
-                .child(label(&removed.words, 12.5, ink()).grow(1.).min_w(0.).wrap())
-                .child(action_button(
-                    "undo-removal",
-                    "Undo",
-                    false,
-                    true,
-                    act(RecipeAction::Undo),
-                )),
-        );
+        body = body.child(removed_bar(removed));
     }
     for (index, step) in recipe.steps.iter().enumerate() {
         let open = state.ui.recipe.open_step.as_deref() == Some(step.id.as_str());
@@ -230,6 +210,29 @@ fn editor(state: &AppState, recipe: &Recipe) -> El {
             stick_bottom: false,
         })
         .child(body)
+}
+
+/// What the last edit removed, with Undo until the next edit.
+fn removed_bar(removed: &crate::app::recipes::Removed) -> El {
+    row()
+        .key("recipe-removed")
+        .role("status")
+        .gap(10.)
+        .items_center()
+        .w_full()
+        .px(12.)
+        .py(6.)
+        .radius(8.)
+        .fill(panel())
+        .child(icon(Icon::Undo, 14., muted()))
+        .child(label(&removed.words, 12.5, ink()).grow(1.).min_w(0.).wrap())
+        .child(action_button(
+            "undo-removal",
+            "Undo",
+            false,
+            true,
+            act(RecipeAction::Undo),
+        ))
 }
 
 /// One step: its switch, title, what it does, its ways, Keep output, and moving it.

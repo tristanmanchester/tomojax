@@ -418,44 +418,53 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
             }
         }
     }
+    body.children(warnings(progress, expanded, active))
+}
+
+/// The job's recorded warnings, counted, with the latest few while it runs and all of them
+/// when expanded. A finished job's warnings are part of its record, read under Details.
+fn warnings(
+    progress: &studio_core::progress::JobProgress,
+    expanded: bool,
+    active: bool,
+) -> Vec<El> {
     let notes: Vec<_> = progress
         .notes
         .iter()
         .filter(|note| matches!(note.level.as_str(), "warning" | "error" | "critical"))
         .filter(|note| !note.message.trim().is_empty())
         .collect();
-    // A finished job's warnings are part of its record: counted, and read under Details.
+    if notes.is_empty() {
+        return vec![];
+    }
     let show = match (expanded, active) {
         (true, _) => notes.len(),
         (false, true) => 3,
         (false, false) => 0,
     };
-    if !notes.is_empty() {
-        body = body.child(strong(
-            format!(
-                "{} recorded warning{}",
-                notes.len(),
-                if notes.len() == 1 { "" } else { "s" }
-            ),
-            11.,
-            warning(),
-        ));
-        for note in notes.iter().rev().take(show).rev() {
-            body = body.child(
-                label(
-                    format!(
-                        "At {} · {}",
-                        super::time_left(note.time),
-                        note.message.trim()
-                    ),
-                    11.,
-                    warning(),
-                )
-                .wrap(),
-            );
-        }
-    }
-    body
+    let count = strong(
+        format!(
+            "{} recorded warning{}",
+            notes.len(),
+            if notes.len() == 1 { "" } else { "s" }
+        ),
+        11.,
+        warning(),
+    );
+    std::iter::once(count)
+        .chain(notes.iter().rev().take(show).rev().map(|note| {
+            label(
+                format!(
+                    "At {} · {}",
+                    super::time_left(note.time),
+                    note.message.trim()
+                ),
+                11.,
+                warning(),
+            )
+            .wrap()
+        }))
+        .collect()
 }
 
 fn format_value(value: &serde_json::Value) -> String {

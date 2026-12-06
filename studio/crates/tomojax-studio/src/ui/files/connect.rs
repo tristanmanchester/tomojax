@@ -302,68 +302,61 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
     }
     // Both buttons take one width, so the two fields end together.
     const BUTTON: f32 = 230.;
-    body = body.child(
-        row()
-            .w_full()
-            .pt(6.)
-            .gap(8.)
-            .items_end()
-            .child(
-                field_hint(
-                    "install-into",
-                    &panel.install_into,
-                    "Install in",
-                    "",
-                    "~/.local/share/tomojax/envs",
-                    |s| &mut s.files.install_into,
-                )
-                .grow(1.),
-            )
-            .child(
-                action(
-                    "install",
-                    "Install matching TomoJAX",
-                    true,
-                    true,
-                    Action::Setup(SetupAction::Install),
-                )
-                .w(BUTTON),
-            ),
-    );
+    body = body.child(field_and_button(
+        6.,
+        field_hint(
+            "install-into",
+            &panel.install_into,
+            "Install in",
+            "",
+            "~/.local/share/tomojax/envs",
+            |s| &mut s.files.install_into,
+        ),
+        action(
+            "install",
+            "Install matching TomoJAX",
+            true,
+            true,
+            Action::Setup(SetupAction::Install),
+        )
+        .w(BUTTON),
+    ));
     body = body.child(help(
         "TomoJAX with its GPU libraries takes about 7 GB, in a folder the compute nodes also see. A home folder on a cluster is often too small; a project or scratch folder works.",
     ));
-    body = body.child(
-        row()
-            .w_full()
-            .pt(10.)
-            .gap(8.)
-            .items_end()
-            .child(
-                field_hint(
-                    "existing-env",
-                    &panel.editor[2],
-                    "Or use a Python environment already on the computer",
-                    "",
-                    "/path/to/environment/bin/python",
-                    |s| &mut s.files.editor[2],
-                )
-                .grow(1.),
-            )
-            .child(
-                action(
-                    "check-python",
-                    "Check environment",
-                    false,
-                    !panel.editor[2].text.trim().is_empty(),
-                    Action::Setup(SetupAction::CheckPython),
-                )
-                .w(BUTTON),
-            ),
-    );
+    body = body.child(field_and_button(
+        10.,
+        field_hint(
+            "existing-env",
+            &panel.editor[2],
+            "Or use a Python environment already on the computer",
+            "",
+            "/path/to/environment/bin/python",
+            |s| &mut s.files.editor[2],
+        ),
+        action(
+            "check-python",
+            "Check environment",
+            false,
+            !panel.editor[2].text.trim().is_empty(),
+            Action::Setup(SetupAction::CheckPython),
+        )
+        .w(BUTTON),
+    ));
     body.child(help(
         "Enter its path on the computer, then Check environment. Its compute nodes must see the same path.",
     ))
+}
+
+/// A field with its button beside it, the two bottoms aligned.
+fn field_and_button(top: f32, field: El, button: El) -> El {
+    row()
+        .w_full()
+        .pt(top)
+        .gap(8.)
+        .items_end()
+        .child(field.grow(1.))
+        .child(button)
 }
 
 /// What was found, in plain words: where interactive work and runs would go.
