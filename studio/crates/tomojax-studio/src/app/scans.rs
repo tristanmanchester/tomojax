@@ -2,7 +2,8 @@
 //! and where it runs; and what each scan's runs have made.
 use super::*;
 use std::collections::BTreeSet;
-use studio_core::recipe::expand::{Expansion, Planned, Target, expand, operation_title};
+use studio_core::recipe::expand::{Expansion, Made, Planned, Target, expand, operation_title};
+use studio_core::recipe::record::MadeStep;
 use studio_core::recipe::run::{Extent, Run, Where};
 use studio_core::recipe::{RUN, Recipe};
 use studio_core::resources::Resources;
@@ -334,6 +335,7 @@ impl AppState {
                 .iter()
                 .any(|a| root.join(a.path.lexical()).to_string_lossy() == path)
         };
+        let others = self.scan_made(&scan.id);
         expand(
             run,
             &Target {
@@ -342,8 +344,47 @@ impl AppState {
                 results: &root,
                 fit_store: self.fit_store(),
                 taken: &taken,
+                others: &others,
             },
         )
+    }
+
+    /// The scan's results, made or being made, oldest first: a new one is named apart from them.
+    fn scan_made(&self, scan: &str) -> Vec<Made> {
+        let Some(project) = &self.project else {
+            return vec![];
+        };
+        let doc = &project.document;
+        let done = |steps: &[MadeStep]| -> Vec<MadeStep> {
+            steps
+                .iter()
+                .filter(|s| !s.settings.is_null())
+                .cloned()
+                .collect()
+        };
+        let made = doc
+            .assets
+            .iter()
+            .filter(|a| a.parent.as_deref() == Some(scan))
+            .filter_map(|a| {
+                let record = a.made.as_ref()?;
+                Some(Made {
+                    name: a.name.clone(),
+                    extent: record.extent,
+                    done: done(&record.steps),
+                })
+            });
+        let coming = doc
+            .jobs
+            .iter()
+            .filter(|j| j.status.active() && j.inputs.iter().any(|i| i.asset == scan))
+            .flat_map(|j| &j.planned)
+            .map(|p| Made {
+                name: p.name.clone(),
+                extent: p.extent,
+                done: done(&p.steps),
+            });
+        made.chain(coming).collect()
     }
 
     /// The results a run of the sentence would make over the scans it applies to, and how

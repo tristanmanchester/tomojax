@@ -123,6 +123,16 @@ pub struct Target<'a> {
     pub fit_store: bool,
     /// Whether a result path is already used by another result of the project.
     pub taken: &'a dyn Fn(&str) -> bool,
+    /// The scan's results made or being made: a new result with one's name and extent is named
+    /// by what makes it different.
+    pub others: &'a [Made],
+}
+
+/// A result of the scan that exists or is being made: its name, extent and the steps it did.
+pub struct Made {
+    pub name: String,
+    pub extent: Extent,
+    pub done: Vec<MadeStep>,
 }
 
 pub fn expand(run: &Run, target: &Target<'_>) -> Result<Expansion, String> {
@@ -499,6 +509,7 @@ impl<'a> Script<'a> {
             .cloned()
             .collect();
         let key = record::key(&self.source(), &done, self.extent);
+        let name = self.distinct(name, &done);
         let path = self.path(&name, suffix, rows);
         Planned {
             line: String::new(),
@@ -513,16 +524,47 @@ impl<'a> Script<'a> {
         }
     }
 
-    /// A free result path: `<results>/<scan>/<name> · <extent><suffix>`.
+    /// A name the scan's other results of this extent don't have: a result of a changed recipe
+    /// says what changed, as in "Usual treatment · with Suppress rings", and one that differs
+    /// in nothing a step records (a pinned centre, say) is a numbered version.
+    fn distinct(&self, name: String, done: &[MadeStep]) -> String {
+        let used = |candidate: &str| {
+            self.target
+                .others
+                .iter()
+                .any(|m| m.name == candidate && m.extent == self.extent)
+                || self.results.iter().any(|r| r.name == candidate)
+        };
+        let Some(newest) = self
+            .target
+            .others
+            .iter()
+            .rev()
+            .find(|m| m.name == name && m.extent == self.extent)
+        else {
+            return name;
+        };
+        if let Some(change) = record::difference(done, &newest.done)
+            && !used(&format!("{name} · {change}"))
+        {
+            return format!("{name} · {change}");
+        }
+        (2..)
+            .map(|n| format!("{name} · version {n}"))
+            .find(|candidate| !used(candidate))
+            .expect("an unused version number")
+    }
+
+    /// A free result path: `<results>/<scan>/<name>_<extent><suffix>`, with no spaces.
     fn path(&mut self, name: &str, suffix: &str, rows: bool) -> String {
         let folder = self.target.results.join(file_name(&self.target.input.name));
-        let base = file_name(&format!("{name} · {}", self.extent.words(rows)));
+        let base = file_stem(&format!("{name} · {}", self.extent.words(rows)));
         let mut n = 1;
         loop {
             let file = if n == 1 {
                 format!("{base}{suffix}")
             } else {
-                format!("{base} ({n}){suffix}")
+                format!("{base}_{n}{suffix}")
             };
             let path = folder.join(file).to_string_lossy().into_owned();
             if !(self.target.taken)(&path) && !self.paths.contains(&path) {
@@ -698,6 +740,12 @@ pub fn operation_title(operation: &str) -> String {
     }
 }
 
+/// A result's name as a file name a shell takes as it is: "Usual treatment · 20 slices" is
+/// "Usual-treatment_20-slices".
+fn file_stem(name: &str) -> String {
+    file_name(&name.replace(" · ", "_").replace(' ', "-"))
+}
+
 /// A name made safe as one file or folder name.
 pub fn file_name(name: &str) -> String {
     name.chars()
@@ -738,6 +786,7 @@ mod tests {
                 results: &results,
                 fit_store,
                 taken: &taken,
+                others: &[],
             },
         )
         .unwrap()
@@ -850,7 +899,7 @@ mod tests {
         assert_eq!(first.name, "Rings suppressed · Centre only · Fourier");
         assert_eq!(
             first.path,
-            "/dls/results/demo/k11-52567/Rings suppressed · Centre only · Fourier · 20 slices.nxs"
+            "/dls/results/demo/k11-52567/Rings-suppressed_Centre-only_Fourier_20-slices.nxs"
         );
         assert_eq!(first.stopped_after, None);
         let line = e
@@ -935,11 +984,7 @@ mod tests {
         conforms(&e);
         assert_eq!(ops(&e), ["open", "correct", "save", "correct", "save"]);
         assert_eq!(e.results[0].name, "Rings suppressed");
-        assert!(
-            e.results[0]
-                .path
-                .ends_with("Rings suppressed · 20 rows.nxs")
-        );
+        assert!(e.results[0].path.ends_with("Rings-suppressed_20-rows.nxs"));
         let save = &e.lines[2]["command"]["operation"];
         assert_eq!(save["slices"], json!({"type": "middle", "count": 20}));
         assert_eq!(e.results[1].stopped_after.as_deref(), Some("Flat and dark"));
@@ -963,7 +1008,7 @@ mod tests {
         assert!(
             e.results[1]
                 .path
-                .ends_with("k11-52567/Usual treatment · Whole scan.nxs")
+                .ends_with("k11-52567/Usual-treatment_Whole-scan.nxs")
         );
         assert_eq!(e.lines[4]["command"]["operation"]["slices"], Value::Null);
     }
@@ -1036,6 +1081,7 @@ mod tests {
             results: &results,
             fit_store: false,
             taken: &taken,
+            others: &[],
         };
         let e = expand(&run, &target).unwrap();
         assert_eq!(ops(&e), ["open", "correct", "reconstruct"]);
@@ -1088,7 +1134,7 @@ mod tests {
         let run = Run::new(&Recipe::usual(), vec![], Extent::Whole, None, Where::Queue);
         let input = scan("frames");
         let results = PathBuf::from("/r");
-        let taken = |p: &str| p == "/r/k11-52567/Usual treatment · Whole scan.nxs";
+        let taken = |p: &str| p == "/r/k11-52567/Usual-treatment_Whole-scan.nxs";
         let e = expand(
             &run,
             &Target {
@@ -1097,12 +1143,92 @@ mod tests {
                 results: &results,
                 fit_store: false,
                 taken: &taken,
+                others: &[],
             },
         )
         .unwrap();
         assert_eq!(
             e.results[0].path,
-            "/r/k11-52567/Usual treatment · Whole scan (2).nxs"
+            "/r/k11-52567/Usual-treatment_Whole-scan_2.nxs"
         );
+    }
+
+    /// A run of a changed recipe on the same slices makes a result named by the change, so
+    /// the table, the scan list and Compare can tell the two apart.
+    #[test]
+    fn a_result_of_a_changed_recipe_is_named_by_its_change() {
+        let input = scan("frames");
+        let results = PathBuf::from("/r");
+        let taken = |_: &str| false;
+        let plain = Run::new(&Recipe::usual(), vec![], Extent::Whole, None, Where::Queue);
+        let first = expand(
+            &plain,
+            &Target {
+                job: "j",
+                input: &input,
+                results: &results,
+                fit_store: false,
+                taken: &taken,
+                others: &[],
+            },
+        )
+        .unwrap();
+        let first = &first.results[0];
+        assert_eq!(first.name, "Usual treatment");
+        let done = |p: &Planned| -> Vec<MadeStep> {
+            p.steps
+                .iter()
+                .filter(|s| !s.settings.is_null())
+                .cloned()
+                .collect()
+        };
+        let made = |name: &str, extent: Extent, p: &Planned| Made {
+            name: name.into(),
+            extent,
+            done: done(p),
+        };
+        let mut rings = Recipe::usual();
+        rings.add_step(crate::recipe::RecipeStep::new(
+            &format!("{}Rings", super::CORRECTION),
+            vec![crate::recipe::Way::new(
+                "Suppress rings",
+                crate::recipe::Doing::Settings(json!({})),
+            )],
+        ));
+        let changed = Run::new(&rings, vec![], Extent::Whole, None, Where::Queue);
+        let named = |others: &[Made]| {
+            expand(
+                &changed,
+                &Target {
+                    job: "j",
+                    input: &input,
+                    results: &results,
+                    fit_store: false,
+                    taken: &taken,
+                    others,
+                },
+            )
+            .unwrap()
+            .results[0]
+                .name
+                .clone()
+        };
+        // Nothing of that name yet: the recipe's name.
+        assert_eq!(named(&[]), "Usual treatment");
+        // The same name on other slices is told apart by How much already.
+        let elsewhere = [made("Usual treatment", Extent::Middle { count: 20 }, first)];
+        assert_eq!(named(&elsewhere), "Usual treatment");
+        let before = [made("Usual treatment", Extent::Whole, first)];
+        assert_eq!(named(&before), "Usual treatment · with Suppress rings");
+        // That name taken too, by an older result: a numbered version.
+        let both = [
+            made("Usual treatment", Extent::Whole, first),
+            made(
+                "Usual treatment · with Suppress rings",
+                Extent::Whole,
+                first,
+            ),
+        ];
+        assert_eq!(named(&both), "Usual treatment · version 2");
     }
 }
