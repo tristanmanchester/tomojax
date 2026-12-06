@@ -76,6 +76,58 @@ pub fn find(program: &str) -> Option<PathBuf> {
         })
 }
 
+/// Each agent's readiness, as checks run on their own thread come back.
+#[derive(Default)]
+pub struct ReadinessChecks {
+    found: std::collections::HashMap<Agent, Readiness>,
+    checks: Option<std::sync::mpsc::Receiver<(Agent, Readiness)>>,
+}
+
+impl ReadinessChecks {
+    const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+    /// Check every agent again, calling `wake` as each answer arrives.
+    pub fn start(&mut self, wake: impl Fn() + Send + 'static) {
+        self.found.clear();
+        let (send, receive) = std::sync::mpsc::channel();
+        self.checks = Some(receive);
+        std::thread::spawn(move || {
+            for agent in Self::AGENTS {
+                if send.send((agent, readiness(agent))).is_err() {
+                    return;
+                }
+                wake();
+            }
+        });
+    }
+
+    /// Whether the checks are running or every agent has its answer.
+    pub fn started(&self) -> bool {
+        self.checks.is_some() || self.found.len() == Self::AGENTS.len()
+    }
+
+    /// The answers that came back since the last poll.
+    pub fn poll(&mut self) -> Vec<(Agent, Readiness)> {
+        let Some(checks) = &self.checks else {
+            return Vec::new();
+        };
+        let found: Vec<_> = checks.try_iter().collect();
+        self.found.extend(found.iter().cloned());
+        if self.found.len() == Self::AGENTS.len() {
+            self.checks = None;
+        }
+        found
+    }
+
+    pub fn get(&self, agent: &Agent) -> Option<&Readiness> {
+        self.found.get(agent)
+    }
+
+    pub fn insert(&mut self, agent: Agent, readiness: Readiness) {
+        self.found.insert(agent, readiness);
+    }
+}
+
 /// Whether an agent is installed and signed in, read from its files and the environment.
 /// Nothing is run: an agent's command may be a wrapper that installs or upgrades it.
 pub fn readiness(agent: Agent) -> Readiness {

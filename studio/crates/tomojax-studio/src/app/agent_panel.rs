@@ -7,9 +7,8 @@ use super::*;
 use crate::agent::{Decision, Holder};
 use crate::app::links::{self, Target, View};
 use std::collections::HashSet;
-use std::sync::mpsc;
 use studio_core::agents::panel::{self, Client, Conversation, Event, Item, Launch};
-use studio_core::agents::{self, Agent, Readiness};
+use studio_core::agents::{self, Agent, Readiness, ReadinessChecks};
 
 /// Something the person's message refers to: a link and how the panel names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,8 +33,7 @@ pub(crate) struct AgentPanel {
     pub conversation: Conversation,
     /// The agent a new conversation starts with.
     pub agent: Option<Agent>,
-    pub readiness: HashMap<Agent, Readiness>,
-    checks: Option<mpsc::Receiver<(Agent, Readiness)>>,
+    pub readiness: ReadinessChecks,
     client: Option<Box<dyn Client>>,
     /// A turn is under way: the agent has the message and has not finished.
     pub working: bool,
@@ -237,18 +235,9 @@ impl AppState {
 
     fn show_agent_panel(&mut self, tx: &mut rune::Tx) {
         self.agent_panel.open = true;
-        if self.agent_panel.readiness.len() < 2 && self.agent_panel.checks.is_none() {
-            let (send, receive) = mpsc::channel();
-            self.agent_panel.checks = Some(receive);
+        if !self.agent_panel.readiness.started() {
             let wake = self.wake.clone();
-            std::thread::spawn(move || {
-                for agent in [Agent::Claude, Agent::Codex] {
-                    if send.send((agent, agents::readiness(agent))).is_err() {
-                        return;
-                    }
-                    wake();
-                }
-            });
+            self.agent_panel.readiness.start(move || wake());
         }
         tx.focus_when_shown(COMPOSER, false);
     }
@@ -361,17 +350,11 @@ impl AppState {
     pub(crate) fn poll_agent_panel(&mut self) -> bool {
         let panel = &mut self.agent_panel;
         let mut changed = false;
-        if let Some(checks) = &panel.checks {
-            for (agent, readiness) in checks.try_iter() {
-                if panel.agent.is_none() && readiness == Readiness::Ready {
-                    panel.agent = Some(agent);
-                }
-                panel.readiness.insert(agent, readiness);
-                changed = true;
+        for (agent, readiness) in panel.readiness.poll() {
+            if panel.agent.is_none() && readiness == Readiness::Ready {
+                panel.agent = Some(agent);
             }
-            if panel.readiness.len() == 2 {
-                panel.checks = None;
-            }
+            changed = true;
         }
         let events = panel
             .client

@@ -551,7 +551,6 @@ pub struct PlaneView {
     pub domain: String,
     /// Where the slice sits and how much of it shows.
     pub quality: String,
-    pub range: [f64; 2],
     pub histogram: Vec<u64>,
     pub histogram_edges: Vec<f64>,
     pub statistics: Option<Statistics>,

@@ -373,13 +373,7 @@ impl AppState {
                 .planes
                 .insert(PlaneKind::Volume, super::pixels::volume_view(volume));
         }
-        let compared = (0..self.model.compared.len()).map(Self::compare_slot);
-        self.model.render_loading = (1..=8).chain(compared).any(|slot| {
-            matches!(
-                self.imaging.status(slot),
-                ImagingStatus::Loading | ImagingStatus::Refining
-            )
-        });
+        self.model.render_loading = self.planes_loading(self.model.compared.len());
         if let ImagingStatus::Error(error) = self.imaging.status(8) {
             self.model.error = Some(error.clone());
         }
