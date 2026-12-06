@@ -56,6 +56,28 @@ def circular_oblique(geometry: ScanGeometry, config: FISTAConfig) -> bool:
 
 
 @dataclass(frozen=True)
+class Band:
+    core: range
+    context: range
+    output: slice
+    selected: range
+    blend: int
+
+    def write(self, volume: np.ndarray, pixels: np.ndarray, previous: int) -> int:
+        """Join neighboring solutions across one coarse cell on the native depth axis."""
+        a, b = self.output.start, self.output.stop
+        shared = max(0, min(b, previous) - a)
+        if shared:
+            heights = np.asarray(self.selected[:shared])
+            phase = (heights - self.core.start + 0.5) / (2 * self.blend)
+            weight = np.asarray(0.5 + 0.5 * np.sin(np.pi * phase), np.float32)[:, None, None]
+            earlier = volume[a : a + shared]
+            earlier += weight * (pixels[:shared] - earlier)
+        volume[a + shared : b] = pixels[shared:]
+        return b
+
+
+@dataclass(frozen=True)
 class Orbit:
     pixels: np.ndarray
     detector: Detector
@@ -138,15 +160,22 @@ class Orbit:
         """Number of views resolving one coarse cell across the background diameter."""
         return min(n, math.ceil(math.pi * max(self.wide.nx, self.wide.ny)))
 
-    def sections(self, cfg: FISTAConfig, depth: int, requested: range) -> list[tuple[range, range]]:
-        """Acquire the same native context for each output band in any selection."""
+    def sections(self, cfg: FISTAConfig, depth: int, requested: range) -> list[Band]:
+        """Include every domain contributing to a requested plane, including the overlap."""
         from ._fista_axial import band_sections
 
         halo = max(2 * self.factor, cfg.tv_prox_iterations)
-        return [
-            (core, range(max(0, core.start - halo), min(depth, core.stop + halo)))
-            for core, _ in band_sections(depth, cfg, requested)
-        ]
+        cores = [core for core, _ in band_sections(depth, cfg, range(depth))]
+        blend = min((self.factor + 1) // 2, min(map(len, cores)) // 2)
+        bands = []
+        for core in cores:
+            left, right = core.start - blend, core.stop + blend
+            a = max(0, -((requested.start - left) // requested.step))
+            b = min(len(requested), -((requested.start - right) // requested.step))
+            if a < b:
+                context = range(max(0, core.start - halo), min(depth, core.stop + halo))
+                bands.append(Band(core, context, slice(a, b), requested[a:b], blend))
+        return bands
 
     def tangents(self) -> np.ndarray:
         """Signed filter direction and angular widths for the two Fourier observations."""

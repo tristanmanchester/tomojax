@@ -62,6 +62,13 @@ def test_native_trial_reuses_the_whole_solves_depth_and_oblique_rays():
     assert np.isfinite(trial.info["truncation"]["outside_grid"])
     assert np.isfinite(trial.info["resolved_tv_weight"])
 
+    # A one-plane request in the handover must use both neighbors, with the
+    # same weights it had in the whole run even though it is the only output.
+    edge = full.info["slab_stopping"][1]["start"]
+    boundary = tj.reconstruct(scan, "fista", slices=range(edge, edge + 1), config=cfg)
+    assert len(boundary.info["slab_stopping"]) == 2
+    np.testing.assert_allclose(boundary.volume[0], full.volume[edge], rtol=0, atol=1e-5)
+
 
 def test_short_native_iteration_budget_preserves_the_compact_disk():
     simulation = tj.simulate(

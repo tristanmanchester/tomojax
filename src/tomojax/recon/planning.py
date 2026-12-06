@@ -223,7 +223,7 @@ def inversion_storage(
             orbit = Orbit.for_scan(
                 geometry, grid, geometry.detector, exterior=cfg.exterior == "cylinder"
             )
-            depth = max(len(context) for _, context in orbit.sections(cfg, grid.nz, requested))
+            depth = max(len(band.context) for band in orbit.sections(cfg, grid.nz, requested))
             band = 4 * depth * grid.nx * grid.ny
             coarse = 4 * math.prod(orbit.wide.shape)
             views = len(geometry.angles)

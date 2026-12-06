@@ -373,10 +373,9 @@ def oblique_bands(
         ),
         first_device(cfg),
     ):
-        for core, section in sections:
-            a = max(0, -((requested.start - core.start) // requested.step))
-            b = min(len(requested), -((requested.start - core.stop) // requested.step))
-            picked = requested[a:b]
+        previous = 0
+        for band in sections:
+            core, section, picked = band.core, band.context, band.selected
             selected = slice(picked[0] - section.start, picked[-1] + 1 - section.start, picked.step)
             with (
                 checkpoint.scope(f"oblique-band-{core.start}"),
@@ -404,7 +403,7 @@ def oblique_bands(
                 else:
                     pixels, history = saved.saved.arrays
                     info = saved.saved.scalars(_Finished).diagnostics
-                result[a:b] = pixels
+                previous = band.write(result, pixels, previous)
                 loss += history
                 steps = info["effective_iterations"]
                 assert isinstance(steps, int)
@@ -431,7 +430,7 @@ def oblique_bands(
         effective_iterations=count,
         loss=loss.tolist(),
         truncation=truncation,
-        solved_planes=[sections[0][1].start, sections[-1][1].stop],
+        solved_planes=[sections[0].context.start, sections[-1].context.stop],
         background_grid=reference.grid.to_dict(),
     )
     return result, _summarize(info, records)
