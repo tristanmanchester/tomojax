@@ -57,6 +57,11 @@ impl AppState {
         };
         let previous = asset.kind.clone();
         let first = asset.arrays.is_empty();
+        let held = (
+            asset.arrays.clone(),
+            asset.inspection.clone(),
+            asset.issue.clone(),
+        );
         asset.take_inspection(report);
         match read {
             Ok((kind, arrays)) => {
@@ -64,6 +69,17 @@ impl AppState {
                 asset.register_read(&kind, arrays, &root);
             }
             Err(error) => asset.issue = Some(error),
+        }
+        // A read that finds what the project holds leaves the views and measurements be.
+        if asset.kind == previous
+            && held
+                == (
+                    asset.arrays.clone(),
+                    asset.inspection.clone(),
+                    asset.issue.clone(),
+                )
+        {
+            return;
         }
         if asset.kind == "image_stack" && self.model.active_asset.as_deref() == Some(id) {
             self.ui.inspector_open = true;

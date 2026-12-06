@@ -627,10 +627,10 @@ impl AppState {
         } else {
             None
         };
-        let unread: Vec<_> = document
+        let due: Vec<_> = document
             .assets
             .iter()
-            .filter(|a| a.arrays.is_empty())
+            .filter(|a| a.header_read_due())
             .map(|a| a.id.clone())
             .collect();
         self.preferences.visit(&project.root)?;
@@ -668,7 +668,7 @@ impl AppState {
         .into();
         self.refresh_model();
         self.refresh_images();
-        for id in unread {
+        for id in due {
             self.start_metadata(&id, false);
         }
         if self.remote_project().is_none()

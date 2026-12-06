@@ -152,6 +152,17 @@ impl AppState {
         }
     }
 
+    /// The display window the compared results share: the applied one, else the span of each
+    /// result's own automatic window, so Auto clips none of them more than it would alone.
+    pub(crate) fn compare_window(&self) -> Option<[f32; 2]> {
+        self.window.applied().or_else(|| {
+            (0..self.model.compared.len())
+                .filter_map(|place| self.imaging.plane(Self::compare_slot(place)))
+                .map(|data| data.statistics.window)
+                .reduce(|[low, high], [l, h]| [low.min(l), high.max(h)])
+        })
+    }
+
     /// The imaging slot of the compared result at `place`.
     pub(crate) fn compare_slot(place: usize) -> u32 {
         COMPARE_SLOT + place as u32

@@ -348,14 +348,14 @@ impl AppState {
         self.live.bind(engine.files());
         self.image_key.clear();
         self.refresh_images();
-        let unread: Vec<_> = self
+        let due: Vec<_> = self
             .project
             .iter()
             .flat_map(|p| &p.document.assets)
-            .filter(|a| a.arrays.is_empty())
+            .filter(|a| a.header_read_due())
             .map(|a| a.id.clone())
             .collect();
-        for id in unread {
+        for id in due {
             self.start_metadata(&id, false);
         }
         // What the user asked for while the folder was being chosen or checked goes on now.

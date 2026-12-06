@@ -424,14 +424,6 @@ impl AppState {
     }
     /// The display window every compared result is drawn with: the one applied, or the
     /// first loaded result's own.
-    pub(crate) fn compare_window(&self) -> Option<[f32; 2]> {
-        self.window.applied().or_else(|| {
-            (0..self.model.compared.len())
-                .find_map(|place| self.imaging.plane(Self::compare_slot(place)))
-                .map(|data| data.statistics.window)
-        })
-    }
-
     pub(crate) fn current_window(&self) -> Option<[f32; 2]> {
         if self.ui.workspace == Workspace::Compare {
             return self.compare_window();

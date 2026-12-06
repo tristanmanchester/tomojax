@@ -60,7 +60,7 @@
   "broad_except": 22,
   "studio_allows": 1,
   "studio_long_files": {
-    "studio/crates/tomojax-studio/src/app/viewing.rs": 1040
+    "studio/crates/tomojax-studio/src/app/viewing.rs": 1032
   },
   "studio_long_functions": {
     "studio/crates/studio-core/src/progress.rs::apply": 103,

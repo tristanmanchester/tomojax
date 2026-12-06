@@ -1736,7 +1736,9 @@ fn an_operation_with_nothing_to_work_on_shows_no_errors() {
     );
 }
 
+mod compare_window_tests;
 mod planes_tests;
+mod reread_tests;
 
 #[test]
 fn ticks_compare_results_or_the_same_result_across_scans() {

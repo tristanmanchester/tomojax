@@ -6,6 +6,8 @@
 
 - **Clear ticks** leaves nothing ticked while keeping the open result on screen, so the next two results you tick are compared on their own.
 - **What was read** displays the pixel size recorded in a raw scan's file (for example, `0.54 µm` for a DIAD scan) and shows **Not recorded in the file** when none is recorded. Slice positions in pixels add `(no pixel size recorded)`. A centre pinned on a scan with a recorded pixel size is placed in the units TomoJAX loads the scan in.
+- Opening a project reads every scan's file headers again, so a scan added by an earlier Studio shows what this Studio reads from it, such as the pixel size a DIAD scan records. A read that finds nothing new leaves the views and measurements as they were.
+- **Auto** in a comparison sets a display window that spans each compared result's own automatic window. A result with a wider range than the first is no longer clipped.
 - `tj.inspect` reports `loading.length_unit` as `"mm"` for a raw acquisition that records its pixel size, matching the unit it loads in.
 - An agent's click takes focus like a pointer click, so closing a step after naming one of its ways no longer leaves a keyboard focus ring on **Add a step**.
 - **Activity** and the status line translate every stage TomoJAX reports into plain words, from correcting the frames to preparing the GPU code, calibrating FISTA, and each alignment resolution and update ("Fitting the centre, shifts and tilt", "At half resolution", "Update 5"), instead of showing internal engine names.

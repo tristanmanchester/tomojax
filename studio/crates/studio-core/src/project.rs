@@ -289,6 +289,13 @@ impl Asset {
         parameters
     }
 
+    /// Whether Studio reads this asset's file when its project opens: it has not been read,
+    /// or only its headers were. A header read is a copy of what the file says, which a newer
+    /// Studio may read more of.
+    pub fn header_read_due(&self) -> bool {
+        self.arrays.is_empty() || self.inspection["source"] == "header_only"
+    }
+
     pub fn is_result(&self) -> bool {
         self.parent.is_some()
             || self
