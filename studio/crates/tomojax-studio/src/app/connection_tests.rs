@@ -187,7 +187,6 @@ pub(super) fn isolated_scene(test: &str, scene: &str) {
         .env("TOMOJAX_CONNECTION_FIXTURE", root.path())
         .env("TOMOJAX_CONNECTION_SCENE", scene)
         .env("XDG_CONFIG_HOME", root.path().join("config"))
-        .env("TOMOJAX_STUDIO_SETTINGS", root.path().join("studio.json"))
         .env("TOMOJAX_TEST_WORKER", worker)
         .env(
             "TOMOJAX_TEST_SLOWLINK",
@@ -702,7 +701,6 @@ fn batch_child(scene: &str) {
         .env("TOMOJAX_TEST_SLOWLINK", repo.join("tools/slowlink.py"))
         .env("TOMOJAX_TEST_PYTHON", repo.join(".venv/bin/python"))
         .env("XDG_CONFIG_HOME", root.path().join("config"))
-        .env("TOMOJAX_STUDIO_SETTINGS", root.path().join("settings.json"))
         .env_remove("TOMOJAX_STUDIO_INPUT")
         .status()
         .unwrap();
