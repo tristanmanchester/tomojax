@@ -68,17 +68,22 @@ def run_chunks[S](
     *,
     task: IterationProgress | None,
     saves: checkpoint.Loop | None = None,
+    checkpoint_array: Callable[[np.ndarray], np.ndarray] | None = None,
 ) -> S:
     """Advance ``state`` to ``end`` in chunks reported to ``task`` and saved by ``saves``.
 
     Without either, the whole loop is one call of ``advance``. A chunk lasts
     about a quarter of a second once compiled; its boundaries are where the
-    state is reported and saved.
+    state is reported and saved. When supplied, ``checkpoint_array`` exchanges
+    a host array's solver and file axes. Applying it twice restores the original axes.
     """
     if task is None and saves is None:
         return advance(state, end)
     if saves is not None and saves.saved is not None:
-        state = restored(state, saves.saved.arrays)
+        arrays = saves.saved.arrays
+        state = restored(
+            state, arrays if checkpoint_array is None else tuple(map(checkpoint_array, arrays))
+        )
     _ = jax.block_until_ready(state)
     done, stopped, metrics = completed(state)
     if done and task is not None:
@@ -101,7 +106,12 @@ def run_chunks[S](
             if partial_sweep.get() is None:
                 progress.preview(lambda state=state: sample(state), final=stopped or done == end)
         if saves is not None and saves.due():
-            saves.save(jax.tree.leaves(state))
+            leaves = jax.tree.leaves(state)
+            saves.save(
+                leaves
+                if checkpoint_array is None
+                else (checkpoint_array(np.asarray(x)) for x in leaves)
+            )
         if compiled:
             length = max(1, round(0.25 * (done - previous) / max(elapsed, 1e-9)))
         compiled = True
@@ -131,9 +141,20 @@ class Chunked[R]:
                 advance: Callable[[S, int], S],
                 completed: Callable[[S], tuple[int, bool, Metrics]],
                 sample: Callable[[S], dict[str, progress.Sample]],
+                *,
+                checkpoint_array: Callable[[np.ndarray], np.ndarray] | None = None,
             ) -> S:
                 setup.close()
-                return run_chunks(state, end, advance, completed, sample, task=task, saves=saves)
+                return run_chunks(
+                    state,
+                    end,
+                    advance,
+                    completed,
+                    sample,
+                    task=task,
+                    saves=saves,
+                    checkpoint_array=checkpoint_array,
+                )
 
             return self.program(*args, **kwargs, drive=drive)
 

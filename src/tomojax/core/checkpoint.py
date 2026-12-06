@@ -24,7 +24,7 @@ operation and its inputs' provenance), and when it was created and last saved.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass
@@ -230,7 +230,7 @@ class Session:
             arrays.append(np.load(file, mmap_mode="r" if mapped else None, allow_pickle=False))
         return Saved(tuple(arrays), entry["record"])
 
-    def save(self, key: str, arrays: Sequence[object], record: Mapping[str, JsonValue]) -> None:
+    def save(self, key: str, arrays: Iterable[object], record: Mapping[str, JsonValue]) -> None:
         """Replace the entry ``key``: new files first, then the manifest, then the old files."""
         start = monotonic()
         with self.guard:
@@ -240,9 +240,10 @@ class Session:
             directory.mkdir()
             previous = self.manifest["entries"].get(key)
             try:
-                for index, value in enumerate(arrays):
+                count = 0
+                for count, value in enumerate(arrays, start=1):
                     host = _host(value)
-                    file = directory / f"{index}.npy"
+                    file = directory / f"{count - 1}.npy"
                     with (
                         replaced_when_complete(file, "a checkpoint") as part,
                         part.open("wb") as stream,
@@ -250,7 +251,7 @@ class Session:
                         np.lib.format.write_array(stream, host, allow_pickle=False)
                     del host
                 _fsync_directory(directory)
-                entry: _Entry = {"directory": name, "arrays": len(arrays), "record": dict(record)}
+                entry: _Entry = {"directory": name, "arrays": count, "record": dict(record)}
                 self.manifest["entries"][key] = entry
                 self.manifest["saved"] = _now()
                 self._write_manifest()
@@ -505,7 +506,7 @@ class Loop:
         """Whether the loop should save its state at this boundary."""
         return self.session is not None and self.session.due()
 
-    def save(self, arrays: Sequence[object], scalars: NamedTuple | None = None) -> None:
+    def save(self, arrays: Iterable[object], scalars: NamedTuple | None = None) -> None:
         """Save the loop's state (without a checkpoint, nothing), then stop if SIGTERM arrived."""
         if self.session is None:
             return

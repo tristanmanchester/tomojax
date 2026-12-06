@@ -130,6 +130,8 @@ class FistaRuntime:
         x0 = self.x0
         if x0 is None:
             x0 = jnp.zeros(volume_shape(self.projector[0], grid), dtype=jnp.float32)
+        else:
+            x0 = pack_volume(jnp.asarray(x0), self.projector[0])
         x0 = _feasible_volume(jnp.asarray(x0, jnp.float32), self)
         return FistaScanState(
             x=x0,
@@ -538,9 +540,7 @@ def _fista_proximal(
 
 
 def _resident_runtime(runtime: FistaRuntime) -> FistaRuntime:
-    # An existing input volume owns public storage. A solve that creates its
-    # own volumes can choose the layout consumed by every projection batch.
-    if runtime.x0 is not None or runtime.volume_mask is not None or runtime.split is not None:
+    if runtime.volume_mask is not None or runtime.split is not None:
         return runtime
     model, backend, batch = runtime.projector
     storage = resident_model(model, backend)
@@ -675,7 +675,11 @@ def _fista_program(
     drive: Callable[..., FistaScanState],
 ) -> tuple[FistaResult, jax.Array, TVMetric | None]:
     """Return the final state, Lipschitz constant and resolved regularization metric."""
+    public_model = runtime.projector[0]
     runtime = _resident_runtime(runtime)
+    # Warm starts have always checkpointed volumes in public (z, y, x) order.
+    # The other state leaves are scalars and the one-dimensional loss history.
+    packed_start = runtime.x0 is not None and runtime.projector[0] != public_model
     initial, L, metric = _initialize_fista(grid, detector, projections, runtime)
     runtime = replace(runtime, metric=metric)
 
@@ -694,6 +698,7 @@ def _fista_program(
             advance,
             completed,
             lambda s: preview_planes(s.x, runtime.projector[0], grid),
+            checkpoint_array=np.transpose if packed_start else None,
         )
         if iterations
         else initial
