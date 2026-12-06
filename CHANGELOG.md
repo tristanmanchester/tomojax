@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Calibrating axial FISTA on raw HDF5 scans reads separated detector rows together in groups sized for available host memory. Large samples with ring correction need fewer passes through the scan.
+- `tomojax export` and `tj.export` refuse a destination whose ending no format uses, such as `slice.png`, and list the endings. A trailing `/` names a slice directory, even one with a dot in its name.
+- `tomojax inspect` says a file needs the arguments under **Issues** when it does, such as darks a Zeiss scan does not hold. It shows the pixel size a file records without a whole detector.
+- Loading a FleX-ray orbit with a missing or extra projection names the file, such as `scan_000019.tif`.
+- `tj.load` and `tj.load_frames` read a SkyScan scan's detector from its log (camera pixel, binning and optical-axis line) and start the horizontal center at the detector middle, as for other formats that do not record it. A log without a resize line needs no `detector=`.
 - Large raw reconstructions transfer detector-row bands to CUDA GPUs faster. The CPU gathers rows from different views while the GPU receives the previous group.
 - In full-turn laminography, default FISTA-TV extends each native-resolution band sideways by the distance a ray travels across it. Fine structure just outside the output stays out of neighboring slice edges.
 - Studio, the CLI, and worker or MCP reconstructions with a NeXus output path write FBP, FDK, and Fourier volumes without mapping the file first. This speeds up saving large reconstructions on cluster filesystems such as GPFS.

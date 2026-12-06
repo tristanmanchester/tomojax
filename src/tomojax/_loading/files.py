@@ -509,7 +509,7 @@ def export(
     with reading():
         source = export_source(item)
         plan = plan_export(
-            Path(path),
+            path,
             source,
             dtype=dtype,
             value_range=range,

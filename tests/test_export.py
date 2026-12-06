@@ -32,6 +32,15 @@ def test_export_requires_a_destination_and_a_registered_object(tmp_path):
     assert not path.exists()
 
 
+def test_an_ending_no_format_uses_is_refused_and_a_trailing_separator_names_slices(tmp_path):
+    item = indexed()
+    with pytest.raises(tj.InvalidParameter, match=r"\.png.*\.tif.*slice\.png/"):
+        tj.export(tmp_path / "slice.png", item)
+    assert not (tmp_path / "slice.png").exists()
+    tj.export(f"{tmp_path / 'recon_0.5um'}/", item)
+    assert len(list((tmp_path / "recon_0.5um").glob("*.tif"))) == 7
+
+
 @pytest.mark.parametrize("width", [1, 8, 11])
 @pytest.mark.parametrize("axis", "zyx")
 @pytest.mark.parametrize("fmt", format_descriptions(), ids=lambda f: f["name"])

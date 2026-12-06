@@ -48,20 +48,9 @@ def central_slice(frames: tj.Frames) -> tuple[np.ndarray, float]:
 def skyscan(log: Path) -> tj.Frames:
     """A SkyScan scan; its log gives no horizontal center, so the axis is the detector middle.
 
-    The log's camera pixel and binning give the detector pitch and its optical-axis
-    line the vertical center; the TIFFs are already flat-field corrected to 65535.
+    The TIFFs are already flat-field corrected to 65535.
     """
-    import configparser
-
-    config = configparser.ConfigParser()
-    config.read(log, encoding="latin-1")
-    system, acquisition = config["System"], config["Acquisition"]
-    columns, rows = int(acquisition["Number of Columns"]), int(acquisition["Number of Rows"])
-    binning = float(acquisition["Camera binning"].split("x")[0])
-    pitch = float(system["Camera Pixel Size (um)"]) * 1e-3 * binning
-    v = (float(acquisition["Optical Axis (line)"]) - rows / 2) * pitch
-    detector = tj.Detector(columns, rows, pitch, pitch, (0.0, v))
-    return tj.load_frames(log, detector=detector, flats=65535, darks=0)
+    return tj.load_frames(log, flats=65535, darks=0)
 
 
 def main() -> None:

@@ -72,7 +72,7 @@ def format_inspection_report(report: Inspection) -> str:
         ("Volume", [("saved volume", _volume_text(report["volume"]))]),
     ]
     if report["loading"] is not None:
-        sections.insert(1, ("Loading", _loading_rows(report["loading"])))
+        sections.insert(1, ("Loading", _loading_rows(report["loading"], report["issues"])))
     lines: list[str] = []
     for title, rows in sections:
         width = max(len(key) for key, _ in rows)
@@ -81,10 +81,16 @@ def format_inspection_report(report: Inspection) -> str:
     return "\n".join(lines)
 
 
-def _loading_rows(loading: LoadingReport) -> list[tuple[str, str]]:
+def _loading_rows(loading: LoadingReport, issues: list[str]) -> list[tuple[str, str]]:
     if loading["message"] is not None:
         return [("as a scan", f"needs more: {loading['message']}")]
-    rows = [("as a scan", "loads with no further arguments")]
+    # The issues name the calibration a load needs, such as darks a file does not hold.
+    rows = [
+        (
+            "as a scan",
+            "needs the arguments under Issues" if issues else "loads with no further arguments",
+        )
+    ]
     if loading.get("full_turn"):
         text = "full turn"
         near, far = loading.get("axis_to_edge_px"), loading.get("field_of_view_px")
@@ -160,7 +166,13 @@ def _angle_rows(angles: AnglesReport) -> list[tuple[str, str]]:
 
 def _detector_rows(detector: DetectorMetadataReport) -> list[tuple[str, str]]:
     if not detector["found"]:
-        return [("detector", "not found")]
+        # A file can record its pixel pitches without a whole detector.
+        if detector["du"] is None or detector["dv"] is None:
+            return [("detector", "not found")]
+        return [
+            ("detector", "not recorded"),
+            ("pixel size", f"{_fmt_value(detector['du'])} x {_fmt_value(detector['dv'])}"),
+        ]
     center = detector["center"]
     center_text = (
         ", ".join(_fmt_value(c) for c in center)
