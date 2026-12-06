@@ -35,7 +35,7 @@ from tomojax.core.registration import scaled_images
 from tomojax.core.validation import validate_physical_poses
 from tomojax.recon.fista_tv import resolve_tv_metric, voxel_noise_weight
 
-from ._columns import ColumnNoise, calibrate_columns
+from ._columns import ColumnNoise, angular_column_noise, calibrate_columns
 from ._complete import PoseRecord, complete
 from ._disturbance import disturbance_score
 from ._noise import MAX_SAMPLES
@@ -50,7 +50,7 @@ from ._projection import (
     fit_gauge,
     residual_filter,
 )
-from ._quadrature import angular_observations, image_cells, transfer_poses
+from ._quadrature import image_views, transfer_poses
 from ._refine import refine
 from ._report import axial as axial_geometry, build as build_report
 from ._sampling import Binned as _Binned, read_levels as _read
@@ -59,7 +59,7 @@ from ._solver import Budget, solve
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from numpy.typing import ArrayLike
+    from numpy.typing import ArrayLike, NDArray
 
     from tomojax.alignment._geometry.depth_shear import DepthReference
 
@@ -363,28 +363,6 @@ def fit_schedule(
     return FitSchedule(base, dbin, margin, levels)
 
 
-def _calibrated_levels(
-    measured: np.ndarray | jax.Array | ProjectionSource,
-    bins: Sequence[int],
-    config: AlignConfig,
-    positions: ArrayLike | None,
-    window: tuple[int, int],
-) -> tuple[list[_Binned], _DataScale, float, np.ndarray, dict[int, ColumnNoise]]:
-    """Read native pixels once. Measure disturbances before modifying any observations."""
-    binned, scale, noise = _read(measured, bins, window=window)
-    coarse = bins.index(max(bins))
-    order = ViewOrder(len(measured), positions)
-    scores = disturbance_score(*binned[coarse], noise / bins[coarse], order)
-    columns = calibrate_columns(
-        binned,
-        bins,
-        noise,
-        model=config.detector_columns,
-        coverage=config.image_tv_weight == "coverage",
-    )
-    return binned, scale, noise, scores, columns
-
-
 def preview_disturbance(
     projections: np.ndarray, grid: Grid, detector: Detector, config: AlignConfig, order: ViewOrder
 ) -> np.ndarray:
@@ -458,9 +436,23 @@ class _FitViews:
     parameters: Parameters
     depth_reference: DepthReference | None
 
-    def selected(self, ids: np.ndarray) -> _FitViews:
+    def image_nodes(
+        self, schedule: FitSchedule, detector: Detector, roll: float, trajectory: np.ndarray
+    ) -> tuple[NDArray[np.intp], _FitViews]:
+        """Select measured geometry at the angular resolution of the finest image level."""
+        ids = image_views(
+            schedule.levels[-1].grid,
+            detector,
+            schedule.detector_binning,
+            self.poses,
+            self.frames,
+            roll,
+            ViewOrder(len(self.poses), trajectory),
+        )
+        if len(ids) == len(self.poses):
+            return ids, self
         params = self.parameters
-        return _FitViews(
+        return ids, _FitViews(
             self.poses[ids],
             None if self.frames is None else self.frames[ids],
             self.scales if self.scales.ndim == 1 else self.scales[ids],
@@ -493,8 +485,55 @@ class _FitViews:
         )
 
 
+type _Observation = tuple[_Binned, ColumnNoise]
+
+
+def _observations(
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    bins: list[int],
+    window: tuple[int, int],
+    config: AlignConfig,
+    screen_at: np.ndarray,
+    ids: NDArray[np.intp],
+) -> tuple[list[_Observation], _Observation | None, _DataScale, float, np.ndarray]:
+    """Read once and calibrate the actual exposures used by each solve."""
+    data, scale, noise = _read(projections, bins, window=window)
+    coarse = max(bins)
+    disturbance = disturbance_score(
+        *data[bins.index(coarse)], noise / coarse, ViewOrder(len(projections), screen_at)
+    )
+    sampled = len(ids) < len(projections)
+
+    def calibrate(levels: list[_Binned], at: np.ndarray) -> list[_Observation]:
+        columns = calibrate_columns(
+            levels,
+            bins,
+            noise,
+            model=config.detector_columns,
+            coverage=config.image_tv_weight == "coverage",
+        )
+        return [
+            (
+                level,
+                angular_column_noise(*level, at, noise / width, columns[width])
+                if sampled
+                else columns[width],
+            )
+            for level, width in zip(levels, bins, strict=True)
+        ]
+
+    if sampled:
+        with progress.preparing("select_alignment_views"):
+            selected = [(y[ids], None if w is None else w[ids]) for y, w in data]
+            image = calibrate(selected, screen_at[ids])
+        fine = calibrate(data, screen_at)[-1]
+    else:
+        image, fine = calibrate(data, screen_at), None
+    return image, fine, scale, noise, disturbance
+
+
 def _fit_image(
-    binned: list[_Binned],
+    binned: list[_Observation],
     nodes: _FitViews,
     schedule: FitSchedule,
     detector: Detector,
@@ -503,7 +542,7 @@ def _fit_image(
     initial_center: float,
     placement: Mapping[str, Place] | None,
     prepare: Callable[
-        [_Binned, FitLevel, _FitViews],
+        [_Observation, FitLevel, _FitViews],
         tuple[np.ndarray, np.ndarray | None, Grid, Operators, _LevelCalibration],
     ],
 ) -> tuple[
@@ -618,7 +657,7 @@ def fit_poses(
     ``fit`` selects no per-view parameters, and a
     record with the change in each fitted global, in native pixels and degrees, under
     ``calibration``. On angularly oversampled scans the shared image uses
-    ``image_view_count`` angular cells. ``measured_poses`` records the
+    ``image_view_count`` measured exposures. ``measured_poses`` records the
     subsequent updates against every individual projection.
     """
     started = time.perf_counter()
@@ -641,21 +680,25 @@ def fit_poses(
         positions = np.arange(len(poses)) if view_positions is None else np.asarray(view_positions)
         measured = _FitViews(poses, frames, pose_scales, positions, parameters, depth_reference)
         order = ViewOrder(len(poses), positions)
-        cells = image_cells(
-            schedule.levels[-1].grid, detector, dbin, poses, frames, detector_roll, order
+        screen_at = (
+            positions if disturbance_positions is None else np.asarray(disturbance_positions)
         )
-        ids = (cells[:-1] + cells[1:] - 1) // 2
-        sampled = len(ids) < len(poses)
+        ids, nodes = measured.image_nodes(schedule, detector, detector_roll, screen_at)
         config = resolve_align_config(config, parameters.fit, cone=frames is not None)
         window = detector.nv - drop_v, detector.nu - drop_u
-        screen_at = view_positions if disturbance_positions is None else disturbance_positions
-        binned, scale, noise, disturbance, column_noise = _calibrated_levels(
-            y0, bins, config, screen_at, window
+        image_data, fine, scale, noise, disturbance = _observations(
+            y0,
+            bins,
+            window,
+            config,
+            screen_at,
+            ids,
         )
 
         def prepare(
-            data: _Binned, level: FitLevel, views: _FitViews
+            observation: _Observation, level: FitLevel, views: _FitViews
         ) -> tuple[np.ndarray, np.ndarray | None, Grid, Operators, _LevelCalibration]:
+            data, columns = observation
             return _level(
                 data,
                 scale,
@@ -672,19 +715,12 @@ def fit_poses(
                 parameters=views.parameters,
                 detector_roll=detector_roll,
                 config=config,
-                column_noise=column_noise[level.binning],
+                column_noise=columns,
             )
 
-        fine = binned[-1]
-        if sampled:
-            with progress.preparing("group_alignment_views"):
-                for index, width in enumerate(bins):
-                    binned[index] = angular_observations(
-                        *binned[index], cells, positions, noise / width
-                    )
         x, p, ops, levels, refinement, (offsets, energy) = _fit_image(
-            binned,
-            measured.selected(ids) if sampled else measured,
+            image_data,
+            nodes,
             schedule,
             detector,
             config,
@@ -694,7 +730,7 @@ def fit_poses(
             prepare,
         )
         measured_poses = None
-        if sampled:
+        if fine is not None:
             start = transfer_poses(np.asarray(p), ids, parameters.nlocal, order)
             with (
                 scaled_images(scale),

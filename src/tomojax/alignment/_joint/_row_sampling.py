@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from tomojax import progress
+from tomojax.core.devices import local_devices, shared_devices
 from tomojax.core.projections import ProjectionSource
 
 from ._noise import Windows
@@ -51,6 +52,25 @@ class _Level:
                 self.count.fill(0)
             at = stop
 
+    def reduced(self, values: np.ndarray, counts: np.ndarray, first: int, stop: int) -> None:
+        """Finish a GPU's partial squares using the unfinished row from the previous band."""
+        lo, hi = first // self.width, stop // self.width
+        if first % self.width:
+            values = values.copy()
+            counts = counts.copy()
+            values[:, 0] += self.total
+            counts[:, 0] += self.count
+        if hi > lo:
+            mass = counts[:, : hi - lo]
+            self.means[:, lo:hi] = values[:, : hi - lo] / np.maximum(mass, 1)
+            if self.weights is None and np.any(mass < self.width**2):
+                self.weights = np.ones_like(self.means)
+            if self.weights is not None:
+                self.weights[:, lo:hi] = mass / self.width**2
+        if stop % self.width:
+            self.total[:] = values[:, -1]
+            self.count[:] = counts[:, -1]
+
 
 def read_rows(
     source: ProjectionSource,
@@ -65,6 +85,18 @@ def read_rows(
     peak = np.float32(0)
     _, nv, nu = shape
     with source.prefetch(0, nv):
+        devices = shared_devices() or local_devices()
+        if source.device_rows is not None and devices[0].platform == "gpu":
+            from ._device_rows import device_rows
+
+            def append(first: int, stop: int, parts: list[tuple[np.ndarray, np.ndarray]]) -> None:
+                for level, (values, counts) in zip(levels, parts, strict=True):
+                    level.reduced(values, counts, first, stop)
+
+            peak = device_rows(
+                source.device_rows, size, nv, nu, bins, noise, stride, devices, append
+            )
+            return [(level.means, level.weights) for level in levels], peak
         for first in range(0, nv, size):
             progress.check_canceled()
             stop = min(first + size, nv)

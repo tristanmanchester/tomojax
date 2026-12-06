@@ -25,7 +25,7 @@ type PreparationName = Literal[
     "first_fista_update",
     "first_update",
     "fit_detector_rows",
-    "group_alignment_views",
+    "select_alignment_views",
     "initial_image_update",
     "initialize_cgls",
     "initialize_fista",

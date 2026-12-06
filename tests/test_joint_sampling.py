@@ -254,12 +254,12 @@ def test_image_nodes_follow_the_magnified_corner_motion_and_each_acquisition():
     order = _fit.ViewOrder(len(at), at)
     poses = np.tile(np.eye(4), (len(at), 1, 1))
     poses[:, 0, 3] = at / 8
-    flat = _fit.image_cells(grid, detector, 1, poses, None, 0.0, order)
-    np.testing.assert_array_equal(flat, [0, 1, 8, 9, 10, 17, 18])
+    flat = _fit.image_views(grid, detector, 1, poses, None, 0.0, order)
+    np.testing.assert_array_equal(flat, [0, 8, 9, 17])
     # Source y=-12, closest box face y=-2: projection magnifies the motion 20/10.
     frame = [[0, 8, 0], [1, 0, 0], [0, 0, 1], [0, -12, 0]]
-    cone = _fit.image_cells(grid, detector, 1, poses, np.tile(frame, (len(at), 1, 1)), 0.0, order)
-    np.testing.assert_array_equal(cone, [0, 1, 4, 7, 8, 9, 10, 13, 16, 17, 18])
+    cone = _fit.image_views(grid, detector, 1, poses, np.tile(frame, (len(at), 1, 1)), 0.0, order)
+    np.testing.assert_array_equal(cone, [0, 4, 8, 9, 13, 17])
 
 
 @pytest.mark.slow
@@ -302,24 +302,55 @@ def test_row_fitted_input_reads_each_row_once_across_detector_blocks_and_noise_w
         np.testing.assert_array_equal(weights, mask)
 
 
-def test_cell_predictions_follow_irregular_times_and_account_for_missing_rays():
-    times = np.array([3, 4, 6, 9, 13])
-    data = np.broadcast_to((1 + 0.3 * times)[:, None, None], (5, 1, 5)).copy()
-    precision = np.full(data.shape, 0.45, np.float32)
-    precision[2, 0, 1] = 0  # Bracketed missing central ray.
-    precision[[0, 1, 3, 4], 0, 2] = 0  # Only the measured node.
-    precision[[0, 1, 2, 4], 0, 3] = 0  # A single off-node ray cannot establish a slope.
-    data[2, 0, 4] += 12  # Inconsistent with a locally linear angular projection.
-    value, weight = _fit.angular_observations(data, precision, np.array([0, 5]), times, 0.01)
-    np.testing.assert_allclose(value[0, 0, :3], 2.8, atol=2e-7, rtol=0)
-    assert 0 < weight[0, 0, 1] < weight[0, 0, 0]
-    assert weight[0, 0, 2] == pytest.approx(0.45 / 5)
-    assert weight[0, 0, 3] == 0
-    assert weight[0, 0, 4] < 0.001 * weight[0, 0, 0]
+@pytest.mark.gpu
+def test_device_row_sampling_preserves_masks_partial_squares_and_native_noise():
+    from tomojax.core.projections import ProjectionSource
+
+    data = np.random.default_rng(39).normal(size=(27, 24, 35)).astype(np.float32)
+    data[:, 6:12, 12:18] = np.nan
+    requests = []
+
+    def read_rows(first, stop):
+        requests.append((first, stop))
+        return jax.device_put(data[:, first:stop])
+
+    source = ProjectionSource(data.shape, lambda ids, first, stop: data[ids, first:stop])
+    source.row_batch = 2
+    source.device_rows = read_rows
+    expected, scale, noise = _fit._read(data, [6, 3], window=(24, 30))
+    actual, measured_scale, measured_noise = _fit._read(source, [6, 3], window=(24, 30))
+    assert sorted(requests) == [(i, i + 2) for i in range(0, 24, 2)]
+    assert measured_scale == scale and measured_noise == noise
+    for (values, weights), (reference, observed) in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(values, reference)
+        np.testing.assert_array_equal(weights, observed)
+
+
+def test_only_column_changes_shared_by_distant_rows_reduce_their_precision():
+    # Different affine trends meet at a reset in acquisition time. The predicted
+    # row means should have no innovation on either side of the reset.
+    times = np.tile([0, 2, 5, 6, 8], 2)
+    trend = np.r_[times[:5] + 30, -times[5:]]
+    profile = np.arange(12, dtype=np.float32) - 5.5
+    noise = np.random.default_rng(42).normal(0, 0.1, size=(8, 12))
+    y = (trend[:, None, None] * profile + noise).astype(np.float32)
+    y[:5, :2, 1] = np.nan
+
+    def estimate():
+        _, full, _, _, _ = _fit._observations(
+            y, [1], y.shape[1:], AlignConfig(), times, np.delete(np.arange(10), 4)
+        )
+        return full[1].attenuation
+
+    assert estimate() == pytest.approx(0, abs=1e-8)
+    y[2, :2] += 4 * profile
+    assert estimate() == pytest.approx(0, abs=1e-4)
+    y[2, -2:] += 4 * profile
+    assert estimate() > 0.9
 
 
 @pytest.mark.slow
-def test_grouped_cone_fit_recovers_a_shared_horizontal_center_without_local_poses():
+def test_angularly_sampled_cone_fit_recovers_a_shared_horizontal_center_without_local_poses():
     grid = tj.Grid(8, 8, 6, 0.8, 0.8, 1.1)
     detector = tj.Detector(23, 18, 0.9, 1.2)
     angles = np.linspace(0, 360, 360, endpoint=False)

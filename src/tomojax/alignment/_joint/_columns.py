@@ -333,3 +333,62 @@ def calibrate_columns(
                     correction, weight, out=np.zeros_like(weight), where=weight > 0
                 )
     return attenuation
+
+
+def angular_column_noise(
+    y: Float32Array,
+    weight: Float32Array | None,
+    positions: np.ndarray,
+    sigma: float,
+    previous: ColumnNoise,
+) -> ColumnNoise:
+    """Whiten column contrast that varies together in distant parts of a dense scan.
+
+    A specimen feature confined to one detector band contributes no covariance
+    with the other band. Subtract a linear prediction from the adjacent views
+    in each band to remove smooth angular variation. Independent noise in the
+    two bands drops out of their cross-product. The measured covariance sets
+    the precision of the common column component in data and projector alike.
+    """
+    n, height, _ = y.shape
+    if n < 3 or height < 2:
+        return previous
+    band = max(1, height // 4)
+    gap = np.diff(np.asarray(positions, dtype=np.float64))
+    pairs = (gap[:-1] > 0) & (gap[1:] > 0)
+    fraction = np.divide(gap[:-1], gap[:-1] + gap[1:], out=np.zeros(n - 2), where=pairs)
+    t = fraction[:, None]
+
+    def innovations(rows: slice) -> tuple[np.ndarray, np.ndarray]:
+        if weight is None:
+            profiles = np.mean(y[:, rows], axis=1, dtype=np.float64)
+            valid = np.ones_like(profiles, dtype=bool)
+        else:
+            w = weight[:, rows]
+            mass = np.sum(w, axis=1, dtype=np.float64)
+            profiles = np.einsum("ijk,ijk->ik", y[:, rows], w, dtype=np.float64)
+            profiles /= np.maximum(mass, np.finfo(np.float64).tiny)
+            valid = np.asarray(mass > 0, dtype=bool)
+        change = np.diff(profiles, axis=0)
+        residual = np.divide(
+            gap[1:, None] * change[:-1] - gap[:-1, None] * change[1:],
+            (gap[:-1] + gap[1:])[:, None],
+            out=np.zeros_like(change[:-1]),
+            where=pairs[:, None],
+        )
+        return residual, valid[:-2] & valid[1:-1] & valid[2:]
+
+    low, left = innovations(slice(0, band))
+    high, right = innovations(slice(-band, None))
+    valid = left & right & pairs[:, None]
+    count = valid.sum(axis=1, keepdims=True)
+    total = int(count.sum())
+    if not total:
+        return previous
+    # Common flux changes are already profiled out by the image objective.
+    low -= np.sum(low, axis=1, where=valid, keepdims=True) / np.maximum(count, 1)
+    high -= np.sum(high, axis=1, where=valid, keepdims=True) / np.maximum(count, 1)
+    variance = max(0.0, float(np.sum(low * high / (1 + t**2 + (1 - t) ** 2), where=valid)) / total)
+    sd = math.hypot(sigma, math.sqrt(height * variance))
+    fraction_removed = 1 - sigma / sd if sd else 0.0
+    return ColumnNoise(max(previous.attenuation, fraction_removed), previous.faint_sd)

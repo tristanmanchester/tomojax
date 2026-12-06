@@ -15,7 +15,7 @@
 - Axial FBP reads raw scans in detector-row blocks shared across output slabs and keeps a corrected band on the GPU when it fits. FBP and FDK check streamed samples for non-finite values during reconstruction instead of reading the scan twice.
 - When `out=` is a writable C-ordered memmap of a named file on Linux, FBP, FDK, Fourier, and host-slab iterative output bands write contiguous axial slabs straight to the file without faulting old pages in as each GPU writes its result.
 - After a row-fitted correction such as `Rings()`, joint alignment reads each detector row once to form all working resolutions and collect the noise samples.
-- On densely sampled rotations, joint alignment groups nearby exposures to fit the shared image, then fits each measured view against its own projection. The final pose updates share the allocated GPUs.
+- On densely sampled rotations, joint alignment fits the image on exposures spaced by their motion across the detector, then refines every measured pose on the allocated GPUs. It accounts for changes shared by distant detector rows, including a rig crossing the beam.
 - Center fitting on a half turn accounts for attenuation at both detector edges. A smooth specimen that extends beyond the field of view does not pull the fitted axis toward the detector edge.
 
 - Joint alignment on full-turn laminography scans measures how far the specimen extends in depth and includes the edge rays that cross it. This brings both wire families of a tilted mesh into focus without specifying a fit grid. If independent layers leave a detector shift ambiguous, the alignment records the motion reference and its estimated uncertainty in pixels.

@@ -116,12 +116,12 @@
                 "first_fista_update",
                 "first_update",
                 "fit_detector_rows",
-                "group_alignment_views",
                 "initial_image_update",
                 "initialize_cgls",
                 "initialize_fista",
                 "initialize_solver",
                 "plan_fourier_transform",
+                "select_alignment_views",
                 "view_statistics"
               ]
             },
