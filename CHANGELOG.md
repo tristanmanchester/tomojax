@@ -3,18 +3,17 @@
 ## Unreleased
 
 - Large raw reconstructions transfer detector-row bands to CUDA GPUs faster. The CPU gathers rows from different views while the GPU receives the previous group.
-
-- In full-turn laminography, default FISTA-TV models fine structure just beyond the sides of each output band. This reduces copies of a focused layer that appeared at the edges of neighboring slices.
-- Studio, the CLI, and worker or MCP reconstructions with a NeXus output path write FBP, FDK, and Fourier slabs before mapping the volume. This speeds up saving large reconstructions on GPFS.
+- In full-turn laminography, default FISTA-TV extends each native-resolution band sideways by the distance a ray travels across it. Fine structure just outside the output stays out of neighboring slice edges.
+- Studio, the CLI, and worker or MCP reconstructions with a NeXus output path write FBP, FDK, and Fourier volumes without mapping the file first. This speeds up saving large reconstructions on cluster filesystems such as GPFS.
 - `tj.load` and `tj.load_frames` open CWI FleX-ray cone-vector scans directly (an orbit folder, a `.geom` file, or a parent directory holding all three source heights of a FIPS walnut, with per-orbit flat and dark fields). `tj.inspect` lists the geometry tables, omitted closing views, grid source, and calibration frame counts. `Scan.from_astra` uses ASTRA's default volume window bounds when `vol_geom` omits them.
 - Axial FBP reads raw scans in detector-row blocks shared across output slabs and keeps a corrected band on the GPU when it fits. FBP and FDK check streamed samples for non-finite values during reconstruction instead of reading the scan twice.
 - When `out=` is a writable C-ordered memmap of a named file on Linux, FBP, FDK, Fourier, and host-slab iterative output bands write contiguous axial slabs straight to the file without faulting old pages in as each GPU writes its result.
 - After a row-fitted correction such as `Rings()`, joint alignment reads each detector row once to form all working resolutions and collect the noise samples.
-- Centre fitting on a half turn accounts for attenuation at both detector edges. A smooth specimen that extends beyond the field of view does not pull the fitted axis towards the detector edge.
+- Center fitting on a half turn accounts for attenuation at both detector edges. A smooth specimen that extends beyond the field of view does not pull the fitted axis toward the detector edge.
 
 - Joint alignment on full-turn laminography scans measures how far the specimen extends in depth and includes the edge rays that cross it. This brings both wire families of a tilted mesh into focus without specifying a fit grid. If independent layers leave a detector shift ambiguous, the alignment records the motion reference and its estimated uncertainty in pixels.
 
-- Default FISTA-TV on full circular laminography scans fits a coarse background across the depth of the specimen and refines the requested slices at native resolution. Trials now match the corresponding whole-volume slices. The fit accounts for disagreement between views when setting the TV weight and stopping, reducing broad bright and dark artefacts on truncated samples.
+- Default FISTA-TV on full circular laminography scans fits a coarse background across the depth of the specimen and refines the requested slices at native resolution, so trials match the corresponding whole-volume slices. The fit accounts for disagreement between views when setting the TV weight and stopping, reducing broad bright and dark artifacts on truncated samples.
 
 - **Clear ticks** leaves nothing ticked while keeping the open result on screen, so the next two results you tick are compared on their own.
 - **What was read** displays the pixel size recorded in a raw scan's file (for example, `0.54 µm` for a DIAD scan) and shows **Not recorded in the file** when none is recorded. Slice positions in pixels add `(no pixel size recorded)`. A centre pinned on a scan with a recorded pixel size is placed in the units TomoJAX loads the scan in.

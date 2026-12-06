@@ -251,7 +251,7 @@ Every reconstruction carries `recon.info["truncation"]`, computed from the measu
 | `radius` | All methods | Median radius of the rows' fitted cylinders, in the scan's length unit |
 | `field_of_view_radius` | All methods | Distance from the rotation axis to the nearer detector edge, or to the far edge on an offset axial parallel full turn (median over sampled horizontal chords on a rolled detector), in the scan's length unit |
 | `outside_grid` | Iterative methods | Signed sum of the modeled exterior projection divided by the sum of the measured line integrals (zero when no exterior fit ran) |
-| `data_model` | Iterative methods | `"continued_exterior"` when the coarse exterior fit ran, or `"measured"` when the solver fitted the original data |
+| `data_model` | Iterative methods | `"continued_exterior"` when the coarse exterior fit ran, `"oblique_ray_background"` for full-turn laminography default FISTA-TV, or `"measured"` when the solver fitted the original data |
 | `background_treatment` | Iterative methods | `"subtracted"` (CGLS, SIRT, FISTA, SPDHG), `"additive_poisson"` (MLEM), or `"none"` |
 
 When `outside_fraction` rounds to at least 1% (0.5% or above), `tomojax reconstruct` and MCP `reconstruct` append `N% of attenuation beyond the detector` to their summary line. When an iterative exterior fit ran, they also append `modeled exterior subtracted from fit data` (CGLS, SIRT, FISTA, SPDHG) or `modeled exterior added to the Poisson mean` (MLEM).

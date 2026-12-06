@@ -397,7 +397,11 @@ def reconstruct_arrays(
     containing the selected planes, with one stopping test per band. Default
     FISTA-TV on a full circular tilted orbit fits a coarse volume over the ray
     footprint, then refines only the overlapping depth bands that contain the
-    selected planes. It reads all detector rows for the coarse background.
+    selected planes. Each native band extends sideways by the distance a ray
+    travels across it (up to the edge of the coarse model) and writes only the
+    requested field, keeping fine structure just outside the output out of
+    neighboring slice edges. It reads all detector rows for the coarse
+    background.
     ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, CUDA
     Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
     method when ``planes`` is given, matching the selected output shape), and

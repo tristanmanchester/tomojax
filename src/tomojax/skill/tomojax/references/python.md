@@ -37,10 +37,14 @@ Read that call's output in Python with `handles[projection_id]`.
 
 ## Memory-mapped reconstruction
 
-Create a C-ordered `float32` memmap backed by a named file (`open_memmap` uses
-C order by default) and pass it as `out=`. On Linux, FBP, FDK, Fourier, and
-host-slab iterative solvers write finished axial slabs straight to that file,
-with several GPUs writing disjoint slabs in parallel.
+For large FBP, FDK, or Fourier volumes on cluster filesystems such as GPFS,
+writing a NeXus file through the `reconstruct` tool's `path` (or CLI `-o`) and
+opening it with `tj.load_reconstruction(path)` is faster than passing a
+caller-opened memmap. When you need an in-process NumPy array, create a
+C-ordered `float32` memmap backed by a named file (`open_memmap` uses C order
+by default) and pass it as `out=`. On Linux, FBP, FDK, Fourier, and host-slab
+iterative solvers write finished axial slabs straight to that file, with
+several GPUs writing disjoint slabs in parallel.
 
 ```python
 out = np.lib.format.open_memmap("reconstruction.npy", mode="w+", dtype="float32",

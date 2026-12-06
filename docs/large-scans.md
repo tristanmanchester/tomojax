@@ -20,9 +20,9 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 
 Pass a raw scan from `tj.load` or `Frames.corrected(...)` straight to `tj.reconstruct` without calling `scan.held()`. Axial FBP, FDK, and Fourier read the scan once in bounded detector-row blocks sized for available host memory, share those reads across GPUs, and validate samples during reconstruction. When a GPU needs a few rows from each view in a large block, CPU threads gather them into two pinned buffers of up to 16 MiB each. The GPU receives one buffer while the CPU fills the other.
 
-For FBP, FDK, or Fourier, give the CLI `-o volume.nxs`, set a NeXus `path` in the worker or MCP server, or save the reconstruction from Studio. On Linux, TomoJAX fills the output file before mapping its pixels. This speeds up writes on parallel filesystems such as GPFS. Several GPUs can write separate slabs at the same time.
+Naming a NeXus output file is the fastest way to write a large FBP, FDK, or Fourier volume, especially on cluster filesystems such as GPFS. Pass `-o volume.nxs` to `tomojax reconstruct`, set `path` in the worker or MCP server, or save the reconstruction from Studio; several GPUs write separate slabs at the same time. From Python, write the file through the CLI or worker and open it with `tj.load_reconstruction("volume.nxs")`.
 
-In Python, pass a writable C-ordered `float32` memmap of a named file as `out=` (for example from `np.lib.format.open_memmap`). Direct and host-slab iterative solvers can write contiguous slabs to this file on Linux. The caller's mapping stays open throughout reconstruction, which can slow writes on GPFS. The returned volume uses the supplied array, and solver work files go beside it.
+When you need an in-process Python array, pass a writable C-ordered `float32` memmap of a named file as `out=` (for example from `np.lib.format.open_memmap`). Direct and host-slab iterative solvers write contiguous slabs to this file on Linux, though a caller-supplied `out=` memmap can write more slowly on cluster filesystems such as GPFS than a CLI or worker output file. The returned volume uses the supplied array, and solver work files go beside it.
 
 Without `out=`, large host arrays spill to an unlinked temporary file. `scan.held()` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected; save the result with `tj.save`.
 
@@ -169,7 +169,20 @@ Set the `--signal=TERM@N` lead time `N` (in seconds) larger than one iteration (
 
 ## Reconstruct a volume larger than the GPU
 
-Name an output file to write a large volume straight to disk without allocating a second full volume or copying a temporary file afterwards. In Python, create a writable C-ordered `float32` memmap of a named file (`np.lib.format.open_memmap` uses C order by default) and pass it as `out=`. This applies to FBP, FDK, Fourier, cone CGLS/SIRT/MLEM, and CUDA Joseph parallel/laminography CGLS and FISTA-TV. On Linux, finished axial slabs write directly to the named file, and several GPUs write disjoint slabs in parallel:
+Naming a NeXus output file is the fastest way to write a large volume without allocating a second full volume or copying a temporary file afterward, especially on cluster filesystems such as GPFS. Pass `-o volume.nxs` to `tomojax reconstruct`, set a NeXus `path` in the worker or MCP server, or run the reconstruction from Studio. From Python, write the file through the CLI or worker and open it with `tj.load_reconstruction("volume.nxs")`:
+
+```bash
+tomojax reconstruct scan.nxs -o volume.nxs --method fbp
+```
+
+```python
+import tomojax as tj
+
+recon = tj.load_reconstruction("volume.nxs")
+middle = recon.volume[recon.grid.nz // 2]
+```
+
+To write directly from Python into a NumPy array you manage, create a writable C-ordered `float32` memmap of a named file (`np.lib.format.open_memmap` uses C order by default) and pass it as `out=`. This applies to FBP, FDK, Fourier, cone CGLS/SIRT/MLEM, and CUDA Joseph parallel/laminography CGLS and FISTA-TV. On Linux, finished axial slabs write directly to the named file and several GPUs write disjoint slabs in parallel, though a caller-supplied `out=` memmap can write more slowly on cluster filesystems such as GPFS than a CLI or worker output file:
 
 ```python
 import numpy as np
@@ -184,7 +197,7 @@ recon = tj.reconstruct(scan, "fbp", out=volume)  # FDK for cone, FBP for paralle
 volume.flush()
 ```
 
-On the CLI, pass `-o volume.nxs` to `tomojax reconstruct`; in the worker or MCP server, pass a NeXus `path`. On macOS, direct NeXus reconstruction checks output collisions against live inputs automatically, while a caller-created `out=` memmap can be refused when the operating system cannot identify its backing file beside a live scan.
+On macOS, direct NeXus reconstruction checks output collisions against live inputs automatically, while a caller-created `out=` memmap can be refused when the operating system cannot identify its backing file beside a live scan.
 
 Input projections and `out=` must not overlap (including separate mappings of the same file). Completed slabs are written as they finish, so an interrupted run can leave partial data on disk (pass `checkpoint=` to resume from the last finished slab). `Reconstruction.info["host_slabs"]` is `True` whenever host slabs are used. Host-slab routes are not differentiable.
 
@@ -279,7 +292,7 @@ In the JSON Lines worker (`tomojax serve`) and MCP server (`tomojax mcp`), pass 
 
 How each solver shares work:
 
-- **Fourier, FBP and FDK** assign independent output bands to the selected GPUs. On a raw scan, axial FBP and Fourier share detector-row reads across GPUs; on CUDA, Fourier reuses one FFT plan per GPU across slabs and axial FBP keeps a corrected row band on the GPU when it fits. With a named C-ordered output file on Linux, GPUs write disjoint slabs in parallel. The low-level device functions `fbp` and `fdk` can also divide views and sum their partial volumes.
+- **Fourier, FBP and FDK** assign independent output bands to the selected GPUs. On a raw scan, axial FBP and Fourier share detector-row reads across GPUs; on CUDA, Fourier reuses one FFT plan per GPU across slabs and axial FBP keeps a corrected row band on the GPU when it fits. With a named NeXus output file or a named C-ordered `out=` memmap on Linux, GPUs write disjoint slabs in parallel. The low-level device functions `fbp` and `fdk` can also divide views and sum their partial volumes.
 - **CGLS (`"cgls"`):** each GPU projects and backprojects its contiguous share of views against a full copy of the volume inside one `shard_map`, then all-reduces the gradient volume every iteration. On axial parallel scans, the CUDA backprojector assigns neighboring threads along each group's middle ray axis so different angular ranges take matching time.
 - **FISTA-TV (`"fista"`):** each GPU projects its view share against a full copy of the volume, and automatic TV-weight calibration (`tv_weight=None`) generates and backprojects each noise-probe view on its owning device. For resident `float32` CUDA volumes of at least 64 MiB (when partitioning the longest axis gives each device an interior of at least `2 * tv_prox_iterations` voxels and a haloed slab smaller than the axis), a reduce-scatter (`psum_scatter`) sums each device's gradient slab with an overlapping `tv_prox_iterations`-voxel halo per side, each device runs the CUDA TV proximal on its slab with the full grid's step size, and an `all_gather` of the disjoint updated interiors restores the full iterate for the next projection and for checkpointing. Both parallel-beam and cone-beam FISTA use these paths. Smaller volumes, non-CUDA devices, or large `tv_prox_iterations` fall back to all-reducing the gradient and running TV on each GPU.
 

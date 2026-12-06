@@ -561,10 +561,15 @@ def reconstruct(
     TV weight uses groups of adjacent detector rows. Each requested plane comes
     from the same overlapping band and stopping update in both runs. With an
     explicit TV weight and fixed iterations, the solver holds the selected span
-    plus the rows its TV updates can reach. Explicit weight with objective-
-    tolerance stopping, per-view contrast, coupled or nonmatching geometries,
-    and other iterative methods solve on the full grid
-    and return the selected planes.
+    plus the rows its TV updates can reach. On a full-turn laminography scan,
+    default automatic FISTA fits a coarse background through the full depth and
+    refines only the native-resolution bands containing the selected planes,
+    extending each band sideways by the distance a ray travels across it (up to
+    the edge of the coarse model) and writing only the requested field so fine
+    structure just outside the output stays out of neighboring slice edges.
+    Explicit weight with objective-tolerance stopping, per-view contrast, other
+    coupled or nonmatching geometries, and other iterative methods solve on the
+    full grid and return the selected planes.
 
     ``out`` is a writable float32 array or memmap of shape ``(grid.nz, grid.ny,
     grid.nx)`` (or the selected output shape when ``slices`` is given) for
@@ -575,7 +580,10 @@ def reconstruct(
     as ``volume``. Use a C-ordered memmap of a named file (for example from
     ``np.lib.format.open_memmap``): on Linux, FBP, FDK, Fourier, and host-slab
     iterative output bands write contiguous axial slabs straight to that file,
-    with several GPUs writing disjoint slabs concurrently.
+    with several GPUs writing disjoint slabs concurrently. For large FBP, FDK,
+    or Fourier volumes on cluster filesystems such as GPFS, writing a NeXus
+    file through the CLI (``-o``) or worker and opening it with
+    :func:`load_reconstruction` is faster than passing a caller-opened memmap.
     It must not overlap the scan, and a later failure can leave
     it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their
     own when their volumes would not fit on the device; with a memmapped
@@ -622,7 +630,7 @@ def reconstruct(
     rows (skipped when the detector edges are zero or no extended rays miss the
     grid). Before projecting that exterior onto the measured rays, TomoJAX
     averages the exterior attenuation in-plane at the angular resolution set by
-    the fitted view spacing, preventing coarse-fit lattice artefacts on
+    the fitted view spacing, preventing coarse-fit lattice artifacts on
     few-view scans. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once
     before the fine solve; MLEM adds its nonnegative estimate to the predicted
     counts in each update. The scan keeps its original measurements, and an FBP
@@ -937,10 +945,10 @@ def align(
     sinusoidal first projection moment, then refines the center to fractions of
     a native pixel with up to 16 opposing view pairs on their common
     illuminated support (including endpoint-exclusive half turns and narrow
-    detectors), accounting for stationary detector structure and linear
-    flat-field drift. On a full turn (including offset-detector
-    half-acquisition), it matches angular contrast across opposing view pairs on
-    their shared detector strip (falling back to half-turn focus if no
+    detectors), accounting for specimens extending beyond the detector,
+    stationary detector structure, and linear flat-field drift. On a full turn
+    (including offset-detector half-acquisition), it matches angular contrast
+    across opposing view pairs on their shared detector strip (falling back to half-turn focus if no
     positive-margin peak is found), and expands a detector-derived grid out to
     the far detector edge while keeping it centered on the axis. Both direct
     paths leave ``result.image`` and ``result.grid`` as None.
@@ -950,9 +958,12 @@ def align(
     joint solver, fitting an image and the selected parameters together across
     parallel, laminography and cone-beam scans. Axial parallel joint fits that
     include ``"center"`` initialize from the measured center. Existing poses
-    are preserved and the fitted correction is composed with them. On a raw
-    scan, the fit prefetches raw view blocks, corrects and bins each batch on
-    the device, and transfers only the smaller working levels and noise samples.
+    are preserved and the fitted correction is composed with them. Alignment
+    prepares all working resolutions and collects its noise samples in one pass:
+    after a row-fitted correction such as ``Rings()``, it reads each corrected
+    detector row once in detector order; on other raw scans, it prefetches raw
+    view blocks, corrects and bins each batch on the device, and transfers only
+    the smaller working levels and noise samples.
     CUDA parallel and laminography fits reuse the transposed working volume
     across view batches, and joint fits compile their linearization and
     pose-solve workspaces before placing resident stacks on the GPU; larger
