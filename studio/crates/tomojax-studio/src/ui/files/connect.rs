@@ -91,22 +91,6 @@ fn address_form(panel: &FilePanel) -> El {
         fields = fields.child(problem("ssh-form-error", message));
     }
     let editing = panel.original.is_some();
-    fields = fields.child(row().pt(4.).child(action(
-        "save-profile",
-        if editing {
-            "Save connection"
-        } else {
-            "Connect"
-        },
-        true,
-        !panel.editor[1].text.trim().is_empty()
-            || (panel.advanced && !panel.editor[0].text.trim().is_empty()),
-        if editing || (panel.advanced && panel.editor[1].text.trim().is_empty()) {
-            Action::Save
-        } else {
-            Action::Setup(SetupAction::Connect)
-        },
-    )));
     if !editing && panel.creating && !panel.names.is_empty() {
         let mut saved = col()
             .w_full()
@@ -129,6 +113,69 @@ fn address_form(panel: &FilePanel) -> El {
         fields = fields.child(saved.child(separator()));
     }
     fields
+}
+
+/// The address form's actions, kept in view below its scrolling fields: save or connect, and
+/// for a saved connection, remove it after a second press.
+pub(super) fn footer(state: &AppState) -> Option<El> {
+    let panel = &state.files;
+    if panel.setup.is_some() || panel.login_needed.is_some() || panel.review.is_some() {
+        return None;
+    }
+    let editing = panel.original.is_some();
+    let name = panel.editor[0].text.trim();
+    let save = action(
+        "save-profile",
+        if editing {
+            "Save connection"
+        } else {
+            "Connect"
+        },
+        true,
+        !panel.editor[1].text.trim().is_empty()
+            || (panel.advanced && !panel.editor[0].text.trim().is_empty()),
+        if editing || (panel.advanced && panel.editor[1].text.trim().is_empty()) {
+            Action::Save
+        } else {
+            Action::Setup(SetupAction::Connect)
+        },
+    );
+    let mut bar = row()
+        .w_full()
+        .max_w(650.)
+        .gap(8.)
+        .items_center()
+        .child(save);
+    // The project's own connection stays: removing it would leave the project unreachable.
+    if editing && state.remote_project() != Some(name) {
+        bar = bar.child(spacer());
+        bar = if panel.removing {
+            bar.child(
+                help(format!(
+                    "Studio forgets how to reach {name}. Projects on it open once it is added again."
+                ))
+                .w(260.)
+                .min_w(0.),
+            )
+            .child(action("keep-profile", "Keep", false, true, Action::Remove(false)))
+            .child(action(
+                "remove-profile-confirm",
+                &format!("Remove {name}"),
+                false,
+                true,
+                Action::Remove(true),
+            ))
+        } else {
+            bar.child(action(
+                "remove-profile",
+                "Remove connection…",
+                false,
+                true,
+                Action::Remove(false),
+            ))
+        };
+    }
+    Some(bar)
 }
 
 fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {

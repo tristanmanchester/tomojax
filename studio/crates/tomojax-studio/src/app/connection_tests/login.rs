@@ -117,7 +117,7 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
             assert!(
                 rt.elements()
                     .iter()
-                    .any(|e| e.key.as_deref() == Some("ssh-cancel")
+                    .any(|e| e.key.as_deref() == Some("close-files")
                         && e.focus_visible
                         && e.focused)
             );

@@ -49,15 +49,13 @@ pub(super) fn screen(state: &AppState, name: &str) -> El {
                         .color(ink()),
                 );
             // Cancel is the default: Return must never trust an unverified key.
-            actions
-                .child(action(
-                    "ssh-submit",
-                    "Trust and continue",
-                    true,
-                    true,
-                    Action::AnswerSsh,
-                ))
-                .child(action("ssh-cancel", "Cancel", false, true, Action::Close).press_on_return())
+            actions.child(action(
+                "ssh-submit",
+                "Trust and continue",
+                true,
+                true,
+                Action::AnswerSsh,
+            ))
         }
         Challenge::Answer(question) => {
             body = body.child(submit_field(
@@ -73,15 +71,13 @@ pub(super) fn screen(state: &AppState, name: &str) -> El {
         }
         Challenge::Confirm(question) => {
             body = body.child(help(question));
-            actions
-                .child(action(
-                    "ssh-submit",
-                    "Continue",
-                    true,
-                    true,
-                    Action::AnswerSsh,
-                ))
-                .child(action("ssh-cancel", "Cancel", false, true, Action::Close).press_on_return())
+            actions.child(action(
+                "ssh-submit",
+                "Continue",
+                true,
+                true,
+                Action::AnswerSsh,
+            ))
         }
         Challenge::Notice(message) => return body.child(help(message)),
     };

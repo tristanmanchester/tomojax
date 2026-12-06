@@ -6,6 +6,8 @@ use crate::AppState;
 
 /// What an empty project offers in place of an image.
 pub(super) fn empty_project(state: &AppState) -> El {
+    // While the connection needs something, the bar above leads and adding scans waits.
+    let lead = super::super::files::next_step(state).is_none();
     el().key("empty-project")
         .grow(1.)
         .min_h(0.)
@@ -24,7 +26,7 @@ pub(super) fn empty_project(state: &AppState) -> El {
                         .child(action_button(
                             "empty-add-scans",
                             "Add scans",
-                            true,
+                            lead,
                             true,
                             UiAction::ImportFiles,
                         ))

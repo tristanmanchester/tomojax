@@ -556,31 +556,18 @@ pub fn location_menu(state: &AppState) -> El {
 
 /// The one thing the connection needs before the project can use its data, as a button.
 fn needed_action(state: &AppState) -> Option<El> {
-    let (key, title, action) = match state.connection_state()? {
-        State::LoginNeeded => ("location-login", "Log in…", Action::Login),
-        State::WrongTomojax => ("location-tomojax", "Set up TomoJAX…", Action::SetUpTomojax),
-        State::Blocked | State::Waiting(_) | State::Closed => {
-            ("location-retry", "Retry now", Action::Retry)
-        }
-        State::Connected(_)
-            if matches!(
-                state.results_folder_needed(),
-                Some(ResultsFolder::Choose | ResultsFolder::Unusable)
-            ) =>
-        {
-            (
-                "location-results",
-                "Choose results folder…",
-                Action::Browse(Purpose::Results),
-            )
-        }
-        _ => return None,
-    };
+    let (key, title, action) = super::files::next_step(state)?;
     Some(
-        button(key, title, true, true, move |s, tx| {
-            s.ui.choice_menu = None;
-            s.dispatch(UiAction::Files(action.clone()), tx)
-        })
+        button(
+            &format!("location-{key}"),
+            title,
+            true,
+            true,
+            move |s, tx| {
+                s.ui.choice_menu = None;
+                s.dispatch(UiAction::Files(action.clone()), tx)
+            },
+        )
         .w_full(),
     )
 }

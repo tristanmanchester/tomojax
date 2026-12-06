@@ -260,9 +260,8 @@ fn project_tree(state: &AppState) -> El {
         .w_full();
     let grouped = series::grouped(state);
     listing = series::folders(state, listing);
-    if state.model.assets.is_empty() && grouped.is_empty() {
-        listing = listing.child(help("No scans").padding(8.));
-    } else {
+    // An empty project says so in the main area.
+    if !(state.model.assets.is_empty() && grouped.is_empty()) {
         let rows = asset_rows(state);
         if rows.is_empty() {
             listing = listing.child(help("No matching scans or results.").padding(8.));

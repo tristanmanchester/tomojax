@@ -207,7 +207,7 @@ fn unusable(mut state: AppState, tx: &mut Tx, scene: &str) {
     wait(&mut state, "the failed check", |s| s.model.error.is_some());
     assert_eq!(
         state.connection_status(),
-        "Studio can't use the results folder on Beamline. Choose another."
+        "Studio can't use the results folder on Beamline"
     );
     // The connection's row offers the one thing it needs.
     let mut rt = rune::Runtime::new(

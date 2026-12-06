@@ -52,6 +52,8 @@ pub(crate) struct FilePanel {
     /// Where Install matching TomoJAX puts the environment on the first host.
     pub install_into: TextEdit,
     pub advanced: bool,
+    /// Remove was pressed once in the editor; the second press forgets the connection.
+    pub removing: bool,
     pub setup: Option<ConnectionAttempt>,
     pub review: Option<HostReview>,
     pub login_needed: Option<SetupTarget>,
@@ -63,7 +65,8 @@ pub(crate) struct FilePanel {
     pub selected: Option<(WorkerPath, u64)>,
     /// The members of the selected HDF5 file that could not be opened, each with why.
     pub unreadable: Option<(WorkerPath, std::collections::BTreeMap<String, String>)>,
-    pub transfer: Option<Result<String, String>>,
+    /// How the last copy between the computers went, with the file it made on this computer.
+    pub transfer: Option<Result<(String, Option<PathBuf>), String>>,
     pub loading: bool,
     pub first_scan: Option<(WorkerPath, bool)>,
     /// A browse asked for before the project's results folder was usable: it opens once it is.
@@ -71,6 +74,14 @@ pub(crate) struct FilePanel {
     revision: u64,
     /// The path field's text when the listing on its way was asked for.
     asked: String,
+}
+
+/// Where a copy between the computers landed.
+pub(crate) enum Copied {
+    /// A folder on the data computer.
+    There(WorkerPath),
+    /// A file on this computer.
+    Here(PathBuf),
 }
 
 pub(crate) struct SetupTarget {
@@ -110,6 +121,7 @@ impl Default for FilePanel {
             gateway: Default::default(),
             install_into: Default::default(),
             advanced: false,
+            removing: false,
             setup: None,
             review: None,
             login_needed: None,
@@ -156,7 +168,8 @@ pub(super) enum FileReply {
         Result<std::collections::BTreeMap<String, String>, String>,
     ),
     Claimed(WorkerPath, Result<WorkerPath, String>),
-    Transferred(Result<(String, Option<WorkerPath>), String>),
+    /// What was copied, the folder it went to on the data computer, or the file on this one.
+    Transferred(Result<(String, Copied), String>),
     Series(String, bool, Result<super::series::Discovery, String>),
     Imported(Result<Vec<(PathBuf, bool)>, String>),
 }
@@ -180,6 +193,10 @@ pub enum Action {
     Choose(Option<String>),
     Edit(Option<String>),
     Save,
+    /// Open this computer's file manager at a file Studio copied here.
+    ShowLocal(PathBuf),
+    /// Forget the connection being edited: the first press asks, `true` confirms.
+    Remove(bool),
     Close,
     Login,
     AnswerSsh,
@@ -426,9 +443,13 @@ impl AppState {
                 }
                 return;
             }
-            FileReply::Transferred(result) => result.and_then(|(message, uploaded_to)| {
+            FileReply::Transferred(result) => result.and_then(|(message, copied)| {
                 self.model.status = message.clone();
-                self.files.transfer = Some(Ok(message));
+                let (uploaded_to, local) = match copied {
+                    Copied::There(folder) => (Some(folder), None),
+                    Copied::Here(file) => (None, Some(file)),
+                };
+                self.files.transfer = Some(Ok((message, local)));
                 if let Some(folder) = uploaded_to
                     && self
                         .files
@@ -481,7 +502,11 @@ impl AppState {
                 }
             }
             Action::CreateProject if self.files.editing_project => self.save_project_settings()?,
-            Action::CreateProject => self.create_from_dialog()?,
+            Action::CreateProject => {
+                self.create_from_dialog()?;
+                // A new project's first step is adding a scan; focus waits on that button.
+                tx.focus_when_shown("start-import-files", true);
+            }
             Action::Choose(connection) => {
                 if let Some(name) = &connection
                     && self.files.creating
@@ -510,6 +535,9 @@ impl AppState {
                 tx.focus_when_shown("host", true);
             }
             Action::Save => self.save_connection(tx)?,
+            Action::ShowLocal(file) => show_in_folder(&file)?,
+            Action::Remove(false) => self.files.removing = !self.files.removing,
+            Action::Remove(true) => self.remove_connection(tx)?,
             Action::Retry => {
                 if let Some(owner) = self.engine.owner_mut() {
                     owner.retry_now();
@@ -574,6 +602,20 @@ impl AppState {
         {
             self.select_project_source();
         }
+        self.file_action(Action::Connections(self.files.creating), tx)
+    }
+
+    fn remove_connection(&mut self, tx: &mut Tx) -> Result<(), String> {
+        let name = self.files.editor[0].text.trim().to_owned();
+        let prior = self
+            .files
+            .original
+            .as_ref()
+            .ok_or("Only a saved connection can be removed")?;
+        if self.remote_project() == Some(name.as_str()) {
+            return Err(format!("This project's scans are on {name}, so it stays."));
+        }
+        Profile::remove(&name, prior).map_err(|e| e.to_string())?;
         self.file_action(Action::Connections(self.files.creating), tx)
     }
 
@@ -673,7 +715,7 @@ impl AppState {
                                             source.name(),
                                             dest.display()
                                         ),
-                                        None,
+                                        Copied::Here(dest.clone()),
                                     )
                                 }),
                             ))
@@ -712,7 +754,7 @@ impl AppState {
                                     files.upload(&source, &dest).map(|()| {
                                         (
                                             format!("Copied {name} from this computer to {folder}"),
-                                            Some(folder.clone()),
+                                            Copied::There(folder.clone()),
                                         )
                                     })
                                 });
@@ -765,3 +807,21 @@ fn outside_source(parent: &WorkerPath, name: &str, source: Option<&WorkerPath>) 
 
 #[cfg(test)]
 mod tests;
+
+/// Show a file in this computer's file manager: selected in Finder, its folder elsewhere.
+fn show_in_folder(file: &Path) -> Result<(), String> {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = std::process::Command::new("open");
+        open.arg("-R").arg(file);
+        open
+    } else {
+        let mut open = std::process::Command::new("xdg-open");
+        open.arg(file.parent().unwrap_or(file));
+        open
+    };
+    // The file manager outlives its launcher; a thread reaps the launcher when it exits.
+    command
+        .spawn()
+        .map(|mut child| drop(std::thread::spawn(move || child.wait())))
+        .map_err(|e| format!("Studio couldn't open the folder: {e}"))
+}

@@ -203,17 +203,26 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
     pub(crate) fn resolve_resources(&self, request: &Resources) -> Result<Resources, String> {
+        self.resolve_on_site(request)
+            .ok_or("Checking the site's resources…")?
+            .map_err(|e| e.to_string())
+    }
+
+    /// The amount in the form the site refuses, so the form can mark its field.
+    pub(crate) fn refused_amount(
+        &self,
+        request: &Resources,
+    ) -> Option<studio_core::resources::Amount> {
+        studio_core::resources::refused_amount(&self.resolve_on_site(request)?.err()?)
+    }
+
+    fn resolve_on_site(&self, request: &Resources) -> Option<std::io::Result<Resources>> {
         let defaults = if matches!(self.resources.editor.target, Some(Target::Session)) {
             studio_core::resources::SessionLauncher::parse(&self.resources.session).resource_options
         } else {
             self.resources.defaults.clone()
         };
-        self.resources
-            .site
-            .as_ref()
-            .ok_or("Checking the site's resources…")?
-            .resolve(&defaults, request)
-            .map_err(|e| e.to_string())
+        Some(self.resources.site.as_ref()?.resolve(&defaults, request))
     }
 
     /// What the interactive session asked its launcher for, when it was started with resources.

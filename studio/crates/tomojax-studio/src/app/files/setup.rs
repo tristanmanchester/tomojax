@@ -12,6 +12,7 @@ impl AppState {
         let hops = profile.as_ref().map_or(&[][..], |p| p.hops());
         self.files.gateway = TextEdit::new(if hops.len() == 2 { &hops[0] } else { "" });
         self.files.advanced = false;
+        self.files.removing = false;
         self.files.login_needed = None;
         self.files.review = None;
         self.files.error = None;

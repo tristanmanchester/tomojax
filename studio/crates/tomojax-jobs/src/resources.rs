@@ -80,6 +80,47 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
+/// The one amount a refused request asks too much or too little of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Amount {
+    Gpus,
+    Cores,
+    Memory,
+    Time,
+}
+
+#[derive(Debug)]
+struct Refused {
+    amount: Amount,
+    message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+fn refuse(amount: Amount, message: impl Into<String>) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        Refused {
+            amount,
+            message: message.into(),
+        },
+    )
+}
+
+/// Which amount a refusal from [`Site::resolve`] is about, when it is about one.
+pub fn refused_amount(error: &io::Error) -> Option<Amount> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Refused>())
+        .map(|refused| refused.amount)
+}
+
 /// Slurm accepts minutes, minutes:seconds, hours:minutes:seconds and day-prefixed limits.
 pub fn minutes(text: &str) -> Option<u32> {
     let (days, rest) = text
@@ -465,31 +506,37 @@ impl Site {
 
 impl Partition {
     fn too_many_gpus(&self, gpus: u32) -> io::Error {
-        invalid(if self.gpu {
-            format!(
-                "The {} partition has at most {} GPUs on a node. This job asks for {gpus}.",
-                self.name,
-                self.gpu_count()
-            )
-        } else {
-            format!(
-                "The {} partition has no GPUs. Choose CPU only, or a partition with GPUs.",
-                self.name
-            )
-        })
+        refuse(
+            Amount::Gpus,
+            if self.gpu {
+                format!(
+                    "The {} partition has at most {} GPUs on a node. This job asks for {gpus}.",
+                    self.name,
+                    self.gpu_count()
+                )
+            } else {
+                format!(
+                    "The {} partition has no GPUs. Choose CPU only, or a partition with GPUs.",
+                    self.name
+                )
+            },
+        )
     }
 
     fn too_long(&self, minutes: u32, max: u32) -> io::Error {
-        invalid(if minutes == 0 {
-            "Enter a time limit of at least one minute.".to_owned()
-        } else {
-            format!(
-                "The {} partition has a time limit of {}. This job asks for {}.",
-                self.name,
-                duration(max),
-                duration(minutes)
-            )
-        })
+        refuse(
+            Amount::Time,
+            if minutes == 0 {
+                "Enter a time limit of at least one minute.".to_owned()
+            } else {
+                format!(
+                    "The {} partition has a time limit of {}. This job asks for {}.",
+                    self.name,
+                    duration(max),
+                    duration(minutes)
+                )
+            },
+        )
     }
 
     fn allocate(&self, mut r: Resources, explicit_gpus: Option<u32>) -> io::Result<Resources> {
@@ -508,13 +555,16 @@ impl Partition {
             return Err(self.too_many_gpus(gpus));
         }
         if gpus == 0 && !self.cpu {
-            return Err(invalid(format!(
-                "The {} partition runs only GPU jobs. Ask for at least one GPU, or choose another partition.",
-                self.name
-            )));
+            return Err(refuse(
+                Amount::Gpus,
+                format!(
+                    "The {} partition runs only GPU jobs. Ask for at least one GPU, or choose another partition.",
+                    self.name
+                ),
+            ));
         }
         if cores == 0 {
-            return Err(invalid("Ask for at least one CPU core."));
+            return Err(refuse(Amount::Cores, "Ask for at least one CPU core."));
         }
         r.additional.retain(|arg| {
             let (per, count) = if let Some(value) = arg.strip_prefix("--mem-per-cpu=") {
@@ -550,13 +600,16 @@ impl Partition {
         if let (Some(n), Some(max)) = (r.memory_mib, max_mem)
             && n > max
         {
-            return Err(invalid(format!(
-                "The {} partition allows {} GB of memory with {}. This job asks for {} GB.",
-                self.name,
-                slurm_gb(max),
-                self::cores(cores),
-                slurm_gb(n)
-            )));
+            return Err(refuse(
+                Amount::Memory,
+                format!(
+                    "The {} partition allows {} GB of memory with {}. This job asks for {} GB.",
+                    self.name,
+                    slurm_gb(max),
+                    self::cores(cores),
+                    slurm_gb(n)
+                ),
+            ));
         }
         if !self.nodes.is_empty()
             && !self.nodes.iter().any(|n| {
@@ -590,6 +643,67 @@ impl Partition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_names_the_amount_it_is_about() {
+        let site = Site {
+            partitions: Some(vec![Partition {
+                name: "gpu".into(),
+                cpu: true,
+                gpu: true,
+                nodes: vec![Capacity {
+                    cores: 32,
+                    memory_mib: 256 * 1024,
+                    gpus: 4,
+                }],
+                max_minutes: Some(120),
+                max_memory: Memory::PerNode(64 * 1024),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let refused = |request: Resources| {
+            let error = site.resolve(&[], &request).unwrap_err();
+            (refused_amount(&error), error.to_string())
+        };
+        let (amount, words) = refused(Resources {
+            gpus: Some(5),
+            ..Default::default()
+        });
+        assert_eq!(amount, Some(Amount::Gpus));
+        assert!(words.contains("at most 4 GPUs"), "{words}");
+        for (request, expected) in [
+            (
+                Resources {
+                    cores: Some(0),
+                    ..Default::default()
+                },
+                Amount::Cores,
+            ),
+            (
+                Resources {
+                    memory_mib: Some(128 * 1024),
+                    ..Default::default()
+                },
+                Amount::Memory,
+            ),
+            (
+                Resources {
+                    time_minutes: Some(180),
+                    ..Default::default()
+                },
+                Amount::Time,
+            ),
+        ] {
+            assert_eq!(refused(request).0, Some(expected));
+        }
+        // A partition the account cannot use is no amount's fault.
+        let (amount, _) = refused(Resources {
+            partition: Some("other".into()),
+            ..Default::default()
+        });
+        assert_eq!(amount, None);
+    }
 
     #[test]
     fn solve_receives_the_allocation_and_an_explicit_device_choice_survives() {

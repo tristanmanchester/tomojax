@@ -538,21 +538,17 @@ mod plan;
 use plan::plan_details;
 /// What One operation shows before there is a scan to show.
 fn no_scan(state: &AppState) -> El {
+    // An empty project's main area already offers to add scans.
+    let empty = state.model.assets.is_empty();
     col()
         .key("process-empty")
         .gap(12.)
         .w_full()
-        .child(help("Add a scan to start."))
-        .child(
-            action_button(
-                "inspector-add-scans",
-                "Add scans",
-                true,
-                state.project.is_some(),
-                UiAction::ImportFiles,
-            )
-            .w_full(),
-        )
+        .child(help(if empty {
+            "A scan's settings show here once the project has one."
+        } else {
+            "Choose a scan in the list to open it."
+        }))
 }
 
 /// One operation with no scan to show: the open form has nothing to open.

@@ -245,10 +245,21 @@ fn exercise(root: &Path, scene: &str) {
             state.file_action(Action::NewConnection, &mut tx).unwrap();
         }
         if scene == "editor" {
+            // A saved connection can be removed, and only after a second press.
+            Profile::save("Old cluster", None, &profile).unwrap();
+            state
+                .file_action(Action::Edit(Some("Old cluster".into())), &mut tx)
+                .unwrap();
+            state.file_action(Action::Remove(false), &mut tx).unwrap();
+            assert!(Profile::catalog().unwrap().contains_key("Old cluster"));
+            state.file_action(Action::Remove(true), &mut tx).unwrap();
+            assert!(!Profile::catalog().unwrap().contains_key("Old cluster"));
+            assert_eq!(state.files.names, ["Beamline"]);
             state
                 .file_action(Action::Edit(Some("Beamline".into())), &mut tx)
                 .unwrap();
             state.files.advanced = true;
+            state.file_action(Action::Remove(false), &mut tx).unwrap();
         }
         return snap(state, scene);
     }
@@ -293,7 +304,23 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
             });
             if scene == "reopen-needs-login" {
                 assert!(state.model.error.is_none() && state.connection_problem().is_none());
-                return snap(state, scene);
+                // The bar across the project leads with logging in, not with adding scans.
+                let mut rt = rune::Runtime::new(
+                    state,
+                    crate::ui::view,
+                    (1440., 900.),
+                    rune::Env::new(false, 1.),
+                );
+                rt.frame(0.);
+                let shown = |key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key));
+                assert!(shown("connection-failure") && shown("failure-login"));
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .filter_map(|e| e.text.as_deref())
+                        .any(|text| text == "Log in to Beamline to use this project's scans.")
+                );
+                return snap(rt.state, scene);
             }
             if scene == "blocked-project" {
                 let mut rt = rune::Runtime::new(
@@ -307,9 +334,9 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                     rt.elements()
                         .iter()
                         .filter_map(|e| e.text.as_deref())
-                        .any(|text| text.contains("Copying Studio's helper program")
-                            && text.contains("Disk quota exceeded")
-                            && text.contains("free space"))
+                        .any(|text| text.contains(
+                            "couldn't copy its helper program to Beamline: disk quota exceeded"
+                        ) && text.contains("Free space"))
                 );
                 return snap(rt.state, scene);
             }
@@ -405,6 +432,11 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
         "Copy to this computer",
     );
     assert_eq!(fs::read(&source).unwrap(), fs::read(&destination).unwrap());
+    // The copy's line offers to show the file it made on this computer.
+    assert!(matches!(
+        &state.files.transfer,
+        Some(Ok((_, Some(local)))) if *local == destination
+    ));
     if scene == "copy-to" {
         return snap(state, scene);
     }
@@ -907,6 +939,20 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                 } else {
                     "2"
                 });
+        }
+        if scene == "resources-refusal" {
+            // Five GPUs on a four-GPU node: the GPU count is the field marked.
+            let mut rt = rune::Runtime::new(
+                state,
+                crate::ui::view,
+                (1440., 900.),
+                rune::Env::new(false, 1.),
+            );
+            rt.frame(0.);
+            let keys: Vec<_> = rt.elements().iter().filter_map(|e| e.key.clone()).collect();
+            assert!(keys.iter().any(|k| k == "resource-0-refused"), "{keys:?}");
+            assert!(!keys.iter().any(|k| k == "resource-3-refused"));
+            return snap(rt.state, &scene);
         }
         return snap(state, &scene);
     }
@@ -1431,9 +1477,9 @@ esac"#,
         for expected in [
             "version 1.0.0rc8",
             "scientist@beamline",
-            "too old",
+            "older than this Studio",
             studio_core::TOMOJAX_VERSION,
-            "reconnect",
+            "then connect again",
         ] {
             assert!(problem.contains(expected), "{problem}");
         }
@@ -1445,7 +1491,7 @@ esac"#,
         let expected = if scene == "ssh-platform-error" {
             "running Linux"
         } else {
-            "Disk quota exceeded"
+            "copy its helper program to scientist@beamline: disk quota exceeded"
         };
         assert!(problem.contains(expected), "{problem}");
         return snap(state, scene);
