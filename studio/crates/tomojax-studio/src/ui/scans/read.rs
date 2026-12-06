@@ -114,17 +114,14 @@ fn file_facts(scan: &crate::project::Asset) -> El {
         && let crate::protocol::Coordinates::Uniform { spacing, .. } = axis.coordinates
     {
         // Pixels counted in pixels are the file saying nothing of their size.
-        facts = facts.child(property(
-            "Pixel size",
-            if axis.unit == "pixel" {
-                "Not recorded in the file".to_owned()
-            } else {
-                crate::ui::length(spacing.abs(), &axis.unit)
-            },
-        ));
+        facts = facts.child(if axis.unit == "pixel" {
+            property_words("Pixel size", "Not recorded in the file")
+        } else {
+            property("Pixel size", crate::ui::length(spacing.abs(), &axis.unit))
+        });
     }
     facts
-        .child(property(
+        .child(property_words(
             "Geometry in the file",
             // Until TomoJAX has read the file, nothing is known of what it records.
             if scan.inspection.is_null() {
@@ -186,11 +183,7 @@ fn geometry_editor(state: &AppState, scan: &crate::project::Asset) -> El {
             let mut tilt = field_hint(
                 "geometry-tilt",
                 &edit.tilt,
-                if needed {
-                    "Tilt of the rotation axis, needed"
-                } else {
-                    "Tilt of the rotation axis"
-                },
+                "Tilt of the rotation axis",
                 "°",
                 if needed { "Enter the tilt" } else { hint },
                 |s| &mut s.ui.geometry.tilt,

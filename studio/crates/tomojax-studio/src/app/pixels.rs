@@ -441,7 +441,7 @@ pub(super) fn plane_view(plane: &crate::imaging::PlaneData) -> PlaneView {
                 if visible.stride == 1 {
                     "full resolution".into()
                 } else {
-                    format!("preview showing 1 in {} pixels", visible.stride)
+                    format!("showing 1 in {} pixels", visible.stride)
                 },
             ])
             .collect::<Vec<_>>()

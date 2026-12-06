@@ -1,6 +1,7 @@
 //! The plain-language formatters for positions and file sizes.
 use super::{
-    coordinate, files::file_size, forms::split_headline, length, platform_name, time_left,
+    coordinate, count, device_name, files::file_size, forms::split_headline, length, platform_name,
+    time_left,
 };
 
 #[test]
@@ -26,10 +27,10 @@ fn slice_positions_drop_padding_and_name_units() {
         coordinate("u", 2., "unspecified", 1.).as_deref(),
         Some("u = 2")
     );
-    // A position in pixels says the file gave no physical size.
+    // A position in pixels keeps its unit, short enough to fit a pane's line.
     assert_eq!(
         coordinate("z", 0.5, "pixel", 1.).as_deref(),
-        Some("z = 0.5 px (no pixel size recorded)")
+        Some("z = 0.5 px")
     );
     // The slice counter already shows an index position.
     assert_eq!(coordinate("view", 4., "index", 1.), None);
@@ -96,4 +97,22 @@ fn a_problem_leads_with_its_first_sentence() {
         split_headline("Permission denied, please try again."),
         ("Permission denied, please try again.", "")
     );
+}
+
+#[test]
+fn devices_read_as_people_name_them() {
+    assert_eq!(device_name("cpu:0"), "CPU");
+    assert_eq!(device_name("cpu"), "CPU");
+    assert_eq!(device_name("cuda:1"), "GPU 1");
+    assert_eq!(device_name("gpu"), "GPU");
+    assert_eq!(device_name("tpu:0"), "tpu:0");
+}
+
+#[test]
+fn counts_group_their_thousands() {
+    assert_eq!(count(0), "0");
+    assert_eq!(count(999), "999");
+    assert_eq!(count(1000), "1,000");
+    assert_eq!(count(37_636), "37,636");
+    assert_eq!(count(18_895_680), "18,895,680");
 }

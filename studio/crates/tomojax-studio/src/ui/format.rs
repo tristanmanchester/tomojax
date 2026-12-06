@@ -52,18 +52,15 @@ pub fn length(value: f64, unit: &str) -> String {
 }
 
 /// A slice position as people read it: `view = 22.5°`, `z = 0.5 scan unit`, `z = 146 µm`,
-/// `z = 0.5 px (no pixel size recorded)`.
+/// `z = 0.5 px`.
 /// A metric length takes its prefix from the pixel `pitch`, so it keeps one unit as the slice
 /// moves. An index position returns `None` because the slice counter already shows it.
 pub fn coordinate(name: &str, value: f64, unit: &str, pitch: f64) -> Option<String> {
     match unit {
         "index" => None,
         "degree" => Some(format!("{name} = {}°", compact_number(value))),
-        // Pixels are the file's lengths only when it records no pixel size.
-        "pixel" => Some(format!(
-            "{name} = {} px (no pixel size recorded)",
-            compact_number(value)
-        )),
+        // Pixels are the file's lengths only when it records no pixel size; What was read says so.
+        "pixel" => Some(format!("{name} = {} px", compact_number(value))),
         unit => {
             let (scale, unit) = length_scale(pitch, unit);
             Some(
@@ -134,4 +131,28 @@ pub fn when(ms: u64) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// A device as people name it: `cpu:0` is `CPU`, `cuda:1` is `GPU 1`.
+pub fn device_name(id: &str) -> String {
+    let (platform, index) = id.split_once(':').unwrap_or((id, ""));
+    match platform.to_ascii_lowercase().as_str() {
+        "cpu" => "CPU".into(),
+        "cuda" | "gpu" | "rocm" if index.is_empty() => "GPU".into(),
+        "cuda" | "gpu" | "rocm" => format!("GPU {index}"),
+        _ => id.into(),
+    }
+}
+
+/// A count with its thousands grouped: `18,895,680`.
+pub fn count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }

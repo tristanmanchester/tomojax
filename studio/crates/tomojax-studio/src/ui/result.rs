@@ -134,7 +134,7 @@ fn where_it_ran(record: &Record) -> Option<String> {
     }
     match record.devices.len() {
         0 => None,
-        1 => Some(record.devices[0].clone()),
+        1 => Some(crate::ui::device_name(&record.devices[0])),
         n => Some(format!("{n} devices")),
     }
 }

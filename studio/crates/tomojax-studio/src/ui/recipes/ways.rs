@@ -51,6 +51,8 @@ pub(super) fn ways(state: &AppState, step: &RecipeStep) -> El {
     let hidden = all.len() - shown.len();
     let more = if showing_all {
         "Show only the settings in use".to_owned()
+    } else if all.len() == 1 {
+        "Show its setting".to_owned()
     } else {
         format!("Show all {} settings", all.len())
     };

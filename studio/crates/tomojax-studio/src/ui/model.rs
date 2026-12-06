@@ -38,7 +38,7 @@ impl Workspace {
             Self::Scans => "Scans",
             Self::Recipes => "Recipes",
             Self::Reconstruct => "One operation",
-            Self::Explore => "Explore",
+            Self::Explore => "Data",
             Self::Compare => "Compare",
             Self::Overview => "Overview",
             Self::Jobs => "Activity",
@@ -219,7 +219,8 @@ pub struct UiState {
     pub export_path: Option<std::path::PathBuf>,
     pub export_edits: BTreeMap<String, TextEdit>,
     pub selected_job: Option<String>,
-    pub command_index: usize,
+    /// The palette's chosen row and the search it was chosen in: a new search starts at the top.
+    pub command_choice: (String, usize),
     pub collapsed_assets: BTreeSet<String>,
     pub drag_last: [f32; 2],
     /// Wheel travel not yet turned into a whole image step, in images.
@@ -276,7 +277,7 @@ impl Default for UiState {
             export_path: None,
             export_edits: BTreeMap::new(),
             selected_job: None,
-            command_index: 0,
+            command_choice: Default::default(),
             collapsed_assets: BTreeSet::new(),
             drag_last: [0.; 2],
             wheel_travel: 0.,
@@ -759,4 +760,20 @@ pub enum UiAction {
     DismissError,
     /// Close without waiting for a solve's checkpoint.
     QuitNow,
+}
+
+impl UiState {
+    /// The palette row that is chosen, counted in the commands the search matches.
+    pub fn command_index(&self) -> usize {
+        let (query, index) = &self.command_choice;
+        if *query == self.command_query.text {
+            *index
+        } else {
+            0
+        }
+    }
+
+    pub fn choose_command(&mut self, index: usize) {
+        self.command_choice = (self.command_query.text.clone(), index);
+    }
 }

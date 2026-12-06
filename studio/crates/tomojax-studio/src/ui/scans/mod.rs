@@ -508,7 +508,8 @@ fn run_row(state: &AppState) -> El {
         Where::Queue => state.job_resources(studio_core::recipe::RUN).ok().flatten(),
         Where::Session => None,
     };
-    let took = state.last_run_ms(resources.as_ref());
+    // With nothing to make, a run takes no time.
+    let took = state.last_run_ms(resources.as_ref()).filter(|_| can_run);
     if let Some(ms) = took {
         line = line.child(label(
             format!("Takes about {}", crate::ui::time_left(ms as f64 / 1000.)),
@@ -578,12 +579,12 @@ fn results(state: &AppState, scan: &crate::project::Asset) -> El {
     }
     table = table.child(
         result_cells(
-            label("Result", 11., muted()),
-            label("How much", 11., muted()),
-            label("How far", 11., muted()),
-            label("Made", 11., muted()),
-            label("Size", 11., muted()),
-            label("State", 11., muted()),
+            label("Result", 11., muted()).truncate(),
+            label("How much", 11., muted()).truncate(),
+            label("How far", 11., muted()).truncate(),
+            label("Made", 11., muted()).truncate(),
+            label("Size", 11., muted()).truncate(),
+            label("State", 11., muted()).truncate(),
             el(),
         )
         .pb(8.),
@@ -691,7 +692,7 @@ fn result_row(state: &AppState, result: &ResultRow) -> El {
         strong(&result.name, 12.5, ink())
             .truncate()
             .help(&result.name),
-        label(result.extent.words(result.rows), 12., ink()),
+        label(result.extent.words(result.rows), 12., ink()).truncate(),
         label(how_far(result), 12., ink()).truncate(),
         number(made, 12., muted()),
         number(
@@ -714,13 +715,13 @@ fn result_cells(name: El, much: El, far: El, made: El, size: El, word: El, actio
         .gap(10.)
         .items_center()
         .w_full()
-        .child(name.grow(1.).min_w(120.))
-        .child(much.w(110.))
-        .child(far.w(170.))
-        .child(made.w(110.))
-        .child(size.w(70.))
-        .child(word.w(80.))
-        .child(el().w(70.).child(action))
+        .child(name.grow(3.).min_w(0.))
+        .child(much.w(100.))
+        .child(far.grow(2.).min_w(0.))
+        .child(made.w(92.))
+        .child(size.w(56.))
+        .child(word.w(64.))
+        .child(el().w(60.).child(action))
 }
 
 /// The ending of an ordinal number: 1st, 2nd, 3rd, 4th, 11th.

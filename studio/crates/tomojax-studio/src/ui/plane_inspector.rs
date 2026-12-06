@@ -36,8 +36,8 @@ pub(super) fn box_values(state: &AppState) -> El {
             .child(property("Minimum", value(|s| s.min)))
             .child(property("Maximum", value(|s| s.max)))
             .child(property(
-                "Valid samples",
-                stats.map_or_else(|| "—".into(), |s| s.sampled_pixels.to_string()),
+                "Voxels with values",
+                stats.map_or_else(|| "—".into(), |s| crate::ui::count(s.sampled_pixels)),
             ))
             .child(
                 action_button(
@@ -160,7 +160,15 @@ pub(super) fn readouts(state: &AppState, kind: PlaneKind) -> Vec<El> {
                 .child(property("Maximum", compact_number(stats.max)))
                 .child(property("Mean", compact_number(stats.mean)))
                 .child(property("Standard deviation", compact_number(stats.std)))
-                .child(help(format!("{} pixels", stats.sampled_pixels))),
+                .child(help(format!(
+                    "{} {}",
+                    crate::ui::count(stats.sampled_pixels),
+                    if kind == PlaneKind::Volume {
+                        "voxels"
+                    } else {
+                        "pixels"
+                    }
+                ))),
         ));
     }
     sections

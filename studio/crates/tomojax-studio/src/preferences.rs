@@ -70,8 +70,13 @@ pub fn binding_label(binding: &str) -> String {
 pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("new", "New project", "Project", "mod+n"),
     ("open", "Open project", "Project", "mod+o"),
-    ("import", "Import scan", "Project", "mod+i"),
-    ("folder", "Import folder", "Project", "mod+shift+i"),
+    ("import", "Add scans", "Project", "mod+i"),
+    (
+        "folder",
+        "Add a folder as a series",
+        "Project",
+        "mod+shift+i",
+    ),
     ("palette", "Search commands", "Workspace", "mod+k"),
     ("shortcuts", "Keyboard shortcuts", "Workspace", "mod+comma"),
     ("documentation", "Open documentation", "Help", "f1"),
@@ -79,7 +84,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("scans", "Scans", "Workspace", "mod+1"),
     ("recipes", "Recipes", "Workspace", "mod+2"),
     ("overview", "Overview", "Workspace", "mod+3"),
-    ("jobs", "All jobs", "Workspace", "mod+4"),
+    ("jobs", "Activity", "Workspace", "mod+4"),
     ("reconstruct", "One operation", "Workspace", "mod+5"),
     (
         "previous-row",
@@ -96,7 +101,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
         "Processing",
         "mod+shift+n",
     ),
-    ("export", "Export active result", "Project", "mod+e"),
+    ("export", "Export result", "Project", "mod+e"),
     ("zoom-in", "Zoom in", "View", "equal"),
     ("zoom-out", "Zoom out", "View", "minus"),
     ("fit", "Fit image", "View", "f"),
@@ -115,8 +120,8 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("turn-right", "Turn 3D view right", "View", "shift+right"),
     ("tilt-up", "Tilt 3D view up", "View", "shift+up"),
     ("tilt-down", "Tilt 3D view down", "View", "shift+down"),
-    ("undo", "Undo view change", "Workspace", "mod+z"),
-    ("redo", "Redo view change", "Workspace", "mod+shift+z"),
+    ("undo", "Undo display change", "Workspace", "mod+z"),
+    ("redo", "Redo display change", "Workspace", "mod+shift+z"),
 ];
 
 #[derive(Default, Serialize, Deserialize)]

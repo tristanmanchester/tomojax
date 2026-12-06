@@ -1,7 +1,7 @@
 //! Job visibility and keyboard fluency without taking the specimen out of context.
 use super::{controls::*, model::*, tokens::*};
 use crate::AppState;
-use rune::{El, ScrollSpec, col, el, row, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text_input};
 
 pub fn jobs_workspace(state: &AppState) -> El {
     let mut content = col()
@@ -185,7 +185,7 @@ fn job_actions(job: &JobView, compact: bool) -> El {
                 actions = actions.child(
                     button(
                         &format!("open-job-result-{}", job.id),
-                        "Explore result",
+                        "Open result",
                         false,
                         true,
                         move |s, tx| {
@@ -523,12 +523,29 @@ fn matching_commands(state: &AppState) -> Vec<&CommandView> {
         .commands
         .iter()
         .filter(|command| {
+            // The palette is open already.
             command.enabled
+                && command.id != "palette"
                 && format!("{} {}", command.category, command.title)
                     .to_lowercase()
                     .contains(&query)
         })
         .collect()
+}
+
+/// Up and Down move the choice while the search field keeps focus, so typing and choosing mix.
+fn move_through_commands(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let last = matching_commands(state).len().saturating_sub(1);
+    let index = match event.key {
+        Key::Down => (state.ui.command_index() + 1).min(last),
+        Key::Up => state.ui.command_index().saturating_sub(1),
+        _ => return false,
+    };
+    state.ui.choose_command(index);
+    if let Some(command) = matching_commands(state).get(index) {
+        tx.scroll_into_view(format!("command-{}", command.id));
+    }
+    true
 }
 
 pub fn command_palette(state: &AppState) -> El {
@@ -538,7 +555,7 @@ pub fn command_palette(state: &AppState) -> El {
         results = results.child(help("No matching commands").padding(18.));
     }
     for (index, command) in commands.into_iter().enumerate() {
-        let selected = index == state.ui.command_index;
+        let selected = index == state.ui.command_index();
         let id = command.id.clone();
         results = results.child(
             row()
@@ -574,12 +591,9 @@ pub fn command_palette(state: &AppState) -> El {
         .single_line()
         .color(ink())
         .autofocus()
-        .on_edit(|s: &mut AppState| {
-            s.ui.command_index = 0;
-            &mut s.ui.command_query
-        })
+        .on_edit(|s: &mut AppState| &mut s.ui.command_query)
         .on_submit(|s: &mut AppState, tx| {
-            if let Some(command) = matching_commands(s).get(s.ui.command_index) {
+            if let Some(command) = matching_commands(s).get(s.ui.command_index()) {
                 let id = command.id.clone();
                 s.dispatch(UiAction::RunCommand(id), tx);
             }
@@ -595,6 +609,7 @@ pub fn command_palette(state: &AppState) -> El {
         .shadow(14., 44., ink().alpha(0.2))
         .modal(true, |s: &mut AppState| s.ui.palette_open = false)
         .focus_return("command-palette")
+        .on_key_preview(move_through_commands)
         .child(
             row()
                 .h(64.)

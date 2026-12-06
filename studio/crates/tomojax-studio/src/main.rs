@@ -57,45 +57,6 @@ fn key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape {
         return escape(state, tx);
     }
-    if state.ui.palette_open {
-        let query = state.ui.command_query.text.to_lowercase();
-        let commands: Vec<_> = state
-            .model
-            .commands
-            .iter()
-            .filter(|c| {
-                c.enabled
-                    && format!("{} {}", c.category, c.title)
-                        .to_lowercase()
-                        .contains(&query)
-            })
-            .collect();
-        match event.key {
-            Key::Down => {
-                state.ui.command_index =
-                    (state.ui.command_index + 1).min(commands.len().saturating_sub(1));
-                if let Some(command) = commands.get(state.ui.command_index) {
-                    tx.scroll_into_view(format!("command-{}", command.id));
-                }
-                return true;
-            }
-            Key::Up => {
-                state.ui.command_index = state.ui.command_index.saturating_sub(1);
-                if let Some(command) = commands.get(state.ui.command_index) {
-                    tx.scroll_into_view(format!("command-{}", command.id));
-                }
-                return true;
-            }
-            Key::Enter => {
-                if let Some(command) = commands.get(state.ui.command_index) {
-                    let id = command.id.clone();
-                    state.dispatch(UiAction::RunCommand(id), tx);
-                }
-                return true;
-            }
-            _ => {}
-        }
-    }
     // A key without Cmd, Ctrl or Alt belongs to the control that has focus: it drives the view
     // only while nothing has focus or the image or its slider has it. A field keeps every key,
     // Page Up and Down included, so typing or scrolling a form never moves the view.

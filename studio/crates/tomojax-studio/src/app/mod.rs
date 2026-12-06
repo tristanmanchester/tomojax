@@ -267,7 +267,7 @@ impl AppState {
         let _ = self.window_wake.set(wake.clone());
         self.imaging.set_waker(wake.clone());
         self.live.set_waker(wake.clone());
-        if std::env::var_os("TOMOJAX_STUDIO_OFFLINE").is_some() || rune::tooling::is_headless() {
+        if !runs_local_tomojax() {
             // A capture draws its first frame with the images it shows, a scene's included:
             // the scene is applied before setup.
             if rune::tooling::is_headless() && self.project.is_some() {
@@ -739,4 +739,10 @@ pub(super) fn open_kind(registered: &str) -> String {
         registered
     }
     .into()
+}
+
+/// Whether Studio starts TomoJAX on this computer: not when it was started offline, and not
+/// while it draws a capture.
+pub(super) fn runs_local_tomojax() -> bool {
+    std::env::var_os("TOMOJAX_STUDIO_OFFLINE").is_none() && !rune::tooling::is_headless()
 }
