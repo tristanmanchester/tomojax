@@ -193,7 +193,7 @@ fn claude_runs_only_studios_tools_and_reports_a_turn_whole() {
         kept.take(event, &dir);
     }
     kept.save(&dir).unwrap();
-    let kept = Conversation::load(&dir);
+    let kept = Conversation::load(&dir).unwrap();
     assert_eq!(kept.session.as_deref(), Some(session.as_str()));
     assert!(
         matches!(&kept.items[2], Item::Tool { status: ToolStatus::Done, images, .. } if images.len() == 1)
@@ -284,4 +284,39 @@ fn codex_declines_commands_in_a_read_only_sandbox_and_reports_a_turn_whole() {
         turn(&mut stopped).last(),
         Some(Event::TurnEnd { error: Some(_), .. })
     ));
+}
+
+#[test]
+fn a_conversation_studio_cannot_read_is_kept_and_the_new_one_says_where() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("conversation.json"), b"{\"items\": [trunc").unwrap();
+    let fresh = Conversation::load(dir.path()).unwrap();
+    let kept = dir.path().join("conversation.unreadable.json");
+    assert_eq!(std::fs::read(&kept).unwrap(), b"{\"items\": [trunc");
+    let [Item::Note { text }] = fresh.items.as_slice() else {
+        panic!("{:?}", fresh.items)
+    };
+    assert!(text.contains(&kept.display().to_string()), "{text}");
+    // Saving the new conversation leaves the old one where it was moved.
+    fresh.save(dir.path()).unwrap();
+    std::fs::write(dir.path().join("conversation.json"), b"also broken").unwrap();
+    Conversation::load(dir.path()).unwrap();
+    assert!(dir.path().join("conversation.unreadable-2.json").exists());
+    assert_eq!(std::fs::read(&kept).unwrap(), b"{\"items\": [trunc");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_conversation_that_cannot_be_moved_aside_is_left_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("conversation.json");
+    std::fs::write(&file, b"not json").unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let error = Conversation::load(dir.path()).unwrap_err();
+    let saved = Conversation::default().save(dir.path());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(error.contains("reopen the project"), "{error}");
+    assert!(saved.is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"not json");
 }

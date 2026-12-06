@@ -401,9 +401,9 @@ impl AppState {
             if self.demo == Demo::Simulate {
                 self.demo = Demo::Off;
                 self.set_operation("simulate", None);
-                let _ = self
-                    .queue_operation("simulate")
-                    .map_err(|e| self.model.error = Some(e));
+                if let Err(error) = self.queue_operation("simulate") {
+                    self.model.error = Some(error);
+                }
             }
             self.submit_imports();
         }

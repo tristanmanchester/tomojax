@@ -2066,3 +2066,28 @@ fn memory_tomojax_will_not_free_is_reported_instead_of_retried_forever() {
     assert!(error.contains("Restart the session to free it"), "{error}");
     assert!(!state.opened.has_work());
 }
+
+#[test]
+fn reopening_a_project_with_an_unreadable_conversation_keeps_it_and_says_so() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    let mut state = AppState::init();
+    state.open_project(&root, true).unwrap();
+    state.shutdown();
+    drop(state);
+    std::fs::create_dir_all(root.join("agent")).unwrap();
+    std::fs::write(root.join("agent/conversation.json"), b"{").unwrap();
+    let mut reopened = AppState::init();
+    reopened.open_project(&root, false).unwrap();
+    let [studio_core::agents::panel::Item::Note { text }] =
+        reopened.agent_panel.conversation.items.as_slice()
+    else {
+        panic!("{:?}", reopened.agent_panel.conversation.items)
+    };
+    assert!(text.contains("conversation.unreadable.json"), "{text}");
+    assert_eq!(
+        std::fs::read(root.join("agent/conversation.unreadable.json")).unwrap(),
+        b"{"
+    );
+    reopened.shutdown();
+}
