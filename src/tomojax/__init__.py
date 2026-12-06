@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tomojax._loading.files import export, inspect
+    from tomojax._loading.geometry import DeclaredGeometry
     from tomojax._loading.loader import Frames, load, load_frames
     from tomojax._scan.model import Alignment, Reconstruction, Scan
     from tomojax._scan.simulation import Simulation, simulate

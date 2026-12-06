@@ -25,6 +25,7 @@ docstrings:
 
 docs:
     JAX_PLATFORMS=cpu uv run --no-sync python tools/build_api_docs.py
+    uv run --no-project --with "griffe>=1.14" python tools/docs_api.py
 
 typecheck:
     uv run --no-sync ty check
