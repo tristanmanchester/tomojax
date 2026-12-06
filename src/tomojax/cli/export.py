@@ -71,7 +71,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     def run() -> Result | None:
-        data, out = Path(args.data), Path(args.out)
+        data = Path(args.data)
         check_paths(parser, inputs=[data])
         from tomojax.cli._provenance import recording
 
@@ -82,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 crop = None if args.crop is None else crop_intervals(args.crop, "Z0:Z1,Y0:Y1,X0:X1")
                 plan = plan_export(
-                    out,
+                    args.out,
                     source,
                     dtype=args.dtype,
                     value_range=args.range,

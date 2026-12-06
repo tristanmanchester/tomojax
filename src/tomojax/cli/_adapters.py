@@ -710,9 +710,8 @@ class Admission:
             member = export_source(held)
         else:
             raise InvalidParameter("source", "choose projections, a volume or a mask to export")
-        path = Path(operation.path)
         plan = plan_export(
-            path,
+            operation.path,
             member,
             dtype=operation.dtype,
             value_range=operation.range,

@@ -25,10 +25,12 @@ def test_skyscan_log_drives_geometry_and_selects_only_sample_tiffs(tmp_path: Pat
         "Rotation Step (deg)=.2\nRotation Direction=CC\nDepth (bits)=16\n"
         "Geometrical Correction=ON\nFlat Field Correction=ON\nRandom Movement=ON (10)\n"
     )
-    with pytest.raises(ValueError, match="detector="):
-        tj.load_frames(path, flats=65536, darks=0)
+    # 20 um camera pixels binned 2x2; the central ray meets TIFF row 1.5 of 6, 1.5 rows
+    # above the middle, so the detector middle sits 0.06 mm below it.
     detector = tj.Detector(8, 6, 0.04, 0.04, (0, -0.06))
-    frames = tj.load_frames(path, detector=detector, flats=65536, darks=0)
+    frames = tj.load_frames(path, flats=65536, darks=0)
+    assert frames.geometry.detector == detector
+    assert frames.source.geometry_metadata["detector_center_status"] == "not_recorded"
     assert frames.source is not None and frames.source.source_format == "skyscan"
     metadata = frames.source.geometry_metadata["skyscan"]
     assert metadata["System"]["cameraxyratio"] == ".998"

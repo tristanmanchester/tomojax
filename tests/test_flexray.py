@@ -70,7 +70,15 @@ def test_explicit_original_geometry_and_an_open_arc(tmp_path):
         np.testing.assert_allclose(view_frames(scan.geometry), table[:-1], atol=1e-5)
         np.testing.assert_allclose(scan.projections[0, 0], -np.log([0.33, 0.30]), atol=1e-6)
     (folder / "scan_000002.tif").unlink()
-    with pytest.raises(ValueError, match="scan_000002"):
+    with pytest.raises(ValueError, match=r"4 geometry rows.* lacks scan_000002\.tif$"):
+        tj.load(folder)
+    (folder / "scan_000003.tif").rename(folder / "scan_000002.tif")
+    with pytest.raises(ValueError, match=r"lacks scan_000003\.tif$"):
+        tj.load(folder)
+    tifffile.imwrite(folder / "scan_000003.tif", np.zeros((2, 3), np.uint16))
+    tifffile.imwrite(folder / "scan_000004.tif", np.zeros((2, 3), np.uint16))
+    tifffile.imwrite(folder / "scan_000005.tif", np.zeros((2, 3), np.uint16))
+    with pytest.raises(ValueError, match=r"also holds scan_000004\.tif and 1 more$"):
         tj.load(folder)
 
 

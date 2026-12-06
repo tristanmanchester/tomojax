@@ -10,6 +10,7 @@ import tifffile
 
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
+from tomojax.io.api import format_inspection_report
 
 
 def _regular_sectors(regular, entries, ids, start, fat):
@@ -538,6 +539,11 @@ def test_a_dark_the_instrument_removed_is_declared_by_the_file(tmp_path, flag):
     path = tmp_path / "scan.txrm"
     write_ole(path, streams)
     zero = tj.load(path, darks=0)
+    # inspect says the file loads alone exactly when tj.load(path) does.
+    loading = format_inspection_report(tj.inspect(path)).splitlines()[3]
+    assert loading.endswith(
+        "loads with no further arguments" if flag == 1 else "needs the arguments under Issues"
+    )
     if flag != 1:
         with pytest.raises(ValueError, match="No dark fields"):
             tj.load(path)

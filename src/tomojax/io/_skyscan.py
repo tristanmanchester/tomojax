@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from tomojax.core.input_files import input_path
-from tomojax.geometry import ConeBeam
+from tomojax.geometry import ConeBeam, Detector
 
 from ._acquisition import RawAcquisition, metadata_candidates
 from ._datasets import ProjectionDataset
@@ -91,10 +91,12 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
     aspect/rotation and random-movement settings are retained as provenance,
     not reapplied. Detector v points up, opposite TIFF rows. Lengths are mm;
     the log's image pixel size is the reconstruction voxel size at the object,
-    not the detector pitch. Camera pitch, binning, resize and optical-axis line
-    remain partial metadata: the optical-axis line does not specify the
-    horizontal rotation axis. A complete ``detector=`` must be supplied when
-    loading these logs. Flat-field correction does not establish the incident
+    not the detector pitch. The detector pitch is the camera pixel times its
+    binning and any resize, and the optical-axis line places the detector
+    vertically. The log does not record the horizontal rotation axis, so the
+    center starts at the detector middle (``detector_center_status``
+    "not_recorded"); pass ``detector=`` or fit it with ``tj.align(scan,
+    fit="center")``. Flat-field correction does not establish the incident
     white level or dark offset; supply ``flats=`` and ``darks=`` explicitly.
     Storage bit depth is not an intensity calibration.
     """
@@ -117,12 +119,15 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
     binning = acquisition.get("Camera binning")
     resize = acquisition.getfloat("Resized in image", fallback=None)
     camera_pitch = system.getfloat("Camera Pixel Size (um)", fallback=None)
-    pitches = [None, None]
-    if binning is not None and resize is not None and camera_pitch is not None:
-        pitches = [camera_pitch * 1e-3 * float(v) * resize for v in binning.split("x")]
-    # Optical Axis supplies only vertical placement, not horizontal axis calibration.
-    # Preserve the partial record; the caller must provide a complete detector.
+    # Optical Axis is the TIFF row the central ray meets; TIFF rows run down, v up.
     axis = acquisition.getfloat("Optical Axis (line)", fallback=None)
+    pitches: list[float | None] = [None, None]
+    detector = None
+    if binning is not None and camera_pitch is not None:
+        scale = camera_pitch * 1e-3 * (1.0 if resize is None else resize)
+        du, dv = (scale * float(v) for v in binning.split("x"))
+        pitches = [du, dv]
+        detector = Detector(nu, nv, du, dv, (0.0, 0.0 if axis is None else (axis - nv / 2) * dv))
     sod = acquisition.getfloat("Object to Source (mm)", fallback=None)
     sdd = acquisition.getfloat("Camera to Source (mm)", fallback=None)
     beam = ConeBeam(sod, sdd) if sod is not None and sdd is not None else None
@@ -149,7 +154,7 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
     record = ProjectionDataset(
         projections=np.broadcast_to(np.float32(0), counts.shape),
         angles=angles.astype(np.float32),
-        detector=None,
+        detector=detector,
         grid=None,
         geometry_type="cone",
         geometry_metadata={

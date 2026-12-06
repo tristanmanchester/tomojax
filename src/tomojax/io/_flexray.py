@@ -61,10 +61,15 @@ def read_flexray(path: Path) -> RawAcquisition | None:
                 f"{file} needs 12 finite source, detector and pixel-vector coordinates per view"
             )
         images = sorted(folder.glob("scan_*.tif"))
-        for index in range(max(len(images), len(vectors))):
-            name = f"scan_{index:06d}.tif"
-            if index >= len(images) or images[index].name != name or index >= len(vectors):
-                raise ValueError(f"{file}: expected one geometry row and one {name} per view")
+        expected = [folder / f"scan_{index:06d}.tif" for index in range(len(vectors))]
+        if images != expected:
+            missing = sorted(set(expected) - set(images))
+            unmatched = missing or sorted(set(images) - set(expected))
+            raise ValueError(
+                f"{file.name} has {len(vectors)} geometry rows, one per scan_NNNNNN.tif, but "
+                f"{folder} {'lacks' if missing else 'also holds'} {unmatched[0].name}"
+                + (f" and {len(unmatched) - 1} more" if len(unmatched) > 1 else "")
+            )
         # TIFF numbers run opposite to the vector rows. A closing exposure
         # repeats the first ray bundle to within the precision of the motors.
         closed = np.max(abs(vectors[0] - vectors[-1])) < 0.001 * np.linalg.norm(vectors[0, 6:9])
