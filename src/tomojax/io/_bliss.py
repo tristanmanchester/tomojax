@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
-from tomojax._data import Hdf5Frames, child_dataset, hdf5_text
+from tomojax._data import Hdf5Frames, angle_scale_degrees, child_dataset, hdf5_text
 from tomojax._typed_arrays import numpy_array, numpy_float64_array
 
 from ._datasets import ProjectionDataset
@@ -148,10 +148,7 @@ def _rotation_series(data: h5py.Group | h5py.Dataset, n: int) -> np.ndarray | No
         # Encoder channels and unlabeled motors have no established degree
         # scale; leave angles incomplete for a caller override.
         return None
-    if unit in ("rad", "radian", "radians"):
-        angles = np.rad2deg(angles)
-    elif unit not in ("degree", "degrees", "deg"):
-        raise ValueError(f"{data.name}: unsupported rotation unit {unit!r}")
+    angles = angles * angle_scale_degrees(unit, path=str(data.name))
     return angles.reshape(n).astype(np.float32)
 
 
