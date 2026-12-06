@@ -4121,7 +4121,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "Destination. The longest matching suffix selects the format. A directory with no recognized suffix holds numbered TIFF slices. For HDF5, append ::/entry/group/signal to choose the dataset. Files and directories are checked against live inputs, including physical aliases.",
+          "description": "Destination. The longest matching suffix selects the format; an unrecognized file ending (such as slice.png) is refused with the list of valid endings. A path with no suffix or ending in / names a directory of numbered TIFF slices (even when the folder name contains a dot). For HDF5, append ::/entry/group/signal to choose the dataset. Files and directories are checked against live inputs, including physical aliases.",
           "x-formats": [
             {
               "name": "ImageJ TIFF",

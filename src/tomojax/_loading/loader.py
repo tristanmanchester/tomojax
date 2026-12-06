@@ -466,7 +466,8 @@ class Frames:
     Raises
     ------
     ValueError
-        If frame shape or view-position count does not match the geometry.
+        If frame shape or view-position count does not match the geometry, or
+        if the geometry has no views.
     """
 
     counts: Any
@@ -818,9 +819,12 @@ def load_frames(
     ``frame_records``; datasets matched only by name must match the stack
     length.
     Nikon, SkyScan, Zeiss and ESRF acquisitions are recognized by content and
-    supply their own geometry and calibration. SkyScan logs require geometrically
-    and flat-field corrected TIFF exports; their storage bit depth is not a
-    measured white level, so supply ``flats=`` (frames or one level) explicitly.
+    supply their own geometry and calibration. SkyScan logs supply source and
+    detector distances, pixel pitch (camera pixel times binning and any resize),
+    and the vertical optical-axis line, starting the horizontal center at the
+    detector middle (``detector_center_status="not_recorded"``); they require
+    geometrically and flat-field corrected TIFF exports and explicit ``flats=``
+    and ``darks=`` because storage bit depth is not a measured white level.
     Zeiss Xradia projection files keep their embedded reference images,
     physical calibration and per-view image shifts in the geometry.
     A GDA NXtomo entry that omits its angles reads the SmarAct z-rotation or
@@ -829,7 +833,8 @@ def load_frames(
     correction stay in source metadata.
     CWI FleX-ray orbit folders (and parent scan folders holding numbered
     ``Projections/tubeV*`` orbits) pair portrait TIFFs in reverse order with
-    the recorded cone vectors. The corrected geometry takes precedence over the
+    the recorded cone vectors (missing or extra ``scan_*.tif`` files raise
+    ``ValueError`` naming the mismatched file). The corrected geometry takes precedence over the
     original; pass a ``.geom`` file to choose it explicitly. Each orbit uses
     its own mean flat and dark fields, omits a repeated closing view, and
     defaults to the 501-cubed 0.1 mm reference grid unless ``grid=`` is passed.
@@ -853,8 +858,9 @@ def load_frames(
     images, or one level for every pixel), ``angles``, ``detector``, ``grid`` and a
     whole ``geometry`` (of every sample view; then TIFFs need no ``angles``)
     replace what the file holds. Dataset paths select arrays inside saved HDF5
-    files too. Bliss accepts ``data_path`` for its sequence. Fixed-layout vendor
-    formats, TIFF and MATLAB phase files reject HDF5 dataset paths.
+    files too. Bliss accepts ``data_path`` set to the sequence's entry name
+    (such as ``"1.1"``, or ``"sample_29042021: 1.1"`` in a multi-dataset file).
+    Fixed-layout vendor formats, TIFF and MATLAB phase files reject HDF5 dataset paths.
     HDF5 calibration paths use the same automatic
     dataset discovery as the input and stay lazy: another scan's file supplies its
     flat or dark frames, and a stack that labels none supplies every frame.

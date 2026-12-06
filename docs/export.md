@@ -23,13 +23,16 @@ axes = tj.inspect("detail.ome.tif")["contents"]["volume"]["axes"]
 ```
 
 In Studio, open the result, choose a format under **Output**,
-then choose the destination. Review the file count, size and calibration before
-selecting **Queue export**. For a native save, choose **TomoJAX result (.nxs)**.
+and select **Choose destination…** to pick a folder in Studio's file browser
+(**Use this folder**). Review the file count, size and calibration under **Writes**
+before selecting **Queue export**. For a native save, choose **TomoJAX result (.nxs)**.
 
 ## Choose a format
 
-Use the file ending for the application that will read the data. Give a folder
-name such as `slices/` to write one numbered TIFF per plane.
+Use the file ending for the application that will read the data. An unrecognized
+file ending (such as `slice.png`) is refused with the list of supported endings.
+Give a path with no suffix or ending in `/` (such as `slices/`) to write one
+numbered TIFF per plane, even when the folder name contains a dot.
 
 <!-- formats -->
 | Destination | Format | What the reader receives |

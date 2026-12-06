@@ -14,7 +14,7 @@ For raw NXtomo, NeXus, or Data Exchange frames with flats and darks, start with 
 
 ## Prepare TIFF data
 
-TIFF directories are read in natural filename order (`view2` before `view10`), preserving frame order within multi-page files. Supply a matching angle sidecar: either a 1-D `.npy` array or text/CSV with one angle in degrees per line (leading headers, blank lines, and `#` comments are skipped; angles are not re-sorted).
+TIFF directories are read in natural filename order (`view2` before `view10`), preserving frame order within multi-page files. Supply a matching angle sidecar: either a 1-D `.npy` array or a single-column text/CSV file with one angle in degrees per line (leading headers, blank lines, and `#` comments are skipped; rows with more than one value are refused with the line number; angles are not re-sorted).
 
 ### Already-corrected absorption projections
 
@@ -56,7 +56,7 @@ scan = frames.corrected()
 tj.save("corrected-lamino.nxs", scan)
 ```
 
-Use `tj.ParallelGeometry(grid, detector, angles)` for axial parallel scans. On the CLI, declare geometry for raw frames with `tomojax correct projections/ --flats flats/ --darks darks/ --angles angles.csv --geometry lamino --tilt 30 --pixel-size 0.65 -o corrected-lamino.nxs`.
+Use `tj.ParallelGeometry(grid, detector, angles)` for axial parallel scans, or pass `geometry="parallel"` or `geometry=tj.DeclaredGeometry("lamino", tilt=30.0)` alongside `angles=` and `pixel_size=` to let `tj.load_frames` build the detector and grid. On the CLI, declare geometry for raw frames with `tomojax correct projections/ --flats flats/ --darks darks/ --angles angles.csv --geometry lamino --tilt 30 --pixel-size 0.65 -o corrected-lamino.nxs`.
 
 To add laminography metadata to an already-corrected `.nxs` dataset without re-running preprocessing:
 

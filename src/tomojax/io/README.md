@@ -193,11 +193,13 @@ file, including separate series. Folders are naturally sorted by filename,
 then pages retain their file order. All pages must be two-dimensional and the
 same size; RGB/RGBA pages are not interpreted as extra detector views.
 
-`tomojax.io.api.load_angles` reads a one-dimensional NPY vector or the first
-column of text/CSV in degrees, preserving acquisition order. Ingestion and TIFF
-preprocessing use this same parser. It accepts leading headers, blank lines,
-and comments; empty/nonfinite data and malformed rows after numeric data starts
-raise `ValueError`. The caller checks that angle count matches projection count.
+`tomojax.io.api.load_angles` reads a one-dimensional NPY vector or a
+single-column text/CSV file in degrees, preserving acquisition order. Ingestion
+and TIFF preprocessing use this same parser. It accepts leading headers, blank
+lines, and comments; rows with more than one value (such as an index before the
+angle), empty or nonfinite data, and malformed rows after numeric data starts
+raise `ValueError` with the line number. The caller checks that angle count
+matches projection count.
 
 `tomojax correct` takes what a file lacks as flags under
 `tj.load`'s names: `--pixel-size`, `--detector-center U V`, `--geometry` with
@@ -217,8 +219,9 @@ parent folder joins the numbered orbits in order on a shared grid (default
 501³ at 0.1 mm unless `grid=` is passed), keeping each orbit's source height,
 detector position, and flat (`io*.tif`) and dark (`di*.tif`) fields. When both
 tables exist, `scan_geom_corrected.geom` takes precedence unless you pass
-`scan_geom_original.geom` explicitly. Repeated closing views are omitted. See
-[Load a CWI FleX-ray scan](../../../docs/lab-ct.md#load-a-cwi-flex-ray-scan).
+`scan_geom_original.geom` explicitly. Missing or extra `scan_*.tif` projection
+files raise an error naming the mismatched file. Repeated closing views are
+omitted. See [Load a CWI FleX-ray scan](../../../docs/lab-ct.md#load-a-cwi-flex-ray-scan).
 
 ## SkyScan corrected acquisitions
 

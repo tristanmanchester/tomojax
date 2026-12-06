@@ -53,13 +53,14 @@ class FBPHostConfig:
     """Control slab storage and filter batches for :func:`fbp_host`.
 
     The output remains in host storage, and so does the input unless it is a
-    device array, which stays resident and is sliced there. For built-in parallel
-    geometry, a slab is ``slices_per_batch`` axial (z) slices with only the
-    detector rows they need (balanced slabs of at most 16 when ``None``). For
-    laminography and other geometry, a slab is ``slices_per_batch`` z-slices;
-    every view batch passes through the device once per slab. ``None`` sizes
-    slabs to about half of the free device memory, so a volume that fits is
-    reconstructed in one pass.
+    device array, which stays resident and is sliced there. For unrolled
+    built-in axial parallel geometry, a slab is ``slices_per_batch`` axial (z)
+    slices with only the detector rows they need (balanced slabs of at most 16
+    when ``None``). For laminography, rolled detectors, and posed oblique
+    geometry, a slab is ``slices_per_batch`` z-slices; every native view batch
+    is read once per slab (with multiple GPUs sharing views when ``fbp.devices``
+    selects them). ``None`` sizes slabs to about half of the free device
+    memory, so a volume that fits is reconstructed in one pass.
     Filtering uses ``views_per_batch`` views at a time. Axial CUDA slabs with
     raw data read adjacent detector rows together and keep their correction on
     the GPU when the row band fits. Host arrays with many batches can stage
@@ -273,8 +274,10 @@ def fbp_host(
     rolled detectors, and posed scans), with the same angular and offset-detector
     full-turn overlap weights as :func:`fbp`; cone-beam geometries use
     :func:`fdk_host`. Unrolled axial scans read the rows each slab needs,
-    including the range of fitted vertical shifts. Laminography and oblique
-    views stream detector frames per slab. Anisotropic spacing, detector offsets, and shifted volume
+    including the range of fitted vertical shifts. Laminography, rolled
+    detectors, and oblique views read each native view batch once per slab
+    (fitting each horizontal line's exterior cylinder once across all views on
+    a rolled detector). Anisotropic spacing, detector offsets, and shifted volume
     origins are supported. Row continuation and filtered tails follow
     ``config.fbp.exterior``, matching :func:`fbp`.
 

@@ -245,14 +245,17 @@ horizontal chords on a rolled detector).
 
 The numerical primitives fit the data they receive, and `tj.reconstruct` handles a scan extending beyond the detector.
 
-For iterative reconstruction a coarse fit to the completed rows estimates the
-exterior contribution to each measured ray (skipped when the detector edges are
-zero or every extended ray intersects the grid). Its amplitude comes from
-continued rays that miss the entire output grid. With few views, the fit can put
-a lattice into this exterior estimate. Before projecting it onto the measured
-rays, TomoJAX averages the exterior attenuation at the in-plane resolution set
-by the spacing of the fitted views. Material moves only between exterior cells
-in the same plane, preserving their total attenuation. CGLS, SIRT, FISTA, and SPDHG
+For iterative reconstruction, a coarse 20-iteration fit to the completed rows
+estimates the exterior contribution to each measured ray (skipped when the
+detector edges are zero or every extended ray intersects the grid). One gain per
+fitted volume scales that estimate to the attenuation measured on the continued
+rays (one for a coupled cone-beam fit, and one per plane where axial planes are
+fitted independently, so a trial on a few planes matches the whole volume). With
+few views, the fit can put a lattice into this exterior estimate. Before
+projecting it onto the measured rays, TomoJAX averages the exterior attenuation
+at the in-plane resolution set by the spacing of the fitted views. Material
+moves only between exterior cells in the same plane, preserving their total
+attenuation. CGLS, SIRT, FISTA, and SPDHG
 subtract this background from private measurements. MLEM includes the
 nonnegative background in its Poisson mean; its subset update uses the share of
 that mean produced inside the grid to minimize a separable likelihood bound.
@@ -267,7 +270,9 @@ Direct FBP pads, filters and backprojects one view batch at a time. On a rolled
 detector, FBP and FDK filter along physical horizontal detector lines (quarter
 turns permute rows and columns with no interpolation; other roll angles use
 cubic resampling onto horizontal lines before weighting, continuation, and
-filtering). On a stationary axial parallel full turn with an offset detector,
+filtering), fitting each horizontal line's exterior cylinder once from all views
+and reusing that fit across streamed view batches. On a stationary axial parallel
+full turn with an offset detector,
 FBP and Fourier weight conjugate rays smoothly across the overlap before
 filtering (per horizontal line when rolled). FDK computes angular weights,
 repeated-view grouping, and short-scan coverage from the effective source
@@ -286,11 +291,13 @@ vectorized load with identical output.
 volume would take more than 40% of the free device memory on the first device;
 `out=` forces it. `fbp_host` keeps the volume in host memory, for scans whose
 volume does not fit on the device. Projections already on the device stay
-there and are sliced in place. Built-in parallel geometry is processed in axial
-slabs that read only the detector rows they need; laminography and other
-geometry in x-slabs, each streaming every view batch once (filtering is repeated per slab).
-With `slices_per_batch=None`, non-parallel slabs are sized to about half of
-the free device memory, so a volume that fits takes one pass:
+there and are sliced in place. Built-in parallel geometry without out-of-plane rotations or detector roll is
+processed in axial slabs that read only the detector rows they need;
+laminography, rolled detectors, and posed oblique geometries run in slabs that
+read each native view batch once per slab (with multiple GPUs sharing views for
+the same slab when selected). With `slices_per_batch=None`, non-parallel slabs
+are sized to about half of the free device memory, so a volume that fits takes
+one pass:
 
 ```python
 from tomojax.recon import FBPHostConfig, fbp_host
