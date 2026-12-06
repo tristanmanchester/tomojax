@@ -434,7 +434,7 @@ def _fbp_from_resident(
     """Run projections already on the device without a host round trip."""
     projections = projections.astype(jnp.float32)
     if check_finite and not bool(finite_projections(projections)):
-        raise ValueError("fbp_host: projections must be finite in FP32")
+        raise InvalidParameter("source", "fbp_host: projections must be finite in FP32")
     device = next(iter(projections.devices()))
     poses, view_scale, params = (
         jax.device_put(np.asarray(a, np.float32), device) for a in (poses, view_scale, params)
@@ -542,7 +542,7 @@ def _host_batches(
         pad = b - (stop - start)
         rows = np.asarray(projections[start:stop], dtype=np.float32)
         if check_finite and not np.isfinite(rows).all():
-            raise ValueError("fbp_host: projections must be finite in FP32")
+            raise InvalidParameter("source", "fbp_host: projections must be finite in FP32")
         arrays: list[np.ndarray] = [
             poses[start:stop],
             rows,

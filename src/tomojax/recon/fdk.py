@@ -43,6 +43,7 @@ from tomojax.core.geometry.cone import cone_parts
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.host_transfer import copy_to_host, upload_host
 from tomojax.core.validation import validate_projection_stack
+from tomojax.errors import InvalidParameter
 from tomojax.recon._backend import reconstruction_backend
 from tomojax.recon._continuation import Continuation, cone_axis_distance, continued_columns
 from tomojax.recon._fdk_angles import (
@@ -930,7 +931,7 @@ class _RowView:
         with np.errstate(over="ignore"):
             data = np.asarray(self.projections[views, self.r0 : self.r1], np.float32)
         if not np.isfinite(data).all():
-            raise ValueError("fdk_host: sampled projections must be finite in FP32")
+            raise InvalidParameter("source", "fdk_host: sampled projections must be finite in FP32")
         return data
 
     def __len__(self) -> int:

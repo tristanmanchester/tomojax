@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Axial FBP reads raw scans in detector-row blocks shared across output slabs. When a corrected band fits on the GPU, filtering and backprojection use it there.
+- Axial FBP reads raw scans in detector-row blocks shared across output slabs. When a corrected band fits on the GPU, filtering and backprojection use it there. FBP and FDK check streamed samples during reconstruction, saving a second read of the scan.
 
 - FBP, FDK, Fourier and iterative output bands write contiguous slabs directly to a named NumPy output file on Linux. This avoids reading the old pages of the volume as each GPU writes its result.
 

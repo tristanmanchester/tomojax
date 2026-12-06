@@ -18,7 +18,7 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 | Host-slab volume (FBP, FDK, Fourier, MLEM, SIRT) | Volume exceeds half of available RAM |
 | Multi-volume solver state (host-slab CGLS, FISTA-TV, accelerated SIRT) | Combined output and work volumes exceed half of available RAM |
 
-For axial FBP and Fourier, the raw reader groups adjacent detector rows into blocks sized for available host memory. Several GPUs can share a block. FBP filters in batches of views and keeps the corrected rows on the computing GPU when they fit.
+For axial FBP and Fourier, the raw reader groups adjacent detector rows into blocks sized for available host memory. Several GPUs can share a block. FBP filters in batches of views and keeps the corrected rows on the computing GPU when they fit. FBP and FDK check streamed measurements for finite values as each batch enters the solver.
 
 `scan.held()` logs the spill location; `tj.reconstruct` logs it and records the directory in `info["temporary_file"]`. Because the temporary file is unlinked, it disappears once the array is garbage-collected. Save it with `tj.save`, or pass your own writable memmap as `out=` so the volume is written straight to a named file (an explicit `out=` array is never moved, and solver work files are placed beside it when `out=` is a memmap).
 

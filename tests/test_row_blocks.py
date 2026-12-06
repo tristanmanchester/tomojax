@@ -119,3 +119,38 @@ def test_raw_fbp_reads_row_blocks_across_filter_batches(tmp_path, monkeypatch, v
     actual = fbp_host(geometry, geometry.grid, geometry.detector, scan.projections, config=cfg)
     np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-6)
     assert reads == [(0, 3, n), (3, 3, n), (6, 3, n)]
+
+
+@pytest.mark.parametrize("cone", [False, True])
+def test_streamed_fbp_checks_samples_when_the_solver_reads_them(monkeypatch, cone):
+    import tomojax as tj
+    from tomojax import backends
+    from tomojax._workflow.planning import resolve_reconstruction
+    from tomojax.core.projections import ProjectionSource
+    from tomojax.recon import FBPConfig
+
+    grid = tj.Grid(5, 5, 3, 1, 1, 1)
+    detector = tj.Detector(7, 5, 1, 1)
+    angles = np.arange(0, 360, 30)
+    geometry = (
+        tj.ConeGeometry(grid, detector, angles, tj.ConeBeam(50, 80))
+        if cone
+        else tj.ParallelGeometry(grid, detector, angles)
+    )
+    pixels = np.ones((len(angles), 5, 7), np.float32)
+    pixels[5, 2, 3] = np.nan
+    reads = []
+
+    def read(views, first, stop):
+        reads.append((first, stop))
+        return pixels[views, first:stop]
+
+    monkeypatch.setattr(backends, "device_free_memory_bytes", lambda **kw: 1)
+    scan = tj.Scan(ProjectionSource(pixels.shape, read), geometry)
+    config = FBPConfig(exterior="zero")
+    resolve_reconstruction(scan, "fbp", config=config)
+    assert reads == []
+    with pytest.raises(tj.InvalidParameter, match="finite") as failure:
+        tj.reconstruct(scan, "fbp", config=config)
+    assert failure.value.path == "source"
+    assert reads
