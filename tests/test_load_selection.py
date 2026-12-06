@@ -171,6 +171,14 @@ def input_family(root, family):
         path = root / family
         write_scan(path, pixels=51)
         counts = np.full_like(counts, 51)
+    elif family == "flexray":
+        from .test_flexray import write_orbit
+
+        path = root / "orbit"
+        write_orbit(path, 1)
+        counts = np.stack(
+            [tifffile.imread(path / f"scan_{n:06d}.tif")[::-1].T for n in (4, 3, 2, 1)]
+        )
     elif family == "phase":
         path = root / "input.mat"
         _write_v73(path, counts, np.arange(3) * 60, 1e-5)

@@ -101,6 +101,10 @@ def _loading_rows(loading: LoadingReport) -> list[tuple[str, str]]:
                 f"field {far:.2f} px, overlap {overlap:.2f} px"
             )
         rows.append(("parallel acquisition", text))
+    if files := loading.get("geometry_files"):
+        rows.append(("cone vectors", ", ".join(files)))
+        rows.append(("repeated closing views omitted", str(loading.get("repeated_endpoints", 0))))
+        rows.append(("reconstruction grid", loading.get("grid_source", "not recorded")))
     if loading["geometry"] == "not_recorded":
         rows.append(("geometry", "not recorded: declare geometry to reconstruct or align"))
     if loading["center"] == "not_recorded":

@@ -14,6 +14,7 @@ corrected geometries against the published reference.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import logging
 from pathlib import Path
@@ -21,19 +22,25 @@ import time
 from typing import Any
 
 import numpy as np
-from walnut import ROWS, VIEWS, compare, load_orbits, reference, volume_geometry
+from walnut import compare, load_orbits, load_scan, reference
 
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
 from tomojax.geometry.api import view_frames
 
 
-def _scan(walnut: Path, data: np.ndarray, name: str, every: int, binning: int) -> tj.Scan:
-    vectors = np.concatenate(
-        [np.loadtxt(walnut / f"Projections/tubeV{o}/{name}")[0:VIEWS:every] for o in (1, 2, 3)]
-    )
-    proj = {"type": "cone_vec", "DetectorRowCount": ROWS, "DetectorColCount": 768}
-    return tj.Scan.from_astra(data, proj | {"Vectors": vectors}, volume_geometry()).binned(binning)
+def scan_pair(
+    walnut: Path, every: int, binning: int, cache: Path | None
+) -> tuple[tj.Scan, tj.Scan]:
+    """The same projections placed by the scanner and by the published correction."""
+    orbits = [1, 2, 3]
+    corrected = load_scan(walnut, orbits, every, binning=1)
+    if cache is not None:
+        data, _ = load_orbits(walnut, orbits, every, cache=cache)
+        corrected = replace(corrected, projections=data.transpose(1, 0, 2))
+    corrected = corrected.binned(binning).held()
+    original = load_scan(walnut, orbits, every, binning=binning, original=True)
+    return replace(original, projections=corrected.projections), corrected
 
 
 def object_motion(scan: tj.Scan, original: tj.Scan) -> np.ndarray:
@@ -209,9 +216,7 @@ def main() -> None:
     args = parser.parse_args()
     logging.getLogger("tifffile").setLevel(logging.ERROR)
 
-    data, _ = load_orbits(args.walnut, [1, 2, 3], args.every, cache=args.cache)
-    original = _scan(args.walnut, data, "scan_geom_original.geom", args.every, args.bin)
-    corrected = _scan(args.walnut, data, "scan_geom_corrected.geom", args.every, args.bin)
+    original, corrected = scan_pair(args.walnut, args.every, args.bin, args.cache)
     import jax
 
     # One GPU takes the ordinary one-device path, as a user would run it.

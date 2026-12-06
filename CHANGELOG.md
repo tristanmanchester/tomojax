@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `tj.load` opens CWI FleX-ray cone-vector scans directly, including all three source heights of a FIPS walnut. `tj.inspect` lists the geometry tables and the calibration frame counts.
+
 - Joint alignment on full-turn laminography scans measures how far the specimen extends in depth and includes the edge rays that cross it. This brings both wire families of a tilted mesh into focus without specifying a fit grid. If independent layers leave a detector shift ambiguous, the alignment records the motion reference and its estimated uncertainty in pixels.
 
 - Default FISTA-TV on full circular laminography scans fits a coarse background across the depth of the specimen and refines the requested slices at native resolution. Trials now match the corresponding whole-volume slices. The fit accounts for disagreement between views when setting the TV weight and stopping, reducing broad bright and dark artefacts on truncated samples.

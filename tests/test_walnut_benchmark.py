@@ -16,7 +16,6 @@ def walnut():
     spec = importlib.util.spec_from_file_location("walnut_benchmark_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.ROWS, module.COLS, module.VIEWS = 2, 4, 60
     return module
 
 
@@ -64,30 +63,6 @@ def _linear_field(shape):
     return 2 + 0.01 * coordinates[0] + 0.02 * coordinates[1] - 0.03 * coordinates[2]
 
 
-@pytest.mark.parametrize("every", [1, 3])
-@pytest.mark.parametrize("destination", [False, True])
-def test_orbit_load_keeps_view_order_orientation_and_correction(
-    walnut, monkeypatch, tmp_path, every, destination
-):
-    for key, value in {"ROWS": 3, "COLS": 2, "VIEWS": 4}.items():
-        monkeypatch.setattr(walnut, key, value)
-    raw = np.arange(6, dtype=np.float32).reshape(2, 3)
-    frames = dict(di000000=raw, io000000=raw + 2, io000001=raw + 4)
-    frames.update({f"scan_{i:06d}": i * raw - 1 for i in range(1, 5)})
-    monkeypatch.setattr(walnut.iio, "imread", lambda path: frames[path.stem])
-    monkeypatch.setattr(walnut.np, "loadtxt", lambda _path: np.arange(48).reshape(4, 12))
-    owner = np.full((4, 3, 2), np.nan, np.float32)
-    out = owner[: len(range(4, 0, -every))].transpose(1, 0, 2) if destination else None
-    data, geometry = walnut.load_orbit(tmp_path, 2, every=every, out=out)
-    if destination:
-        assert np.shares_memory(data, owner)
-        assert np.isnan(owner[data.shape[1] :]).all()
-    corrected = [-np.log(np.maximum(((i - 1) * raw - 1) / 3, 1e-6)) for i in range(4, 0, -every)]
-    expected = np.stack([np.flipud(image).T for image in corrected], axis=1)
-    np.testing.assert_array_equal(data, expected)
-    np.testing.assert_array_equal(geometry, np.arange(48).reshape(4, 12)[::every])
-
-
 @pytest.mark.parametrize("shape", [(6, 6, 6), (7, 5, 3)])
 def test_quality_samples_the_same_voxel_centers_at_integer_and_fractional_densities(walnut, shape):
     reference = _linear_field((11, 11, 11))
@@ -126,70 +101,28 @@ def test_volume_geometries_share_the_published_reference_voxel_center_extent(wal
         assert upper - 0.5 * spacing == pytest.approx(25.0)
 
 
-def _decoded_orbit(_path, orbit, every, *, out):
-    out[:] = orbit
-    return out, np.full((out.shape[1], 12), every)
+def test_matching_projection_cache_reuses_the_decoded_request(walnut, tmp_path):
+    from .test_flexray import write_orbit
 
-
-def test_matching_projection_cache_reuses_the_decoded_request(walnut, tmp_path, monkeypatch):
+    folder = tmp_path / "Projections/tubeV2"
+    write_orbit(folder, 2)
     cache = tmp_path / "projections.npz"
-    monkeypatch.setattr(walnut, "load_orbit", _decoded_orbit)
-    destinations = []
-
-    def into(*args, out):
-        destinations.append(out)
-        return _decoded_orbit(*args, out=out)
-
-    monkeypatch.setattr(walnut, "load_orbit", into)
-    expected = walnut.load_orbits(tmp_path, [3, 1, 2], 20, cache=cache)
-    assert all(np.shares_memory(out, expected[0]) for out in destinations)
-    assert expected[0].transpose(1, 0, 2).flags.c_contiguous
-    np.testing.assert_array_equal(expected[0][0, :, 0], np.repeat([3, 1, 2], 3))
-
-    def unexpected_read(*_args):
-        pytest.fail("matching cache reread the source projections")
-
-    monkeypatch.setattr(walnut, "load_orbit", unexpected_read)
-    actual = walnut.load_orbits(tmp_path, [3, 1, 2], 20, cache=cache)
+    expected = walnut.load_orbits(tmp_path, [2], 2, cache=cache)
+    folder.rename(tmp_path / "archived")
+    actual = walnut.load_orbits(tmp_path, [2], 2, cache=cache)
     for found, wanted in zip(actual, expected, strict=True):
         np.testing.assert_array_equal(found, wanted)
-
-
-@pytest.mark.parametrize("changed", ["walnut", "orbits", "every", "binning", "legacy"])
-def test_projection_cache_cannot_silently_replace_a_different_requested_scan(
-    walnut, tmp_path, monkeypatch, changed
-):
-    cache = tmp_path / "projections.npz"
-    monkeypatch.setattr(walnut, "load_orbit", _decoded_orbit)
-    walnut.load_orbits(tmp_path, [2], 20, cache=cache)
-    if changed == "legacy":
-        np.savez(cache, data=np.zeros((2, 3, 4)), vectors=np.zeros((3, 12)))
-    source = tmp_path / "another-walnut" if changed == "walnut" else tmp_path
-    orbits = [1, 2] if changed == "orbits" else [2]
-    every = 10 if changed == "every" else 20
-    before = cache.read_bytes()
+    for source, orbits, every, binning in (
+        (tmp_path / "another", [2], 2, 1),
+        (tmp_path, [1, 2], 2, 1),
+        (tmp_path, [2], 1, 1),
+        (tmp_path, [2], 2, 2),
+    ):
+        with pytest.raises(ValueError, match="projection cache does not match"):
+            walnut.load_orbits(source, orbits, every, cache=cache, binning=binning)
+    np.savez(cache, data=expected[0], vectors=expected[1])
     with pytest.raises(ValueError, match="projection cache does not match"):
-        walnut.load_orbits(
-            source, orbits, every, cache=cache, binning=2 if changed == "binning" else 1
-        )
-    assert cache.read_bytes() == before
-
-
-def test_orbit_prebinning_preserves_calibrated_pixel_centers(walnut, monkeypatch, tmp_path):
-    tj = walnut.tj
-    geometry = tj.ConeGeometry(
-        tj.Grid(3, 3, 3, 1, 1, 1),
-        tj.Detector(7, 5, 0.8, 0.7),
-        np.array([0.0, 37.0]),
-        tj.ConeBeam(40.0, 64.0, detector_roll=11.0, detector_pitch=3.0),
-    )
-    scan = tj.Scan(np.arange(70, dtype=np.float32).reshape(2, 5, 7), geometry)
-    data, pg, _ = scan.to_astra()
-    monkeypatch.setattr(walnut, "load_orbit", lambda *_args: (data.copy(), pg["Vectors"].copy()))
-    actual, vectors = walnut.load_orbits(tmp_path, [2], 1, binning=3)
-    expected, binned_pg, _ = scan.binned(3).to_astra()
-    np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_allclose(vectors, binned_pg["Vectors"], atol=1e-12, rtol=0)
+        walnut.load_orbits(tmp_path, [2], 2, cache=cache)
 
 
 def test_large_fp32_image_scores_do_not_depend_on_c_or_fortran_storage(walnut):
@@ -228,3 +161,25 @@ def test_registered_volume_reports_physical_xyz_translation(monkeypatch):
     shift, moved = _registered(volume, target)
     np.testing.assert_allclose(shift, [2, -1, 1], atol=1e-14)
     np.testing.assert_allclose(moved, target, atol=1e-14)
+
+
+def test_remote_subset_preserves_each_selected_ray_and_exposure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import tomojax as tj
+    from tomojax.geometry.api import view_frames
+
+    from .test_flexray import write_orbit
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bench"))
+    import walnut_collection
+
+    for orbit in (1, 2, 3):
+        write_orbit(tmp_path / f"Walnut1/Projections/tubeV{orbit}", orbit)
+    archive = SimpleNamespace(read=lambda name: (tmp_path / name).read_bytes())
+    monkeypatch.setattr(walnut_collection, "RemoteZip", lambda url: archive)
+    fetched = walnut_collection.fetch(1, "fixture", tmp_path / "subset", every=2, reference=False)
+    subset = tj.load(fetched["folder"])
+    full = tj.load(tmp_path / "Walnut1").selected(slice(None, None, 2))
+    np.testing.assert_allclose(subset.projections[:], full.projections[:])
+    np.testing.assert_allclose(view_frames(subset.geometry), view_frames(full.geometry), atol=1e-5)

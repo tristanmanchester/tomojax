@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ._frame_stack import FrameStack
+
 ROTATION_ANGLE_PATHS = (
     "/entry/sample/rotation_angle",  # NXtomo
     "/entry/sample/transformations/rotation_angle",  # TomoJAX transformation metadata
@@ -11,7 +13,7 @@ ROTATION_ANGLE_PATHS = (
 
 
 def calibration_issues(
-    flats: object | None, darks: object | None, white_level: float | None
+    flats: object | None, darks: object | None, white_level: float | None, *, counts: object = None
 ) -> list[str]:
     """Required intensity references, shared by inspection and raw-frame loading."""
     issues = []
@@ -21,6 +23,14 @@ def calibration_issues(
         issues.append(
             "No dark fields: pass darks=... (zero only for counts already dark-corrected)"
         )
+    if isinstance(counts, FrameStack) and counts.groups is not None:
+        required = counts.groups[counts.frames]
+        for name, stack in (("flats", flats), ("darks", darks)):
+            if isinstance(stack, FrameStack) and stack.groups is not None:
+                missing = np.setdiff1d(required, stack.groups[stack.frames])
+                if missing.size:
+                    numbers = ", ".join(str(group + 1) for group in missing)
+                    issues.append(f"No {name} for acquisition {numbers}: pass {name}=...")
     return issues
 
 

@@ -21,6 +21,7 @@ DATASET_PATHS: dict[str, frozenset[str]] = {
             "nikon_xtekct",
             "zeiss_ole",
             "skyscan",
+            "flexray",
             "esrf_edf",
             "esrf_pyhst",
             "tiff",

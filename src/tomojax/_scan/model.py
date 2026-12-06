@@ -414,13 +414,9 @@ class Scan:
             If ASTRA geometry or data shape is unsupported or inconsistent.
         """
         from tomojax._scan.astra import from_astra
-        from tomojax.geometry import ConeSegments
 
-        data, segments = from_astra(projections, proj_geom, vol_geom)
-        posed = [_with_corrections(geometry, poses) for geometry, poses in segments]
-        if len(posed) == 1:
-            return cls(data, posed[0], name=name)
-        return cls(data, ConeSegments(tuple(posed)), name=name)
+        data, geometry = from_astra(projections, proj_geom, vol_geom)
+        return cls(data, geometry, name=name)
 
     @classmethod
     def combine(cls, scans: Sequence[Scan], *, name: str | None = None) -> Scan:
@@ -451,18 +447,9 @@ class Scan:
         geometry = combined_geometry(scans)
         stacks = tuple(s.projections for s in scans)
         if any(isinstance(stack, ProjectionSource) for stack in stacks):
-            offsets = np.cumsum([0, *(len(stack) for stack in stacks)])
-            nv, nu = scans[0].detector.nv, scans[0].detector.nu
+            from tomojax.core.projections import joined
 
-            def read(ids: np.ndarray, first: int, stop: int) -> np.ndarray:
-                values = np.empty((len(ids), stop - first, nu), np.float32)
-                for i, stack in enumerate(stacks):
-                    at = (ids >= offsets[i]) & (ids < offsets[i + 1])
-                    if at.any():
-                        values[at] = np.asarray(stack[ids[at] - offsets[i], first:stop])
-                return values
-
-            projections = ProjectionSource((int(offsets[-1]), nv, nu), read)
+            projections = joined(stacks)
         else:
             projections = np.concatenate([np.asarray(stack) for stack in stacks])
         # Each scan keeps its own acquisition times; a restart marks the break.
@@ -481,7 +468,9 @@ class Scan:
             projections,
             geometry,
             name=name or scans[0].name,
-            corrections=_combined(scans),
+            corrections=combined_corrections(
+                [s.corrections for s in scans], [len(s.angles) for s in scans]
+            ),
             source=source,
             input_files=tuple({group for scan in scans for group in scan.input_files}),
             view_positions=positions,
@@ -653,22 +642,6 @@ def check_shape(what: str, shape: tuple[int, ...], geometry: ScanGeometry) -> No
             f"{what} are {tuple(shape)} but the geometry has {views} views of "
             f"{detector.nv} rows x {detector.nu} columns"
         )
-
-
-def _with_corrections(geometry: ConeGeometry, poses: np.ndarray) -> ScanGeometry:
-    """``geometry`` with per-view pose corrections, unless they move nothing.
-
-    Corrections moving no voxel a hundredth of a detector pixel are rounding noise.
-    """
-    grid, detector, beam = geometry.grid, geometry.detector, geometry.beam
-    reach = float(np.linalg.norm([grid.nx * grid.vx, grid.ny * grid.vy, grid.nz * grid.vz]))
-    largest = np.max(np.abs(poses[:, :3])) * reach / 2 + np.max(np.abs(poses[:, 3:]))
-    magnification = beam.source_to_detector / beam.source_to_axis
-    if largest * magnification <= 0.01 * min(detector.du, detector.dv):
-        return geometry
-    from tomojax._data.geometry_meta import AugmentedGeometry
-
-    return AugmentedGeometry(geometry, poses, translation_frame="detector")
 
 
 def bind_step_geometry(
@@ -936,18 +909,20 @@ def cropped_record(rows: slice, cols: slice, detector: Detector) -> Correction:
     return cut("cropped", rows=[r.start, r.stop], cols=[c.start, c.stop])
 
 
-def _combined(scans: Sequence[Scan]) -> tuple[Correction, ...]:
+def combined_corrections(
+    histories: Sequence[tuple[Correction, ...]], views: list[int]
+) -> tuple[Correction, ...]:
     """The corrections every scan shares; differing histories kept per input in order."""
-    first = scans[0].corrections
-    if all(s.corrections == first for s in scans):
+    first = histories[0]
+    if all(history == first for history in histories):
         return first
     from tomojax.corrections import Correction  # imports JAX: only when needed
 
-    shared = tuple(c for c in first if all(c in s.corrections for s in scans))
+    shared = tuple(c for c in first if all(c in history for history in histories))
     record = Correction(
         "combine",
-        {"views": [int(s.projections.shape[0]) for s in scans]},
-        {"inputs": [[c.to_dict() for c in s.corrections] for s in scans]},
+        {"views": [*views]},
+        {"inputs": [[c.to_dict() for c in history] for history in histories]},
     )
     return (*shared, record)
 

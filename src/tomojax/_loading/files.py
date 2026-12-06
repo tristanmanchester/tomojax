@@ -62,6 +62,11 @@ def inspect(path: str | PathLike[str]) -> Inspection:
     are present; it is valid, can be opened and corrected, and needs
     ``geometry`` declared before reconstruction or alignment.
 
+    For CWI FleX-ray scans, ``loading["geometry_files"]`` lists the cone-vector
+    table used for each orbit, ``repeated_endpoints`` counts the closing views
+    omitted, and ``grid_source`` describes the
+    reconstruction grid. The vector tables record lengths in millimetres.
+
     For a checkpoint directory (``checkpoint=`` of a stopped run),
     ``checkpoint`` reports the saved run, how it was requested, save
     timestamps, entries, size, and whether a live process holds it.
@@ -180,6 +185,11 @@ def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
                 coverage["central_gap_px"] = -2 * near
     return {
         **coverage,
+        **{
+            key: acquisition[key]
+            for key in ("geometry_files", "grid_source", "repeated_endpoints")
+            if key in acquisition
+        },
         "message": None,
         "length_unit": recorded_length_unit(metadata),
         "center": metadata.get("detector_center_status"),

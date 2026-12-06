@@ -676,7 +676,7 @@ def _dataset_issues(input_path: Path) -> list[str]:
         return _native_issues(saved)
     raw = read_acquisition(input_path)
     if raw is not None:
-        issues = calibration_issues(raw.flats, raw.darks, raw.white_level)
+        issues = calibration_issues(raw.flats, raw.darks, raw.white_level, counts=raw.counts)
         try:
             raw.record.with_parallel_detector().geometry_inputs()
         except ValueError as exc:

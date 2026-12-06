@@ -40,8 +40,11 @@ def main() -> None:
     # one image on a bounded working grid.
     result = tj.align(scan)
 
-    # Each view's vertical correction (the dz pose column), averaged per orbit.
-    shift = (result.scan.poses - scan.poses)[:, 4].reshape(3, -1).mean(axis=1)
+    # For translation fits, object motion is opposite to the source displacement.
+    from tomojax.geometry.api import view_frames
+
+    shift = (view_frames(scan.geometry) - view_frames(result.scan.geometry))[:, 2]
+    shift = shift.reshape(3, -1).mean(axis=1)
     relative = shift - shift[0]
     print("orbit heights relative to orbit 1 (mm):", [round(float(h), 3) for h in relative])
 

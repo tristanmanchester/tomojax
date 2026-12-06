@@ -4,7 +4,7 @@
 the way (the correction is recorded in :attr:`Scan.corrections`);
 :func:`load_frames` reads the frames themselves, as :class:`Frames`, for other
 corrections: from HDF5 (NXtomo or another layout), Nikon ``.xtekct`` and Zeiss
-Xradia acquisitions, or TIFFs.
+Xradia acquisitions, CWI FleX-ray orbit folders, or TIFFs.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import numpy as np
 from tomojax import progress
 from tomojax._data import Hdf5Frames, calibration_issues, read_projections, views_of
 from tomojax._loading.frame_sources import (
+    acquisition_parts,
     line_integral_frames,
     selected_frames,
     tiff_frames,
@@ -35,6 +36,7 @@ from tomojax._scan.model import (
     bind_step_geometry,
     binned_geometry,
     check_shape,
+    combined_corrections,
     cropped_record,
     cut,
     detector_window,
@@ -103,10 +105,12 @@ def load(
 
     A file of raw detector frames (an NXtomo or NeXus scan file with an
     ``image_key`` marking flats or darks, Data Exchange, a Nikon, SkyScan,
-    Zeiss or ESRF acquisition, or a TIFF stack) is
+    Zeiss, FleX-ray or ESRF acquisition, or a TIFF stack) is
     corrected with the standard chain, as ``load_frames(path, ...).corrected()``:
     dark subtraction, flat division and ``-log``; :attr:`Scan.corrections`
-    records it. The returned scan corrects detector rows or view batches on
+    records it. For CWI FleX-ray data, an orbit folder loads one source height
+    and its parent scan folder loads all heights with their own flat and dark fields.
+    The returned scan corrects detector rows or view batches on
     demand as reconstruction, alignment, backprojection, or saving reads them;
     call :meth:`Scan.held` when you need the whole corrected array. Bracketing
     multi-frame flat sets are weighted from a sample of the views by default
@@ -160,7 +164,7 @@ def load(
     Examples
     --------
     >>> import tomojax as tj
-    >>> scan = tj.load("scan.nxs")  # doctest: +SKIP
+    >>> scan = tj.load("Walnut1")  # doctest: +SKIP
     >>> scan = tj.load("tomo.h5", detector=tj.Detector(960, 600, 0.65, 0.65))  # doctest: +SKIP
     """
     return load_scan_with_declaration(
@@ -373,7 +377,9 @@ def resolve_measurements(
     if check_calibration:
         from tomojax.corrections.calibration import check_calibration_layout
 
-        issues = calibration_issues(frames.flats, frames.darks, frames.white_level)
+        issues = calibration_issues(
+            frames.flats, frames.darks, frames.white_level, counts=frames.counts
+        )
         if issues:
             raise ValueError(issues[0])
         check_calibration_layout(frames)
@@ -659,6 +665,42 @@ def corrected_source(
     flat_weights: FlatWeighting,
 ) -> tuple[ProjectionSource, np.ndarray, tuple[Correction, ...]]:
     """Attach the acquisition calibration and return the retained input view indices."""
+    from tomojax.core import fit_store
+    from tomojax.core.projections import joined
+
+    sources, selections, histories = [], [], []
+    store = fit_store.current()
+    for indices, part in acquisition_parts(frames):
+        branch = (
+            store.step(["acquisition_views", part.counts.frames])
+            if store and indices is not None
+            else store
+        )
+        with fit_store.using(branch):
+            source, kept, history = calibrated_source(
+                part, steps, epsilon, views_per_batch, binning, flat_weights
+            )
+        if indices is None:
+            return source, kept, history
+        sources.append(source)
+        selections.append(indices[kept])
+        histories.append(history)
+    return (
+        joined(tuple(sources)),
+        np.concatenate(selections),
+        combined_corrections(histories, [len(s) for s in sources]),
+    )
+
+
+def calibrated_source(
+    frames: Frames,
+    steps: Sequence[tomojax.corrections.Step],
+    epsilon: float,
+    views_per_batch: int | None,
+    binning: int,
+    flat_weights: FlatWeighting,
+) -> tuple[ProjectionSource, np.ndarray, tuple[Correction, ...]]:
+    """Apply one acquisition's calibration and correction steps."""
     from tomojax.core.array_ops import check_binning
     from tomojax.corrections.api import positive_finite, validated_views_per_batch
     from tomojax.corrections.calibration import calibration, check_calibration_layout
@@ -766,6 +808,10 @@ def load_frames(
     psi command for the same frame dataset; a recognized command mislabeled as
     mm is read in degrees with a warning, and discovered paths and this
     correction stay in source metadata.
+    CWI FleX-ray orbit folders pair portrait TIFFs in reverse order with the
+    recorded cone vectors. The corrected geometry takes precedence over the
+    original. Pass a geometry file to choose it explicitly. Each orbit uses
+    its own mean flat and dark fields and omits a repeated closing view.
     Generic TIFF stacks without acquisition metadata need ``angles`` (degrees) and
     ``flats`` (frames or one level). A parallel-beam file with no recorded pixel
     size loads in pixel units (pitch 1, ``length_unit`` "pixel"), and
@@ -794,7 +840,7 @@ def load_frames(
     Parameters
     ----------
     path : str or path-like
-        HDF5, Nikon, SkyScan, Zeiss or ESRF acquisition, or generic TIFF stack.
+        HDF5, Nikon, SkyScan, Zeiss, CWI FleX-ray or ESRF acquisition, or generic TIFF stack.
     flats : array-like, float, str, path-like or None, optional
         Replacement flat frames, calibration stack path (another scan's file
         supplies its flat frames), or constant open-beam level. Supplying flats

@@ -11,7 +11,7 @@ from tomojax._loading.geometry import frame_geometry
 from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from pathlib import Path
 
     from tomojax._loading.geometry import DeclaredGeometry
@@ -91,3 +91,31 @@ def selected_frames(frames: Frames, kept: np.ndarray, counts: Any) -> Frames:
         ),
         corrections=(*frames.corrections, cut("selected", views=kept.tolist())),
     )
+
+
+def acquisition_parts(frames: Frames) -> Iterator[tuple[np.ndarray | None, Frames]]:
+    """Match each selection of sample frames to its own flat and dark fields."""
+    from tomojax._data import FrameStack
+
+    counts = frames.counts
+    if not isinstance(counts, FrameStack) or counts.groups is None:
+        yield None, frames
+        return
+    groups = counts.groups[counts.frames]
+    for group in np.unique(groups):
+        indices = np.flatnonzero(groups == group)
+        part = selected_frames(frames, indices, counts.frames_at(indices))
+        fields = {}
+        for name in ("flats", "darks"):
+            stack = getattr(frames, name)
+            if isinstance(stack, FrameStack) and stack.groups is not None:
+                kept = np.flatnonzero(stack.groups[stack.frames] == group)
+                fields[name] = stack.frames_at(kept)
+                if name == "flats":
+                    if frames.flat_positions is not None:
+                        fields["flat_positions"] = frames.flat_positions[kept]
+                    if frames.flat_exposure_times is not None:
+                        fields["flat_exposure_times"] = np.broadcast_to(
+                            frames.flat_exposure_times, (len(stack),)
+                        )[kept]
+        yield indices, replace(part, **fields)

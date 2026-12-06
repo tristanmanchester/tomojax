@@ -195,6 +195,12 @@ class LoadingReport(TypedDict):
     frame_records : dict or None
         The lengths of the frames, ``image_key`` and angles when they differ, as
         when a scan stopped early; loading reads the frames all of them cover.
+    geometry_files : list of str, optional
+        Cone-vector tables used for the FleX-ray orbits, in view order.
+    repeated_endpoints : int, optional
+        Closing exposures omitted because they repeat the first view of an orbit.
+    grid_source : str, optional
+        Where the reconstruction grid comes from when the file omits it.
     full_turn : bool, optional
         True when an axial parallel orbit closes. With a known axis, distances
         are in detector pixels measured from pixel edges.
@@ -210,6 +216,9 @@ class LoadingReport(TypedDict):
     center: str | None
     geometry: str | None
     frame_records: dict[str, int] | None
+    geometry_files: NotRequired[list[str]]
+    repeated_endpoints: NotRequired[int]
+    grid_source: NotRequired[str]
     full_turn: NotRequired[bool]
     axis_to_edge_px: NotRequired[float]
     field_of_view_px: NotRequired[float]

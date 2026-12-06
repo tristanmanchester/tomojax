@@ -4,16 +4,17 @@ For each walnut of Der Sarkissian et al.'s collection (42 walnuts, Zenodo
 records 2686726 onwards, CC BY 4.0; see ``bench/walnut.py``) this reads, by
 HTTP range requests into the walnut's 6 GB zip, every Nth projection of the
 three orbits, their dark and flat fields, both geometry records and the
-published reference reconstruction, about 1.6 GB, and decodes them in
-memory. It then aligns the three orbits from the scanner's original geometry
+published reference reconstruction, about 1.6 GB. It stages the selected TIFFs
+and geometry rows in a temporary directory for ``tj.load``. It then aligns
+the three orbits from the scanner's original geometry
 with ``tj.align``, compares the recovered heights with the authors'
 correction, reconstructs (non-negative least squares) with the original,
 aligned and corrected geometries against the reference, and appends one JSON
 line per walnut (a failed walnut's line holds the error, and a rerun tries it
 again), with each reconstruction's three central slices (float16) and the
 three pose tables (``walnutNN_slices.npz``, about 5 MB) to draw figures from.
-Nothing else is written, and the next walnut downloads while this one is
-aligned; a rerun skips walnuts already in the results.
+The temporary TIFFs are removed after each walnut. The next walnut downloads
+while this one is aligned, and a rerun skips walnuts already in the results.
 
     python bench/walnut_collection.py --out .artifacts/walnut-collection
     python bench/walnut_collection.py --out results/ --walnuts 1-10 --previews
@@ -28,6 +29,8 @@ import io
 import json
 import logging
 from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import threading
 import time
 import traceback
@@ -39,8 +42,8 @@ import zlib
 
 import imageio.v3 as iio
 import numpy as np
-from walnut import COLS, ROWS, VIEWS, compare, volume_geometry
-from walnut_alignment import _orbit_one_fixed, object_motion
+from walnut import compare
+from walnut_alignment import _orbit_one_fixed, object_motion, scan_pair
 
 import tomojax as tj
 
@@ -160,54 +163,48 @@ class RemoteZip:
             return list(pool.map(self.read, names))
 
 
-def _image(data: bytes) -> np.ndarray:
-    # The scanner reads out in portrait mode: flip rows, then transpose (bench/walnut.py).
-    return np.transpose(np.flipud(np.asarray(iio.imread(data, extension=".tif"), np.float32)))
-
-
-def fetch(n: int, url: str, *, every: int, reference: bool) -> dict[str, Any]:
-    """Walnut ``n``'s absorption data, both geometry records and the reference, in memory."""
+def fetch(n: int, url: str, directory: Path, *, every: int, reference: bool) -> dict[str, Any]:
+    """Stage just the selected native exposures and matching vector rows for the reader."""
     archive = RemoteZip(url)
     root = f"Walnut{n}"
-    indices = range(VIEWS, 0, -every)  # read in reverse, as the authors' scripts do
-    data = np.empty((ROWS, 3 * len(indices), COLS), np.float32)
-    vectors: dict[str, list[np.ndarray]] = {"original": [], "corrected": []}
     for orbit in (1, 2, 3):
-        folder = f"{root}/Projections/tubeV{orbit}"
-        for name, rows in vectors.items():
-            text = archive.read(f"{folder}/scan_geom_{name}.geom").decode()
-            rows.append(np.loadtxt(io.StringIO(text))[0:VIEWS:every])
-        dark, *flats = (_image(b) for b in archive.read_all(
-            [f"{folder}/di000000.tif", f"{folder}/io000000.tif", f"{folder}/io000001.tif"]
-        ))  # fmt: skip
-        flat = np.mean(flats, axis=0) - dark
-        names = [f"{folder}/scan_{index:06d}.tif" for index in indices]
-        start = (orbit - 1) * len(indices)
-        for view, raw in enumerate(archive.read_all(names)):
-            image = (_image(raw) - dark) / flat
-            data[:, start + view, :] = -np.log(np.clip(image, 1e-6, None))
+        prefix = f"{root}/Projections/tubeV{orbit}"
+        folder = directory / prefix
+        folder.mkdir(parents=True)
+        for kind in ("original", "corrected"):
+            name = f"scan_geom_{kind}.geom"
+            lines = archive.read(f"{prefix}/{name}").splitlines(keepends=True)
+            (folder / name).write_bytes(b"".join(lines[:-1:every]))
+        # Geometry row zero belongs to the highest-numbered exposure. Keep
+        # that pairing when numbering the selected TIFFs in the compact orbit.
+        indices = range(len(lines) - 1, 0, -every)
+        members = [
+            (f"{prefix}/scan_{source:06d}.tif", folder / f"scan_{i:06d}.tif")
+            for i, source in enumerate(reversed(indices))
+        ]
+        members.extend(
+            (f"{prefix}/{name}", folder / name)
+            for name in ("di000000.tif", "io000000.tif", "io000001.tif")
+        )
+
+        def extract(member: tuple[str, Path]) -> None:
+            name, path = member
+            path.write_bytes(archive.read(name))
+
+        with ThreadPoolExecutor(WORKERS) as pool:
+            list(pool.map(extract, members))
     truth = None
     if reference:
         prefix = f"{root}/Reconstructions/full_AGD_50_"
         names = sorted(name for name in archive.members if name.startswith(prefix))
         truth = np.stack([np.asarray(iio.imread(b, extension=".tiff"), np.float32)
                         for b in archive.read_all(names)])  # fmt: skip
-    return {
-        "data": data,
-        "vectors": {name: np.concatenate(v) for name, v in vectors.items()},
-        "reference": truth,
-    }
+    return {"folder": directory / root, "reference": truth}
 
 
 def evaluate(n: int, fetched: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     """Align walnut ``n`` from its original geometry; compare heights and reconstructions."""
-    proj = {"type": "cone_vec", "DetectorRowCount": ROWS, "DetectorColCount": COLS}
-
-    def scan(name: str) -> tj.Scan:
-        astra = proj | {"Vectors": fetched["vectors"][name]}
-        return tj.Scan.from_astra(fetched["data"], astra, volume_geometry()).binned(args.bin)
-
-    original, corrected = scan("original"), scan("corrected")
+    original, corrected = scan_pair(fetched["folder"], 1, args.bin, None)
     start = time.perf_counter()
     result = tj.align(original)
     summary: dict[str, Any] = {"walnut": n, "align_seconds": time.perf_counter() - start}
@@ -356,11 +353,11 @@ def main() -> None:
 
     def download(n: int) -> dict[str, Any]:
         start = time.perf_counter()
-        fetched = fetch(n, urls[n], every=args.every, reference=args.reference)
+        fetched = fetch(n, urls[n], Path(directory), every=args.every, reference=args.reference)
         fetched["seconds"] = time.perf_counter() - start
         return fetched
 
-    with ThreadPoolExecutor(1) as prefetch:
+    with TemporaryDirectory(prefix="walnut-") as directory, ThreadPoolExecutor(1) as prefetch:
         pending: Future[dict[str, Any]] | None = (
             prefetch.submit(download, todo[0]) if todo else None
         )
@@ -380,6 +377,7 @@ def main() -> None:
                 except Exception:
                     summary = {"walnut": n, "error": traceback.format_exc(limit=3)}
             del fetched
+            shutil.rmtree(Path(directory) / f"Walnut{n}", ignore_errors=True)
             with results.open("a") as f:
                 f.write(json.dumps(summary) + "\n")
             shown = ("orbit_heights_mm", "error_in_walnut", "aligned_vs_corrected", "error")

@@ -241,14 +241,10 @@ def walnut_row(number: int) -> Row:
     0.8 mm. Only the orbits' relative positions are observable, so the score's
     rigid gauge absorbs the common placement.
     """
-    from walnut import load_orbits
-    from walnut_alignment import _scan
+    from walnut_alignment import scan_pair
 
     walnut = WALNUTS / f"Walnut{number}"
-    WALNUT_CACHE.mkdir(parents=True, exist_ok=True)
-    data, _ = load_orbits(walnut, [1, 2, 3], 4, cache=WALNUT_CACHE / f"walnut{number}-every4.npz")
-    original = _scan(walnut, data, "scan_geom_original.geom", 4, 2)
-    corrected = _scan(walnut, data, "scan_geom_corrected.geom", 4, 2)
+    original, corrected = scan_pair(walnut, 4, 2, WALNUT_CACHE / f"walnut{number}-every4.npz")
     truth = analytic.scan_rays(corrected)
     return Row(original, corrected, truth, ("translations",), landmarks(original.grid), 1.0, None)
 

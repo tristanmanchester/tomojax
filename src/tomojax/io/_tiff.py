@@ -111,6 +111,7 @@ class TiffFrames(FrameStack):
     segment_rows: tuple[int, ...]
     flip_rows: bool = False
     flip_cols: bool = False
+    transpose: bool = False
 
     @classmethod
     def open(cls, path: Path | str) -> TiffFrames:
@@ -118,7 +119,12 @@ class TiffFrames(FrameStack):
 
     @classmethod
     def from_files(
-        cls, files: Sequence[Path], *, flip_rows: bool = False, flip_cols: bool = False
+        cls,
+        files: Sequence[Path],
+        *,
+        flip_rows: bool = False,
+        flip_cols: bool = False,
+        transpose: bool = False,
     ) -> TiffFrames:
         """Read selected headers in metadata order, orienting both detector axes lazily."""
         files = [file.absolute() for file in files]  # independent of later cwd changes
@@ -160,8 +166,9 @@ class TiffFrames(FrameStack):
             tuple(segment_rows),
             frames=np.arange(len(pages)),
             dtype=np.dtype(dtype),
-            rows=shape[0],
-            cols=shape[1],
+            rows=shape[1] if transpose else shape[0],
+            cols=shape[0] if transpose else shape[1],
+            transpose=transpose,
             flip_rows=flip_rows,
             flip_cols=flip_cols,
         )
@@ -169,13 +176,15 @@ class TiffFrames(FrameStack):
     @property
     def _efficient_row_windows(self) -> bool:
         """Whether row windows avoid decoding a whole detector panel."""
-        return all(
+        return not self.transpose and all(
             self.maps[i] is not None or self.segment_rows[i] < self.page_shape[0]
             for i in self.frames
         )
 
     def _read(self, indices: np.ndarray, rows: slice, cols: slice) -> np.ndarray:
         out = np.empty((len(indices), self.rows, self.cols), self.dtype)
+        if self.transpose:
+            rows, cols = cols, rows
         if self.flip_rows:
             start, stop, _ = rows.indices(self.page_shape[0])
             rows = slice(self.page_shape[0] - stop, self.page_shape[0] - start)
@@ -200,9 +209,8 @@ class TiffFrames(FrameStack):
                             file, mode="r", dtype=dtype, offset=offset, shape=self.page_shape
                         )
                         image = pixels[window]
-                    out[destination] = image[
-                        :: -1 if self.flip_rows else 1, :: -1 if self.flip_cols else 1
-                    ]
+                    oriented = image[:: -1 if self.flip_rows else 1, :: -1 if self.flip_cols else 1]
+                    out[destination] = oriented.T if self.transpose else oriented
         return out
 
 

@@ -109,6 +109,7 @@ def read_acquisition(
         If a recognized acquisition is incomplete or ambiguous.
     """
     from ._esrf import read_esrf
+    from ._flexray import read_flexray
     from ._hdf5_acquisition import read_hdf5_acquisition
     from ._nikon import read_nikon
     from ._skyscan import read_skyscan
@@ -117,6 +118,7 @@ def read_acquisition(
     target = Path(path)
     paths = {"data_path": data_path, "image_key_path": image_key_path, "angles_path": angles_path}
     for reader in (
+        read_flexray,
         read_nikon,
         read_zeiss,
         partial(read_esrf, data_path=data_path),

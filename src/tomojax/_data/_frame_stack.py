@@ -24,6 +24,8 @@ class FrameStack(ABC):
     dtype: np.dtype
     first_row: int = 0
     first_col: int = 0
+    # Independent acquisitions sharing this stack, indexed by source frame.
+    groups: np.ndarray | None = None
 
     @property
     def shape(self) -> tuple[int, int, int]:

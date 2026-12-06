@@ -176,33 +176,72 @@ data, proj_geom, vol_geom = scan.to_astra()     # round-trip back to ASTRA
 
 ASTRA rotates the source and detector around a fixed object, whereas TomoJAX fixes the beam and rotates the object; `from_astra` fits a circular orbit (reversing angles automatically) and places axis tilts or per-view perturbations into `scan.poses`. Runs of views with different source/detector arrangements become segments of a `ConeSegments` scan (vectors whose source/detector arrangement changes arbitrarily every view are rejected). Converted projections match ASTRA to 0.03% across tilted, offset, and jittered geometries.
 
-## Try one FIPS walnut orbit on a CPU
+## Load a CWI FleX-ray scan
 
-Download and unpack a `WalnutN` directory from the [FIPS walnut collection](../examples/README.md#bring-a-real-multi-orbit-scan-into-register). `examples/import_walnut.py` handles portrait orientation, reversed view order, flat/dark correction, and ASTRA vector geometry without needing ASTRA installed, defaulting to every 20th view of orbit 2, 12 × 12 binning, and a 64³ grid over the 50.1 mm cube:
-
-```bash
-python examples/import_walnut.py ~/data/walnuts/Walnut1 -o orbit.nxs
-tomojax reconstruct orbit.nxs -o fdk.nxs --method fbp
-tomojax reconstruct orbit.nxs -o cgls.nxs --method cgls --iterations 20
-tomojax inspect cgls.nxs --preview-dir walnut-previews
-```
-
-In Python after the import:
+Unpack the scan and pass its directory to `tj.load`. For the FIPS walnuts, each
+numbered `Projections/tubeV*` folder holds one turn at one source height.
+Opening the walnut or its `Projections` directory joins the turns in numerical
+order on a shared grid. Each turn keeps its own source height, detector
+position, flats and darks. [FIPS walnut data](https://doi.org/10.5281/zenodo.2686726)
 
 ```python
 import tomojax as tj
 
-scan = tj.load("orbit.nxs")
-fdk = tj.reconstruct(scan, "fbp")
-cgls = tj.reconstruct(scan, "cgls", iterations=20)
-tj.save("walnut-cgls.nxs", cgls)
+scan = tj.load("Walnut1")
+recon = tj.reconstruct(scan)                        # CGLS on all three turns
+middle = tj.load("Walnut1/Projections/tubeV2")
+fdk = tj.reconstruct(middle, "fbp")                 # FDK on the middle turn
 ```
 
-Pass `--orbit 1` or `--orbit 3` for the other orbits, or reduce `--every` and `--binning` and raise `--size` for higher resolution. Open all three slice planes to inspect cone artifacts away from the midplane. For all three orbits together, use the multi-orbit workflow below.
+The reader recognises an orbit by its `scan_geom_corrected.geom` or
+`scan_geom_original.geom` table alongside numbered `scan_*.tif` projections.
+It prefers the corrected table because the authors registered the source
+heights against one another. It uses the original table when that is the only
+one available. To work from the scanner calibration even when both exist,
+pass the original file itself.
+
+```python
+from pathlib import Path
+
+folders = Path("Walnut1/Projections")
+original = tj.Scan.combine([
+    tj.load(folders / f"tubeV{i}" / "scan_geom_original.geom") for i in (1, 2, 3)
+])
+aligned = tj.align(original)
+```
+
+Each geometry row gives the source, detector centre and two pixel vectors in
+millimetres. The TIFFs run in reverse order relative to the table. The reader
+turns the portrait images into detector rows and columns and drops the final
+geometry row and its exposure when the orbit closes on its first position.
+It subtracts the orbit's mean dark (`di*.tif`), divides by its mean flat
+(`io*.tif`) after dark subtraction, and takes the negative logarithm.
+The geometry files omit the reconstruction grid. The default is the published
+walnut reference grid, 501³ voxels at 0.1 mm centred on the origin. Pass
+`grid=` for another field of view or sampling. `tj.inspect(path)` reports the
+tables, grid source, detector pitch, views kept, repeated endpoints omitted,
+and calibration frame counts. Some walnut calibration TIFFs have a malformed
+optional colour-map tag. `tifffile` reports it and reads the greyscale counts.
+[Acquisition and reconstruction methods](https://doi.org/10.1038/s41597-019-0235-y)
+
+## Try one FIPS walnut orbit on a CPU
+
+For a quick reconstruction, take every twentieth view of the middle orbit,
+average 12 × 12 detector pixels and reconstruct on a 64³ grid over the same
+50.1 mm field.
+
+```python
+import tomojax as tj
+
+pitch = 50.1 / 64
+scan = tj.load("Walnut1/Projections/tubeV2", grid=tj.Grid(64, 64, 64, pitch, pitch, pitch))
+preview = scan.selected(slice(None, None, 20)).binned(12)
+tj.save("walnut-fdk.nxs", tj.reconstruct(preview, "fbp"))
+```
 
 ## Multi-orbit scans
 
-Scans whose source/detector arrangement changes between orbits or stacked sections use `ConeSegments` (created by `tj.Scan.from_astra` or `tj.Scan.combine([a, b, c])`). Iterative solvers reconstruct all segments jointly; `warm_start=True` averages each segment's FDK volume when every segment covers an arc FDK supports. FDK alone refuses multi-arrangement scans.
+Scans whose source/detector arrangement changes between orbits or stacked sections use `ConeSegments` (created by `tj.Scan.from_astra` or `tj.Scan.combine([a, b, c])`). Iterative solvers reconstruct all segments jointly; `warm_start=True` averages each segment's FDK volume when every segment covers an arc FDK supports. FDK is an approximate inverse for multiple source heights.
 
 Because recorded orbit heights often drift slightly, run `tj.align(scan)` to register all segments jointly (only relative orbit heights are observable, so the combined object can shift slightly in absolute z). [examples/align_walnut_orbits.py](../examples/align_walnut_orbits.py) runs the full three-orbit FIPS walnut workflow at 2 × 2 binning in ~6 minutes on an 8 GB GPU, recovering orbit heights within 0.04 mm of the authors' calibration ([walnut alignment measurements](measurements.md#known-pose-twins-and-real-scans)).
 

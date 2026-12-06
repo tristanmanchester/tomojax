@@ -290,3 +290,21 @@ class ProjectionSource:
             for row in rows:
                 gather(row)
         return samples.reshape((*vi.shape, width))
+
+
+def joined(stacks: tuple[ProjectionSource | np.ndarray | jax.Array, ...]) -> ProjectionSource:
+    """Read concatenated projection stacks in their input order, including across boundaries."""
+    offsets = np.cumsum([0, *(len(stack) for stack in stacks)])
+    _, nv, nu = stacks[0].shape
+
+    def read(ids: np.ndarray, first: int, stop: int) -> np.ndarray:
+        values = np.empty((len(ids), stop - first, nu), np.float32)
+        for i, stack in enumerate(stacks):
+            at = (ids >= offsets[i]) & (ids < offsets[i + 1])
+            if at.any():
+                values[at] = np.asarray(stack[ids[at] - offsets[i], first:stop])
+        return values
+
+    source = ProjectionSource((int(offsets[-1]), nv, nu), read)
+    source.checkpoint_input = ("combine", stacks)
+    return source

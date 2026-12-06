@@ -18,7 +18,6 @@ reverse order and transposed, dark- and flat-corrected and log-transformed.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import logging
@@ -30,55 +29,29 @@ import imageio.v3 as iio
 import numpy as np
 
 import tomojax as tj
-from tomojax.core.array_ops import mean_detector_pixels
+from tomojax.geometry.api import view_frames
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-ROWS, COLS, VIEWS = 972, 768, 1200
 
-
-def _read(path: Path) -> np.ndarray:
-    # The scanner reads out in portrait mode: flip rows, then transpose.
-    return np.transpose(np.flipud(np.asarray(iio.imread(path), np.float32)))
-
-
-def load_orbit(
-    walnut: Path, orbit: int, every: int = 1, *, out: np.ndarray | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """ASTRA ``(rows, views, columns)`` absorption data and cone_vec vectors of one orbit.
-
-    Supply a float32 ``out`` in that layout to decode into an existing stack.
-    """
-    folder = walnut / "Projections" / f"tubeV{orbit}"
-    vectors = np.loadtxt(folder / "scan_geom_corrected.geom")[0:VIEWS:every]
-    dark = np.ascontiguousarray(_read(folder / "di000000.tif"))
-    flat = np.ascontiguousarray(
-        np.mean([_read(folder / f"io00000{k}.tif") for k in (0, 1)], axis=0) - dark
-    )
-    indices = range(VIEWS, 0, -every)
-    # Correct contiguous frames without full-frame arithmetic temporaries;
-    # expose ASTRA's row/view/column axes as a view after loading.
-    data = (
-        np.empty((len(indices), ROWS, COLS), np.float32) if out is None else out.transpose(1, 0, 2)
-    )
-
-    def correct(item: tuple[int, int]) -> None:
-        view, index = item
-        image = data[view]
-        image[:] = _read(folder / f"scan_{index:06d}.tif")
-        np.subtract(image, dark, out=image)
-        np.divide(image, flat, out=image)
-        np.maximum(image, 1e-6, out=image)
-        np.log(image, out=image)
-        np.negative(image, out=image)
-
-    # Two workers overlap TIFF reading and correction with bounded frame scratch.
-    # Each owns a disjoint frame; consuming map also propagates read errors.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for _ in pool.map(correct, enumerate(indices)):
-            pass
-    return data.transpose(1, 0, 2), vectors
+def load_scan(
+    walnut: Path,
+    orbits: list[int],
+    every: int,
+    *,
+    binning: int,
+    grid: tj.Grid | None = None,
+    original: bool = False,
+) -> tj.Scan:
+    """Open the requested orbits in order, retaining every Nth view of each."""
+    scans = []
+    for orbit in orbits:
+        folder = walnut / "Projections" / f"tubeV{orbit}"
+        path = folder / "scan_geom_original.geom" if original else folder
+        scan = tj.load(path, grid=grid)
+        scans.append(scan.selected(slice(None, None, every)).binned(binning))
+    return scans[0] if len(scans) == 1 else tj.Scan.combine(scans, name=walnut.name)
 
 
 def reference(walnut: Path, name: str = "full_AGD_50") -> np.ndarray | None:
@@ -354,24 +327,29 @@ def main() -> None:
 
     _archive(args.output)
     start = time.perf_counter()
-    data, vectors = load_orbits(
-        args.walnut, args.orbits, args.every, cache=args.cache, binning=args.bin
-    )
-    vol_geom = volume_geometry(args.voxels_per_mm)
-    scan = tj.Scan.from_astra(
-        data,
-        {
-            "type": "cone_vec",
-            "DetectorRowCount": data.shape[0],
-            "DetectorColCount": data.shape[2],
-            "Vectors": vectors,
-        },
-        vol_geom,
-    )
+    if args.cache is None:
+        pitch = 1 / args.voxels_per_mm
+        size = 50 * args.voxels_per_mm + 1
+        grid = tj.Grid(size, size, size, pitch, pitch, pitch)
+        scan = load_scan(args.walnut, args.orbits, args.every, binning=args.bin, grid=grid).held()
+    else:
+        data, vectors = load_orbits(
+            args.walnut, args.orbits, args.every, cache=args.cache, binning=args.bin
+        )
+        scan = tj.Scan.from_astra(
+            data,
+            {
+                "type": "cone_vec",
+                "DetectorRowCount": data.shape[0],
+                "DetectorColCount": data.shape[2],
+                "Vectors": vectors,
+            },
+            volume_geometry(args.voxels_per_mm),
+        )
     summary: dict[str, Any] = {
         "walnut": args.walnut.name,
         "orbits": args.orbits,
-        "views": len(vectors),
+        "views": len(scan.angles),
         "bin": args.bin,
         "voxels_per_mm": args.voxels_per_mm,
         "load_seconds": time.perf_counter() - start,
@@ -454,32 +432,9 @@ def load_orbits(
                     "use a different --cache path"
                 )
             return stored["data"], stored["vectors"]
-    if binning == 1:
-        # Decode into one view-major stack: retaining whole native orbits
-        # while concatenating would transiently double projection memory.
-        views = len(range(VIEWS, 0, -every))
-        data = np.empty((len(orbits) * views, ROWS, COLS), np.float32).transpose(1, 0, 2)
-        orbit_vectors = []
-        for index, orbit in enumerate(orbits):
-            span = slice(index * views, (index + 1) * views)
-            _, vectors = load_orbit(walnut, orbit, every, out=data[:, span, :])
-            orbit_vectors.append(vectors)
-        vectors = np.concatenate(orbit_vectors)
-    else:
-        parts = []
-        for orbit in orbits:
-            data, vectors = load_orbit(walnut, orbit, every)
-            rows, _, cols = data.shape
-            data = mean_detector_pixels(data.transpose(1, 0, 2), binning).transpose(1, 0, 2)
-            # Cropping incomplete edge blocks moves the detector in its own
-            # pixel basis, including calibrated detector tilt, before rescaling.
-            du = (binning * data.shape[2] - cols) / 2
-            dv = (binning * data.shape[0] - rows) / 2
-            vectors[:, 3:6] += du * vectors[:, 6:9] + dv * vectors[:, 9:12]
-            vectors[:, 6:12] *= binning
-            parts.append((data, vectors))
-        data = np.concatenate([d for d, _ in parts], axis=1)
-        vectors = np.concatenate([v for _, v in parts])
+    scan = load_scan(walnut, orbits, every, binning=binning).held()
+    data = np.asarray(scan.projections).transpose(1, 0, 2)
+    vectors = view_frames(scan.geometry)
     if cache is not None:
         cache.parent.mkdir(parents=True, exist_ok=True)
         partial = cache.with_name(f"partial-{cache.name}")
