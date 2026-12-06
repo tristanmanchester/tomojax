@@ -20,7 +20,7 @@ pub fn jobs_workspace(state: &AppState) -> El {
                 .child(spacer())
                 .child(action_button(
                     "jobs-prepare",
-                    "Prepare more work",
+                    "One operation",
                     false,
                     true,
                     UiAction::SetWorkspace(Workspace::Reconstruct),

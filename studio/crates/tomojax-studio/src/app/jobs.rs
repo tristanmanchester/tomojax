@@ -207,21 +207,27 @@ impl JobView {
         } else {
             job.status.title()
         };
+        let name = job
+            .result
+            .as_deref()
+            .and_then(|id| p.document.asset(id))
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| job.subject());
+        // "Run · k11-54013" under a title that already says "k11-54013" reads "Run".
+        let operation = job.display_operation();
+        let operation = operation
+            .strip_suffix(&format!(" · {name}"))
+            .map_or_else(|| operation.clone(), str::to_owned);
         Self {
             id: job.id.clone(),
-            name: job
-                .result
-                .as_deref()
-                .and_then(|id| p.document.asset(id))
-                .map(|a| a.name.clone())
-                .unwrap_or_else(|| job.subject()),
+            name,
             inputs: job
                 .inputs
                 .iter()
                 .map(|input| input.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
-            operation: job.display_operation(),
+            operation,
             status: job.status,
             state_label,
             // What the run was doing when last seen may be over: until TomoJAX answers,

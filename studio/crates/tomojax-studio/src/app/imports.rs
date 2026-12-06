@@ -1,11 +1,20 @@
 use super::*;
 
 impl AppState {
+    /// Whether the active scan's file is still being read, by its header or by TomoJAX, so
+    /// its frames are not there to show yet.
+    pub(crate) fn reading_active(&self) -> bool {
+        self.model.active().is_some_and(|a| {
+            a.parent.is_none()
+                && (self.metadata_pending > 0 || a.activity.is_some_and(|x| x.reading))
+        })
+    }
+
     pub(super) fn metadata_read(
         &mut self,
         id: &str,
         intent: u64,
-        inspect_if_unknown: bool,
+        inspect: bool,
         result: Result<Option<local::HeaderMetadata>, String>,
     ) {
         self.metadata_pending = self.metadata_pending.saturating_sub(1);
@@ -17,9 +26,22 @@ impl AppState {
         {
             return;
         }
+        // The header read shows the scan at once; TomoJAX's own read of a new scan follows and
+        // replaces what it says, as it knows layouts, angles and geometry the header does not.
+        let inspect = inspect
+            && self
+                .project
+                .as_ref()
+                .and_then(|p| p.document.asset(id))
+                .is_some_and(|a| !a.is_result());
         match result {
-            Ok(Some((kind, arrays, report))) => self.record_read(id, Ok((kind, arrays)), report),
-            Ok(None) if inspect_if_unknown => self.imports.push_back((id.to_owned(), intent)),
+            Ok(Some((kind, arrays, report))) => {
+                self.record_read(id, Ok((kind, arrays)), report);
+                if inspect {
+                    self.imports.push_back((id.to_owned(), intent));
+                }
+            }
+            Ok(None) if inspect => self.imports.push_back((id.to_owned(), intent)),
             Ok(None) => {}
             Err(error) if error == CANCELED => {}
             Err(error) => {
@@ -167,7 +189,7 @@ impl AppState {
         }
     }
 
-    pub(super) fn start_metadata(&mut self, id: &str, inspect_if_unknown: bool) {
+    pub(super) fn start_metadata(&mut self, id: &str, inspect: bool) {
         if self.shutting_down || !self.native_data_available() {
             return;
         }
@@ -193,7 +215,7 @@ impl AppState {
             move |canceled| {
                 let result = local::stored(files, path.lexical(), Some(&cache), None, &canceled);
                 LocalEvent::Metadata {
-                    inspect_if_unknown,
+                    inspect,
                     asset,
                     intent,
                     result,

@@ -46,8 +46,9 @@ pub(super) fn display_section(state: &AppState) -> El {
     section
 }
 
-/// Counts in equal-width bins from `low` to `high`, drawn with that range under it.
-pub(super) fn histogram(counts: &[u64], [low, high]: [f64; 2]) -> El {
+/// Counts in equal-width bins from `low` to `high`, drawn with that range under it, and the
+/// display `window` marked on it: the values between its edges get the grey ramp.
+pub(super) fn histogram(counts: &[u64], [low, high]: [f64; 2], window: Option<[f32; 2]>) -> El {
     let max = counts.iter().copied().max().unwrap_or(1).max(1) as f32;
     let count = counts.len().max(2);
     let points: Vec<_> = counts
@@ -63,10 +64,20 @@ pub(super) fn histogram(counts: &[u64], [low, high]: [f64; 2]) -> El {
     let mut fill = vec![[0., 100.]];
     fill.extend(points.iter().copied());
     fill.push([100., 100.]);
-    let shape = Shape::new()
-        .view_box(100., 100.)
-        .fill(fill, forest().alpha(0.12))
-        .stroke(points, 0.8, color([0x68, 0x8E, 0x6E]));
+    let mut shape = Shape::new().view_box(100., 100.);
+    if let Some(window) = window {
+        let [from, to] = window.map(|edge| {
+            ((edge as f64 - low) / (high - low).max(f64::EPSILON) * 100.).clamp(0., 100.) as f32
+        });
+        shape = shape
+            .rect([from, 0., to - from, 100.], ink().alpha(0.05))
+            .rect([from - 0.4, 0., 0.8, 100.], ink().alpha(0.45))
+            .rect([to - 0.4, 0., 0.8, 100.], ink().alpha(0.45));
+    }
+    let shape =
+        shape
+            .fill(fill, forest().alpha(0.12))
+            .stroke(points, 0.8, color([0x68, 0x8E, 0x6E]));
     col()
         .gap(5.)
         .child(

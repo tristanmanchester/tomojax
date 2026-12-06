@@ -10,7 +10,7 @@ mod conditions;
 mod connection_tests;
 #[cfg(all(test, unix))]
 mod crash_tests;
-mod describing;
+pub(crate) mod describing;
 mod display;
 mod durable;
 mod editing;
@@ -94,6 +94,9 @@ pub struct AppState {
     engine: session::Session,
     connection_epoch: u64,
     last_connection_status: String,
+    /// The status line's news and when it came: news goes after a while, so a line about
+    /// something finished ("Copied …") does not stay under later work.
+    status_since: (String, Instant),
     /// The executor's last line while starting: why it stopped if it never became ready.
     executor_said: Option<String>,
     /// The current session became ready. The worker does not start again one that stopped
@@ -151,6 +154,9 @@ pub struct AppState {
     interacting: bool,
 }
 
+/// How long the status line keeps a piece of news.
+const STATUS_LASTS: Duration = Duration::from_secs(30);
+
 impl AppState {
     pub fn init() -> Self {
         let schema = include_str!("../../../../../src/tomojax/cli/parameters.json");
@@ -179,6 +185,7 @@ impl AppState {
             engine: session::Session::Closed,
             connection_epoch: 0,
             last_connection_status: String::new(),
+            status_since: (String::new(), Instant::now()),
             executor_said: None,
             executor_ran: false,
             session_failed: None,
@@ -342,6 +349,12 @@ impl AppState {
             changed = true;
         }
         changed |= self.expire_condition_message();
+        if self.model.status != self.status_since.0 {
+            self.status_since = (self.model.status.clone(), Instant::now());
+        } else if !self.model.status.is_empty() && self.status_since.1.elapsed() > STATUS_LASTS {
+            self.model.status.clear();
+            changed = true;
+        }
         let events = self.engine.poll();
         if self.engine.owner().is_some() {
             let status = self.connection_status();
@@ -468,12 +481,12 @@ impl AppState {
                 }
             },
             LocalEvent::Metadata {
-                inspect_if_unknown,
+                inspect,
                 asset: id,
                 intent,
                 result,
             } => {
-                self.metadata_read(&id, intent, inspect_if_unknown, result);
+                self.metadata_read(&id, intent, inspect, result);
             }
         }
     }

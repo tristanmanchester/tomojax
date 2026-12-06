@@ -147,21 +147,34 @@ impl Asset {
     /// inside the project are stored relative to it.
     /// Keep what a read of the file reported. A file once found to record no geometry still
     /// records none when a later reader leaves the question out, so the geometry stays the
-    /// person's to choose rather than falling back to one nobody chose.
+    /// person's to choose rather than falling back to one nobody chose. The header read's map
+    /// of which stored frames are projections, flats and darks stays too: TomoJAX's own read
+    /// counts them but does not place them.
     pub fn take_inspection(&mut self, mut report: Value) {
-        const UNRECORDED: &str = "not_recorded";
-        let was = self.inspection.pointer("/loading/geometry") == Some(&Value::from(UNRECORDED));
-        if was
-            && report
-                .pointer("/loading/geometry")
-                .is_none_or(Value::is_null)
-            && let Some(fields) = report.as_object_mut()
-        {
-            let loading = fields
-                .entry("loading")
-                .or_insert_with(|| Value::Object(Default::default()));
-            if let Some(loading) = loading.as_object_mut() {
-                loading.insert("geometry".into(), UNRECORDED.into());
+        const KEPT: [(&str, &str); 3] = [
+            ("loading", "geometry"),
+            ("flats_darks", "first_sample"),
+            ("flats_darks", "frame_runs"),
+        ];
+        for (section, key) in KEPT {
+            let Some(old) = self.inspection.get(section).and_then(|s| s.get(key)) else {
+                continue;
+            };
+            if old.is_null()
+                || report
+                    .get(section)
+                    .and_then(|s| s.get(key))
+                    .is_some_and(|v| !v.is_null())
+            {
+                continue;
+            }
+            if let Some(fields) = report.as_object_mut()
+                && let Some(part) = fields
+                    .entry(section)
+                    .or_insert_with(|| Value::Object(Default::default()))
+                    .as_object_mut()
+            {
+                part.insert(key.into(), old.clone());
             }
         }
         self.inspection = report;
@@ -825,6 +838,18 @@ mod tests {
         );
         assert_eq!(scan.inspection["loading"]["geometry"], "not_recorded");
         assert_eq!(scan.inspection["loading"]["center"], "detector");
+        // Nor does it place the flats and darks the header read found among the frames.
+        let mut raw = Asset::input("raw.nxs".into(), false);
+        let runs = json!([
+            [0, 20, "flat"],
+            [20, 1441, "projection"],
+            [1461, 20, "dark"]
+        ]);
+        raw.take_inspection(json!({"flats_darks": {"first_sample": 20, "frame_runs": runs}}));
+        raw.take_inspection(json!({"flats_darks": {"flat_count": 20, "dark_count": 20}}));
+        assert_eq!(raw.inspection["flats_darks"]["frame_runs"], runs);
+        assert_eq!(raw.inspection["flats_darks"]["first_sample"], 20);
+        assert_eq!(raw.inspection["flats_darks"]["flat_count"], 20);
         // A file never found to lack one reads as it says.
         let mut saved = Asset::input("saved.nxs".into(), false);
         saved.take_inspection(json!({"geometry": {"type": "parallel"}}));

@@ -647,7 +647,7 @@ pub(super) fn drive_studio_login(name: &str, mode: &str, worker: &Path) {
                 assert!(
                     error
                         .to_string()
-                        .starts_with("outer: The host key has changed"),
+                        .starts_with("outer: It answered with a different key than before"),
                     "{error}"
                 );
                 break;

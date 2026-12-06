@@ -1,11 +1,17 @@
 //! The Scans page's run: which recipe, how much of each scan, how far through the recipe,
 //! and where it runs; and what each scan's runs have made.
+use super::recipes::RecipeAction;
 use super::*;
 use std::collections::BTreeSet;
-use studio_core::recipe::expand::{Expansion, Planned, Target, expand, operation_title};
+use studio_core::recipe::expand::{Expansion, Made, Planned, Target, expand, operation_title};
+use studio_core::recipe::record::MadeStep;
 use studio_core::recipe::run::{Extent, Run, Where};
 use studio_core::recipe::{RUN, Recipe};
 use studio_core::resources::Resources;
+
+mod writes;
+use writes::ends_corrected;
+pub(crate) use writes::{Writes, result_bytes};
 
 /// How much of each scan a run makes, as the sentence's first dial chooses it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +32,16 @@ impl Amount {
             Self::Every => "every",
             Self::Range => "slices",
             Self::Whole => "the whole scan",
+        }
+    }
+
+    /// What the choice runs on, for its menu entry.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Self::Middle => "A few slices at the centre of the height: quick to check",
+            Self::Every => "Slices spaced evenly through the height",
+            Self::Range => "The slices from one row to another",
+            Self::Whole => "Every slice: the full volume",
         }
     }
 }
@@ -59,6 +75,8 @@ impl Default for RunDraft {
 pub enum RunAction {
     /// The scan picks this recipe for its runs.
     PickRecipe(String),
+    /// A copy of the scan's recipe, picked by the scan and opened to change.
+    NewRecipe,
     SetAmount(Amount),
     StopAfter(Option<String>),
     SetPlace(Where),
@@ -83,7 +101,7 @@ pub struct RunPreview {
     pub existing: usize,
     /// Asked for and being made by a job now.
     pub coming: usize,
-    pub bytes: u64,
+    pub writes: Writes,
 }
 
 /// One row of a scan's results: made, or still being made by a job.
@@ -113,6 +131,18 @@ impl AppState {
                 }
                 self.ui.run.stop_after = None;
                 self.mark_dirty();
+            }
+            RunAction::NewRecipe => {
+                let current = self
+                    .page_scan()
+                    .and_then(|scan| self.scan_recipe(scan))
+                    .ok_or("Choose a scan first")?
+                    .id
+                    .clone();
+                self.recipe_edit(RecipeAction::Show(current))?;
+                self.recipe_edit(RecipeAction::Duplicate)?;
+                let copy = self.shown_recipe().ok_or("Make a recipe first")?.id.clone();
+                self.run_action(RunAction::PickRecipe(copy))?;
             }
             RunAction::SetAmount(amount) => self.ui.run.amount = amount,
             RunAction::StopAfter(step) => self.ui.run.stop_after = step,
@@ -322,7 +352,12 @@ impl AppState {
         if needs_geometry(run)
             && let Some(missing) = super::scan_facts::geometry_missing(scan)
         {
-            return Err(format!("{}: {missing}", scan.name));
+            // Over several scans the message names the one it is about.
+            return Err(if run.scans.len() > 1 {
+                format!("{}: {missing}", scan.name)
+            } else {
+                missing.to_owned()
+            });
         }
         let mut input = project.capture(&scan.id)?;
         input.open_parameters = scan.opened();
@@ -334,6 +369,8 @@ impl AppState {
                 .iter()
                 .any(|a| root.join(a.path.lexical()).to_string_lossy() == path)
         };
+        let others = self.scan_made(&scan.id);
+        let centre = pinned_words(scan, &input.open_parameters);
         expand(
             run,
             &Target {
@@ -342,8 +379,55 @@ impl AppState {
                 results: &root,
                 fit_store: self.fit_store(),
                 taken: &taken,
+                others: &others,
+                centre,
             },
         )
+    }
+
+    /// The scan's results, made or being made, oldest first: a new one is named apart from them.
+    fn scan_made(&self, scan: &str) -> Vec<Made> {
+        let Some(project) = &self.project else {
+            return vec![];
+        };
+        let doc = &project.document;
+        let scan_asset = doc.asset(scan);
+        let centre = |open: &Value| scan_asset.and_then(|s| pinned_words(s, open));
+        let done = |steps: &[MadeStep]| -> Vec<MadeStep> {
+            steps
+                .iter()
+                .filter(|s| !s.settings.is_null())
+                .cloned()
+                .collect()
+        };
+        let made = doc
+            .assets
+            .iter()
+            .filter(|a| a.parent.as_deref() == Some(scan))
+            .filter_map(|a| {
+                let record = a.made.as_ref()?;
+                Some(Made {
+                    name: a.name.clone(),
+                    extent: record.extent,
+                    done: done(&record.steps),
+                    centre: centre(&record.source.open),
+                })
+            });
+        let coming = doc
+            .jobs
+            .iter()
+            .filter(|j| j.status.active() && j.inputs.iter().any(|i| i.asset == scan))
+            .flat_map(|j| {
+                let open = j.inputs.first().map(|i| &i.open_parameters);
+                j.planned.iter().map(move |p| (p, open))
+            })
+            .map(|(p, open)| Made {
+                name: p.name.clone(),
+                extent: p.extent,
+                done: done(&p.steps),
+                centre: open.and_then(centre),
+            });
+        made.chain(coming).collect()
     }
 
     /// The results a run of the sentence would make over the scans it applies to, and how
@@ -355,7 +439,7 @@ impl AppState {
             planned: vec![],
             existing: 0,
             coming: 0,
-            bytes: 0,
+            writes: Writes::default(),
         };
         for run in self.sentence()? {
             for id in &run.scans {
@@ -366,7 +450,9 @@ impl AppState {
                     } else if known.contains(&result.key) {
                         preview.coming += 1;
                     } else {
-                        preview.bytes += result_bytes(scan, &result).unwrap_or(0);
+                        if let Some(writes) = result_bytes(scan, &result, self.known_centre(scan)) {
+                            preview.writes += writes;
+                        }
                         preview.planned.push(result);
                     }
                 }
@@ -397,15 +483,14 @@ impl AppState {
             .flat_map(|(_, jobs)| jobs)
             .map(|j| j.planned.len())
             .sum();
-        let mut queued = vec![];
         for (run, jobs) in asked {
-            queued.extend(self.submit_run(run, jobs)?);
+            self.submit_run(run, jobs)?;
         }
         self.model.status = match results {
             1 => "Making 1 result.".into(),
             n => format!("Making {n} results."),
         };
-        self.ui.activity.follow(queued);
+        // The Scans page shows its run's progress and failure itself, so Activity stays shut.
         self.refresh_model();
         Ok(())
     }
@@ -581,7 +666,7 @@ impl AppState {
                 .is_some_and(|i| !i.open_parameters["geometry"]["kind"].is_string())
                 && super::scan_facts::records_no_geometry(scan);
             let reason = if undeclared {
-                "no geometry was chosen for this scan, and its file records none. Choose it under What was read, then run again.".into()
+                "no geometry was chosen for this scan, and its file records none. Choose it under Geometry in What was read, then run again.".into()
             } else {
                 job.error
                     .clone()
@@ -654,59 +739,14 @@ pub(crate) fn over_time_limit(
 }
 
 /// Whether a result stops at a correction, which makes detector rows rather than slices.
-fn ends_corrected(steps: &[studio_core::recipe::record::MadeStep]) -> bool {
-    steps
-        .iter()
-        .rev()
-        .find(|s| !s.settings.is_null())
-        .is_some_and(|s| studio_core::recipe::Group::of(&s.operation).corrects())
-}
-
-/// About how many bytes a planned result of `scan` takes as 32-bit values: detector rows of
-/// every view when it stops at a correction, else slices of the detector's width squared,
-/// after its steps have binned, cropped and selected the frames.
-pub(super) fn result_bytes(scan: &Asset, planned: &Planned) -> Option<u64> {
-    let shape = &scan.projections()?.shape;
-    let [mut views, mut rows, mut columns] =
-        [*shape.first()?, *shape.get(1)?, *shape.get(2)?].map(|n| n as u64);
-    for step in &planned.steps {
-        let settings = &step.settings;
-        if let Some(factor) = settings["binning"].as_u64().filter(|f| *f > 1) {
-            rows /= factor;
-            columns /= factor;
-        }
-        let span = |key: &str| {
-            let range = settings[key].as_array()?;
-            Some(
-                range
-                    .get(1)?
-                    .as_u64()?
-                    .saturating_sub(range.first()?.as_u64()?),
-            )
-        };
-        if step.operation == "crop" {
-            rows = span("rows").map_or(rows, |n| n.min(rows));
-            columns = span("cols").map_or(columns, |n| n.min(columns));
-        }
-        if let Some(kept) = settings["views"]
-            .as_array()
-            .filter(|_| step.operation == "select")
-        {
-            views = kept.len() as u64;
-        }
-    }
-    let rows = match planned.extent {
-        Extent::Whole => rows,
-        Extent::Middle { count } => u64::from(count).min(rows),
-        Extent::Every { stride } => rows.div_ceil(u64::from(stride.max(1))),
-        Extent::Range { start, stop } => u64::from(stop.saturating_sub(start)).min(rows),
-    };
-    let across = if ends_corrected(&planned.steps) {
-        views * columns
-    } else {
-        columns * columns
-    };
-    Some(4 * rows * across)
+/// The centre of rotation `open` pins `scan` to, in words: "centre at column 150".
+fn pinned_words(scan: &Asset, open: &Value) -> Option<String> {
+    let offset = open["geometry"]["detector_center"][0].as_f64()?;
+    let (columns, pitch) = super::scan_facts::detector_columns(scan)?;
+    Some(format!(
+        "centre at column {}",
+        crate::ui::column((columns as f64 - 1.) / 2. - offset / pitch)
+    ))
 }
 
 /// A name as a key: lower case, with each run of other characters made one dash.

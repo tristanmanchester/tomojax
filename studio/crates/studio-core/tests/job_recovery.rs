@@ -217,6 +217,8 @@ fn a_runs_results_become_assets_with_their_records() {
             results: &root,
             fit_store: false,
             taken: &taken,
+            others: &[],
+            centre: None,
         },
     )
     .unwrap();
@@ -273,7 +275,7 @@ fn a_runs_results_become_assets_with_their_records() {
         made[0]
             .path
             .lexical()
-            .ends_with(format!("{}/Fourier · 4 slices.nxs", input.name))
+            .ends_with(format!("{}/Fourier_4-slices.nxs", input.name))
     );
     let kept = made[0].made.as_ref().unwrap();
     assert_eq!(

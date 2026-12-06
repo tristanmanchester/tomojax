@@ -2,6 +2,18 @@
 use super::*;
 
 impl AppState {
+    /// Check the project connection's Python again and offer to install or choose TomoJAX.
+    pub(super) fn set_up_tomojax(&mut self, tx: &mut Tx) -> Result<(), String> {
+        let name = self
+            .remote_project()
+            .ok_or("This project runs on this computer")?
+            .to_owned();
+        self.file_action(Action::Connections(false), tx)?;
+        self.edit_connection(Some(name))?;
+        let (name, profile) = self.connection_draft()?;
+        self.start_setup(name, profile, SetupStep::Discover, false)
+    }
+
     pub(super) fn edit_connection(&mut self, name: Option<String>) -> Result<(), String> {
         let profile = name
             .as_deref()
@@ -12,6 +24,7 @@ impl AppState {
         let hops = profile.as_ref().map_or(&[][..], |p| p.hops());
         self.files.gateway = TextEdit::new(if hops.len() == 2 { &hops[0] } else { "" });
         self.files.advanced = false;
+        self.files.removing = false;
         self.files.login_needed = None;
         self.files.review = None;
         self.files.error = None;
@@ -83,6 +96,8 @@ impl AppState {
         self.files.setup = Some(ConnectionAttempt {
             task,
             progress: String::new(),
+            started: std::time::Instant::now(),
+            shown_seconds: 0,
             target: SetupTarget {
                 name,
                 profile,
@@ -166,16 +181,19 @@ impl AppState {
         let result = match attempt.task.poll() {
             Ok(None) => {
                 tx.wake_after(Duration::from_millis(120));
-                if attempt.task.step != SetupStep::Login
-                    && let Ok(lines) = attempt.task.progress()
-                {
-                    let latest = lines.lines().last().unwrap_or("").to_owned();
-                    if latest != attempt.progress {
-                        attempt.progress = latest;
-                        return true;
-                    }
+                if attempt.task.step == SetupStep::Login {
+                    return false;
                 }
-                return false;
+                let mut changed = false;
+                if let Ok(lines) = attempt.task.progress() {
+                    let latest = lines.lines().last().unwrap_or("").to_owned();
+                    changed = latest != attempt.progress;
+                    attempt.progress = latest;
+                }
+                let seconds = attempt.started.elapsed().as_secs();
+                changed |= seconds != attempt.shown_seconds;
+                attempt.shown_seconds = seconds;
+                return changed;
             }
             Ok(Some(reply)) => Ok(reply),
             Err(error) => Err(error),

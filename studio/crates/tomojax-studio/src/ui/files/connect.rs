@@ -14,10 +14,8 @@ pub(super) fn editor(state: &AppState) -> El {
             .max_w(600.)
             .w_full()
             .gap(12.)
-            .child(strong(format!("{} needs you to log in", login.name), 17., ink()))
-            .child(help(
-                "Studio could not log in without you. Choose Log in… to answer the computer’s questions here.",
-            ))
+            .child(strong(format!("Log in to {}", login.name), 17., ink()))
+            .child(help("Studio could not log in without you."))
             .child(row().pt(4.).child(action(
                 "setup-login",
                 "Log in…",
@@ -63,7 +61,7 @@ fn address_form(panel: &FilePanel) -> El {
         )
         .child(disclosure(
             "advanced-connection",
-            "Advanced",
+            "Advanced settings",
             panel.advanced,
             |s, _| s.files.advanced = !s.files.advanced,
         ));
@@ -93,22 +91,6 @@ fn address_form(panel: &FilePanel) -> El {
         fields = fields.child(problem("ssh-form-error", message));
     }
     let editing = panel.original.is_some();
-    fields = fields.child(row().pt(4.).child(action(
-        "save-profile",
-        if editing {
-            "Save connection"
-        } else {
-            "Connect"
-        },
-        true,
-        !panel.editor[1].text.trim().is_empty()
-            || (panel.advanced && !panel.editor[0].text.trim().is_empty()),
-        if editing || (panel.advanced && panel.editor[1].text.trim().is_empty()) {
-            Action::Save
-        } else {
-            Action::Setup(SetupAction::Connect)
-        },
-    )));
     if !editing && panel.creating && !panel.names.is_empty() {
         let mut saved = col()
             .w_full()
@@ -133,6 +115,69 @@ fn address_form(panel: &FilePanel) -> El {
     fields
 }
 
+/// The address form's actions, kept in view below its scrolling fields: save or connect, and
+/// for a saved connection, remove it after a second press.
+pub(super) fn footer(state: &AppState) -> Option<El> {
+    let panel = &state.files;
+    if panel.setup.is_some() || panel.login_needed.is_some() || panel.review.is_some() {
+        return None;
+    }
+    let editing = panel.original.is_some();
+    let name = panel.editor[0].text.trim();
+    let save = action(
+        "save-profile",
+        if editing {
+            "Save connection"
+        } else {
+            "Connect"
+        },
+        true,
+        !panel.editor[1].text.trim().is_empty()
+            || (panel.advanced && !panel.editor[0].text.trim().is_empty()),
+        if editing || (panel.advanced && panel.editor[1].text.trim().is_empty()) {
+            Action::Save
+        } else {
+            Action::Setup(SetupAction::Connect)
+        },
+    );
+    let mut bar = row()
+        .w_full()
+        .max_w(650.)
+        .gap(8.)
+        .items_center()
+        .child(save);
+    // The project's own connection stays: removing it would leave the project unreachable.
+    if editing && state.remote_project() != Some(name) {
+        bar = bar.child(spacer());
+        bar = if panel.removing {
+            bar.child(
+                help(format!(
+                    "Studio forgets how to reach {name}. Projects on it open once it is added again."
+                ))
+                .w(260.)
+                .min_w(0.),
+            )
+            .child(action("keep-profile", "Keep", false, true, Action::Remove(false)))
+            .child(action(
+                "remove-profile-confirm",
+                &format!("Remove {name}"),
+                false,
+                true,
+                Action::Remove(true),
+            ))
+        } else {
+            bar.child(action(
+                "remove-profile",
+                "Remove connection…",
+                false,
+                true,
+                Action::Remove(false),
+            ))
+        };
+    }
+    Some(bar)
+}
+
 fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
     let (title, detail) = match attempt.task.step {
         SetupStep::Login => return login::screen(state, &attempt.target.name),
@@ -145,6 +190,7 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
             "Creating a Python environment for TomoJAX. This can take a few minutes.",
         ),
     };
+    let seconds = attempt.started.elapsed().as_secs();
     col()
         .max_w(600.)
         .w_full()
@@ -154,6 +200,12 @@ fn working(state: &AppState, attempt: &ConnectionAttempt) -> El {
             detail
         } else {
             &attempt.progress
+        }))
+        .children((seconds >= 2).then(|| {
+            help(format!(
+                "{} so far",
+                crate::ui::format::time_left(seconds as f64)
+            ))
         }))
 }
 
@@ -191,9 +243,11 @@ fn host_settings(panel: &FilePanel, review: &HostReview) -> El {
                 .child(path_text(
                     review.profile.results.as_deref().unwrap_or(&report.home),
                 ))
-                .child(help(
-                    "Suggested. You confirm this project’s results folder in the next step.",
-                )),
+                .child(help(if ready {
+                    "Suggested. You confirm this project’s results folder when you use the connection."
+                } else {
+                    "Suggested. Once TomoJAX is ready here, you confirm this project’s results folder when you use the connection."
+                })),
         ))
         .child(footer.child(action(
             "edit-setup",
@@ -242,66 +296,67 @@ fn environment(panel: &FilePanel, review: &HostReview) -> El {
     if let Some(path) = path {
         body = body.child(path_text(path));
     }
-    body = body.child(
-        row()
-            .w_full()
-            .pt(6.)
-            .gap(8.)
-            .items_end()
-            .child(
-                field_hint(
-                    "install-into",
-                    &panel.install_into,
-                    "Install in",
-                    "",
-                    "~/.local/share/tomojax/envs",
-                    |s| &mut s.files.install_into,
-                )
-                .grow(1.),
-            )
-            .child(action(
-                "install",
-                "Install matching TomoJAX",
-                true,
-                true,
-                Action::Setup(SetupAction::Install),
-            )),
-    );
-    body = body.child(help(
-        "TomoJAX with its GPU libraries takes about 7 GB, in a folder the compute nodes also see. A home folder on a cluster is often too small; a project or scratch folder works.",
-    ));
-    body = body.child(
-        row()
-            .w_full()
-            .pt(10.)
-            .gap(8.)
-            .items_end()
-            .child(
-                field_hint(
-                    "existing-env",
-                    &panel.editor[2],
-                    "Or use a Python environment already on the computer",
-                    "",
-                    "/path/to/environment/bin/python",
-                    |s| &mut s.files.editor[2],
-                )
-                .grow(1.),
-            )
-            .child(action(
-                "check-python",
-                "Check environment",
-                false,
-                !panel.editor[2].text.trim().is_empty(),
-                Action::Setup(SetupAction::CheckPython),
-            )),
-    );
-    body = body.child(help(
-        "Enter its path on the computer. Its compute nodes must see the same path.",
-    ));
+    // What went wrong getting TomoJAX belongs to the section, not to the field above it.
     if let Some(message) = &panel.error {
         body = body.child(problem("ssh-form-error", message));
     }
-    body
+    // Both buttons take one width, so the two fields end together.
+    const BUTTON: f32 = 230.;
+    body = body.child(field_and_button(
+        6.,
+        field_hint(
+            "install-into",
+            &panel.install_into,
+            "Install in",
+            "",
+            "~/.local/share/tomojax/envs",
+            |s| &mut s.files.install_into,
+        ),
+        action(
+            "install",
+            "Install matching TomoJAX",
+            true,
+            true,
+            Action::Setup(SetupAction::Install),
+        )
+        .w(BUTTON),
+    ));
+    body = body.child(help(
+        "TomoJAX with its GPU libraries takes about 7 GB, in a folder the compute nodes also see. A home folder on a cluster is often too small; a project or scratch folder works.",
+    ));
+    body = body.child(field_and_button(
+        10.,
+        field_hint(
+            "existing-env",
+            &panel.editor[2],
+            "Or use a Python environment already on the computer",
+            "",
+            "/path/to/environment/bin/python",
+            |s| &mut s.files.editor[2],
+        ),
+        action(
+            "check-python",
+            "Check environment",
+            false,
+            !panel.editor[2].text.trim().is_empty(),
+            Action::Setup(SetupAction::CheckPython),
+        )
+        .w(BUTTON),
+    ));
+    body.child(help(
+        "Enter its path on the computer, then Check environment. Its compute nodes must see the same path.",
+    ))
+}
+
+/// A field with its button beside it, the two bottoms aligned.
+fn field_and_button(top: f32, field: El, button: El) -> El {
+    row()
+        .w_full()
+        .pt(top)
+        .gap(8.)
+        .items_end()
+        .child(field.grow(1.))
+        .child(button)
 }
 
 /// What was found, in plain words: where interactive work and runs would go.
@@ -337,7 +392,7 @@ fn found(host: &str, site: &studio_core::resources::Site, launcher: &[String]) -
         Some(_) => {
             match launcher_session(launcher).map_or_else(|| site.interactive_session(), Ok) {
                 Ok(session) => format!(
-                    "{host} can queue jobs on Slurm and {here}. Studio asks the queue for a small session ({}) when a run in the session needs it, and you choose the resources of runs in the queue when you run them.",
+                    "{host} can queue jobs on Slurm and {here}. Quick runs ask Slurm for a small session ({}) when you start one. You choose resources for each queued run.",
                     session.summary()
                 ),
                 Err(error) => format!("{host} can queue jobs on Slurm and {here}. {error}"),
@@ -365,12 +420,12 @@ fn advanced_fields(panel: &FilePanel) -> El {
         (
             "Python interpreter",
             "python3",
-            "The Python environment with TomoJAX on the last host.",
+            "The Python environment with TomoJAX on the computer that holds the data.",
         ),
         (
-            "Session launcher",
+            "Session command",
             "Optional",
-            "A command that TomoJAX runs under for interactive work, such as an srun line on a cluster.",
+            "How the computer starts TomoJAX for quick runs, for example srun and its options on a cluster.",
         ),
         ("Job launcher", "", ""),
         (
@@ -431,7 +486,7 @@ fn launcher_choice(chosen: &str) -> El {
         (
             "inline",
             "In the session",
-            "Runs in TomoJAX’s session while Studio is connected. Disconnecting interrupts it.",
+            "Runs while Studio is connected. Closing Studio or losing the connection stops it.",
         ),
         (
             "process",
@@ -480,7 +535,7 @@ mod review_tests {
         .map(str::to_owned)
         .into();
         let said = found("wilson", &site, &launcher);
-        assert!(said.contains("k11 partition"), "{said}");
+        assert!(said.contains("k11\u{a0}partition"), "{said}");
         assert!(!said.contains("cs05r"), "{said}");
     }
 }

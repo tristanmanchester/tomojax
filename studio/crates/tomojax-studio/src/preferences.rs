@@ -94,7 +94,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ),
     ("next-row", "Next sidebar row", "Workspace", "bracketright"),
     ("run", "Run", "Scans", "mod+enter"),
-    ("queue", "Queue current operation", "Processing", "mod+r"),
+    ("queue", "Queue the operation", "Processing", "mod+r"),
     (
         "simulate",
         "Configure simulation",
@@ -139,14 +139,14 @@ pub struct Preferences {
 }
 impl Preferences {
     pub fn path() -> PathBuf {
-        if let Some(path) = std::env::var_os("TOMOJAX_STUDIO_SETTINGS") {
-            return path.into();
-        }
-        // Tests never read or write the user's own settings.
+        // Tests never read or write the user's own settings, wherever those are set to live.
         if cfg!(test) {
             return std::env::temp_dir()
                 .join(format!("tomojax-studio-test-{}", std::process::id()))
                 .join("studio.json");
+        }
+        if let Some(path) = std::env::var_os("TOMOJAX_STUDIO_SETTINGS") {
+            return path.into();
         }
         let base = if cfg!(target_os = "windows") {
             std::env::var_os("APPDATA").map(PathBuf::from)
@@ -277,6 +277,15 @@ impl Preferences {
 
 #[cfg(test)]
 mod tests {
+    /// A developer who points Studio at their own settings file keeps their Recent projects:
+    /// run the tests with `TOMOJAX_STUDIO_SETTINGS` set and this still holds.
+    #[test]
+    fn tests_keep_their_settings_in_a_folder_of_their_own() {
+        let own = std::env::temp_dir().join(format!("tomojax-studio-test-{}", std::process::id()));
+        assert_eq!(super::Preferences::path(), own.join("studio.json"));
+        assert_eq!(super::Preferences::data_dir(), own);
+    }
+
     #[test]
     fn a_pressed_combination_becomes_canonical_binding_text() {
         use rune::{Key, KeyEvent, Mods};

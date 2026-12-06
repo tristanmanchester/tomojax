@@ -241,7 +241,7 @@ fn slurm_partitions(defaults: &[String]) -> Result<Option<Vec<Partition>>, Failu
             Ok(None)
         } else {
             Err(Failure::blocked(
-                "Slurm is installed, but Studio can't run sinfo there. Check your PATH on that computer, or set Session launcher under Advanced.",
+                "Slurm is installed, but Studio can't run sinfo there. Check your PATH on that computer, or set Session command under Advanced.",
             ))
         };
     };
@@ -297,7 +297,7 @@ fn slurm_partitions(defaults: &[String]) -> Result<Option<Vec<Partition>>, Failu
     }
     if partitions.is_empty() {
         return Err(Failure::blocked(format!(
-            "Slurm lists no partitions this account can use. Check your allocation, or set Session launcher under Advanced. {refusal}"
+            "Slurm lists no partitions this account can use. Check your allocation, or set Session command under Advanced. {refusal}"
         )));
     }
     partitions.sort_by_key(|p| p.name != default);
@@ -449,12 +449,12 @@ fn remote(
             |v| format!("version {v}"),
         );
         return Err(Failure::blocked(format!(
-            "Studio's helper program on {host} is {version}, too old for this Studio ({TOMOJAX_VERSION}). Install the matching Studio release on this computer, or put tomojax-worker-linux-ARCH from release {TOMOJAX_VERSION} beside tomojax-worker, then reconnect."
+            "Studio's helper program for {host} is {version}, older than this Studio ({TOMOJAX_VERSION}). Install Studio {TOMOJAX_VERSION} again on this computer, then connect again."
         )));
     }
     Err(Failure::blocked(output.err).at(
         "Checking TomoJAX on the computer",
         host,
-        "Check Python interpreter and Session launcher under Advanced.",
+        "Check Python interpreter and Session command under Advanced.",
     ))
 }

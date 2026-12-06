@@ -43,7 +43,7 @@ fn processing(state: &AppState) -> El {
     if state.ui.operation == "open" {
         body = body.child(import_controls(state));
     }
-    body = body.child(validation_summary(state));
+    body = body.children(validation_summary(state));
     let mut params = col().gap(15.);
     let mut advanced = 0;
     for parameter in &state.model.parameters {
@@ -88,11 +88,12 @@ fn processing(state: &AppState) -> El {
     if let Some(plan) = &state.model.validation.plan {
         body = body.child(separator()).child(plan_details(state, plan));
     }
+    // One scan is the one on screen; only a choice of several needs counting.
     let selection = state.model.selection_count();
-    if selection > 0 {
+    if selection > 1 {
         body = body
             .child(separator())
-            .child(property("Selected inputs", selection.to_string()));
+            .child(property("Scans chosen", selection.to_string()));
     }
     body
 }
@@ -108,7 +109,7 @@ fn import_controls(state: &AppState) -> El {
                 .child(
                     action_button(
                         "inspector-import-files",
-                        "Add files",
+                        "Add scans",
                         false,
                         true,
                         UiAction::ImportFiles,
@@ -118,7 +119,7 @@ fn import_controls(state: &AppState) -> El {
                 .child(
                     action_button(
                         "inspector-import-folder",
-                        "Add folder",
+                        "Add a folder as a series",
                         false,
                         true,
                         UiAction::ImportFolder,
@@ -335,7 +336,7 @@ fn explore(state: &AppState) -> El {
     {
         sections.insert(0, display_section(state));
     } else {
-        sections.push(display(state));
+        sections.push(section("Display", display(state)));
     }
     sections.extend(super::plane_inspector::readouts(state, kind));
     if !state.active_export_format().is_empty() {
@@ -462,51 +463,42 @@ fn display(state: &AppState) -> El {
         histogram_across(info)
     };
     if let Some((counts, range)) = shown {
-        body = body.child(histogram(&counts, range));
+        body = body.child(histogram(&counts, range, state.current_window()));
     }
     if let Some(plane) = info.filter(|p| !p.units.is_empty()) {
         body = body.child(label(format!("Unit: {}", unit_name(&plane.units)), 11., muted()).wrap());
     }
+    body = body.child(
+        row()
+            .key("window-limits")
+            .gap(8.)
+            .items_end()
+            // Enter applies the typed window, and so does leaving the two fields.
+            .on_focus_within_change(|s: &mut AppState, focused, tx| {
+                if !focused && s.window.edited() {
+                    s.dispatch(UiAction::ApplyWindow, tx)
+                }
+            })
+            .child(submit_field(
+                "window-low",
+                state.window.field(0),
+                "Minimum",
+                UiAction::ApplyWindow,
+                |s| s.window.field_mut(0),
+            ))
+            .child(submit_field(
+                "window-high",
+                state.window.field(1),
+                "Maximum",
+                UiAction::ApplyWindow,
+                |s| s.window.field_mut(1),
+            ))
+            .child(
+                action_button("auto-window", "Auto", false, ready, UiAction::AutoWindow)
+                    .help("The window that fits the values on screen"),
+            ),
+    );
     body = body
-        .child(
-            row()
-                .gap(8.)
-                .child(submit_field(
-                    "window-low",
-                    state.window.field(0),
-                    "Minimum",
-                    UiAction::ApplyWindow,
-                    |s| s.window.field_mut(0),
-                ))
-                .child(submit_field(
-                    "window-high",
-                    state.window.field(1),
-                    "Maximum",
-                    UiAction::ApplyWindow,
-                    |s| s.window.field_mut(1),
-                )),
-        )
-        .child(
-            row()
-                .gap(8.)
-                .child(
-                    action_button(
-                        "apply-window",
-                        "Apply window",
-                        false,
-                        ready,
-                        UiAction::ApplyWindow,
-                    )
-                    .grow(1.),
-                )
-                .child(action_button(
-                    "auto-window",
-                    "Auto",
-                    false,
-                    ready,
-                    UiAction::AutoWindow,
-                )),
-        )
         .child(if volume::visible(state) {
             el()
         } else {
@@ -519,14 +511,16 @@ fn display(state: &AppState) -> El {
             ready,
             |s, tx| s.dispatch(UiAction::SetInvert(!s.ui.display.invert), tx),
         ));
-    section("Display window", body)
+    body
 }
 
 fn comparison(state: &AppState) -> El {
     let mut body = super::compare::inspector(state);
     // A difference is drawn on its own window, symmetric about zero.
     if state.ui.compare_mode != CompareMode::Difference {
-        body = body.child(separator()).child(display(state));
+        body = body
+            .child(separator())
+            .child(section("Display", display(state)));
     }
     body
 }
@@ -537,21 +531,17 @@ mod plan;
 use plan::plan_details;
 /// What One operation shows before there is a scan to show.
 fn no_scan(state: &AppState) -> El {
+    // An empty project's main area already offers to add scans.
+    let empty = state.model.assets.is_empty();
     col()
         .key("process-empty")
         .gap(12.)
         .w_full()
-        .child(help("Add a scan to start."))
-        .child(
-            action_button(
-                "inspector-add-scans",
-                "Add scans",
-                true,
-                state.project.is_some(),
-                UiAction::ImportFiles,
-            )
-            .w_full(),
-        )
+        .child(help(if empty {
+            "A scan's settings show here once the project has one."
+        } else {
+            "Choose a scan in the list to open it."
+        }))
 }
 
 /// One operation with no scan to show: the open form has nothing to open.

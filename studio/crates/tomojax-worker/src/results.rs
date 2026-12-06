@@ -82,7 +82,7 @@ impl Results {
                 let path = files::resolve(&path)?;
                 ensure!(
                     belongs(&path, &marker),
-                    "This machine has no results folder for this project at {}. Choose the connection to the machine that holds them.",
+                    "There is no results folder for this project at {}. Choose the folder that holds them.",
                     path.display()
                 );
                 path

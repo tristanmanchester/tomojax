@@ -47,7 +47,7 @@ impl ResourceForm {
                 number(r.gpus.map(u64::from)),
                 number(r.cores.map(u64::from)),
                 r.memory_mib.map(slurm_gb).unwrap_or_default(),
-                number(r.time_minutes.map(u64::from)),
+                r.time_minutes.map(hours).unwrap_or_default(),
                 r.additional_text(),
             ]
             .map(TextEdit::new),
@@ -70,10 +70,32 @@ impl ResourceForm {
             gpus: number(&self.fields[0], "the number of GPUs")?,
             cores: number(&self.fields[1], "the number of CPU cores")?,
             memory_mib: parse_slurm_gb(&self.fields[2].text).map_err(|e| e.to_string())?,
-            time_minutes: number(&self.fields[3], "the time limit in minutes")?,
+            time_minutes: minutes(&self.fields[3].text)?,
             additional: Resources::parse_additional(&self.fields[4].text)
                 .map_err(|e| e.to_string())?,
         })
+    }
+}
+
+/// A time limit in hours as the form shows it: 90 minutes is "1.5", 2 hours "2".
+fn hours(minutes: u32) -> String {
+    format!("{:.2}", f64::from(minutes) / 60.)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+/// The time limit typed in hours, as whole minutes for Slurm.
+fn minutes(text: &str) -> Result<Option<u32>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    match text.parse::<f64>() {
+        Ok(h) if h > 0. && h * 60. < f64::from(u32::MAX) => {
+            Ok(Some((h * 60.).round().max(1.) as u32))
+        }
+        _ => Err("Enter the time limit in hours, such as 2 or 0.5.".into()),
     }
 }
 
@@ -181,17 +203,26 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
     pub(crate) fn resolve_resources(&self, request: &Resources) -> Result<Resources, String> {
+        self.resolve_on_site(request)
+            .ok_or("Checking the site's resources…")?
+            .map_err(|e| e.to_string())
+    }
+
+    /// The amount in the form the site refuses, so the form can mark its field.
+    pub(crate) fn refused_amount(
+        &self,
+        request: &Resources,
+    ) -> Option<studio_core::resources::Amount> {
+        studio_core::resources::refused_amount(&self.resolve_on_site(request)?.err()?)
+    }
+
+    fn resolve_on_site(&self, request: &Resources) -> Option<std::io::Result<Resources>> {
         let defaults = if matches!(self.resources.editor.target, Some(Target::Session)) {
             studio_core::resources::SessionLauncher::parse(&self.resources.session).resource_options
         } else {
             self.resources.defaults.clone()
         };
-        self.resources
-            .site
-            .as_ref()
-            .ok_or("Checking the site's resources…")?
-            .resolve(&defaults, request)
-            .map_err(|e| e.to_string())
+        Some(self.resources.site.as_ref()?.resolve(&defaults, request))
     }
 
     /// What the interactive session asked its launcher for, when it was started with resources.
@@ -346,5 +377,19 @@ impl AppState {
             },
             Err(e) => self.resources.editor.error = Some(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    #[test]
+    fn the_time_limit_reads_in_hours() {
+        assert_eq!(super::hours(120), "2");
+        assert_eq!(super::hours(90), "1.5");
+        assert_eq!(super::hours(100), "1.67");
+        assert_eq!(super::minutes("1.67"), Ok(Some(100)));
+        assert_eq!(super::minutes("0.05"), Ok(Some(3)));
+        assert_eq!(super::minutes(" "), Ok(None));
+        assert!(super::minutes("two").is_err() && super::minutes("0").is_err());
     }
 }

@@ -280,7 +280,7 @@ const METHODS: [(&str, &str); 8] = [
     ("cgls", "CGLS"),
     ("fista", "FISTA"),
     ("spdhg", "SPDHG"),
-    ("fourier", "Fourier"),
+    ("fourier", "Fourier inversion"),
 ];
 
 /// An alignment from the engine's list of what it fits: `center, translations, tilt` reads

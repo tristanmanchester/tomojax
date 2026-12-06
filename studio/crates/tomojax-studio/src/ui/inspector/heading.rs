@@ -56,6 +56,8 @@ pub(crate) fn frame(key: &str, heading: Heading, body: El, footer: El) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
+                // Settings scrolled under the footer fade out, so the cut reads as more below.
+                .scroll_edge_fade(28.)
                 .child(body.padding(22.)),
         )
         .child(footer)

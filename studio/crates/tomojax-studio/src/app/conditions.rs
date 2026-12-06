@@ -14,8 +14,6 @@ pub(super) enum Condition {
     ResultsFolder,
     /// The most recent poll of this job failed.
     JobRead(String),
-    /// Choosing a destination for this asset and format failed.
-    ExportDestination(String, String),
 }
 
 impl AppState {
@@ -40,18 +38,6 @@ impl AppState {
         self.condition_message = Some((condition, message));
     }
 
-    pub(super) fn resolve(&mut self, condition: &Condition) {
-        if self
-            .condition_message
-            .as_ref()
-            .is_some_and(|(owner, _)| owner == condition)
-            && let Some((_, message)) = self.condition_message.take()
-            && self.model.error.as_ref() == Some(&message)
-        {
-            self.model.error = None;
-        }
-    }
-
     fn holds(&self, condition: &Condition) -> bool {
         match condition {
             Condition::NoProject => self.project.is_none(),
@@ -62,10 +48,6 @@ impl AppState {
                 _ => false,
             },
             Condition::ResultsFolder => self.data_offline(),
-            Condition::ExportDestination(asset, format) => {
-                self.model.active_asset.as_ref() == Some(asset)
-                    && self.active_export_format() == format
-            }
             Condition::JobRead(id) => {
                 self.project
                     .as_ref()

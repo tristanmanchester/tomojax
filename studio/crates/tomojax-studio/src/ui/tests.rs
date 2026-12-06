@@ -640,6 +640,20 @@ fn explorer_labels_physical_pitch_and_keeps_one_save_status() {
 }
 
 #[test]
+fn a_volume_without_a_pixel_size_does_not_claim_one() {
+    let (_dir, mut state) = viewing_state();
+    state.model.assets[0].voxel_pitch = Some([1.; 3]);
+    state.model.assets[0].units = "pixel".into();
+    let rt = runtime(state, (1540., 980.));
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "48 × 40 × 32 voxels"),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("voxels of")), "{texts:?}");
+}
+
+#[test]
 fn job_row_shows_one_status_and_preserves_stage_detail() {
     let (_dir, mut state) = project_state();
     state.ui.workspace = Workspace::Jobs;
@@ -1269,7 +1283,7 @@ fn the_run_panels_resources_run_the_sentence() {
     };
     assert_eq!(
         super::resources::queue_label(base, &action, Some(&r)),
-        "Run on k11 · 4 GPUs"
+        "Run on the k11 partition · 4 GPUs"
     );
 }
 
@@ -1355,7 +1369,7 @@ fn resources_before_the_worker_reports_come_from_the_saved_connection() {
     state.edit_session_resources();
     let form = &state.resources.editor;
     assert_eq!(form.fields[1].text, "4");
-    assert_eq!(form.fields[3].text, "120");
+    assert_eq!(form.fields[3].text, "2");
 }
 
 #[test]
@@ -1550,7 +1564,11 @@ fn a_scan_whose_file_records_no_geometry_runs_once_one_is_chosen() {
     assert_eq!(rt.state.ui.geometry.kind, "");
     assert!(geometry_missing(&scan(&rt)).is_some());
     let summary = find(&rt, "run-summary").text.unwrap_or_default();
-    assert!(summary.contains("Choose the scan's geometry"), "{summary}");
+    // On the scan's own page the message does not name the scan again.
+    assert!(
+        summary.starts_with("Choose the scan's geometry under Geometry"),
+        "{summary}"
+    );
     assert!(!find(&rt, "run-start").focusable);
     click(&mut rt, "geometry-parallel");
     rt.update(|s, _| {
@@ -1899,11 +1917,135 @@ fn a_recipe_is_built_from_the_catalogue_and_varied_into_ways() {
 }
 
 #[test]
+fn a_new_recipe_from_the_scans_menu_is_a_copy_the_scan_uses() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1540., 1100.));
+    let usual = rt.state.shown_recipe().unwrap().clone();
+    click(&mut rt, crate::ui::scans::RECIPE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-recipe-new");
+    settle(&mut rt);
+    let document = &rt.state.project.as_ref().unwrap().document;
+    assert_eq!(document.recipes.len(), 2);
+    let copy = rt.state.shown_recipe().unwrap();
+    assert_ne!(copy.id, usual.id);
+    assert_eq!(copy.name, format!("{} copy", usual.name));
+    assert_eq!(copy.steps.len(), usual.steps.len());
+    assert_eq!(document.assets[0].recipe.as_deref(), Some(copy.id.as_str()));
+    assert_eq!(rt.state.ui.workspace, Workspace::Recipes);
+}
+
+#[test]
+fn the_add_a_step_menu_opens_in_view() {
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    // An open step's settings push the menu below the fold of a short window.
+    let reconstruct = state.shown_recipe().unwrap().steps[2].id.clone();
+    state.ui.recipe.open_step = Some(reconstruct.clone());
+    state.ui.recipe.all_settings.insert(reconstruct);
+    let mut rt = runtime(state, (1440., 640.));
+    rt.update(|s, tx| {
+        s.dispatch(
+            UiAction::Recipe(crate::app::recipes::RecipeAction::ToggleAdding),
+            tx,
+        )
+    });
+    settle(&mut rt);
+    let first = find(&rt, &format!("add-{}", rt.state.step_catalogue()[0]));
+    assert!(first.focused, "the menu's first step takes focus");
+    let menu = find(&rt, "add-step-menu").rect;
+    assert!(
+        menu[1] + menu[3] <= 640.,
+        "menu ends at {}",
+        menu[1] + menu[3]
+    );
+}
+
+#[test]
+fn a_removal_can_be_undone_until_the_next_edit() {
+    let (_dir, mut state) = scans_state();
+    state.ui.workspace = Workspace::Recipes;
+    let mut rt = runtime(state, (1540., 1100.));
+    let recipe = |rt: &Runtime<AppState>| rt.state.shown_recipe().unwrap().clone();
+    let operations = |rt: &Runtime<AppState>| -> Vec<String> {
+        recipe(rt)
+            .steps
+            .iter()
+            .map(|s| s.operation.clone())
+            .collect()
+    };
+    let keys = |rt: &Runtime<AppState>| -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.key).collect()
+    };
+    // Add a step offers only the steps the recipe does not have yet.
+    click(&mut rt, "add-step");
+    settle(&mut rt);
+    let offered = keys(&rt);
+    for has in ["add-flat_dark", "add-align", "add-reconstruct"] {
+        assert!(!offered.iter().any(|k| k == has), "{has} offered again");
+    }
+    assert!(offered.iter().any(|k| k == "add-export"), "{offered:?}");
+    click(&mut rt, "add-step");
+    settle(&mut rt);
+
+    // Removing a step says what went and puts it back, ways and place included, on Undo.
+    let before = recipe(&rt);
+    let align = before.steps[1].id.clone();
+    click(&mut rt, &format!("step-remove-{align}"));
+    settle(&mut rt);
+    assert_eq!(operations(&rt), ["flat_dark", "reconstruct"]);
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "Removed the Align step."),
+        "{texts:?}"
+    );
+    click(&mut rt, "undo-removal");
+    settle(&mut rt);
+    assert_eq!(recipe(&rt), before);
+    assert!(!keys(&rt).iter().any(|k| k == "recipe-removed"));
+
+    // Another edit keeps the removal: Undo goes rather than undoing that edit too.
+    click(&mut rt, &format!("step-remove-{align}"));
+    settle(&mut rt);
+    let reconstruct = recipe(&rt).steps[1].id.clone();
+    click(&mut rt, &format!("step-on-{reconstruct}"));
+    settle(&mut rt);
+    assert!(!keys(&rt).iter().any(|k| k == "undo-removal"));
+    assert_eq!(operations(&rt), ["flat_dark", "reconstruct"]);
+
+    // Deleting a recipe a scan picked: Undo gives the scan its pick back.
+    click(&mut rt, "duplicate-recipe");
+    settle(&mut rt);
+    let copy = recipe(&rt).id;
+    let scan = rt.state.project.as_ref().unwrap().document.assets[0]
+        .id
+        .clone();
+    let pick = |rt: &Runtime<AppState>| {
+        let document = &rt.state.project.as_ref().unwrap().document;
+        document.asset(&scan).unwrap().recipe.clone()
+    };
+    rt.update(|s, _| {
+        let document = &mut s.project.as_mut().unwrap().document;
+        document.asset_mut(&scan).unwrap().recipe = Some(copy.clone());
+    });
+    click(&mut rt, "delete-recipe");
+    settle(&mut rt);
+    assert_eq!(pick(&rt), None);
+    assert_eq!(rt.state.project.as_ref().unwrap().document.recipes.len(), 1);
+    click(&mut rt, "undo-removal");
+    settle(&mut rt);
+    assert_eq!(pick(&rt), Some(copy.clone()));
+    assert_eq!(recipe(&rt).id, copy);
+}
+
+#[test]
 fn a_failed_run_says_why_on_the_scan_and_counts_as_no_result() {
     let (_dir, mut state) = scans_state();
     state
         .run_action(crate::app::scans::RunAction::Start)
         .unwrap();
+    // The page follows its own run: Activity does not open over the sentence and results.
+    assert!(!state.ui.activity.is_open());
     let job = state
         .project
         .as_mut()
@@ -2094,4 +2236,104 @@ fn arrow_keys_choose_a_command_while_the_search_keeps_focus() {
     runtime.frame(1. / 60.);
     assert_eq!(runtime.state.ui.command_query.text, "image");
     assert_eq!(runtime.state.ui.command_index(), 0);
+}
+
+#[test]
+fn a_raw_frame_is_counted_among_frames_of_its_kind() {
+    use super::viewer::footer::frame_role;
+    // Flats, then projections split by a mid-scan flat, then darks.
+    let runs = serde_json::json!([
+        [0, 3, "flat"],
+        [3, 4, "projection"],
+        [7, 2, "flat"],
+        [9, 5, "projection"],
+        [14, 2, "dark"]
+    ]);
+    let at = |index| frame_role(&runs, index).unwrap();
+    assert_eq!(at(0), ("Flat".into(), 1, 5));
+    assert_eq!(at(3), ("Projection".into(), 1, 9));
+    assert_eq!(at(8), ("Flat".into(), 5, 5));
+    assert_eq!(at(9), ("Projection".into(), 5, 9));
+    assert_eq!(at(15), ("Dark".into(), 2, 2));
+    assert_eq!(frame_role(&runs, 16), None);
+    assert_eq!(frame_role(&serde_json::Value::Null, 0), None);
+}
+
+#[test]
+fn a_result_record_tells_the_centre_it_found_as_a_column() {
+    use super::result::found_lines;
+    // A fit 13.5 detector units left of the middle of 11 columns 0.5 units apart: column 32.
+    let found = serde_json::json!({"job:2": {
+        "calibration": {"center": {"value": -13.5, "change": -13.5}},
+        "pixels_without_light": 4,
+    }});
+    assert_eq!(
+        found_lines(&found, Some((11, 0.5))),
+        [
+            ("Centre of rotation".to_owned(), "column 32".to_owned()),
+            ("Pixels without light".to_owned(), "4".to_owned()),
+        ]
+    );
+    assert_eq!(found_lines(&serde_json::Value::Null, None), []);
+}
+
+#[test]
+fn the_compare_toolbar_keeps_fit_at_the_smallest_window() {
+    use crate::ui::model::CompareMode;
+    for mode in [CompareMode::Difference, CompareMode::Flip] {
+        let (_dir, mut state) = comparison_state(2);
+        state.ui.compare_mode = mode;
+        let rt = runtime(state, (1180., 780.));
+        let fit = find(&rt, "fit-image");
+        assert!(
+            fit.visible[2] >= 32.,
+            "{mode:?}: Fit is cut off: {:?}",
+            fit.visible
+        );
+        let zoom_in = find(&rt, "zoom-in").rect;
+        assert!(
+            zoom_in[0] + zoom_in[2] <= fit.rect[0],
+            "zoom controls overlap"
+        );
+    }
+}
+
+/// With the agent beside it the results table is too narrow for every column; each result's
+/// name keeps room to be read, with how much and how far under it.
+#[test]
+fn a_narrow_results_table_keeps_each_name_readable() {
+    let (_dir, state) = scans_state();
+    let mut rt = runtime(state, (1440., 900.));
+    click(&mut rt, crate::ui::scans::PLACE_DIAL);
+    settle(&mut rt);
+    click(&mut rt, "run-place-queue");
+    settle(&mut rt);
+    click(&mut rt, "run-start");
+    assert_eq!(rt.state.model.error, None);
+    rt.update(|s, _| {
+        s.switch_agent_panel();
+        s.agent_panel.open = true;
+    });
+    settle(&mut rt);
+    assert!(find(&rt, "scan-results").rect[2] < 560.);
+    let name = last_job(&rt).planned[0].name.clone();
+    let row = find(
+        &rt,
+        &format!("result-row-{}", crate::app::scans::slug(&name)),
+    )
+    .rect;
+    let inside =
+        |e: &ElementInfo| e.rect[1] >= row[1] && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5;
+    let texts: Vec<_> = rt.elements().into_iter().filter(inside).collect();
+    let shown = |words: &str| {
+        texts
+            .iter()
+            .find(|e| e.text.as_deref() == Some(words))
+            .map(|e| e.rect[2])
+            .unwrap_or_else(|| panic!("{words} is not in the row"))
+    };
+    assert!(shown(&name) > 120., "{name} is cut to {}", shown(&name));
+    let much = last_job(&rt).planned[0].extent.words(false);
+    assert!(shown(&much) > 40., "{much} is cut to {}", shown(&much));
+    assert!(shown(crate::app::scans::WHOLE_RECIPE) > 40.);
 }

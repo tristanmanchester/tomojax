@@ -2,10 +2,16 @@
 //! to its field, and the message under each highlighted field.
 use super::*;
 
-pub(super) fn validation_summary(state: &AppState) -> El {
+/// What TomoJAX said of the form, or nothing when it has said nothing: an empty summary
+/// would leave a gap that its first words then fill, moving the form.
+pub(super) fn validation_summary(state: &AppState) -> Option<El> {
     let validation = &state.model.validation;
-    if validation.phase == Phase::Idle {
-        return el();
+    if validation.phase == Phase::Idle
+        || (validation.message.is_empty()
+            && validation.scope.is_empty()
+            && validation.issues.is_empty())
+    {
+        return None;
     }
     let tone = match validation.phase {
         Phase::Invalid => error(),
@@ -59,7 +65,7 @@ pub(super) fn validation_summary(state: &AppState) -> El {
             content = content.child(label(text, 11., error()).wrap());
         }
     }
-    content
+    Some(content)
 }
 
 pub(in crate::ui) fn field_errors(state: &AppState, control: &str, field: El) -> El {

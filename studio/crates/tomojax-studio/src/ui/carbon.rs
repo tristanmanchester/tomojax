@@ -18,6 +18,7 @@ pub(super) fn paths(kind: super::Icon) -> &'static [&'static str] {
         Close => CLOSE,
         Up => UP,
         Down => DOWN,
+        Left => LEFT,
         Right => RIGHT,
         Export => EXPORT,
         Link => LINK,
@@ -76,6 +77,7 @@ const CLOSE: &[&str] = &[
 ];
 const UP: &[&str] = &["M16 10 26 20 24.6 21.4 16 12.8 7.4 21.4 6 20z"];
 const DOWN: &[&str] = &["M16 22 6 12 7.4 10.6 16 19.2 24.6 10.6 26 12z"];
+const LEFT: &[&str] = &["M10 16 20 6 21.4 7.4 12.8 16 21.4 24.6 20 26z"];
 const RIGHT: &[&str] = &["M22 16 12 26 10.6 24.6 19.2 16 10.6 7.4 12 6z"];
 const EXPORT: &[&str] = &[
     "M26,24v4H6V24H4v4l.0076-.0049A1.9977,1.9977,0,0,0,6,30H26a2,2,0,0,0,2-2h0V24Z",

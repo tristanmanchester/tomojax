@@ -10,8 +10,8 @@ pub fn unit_name(unit: &str) -> &str {
         "counts_per_line_integral" => "counts",
         "line_integral" => "line integral",
         "native_pixel" => "detector px",
-        "working_pixel" => "px at working resolution",
-        "pixel" => "px",
+        // Settings in working pixels say so in their label or help ("Working resolution").
+        "working_pixel" | "pixel" => "px",
         "degree" => "°",
         "noise_sigma" => "× noise level",
         other => other,
