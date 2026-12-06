@@ -177,7 +177,13 @@ def _polar_grid(
     """Interpolate the Fourier slices to a Cartesian grid; retain signed radial frequency."""
     n = y.shape[1]
     pad = 2 * n
-    ft = np.fft.rfft(y, n=pad)
+    # A truncated profile can have signal at either edge. Joining the measured
+    # levels across the unused half of the FFT avoids a jump that focuses at
+    # the detector boundary regardless of the specimen's rotation axis.
+    phase = np.arange(1, n + 1, dtype=np.float64) * (np.pi / (n + 1))
+    blend = (1 + np.cos(phase)) / 2
+    exterior = y[:, -1:] * blend + y[:, :1] * (1 - blend)
+    ft = np.fft.rfft(np.concatenate((y, exterior), axis=1))
     ft *= np.exp(2j * np.pi * np.fft.rfftfreq(pad) * (n - 1) / 2)
     frequency = np.fft.fftfreq(pad)
     ky, kx = frequency[:, None], frequency[None, :]
