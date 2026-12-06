@@ -82,9 +82,9 @@ def test_short_native_iteration_budget_preserves_the_compact_disk():
 
 
 def test_shifted_oblique_rays_localize_a_foil_at_the_edge_of_the_output():
-    grid = tj.Grid(32, 32, 28, 1, 1, 1)
-    detector = tj.Detector(38, 40, 1, 1, center=(0.75, -1.25))
-    angles = np.arange(72) * 5.0
+    grid = tj.Grid(18, 18, 15, 1, 1, 1)
+    detector = tj.Detector(22, 24, 1, 1, center=(0.75, -1.25))
+    angles = np.arange(40) * 9.0
     geometry = tj.LaminographyGeometry(grid, detector, angles, tilt=40)
     poses = np.zeros((len(angles), 6))
     poses[:, 3] = 1.7 * np.sin(np.deg2rad(3 * angles))
@@ -93,8 +93,8 @@ def test_shifted_oblique_rays_localize_a_foil_at_the_edge_of_the_output():
     scan = tj.Scan(data, geometry).with_poses(poses)
 
     # Integrate a laterally unbounded cosine foil of thickness one, centered
-    # at z=2.5. Its true modulation is the same at the center and both edges.
-    u, v = np.meshgrid(np.arange(38) - 18.5 + 0.75, np.arange(40) - 19.5 - 1.25)
+    # at z=2. Its true modulation is the same at the center and both edges.
+    u, v = np.meshgrid(np.arange(22) - 10.5 + 0.75, np.arange(24) - 11.5 - 1.25)
     frequency = np.array([0.85, 0.35])
     for i in range(len(data)):
         pose = np.asarray(scan.geometry.pose_matrix(i))
@@ -102,16 +102,16 @@ def test_shifted_oblique_rays_localize_a_foil_at_the_edge_of_the_output():
         point = (u - pose[0, 3])[..., None] * pose[0, :3] + (v - pose[2, 3])[..., None] * pose[
             2, :3
         ]
-        xy = point[..., :2] + (2.5 - point[..., 2, None]) * ray[:2] / ray[2]
+        xy = point[..., :2] + (2 - point[..., 2, None]) * ray[:2] / ray[2]
         amplitude = 0.15 * np.sinc((frequency @ ray[:2]) / (2 * np.pi * ray[2]))
         data[i] = (0.18 + amplitude * np.cos(xy @ frequency)) / abs(ray[2])
 
     volume = np.asarray(tj.reconstruct(scan, "fista").volume)
-    y, x = np.indices(grid.shape[1:]) - 15.5
-    rim = np.maximum(abs(x), abs(y)) >= 13
+    y, x = np.indices(grid.shape[1:]) - 8.5
+    rim = np.maximum(abs(x), abs(y)) >= 7
     contrast = volume[:, rim].std(axis=1)
-    assert contrast.argmax() == 16
-    assert contrast[16] > 0.03
-    # Four planes away the output boundary previously retained one fifth
+    assert contrast.argmax() == 9
+    assert contrast[9] > 0.03
+    # Four planes away the output boundary previously retained over one fifth
     # of the focused modulation on a plane with no material.
-    assert contrast[12] < 0.05 * contrast[16]
+    assert contrast[5] < 0.05 * contrast[9]
