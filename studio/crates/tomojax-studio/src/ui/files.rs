@@ -15,7 +15,7 @@ fn action(key: &str, title: &str, primary: bool, enabled: bool, act: Action) -> 
     action_button(key, title, primary, enabled, UiAction::Files(act))
 }
 
-pub(super) fn failure_banner(state: &AppState) -> Option<El> {
+pub(super) fn connection_banner(state: &AppState) -> Option<El> {
     if !matches!(state.files.panel, Panel::Closed) {
         return None;
     }
@@ -23,18 +23,24 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
     let connection = state.connection_state()?;
     let name = state.remote_project().unwrap_or("the computer");
     let fault = matches!(connection, State::Blocked | State::WrongTomojax);
-    let words = state
-        .connection_problem()
-        .unwrap_or_else(|| match connection {
-            State::LoginNeeded => format!("Log in to {name} to use this project's scans."),
-            State::Closed => format!("Studio is not connected to {name}."),
-            _ => format!("Choose where {name} saves this project's results."),
-        });
+    let problem = state.connection_problem();
+    // Something went wrong (a refusal, a lost connection) is a failure and an alert; a login
+    // that expired, a closed connection or a results folder to choose is only the next step.
+    let (bar, role) = if fault || problem.is_some() {
+        ("failure", "alert")
+    } else {
+        ("next", "status")
+    };
+    let words = problem.unwrap_or_else(|| match connection {
+        State::LoginNeeded => format!("Log in to {name} to use this project's scans."),
+        State::Closed => format!("Studio is not connected to {name}."),
+        _ => format!("Choose where {name} saves this project's results."),
+    });
     let tone = if fault { error() } else { ink() };
     Some(
         row()
-            .key("connection-failure")
-            .role("alert")
+            .key(format!("connection-{bar}"))
+            .role(role)
             .w_full()
             .px(20.)
             .py(10.)
@@ -50,7 +56,7 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
             .children(fault.then(|| {
                 super::asking::ask_button("failure-ask-agent", crate::app::asking::Ask::Open)
             }))
-            .child(action(&format!("failure-{key}"), title, true, true, act)),
+            .child(action(&format!("{bar}-{key}"), title, true, true, act)),
     )
 }
 

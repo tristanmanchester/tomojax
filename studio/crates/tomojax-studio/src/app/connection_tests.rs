@@ -304,7 +304,8 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
             });
             if scene == "reopen-needs-login" {
                 assert!(state.model.error.is_none() && state.connection_problem().is_none());
-                // The bar across the project leads with logging in, not with adding scans.
+                // The bar across the project leads with logging in, not with adding scans. An
+                // expired login is the next step, not a failure.
                 let mut rt = rune::Runtime::new(
                     state,
                     crate::ui::view,
@@ -313,7 +314,8 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                 );
                 rt.frame(0.);
                 let shown = |key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key));
-                assert!(shown("connection-failure") && shown("failure-login"));
+                assert!(shown("connection-next") && shown("next-login"));
+                assert!(!shown("connection-failure"));
                 assert!(
                     rt.elements()
                         .iter()
@@ -337,6 +339,12 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                         .any(|text| text.contains(
                             "couldn't copy its helper program to Beamline: disk quota exceeded"
                         ) && text.contains("Free space"))
+                );
+                // A refusal is a failure: an alert, unlike a login that only expired.
+                assert!(
+                    rt.elements().iter().any(
+                        |e| e.key.as_deref() == Some("connection-failure") && e.role == "alert"
+                    )
                 );
                 return snap(rt.state, scene);
             }
