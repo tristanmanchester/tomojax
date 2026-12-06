@@ -235,7 +235,7 @@ config = AlignConfig(
     levels=(2, 1) if stage == "fine" else (1,), coarse_iterations=2, motion=sys.argv[8]
 )
 dev, seen = jax.devices()[0], {}
-solve, refine = _solver.solve, _fit.refine
+solve, refine, complete = _solver.solve, _fit.refine, _fit.complete
 
 
 def measure(run, stacks_of, *args, **kwargs):
@@ -272,12 +272,25 @@ def refinement(*args, **kwargs):
     sys.exit(0)
 
 
-if stage in ("level", "fine"):
+def measured(*args, **kwargs):
+    measure(complete, lambda out: out[1]["stacks"][0], *args, **kwargs)
+    print(json.dumps(seen))
+    sys.exit(0)
+
+
+if stage in ("level", "fine", "prior"):
     _solver.solve = _fit.solve = level
+elif stage == "measured":
+    _fit.solve, _fit.complete = stand_in, measured
+    _fit.refine = lambda x, p, *args, **kwargs: (p, {}, (None, None))
 else:
     _fit.solve, _fit.refine = stand_in, refinement
 grid, detector = tj.Grid(n, n, nz, 1, 1, 1), tj.Detector(nu, nv, 1, 1)
 angles = np.linspace(0, 360, views, endpoint=False)
+if stage == "prior":
+    # Interleave a golden angle between exposures to exercise all 8000 joint
+    # unknowns. One finely sampled turn uses a much smaller image solve.
+    angles = np.arange(views) * (180 * (3 - np.sqrt(5))) % 360
 if cone:  # a circular orbit, magnification 1.5, the volume filling the beam
     geometry = tj.ConeGeometry(grid, detector, angles, tj.ConeBeam(3 * n, 4.5 * n))
 else:
@@ -323,7 +336,8 @@ def _level_peak(peak_inputs, *shape, geometry="laminography", stage="level", mot
     # Otherwise a previous fit can hide allocations made by the GPU compiler.
     env["TOMOJAX_JAX_CACHE_DIR"] = str(peak_inputs / f"cache-{geometry}-{stage}-{motion}-{shape}")
     env.pop("JAX_COMPILATION_CACHE_DIR", None)
-    path = peak_inputs / f"{geometry}-{'-'.join(map(str, shape))}.npy"
+    trajectory = "interleaved" if stage == "prior" else "turn"
+    path = peak_inputs / f"{geometry}-{trajectory}-{'-'.join(map(str, shape))}.npy"
     argv = [sys.executable, "-c", _PEAK_PROBE, *map(str, shape), geometry, stage, motion, str(path)]
     run = subprocess.run(argv, check=True, capture_output=True, text=True, env=env)
     return json.loads(run.stdout.strip().splitlines()[-1])
@@ -360,8 +374,16 @@ def test_the_plan_takes_the_larger_transient_where_the_prior_dominates(peak_inpu
     # For smooth motion on 8000 views the spline factor outweighs the Schur solve. They never
     # run together, so the plan takes the larger of the two, not their sum (summed, K11
     # 67208's fine level sent j to the host for nothing, +10%).
-    m = _level_peak(peak_inputs, 32, 21, 64, 48, 8000, motion="smooth")
+    m = _level_peak(peak_inputs, 32, 21, 64, 48, 8000, stage="prior", motion="smooth")
     assert max(m["transients"], key=m["transients"].get) == "prior"
+    _assert_the_plan_is_the_peak(m)
+
+
+@pytest.mark.gpu
+@pytest.mark.fresh_gpu
+def test_the_final_measured_poses_plan_the_full_motion_prior(peak_inputs):
+    m = _level_peak(peak_inputs, 32, 21, 64, 48, 8000, stage="measured", motion="smooth")
+    assert "pose_solve" in m["transients"]
     _assert_the_plan_is_the_peak(m)
 
 
