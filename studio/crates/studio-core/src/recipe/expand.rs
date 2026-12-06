@@ -562,10 +562,14 @@ impl<'a> Script<'a> {
         {
             return format!("{name} · {change}");
         }
-        (2..)
-            .map(|n| format!("{name} · version {n}"))
-            .find(|candidate| !used(candidate))
-            .expect("an unused version number")
+        let mut n = 2;
+        loop {
+            let candidate = format!("{name} · version {n}");
+            if !used(&candidate) {
+                return candidate;
+            }
+            n += 1;
+        }
     }
 
     /// A free result path: `<results>/<scan>/<name>_<extent><suffix>`, with no spaces.

@@ -425,7 +425,7 @@ impl AppState {
                 name: p.name.clone(),
                 extent: p.extent,
                 done: done(&p.steps),
-                centre: open.and_then(&centre),
+                centre: open.and_then(centre),
             });
         made.chain(coming).collect()
     }
