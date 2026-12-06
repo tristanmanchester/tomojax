@@ -122,7 +122,7 @@ def default_fbp_scale(n_views: int) -> float:
     return float(np.pi / float(n_views))
 
 
-def _bilinear_detector(image: jnp.ndarray, u: jnp.ndarray, v: jnp.ndarray) -> jnp.ndarray:
+def bilinear_detector(image: jnp.ndarray, u: jnp.ndarray, v: jnp.ndarray) -> jnp.ndarray:
     """Sample at centered pixel coordinates, excluding the integer image origin."""
     nv, nu = image.shape
     iu, iv = jnp.floor(u).astype(jnp.int32), jnp.floor(v).astype(jnp.int32)
@@ -159,7 +159,7 @@ def _backproject_voxels_jax(
         # Symmetric zero-padding changes integer indices, not physical fractions.
         u = (world_x - cu) / detector.du + ((detector.nu - 1) % 2) / 2.0
         v = (world_z - cv) / detector.dv + ((detector.nv - 1) % 2) / 2.0
-        return accum + _bilinear_detector(image, u, v), None
+        return accum + bilinear_detector(image, u, v), None
 
     init = jnp.zeros((grid.nz, grid.ny, grid.nx), dtype=jnp.float32)
     return jax.lax.scan(body, init, (poses, filtered))[0]

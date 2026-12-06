@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Default FISTA-TV on full circular laminography scans fits a coarse background across the depth of the specimen and refines the requested slices at native resolution. Trials now match the corresponding whole-volume slices. The fit accounts for disagreement between views when setting the TV weight and stopping, reducing broad bright and dark artefacts on truncated samples.
+
 - **Clear ticks** leaves nothing ticked while keeping the open result on screen, so the next two results you tick are compared on their own.
 - **What was read** displays the pixel size recorded in a raw scan's file (for example, `0.54 µm` for a DIAD scan) and shows **Not recorded in the file** when none is recorded. Slice positions in pixels add `(no pixel size recorded)`. A centre pinned on a scan with a recorded pixel size is placed in the units TomoJAX loads the scan in.
 - `tj.inspect` reports `loading.length_unit` as `"mm"` for a raw acquisition that records its pixel size, matching the unit it loads in.

@@ -190,6 +190,16 @@ def _source_slab_storage(
     )
 
 
+def projection_model(cfg: MethodConfig, geometry: ScanGeometry) -> str:
+    """Identify the reconstruction's data model in the checkpoint fingerprint."""
+    if cfg.method == "fista":
+        from ._lamino_orbit import circular_oblique
+
+        if circular_oblique(geometry, cfg):
+            return "oblique_ray_background_v1"
+    return "continued_horizontal_chords_v3"
+
+
 def inversion_storage(
     cfg: MethodConfig,
     geometry: ScanGeometry,
@@ -205,8 +215,31 @@ def inversion_storage(
     output_bytes = 0
     if cfg.method == "fista":
         from ._fista_axial import largest_band, supports_bands, supports_window, window
+        from ._lamino_orbit import Orbit, circular_oblique
 
         grid = geometry.grid
+        if circular_oblique(geometry, cfg):
+            requested = range(grid.nz) if planes is None else planes
+            orbit = Orbit.for_scan(
+                geometry, grid, geometry.detector, exterior=cfg.exterior == "cylinder"
+            )
+            depth = max(len(context) for _, context in orbit.sections(cfg, grid.nz, requested))
+            band = 4 * depth * grid.nx * grid.ny
+            coarse = 4 * math.prod(orbit.wide.shape)
+            views = len(geometry.angles)
+            sampled = 4 * orbit.samples(views) * orbit.detector.nv * orbit.detector.nu
+            projections = 4 * math.prod(data.shape)
+            # Initial volume, iterates, gradients, angular anchor and TV duals.
+            working = max(10 * coarse + 2 * sampled, 10 * band + 2 * projections)
+            # Residual and local target coexist. Caller-owned measurements may also be resident.
+            host = 2 * projections + coarse + band + 4 * len(requested) * grid.nx * grid.ny
+            if not isinstance(data, ProjectionSource):
+                host += data.nbytes
+            cards = tuple(dict.fromkeys(s.device for s in snapshot))
+            gpu = any(d.startswith("gpu:") for d in cards)
+            return Placement(
+                cards, "slabbed", host if gpu else host + working, working if gpu else 0, snapshot
+            )
         if cfg.tv_weight is None and supports_bands(geometry, grid, geometry.detector, cfg):
             requested = range(grid.nz) if planes is None else planes
             output_bytes = 4 * len(requested) * grid.nx * grid.ny

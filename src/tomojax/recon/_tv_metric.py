@@ -118,6 +118,38 @@ def resolve_tv_metric(
     """
     n = projections.shape[0]
     batch = min(n, 16)
+    if isinstance(projections, jax.Array | Tracer):
+        total, energy, count = _device_contrast_sums(projections, weights, batch)
+        variance = energy / jnp.where(total > 0, total, 1)
+        # The zero subgradient of RMS at a constant view keeps flat-data AD finite.
+        scale = jnp.where(variance > 0, jnp.sqrt(jnp.where(variance > 0, variance, 1)), 0)
+    else:
+        total = energy = count = 0.0
+        for first in range(0, n, batch):
+            values = np.asarray(projections[first : first + batch], dtype=np.float64)
+            wb = None if weights is None else np.asarray(weights[first : first + batch], np.float64)
+            wt, e, observed = _contrast_sums(values, wb, np)
+            total += float(wt)
+            energy += float(e)
+            count += float(observed)
+        scale = math.sqrt(energy / total) if total else 0.0
+    return metric_from_contrast(
+        geometry, grid, detector, n, scale, total, count, tv_weight, huber_delta
+    )
+
+
+def metric_from_contrast(
+    geometry: Geometry | None,
+    grid: Grid,
+    detector: Detector,
+    n: int,
+    scale: float | jax.Array,
+    total: float | jax.Array,
+    count: float | jax.Array,
+    tv_weight: float | jax.Array,
+    huber_delta: float | jax.Array,
+) -> TVMetric:
+    """Convert measured contrast and pixel counts into the physical voxel metric."""
     area = detector.nu * detector.du * detector.nv * detector.dv
     parts = cone_parts(geometry, detector)
     length = (
@@ -134,21 +166,6 @@ def resolve_tv_metric(
     dv = grid.vx * grid.vy * grid.vz
     h = dv ** (1 / 3)
     scales = (h / grid.vx, h / grid.vy, h / grid.vz)
-    if isinstance(projections, jax.Array | Tracer):
-        total, energy, count = _device_contrast_sums(projections, weights, batch)
-        variance = energy / jnp.where(total > 0, total, 1)
-        # The zero subgradient of RMS at a constant view keeps flat-data AD finite.
-        scale = jnp.where(variance > 0, jnp.sqrt(jnp.where(variance > 0, variance, 1)), 0)
-    else:
-        total = energy = count = 0.0
-        for first in range(0, n, batch):
-            values = np.asarray(projections[first : first + batch], dtype=np.float64)
-            wb = None if weights is None else np.asarray(weights[first : first + batch], np.float64)
-            wt, e, observed = _contrast_sums(values, wb, np)
-            total += float(wt)
-            energy += float(e)
-            count += float(observed)
-        scale = math.sqrt(energy / total) if total else 0.0
     factor = tv_weight * total * dv / (length * h)
     from ._tv_ops import gradient_norm_squared
 

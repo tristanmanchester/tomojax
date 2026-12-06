@@ -394,7 +394,10 @@ def reconstruct_arrays(
     ``iterations * tv_prox_iterations`` TV neighbor rows per side (``0`` when
     ``tv_weight == 0``). With automatic weight the same axial geometry uses
     acquisition-wide noise calibration and solves the overlapping bands
-    containing the selected planes, with one stopping test per band.
+    containing the selected planes, with one stopping test per band. Default
+    FISTA-TV on a full circular tilted orbit fits a coarse volume over the ray
+    footprint, then refines only the overlapping depth bands that contain the
+    selected planes. It reads all detector rows for the coarse background.
     ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, CUDA
     Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
     method when ``planes`` is given, matching the selected output shape), and
@@ -472,6 +475,21 @@ def reconstruct_arrays(
     section = slice(0, grid.nz)
     if cfg.method == "fista":
         from ._fista_axial import automatic_bands, prepare, supports_bands
+        from ._lamino_orbit import circular_oblique
+
+        if circular_oblique(geometry, cfg):
+            from ._fista_oblique import oblique_bands
+
+            return oblique_bands(
+                geometry,
+                grid,
+                detector,
+                projections,
+                cfg,
+                planes,
+                out if selected_out is None else selected_out,
+                warm_start=warm_start,
+            )
 
         if cfg.tv_weight is None and supports_bands(geometry, grid, detector, cfg):
             return automatic_bands(

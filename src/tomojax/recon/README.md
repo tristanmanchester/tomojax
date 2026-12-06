@@ -86,6 +86,11 @@ when the budget was exhausted), and `termination` (`"noise_score"`,
 `"objective_tolerance"`, or `"iteration_limit"`). The expert array solver can replay an automatic run with
 `resolved_tv_weight` and `effective_iterations`.
 
+On a complete circular laminography orbit, default FISTA-TV models the coarse
+attenuation along each oblique ray, then solves for native-resolution structure
+in the requested depth bands. Each band fits the same data and uses the same
+stopping rule in a trial and a whole volume. See [FISTA slice trials](../../../docs/large-scans.md#stream-raw-frames-directly-into-slabs).
+
 For an unposed, unrolled axial parallel scan whose detector rows and grid
 planes coincide, `tj.reconstruct` with `data_term="absolute"` estimates the
 automatic TV weight from native detector neighborhoods. It samples up to 256 evenly spaced views, each with

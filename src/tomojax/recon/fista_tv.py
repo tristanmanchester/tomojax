@@ -944,7 +944,10 @@ def solve_runtime(
             run = (
                 run_owned_fista if use_owned_fista(grid, projections, runtime) else _run_fista_scan
             )
-            final, lipschitz, metric = run(grid, detector, projections, runtime)
+            # Keep the one resident measurement buffer across watched updates.
+            # Passing a host array to each dispatch transfers all views each time.
+            data = jnp.asarray(projections, dtype=jnp.float32)
+            final, lipschitz, metric = run(grid, detector, data, runtime)
         volume = final.x
         losses, count = np.asarray(final.loss).tolist(), int(final.iters_done)
         info = {

@@ -73,7 +73,6 @@ else:
 
 type Region = RegionName | _region.RegionEstimate
 LOG = logging.getLogger(__name__)
-_EXTERIOR_MODEL = "continued_horizontal_chords_v3"
 
 
 # ----------------------------------------------------------------------------- files
@@ -637,8 +636,8 @@ def reconstruct(
     parallel full turn; median over sampled horizontal chords on a rolled
     detector), in the scan's length unit. Iterative methods also record
     ``outside_grid`` (signed sum of the modeled exterior divided by the sum of
-    the measurements), ``data_model`` (``"continued_exterior"`` or
-    ``"measured"``), and ``background_treatment`` (``"subtracted"``,
+    the measurements), ``data_model`` (``"continued_exterior"``,
+    ``"oblique_ray_background"`` or ``"measured"``), and ``background_treatment`` (``"subtracted"``,
     ``"additive_poisson"``, or ``"none"``).
 
     ``checkpoint`` names a directory where the run saves its state, so a run
@@ -759,6 +758,7 @@ def reconstruct_resolved(
     """Execute the resolved method on its original selected support and grid."""
     from tomojax.core.checkpoint import checkpointing
     from tomojax.recon.api import reconstruct_arrays
+    from tomojax.recon.planning import projection_model
 
     scan, method = plan.scan, plan.method
     if method not in {"fbp", "fourier"}:
@@ -785,7 +785,7 @@ def reconstruct_resolved(
                 None if selected is None else (selected.start, selected.stop, selected.step),
             ),
             input=scan.projections,
-            projection_model=_EXTERIOR_MODEL,
+            projection_model=projection_model(plan.config, scan.geometry) if checkpoint else None,
         ),
         registration(scan, cylinder_radius=radius),
         progress.runtime() as actual,

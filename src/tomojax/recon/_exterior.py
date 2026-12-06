@@ -83,6 +83,29 @@ def _unseen(
     return (column[None, :] + 0.5 < bounds[:, :1]) | (column[None, :] - 0.5 > bounds[:, -1:])
 
 
+def exterior_fraction(wide: Grid, grid: Grid) -> Float32Array:
+    """Fraction of each coarse lateral cell lying outside the requested box."""
+    fractions: list[Float64Array] = []
+    for axis, (n, step, count, pitch) in enumerate(
+        zip(
+            (wide.nx, wide.ny),
+            (wide.vx, wide.vy),
+            (grid.nx, grid.ny),
+            (grid.vx, grid.vy),
+            strict=True,
+        )
+    ):
+        lower = grid_volume_origin(grid)[axis] - pitch / 2
+        cells = grid_volume_origin(wide)[axis] + np.arange(n) * step
+        overlap = np.minimum(cells + step / 2, lower + count * pitch) - np.maximum(
+            cells - step / 2, lower
+        )
+        fractions.append(np.clip(overlap / step, 0, 1))
+    fraction = np.multiply.outer(fractions[1], fractions[0], dtype=np.float32)
+    np.subtract(1, fraction, out=fraction)
+    return fraction
+
+
 class _Binning(NamedTuple):
     factor: int
 
@@ -229,24 +252,7 @@ class _Sampling:
         from scipy.ndimage import gaussian_filter
 
         wide = self.grid
-        fractions: list[Float64Array] = []
-        for axis, (n, step, count, pitch) in enumerate(
-            zip(
-                (wide.nx, wide.ny),
-                (wide.vx, wide.vy),
-                (grid.nx, grid.ny),
-                (grid.vx, grid.vy),
-                strict=True,
-            )
-        ):
-            lower = grid_volume_origin(grid)[axis] - pitch / 2
-            cells = grid_volume_origin(wide)[axis] + np.arange(n) * step
-            overlap = np.minimum(cells + step / 2, lower + count * pitch) - np.maximum(
-                cells - step / 2, lower
-            )
-            fractions.append(np.clip(overlap / step, 0, 1))
-        fraction = np.multiply.outer(fractions[1], fractions[0], dtype=np.float32)
-        np.subtract(1, fraction, out=fraction)
+        fraction = exterior_fraction(wide, grid)
         outside = volume * fraction
 
         # At spatial frequency f, adjacent Fourier slices are f Δθ apart.
