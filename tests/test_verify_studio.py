@@ -36,9 +36,8 @@ def test_fixture_registers_a_scan_and_two_distinct_volumes(tmp_path: Path) -> No
     compare = projects["compare"]
     scan = tj.load(compare / "scan.nxs")
     assert len(scan.angles) == 64
-    with pytest.warns(UserWarning, match="holds the reconstruction without its scan"):
-        ramp = tj.load_reconstruction(compare / "ramp.nxs")
-        hann = tj.load_reconstruction(compare / "hann.nxs")
+    ramp = tj.load_reconstruction(compare / "ramp.nxs")
+    hann = tj.load_reconstruction(compare / "hann.nxs")
     assert ramp.volume.shape == hann.volume.shape == (32, 32, 32)
     assert ramp.grid == hann.grid == scan.grid
     assert not np.allclose(ramp.volume, hann.volume)

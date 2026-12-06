@@ -358,7 +358,7 @@ def _fit_summary(result: Alignment) -> list[str]:
     if stages:
         lines.append(f"Stopped  {', '.join(stages)}")
     disturbed = result.info.get("disturbed_views")
-    if isinstance(disturbed, dict):
+    if isinstance(disturbed, dict) and disturbed["message"] is not None:
         lines.append(str(disturbed["message"]))
     return lines
 

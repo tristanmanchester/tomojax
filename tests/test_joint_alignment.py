@@ -386,7 +386,7 @@ def test_public_joint_alignment_composes_saved_nested_poses(monkeypatch, tmp_pat
             "score": [0.0] * len(angles),
             "ranges": [],
             "angles": [],
-            "message": "No crossing detected in the assessed views.",
+            "message": None,
         },
         "method": "joint_volume_pose",
         "calibration": {},

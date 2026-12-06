@@ -191,7 +191,7 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
     del info["disturbance_score"]
     disturbance = disturbed_report(scores, original.angles, segments)
     info["disturbed_views"] = disturbance
-    if disturbance["ranges"]:
+    if disturbance["ranges"] and disturbance["message"] is not None:
         warn(disturbance["message"], stacklevel=3)
     if plan.kept is not None:
         info["fit_views"] = kept.tolist()

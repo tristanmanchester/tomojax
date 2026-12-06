@@ -425,8 +425,13 @@ def _fit_inputs(
     poses = np.asarray(nominal_poses, np.float32)
     if y0.ndim != 3 or y0.shape[1:] != (detector.nv, detector.nu):
         raise ValueError("projection shape does not match the detector")
-    if len(y0) < 2 or poses.shape != (len(y0), 4, 4) or not np.isfinite(poses).all():
-        raise ValueError("pose fitting needs finite (views, 4, 4) poses for two or more views")
+    if len(y0) < 2:
+        raise ValueError(
+            "alignment compares views with each other and needs two or more; "
+            f"this scan has {len(y0)}"
+        )
+    if poses.shape != (len(y0), 4, 4) or not np.isfinite(poses).all():
+        raise ValueError("pose fitting needs finite (views, 4, 4) poses")
     return y0, poses
 
 

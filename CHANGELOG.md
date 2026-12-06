@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reading FleX-ray projections logs nothing about their empty color map tag, which grayscale frames never use.
+- `tj.load_reconstruction` reads a reconstruction saved without its scan, the default output of `tomojax reconstruct`, without a warning; its `scan` is None and `info["source"]` names the projections.
+- `tomojax align` and MCP `align` mention objects crossing the field of view only when views are flagged, or when there are too few views to check.
+- A scan or frames whose geometry has no views is refused with a message asking for at least one angle. Aligning a single view says alignment needs two or more.
 - An angle file with more than one value on a line, such as an index before the angle, is refused with the line number; an angle file holds one column, the angle in degrees.
 - `tj.load` and `tj.load_frames` take a declared geometry for a file that does not record one, as `tomojax correct --geometry` and worker `open` do: `geometry="parallel"` for an axial Data Exchange or NeXus scan, or `tj.DeclaredGeometry("lamino", tilt=35)` with the tilt or cone distances. The TOMCAT and Elettra recipes declare it.
 - After a joint alignment, FBP reads each native view batch once per output slab. Several GPUs can filter different views for the same slices. On a rolled detector, FBP fits the exterior cylinder once using all views.

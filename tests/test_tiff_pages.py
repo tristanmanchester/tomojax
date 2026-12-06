@@ -153,3 +153,24 @@ def test_tiled_detector_tails_decode_into_the_same_view_pixels(tmp_path: Path, c
     actual = read_tiff_frames(path)
     assert actual.dtype == expected.dtype
     np.testing.assert_array_equal(actual, expected)
+
+
+def test_an_empty_color_map_on_a_grayscale_frame_is_read_quietly(tmp_path: Path, caplog) -> None:
+    # FleX-ray projections carry a color map tag whose value offset is 0.
+    expected = np.arange(4 * 6, dtype=np.uint16).reshape(4, 6)
+    path = tmp_path / "scan_000000.tif"
+    colormap = np.zeros(3 * 2**16, np.uint16)
+    tifffile.imwrite(
+        path,
+        expected,
+        photometric="minisblack",
+        extratags=[(320, 3, colormap.size, colormap, False)],
+    )
+    with tifffile.TiffFile(path) as tiff:
+        entry = tiff.pages[0].tags[320].offset
+    with path.open("r+b") as stream:
+        stream.seek(entry + 8)  # code, type and count precede the classic TIFF value offset
+        stream.write(b"\0\0\0\0")
+    caplog.set_level("WARNING")
+    np.testing.assert_array_equal(read_tiff_frames(path), expected[None])
+    assert caplog.records == []

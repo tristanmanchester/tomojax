@@ -87,8 +87,7 @@ def test_raw_cli_streams_a_checkpointed_volume_without_procfs(tmp_path, capsys, 
             provenance["resolved_config"]["reconstruction"]["automatic"]["method"]
             == expected.method
         )
-    with pytest.warns(UserWarning, match="without its scan"):
-        actual = tj.load_reconstruction(out)
+    actual = tj.load_reconstruction(out)
     np.testing.assert_allclose(actual.volume, expected.volume, atol=1e-6)
     assert actual.method == actual.info["automatic"]["method"] == expected.method
     assert actual.info["source"] == str(raw)
@@ -1057,7 +1056,9 @@ def test_align_cli_prints_fitted_motion_and_stop_reason(tmp_path, capsys):
     assert "relying on them. Review" in warning
     assert "https://tomojax.dev/align-a-scan/#check-the-result" in warning
     info = tj.load_alignment(out).info
-    assert info["disturbed_views"]["message"] in summary
+    # Nothing crossed the field of view, so the summary says nothing about it.
+    assert info["disturbed_views"]["ranges"] == [] and info["disturbed_views"]["message"] is None
+    assert "crossing" not in summary and "crosses" not in summary
     assert info["disturbed_views"]["score"][2:4] == [None, None]
     assert info["config"]["detector_columns"] == "fixed"
     report = info["report"]

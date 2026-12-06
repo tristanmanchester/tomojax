@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import warnings
 
 import h5py
 import jax
@@ -185,8 +186,7 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
     tj.save(tmp_path / "recon.nxs", recon)
     with h5py.File(tmp_path / "recon.nxs") as handle:
         assert handle["entry/volume/data"].attrs["long_name"] == "attenuation"
-    with pytest.warns(UserWarning, match="without its scan"):
-        back = tj.load_reconstruction(tmp_path / "recon.nxs")
+    back = tj.load_reconstruction(tmp_path / "recon.nxs")
     np.testing.assert_allclose(back.volume, np.asarray(recon.volume), rtol=1e-6, atol=1e-6)
     assert back.method == "fbp" and back.grid == recon.grid
     # The configuration's fields, and what names the projections the volume came from.
@@ -500,7 +500,8 @@ def test_a_saved_reconstruction_names_its_projections_and_keeps_them_only_when_a
     with h5py.File(tmp_path / "recon.nxs") as file:
         assert "/entry/instrument/detector/data" not in file
 
-    with pytest.warns(UserWarning, match="without its scan"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the default output of tomojax reconstruct is no surprise
         alone = tj.load_reconstruction(tmp_path / "recon.nxs")
     assert alone.scan is None and alone.grid == recon.grid and alone.method == "cgls"
     np.testing.assert_array_equal(alone.volume, np.asarray(recon.volume))
@@ -514,8 +515,7 @@ def test_a_saved_reconstruction_names_its_projections_and_keeps_them_only_when_a
     np.testing.assert_array_equal(np.asarray(whole.scan.projections), projections)
     # A reconstruction loaded without its scan saves again, still naming its projections.
     tj.save(tmp_path / "again.nxs", alone)
-    with pytest.warns(UserWarning, match="without its scan"):
-        assert tj.load_reconstruction(tmp_path / "again.nxs").info["source"] == source
+    assert tj.load_reconstruction(tmp_path / "again.nxs").info["source"] == source
     with pytest.raises(ValueError, match="without its scan"):
         tj.save(tmp_path / "none.nxs", alone, include_scan=True)
 
@@ -714,3 +714,24 @@ def test_host_cylinder_uses_one_mask_plane_and_keeps_solver_output(
     result = tj.reconstruct(cylinder_scan, "fbp", region="cyl")
     assert result.volume is volume
     np.testing.assert_array_equal(result.volume, np.broadcast_to(cylinder_mask, volume.shape))
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        tj.ParallelGeometry(tj.Grid(4, 4, 4, 1, 1, 1), tj.Detector(4, 4, 1, 1), []),
+        tj.LaminographyGeometry(tj.Grid(4, 4, 4, 1, 1, 1), tj.Detector(4, 4, 1, 1), [], tilt=30),
+        tj.ConeGeometry(
+            tj.Grid(4, 4, 4, 1, 1, 1), tj.Detector(4, 4, 1, 1), [], tj.ConeBeam(10, 20)
+        ),
+    ],
+)
+def test_a_geometry_without_views_is_refused_with_the_scan(geometry):
+    with pytest.raises(ValueError, match="the geometry has no views; give it at least one angle"):
+        tj.Scan(np.zeros((0, 4, 4), np.float32), geometry)
+
+
+def test_aligning_one_view_says_alignment_needs_two():
+    scan = tj.simulate("shepp", size=16, n_views=8).scan.selected([0])
+    with pytest.raises(ValueError, match="needs two or more; this scan has 1$"):
+        tj.align(scan)

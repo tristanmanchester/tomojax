@@ -87,8 +87,9 @@ def load_reconstruction(path: str | PathLike[str]) -> Reconstruction:
     returned reconstruction's :attr:`~Reconstruction.grid` is the working image's
     grid while ``scan.grid`` remains the scan's own grid; use
     :func:`load_alignment` to reload an :class:`Alignment` directly. A file saved
-    without projections gives a reconstruction whose ``scan`` is None, and says so;
-    ``info["source"]`` names the projections it came from. Nothing looks for them.
+    without projections, as ``tomojax reconstruct`` writes by default, gives a
+    reconstruction whose ``scan`` is None; ``info["source"]`` names the projections
+    it came from. Nothing looks for them.
 
     Parameters
     ----------
@@ -147,12 +148,6 @@ def reconstruction_from_record(
             "load it with tomojax.load_simulation"
         )
     scan = None if record.projections is None else _scan_of_record(path, record, read_scan)
-    if scan is None:
-        warn(
-            f"{path} holds the reconstruction without its scan (saved without "
-            "include_scan=True): its scan is None, and info['source'] names the projections",
-            stacklevel=2,
-        )
     geometry = geometry_of(record, apply_poses=True) if scan is None else scan.geometry
     info = meta.get("reconstruction_info", meta.get("alignment_info"))
     aligned = "reconstruction_method" not in meta and "alignment_info" in meta

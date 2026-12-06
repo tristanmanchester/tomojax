@@ -270,3 +270,17 @@ def test_a_file_without_a_recorded_center_loads_it_at_the_middle(kind, tmp_path,
     again = tj.load(tmp_path / "saved.nxs")
     assert again.detector == scan.detector
     assert again.source.geometry_metadata["detector_center_status"] == "not_recorded"
+
+
+def test_a_collection_file_selects_a_sequence_by_its_prefixed_entry_name(tmp_path):
+    # A sample-level Bliss file links each dataset's entries under "<dataset>: <scan>".
+    pixels = _write_bliss_sequence(tmp_path / "dataset.h5", "measurement/hrsrot")
+    with h5py.File(tmp_path / "dataset.h5") as dataset, h5py.File(tmp_path / "sample.h5", "w") as f:
+        for name in dataset:
+            if name[0].isdigit():
+                f[f"dataset: {name}"] = h5py.ExternalLink("dataset.h5", name)
+        f["dataset: 7.1/title"] = "tomo:fullturn"  # a second sequence makes the choice explicit
+    with pytest.raises(ValueError, match=r"data_path: \('dataset: 1\.1', 'dataset: 7\.1'\)"):
+        tj.load_frames(tmp_path / "sample.h5")
+    frames = tj.load_frames(tmp_path / "sample.h5", data_path="dataset: 1.1")
+    np.testing.assert_array_equal(frames.counts[:], pixels)
