@@ -19,11 +19,11 @@ if TYPE_CHECKING:
     )
 
 
-def _fmt_value(value: object, *, precision: int = 6) -> str:
+def _fmt_value(value: object) -> str:
     if value is None:
         return "not found"
     if isinstance(value, float):
-        return f"{value:.{precision}g}"
+        return f"{value:.6g}"
     return str(value)
 
 

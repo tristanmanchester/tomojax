@@ -188,9 +188,7 @@ def projection_stats(dataset: _ProjectionStack) -> tuple[ProjectionStatsReport, 
     return stats, nonfinite
 
 
-def _projection_report(
-    path: str | None, dataset: _ProjectionStack | None, *, statistics: bool = True
-) -> ProjectionReport:
+def _projection_report(path: str | None, dataset: _ProjectionStack | None) -> ProjectionReport:
     report: ProjectionReport = {
         "found": False,
         "path": None,
@@ -221,8 +219,7 @@ def _projection_report(
             f"projection dataset must be (view, u) or (view, v, u), got {dataset.shape}"
         )
 
-    if statistics:
-        report["stats"], report["nonfinite"] = projection_stats(dataset)
+    report["stats"], report["nonfinite"] = projection_stats(dataset)
     n_views, nu = int(dataset.shape[0]), int(dataset.shape[-1])
     nv = 1 if dataset.ndim == 2 else int(dataset.shape[1])
     return {
@@ -404,13 +401,10 @@ def _record_report(
     *,
     flat_count: int = 0,
     dark_count: int = 0,
-    statistics: bool = True,
 ) -> InspectionReport:
     """A report on a record read whole: a vendor acquisition's frames, or line integrals."""
     projection = _projection_report(
-        getattr(counts, "member", getattr(counts, "dataset", str(path))),
-        counts,
-        statistics=statistics,
+        getattr(counts, "member", getattr(counts, "dataset", str(path))), counts
     )
     n, nv, nu = (0, 0, 0) if counts is None else counts.shape
     angles = record.angles

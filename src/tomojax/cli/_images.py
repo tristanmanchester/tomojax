@@ -108,13 +108,13 @@ def resample(image: np.ndarray, shape: tuple[int, int], *, nearest: bool = False
     return np.asarray(resized, np.float32)
 
 
-def sample_image(sample: Sample, *, side: int = PLANE_SIDE) -> np.ndarray:
+def sample_image(sample: Sample) -> np.ndarray:
     """A registered 2-D sample as a float image ready for :func:`to_uint8`."""
     data = np.asarray(sample.data)
     if data.ndim != 2:
         raise ValueError(f"an image needs two axes, not {data.ndim}")
     shape = (int(data.shape[0]), int(data.shape[1]))
-    return resample(data, display_shape(shape, sample.axes, side))
+    return resample(data, display_shape(shape, sample.axes, PLANE_SIDE))
 
 
 def labeled(image: np.ndarray, label: str) -> Image.Image:
