@@ -85,7 +85,7 @@ def add_inputs(parser: argparse.ArgumentParser) -> None:
     _ = group.add_argument(
         "--angles",
         metavar="FILE",
-        help="Angles in degrees (.npy, CSV first column, or one per line)",
+        help="Angles in degrees (.npy, or text with one per line)",
     )
     _ = group.add_argument(
         "--pixel-size",

@@ -14,7 +14,7 @@ For raw NXtomo, NeXus, or Data Exchange frames with flats and darks, start with 
 
 ## Prepare TIFF data
 
-TIFF directories are read in natural filename order (`view2` before `view10`), preserving frame order within multi-page files. Supply a matching angle sidecar: either a 1-D `.npy` array or text/CSV with degrees in the first column (leading headers, blank lines, and `#` comments are skipped; angles are not re-sorted).
+TIFF directories are read in natural filename order (`view2` before `view10`), preserving frame order within multi-page files. Supply a matching angle sidecar: either a 1-D `.npy` array or text/CSV with one angle in degrees per line (leading headers, blank lines, and `#` comments are skipped; angles are not re-sorted).
 
 ### Already-corrected absorption projections
 

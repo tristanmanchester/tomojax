@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An angle file with more than one value on a line, such as an index before the angle, is refused with the line number; an angle file holds one column, the angle in degrees.
 - `tj.load` and `tj.load_frames` take a declared geometry for a file that does not record one, as `tomojax correct --geometry` and worker `open` do: `geometry="parallel"` for an axial Data Exchange or NeXus scan, or `tj.DeclaredGeometry("lamino", tilt=35)` with the tilt or cone distances. The TOMCAT and Elettra recipes declare it.
 - After a joint alignment, FBP reads each native view batch once per output slab. Several GPUs can filter different views for the same slices. On a rolled detector, FBP fits the exterior cylinder once using all views.
 - Calibrating axial FISTA on raw HDF5 scans reads separated detector rows together in groups sized for available host memory. Large samples with ring correction need fewer passes through the scan.
