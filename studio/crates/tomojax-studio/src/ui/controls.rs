@@ -291,8 +291,19 @@ pub fn switch(
     enabled: bool,
     f: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let track = el()
-        .size(30., 16.)
+    binary_control(
+        key,
+        title,
+        checked,
+        enabled,
+        ("switch", switch_track(checked)),
+        f,
+    )
+}
+
+/// A switch's track, its knob at the right when on.
+pub fn switch_track(checked: bool) -> El {
+    el().size(30., 16.)
         .radius(8.)
         .fill(if checked { forest() } else { muted() })
         .child(
@@ -300,8 +311,7 @@ pub fn switch(
                 .radius(6.)
                 .fill(paper())
                 .absolute(if checked { 16. } else { 2. }, 2.),
-        );
-    binary_control(key, title, checked, enabled, ("switch", track), f)
+        )
 }
 
 fn binary_control(
@@ -584,6 +594,17 @@ pub fn segmented(name: &str, segments: impl IntoIterator<Item = El>) -> El {
             .fill(panel()),
         El::child,
     )
+}
+
+/// A dialog's card: rounded paper over a soft shadow, read out as the dialog `title`.
+pub fn dialog_card(key: &str, title: &str) -> El {
+    col()
+        .key(key)
+        .role("dialog")
+        .label(title)
+        .radius(12.)
+        .fill(paper())
+        .shadow(14., 44., ink().alpha(0.2))
 }
 
 /// One option of [`segmented`].

@@ -1,5 +1,6 @@
 use super::*;
 use crate::protocol::ArrayDescriptor;
+use crate::ui::model::{COMPARE_SLOT, DIFFERENCE_SLOT, MAIN_SLOT};
 
 impl AppState {
     pub(super) fn resolved(&self, descriptor: &ArrayDescriptor) -> ArrayDescriptor {
@@ -172,8 +173,8 @@ impl AppState {
             return None;
         }
         let data = match mark {
-            9 => self.imaging.plane(kind.mark())?,
-            10 => &self.difference.as_ref()?.1,
+            MAIN_SLOT => self.imaging.plane(kind.mark())?,
+            DIFFERENCE_SLOT => &self.difference.as_ref()?.1,
             slot => self.imaging.plane(slot)?,
         };
         let ([row, col], value) = data.probe(uv)?;
@@ -219,13 +220,13 @@ impl AppState {
                 // As many voxels a side as the 3D pane has pixels.
                 8 => volume = volume.max(edge),
                 1..=5 => pane(mark as usize, false),
-                9 => pane(self.ui.main_view.mark() as usize, true),
-                10 => {
+                MAIN_SLOT => pane(self.ui.main_view.mark() as usize, true),
+                DIFFERENCE_SLOT => {
                     for place in self.ui.compare_pair {
                         pane(Self::compare_slot(place) as usize, true);
                     }
                 }
-                mark if mark >= crate::ui::model::COMPARE_SLOT => pane(mark as usize, true),
+                mark if mark >= COMPARE_SLOT => pane(mark as usize, true),
                 _ => {}
             }
         }

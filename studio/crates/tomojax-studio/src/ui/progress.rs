@@ -56,11 +56,7 @@ pub fn live(state: &AppState, compact: bool) -> El {
         )));
     }
     let mut slices = row().gap(10.).w_full().h(if compact { 108. } else { 224. });
-    for (axis, title, mark) in [
-        ("z", "Axial", 40),
-        ("y", "Coronal", 41),
-        ("x", "Sagittal", 42),
-    ] {
+    for ((axis, mark), title) in LIVE_SLOTS.into_iter().zip(["Axial", "Coronal", "Sagittal"]) {
         if let Some(plane) = frame.planes.get(axis) {
             let fixed = plane.fixed.iter().find(|fixed| fixed.name == axis);
             let coordinate = fixed

@@ -128,6 +128,12 @@ pub enum CompareMode {
 
 /// The most results compared at once.
 pub const COMPARED: usize = 8;
+/// The imaging slot of the large pane, which shows whichever plane is chosen.
+pub const MAIN_SLOT: u32 = 9;
+/// The imaging slot of one compared result minus another.
+pub const DIFFERENCE_SLOT: u32 = 10;
+/// The imaging slots of a running job's preview planes, by the axis each cuts.
+pub const LIVE_SLOTS: [(&str, u32); 3] = [("z", 40), ("y", 41), ("x", 42)];
 /// The imaging slot of the first compared result; the others follow it.
 pub const COMPARE_SLOT: u32 = 20;
 

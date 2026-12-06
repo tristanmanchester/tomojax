@@ -1,6 +1,7 @@
 //! A choice as wide as its words, for rows of a few choices that wrap.
 use rune::{El, Tx, row};
 
+use super::controls::switch_track;
 use super::tokens::*;
 use crate::AppState;
 
@@ -54,17 +55,5 @@ pub fn bare_switch(
         .h(30.)
         .items_center()
         .on_press_tx(f)
-        .child(
-            rune::el()
-                .size(30., 16.)
-                .radius(8.)
-                .fill(if checked { forest() } else { muted() })
-                .child(
-                    rune::el()
-                        .size(12., 12.)
-                        .radius(6.)
-                        .fill(paper())
-                        .absolute(if checked { 16. } else { 2. }, 2.),
-                ),
-        )
+        .child(switch_track(checked))
 }

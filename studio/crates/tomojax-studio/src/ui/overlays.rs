@@ -595,15 +595,9 @@ pub fn command_palette(state: &AppState) -> El {
                 s.dispatch(UiAction::RunCommand(id), tx);
             }
         });
-    let panel = col()
-        .key("command-dialog")
-        .role("dialog")
-        .label("Command palette")
+    let panel = dialog_card("command-dialog", "Command palette")
         .w(650.)
         .max_h(540.)
-        .radius(12.)
-        .fill(paper())
-        .shadow(14., 44., ink().alpha(0.2))
         .modal(true, |s: &mut AppState| s.ui.palette_open = false)
         .focus_return("command-palette")
         .on_key_preview(move_through_commands)

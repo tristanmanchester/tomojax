@@ -192,7 +192,7 @@ fn error_banner(error: &str) -> El {
         .py(10.)
         .gap(12.)
         .items_center()
-        .fill(color([0xFA, 0xEA, 0xE4]))
+        .fill(tokens::error_tint())
         .child(icon(Icon::Alert, 16., tokens::error()))
         .child(label(error, 12., tokens::error()).wrap().grow(1.).min_w(0.))
         .child(icon_button(
