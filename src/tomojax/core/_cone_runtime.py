@@ -2,8 +2,9 @@
 
 from functools import cache
 from importlib.resources import files
-import os
 from typing import Any
+
+from tomojax.core.backend_policy import cuda_kernels
 
 # Threads per block of the plane-tile transpose kernels (PLANE_THREADS in the source).
 PLANE_THREADS = 256
@@ -19,7 +20,7 @@ def plane_kernel(name: str, views: int) -> str:
 
 def use_cuda_cone() -> bool:
     """Return whether cone projections run as CUDA kernels (``TOMOJAX_CUDA_KERNELS=0`` disables)."""
-    if os.environ.get("TOMOJAX_CUDA_KERNELS", "auto") == "0":
+    if cuda_kernels() == "0":
         return False
     from tomojax.core._cuda_joseph import cuda_gather_available
 

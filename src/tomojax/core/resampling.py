@@ -7,7 +7,6 @@ runs use SciPy. The result is a host float32 array on both paths.
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
 import jax
@@ -17,6 +16,7 @@ import numpy as np
 from scipy import ndimage
 
 from ._cuda_joseph import cuda_gather_available, xla_stream
+from .backend_policy import cuda_kernels
 
 if TYPE_CHECKING:
     from .cuda_types import CallbackBuffer, CallbackContext
@@ -60,7 +60,7 @@ def affine_resample(volume: np.ndarray | jax.Array, matrix: np.ndarray) -> np.nd
 
     ``TOMOJAX_CUDA_KERNELS=0`` disables CUDA; ``1`` also uses it for small inputs.
     """
-    setting = os.environ.get("TOMOJAX_CUDA_KERNELS", "auto")
+    setting = cuda_kernels()
     large = setting == "1" or volume.size >= _MIN_CUDA_VOXELS
     if setting != "0" and large and cuda_gather_available():
         source = jnp.asarray(volume, jnp.float32)

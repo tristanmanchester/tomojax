@@ -6,6 +6,8 @@ TomoJAX automatically streams projections from host memory and reconstructs volu
 
 Importing `tomojax` sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` unless you have set it yourself, so JAX allocates GPU memory on demand instead of reserving 75% up front. This leaves room for cuSolver, CuPy, and CUDA kernel workspaces. The JAX pool still caps at 75% of VRAM and retains freed blocks for reuse. Explicit `XLA_PYTHON_CLIENT_PREALLOCATE`, `XLA_CLIENT_MEM_FRACTION` (or `XLA_PYTHON_CLIENT_MEM_FRACTION`), and `XLA_PYTHON_CLIENT_ALLOCATOR` settings take precedence. Import `tomojax` or set these variables before the first JAX operation.
 
+Importing `tomojax` also adds `--xla_gpu_autotune_level=0` to `XLA_FLAGS` unless you have set an autotuning level yourself. Every process then compiles the same GPU kernels, so two fresh processes give bit-identical volumes and poses from the same inputs on the same GPU model. With autotuning, XLA kept whichever kernels it timed fastest in each process, and their reductions summed in a different order from one process to the next.
+
 Several TomoJAX processes can share one GPU on demand; set `XLA_PYTHON_CLIENT_MEM_FRACTION` in each process if you want fixed per-process caps (leaving headroom for CUDA contexts, kernels, cuSolver, and CuPy). If a process loses its CUDA context (for example from an illegal memory access or a cuFFT plan failure with a sticky illegal address), reconstruction stops instead of retrying as out of memory and raises `RuntimeError("The CUDA context is lost. Restart the process.")` with the underlying CUDA error attached as its cause. Restart the Python process (or the worker via `control` with `action="restart"` under `tomojax mcp`).
 
 ## What has to fit in host memory

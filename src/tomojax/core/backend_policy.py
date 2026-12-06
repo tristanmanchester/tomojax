@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal
 
 from .validation import option_name
 
 type ProjectorBackend = Literal["jax", "cuda"]
 type ProjectorBackendInput = ProjectorBackend | str
+
+
+def cuda_kernels() -> str:
+    """Return the ``TOMOJAX_CUDA_KERNELS`` setting.
+
+    Returns
+    -------
+    str
+        ``"0"`` turns TomoJAX's CUDA kernels off, ``"1"`` uses them at every size,
+        and the default ``"auto"`` lets each operator choose.
+    """
+    return os.environ.get("TOMOJAX_CUDA_KERNELS", "auto")
 
 
 def cuda_backend(platform: str | None = None) -> bool:

@@ -79,7 +79,7 @@
   },
   "cuda_kernels": 48,
   "cuda_switches": 37,
-  "environment_reads": 20,
+  "environment_reads": 18,
   "suppressions": {
     "noqa": 3,
     "type: ignore": 2,

@@ -16,8 +16,10 @@ geometry classes below; ``tj.project`` simulates projections for any geometry.
 The subpackages (``tomojax.recon``, ``tomojax.alignment``, ``tomojax.geometry``,
 ``tomojax.io``) hold the building blocks these use. Names load on first use,
 so ``import tomojax`` does not import JAX. Importing sets growing GPU allocation
-defaults for future JAX backends; explicit allocator environment settings are
-preserved. See https://tomojax.dev/large-scans/ for process-wide memory configuration.
+defaults for future JAX backends, and compiles their GPU programs without
+autotuning, so two fresh processes give the same bits; explicit allocator and
+autotuning settings are preserved. See https://tomojax.dev/large-scans/ for
+process-wide memory configuration.
 """
 
 from __future__ import annotations
@@ -64,9 +66,18 @@ from tomojax._version import __version__
 # leaves: at 90% that was 0.3 GiB on an 8 GB card once a level had grown the
 # pool, and K11 67208's refinement could not load a kernel. An explicit
 # ``XLA_CLIENT_MEM_FRACTION`` (or JAX's legacy ``XLA_PYTHON_CLIENT_MEM_FRACTION``),
-# preallocation or allocator still wins. An existing JAX backend cannot be
-# reconfigured: this default applies at import, before its first operation.
+# preallocation or allocator still wins.
 _ = os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+# Compile GPU programs without autotuning. XLA otherwise times alternative kernels
+# for each fusion as it compiles and keeps the fastest in that process, so reductions
+# summed in a different order from one process to the next: two fresh processes
+# reconstructed the same walnut 0.4% apart and its exterior estimate 3% apart. The
+# fixed choices ran as fast. An explicit ``--xla_gpu_autotune_level`` still wins.
+# An existing JAX backend cannot be reconfigured: these defaults apply at import,
+# before its first operation.
+_flags = os.environ.get("XLA_FLAGS", "")
+if "xla_gpu_autotune_level" not in _flags:
+    os.environ["XLA_FLAGS"] = f"{_flags} --xla_gpu_autotune_level=0".lstrip()
 
 _SOURCES = {
     "InvalidParameter": "tomojax.errors",

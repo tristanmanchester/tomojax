@@ -57,6 +57,27 @@ for command in ('reconstruct', 'align', 'simulate'):
     subprocess.run([sys.executable, "-c", script], env=env, check=True)
 
 
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (None, "--xla_gpu_autotune_level=0"),
+        ("--xla_dump_to=/tmp/x", "--xla_dump_to=/tmp/x --xla_gpu_autotune_level=0"),
+        ("--xla_gpu_autotune_level=4", "--xla_gpu_autotune_level=4"),
+    ],
+)
+def test_fresh_processes_compile_without_autotuning(given, expected):
+    # XLA timed alternative kernels for each fusion as it compiled, so two fresh
+    # processes summed the same reductions in different orders; an explicit level wins.
+    env = {k: v for k, v in os.environ.items() if k != "XLA_FLAGS"}
+    if given is not None:
+        env["XLA_FLAGS"] = given
+    script = "import os, tomojax; print(os.environ['XLA_FLAGS'])"
+    done = subprocess.run(
+        [sys.executable, "-c", script], env=env, check=True, capture_output=True, text=True
+    )
+    assert done.stdout.strip() == expected
+
+
 def test_cli_lists_the_product_commands(capsys: pytest.CaptureFixture[str]) -> None:
     from tomojax.cli import product_command_names
     from tomojax.cli.main import main

@@ -69,7 +69,7 @@ def available(
 
 def native_platform() -> bool:
     """Whether native kernels may run on the selected device without starting JAX."""
-    if os.environ.get("TOMOJAX_CUDA_KERNELS") == "0":
+    if backend_policy.cuda_kernels() == "0":
         return False
     if "jax" not in sys.modules and os.environ.get("JAX_DEFAULT_DEVICE"):
         return False

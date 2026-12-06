@@ -18,7 +18,6 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from functools import cache, partial
 import importlib.util
-import os
 from typing import TYPE_CHECKING
 
 import jax
@@ -27,7 +26,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax.core._joseph_cuda_kernels import RUN, THREADS, forward_kernel, gather_source
-from tomojax.core.backend_policy import cuda_backend
+from tomojax.core.backend_policy import cuda_backend, cuda_kernels
 
 if TYPE_CHECKING:
     from tomojax.core.cuda import Offset
@@ -51,7 +50,7 @@ def use_cuda_gather(grid: Grid, *, axial: bool = False) -> bool:
     ``axial=True`` allows the lower separable-kernel threshold; the caller must
     still check the coefficients and workspace before selecting that kernel.
     """
-    setting = os.environ.get("TOMOJAX_CUDA_KERNELS", "auto")
+    setting = cuda_kernels()
     if setting == "0" or not cuda_gather_available():
         return False
     minimum = _MIN_AXIAL_VOXELS if axial else _MIN_VOXELS

@@ -5,13 +5,13 @@ from __future__ import annotations
 import functools
 import importlib.util
 import math
-import os
 from typing import TYPE_CHECKING, Literal
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from tomojax.core.backend_policy import cuda_kernels
 from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
@@ -273,7 +273,7 @@ def cuda_tv_workspace_bytes(shape: tuple[int, ...], dtype: np.dtype, iterations:
         or math.prod(shape) * dtype.itemsize < _MIN_CUDA_BYTES
     ):
         return None
-    if os.environ.get("TOMOJAX_CUDA_KERNELS") == "0" or importlib.util.find_spec("cupy") is None:
+    if cuda_kernels() == "0" or importlib.util.find_spec("cupy") is None:
         return None
     from ._cuda_tv import workspace_bytes
 
