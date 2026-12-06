@@ -1550,7 +1550,11 @@ fn a_scan_whose_file_records_no_geometry_runs_once_one_is_chosen() {
     assert_eq!(rt.state.ui.geometry.kind, "");
     assert!(geometry_missing(&scan(&rt)).is_some());
     let summary = find(&rt, "run-summary").text.unwrap_or_default();
-    assert!(summary.contains("Choose the scan's geometry"), "{summary}");
+    // On the scan's own page the message does not name the scan again.
+    assert!(
+        summary.starts_with("Choose the scan's geometry under Geometry"),
+        "{summary}"
+    );
     assert!(!find(&rt, "run-start").focusable);
     click(&mut rt, "geometry-parallel");
     rt.update(|s, _| {
@@ -1904,6 +1908,8 @@ fn a_failed_run_says_why_on_the_scan_and_counts_as_no_result() {
     state
         .run_action(crate::app::scans::RunAction::Start)
         .unwrap();
+    // The page follows its own run: Activity does not open over the sentence and results.
+    assert!(!state.ui.activity.is_open());
     let job = state
         .project
         .as_mut()

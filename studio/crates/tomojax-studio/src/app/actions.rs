@@ -242,7 +242,15 @@ impl AppState {
             UiAction::CancelFileTask(id) => self.cancel_file_task(&id),
             UiAction::CancelImageRead(slot) => self.imaging.cancel_read(slot, self.engine.as_mut()),
             UiAction::SessionStartup(enabled) => self.session_startup(enabled)?,
-            UiAction::Run(action) => self.run_action(action)?,
+            UiAction::Run(action) => {
+                let start = matches!(action, super::scans::RunAction::Start);
+                self.run_action(action)?;
+                // Run greys out once its results are on their way; focus leaves it rather
+                // than jumping to whatever comes next on the page.
+                if start {
+                    tx.blur();
+                }
+            }
             UiAction::Recipe(action) => self.recipe_edit(action)?,
             UiAction::PinCentre(column) => self.pin_centre(column)?,
             UiAction::SetGeometryKind(kind) => self.ui.geometry.kind = kind,

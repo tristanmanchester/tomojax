@@ -29,6 +29,16 @@ impl Amount {
             Self::Whole => "the whole scan",
         }
     }
+
+    /// What the choice runs on, for its menu entry.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Self::Middle => "A few slices at the centre of the height: quick to check",
+            Self::Every => "Slices spaced evenly through the height",
+            Self::Range => "The slices from one row to another",
+            Self::Whole => "Every slice: the full volume",
+        }
+    }
 }
 
 /// The run sentence as the person sets it.
@@ -360,7 +370,12 @@ impl AppState {
         if needs_geometry(run)
             && let Some(missing) = super::scan_facts::geometry_missing(scan)
         {
-            return Err(format!("{}: {missing}", scan.name));
+            // Over several scans the message names the one it is about.
+            return Err(if run.scans.len() > 1 {
+                format!("{}: {missing}", scan.name)
+            } else {
+                missing.to_owned()
+            });
         }
         let mut input = project.capture(&scan.id)?;
         input.open_parameters = scan.opened();
@@ -486,15 +501,14 @@ impl AppState {
             .flat_map(|(_, jobs)| jobs)
             .map(|j| j.planned.len())
             .sum();
-        let mut queued = vec![];
         for (run, jobs) in asked {
-            queued.extend(self.submit_run(run, jobs)?);
+            self.submit_run(run, jobs)?;
         }
         self.model.status = match results {
             1 => "Making 1 result.".into(),
             n => format!("Making {n} results."),
         };
-        self.ui.activity.follow(queued);
+        // The Scans page shows its run's progress and failure itself, so Activity stays shut.
         self.refresh_model();
         Ok(())
     }
@@ -670,7 +684,7 @@ impl AppState {
                 .is_some_and(|i| !i.open_parameters["geometry"]["kind"].is_string())
                 && super::scan_facts::records_no_geometry(scan);
             let reason = if undeclared {
-                "no geometry was chosen for this scan, and its file records none. Choose it under What was read, then run again.".into()
+                "no geometry was chosen for this scan, and its file records none. Choose it under Geometry in What was read, then run again.".into()
             } else {
                 job.error
                     .clone()

@@ -68,6 +68,8 @@ fn no_scan(state: &AppState) -> El {
             "Choose a scan on the left to run its recipe and see what it has made.",
         ));
     }
+    // While the connection needs something, the bar above leads and adding scans waits.
+    let lead = super::files::next_step(state).is_none();
     page.child(help(
         "Add a scan to start. Studio reads it where it is; nothing is copied unless you ask.",
     ))
@@ -79,7 +81,7 @@ fn no_scan(state: &AppState) -> El {
                 "start-import-files",
                 "Add scans",
                 Icon::Add,
-                true,
+                lead,
                 true,
                 UiAction::ImportFiles,
             ))
@@ -143,16 +145,16 @@ fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
         ))
         .child(label("on", 14., ink()))
         .child(dial(AMOUNT_DIAL, draft.amount.words(), "How much", open));
-    match draft.amount {
+    // The word after a count joins "as far as", so the sentence keeps one gap between words.
+    let tail = match draft.amount {
         Amount::Middle => {
-            sentence = sentence
-                .child(number_box(
-                    "run-count",
-                    &draft.first,
-                    "Number of slices",
-                    |s| &mut s.ui.run.first,
-                ))
-                .child(label("slices", 14., ink()));
+            sentence = sentence.child(number_box(
+                "run-count",
+                &draft.first,
+                "Number of slices",
+                |s| &mut s.ui.run.first,
+            ));
+            "slices as far as".to_owned()
         }
         Amount::Every => {
             let suffix = draft
@@ -161,14 +163,13 @@ fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
                 .trim()
                 .parse::<u32>()
                 .map_or("th", ordinal_suffix);
-            sentence = sentence
-                .child(number_box(
-                    "run-stride",
-                    &draft.first,
-                    "Step between slices",
-                    |s| &mut s.ui.run.first,
-                ))
-                .child(label(format!("{suffix} slice"), 14., ink()));
+            sentence = sentence.child(number_box(
+                "run-stride",
+                &draft.first,
+                "Step between slices",
+                |s| &mut s.ui.run.first,
+            ));
+            format!("{suffix} slice as far as")
         }
         Amount::Range => {
             sentence = sentence
@@ -179,16 +180,17 @@ fn run_card(state: &AppState, scan: &crate::project::Asset) -> El {
                 .child(number_box("run-last", &draft.last, "Last slice", |s| {
                     &mut s.ui.run.last
                 }));
+            "as far as".to_owned()
         }
-        Amount::Whole => {}
-    }
+        Amount::Whole => "as far as".to_owned(),
+    };
     let stop_title = draft
         .stop_after
         .as_ref()
         .and_then(|id| recipe?.step(id))
         .map_or_else(|| "the end".to_owned(), |s| step_title(&s.operation));
     sentence = sentence
-        .child(label("as far as", 14., ink()))
+        .child(label(tail, 14., ink()))
         .child(dial(STOP_DIAL, &stop_title, "How far", open))
         .child(label("in", 14., ink()))
         .child(dial(
@@ -284,7 +286,11 @@ fn number_box(
     title: &str,
     edit: impl for<'a> Fn(&'a mut AppState) -> &'a mut rune::TextEdit + 'static,
 ) -> El {
-    input(key, value, title, "", edit).w(72.)
+    // Sits among the sentence's words like its dials: same height and ground.
+    input(key, value, title, "", edit)
+        .w(72.)
+        .h(34.)
+        .fill(background())
 }
 
 /// The open word's choices, in a menu below it that covers the page rather than pushing
@@ -294,7 +300,7 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
     let recipe = state.page_scan().and_then(|scan| state.scan_recipe(scan));
     let (width, title) = match open {
         RECIPE_DIAL => (260., "Recipe"),
-        AMOUNT_DIAL => (260., "How much of the scan"),
+        AMOUNT_DIAL => (340., "How much of the scan"),
         STOP_DIAL => (260., "How far through the recipe"),
         PLACE_DIAL => (340., "Where it runs"),
         _ => return None,
@@ -329,8 +335,8 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
             for amount in Amount::ALL {
                 menu = menu.child(option(
                     format!("run-amount-{amount:?}").to_lowercase(),
-                    amount.words(),
-                    None,
+                    &sentence_case(amount.words()),
+                    Some(amount.meaning()),
                     state.ui.run.amount == amount,
                     RunAction::SetAmount(amount),
                 ));
@@ -359,7 +365,7 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
                 (
                     Where::Session,
                     "The session",
-                    "Answers in seconds while Studio stays connected",
+                    "Runs in TomoJAX's session while Studio is connected; disconnecting interrupts it",
                 ),
                 (
                     Where::Queue,
@@ -378,6 +384,15 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
         }
     }
     Some(menu)
+}
+
+/// A menu entry from a word in the sentence: "the middle" reads "The middle".
+fn sentence_case(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// The recipe's steps as chips: off, done more than one way, and where the run stops.
@@ -480,6 +495,8 @@ fn run_row(state: &AppState) -> El {
             )
             .h(36.),
         )
+        // What Run waits for is a next step, not a failure: marked, in the text colour.
+        .children(preview.is_err().then(|| icon(Icon::Alert, 14., warning())))
         .child(
             label(
                 if session_waits && can_run {
@@ -497,10 +514,10 @@ fn run_row(state: &AppState) -> El {
                     words
                 },
                 12.5,
-                if preview.is_err() { error() } else { ink() },
+                ink(),
             )
             .key("run-summary")
-            .role(if preview.is_err() { "alert" } else { "status" })
+            .role("status")
             .wrap()
             .grow(1.)
             .min_w(0.),

@@ -98,7 +98,7 @@ Click any bold part to open its choices in a menu below the word (with a line ex
 - **Recipe:** the recipe this scan runs. Every scan picks one; a scan that needs different settings picks a different recipe.
 - **How much:** **the middle** `n` slices, **every** `m`th slice, **slices** `a` to `b`, or **the whole scan**.
 - **How far:** **the end** of the recipe, or the step a run stops after. A run that stops at a correction makes corrected detector rows; one that stops at **Align** makes the fitted values with its slices reconstructed by the direct method. The step chips under the sentence set the same stop.
-- **Where:** **the session** answers in seconds while Studio stays connected; **the queue** submits a job of its own that keeps running without Studio, on Slurm when the project's computer has it.
+- **Where:** **the session** runs in TomoJAX's open session while Studio is connected, and disconnecting interrupts it; **the queue** submits a job of its own that keeps running without Studio, on Slurm when the project's computer has it.
 
 The line under the sentence says how many results the run makes, how many of them exist already, about how much it writes (accounting for the recipe's binning, crop, and view selection), and how long the last run like it took. **Run** (or `Ctrl+Enter` / `⌘Enter`) makes only the results that do not exist yet, so asking again for a result already made finds it instead of making it twice. When a queued run would take longer than the time limit asked for, a warning says so before you run it.
 
