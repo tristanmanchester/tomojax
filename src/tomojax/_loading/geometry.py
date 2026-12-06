@@ -41,11 +41,17 @@ LOG = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class DeclaredGeometry:
-    """Geometry supplied when opening frames with missing or overridden acquisition metadata.
+    """The kind of acquisition, for a file that does not record it.
+
+    Pass it as ``geometry=`` to :func:`tomojax.load` or :func:`tomojax.load_frames`
+    (``geometry="parallel"`` is short for ``DeclaredGeometry("parallel")``). The
+    file supplies the detector, angles and pixel sizes; the declaration supplies
+    what the beam and rotation axis do. It is the ``--geometry`` declaration of
+    ``tomojax correct`` and the ``geometry`` field of worker and MCP ``open``.
 
     Parameters
     ----------
-    kind : str or None
+    kind : {"parallel", "lamino", "cone"} or None
         Acquisition geometry. None uses the recorded geometry.
     tilt : float or None
         Angle of the rotation axis from the axial geometry.
@@ -59,6 +65,18 @@ class DeclaredGeometry:
         Horizontal displacement of the rotation axis in the cone geometry.
     detector_center : tuple of float or None
         Detector center offset in horizontal and vertical coordinates.
+
+    Raises
+    ------
+    InvalidParameter
+        If the kind is unknown, laminography lacks ``tilt``, or a cone lacks a distance.
+
+    Examples
+    --------
+    >>> import tomojax as tj
+    >>> scan = tj.load("tomo.h5", geometry="parallel")  # doctest: +SKIP
+    >>> lamino = tj.DeclaredGeometry("lamino", tilt=35)
+    >>> scan = tj.load("scan.nxs", geometry=lamino, pixel_size=0.00216)  # doctest: +SKIP
     """
 
     kind: GeometryName | None = None
@@ -211,8 +229,8 @@ def _updated_geometry_metadata(
             }
     elif object_mapping(meta.get("acquisition")).get("geometry_status") == "not_recorded":
         LOG.warning(
-            "%s records no rotation axis: declare the geometry when loading "
-            "to reconstruct or align it",
+            "%s records no rotation axis: to reconstruct or align it, declare the "
+            'geometry when loading, such as geometry="parallel" for an axial scan',
             record.source_path,
         )
     return detector, meta

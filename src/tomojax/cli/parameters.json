@@ -6345,7 +6345,7 @@
             }
           ],
           "default": null,
-          "description": "Complete sample-view geometry, overriding individual metadata while retaining recorded acquisition view_positions."
+          "description": "Complete sample-view geometry, overriding individual metadata while retaining recorded acquisition view_positions; or the kind of acquisition (\"parallel\", or a DeclaredGeometry with a laminography tilt or cone distances), completed from the file's frames, angles and pixel sizes."
         },
         "exposure_times": {
           "anyOf": [
@@ -6512,7 +6512,7 @@
     },
     "DeclaredGeometry": {
       "title": "DeclaredGeometry",
-      "description": "Geometry supplied when opening frames with missing or overridden acquisition metadata.",
+      "description": "The kind of acquisition, for a file that does not record it.",
       "type": "object",
       "properties": {
         "kind": {

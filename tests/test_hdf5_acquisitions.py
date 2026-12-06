@@ -373,13 +373,30 @@ def test_raw_detector_frames_without_acquisition_notes_require_a_declared_axis(t
         tj.reconstruct(scan, method="fbp")
     with pytest.raises(ValueError, match="declared acquisition geometry"):
         tj.align(scan, method="opposite-views")
-    declared = tj.load(
+    explicit = tj.load(
         path,
         flats=2.0,
         darks=0.0,
         geometry=tj.ParallelGeometry(scan.grid, scan.detector, scan.angles),
     )
+    assert explicit.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
+    # Declaring only the kind completes it from the file, as --geometry parallel does.
+    declared = tj.load(path, flats=2.0, darks=0.0, geometry="parallel")
+    assert isinstance(declared.geometry, tj.ParallelGeometry)
+    assert (declared.grid, declared.detector) == (explicit.grid, explicit.detector)
+    np.testing.assert_array_equal(declared.angles, explicit.angles)
     assert declared.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
+    np.testing.assert_array_equal(
+        tj.reconstruct(declared, method="fbp").volume,
+        tj.reconstruct(explicit, method="fbp").volume,
+    )
+    lamino = tj.load_frames(
+        path, geometry=tj.DeclaredGeometry("lamino", tilt=30), pixel_size=0.5, flats=2.0, darks=0.0
+    )
+    assert isinstance(lamino.geometry, tj.LaminographyGeometry) and lamino.geometry.tilt == 30
+    assert lamino.geometry.detector == tj.Detector(5, 3, 0.5, 0.5)
+    with pytest.raises(tj.InvalidParameter, match="parallel, lamino or cone, not 'axial'"):
+        tj.load(path, flats=2.0, darks=0.0, geometry="axial")
 
 
 def test_selected_frame_stack_cannot_inherit_the_axis_of_another_dataset(tmp_path):

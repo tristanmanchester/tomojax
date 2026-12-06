@@ -117,7 +117,7 @@ or supply `detector=`. A raw HDF5 file whose selected frames are outside `data/p
 (including links to the same dataset) warns on load
 (`geometry_status="not_recorded"`), even when the file contains angles or pixel
 sizes. You can open and correct the frames, and reconstruction and alignment
-refuse them until geometry is declared (`geometry=` in `tj.load`,
+refuse them until geometry is declared (`geometry="parallel"` in `tj.load`,
 `--geometry parallel` on `tomojax correct`, or
 `geometry: {"kind": "parallel"}` on worker or MCP `open`). CLI errors name
 `--flats`, `--darks`, `--angles`, or `--pixel-size` where those flags supply the

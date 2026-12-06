@@ -35,6 +35,18 @@ class tomojax.ConeGeometry(
     .pose_matrix(self, i: 'int') -> 'PoseMatrix'
     .rays_for_view(self, i: 'int') -> 'RayPair'
     .rotation_axis(self) -> 'np.ndarray'
+class tomojax.DeclaredGeometry(
+        kind: 'GeometryName | None' = None,
+        tilt: 'float | None' = None,
+        tilt_about: 'TiltAbout' = 'x',
+        detector_roll: 'float' = 0.0,
+        detector_pitch: 'float' = 0.0,
+        detector_yaw: 'float' = 0.0,
+        source_to_axis: 'float | None' = None,
+        source_to_detector: 'float | None' = None,
+        axis_offset: 'float' = 0.0,
+        detector_center: 'tuple[float, float] | None' = None,
+    ) -> None
 class tomojax.Detector(
         nu: 'int',
         nv: 'int',
@@ -216,7 +228,7 @@ def tomojax.load(
         detector: 'Detector | None' = None,
         pixel_size: "Annotated[float | tuple[float, float] | None, 'geometry_length']" = None,
         grid: 'Grid | None' = None,
-        geometry: 'ScanGeometry | None' = None,
+        geometry: 'ScanGeometry | DeclaredGeometry | str | None' = None,
         exposure_times: "Annotated[np.ndarray | float | None, 's']" = None,
         flat_exposure_times: "Annotated[np.ndarray | float | None, 's']" = None,
         data_path: 'str | None' = None,
@@ -234,7 +246,7 @@ def tomojax.load_frames(
         detector: 'Detector | None' = None,
         pixel_size: "Annotated[float | tuple[float, float] | None, 'geometry_length']" = None,
         grid: 'Grid | None' = None,
-        geometry: 'ScanGeometry | None' = None,
+        geometry: 'ScanGeometry | DeclaredGeometry | str | None' = None,
         exposure_times: "Annotated[np.ndarray | float | None, 's']" = None,
         flat_exposure_times: "Annotated[np.ndarray | float | None, 's']" = None,
         data_path: 'str | None' = None,

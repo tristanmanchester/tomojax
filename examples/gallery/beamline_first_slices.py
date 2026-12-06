@@ -59,6 +59,7 @@ def slices(data: Path) -> dict[str, np.ndarray]:
     out["PSI TOMCAT"] = middle_row(
         tj.load_frames(
             data / "tomo_00069.h5",
+            geometry="parallel",
             detector=tj.Detector(1024, 428, pitch, pitch, center=((1023 / 2 - 515.5) * pitch, 0)),
         )
     )
@@ -66,6 +67,7 @@ def slices(data: Path) -> dict[str, np.ndarray]:
     out["Elettra SYRMEP"] = middle_row(
         tj.load_frames(
             data / "tomo_00024.h5",
+            geometry="parallel",
             detector=tj.Detector(2048, 2048, pitch, pitch, center=((2047 / 2 - 972) * pitch, 0)),
         )
     )
