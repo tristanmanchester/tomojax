@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import msgspec
-import numpy as np
 
 import tomojax as tj
 from tomojax import interactive, progress
@@ -67,7 +66,7 @@ from tomojax.core.array_grid import Grid
 from tomojax.core.array_ops import check_binning
 from tomojax.core.input_files import check_checkpoint, reading
 from tomojax.errors import InvalidParameter
-from tomojax.wire.arrays import Array, Axis, Record, Uniform
+from tomojax.wire.arrays import Record
 from tomojax.wire.progress import Event, Preview
 from tomojax.wire.results import ResultContext
 
@@ -105,11 +104,6 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
     operation = (
         command.operation if isinstance(command, op.Run | op.Plan | op.Validate) else command
     )
-
-    def diagnostic(pointer: str, data: object) -> Array:
-        a = np.asarray(data)
-        axes = tuple(Axis(f"axis{i}", "diagnostic", "index", Uniform(0, 1)) for i in range(a.ndim))
-        return Array(stage_array(context, a), a.shape, a.dtype.str, axes, "unspecified", pointer)
 
     for snapshot in sample():
         context.snapshot(snapshot)
@@ -176,7 +170,7 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
         info = result_info(item)
         if isinstance(item, p.Files):
             info = admission.details
-        summary = ex.summarize(info, externalize=diagnostic)
+        summary = ex.summarize(info, store=partial(stage_array, context))
         if isinstance(item, tj.Scan | tj.Frames | tj.Reconstruction | tj.Alignment | tj.Simulation):
             storage = None
             if isinstance(operation, op.Open) and isinstance(item, tj.Reconstruction):

@@ -17,7 +17,7 @@ from tomojax._typed_arrays import device_id
 from tomojax.cli.operations import ExecutionInput, Plane, input_references
 from tomojax.cli.products import DataProduct, HandleProduct, PlaneResult, Provenance, Snapshot
 from tomojax.errors import InvalidParameter
-from tomojax.wire.arrays import Array, Fixed, Member, Npy, Storage, Uniform
+from tomojax.wire.arrays import Array, Axis, Fixed, Member, Npy, Storage, Uniform
 from tomojax.wire.progress import INFO_BYTES, Event, Info
 
 if TYPE_CHECKING:
@@ -328,19 +328,28 @@ def browse_plane(operation: Plane, context: ExecutionContext) -> Success:
 def summarize(
     info: Mapping[str, object],
     *,
-    externalize: Callable[[str, object], Array],
+    store: Callable[[np.ndarray], Storage],
 ) -> Info:
-    """Externalize array-valued leaves before scalar JSON conversion.
+    """Store array-valued leaves as diagnostics before scalar JSON conversion.
 
     Pointers address the original info tree, including lists. The inline position
-    of an externalized array is null. A large numeric sequence is also bulk data.
+    of a stored array is null. A large numeric sequence is also bulk data.
     """
-    arrays: dict[str, Array] = {}
+    found: dict[str, np.ndarray] = {}
     summary = {
-        key: _summary_value(
-            value, "/" + key.replace("~", "~0").replace("/", "~1"), arrays, externalize
-        )
+        key: _summary_value(value, "/" + key.replace("~", "~0").replace("/", "~1"), found)
         for key, value in info.items()
+    }
+    arrays = {
+        pointer: Array(
+            store(data),
+            data.shape,
+            data.dtype.str,
+            tuple(Axis(f"axis{i}", "diagnostic", "index", Uniform(0, 1)) for i in range(data.ndim)),
+            "unspecified",
+            pointer,
+        )
+        for pointer, data in found.items()
     }
     return _bounded_info(summary, arrays)
 
@@ -348,8 +357,7 @@ def summarize(
 def _summary_value(
     value: object,
     pointer: str,
-    arrays: dict[str, Array],
-    externalize: Callable[[str, object], Array],
+    arrays: dict[str, np.ndarray],
 ) -> object:
     import math
 
@@ -361,7 +369,7 @@ def _summary_value(
         value = np.asarray(value, dtype=float if pointer.endswith("/score") else None)
     if isinstance(value, np.ndarray | jax.Array):
         if value.ndim:
-            arrays[pointer] = externalize(pointer, value)
+            arrays[pointer] = np.asarray(value)
             return None
         value = value.item()
     if isinstance(value, np.generic):
@@ -371,17 +379,16 @@ def _summary_value(
     if isinstance(value, Mapping):
         return {
             key: _summary_value(
-                item, pointer + "/" + key.replace("~", "~0").replace("/", "~1"), arrays, externalize
+                item, pointer + "/" + key.replace("~", "~0").replace("/", "~1"), arrays
             )
             for key, item in value.items()
         }
     if isinstance(value, tuple | list):
         if len(value) > 64 and all(isinstance(item, int | float | np.number) for item in value):
-            arrays[pointer] = externalize(pointer, np.asarray(value))
+            arrays[pointer] = np.asarray(value)
             return None
         return [
-            _summary_value(item, f"{pointer}/{index}", arrays, externalize)
-            for index, item in enumerate(value)
+            _summary_value(item, f"{pointer}/{index}", arrays) for index, item in enumerate(value)
         ]
     return value if value is None or isinstance(value, str | bool | int | float) else str(value)
 

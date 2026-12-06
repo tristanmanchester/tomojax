@@ -260,23 +260,22 @@ def test_summary_externalizes_before_json_conversion():
     numbers = np.arange(1000000)
     seen = []
 
-    def stage(pointer, value):
-        seen.append((pointer, value))
-        return arrays.Array(
-            arrays.Npy("history.npy", "a"),
-            (1000000,),
-            "<i8",
-            (arrays.Axis("iteration", "solver", "index", arrays.Uniform(0, 1)),),
-            "1",
-            "history",
-        )
+    def stage(value):
+        seen.append(value)
+        return arrays.Npy("history.npy", "a")
 
     info = execution.summarize(
-        {"automatic": {"method": "fbp"}, "a/b": [{"~": numbers}]}, externalize=stage
+        {"automatic": {"method": "fbp"}, "a/b": [{"~": numbers}]}, store=stage
     )
     assert info.summary == {"automatic": {"method": "fbp"}, "a/b": [{"~": None}]}
     assert list(info.arrays) == ["/a~1b/0/~0"]
-    assert seen[0][1] is numbers
+    assert seen[0] is numbers
+    stored = info.arrays["/a~1b/0/~0"]
+    assert (stored.storage, stored.shape, stored.domain) == (
+        arrays.Npy("history.npy", "a"),
+        numbers.shape,
+        "/a~1b/0/~0",
+    )
     with pytest.raises(ValueError, match="65536"):
         wire.Info({"message": "a" * 65536}, {})
 
@@ -454,7 +453,7 @@ def test_cli_streams_one_terminal_per_command(tmp_path):
 def test_result_summary_keeps_selection_when_solver_history_exceeds_budget():
     record = execution.summarize(
         {"history": [{"detail": "x" * 500} for _ in range(1000)], "automatic": {"method": "cgls"}},
-        externalize=lambda *_: pytest.fail("structured records are not numeric arrays"),
+        store=lambda _: pytest.fail("structured records are not numeric arrays"),
     )
     assert len(msgspec.json.encode(record)) <= 65536
     assert record.summary == {"automatic": {"method": "cgls"}, "_omitted_fields": 1}

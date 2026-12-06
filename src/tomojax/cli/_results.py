@@ -12,13 +12,7 @@ import h5py
 import numpy as np
 
 from tomojax.io.api import registered_members
-from tomojax.wire.arrays import (
-    Array,
-    Axis,
-    Npy,
-    Storage,
-    Uniform,
-)
+from tomojax.wire.arrays import Array, Npy, Storage
 from tomojax.wire.progress import Result
 
 if TYPE_CHECKING:
@@ -49,13 +43,6 @@ class TerminalFiles:
             np.save(stream, np.asarray(value), allow_pickle=False)
         self.paths.append(str(path))
         return Npy(str(path))
-
-    def diagnostic(self, pointer: str, value: object) -> Array:
-        data = np.asarray(value)
-        axes = tuple(
-            Axis(f"axis{i}", "diagnostic", "index", Uniform(0, 1)) for i in range(data.ndim)
-        )
-        return Array(self.reference(data), data.shape, data.dtype.str, axes, "unspecified", pointer)
 
 
 def scan_product_info(
@@ -89,7 +76,7 @@ def saved_result(
             method = solver_name(item.method, item.geometry)
         with h5py.File(path, "r") as handle:
             arrays = registered_members(handle, files.path)
-        summary = summarize(scan_product_info(item), externalize=files.diagnostic)
+        summary = summarize(scan_product_info(item), store=files.reference)
         result = Result(2, (*outputs, *files.paths), method, arrays, summary)
         _ = cleanup.pop_all()
         return result
@@ -108,7 +95,7 @@ def report_result(
 
     with ExitStack() as cleanup:
         files = TerminalFiles(path, cleanup)
-        info = summarize(report, externalize=files.diagnostic)
+        info = summarize(report, store=files.reference)
         record = Result(2, (*outputs, *files.paths), method, arrays or {}, info)
         _ = cleanup.pop_all()
         return record
