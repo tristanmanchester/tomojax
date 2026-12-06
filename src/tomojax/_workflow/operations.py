@@ -960,7 +960,14 @@ def align(
     joint solver, fitting an image and the selected parameters together across
     parallel, laminography and cone-beam scans. Axial parallel joint fits that
     include ``"center"`` initialize from the measured center. Existing poses
-    are preserved and the fitted correction is composed with them. Alignment
+    are preserved and the fitted correction is composed with them. On densely
+    sampled scans, the joint fit builds its working image from a subset of
+    views spaced along each arc so projected motion stays within about one
+    working detector pixel, measures neighbor shifts directly, accounts for
+    attenuation outside the working grid on truncated scans, suppresses
+    column-wide changes shared across distant detector rows (such as a rig
+    crossing the beam), and updates every individual view's pose against the
+    fitted image across visible GPUs. Alignment
     prepares all working resolutions and collects its noise samples in one pass:
     after a row-fitted correction such as ``Rings()``, it reads each corrected
     detector row once in detector order; on other raw scans, it prefetches raw
@@ -1043,7 +1050,10 @@ def align(
         ``overlap_px`` for full-turn opposing-ray correlation;
         per-pair constraints and consistency statistics for
         ``opposite-views``). Joint fits record resolved settings in
-        ``info["config"]``, convergence diagnostics in ``info["report"]``, and
+        ``info["config"]``, convergence diagnostics in ``info["report"]``,
+        the view count used in the image fit in ``info["image_view_count"]``,
+        the per-view pose pass summary in ``info["measured_poses"]`` (None
+        when every view enters the image fit directly), and
         cross-detector column disturbance screening in
         ``info["disturbed_views"]`` (``score``, ``ranges``, ``angles``, and
         ``message``; pass confirmed ranges to
