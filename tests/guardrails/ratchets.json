@@ -60,21 +60,21 @@
   "broad_except": 22,
   "studio_allows": 1,
   "studio_long_files": {
-    "studio/crates/tomojax-studio/src/app/viewing.rs": 1032
+    "studio/crates/tomojax-studio/src/app/viewing.rs": 1023
   },
   "studio_long_functions": {
     "studio/crates/studio-core/src/progress.rs::apply": 103,
     "studio/crates/tomojax-io/src/metadata.rs::projection_arrays": 109,
     "studio/crates/tomojax-io/src/metadata.rs::quick_metadata": 101,
-    "studio/crates/tomojax-studio/src/app/actions.rs::action": 363,
-    "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 125,
+    "studio/crates/tomojax-studio/src/app/actions.rs::action": 350,
+    "studio/crates/tomojax-studio/src/app/validation.rs::validation_event": 119,
     "studio/crates/tomojax-studio/src/app/validation.rs::validation_operation": 121,
     "studio/crates/tomojax-studio/src/app/viewing.rs::refresh_model": 142,
     "studio/crates/tomojax-studio/src/forms.rs::initialize": 144,
     "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 155,
-    "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 110,
-    "studio/crates/tomojax-studio/src/ui/progress.rs::live": 255,
-    "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 160,
+    "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 104,
+    "studio/crates/tomojax-studio/src/ui/progress.rs::live": 254,
+    "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 154,
     "studio/crates/tomojax-worker/src/executor.rs::start": 107
   },
   "cuda_kernels": 48,

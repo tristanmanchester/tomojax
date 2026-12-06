@@ -10,6 +10,9 @@ use studio_core::sync::Locked;
 
 pub use crate::imaging::TableData as PoseTable;
 
+/// The imaging slots of a running job's preview planes, by the axis each cuts.
+pub const SLOTS: [(&str, u32); 3] = [("z", 40), ("y", 41), ("x", 42)];
+
 #[derive(Clone, Debug)]
 pub struct SolverPreviewInfo {
     pub job: String,

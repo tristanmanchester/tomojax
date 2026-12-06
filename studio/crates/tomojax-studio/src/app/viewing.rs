@@ -433,7 +433,7 @@ impl AppState {
         let display = self.display_settings();
         let mut items = Vec::new();
         if let Some(frame) = self.live.frame() {
-            for (axis, mark) in crate::ui::model::LIVE_SLOTS {
+            for (axis, mark) in crate::live::SLOTS {
                 if let Some(data) = frame.planes.get(axis) {
                     items.push(RenderItem::Plane {
                         mark,

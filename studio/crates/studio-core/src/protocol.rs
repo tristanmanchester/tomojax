@@ -356,41 +356,6 @@ impl Product {
         }
     }
 
-    /// Published members, matching the backend's direct member lookup contract.
-    pub fn members(&self) -> BTreeMap<String, Storage> {
-        let Some(handle) = self.handle() else {
-            return BTreeMap::new();
-        };
-        let names: Vec<&str> = match self {
-            Self::Scan { .. } => vec!["self", "scan", "projections", "angles"],
-            Self::Frames { .. } => vec!["self", "counts", "angles"],
-            Self::Simulation { .. } => vec!["self", "scan", "projections", "angles", "phantom"],
-            Self::Reconstruction { scan, .. } if scan.is_some() => {
-                vec!["self", "scan", "projections", "angles", "volume"]
-            }
-            Self::Reconstruction { .. } => vec!["self", "volume"],
-            Self::Alignment { image, .. } if image.is_some() => {
-                vec!["self", "scan", "projections", "angles", "poses", "image"]
-            }
-            Self::Alignment { .. } => vec!["self", "scan", "projections", "angles", "poses"],
-            Self::Feature { .. } => vec!["self", "mask"],
-            Self::Region { .. } => vec!["self"],
-            _ => Vec::new(),
-        };
-        names
-            .into_iter()
-            .map(|name| {
-                (
-                    name.to_owned(),
-                    Storage::Member {
-                        handle: handle.to_owned(),
-                        member: name.to_owned(),
-                    },
-                )
-            })
-            .collect()
-    }
-
     pub fn handle(&self) -> Option<&str> {
         match self {
             Self::Scan { handle, .. }

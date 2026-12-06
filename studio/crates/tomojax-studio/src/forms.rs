@@ -1,8 +1,10 @@
 //! Translate the worker's public schema into editable, typed draft parameters.
 use crate::protocol::SchemaCatalog;
 use crate::ui::model::{Choice, ParameterKind, ParameterView, UiState};
+use crate::wording::label;
 use rune::TextEdit;
 use serde_json::{Map, Value};
+use studio_core::capitalized;
 
 /// A draft can be incomplete without becoming a global application error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +85,7 @@ pub fn field_issue(ui: &UiState, parameters: &[ParameterView], error: DraftError
         .max_by_key(|parameter| parameter.name.len());
     let name = parameter.map_or_else(String::new, |parameter| parameter.name.clone());
     let within = plain_path(error.path.strip_prefix(&name).unwrap_or_default());
-    let label = || crate::wording::label(&definition(&ui.operation), &name);
+    let label = || label(&definition(&ui.operation), &name);
     let (control, place, within) = match parameter {
         None => (None, None, String::new()),
         Some(p) if p.name == "corrections" => {
@@ -124,7 +126,7 @@ pub fn definition(operation: &str) -> String {
     if operation == "plan" {
         return "Reconstruct".into();
     }
-    operation.split('_').map(studio_core::capitalized).collect()
+    operation.split('_').map(capitalized).collect()
 }
 
 fn plan_definition(operation: &str) -> Option<(&'static str, &'static str)> {
@@ -276,7 +278,7 @@ pub fn initialize(
         let effective_default = p.schema.get("x-default").cloned();
         views.push(ParameterView {
             name: p.name.clone(),
-            label: crate::wording::label(&definition, &p.name),
+            label: label(&definition, &p.name),
             help: {
                 let help = crate::wording::field(&definition, &p.name)
                     .map_or(p.description, |field| field.help.to_owned());
@@ -305,10 +307,8 @@ pub fn initialize(
                         v => v.to_string(),
                     },
                     label: match v {
-                        Value::String(s) => crate::wording::choice(&p.name, s).map_or_else(
-                            || studio_core::capitalized(&s.replace('_', " ")),
-                            str::to_owned,
-                        ),
+                        Value::String(s) => crate::wording::choice(&p.name, s)
+                            .map_or_else(|| capitalized(&s.replace('_', " ")), str::to_owned),
                         Value::Null => "Default".into(),
                         Value::Bool(true) => "On".into(),
                         Value::Bool(false) => "Off".into(),
@@ -572,10 +572,7 @@ pub fn default_label(ui: &UiState, view: &ParameterView) -> String {
     };
     match value {
         Value::String(text) if view.kind == ParameterKind::Choice => {
-            format!(
-                "Default ({})",
-                studio_core::capitalized(&text.replace('_', " "))
-            )
+            format!("Default ({})", capitalized(&text.replace('_', " ")))
         }
         Value::String(text) => text,
         Value::Null => "Default".into(),
@@ -589,8 +586,8 @@ mod tests {
 
     #[test]
     fn schema_values_and_units_read_as_labels() {
-        assert_eq!(studio_core::capitalized("reconstruction"), "Reconstruction");
-        assert_eq!(studio_core::capitalized(""), "");
+        assert_eq!(capitalized("reconstruction"), "Reconstruction");
+        assert_eq!(capitalized(""), "");
         assert_eq!(crate::ui::unit_name("geometry_length"), "scan unit");
         assert_eq!(crate::ui::unit_name("degree"), "°");
         assert_eq!(crate::ui::unit_name("counts_per_line_integral"), "counts");
