@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, replace
+import hashlib
 import math
+import pickle
+import sys
+import threading
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -49,6 +54,90 @@ class _Runtime(NamedTuple):
     native: bool
 
 
+class _Fits:
+    """Finished coarse fits, most recent last, named by the exact bytes of all they read.
+
+    A fit is a pure function of its geometry, lattices, completed rows and devices,
+    so a repeated solve of the same scan, a Studio trial or a worker request gets the
+    coefficients a fresh fit would give. A coarse volume is at most a few tens of
+    megabytes; the most recent ones are kept within ``budget`` bytes.
+    """
+
+    def __init__(self, budget: int) -> None:
+        self.budget = budget
+        self.entries: OrderedDict[bytes, tuple[Float32Array, bool]] = OrderedDict()
+        self.lock = threading.Lock()
+
+    def get(self, key: bytes) -> tuple[Float32Array, bool] | None:
+        with self.lock:
+            found = self.entries.get(key)
+            if found is not None:
+                self.entries.move_to_end(key)
+            return found
+
+    def add(self, key: bytes, fit: tuple[Float32Array, bool]) -> None:
+        fit[0].flags.writeable = False  # shared by every later solve
+        with self.lock:
+            self.entries[key] = fit
+            while sum(kept.nbytes for kept, _ in self.entries.values()) > self.budget:
+                self.entries.popitem(last=False)
+
+
+_FITS = _Fits(256 << 20)
+
+
+def _fit_key(
+    geometry: Geometry,
+    wide: Grid,
+    detector: Detector,
+    full: np.ndarray,
+    config: CGLSConfig,
+    *,
+    native: bool,
+    axial: bool,
+) -> bytes:
+    """A digest of every input of a coarse fit, including the devices and kernels it runs on."""
+    settings = (
+        geometry,
+        wide,
+        detector,
+        config,
+        native,
+        axial,
+        _runtime(native=native),
+        full.shape,
+        full.dtype.str,
+    )
+    digest = hashlib.sha256(pickle.dumps(settings, protocol=5))
+    digest.update(memoryview(np.ascontiguousarray(full)).cast("B"))
+    return digest.digest()
+
+
+def _runtime(*, native: bool) -> tuple[object, ...]:
+    """The device a fit runs on and the settings that pick its kernels.
+
+    A native fit runs on the CuPy device and must not start JAX; any other fit runs
+    in JAX, whose devices it starts anyway.
+    """
+    settings: tuple[object, ...] = ()
+    if "jax" in sys.modules:
+        import jax
+
+        settings = (str(jax.config.jax_default_device), str(jax.config.jax_platforms))
+    if native:
+        from ._cgls_cuda import array_module, native_device
+
+        cp = array_module()
+        with native_device(cp) as device:
+            return (*settings, cp.cuda.runtime.getDeviceProperties(device.id)["name"])
+    import jax
+
+    from tomojax.core.cone import use_cuda_cone
+
+    kinds = [device.device_kind for device in jax.devices()]
+    return (*settings, jax.default_backend(), kinds, use_cuda_cone())
+
+
 def _fit(
     geometry: Geometry,
     wide: Grid,
@@ -60,8 +149,6 @@ def _fit(
     axial: bool,
 ) -> tuple[Float32Array, bool]:
     """Resume the coarse fit independently and retain its finished coefficients for the fine fit."""
-    from tomojax.geometry.detector_grid import detector_grid_from_geometry_inputs
-
     with checkpoint.scope("continued-exterior"), checkpoint.loop("volume") as fitted:
         if fitted.saved is not None:
             return fitted.saved.arrays[0], native and fitted.saved.scalars(_Runtime).native
@@ -69,30 +156,48 @@ def _fit(
         if isinstance(geometry, ParallelGeometry) and stride > 1:
             geometry = replace(geometry, angles=np.asarray(geometry.angles)[::stride])
             full = np.ascontiguousarray(full[::stride])
-        if axial:
-            from ._exterior_cuda import axial_fit
+        key = _fit_key(geometry, wide, detector, full, config, native=native, axial=axial)
+        if (found := _FITS.get(key)) is None:
+            found = _solve(geometry, wide, detector, full, config, native=native, axial=axial)
+            _FITS.add(key, found)
+        fitted.save((found[0],), _Runtime(found[1]))
+        return found
 
-            volume = axial_fit(view_poses(geometry, len(full)), wide, detector, full, config)
-        else:
-            reconstruction, info = cgls(
-                geometry,
-                wide,
-                detector,
-                full,
-                config=config,
-                det_grid=detector_grid_from_geometry_inputs(detector, geometry),
-            )
-            volume = numpy_float32_array(reconstruction)
-            if native and cone_parts(geometry, detector) is not None:
-                from tomojax.core.cone import use_cuda_cone
 
-                # Reproject the reference cone iterate with the same native kernel.
-                # Its CGLS reductions determine the fitted low-frequency background.
-                native = use_cuda_cone()
-            else:
-                native = info.get("execution_backend") == "cupy"
-        fitted.save((volume,), _Runtime(native))
-        return volume, native
+def _solve(
+    geometry: Geometry,
+    wide: Grid,
+    detector: Detector,
+    full: np.ndarray,
+    config: CGLSConfig,
+    *,
+    native: bool,
+    axial: bool,
+) -> tuple[Float32Array, bool]:
+    """Fit the coarse volume, and whether native kernels reproject it as they fitted it."""
+    from tomojax.geometry.detector_grid import detector_grid_from_geometry_inputs
+
+    if axial:
+        from ._exterior_cuda import axial_fit
+
+        return axial_fit(view_poses(geometry, len(full)), wide, detector, full, config), native
+    reconstruction, info = cgls(
+        geometry,
+        wide,
+        detector,
+        full,
+        config=config,
+        det_grid=detector_grid_from_geometry_inputs(detector, geometry),
+    )
+    if native and cone_parts(geometry, detector) is not None:
+        from tomojax.core.cone import use_cuda_cone
+
+        # Reproject the reference cone iterate with the same native kernel.
+        # Its CGLS reductions determine the fitted low-frequency background.
+        native = use_cuda_cone()
+    else:
+        native = info.get("execution_backend") == "cupy"
+    return numpy_float32_array(reconstruction), native
 
 
 def fitted_columns(first: int, stop: int, nu: int, edge: int | None) -> slice:
