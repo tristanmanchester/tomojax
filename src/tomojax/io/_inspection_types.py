@@ -182,7 +182,9 @@ class LoadingReport(TypedDict):
         Why the file does not load as it is, naming the argument to supply; None
         when it loads.
     length_unit : str or None
-        Unit of the geometry's lengths: ``"pixel"`` when the file records no pixel size.
+        Unit of the geometry's lengths, such as ``"mm"`` for a raw acquisition
+        that records its pixel size, ``"pixel"`` when no pixel size is recorded,
+        or None when the file needs extra arguments to load.
     center : str or None
         Where the rotation center comes from (``detector_center_status``):
         ``"recorded"``, ``"provided"``, ``"inferred"``, ``"nominal"``, or

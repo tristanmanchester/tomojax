@@ -32,8 +32,8 @@ stateDiagram-v2
 ```
 
 The worker holds the queue and the job directory. Studio lists jobs on connection and reads
-each recorded directory, including completed jobs. Job status reads retry stale file handles,
-and the worker reads recovery checkpoint state only for stopped jobs (failed, canceled, or
+each recorded directory, including completed jobs. After reopening a project, any remote run not yet confirmed by the connection appears under **Last seen** in **Activity** (hiding cached stage, progress, time-limit warning, and step tree), **Last seen being made** in **Overview**, and **Last seen running** or **Last seen queued** with no stale time left in the status line until the first reply arrives. Job status reads retry stale file handles,
+and the worker reads recovery checkpoint state only for stopped jobs (failed, cancelled, or
 interrupted). A poll supplies the scheduler state,
 progress since the saved offset, and the latest preview generation. A new attempt starts a
 new task tree. A result asset takes its ID from the job. Re-reading the same receipt keeps

@@ -35,7 +35,7 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `operations.rs` | Operation names, groups and method titles shared by projects and forms |
 | `opened.rs` | Scans opened in the worker for a form's checks, and handles and artifacts closed once nothing reads them |
 | `project/script.rs`, `project/receipt.rs` | Capture projection roles, job scripts (with candidate banded raw-slab routes), and receipts, then apply progress and the final receipt to the project |
-| `progress.rs` | Durable task trees, metric histories, registry units and notes |
+| `progress.rs` | Durable task trees, plain-English stage wording for every schema stage, median-part time-left pacing, metric histories, registry units and notes |
 | `agents.rs`, `agents/` | Whether the person's Claude Code or Codex is installed and signed in, the terminal agent, and the agent panel's clients: `claude` over its JSON lines and `codex app-server` over JSON-RPC behind one interface (start, send, events, stop, resume), and the conversation a project keeps |
 
 | `tomojax-studio` module | Responsibility |
@@ -132,7 +132,8 @@ Reconstruction and alignment scripts optionally request solver previews. Each jo
 
 Progress tasks are keyed by request and task ID, with parent IDs interpreted
 within their request. Open, run and save phases cannot overwrite one another's
-reused task IDs. Each task keeps its own count, ETA, placement and metric samples. Units
+reused task IDs. Each task keeps its own count, per-part pace, placement and metric samples.
+`TaskProgress::title` translates every built-in stage name from the progress schema into plain words (passing a Python script's own stage through as its label), and `TaskProgress::left` estimates time left from the median time per part once every participating device has completed its first part and at least two timed parts have run. Units
 come from the worker-generated metric registry in `docs/progress-metrics.md`.
 The job retains notes and all metric samples, including null gaps and categories.
 Plot rendering selects at most 600 original extrema per history and never joins
@@ -162,7 +163,7 @@ Managed source copies and array-only outputs use owned staging paths. Copies use
 bounded chunks, observe cancellation, and publish only after validation. Shared
 artifact tokens are released once.
 
-Reopening restores each scripted job's last observation and reads its directory on the project connection. If the worker never received the submission, Activity records that outcome. A detached job can continue through a disconnect. The worker reports a successful run as running until its published receipt becomes visible on the worker's host. A checkpoint resume uses a new job identity and the line and path from the current worker reply.
+Reopening restores each scripted job's last observation and reads its directory on the project connection. Until the remote connection confirms an active run, **Activity** lists it under **Last seen** without its cached stage, progress, time-limit warning or step tree, the status line shows **Last seen running** or **Last seen queued** with no stale time left, and **Overview** shows **Last seen being made**. If the worker never received the submission, Activity records that outcome. A detached job can continue through a disconnect. The worker reports a successful run as running until its published receipt becomes visible on the worker's host, naming that machine while waiting. A checkpoint resume uses a new job identity and the line and path from the current worker reply.
 
 ## Registered scientific viewing
 

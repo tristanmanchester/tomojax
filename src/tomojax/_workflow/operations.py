@@ -573,7 +573,9 @@ def reconstruct(
     method when ``slices`` is given): the volume is made in
     host slabs straight into it and returned
     as ``volume``. It must not overlap the scan, and a later failure can leave
-    it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their
+    it partly written. On Linux, writable memmaps are identified reliably across
+    concurrent slabs even after a rename, without disturbing POSIX record locks.
+    Cone CGLS, SIRT and MLEM also use host slabs on their
     own when their volumes would not fit on the device; with a memmapped
     ``out``, CGLS keeps its three work volumes in temporary files beside it.
     CUDA linear Joseph CGLS also supports parallel/laminography host slabs.
@@ -616,12 +618,15 @@ def reconstruct(
     ``exterior="cylinder"`` estimates the part of each measured line integral
     formed outside the reconstruction grid from a coarse fit to those continued
     rows (skipped when the detector edges are zero or no extended rays miss the
-    grid). CGLS, SIRT, FISTA, and SPDHG subtract that estimate once before the
-    fine solve; MLEM adds its nonnegative estimate to the predicted counts in
-    each update. The scan keeps its original measurements, and an FBP or FDK
-    warm start uses the same ``exterior`` setting. Set ``exterior="zero"`` in
-    any method's configuration class to assume zero beyond the detector and fit
-    the original measurements directly.
+    grid). Before projecting that exterior onto the measured rays, TomoJAX
+    averages the exterior attenuation in-plane at the angular resolution set by
+    the fitted view spacing, preventing coarse-fit lattice artefacts on
+    few-view scans. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once
+    before the fine solve; MLEM adds its nonnegative estimate to the predicted
+    counts in each update. The scan keeps its original measurements, and an FBP
+    or FDK warm start uses the same ``exterior`` setting. Set
+    ``exterior="zero"`` in any method's configuration class to assume zero
+    beyond the detector and fit the original measurements directly.
 
     Every reconstruction records ``info["truncation"]`` regardless of
     ``exterior`` or method: ``edge_ratio`` (mean edge value over the rows' mean,

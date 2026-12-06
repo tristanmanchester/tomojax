@@ -624,10 +624,11 @@ class Rings(Step):
     detector offset can still give identical measurements. The fit averages a
     repeated closing phase and uses cyclic angular neighbors.
 
-    On other unrolled parallel scans, any measured antipodal directions supply
-    a second estimate of the detector mismatch. TomoJAX uses the part of the
-    spatial offset supported by both these rays and their angular neighbors.
-    This can recover an isolated response larger than the typical column error.
+    On partial unrolled parallel scans, any measured opposed views supply a
+    second estimate of the detector mismatch. TomoJAX uses the part of the
+    spatial offset supported by both those opposed rays and their angular
+    neighbours, recovering isolated column responses larger than the typical
+    detector error.
 
     In the statistical fit, each unsorted view is compared with a quadratic through six
     neighboring columns on either side. Independent neighboring views supply

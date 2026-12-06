@@ -104,12 +104,14 @@ and flat/dark references, using the same requirements as frame loading.
 `length_unit`, `center`, `geometry`, `frame_records`, or `message` naming a
 missing argument)
 describing what loading reads from the file alone; given a checkpoint directory,
-`tj.inspect(DIR)` reports the stopped run under `checkpoint` instead. A
-parallel-beam file without a recorded pixel size loads in pixel units (pitch 1,
-`length_unit: "pixel"`); pass `pixel_size=`, `detector=`, or `--pixel-size` for
-physical units. A file without a recorded axial center loads with the center at
-the middle of the detector and `detector_center_status="not_recorded"`; fit it
-with `tj.align(scan, fit="center")` or supply `detector=`. A raw HDF5 file whose selected frames are outside `data/projections`,
+`tj.inspect(DIR)` reports the stopped run under `checkpoint` instead. A raw
+acquisition that records its pixel size reports `length_unit: "mm"`, the unit
+it loads in; a parallel-beam file without a recorded pixel size loads in pixel
+units (pitch 1, `length_unit: "pixel"`), and you can pass `pixel_size=`,
+`detector=`, or `--pixel-size` for physical units. A file without a recorded
+axial centre loads with the centre at the middle of the detector and
+`detector_center_status="not_recorded"`; fit it with `tj.align(scan, fit="center")`
+or supply `detector=`. A raw HDF5 file whose selected frames are outside `data/projections`,
 `projections`, and `instrument/detector/data` in its acquisition entry
 (including links to the same dataset) warns on load
 (`geometry_status="not_recorded"`), even when the file contains angles or pixel

@@ -627,7 +627,12 @@ def _buffer_region(backing: mmap.mmap) -> _MappedRegion | None:
 
 
 def file_identity(array: np.memmap | mmap.mmap) -> tuple[int, int] | None:
-    """Identify the open file behind a mapping, independently of its current name."""
+    """Identify the open file behind a mapping, independently of its current name.
+
+    On Linux, pins matching ``/proc/self/fd`` entries with ``O_PATH`` before
+    checking link target and inode so concurrent slab verification stays
+    reliable after renames without disturbing POSIX record locks.
+    """
     if isinstance(array, mmap.mmap):
         region = _buffer_region(array)
         return region.identity if region else None

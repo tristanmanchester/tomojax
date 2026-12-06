@@ -8,7 +8,7 @@ This guide walks through inspecting, correcting, reconstructing, and exporting a
 tomojax inspect scan.nxs
 ```
 
-`inspect` prints a `Loading` section (whether the file loads with no further arguments or needs one, full-turn parallel orbit dimensions when applicable, pixel units when no pixel size is recorded, an unrecorded rotation center or rotation axis, and the frame counts a stopped scan was cut to), followed by the projection count and shape, angles, detector and voxel pitches, geometry type, and any recorded corrections. It exits 0 with `Valid: yes`, or lists problems and exits 1. Pass `--json` for machine-readable output (the same structure `tj.inspect(path)` returns, with `loading`). Given a checkpoint directory from `--checkpoint DIR`, `tomojax inspect DIR` reports the saved run, the command or operation that started it, its save time, and whether a live process holds it. It recognizes NXtomo, NeXus scan files (including Diamond/GDA), APS Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, and ESRF acquisitions and inspects raw frames without applying corrections.
+`inspect` prints a `Loading` section (whether the file loads with no further arguments or needs one, full-turn parallel orbit dimensions when applicable, pixel units when no pixel size is recorded, an unrecorded rotation centre or rotation axis, and the frame counts a stopped scan was cut to), followed by the projection count and shape, angles, detector and voxel pitches, geometry type, and any recorded corrections. It exits 0 with `Valid: yes`, or lists problems and exits 1. Pass `--json` for machine-readable output (the same structure `tj.inspect(path)` returns, with `loading.length_unit` reporting the unit loaded in, such as `"mm"` when a raw acquisition records its pixel size or `"pixel"` when none is recorded). Given a checkpoint directory from `--checkpoint DIR`, `tomojax inspect DIR` reports the saved run, the command or operation that started it, its save time, and whether a live process holds it. It recognises NXtomo, NeXus scan files (including Diamond/GDA), APS Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, and ESRF acquisitions and inspects raw frames without applying corrections.
 
 Reconstruction expects line integrals (log attenuation), not raw counts or normalized transmission. TomoJAX applies flat/dark correction and `-log` automatically when the file marks raw frames (NXtomo `image_key`, Data Exchange `data_white`/`data_dark`, Nikon, Zeiss, or ESRF). If flats or darks are absent, supply `flats=` (frames or a single white level) and `darks=` to `tj.load_frames` (pass `darks=0` only when counts are already dark-subtracted).
 
@@ -82,9 +82,12 @@ scan = frames.corrected(Rings())
 
 Crop detector rows for a quick preview so every view still contributes to the
 fit. `Rings()` models each column's additive offset and transmission-dependent
-response: on half-turn scans it estimates wide offsets from persistent jumps
-between columns as the sample rotates, and on stationary parallel-beam full
-turns it also compares opposed angular arcs.
+response: on half-turn and partial scans it estimates wide offsets from persistent jumps
+between columns as the sample rotates, on partial unrolled parallel scans with
+opposed views (such as an inclusive 0°–180° scan) it also uses those opposed
+measurements alongside neighbouring angles to recover isolated column errors that
+can leave an arc through the specimen, and on stationary parallel-beam full
+turns it compares opposed angular arcs.
 
 `Rings()` corrects stationary column errors only. Artifacts that vary with angle
 (flux drops or angular swirls) are not detector rings and are not removed, and
@@ -202,7 +205,7 @@ When an object extends past the detector edges, detector rows end on nonzero lin
 All seven reconstruction methods model material beyond the detector by default (`exterior="cylinder"`):
 
 - **Analytic methods (`fourier`, `fbp`, and cone-beam FDK):** continue each detector row past its outer edges before filtering as the projection of a uniform cylinder about the rotation axis fitted to the row's edge values. Rows ending at zero continue as zero, so contained objects reconstruct unchanged.
-- **Iterative methods (`cgls`, `sirt`, `fista`, `spdhg`, and `mlem`):** run one coarse 50-iteration fit on the cylinder-continued rows to estimate how much of each measured ray comes from outside the reconstruction grid. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once before the fine solve. MLEM adds its nonnegative estimate to the predicted counts at every update. The scan keeps its original measurements, and an FBP or FDK warm start uses the same `exterior` setting. When the detector edges are zero (a contained scan) or every extended ray intersects the grid, iterative solvers skip the coarse fit and fit the measured rays directly.
+- **Iterative methods (`cgls`, `sirt`, `fista`, `spdhg`, and `mlem`):** run one coarse 50-iteration fit on the cylinder-continued rows to estimate how much of each measured ray comes from outside the reconstruction grid. Before projecting that exterior estimate onto the measured rays, TomoJAX averages the exterior attenuation in-plane at the angular resolution set by the fitted view spacing (moving attenuation only between exterior cells in the same plane), so few-view scans do not carry coarse-fit lattice oscillations into the fine reconstruction. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once before the fine solve. MLEM adds its nonnegative estimate to the predicted counts at every update. The scan keeps its original measurements, and an FBP or FDK warm start uses the same `exterior` setting. When the detector edges are zero (a contained scan) or every extended ray intersects the grid, iterative solvers skip the coarse fit and fit the measured rays directly.
 
 Direct solver functions in `tomojax.recon` (`cgls`, `sirt`, `fista`, `spdhg`, `mlem`) fit the arrays they receive without running the exterior estimate; use `tj.reconstruct` for automatic exterior handling.
 
@@ -385,7 +388,9 @@ file saved by rc6, install TomoJAX 1.0.0rc7 with
 Use a watch around loading, correction, reconstruction, or alignment. The
 handler runs on the calling thread and must return quickly. The innermost
 watch receives the events. Each event is an immutable snapshot. On a
-`Started` event, use `name` to identify the operation and `label` for display.
+`Started` event, use `name` to identify the stage from the progress schema
+(including correction passes, solver setup, compilation, and first computation)
+and `label` for display detail.
 For example, a `level` task can have the label `resolution 1/2`, and a
 `reconstruct` task can have the label `cgls`.
 

@@ -43,7 +43,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
 - `inspect`: `tj.inspect`, describing a dataset and checking that it can be reconstructed;
   `--json` prints the report as JSON. Its Loading section says what loading reads from the
   file alone: full-turn parallel orbit dimensions (field diameter, overlap, or central gap
-  when the axis is known), pixel units when no pixel size is recorded, a rotation center
+  when the axis is known), the length unit loaded in (`"mm"` when a raw acquisition records
+  its pixel size, or `"pixel"` when no pixel size is recorded), a rotation centre
   or geometry the file does not record, or the frames a stopped scan was cut to. Given a checkpoint
   directory, it reports the stopped run instead. `--preview-dir DIR` writes PNGs: the central
   projection when the file holds projections, and slices named
@@ -89,7 +90,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   default (`exterior = "cylinder"`), `fbp` (including cone-beam FDK) and
   `fourier` continue each detector row past both edges with a cylinder model
   for truncated scans, while iterative methods fit a coarse model outside the
-  reconstruction grid from those continued rows and account for its projections
+  reconstruction grid from those continued rows, average it in-plane at the
+  fitted view spacing on few-view scans, and account for its projections
   during the solve (subtracting it from the fit data for `cgls`, `sirt`, `fista`,
   and `spdhg`, or adding it to the Poisson mean for `mlem`). Pass `exterior = "zero"`
   in `--config` with an explicit `--method` to assume zero beyond the detector.
@@ -238,8 +240,10 @@ tomojax reconstruct scan.nxs -o recon.nxs --method cgls --progress json > progre
 In JSON mode stdout contains one flushed JSON record per line. TomoJAX's log
 messages and warnings are `note` records; other packages' warnings and
 tracebacks go to stderr. Each task has a `started` and a `finished` record.
-Use `task` and `parent` to follow nested operations. The `name` field uses
-a fixed vocabulary. Display the lower-case `label`, such as `binning 2`
+Use `task` and `parent` to follow nested operations. The `name` field identifies
+the stage from the progress schema's fixed vocabulary (including correction
+passes, solver setup, compilation, and first computation). Display the lower-case
+`label`, such as `binning 2`
 for a `level` or `refine poses` for a `refine` task. An `advanced` record counts
 completed work in the unit named by `started`. An unknown total is `null`,
 and a later advance can revise the total. Times are seconds since the watch began.
