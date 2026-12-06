@@ -1,12 +1,10 @@
 """Check result budgets, request-scoped progress and wire coverage independently."""
 
-from io import BytesIO
 import json
 from typing import get_args
 
 import msgspec
 import numpy as np
-from PIL import Image
 import pytest
 
 from tests.mcp_client import connection
@@ -87,20 +85,14 @@ def test_each_wire_field_has_a_tool_owner(tmp_path):
                         )
 
 
-def test_comparison_panels_use_one_pixel_mapping_and_label_each_plane():
-    from tomojax.cli.images import Panel, limits, montage
+def test_comparison_limits_span_the_finite_pixels_of_every_panel():
+    from tomojax.cli.images import Panel, limits
 
     panels = [
-        Panel("Before", np.array([[0.0, 1.0], [0.0, 1.0]]), ("z[1] = 2 mm",), "count"),
+        Panel("Before", np.array([[0.0, 1.0], [0.0, np.nan]]), ("z[1] = 2 mm",), "count"),
         Panel("After", np.array([[1.0, 2.0], [1.0, 2.0]]), ("z[1] = 2 mm",), "1"),
     ]
-    lo, hi = limits(panels)
-    assert (lo, hi) == (0.0, 2.0)
-    picture = np.asarray(Image.open(BytesIO(montage(panels, [(lo, hi)] * len(panels)))))
-    assert max(picture.shape) <= 1024 and picture.dtype == np.uint8
-    assert picture[80, 220] == picture[80, 328 + 100] == 127
-    assert picture[80, 100] == 0 and picture[80, 328 + 220] == 255
-    assert (picture[240:, :328] > 128).any() and (picture[240:, 328:] > 128).any()
+    assert limits(panels) == (0.0, 2.0)
 
 
 def test_roundoff_in_panel_labels():

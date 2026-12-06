@@ -466,9 +466,9 @@ def outline(mask: np.ndarray) -> np.ndarray:
     return mask & ~interior
 
 
-def nice_step(span: float, count: int = 8) -> float:
-    """The 1, 2 or 5 times power-of-ten step closest to ``count`` ticks over ``span``."""
-    raw = max(span, 1.0) / count
+def nice_step(span: float) -> float:
+    """The 1, 2 or 5 times power-of-ten step closest to eight ticks over ``span``."""
+    raw = max(span, 1.0) / 8
     base = 10 ** floor(log10(raw))
     return min((m * base for m in (1, 2, 5, 10)), key=lambda step: abs(step - raw))
 
@@ -668,8 +668,9 @@ def frame_of(
     )
 
 
-def draw_grid(image: Image.Image, every: int = 100) -> None:
-    """Dotted lines every ``every`` image pixels, labeled in pixels, for aiming by pixel."""
+def draw_grid(image: Image.Image) -> None:
+    """Dotted lines every 100 image pixels, labeled in pixels, for aiming by pixel."""
+    every = 100
     canvas = ImageDraw.Draw(image)
     color = (90, 170, 255)
     width, height = image.size

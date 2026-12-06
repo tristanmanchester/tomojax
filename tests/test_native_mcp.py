@@ -594,7 +594,7 @@ def test_saved_paths_link_to_local_outputs_and_reopen(tmp_path, native):
 
 def test_show_resizes_gray_and_rgb_snapshots(tmp_path, native):
     from tests.test_mcp_python import full_result
-    from tomojax.cli.images import Panel, limits, raster, thumbnail
+    from tomojax.cli.images import Panel, limits, raster
 
     with native() as c:
         for shape in [(19, 1311), (181, 4187), (1321, 3), (75, 1153, 3)]:
@@ -602,8 +602,9 @@ def test_show_resizes_gray_and_rgb_snapshots(tmp_path, native):
             reply = full_result(c, checked(c, "python", code=code))
             pixels = np.random.default_rng(92).integers(0, 240, shape, dtype=np.uint8)
             panel = Panel("Python", pixels, (), "unspecified")
-            with Image.open(BytesIO(thumbnail(raster(panel, *limits([panel]))))) as expected:
-                np.testing.assert_array_equal(image(reply["content"][1]), np.asarray(expected))
+            expected = raster(panel, *limits([panel]))
+            expected.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+            np.testing.assert_array_equal(image(reply["content"][1]), np.asarray(expected))
 
 
 def test_inspect_resizes_after_converting_the_full_plane(tmp_path, native):

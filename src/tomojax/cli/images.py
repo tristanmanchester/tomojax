@@ -58,12 +58,6 @@ def raster(panel: Panel, lo: float, hi: float) -> Image.Image:
     return Image.fromarray(gray)
 
 
-def thumbnail(image: Image.Image) -> bytes:
-    """Fit an unlabeled image into a single MCP panel."""
-    image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-    return png(image)
-
-
 # Models see an image at full resolution only within about 1568 px per edge and
 # 1.15 megapixels; beyond that a client scales it down and pixel positions shift.
 MAX_EDGE = 1568
@@ -77,16 +71,14 @@ type Rect = tuple[float, float, float, float]
 def compose(
     panels: list[Panel],
     scales: list[tuple[float, float]],
-    decorate: Callable[[Image.Image, int, Rect], None] | None = None,
-    placed: list[Rect] | None = None,
+    decorate: Callable[[Image.Image, int, Rect], None],
 ) -> Image.Image:
     """Draw up to three planes side by side, mapping equal intensities to equal grays.
 
     ``decorate`` draws over each placed plane, given the plane's index and its
-    rectangle in the image as (left, top, horizontal scale, vertical scale); each
-    rectangle is also appended to ``placed``. A decorated image is in color, with
-    room for index ticks and larger planes, and stays within ``MAX_EDGE`` and
-    ``MAX_PIXELS``.
+    rectangle in the image as (left, top, horizontal scale, vertical scale). The
+    image is in color, with room for index ticks, and stays within ``MAX_EDGE``
+    and ``MAX_PIXELS``.
     """
     labels = [
         [
@@ -96,17 +88,17 @@ def compose(
                 *p.labels,
                 f"limits [{label_number(lo)}, {label_number(hi)}] {p.unit}",
             )
-            for line in wrap(label, 49 if decorate is None else 70, max_lines=3, placeholder="...")
+            for line in wrap(label, 70, max_lines=3, placeholder="...")
         ]
         for p, (lo, hi) in zip(panels, scales, strict=True)
     ]
-    width, height = LARGE[len(panels)] if decorate else (328, 240)
-    # Margins (left, top, right, bottom) leave room for tick labels on decorated planes.
-    left, top, right, bottom = (40, 16, 14, 14) if decorate else (6, 0, 6, 0)
+    width, height = LARGE[len(panels)]
+    # Margins (left, top, right, bottom) leave room for tick labels.
+    left, top, right, bottom = 40, 16, 14, 14
     size = (width * len(panels), height + 18 * max(map(len, labels)) + 10)
     assert max(size) <= MAX_EDGE, size
     assert size[0] * size[1] <= MAX_PIXELS, size
-    image = Image.new("RGB" if decorate else "L", size, (28, 28, 28) if decorate else 28)
+    image = Image.new("RGB", size, (28, 28, 28))
     draw = ImageDraw.Draw(image)
     for i, (panel, lines) in enumerate(zip(panels, labels, strict=True)):
         h, w = panel.pixels.shape[:2]
@@ -119,26 +111,10 @@ def compose(
         x = i * width + left + (room_w - resized.width) // 2
         y = top + (room_h - resized.height) // 2
         image.paste(resized, (x, y))
-        rect = (x, y, resized.width / w, resized.height / h)
-        if placed is not None:
-            placed.append(rect)
-        if decorate:
-            decorate(image, i, rect)
+        decorate(image, i, (x, y, resized.width / w, resized.height / h))
         for j, label in enumerate(lines):
-            fill = (248, 248, 248) if decorate else 248
-            draw.text((i * width + 6, height + 5 + j * 18), label, fill=fill)
+            draw.text((i * width + 6, height + 5 + j * 18), label, fill=(248, 248, 248))
     return image
-
-
-def montage(
-    panels: list[Panel],
-    scales: list[tuple[float, float]],
-    decorate: Callable[[Image.Image, int, Rect], None] | None = None,
-) -> bytes:
-    """``compose`` as PNG bytes; a single unlabeled plane becomes a plain thumbnail."""
-    if len(panels) == 1 and not panels[0].labels and decorate is None:
-        return thumbnail(raster(panels[0], *scales[0]))
-    return png(compose(panels, scales, decorate))
 
 
 def pose_plot(values: np.ndarray, columns: list[dict], views: np.ndarray, view_unit: str) -> bytes:
