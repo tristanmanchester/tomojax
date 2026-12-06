@@ -13,10 +13,10 @@ pub(super) fn queue_label(label: &str, action: &UiAction, r: Option<&Resources>)
     if let Some(r) = r {
         if let Some(partition) = &r.partition {
             return match r.gpus {
-                Some(0) => format!("{verb} on {partition} · CPU"),
-                Some(1) => format!("{verb} on {partition} · 1 GPU"),
-                Some(n) => format!("{verb} on {partition} · {n} GPUs"),
-                None => format!("{verb} on {partition}"),
+                Some(0) => format!("{verb} on the {partition} partition · CPU only"),
+                Some(1) => format!("{verb} on the {partition} partition · 1 GPU"),
+                Some(n) => format!("{verb} on the {partition} partition · {n} GPUs"),
+                None => format!("{verb} on the {partition} partition"),
             };
         }
         if let Some(device) = &r.device {
@@ -28,12 +28,14 @@ pub(super) fn queue_label(label: &str, action: &UiAction, r: Option<&Resources>)
 
 /// What the next job will ask for, above the queue button, and the way to change it.
 pub(super) fn queue(state: &AppState, operation: &str) -> El {
+    // Where the job runs, said every time: a queued run can go to another computer.
+    let place = state.remote_project().unwrap_or("this computer");
     let title = match state.job_resources(operation) {
-        Ok(None) => return el(),
+        Ok(None) => return help(format!("Runs on {place}.")).key("job-place"),
         Ok(Some(r)) => {
             let text = r.summary();
             if text.is_empty() {
-                "This computer chooses the GPU.".into()
+                format!("Runs on {place}. TomoJAX uses the GPUs it finds there.")
             } else {
                 text
             }
@@ -87,12 +89,13 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
         _ => (
             "Session resources".to_owned(),
             format!(
-                "The session is the TomoJAX process that answers while you browse, preview and view. On {place} it runs as a Slurm job of its own. Queued jobs ask for their own resources."
+                "The session runs quick runs, single operations and previews. On {place} it is a Slurm job of its own; queued runs ask for their own resources."
             ),
         ),
     };
+    let refused = form.request().ok().and_then(|r| state.refused_amount(&r));
     let body = match &site.partitions {
-        Some(partitions) => slurm_choices(form, partitions),
+        Some(partitions) => slurm_choices(form, partitions, refused),
         None => device_choices(form, &site.devices),
     };
     let plan = form.request().and_then(|r| state.resolve_resources(&r));
@@ -109,7 +112,8 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
                 .child(strong(heading, 23., ink()))
                 .child(help(intro)),
         )
-        .child(
+        .child(locked(
+            state,
             col()
                 .w_full()
                 .min_h(0.)
@@ -117,8 +121,8 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
                 .scroll(ScrollSpec::default())
                 .scroll_edge_fade(20.)
                 .child(body),
-        )
-        .child(time_limit(state, form))
+        ))
+        .child(locked(state, time_limit(state, form)))
         .child(footer(state, form, session, plan));
     col()
         .key("resources")
@@ -127,6 +131,16 @@ pub(super) fn panel(state: &AppState, form: &ResourceForm) -> El {
         .w_full()
         .padding(24.)
         .child(content)
+}
+
+/// While the session restarts with the choices made, they stay as asked: faded, and no
+/// press or key reaches them.
+fn locked(state: &AppState, part: El) -> El {
+    if state.resources.changing_session {
+        part.inert().layer_opacity(0.55)
+    } else {
+        part
+    }
 }
 
 /// The request in a sentence, or why it cannot run, then the decision beside it.
@@ -143,7 +157,10 @@ fn footer(
         Some(Target::Job(op)) => {
             let (base, ready, action) = state.queue_action(op);
             if ready && state.active_series().is_none() {
-                queue_label(base, &action, plan.as_ref().ok())
+                // A refused request keeps its button's words: what it asks for, not a
+                // different action.
+                let asked = plan.as_ref().ok().cloned().or_else(|| form.request().ok());
+                queue_label(base, &action, asked.as_ref())
             } else {
                 "Use these resources".into()
             }
@@ -182,8 +199,8 @@ fn footer(
             && !state.resources.session.is_empty()
         {
             footer = footer.child(help(format!(
-                "Restarting replaces the session launcher in this connection’s settings, {}.",
-                state.resources.session.join(" ")
+                "Studio saves this choice with {place}.",
+                place = state.remote_project().unwrap_or("this connection")
             )));
         }
     }
@@ -191,9 +208,13 @@ fn footer(
         row()
             .gap(10.)
             .pt(2.)
-            .child(button("resource-cancel", "Cancel", false, true, |s, _| {
-                s.resources.editor.target = None
-            }))
+            .child(button(
+                "resource-cancel",
+                if changing { "Close" } else { "Cancel" },
+                false,
+                true,
+                |s, _| s.resources.editor.target = None,
+            ))
             .child(button("resource-apply", &title, true, enabled, |s, tx| {
                 s.confirm_resources(tx)
             })),
@@ -206,7 +227,7 @@ fn request_sentence(form: &ResourceForm, r: &Resources) -> String {
     let Some(partition) = &r.partition else {
         return match &r.device {
             Some(device) => format!("Runs on {device}."),
-            None => "This computer chooses the GPU.".into(),
+            None => "TomoJAX uses the computer's GPUs.".into(),
         };
     };
     let plural = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
@@ -239,7 +260,7 @@ fn request_sentence(form: &ResourceForm, r: &Resources) -> String {
     if let Some(n) = r.time_minutes {
         text.push_str(&format!(" for up to {}", duration(n)));
     }
-    text.push_str(&format!(" on partition {partition}."));
+    text.push_str(&format!(" on the {partition} partition."));
     let typed = Resources::parse_additional(&form.fields[4].text).unwrap_or_default();
     let (yours, connection): (Vec<_>, Vec<_>) = r
         .additional
@@ -274,7 +295,11 @@ fn offers(p: &Partition) -> String {
     }
 }
 
-fn slurm_choices(form: &ResourceForm, partitions: &[Partition]) -> El {
+fn slurm_choices(
+    form: &ResourceForm,
+    partitions: &[Partition],
+    refused: Option<studio_core::resources::Amount>,
+) -> El {
     let rows = partitions
         .iter()
         .map(|p| {
@@ -313,16 +338,35 @@ fn slurm_choices(form: &ResourceForm, partitions: &[Partition]) -> El {
         body = body.child(device_kind(p, gpu));
     }
     let mut amounts = row().w_full().gap(10.);
+    use studio_core::resources::Amount;
     if gpu {
-        amounts = amounts.child(amount(form, 0, "GPUs", ""));
+        amounts = amounts.child(amount(form, 0, "GPUs", "", refused == Some(Amount::Gpus)));
     }
     amounts = amounts
-        .child(amount(form, 1, "CPU cores", ""))
-        .child(amount(form, 2, "Memory", "GB"))
-        .child(amount(form, 3, "Time limit", "minutes"));
+        .child(amount(
+            form,
+            1,
+            "CPU cores",
+            "",
+            refused == Some(Amount::Cores),
+        ))
+        .child(amount(
+            form,
+            2,
+            "Memory",
+            "GB",
+            refused == Some(Amount::Memory),
+        ))
+        .child(amount(
+            form,
+            3,
+            "Time limit",
+            "hours",
+            refused == Some(Amount::Time),
+        ));
     let limit = match partition.and_then(|p| p.max_minutes.map(|max| (p, max))) {
         Some((p, max)) => format!(
-            "Slurm stops the job when its time limit runs out. Partition {} allows up to {}.",
+            "Slurm stops the job when its time limit runs out. The {} partition allows up to {}.",
             p.name,
             duration(max)
         ),
@@ -367,7 +411,11 @@ fn device_kind(p: &Partition, gpu: bool) -> El {
     col()
         .w_full()
         .gap(8.)
-        .child(strong(format!("CPU or GPU on {name}"), 13., ink()))
+        .child(strong(
+            format!("Processors on the {name} partition"),
+            13.,
+            ink(),
+        ))
         .child(
             row()
                 .key("job-device")
@@ -397,23 +445,33 @@ fn device_kind(p: &Partition, gpu: bool) -> El {
         )
 }
 
-fn amount(form: &ResourceForm, index: usize, title: &str, unit: &str) -> El {
-    field(
-        &format!("resource-{index}"),
-        &form.fields[index],
-        title,
-        unit,
-        move |s| &mut s.resources.editor.fields[index],
-    )
-    .grow(1.)
-    .min_w(0.)
+/// One amount of the request; the one the partition refuses has its label and border in the
+/// error colour, as an invalid setting does.
+fn amount(form: &ResourceForm, index: usize, title: &str, unit: &str, refused: bool) -> El {
+    let key = format!("resource-{index}");
+    fn edit(index: usize) -> impl for<'a> Fn(&'a mut AppState) -> &'a mut rune::TextEdit {
+        move |s| &mut s.resources.editor.fields[index]
+    }
+    if !refused {
+        return field(&key, &form.fields[index], title, unit, edit(index))
+            .grow(1.)
+            .min_w(0.);
+    }
+    col()
+        .key(format!("{key}-refused"))
+        .grow(1.)
+        .min_w(0.)
+        .min_h(57.)
+        .gap(7.)
+        .child(label(title, 11., error()).wrap())
+        .child(input(&key, &form.fields[index], title, unit, edit(index)).border(1.5, error()))
 }
 
 fn device_choices(form: &ResourceForm, devices: &[String]) -> El {
     let mut rows = vec![forms::radio_line(
         "device-auto",
         "Automatic",
-        "This computer chooses the GPU",
+        "TomoJAX uses the computer's GPUs",
         form.device.is_none(),
         true,
         |s, _| s.resources.editor.device = None,

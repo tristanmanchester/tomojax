@@ -3,6 +3,7 @@ mod accept;
 pub(super) mod login;
 mod project_dialog;
 mod setup;
+mod transfer;
 use super::*;
 use crate::protocol::Listing;
 use rune::{FileDialogOptions, TextEdit, Tx};
@@ -52,6 +53,8 @@ pub(crate) struct FilePanel {
     /// Where Install matching TomoJAX puts the environment on the first host.
     pub install_into: TextEdit,
     pub advanced: bool,
+    /// Remove was pressed once in the editor; the second press forgets the connection.
+    pub removing: bool,
     pub setup: Option<ConnectionAttempt>,
     pub review: Option<HostReview>,
     pub login_needed: Option<SetupTarget>,
@@ -61,9 +64,12 @@ pub(crate) struct FilePanel {
     pub path: TextEdit,
     pub listing: Option<Listing>,
     pub selected: Option<(WorkerPath, u64)>,
+    /// The files picked to add as scans, in the order picked; each click adds or drops one.
+    pub picked: Vec<WorkerPath>,
     /// The members of the selected HDF5 file that could not be opened, each with why.
     pub unreadable: Option<(WorkerPath, std::collections::BTreeMap<String, String>)>,
-    pub transfer: Option<Result<String, String>>,
+    /// How the last copy between the computers went, with the file it made on this computer.
+    pub transfer: Option<Result<(String, Option<PathBuf>), String>>,
     pub loading: bool,
     pub first_scan: Option<(WorkerPath, bool)>,
     /// A browse asked for before the project's results folder was usable: it opens once it is.
@@ -71,6 +77,14 @@ pub(crate) struct FilePanel {
     revision: u64,
     /// The path field's text when the listing on its way was asked for.
     asked: String,
+}
+
+/// Where a copy between the computers landed.
+pub(crate) enum Copied {
+    /// A folder on the data computer.
+    There(WorkerPath),
+    /// A file on this computer.
+    Here(PathBuf),
 }
 
 pub(crate) struct SetupTarget {
@@ -83,6 +97,10 @@ pub(crate) struct ConnectionAttempt {
     pub task: SetupTask,
     pub progress: String,
     pub target: SetupTarget,
+    /// When the step began, so a long wait shows it is still going.
+    pub started: std::time::Instant,
+    /// The whole seconds last drawn, so the screen redraws once a second.
+    pub shown_seconds: u64,
 }
 
 pub(crate) struct HostReview {
@@ -106,6 +124,7 @@ impl Default for FilePanel {
             gateway: Default::default(),
             install_into: Default::default(),
             advanced: false,
+            removing: false,
             setup: None,
             review: None,
             login_needed: None,
@@ -115,6 +134,7 @@ impl Default for FilePanel {
             path: Default::default(),
             listing: None,
             selected: None,
+            picked: Vec::new(),
             unreadable: None,
             transfer: None,
             loading: false,
@@ -140,6 +160,7 @@ impl FilePanel {
         self.transfer = None;
         self.listing = None;
         self.selected = None;
+        self.picked.clear();
         self.loading = false;
         self.revision += 1;
     }
@@ -152,7 +173,8 @@ pub(super) enum FileReply {
         Result<std::collections::BTreeMap<String, String>, String>,
     ),
     Claimed(WorkerPath, Result<WorkerPath, String>),
-    Transferred(Result<(String, Option<WorkerPath>), String>),
+    /// What was copied, the folder it went to on the data computer, or the file on this one.
+    Transferred(Result<(String, Copied), String>),
     Series(String, bool, Result<super::series::Discovery, String>),
     Imported(Result<Vec<(PathBuf, bool)>, String>),
 }
@@ -172,10 +194,16 @@ pub enum Action {
     Connections(bool),
     NewConnection,
     CreateProject,
+    /// Pick the new project's results folder on this computer with the system's folder dialog.
+    ChooseProjectFolder,
     Setup(SetupAction),
     Choose(Option<String>),
     Edit(Option<String>),
     Save,
+    /// Open this computer's file manager at a file Studio copied here.
+    ShowLocal(PathBuf),
+    /// Forget the connection being edited: the first press asks, `true` confirms.
+    Remove(bool),
     Close,
     Login,
     AnswerSsh,
@@ -302,6 +330,7 @@ impl AppState {
         self.files.loading = true;
         self.files.selected = None;
         if !append {
+            self.files.picked.clear();
             self.files.listing = None;
         }
         self.spawn_local(None, move |_| {
@@ -313,6 +342,15 @@ impl AppState {
     fn select_file(&mut self, path: WorkerPath, size: u64) {
         self.files.selected = Some((path.clone(), size));
         self.files.unreadable = None;
+        // Adding scans takes several: a click picks a file, a second click drops it.
+        if matches!(self.files.panel, Panel::Browser(Purpose::Import)) {
+            if let Some(at) = self.files.picked.iter().position(|p| *p == path) {
+                self.files.picked.remove(at);
+                self.files.selected = None;
+                return;
+            }
+            self.files.picked.push(path.clone());
+        }
         let adding = matches!(
             self.files.panel,
             Panel::Browser(Purpose::FirstScan | Purpose::Import)
@@ -390,30 +428,7 @@ impl AppState {
                 }
                 return;
             }
-            FileReply::Claimed(parent, result) => {
-                self.files.loading = false;
-                if let Err(error) = result {
-                    self.results_problem = Some(error.clone());
-                    self.report(conditions::Condition::ResultsFolder, error);
-                    return;
-                }
-                result.and_then(|path| {
-                    let project = self.project.as_mut().ok_or("No project")?;
-                    project.document.results = Some(path);
-                    project.document.requested_results = None;
-                    project.changed()?;
-                    project.flush()?;
-                    self.preferences
-                        .results_folders
-                        .insert(self.machine().to_owned(), parent);
-                    self.files.close_browser();
-                    self.verified(Ok(()));
-                    if let Some((scan, folder)) = self.files.first_scan.take() {
-                        self.import_selected(vec![(scan.lexical().into(), folder)]);
-                    }
-                    self.preferences.save()
-                })
-            }
+            FileReply::Claimed(parent, result) => self.results_claimed(parent, result),
             FileReply::Transferred(Err(error)) => {
                 if matches!(self.files.panel, Panel::Browser(_)) {
                     self.files.transfer = Some(Err(error));
@@ -422,9 +437,13 @@ impl AppState {
                 }
                 return;
             }
-            FileReply::Transferred(result) => result.and_then(|(message, uploaded_to)| {
+            FileReply::Transferred(result) => result.and_then(|(message, copied)| {
                 self.model.status = message.clone();
-                self.files.transfer = Some(Ok(message));
+                let (uploaded_to, local) = match copied {
+                    Copied::There(folder) => (Some(folder), None),
+                    Copied::Here(file) => (None, Some(file)),
+                };
+                self.files.transfer = Some(Ok((message, local)));
                 if let Some(folder) = uploaded_to
                     && self
                         .files
@@ -477,7 +496,12 @@ impl AppState {
                 }
             }
             Action::CreateProject if self.files.editing_project => self.save_project_settings()?,
-            Action::CreateProject => self.create_from_dialog()?,
+            Action::ChooseProjectFolder => Self::choose_project_folder(tx),
+            Action::CreateProject => {
+                self.create_from_dialog()?;
+                // A new project's first step is adding a scan; focus waits on that button.
+                tx.focus_when_shown("start-import-files", true);
+            }
             Action::Choose(connection) => {
                 if let Some(name) = &connection
                     && self.files.creating
@@ -506,21 +530,15 @@ impl AppState {
                 tx.focus_when_shown("host", true);
             }
             Action::Save => self.save_connection(tx)?,
+            Action::ShowLocal(file) => tx.reveal_path(&file).map_err(|e| e.to_string())?,
+            Action::Remove(false) => self.files.removing = !self.files.removing,
+            Action::Remove(true) => self.remove_connection(tx)?,
             Action::Retry => {
                 if let Some(owner) = self.engine.owner_mut() {
                     owner.retry_now();
                 }
             }
-            Action::SetUpTomojax => {
-                let name = self
-                    .remote_project()
-                    .ok_or("This project runs on this computer")?
-                    .to_owned();
-                self.file_action(Action::Connections(false), tx)?;
-                self.edit_connection(Some(name))?;
-                let (name, profile) = self.connection_draft()?;
-                self.start_setup(name, profile, SetupStep::Discover, false)?;
-            }
+            Action::SetUpTomojax => self.set_up_tomojax(tx)?,
             Action::AnswerSsh => self.answer_ssh(tx)?,
             Action::Login => {
                 self.file_action(Action::Connections(false), tx)?;
@@ -573,11 +591,31 @@ impl AppState {
         self.file_action(Action::Connections(self.files.creating), tx)
     }
 
+    fn remove_connection(&mut self, tx: &mut Tx) -> Result<(), String> {
+        let name = self.files.editor[0].text.trim().to_owned();
+        let prior = self
+            .files
+            .original
+            .as_ref()
+            .ok_or("Only a saved connection can be removed")?;
+        if self.remote_project() == Some(name.as_str()) {
+            return Err(format!("This project's scans are on {name}, so it stays."));
+        }
+        Profile::remove(&name, prior).map_err(|e| e.to_string())?;
+        self.file_action(Action::Connections(self.files.creating), tx)
+    }
+
     fn choose_connection(&mut self, connection: Option<String>) -> Result<(), String> {
         if self.files.creating {
             if self.files.new_connection != connection {
                 self.files.new_connection = connection;
-                self.files.results_path = TextEdit::new(self.default_results_folder());
+                // A connection's saved folder fills the field; on this computer the field stays
+                // blank and its placeholder follows the project name.
+                self.files.results_path = if self.files.new_connection.is_some() {
+                    TextEdit::new(self.default_results_folder())
+                } else {
+                    TextEdit::default()
+                };
             }
             self.files.panel = Panel::Connections;
         } else if self.data_offline()
@@ -590,135 +628,6 @@ impl AppState {
             self.connection_epoch += 1;
             self.files.close_browser();
             self.select_project_source();
-        }
-        Ok(())
-    }
-
-    pub(super) fn claim_results(
-        &mut self,
-        files: FileReads,
-        path: WorkerPath,
-        name: String,
-        id: String,
-        exact: bool,
-    ) {
-        let cmd = json!({"type":"project_results","action":"claim","parent":path,"name":name,"project":id,"exact":exact});
-        self.files.loading = true;
-        self.spawn_local(None, move |_| {
-            LocalEvent::FilePanel(FileReply::Claimed(
-                path,
-                files.request(cmd).and_then(|reply| match reply {
-                    ResultValue::ProjectResults { path } => Ok(path),
-                    _ => Err("Expected a results folder".into()),
-                }),
-            ))
-        });
-    }
-
-    fn export_to_folder(
-        &mut self,
-        asset: &str,
-        format: &str,
-        name: &str,
-        path: &WorkerPath,
-        folder: bool,
-    ) -> Result<(), String> {
-        if !folder {
-            return Err("Choose a destination folder".into());
-        }
-        let dest = path.join(name).lexical().to_owned();
-        if self.model.active_asset.as_deref() != Some(asset) {
-            return Err("Select the result to export".into());
-        }
-        if self.interchange_format().is_some() {
-            self.ui.export_path = Some(dest);
-        } else {
-            let input = self
-                .project
-                .as_ref()
-                .ok_or("Open a project")?
-                .capture(asset)?;
-            self.queue_export(input, dest, format)?;
-        }
-        Ok(())
-    }
-
-    fn transfer_dialog(&mut self, action: Action, tx: &mut Tx) -> Result<(), String> {
-        let files = self.file_reads().ok_or("Not connected")?;
-        let epoch = self.connection_epoch;
-        if matches!(action, Action::Download) {
-            let (source, size) = self.files.selected.clone().ok_or("Choose a file")?;
-            studio_core::transfer::check_size(size).map_err(|e| e.to_string())?;
-            tx.save_file(
-                FileDialogOptions {
-                    title: "Copy to this computer".into(),
-                    file_name: Some(source.name().into()),
-                    ..Default::default()
-                },
-                move |s: &mut AppState, result, _| {
-                    if epoch != s.connection_epoch {
-                        return;
-                    }
-                    match result {
-                        Ok(Some(dest)) => s.spawn_local(None, move |_| {
-                            LocalEvent::FilePanel(FileReply::Transferred(
-                                files.download(&source, size, &dest).map(|()| {
-                                    (
-                                        format!(
-                                            "Copied {} to this computer: {}",
-                                            source.name(),
-                                            dest.display()
-                                        ),
-                                        None,
-                                    )
-                                }),
-                            ))
-                        }),
-                        Err(e) => s.file_reply(FileReply::Transferred(Err(e.to_string()))),
-                        Ok(None) => {}
-                    }
-                },
-            );
-        } else {
-            let folder = self
-                .files
-                .listing
-                .as_ref()
-                .filter(|list| list.directory && list.writable)
-                .ok_or("Choose a writable folder")?
-                .path
-                .clone();
-            tx.open_file(
-                FileDialogOptions {
-                    title: "Copy from this computer".into(),
-                    ..Default::default()
-                },
-                move |s: &mut AppState, result, _| {
-                    if epoch != s.connection_epoch {
-                        return;
-                    }
-                    match result {
-                        Ok(Some(source)) => s.spawn_local(None, move |_| {
-                            let result = source
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .ok_or("Choose a file with a UTF-8 name".into())
-                                .and_then(|name| {
-                                    let dest = folder.join(name);
-                                    files.upload(&source, &dest).map(|()| {
-                                        (
-                                            format!("Copied {name} from this computer to {folder}"),
-                                            Some(folder.clone()),
-                                        )
-                                    })
-                                });
-                            LocalEvent::FilePanel(FileReply::Transferred(result))
-                        }),
-                        Err(e) => s.file_reply(FileReply::Transferred(Err(e.to_string()))),
-                        Ok(None) => {}
-                    }
-                },
-            );
         }
         Ok(())
     }

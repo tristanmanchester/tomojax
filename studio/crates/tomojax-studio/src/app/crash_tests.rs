@@ -31,7 +31,6 @@ fn killed_studio_reconciles_each_save_boundary() {
             ])
             .env("TOMOJAX_CRASH_PROJECT", &root)
             .env("TOMOJAX_CRASH_BOUNDARY", boundary)
-            .env("TOMOJAX_STUDIO_SETTINGS", temp.path().join("settings.json"))
             .spawn()
             .unwrap();
         let until = Instant::now() + Duration::from_secs(60);

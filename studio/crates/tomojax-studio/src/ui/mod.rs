@@ -15,7 +15,7 @@ pub mod corrections;
 mod export;
 #[cfg(test)]
 mod failure_tests;
-mod files;
+pub(crate) mod files;
 mod format;
 #[cfg(test)]
 mod format_tests;
@@ -36,7 +36,7 @@ mod plane_inspector;
 mod progress;
 pub(crate) mod recipes;
 mod resources;
-mod result;
+pub(crate) mod result;
 pub(crate) mod scans;
 mod series;
 mod shortcuts;
@@ -96,7 +96,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         body = body.child(el().w(1.).h_full().fill(line())).child(
             if let Some(series) = state.active_series() {
                 series::inspector(state, series)
-            } else if state.ui.workspace == Workspace::Scans {
+            } else if state.ui.workspace == Workspace::Scans && !state.stack_question() {
                 scans::read_panel(state)
             } else {
                 inspector::view(state)
@@ -175,9 +175,10 @@ fn main_area(state: &AppState) -> El {
         overview::page(state)
     } else if let Some(series) = state.active_series() {
         series::view(state, series)
-    } else if state.ui.workspace == Workspace::Scans {
+    } else if state.ui.workspace == Workspace::Scans && !state.stack_question() {
         scans::page(state)
     } else {
+        // A TIFF stack waiting for its question shows its images beside it, on every page.
         viewer::workspace(state)
     }
 }
@@ -260,9 +261,8 @@ fn project_tree(state: &AppState) -> El {
         .w_full();
     let grouped = series::grouped(state);
     listing = series::folders(state, listing);
-    if state.model.assets.is_empty() && grouped.is_empty() {
-        listing = listing.child(help("No scans").padding(8.));
-    } else {
+    // An empty project says so in the main area.
+    if !(state.model.assets.is_empty() && grouped.is_empty()) {
         let rows = asset_rows(state);
         if rows.is_empty() {
             listing = listing.child(help("No matching scans or results.").padding(8.));
@@ -684,10 +684,15 @@ fn status_word(asset: &AssetView) -> Option<El> {
     if asset.missing {
         return Some(strong("Missing", 11.5, error()));
     }
-    let (status, progress) = asset.activity?;
+    let ItemActivity {
+        status,
+        progress,
+        reading,
+    } = asset.activity?;
     Some(match status {
         JobStatus::Running => match progress {
             Some(p) => number(format!("{:.0}%", p * 100.), 11.5, forest()),
+            None if reading => strong("Reading", 11.5, forest()),
             None => strong("Running", 11.5, forest()),
         },
         JobStatus::Queued => strong("Queued", 11.5, muted()),

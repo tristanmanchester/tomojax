@@ -535,10 +535,10 @@ const CHOICES: &[(&str, &str, &str)] = &[
     ("interpolation", "linear", "Linear"),
     ("interpolation", "cubic", "Cubic"),
     ("method", "auto", "Automatic"),
-    ("method", "fbp", "FBP (filtered backprojection)"),
+    ("method", "fbp", "FBP"),
     ("method", "fourier", "Fourier"),
     ("method", "cgls", "CGLS"),
-    ("method", "fista", "FISTA (smoothed)"),
+    ("method", "fista", "FISTA"),
     ("method", "spdhg", "SPDHG"),
     ("method", "sirt", "SIRT"),
     ("method", "mlem", "MLEM"),
@@ -557,6 +557,68 @@ const CHOICES: &[(&str, &str, &str)] = &[
     ("dtype", "uint16", "16-bit integer"),
     ("dtype", "uint8", "8-bit integer"),
 ];
+
+/// What each method does, in a line, shown under the chosen one: (field, value, meaning).
+const CHOICE_MEANINGS: &[(&str, &str, &str)] = &[
+    (
+        "method",
+        "auto",
+        "TomoJAX picks the method that suits the scan's geometry.",
+    ),
+    (
+        "method",
+        "fbp",
+        "Filtered backprojection: direct and fast, best with many clean views.",
+    ),
+    (
+        "method",
+        "fourier",
+        "Direct Fourier inversion: the fastest for parallel-beam scans with many views.",
+    ),
+    (
+        "method",
+        "cgls",
+        "Conjugate gradient least squares: an iterative fit that copes with few or uneven views.",
+    ),
+    (
+        "method",
+        "fista",
+        "An iterative fit with a smoothing penalty: less noise and fewer streaks, more time.",
+    ),
+    (
+        "method",
+        "spdhg",
+        "Stochastic primal–dual with a smoothing penalty: works through a block of views at a time.",
+    ),
+    (
+        "method",
+        "sirt",
+        "Simultaneous iterative reconstruction: a steady iterative fit that converges slowly.",
+    ),
+    (
+        "method",
+        "mlem",
+        "Maximum-likelihood fit for photon counts: the volume stays non-negative.",
+    ),
+    (
+        "method",
+        "joint",
+        "Fits the geometry and a working volume together; works on any scan.",
+    ),
+    (
+        "method",
+        "opposite-views",
+        "Finds the centre quickly from pairs of views half a turn apart.",
+    ),
+];
+
+/// What a choice does, in a line, when Studio explains it.
+pub fn choice_meaning(field: &str, value: &str) -> Option<&'static str> {
+    CHOICE_MEANINGS
+        .iter()
+        .find(|(f, v, _)| *f == field && *v == value)
+        .map(|&(.., meaning)| meaning)
+}
 
 /// What a required setting says while it is empty. Each is written whole, so none
 /// splices a label into a sentence.
@@ -601,6 +663,14 @@ pub fn field(definition: &str, name: &str) -> Option<Field> {
         })
 }
 
+/// The number a blank setting stands for, as its help line says it ("Leave blank for 16."),
+/// for settings whose default TomoJAX decides rather than the schema.
+pub fn blank_number(definition: &str, name: &str) -> Option<&'static str> {
+    let help = field(definition, name)?.help;
+    let value = help.split("Leave blank for ").nth(1)?.strip_suffix('.')?;
+    value.parse::<f64>().is_ok().then_some(value)
+}
+
 /// The name a schema choice shows, when it isn't its own value in sentence case.
 pub fn choice(field: &str, value: &str) -> Option<&'static str> {
     CHOICES
@@ -643,6 +713,23 @@ pub fn label(definition: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blank_setting_names_the_number_it_stands_for() {
+        assert_eq!(blank_number("Align", "iterations"), Some("8"));
+        assert_eq!(blank_number("Align", "tolerance"), Some("0.01"));
+        assert_eq!(blank_number("Align", "resolution"), Some("320"));
+        // Words are not a number: those settings keep "Default" and their help line.
+        assert_eq!(blank_number("Reconstruct", "filter"), None);
+        assert_eq!(blank_number("Align", "checkpoint"), None);
+    }
+
+    #[test]
+    fn every_method_choice_says_what_it_does() {
+        for (value, _) in choices("method") {
+            assert!(choice_meaning("method", value).is_some(), "{value}");
+        }
+    }
 
     /// The ring fit's grouping of views is not a choice of which views to keep.
     #[test]

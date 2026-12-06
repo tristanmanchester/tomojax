@@ -17,6 +17,9 @@ test -n "${SSH_ASKPASS:-}" || exit 255
 if test "$TOMOJAX_LOGIN_HOP" = 1; then
     if test "$TOMOJAX_CONNECTION_SCENE" = prompt-changed; then
         echo 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!' >&2
+        echo 'The fingerprint for the ED25519 key sent by the remote host is' >&2
+        echo 'SHA256:Xq3d0wW1vU8tJk7mR2bN9cF4hL6pS5aZ1eY0oT3iK8g.' >&2
+        echo "  ssh-keygen -f '$HOME/.ssh/known_hosts' -R 'gateway.example'" >&2
         exit 255
     fi
     answer=$("$SSH_ASKPASS" "The authenticity of host 'gateway.example' can't be established.
@@ -93,7 +96,7 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
         if let Some(reason) = &rt.state.files.error {
             assert_eq!(scene, "prompt-changed", "{reason}");
             assert!(
-                reason.starts_with(GATEWAY) && reason.contains("host key has changed"),
+                reason.starts_with(GATEWAY) && reason.contains("different key than before"),
                 "{reason}"
             );
             assert!(!reason.contains("WARNING") && rt.state.files.prompt.is_none());
@@ -114,7 +117,7 @@ pub(super) fn exercise(mut state: AppState, tx: &mut Tx, root: &Path, scene: &st
             assert!(
                 rt.elements()
                     .iter()
-                    .any(|e| e.key.as_deref() == Some("ssh-cancel")
+                    .any(|e| e.key.as_deref() == Some("close-files")
                         && e.focus_visible
                         && e.focused)
             );

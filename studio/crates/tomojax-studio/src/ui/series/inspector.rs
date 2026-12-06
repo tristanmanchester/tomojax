@@ -97,7 +97,14 @@ fn selection(
         .key("series-selection")
         .gap(10.)
         .w_full()
-        .child(strong(title, 13., ink()))
+        .child(
+            row()
+                .gap(4.)
+                .items_center()
+                .w_full()
+                .child(strong(title, 13., ink()).grow(1.).min_w(0.))
+                .children((state.series.reviewing && review.len() > 1).then(review_steps)),
+        )
         .child(facts)
         .child(button("series-pin", &pin_title, false, can_pin, decide("pin")).w_full())
         .child(
@@ -134,6 +141,26 @@ fn selection(
         );
     }
     body
+}
+
+/// Back and forward through the scans that need a look.
+fn review_steps() -> El {
+    row()
+        .gap(2.)
+        .child(icon_button(
+            "review-previous",
+            "Previous scan that needs a look",
+            Icon::Left,
+            true,
+            |s, _| s.review_step(false),
+        ))
+        .child(icon_button(
+            "review-next",
+            "Next scan that needs a look",
+            Icon::Right,
+            true,
+            |s, _| s.review_step(true),
+        ))
 }
 
 /// The recipe every scan of the series runs; the project's first until one is picked.

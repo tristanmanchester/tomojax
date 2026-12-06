@@ -99,31 +99,40 @@ pub fn view(state: &AppState, narrow: bool, leading: f32) -> El {
             .help("Ask your own Claude Code or Codex about what this page shows"),
         );
     }
-    if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
+    if state.model.project.is_some() {
+        // On the Activity page the button stays, marked as where you are.
+        let here = state.ui.workspace == Workspace::Jobs;
         let title = activity_title(state);
-        bar = bar
-            .child(
-                quiet_button(
-                    "toggle-jobs",
-                    &title,
-                    state.ui.activity.is_open(),
-                    |s, _| {
-                        if s.ui.activity.is_open() {
-                            s.ui.activity.close();
-                        } else {
-                            s.show_activity();
-                        }
-                    },
-                )
-                .label("Activity"),
-            )
-            .child(icon_button(
-                "toggle-inspector",
-                "Inspector",
-                Icon::Inspector,
-                true,
-                |s, _| s.ui.inspector_open = !s.ui.inspector_open,
-            ));
+        let button = quiet_button(
+            "toggle-jobs",
+            &title,
+            here || state.ui.activity.is_open(),
+            move |s, _| {
+                if here {
+                    return;
+                }
+                if s.ui.activity.is_open() {
+                    s.ui.activity.close();
+                } else {
+                    s.show_activity();
+                }
+            },
+        )
+        .label("Activity");
+        bar = bar.child(if here {
+            button.current(rune::Current::Page)
+        } else {
+            button
+        });
+    }
+    if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
+        bar = bar.child(icon_button(
+            "toggle-inspector",
+            "Inspector",
+            Icon::Inspector,
+            true,
+            |s, _| s.ui.inspector_open = !s.ui.inspector_open,
+        ));
     }
     bar
 }
@@ -246,9 +255,8 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
         .focusable(true)
         .expanded(open)
         .h(28.)
-        // As wide whatever it says, so the workspaces beside it stay put as the device
-        // and the connection's state come and go.
-        .w(if narrow { 150. } else { 320. })
+        .min_w(0.)
+        .shrink()
         .pl(10.)
         .pr(8.)
         .gap(7.)
@@ -272,7 +280,12 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
                 .help(detail),
         );
     }
-    chip.child(spacer()).child(icon(Icon::Down, 13., muted()))
+    // The chip is as wide as what it says, in a slot as wide whatever it says, so the
+    // workspaces beside it stay put as the device and the connection's state come and go.
+    row()
+        .w(if narrow { 150. } else { 320. })
+        .items_center()
+        .child(chip.child(icon(Icon::Down, 13., muted())))
 }
 
 /// "Activity", with how many jobs run and how many wait in the queue.
@@ -294,8 +307,9 @@ fn activity_title(state: &AppState) -> String {
     }
 }
 
-/// The chip's colour, and whether the connection needs the user.
-fn location_tone(state: &AppState) -> (Color, bool) {
+/// The chip's colour, and whether the connection needs the user. The Connections row uses the
+/// same colour, so the two never disagree.
+pub(crate) fn location_tone(state: &AppState) -> (Color, bool) {
     match state.connection_state() {
         None => (forest(), false),
         Some(State::Connected(_)) if state.results_folder_needed().is_some() => (warning(), true),
@@ -310,7 +324,9 @@ fn location_tone(state: &AppState) -> (Color, bool) {
 /// A few words after the machine's name: what still needs doing, else what the session runs on.
 fn location_detail(state: &AppState) -> Option<String> {
     match state.connection_state() {
-        Some(State::LoginNeeded) => return Some("log in needed".into()),
+        Some(State::Connecting) => return Some("connecting".into()),
+        Some(State::LoggingIn) => return Some("logging in".into()),
+        Some(State::LoginNeeded) => return Some("login needed".into()),
         Some(State::Blocked) => return Some("can't connect".into()),
         Some(State::WrongTomojax) => {
             return Some(format!("needs TomoJAX {}", studio_core::TOMOJAX_VERSION));
@@ -329,8 +345,10 @@ fn location_detail(state: &AppState) -> Option<String> {
     match state.session_waiting() {
         Some(SessionWait::Restarting) => return Some("restarting session".into()),
         Some(SessionWait::Queued(_)) => return Some("session queued".into()),
-        Some(SessionWait::Starting) => return Some("starting".into()),
-        Some(SessionWait::Stopped | SessionWait::Idle) => return Some("no session".into()),
+        Some(SessionWait::Starting) => return Some("starting session".into()),
+        // The next run that needs a session starts one, so none yet is not a fault.
+        Some(SessionWait::Idle) => return Some("ready".into()),
+        Some(SessionWait::Stopped) => return Some("session stopped".into()),
         Some(SessionWait::Failed(_)) => return Some("session did not start".into()),
         None => {}
     }
@@ -551,31 +569,18 @@ pub fn location_menu(state: &AppState) -> El {
 
 /// The one thing the connection needs before the project can use its data, as a button.
 fn needed_action(state: &AppState) -> Option<El> {
-    let (key, title, action) = match state.connection_state()? {
-        State::LoginNeeded => ("location-login", "Log in…", Action::Login),
-        State::WrongTomojax => ("location-tomojax", "Set up TomoJAX…", Action::SetUpTomojax),
-        State::Blocked | State::Waiting(_) | State::Closed => {
-            ("location-retry", "Retry now", Action::Retry)
-        }
-        State::Connected(_)
-            if matches!(
-                state.results_folder_needed(),
-                Some(ResultsFolder::Choose | ResultsFolder::Unusable)
-            ) =>
-        {
-            (
-                "location-results",
-                "Choose results folder…",
-                Action::Browse(Purpose::Results),
-            )
-        }
-        _ => return None,
-    };
+    let (key, title, action) = super::files::next_step(state)?;
     Some(
-        button(key, title, true, true, move |s, tx| {
-            s.ui.choice_menu = None;
-            s.dispatch(UiAction::Files(action.clone()), tx)
-        })
+        button(
+            &format!("location-{key}"),
+            title,
+            true,
+            true,
+            move |s, tx| {
+                s.ui.choice_menu = None;
+                s.dispatch(UiAction::Files(action.clone()), tx)
+            },
+        )
         .w_full(),
     )
 }

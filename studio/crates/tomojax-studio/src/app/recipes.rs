@@ -26,6 +26,18 @@ pub struct RecipeEditor {
     pub varying: Option<(String, String, String)>,
     /// The values typed for the setting being varied.
     pub vary_values: rune::TextEdit,
+    /// The last removal, until the next edit: Undo puts it back.
+    pub removed: Option<Removed>,
+}
+
+/// What a removal took away, kept whole so Undo restores it exactly: the project's recipes
+/// and which recipe each scan picked, as they were before.
+pub struct Removed {
+    /// What was removed, in a sentence.
+    pub words: String,
+    recipes: Vec<Recipe>,
+    picks: Vec<(String, Option<String>)>,
+    shown: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +70,8 @@ pub enum RecipeAction {
     /// Leave a combination out of runs, or bring it back; by way ids.
     LeaveOut(Vec<String>, bool),
     ToggleAdding,
+    /// Put back what the last removal took away.
+    Undo,
 }
 
 impl AppState {
@@ -100,7 +114,36 @@ impl AppState {
     }
 
     pub(crate) fn recipe_edit(&mut self, action: RecipeAction) -> Result<(), String> {
+        let removal = self.removal(&action);
+        let looking = matches!(
+            action,
+            RecipeAction::Show(_) | RecipeAction::Open(_) | RecipeAction::ToggleAdding
+        );
+        self.apply_recipe_edit(action)?;
+        // Any other edit keeps the removal: Undo would otherwise undo that edit too.
+        if !looking {
+            self.ui.recipe.removed = removal;
+        }
+        Ok(())
+    }
+
+    /// Put back the project's recipes and the scans' picks as they were before the last removal.
+    fn undo_removal(&mut self) -> Result<(), String> {
+        let removed = self.ui.recipe.removed.take().ok_or("Nothing to undo")?;
+        let project = self.project.as_mut().ok_or("Open a project")?;
+        project.document.recipes = removed.recipes;
+        for (id, pick) in removed.picks {
+            if let Some(asset) = project.document.asset_mut(&id) {
+                asset.recipe = pick;
+            }
+        }
+        self.show_recipe(removed.shown);
+        Ok(())
+    }
+
+    fn apply_recipe_edit(&mut self, action: RecipeAction) -> Result<(), String> {
         match action {
+            RecipeAction::Undo => self.undo_removal()?,
             RecipeAction::Show(id) => self.show_recipe(Some(id)),
             RecipeAction::New => {
                 let mut recipe = Recipe::usual();
@@ -258,6 +301,37 @@ impl AppState {
             _ => {}
         }
         Ok(())
+    }
+
+    /// What `action` would remove, kept so Undo can put it back, when it removes something.
+    fn removal(&self, action: &RecipeAction) -> Option<Removed> {
+        let recipe = self.shown_recipe()?;
+        let words = match action {
+            RecipeAction::Remove(step) => Some(format!(
+                "Removed the {} step.",
+                super::scans::step_title(&recipe.step(step)?.operation)
+            )),
+            RecipeAction::RemoveWay(step, way) => {
+                let step = recipe.step(step)?;
+                // A step's last way stays; removing it is refused, so nothing is kept.
+                (step.ways.len() > 1).then_some(())?;
+                let way = step.ways.iter().find(|w| &w.id == way)?;
+                Some(format!("Removed the way {}.", way.name))
+            }
+            RecipeAction::Delete => Some(format!("Deleted the recipe {}.", recipe.name)),
+            _ => None,
+        }?;
+        let document = &self.project.as_ref()?.document;
+        Some(Removed {
+            words,
+            recipes: document.recipes.clone(),
+            picks: document
+                .assets
+                .iter()
+                .map(|a| (a.id.clone(), a.recipe.clone()))
+                .collect(),
+            shown: self.ui.recipe.shown.clone(),
+        })
     }
 
     fn show_recipe(&mut self, id: Option<String>) {
@@ -455,7 +529,7 @@ impl AppState {
             .unwrap_or(Value::Null)
     }
 
-    /// The steps a recipe can add, from the worker's catalogue: flats and darks,
+    /// The steps the shown recipe can still add, from the worker's catalogue: flats and darks,
     /// corrections by type, then the rest.
     pub(crate) fn step_catalogue(&self) -> Vec<String> {
         let mut operations = vec![FLAT_DARK.to_owned()];
@@ -468,6 +542,10 @@ impl AppState {
             operations.extend(kinds.keys().map(|k| format!("{CORRECTION}{k}")));
         }
         operations.extend(["align", "reconstruct", "export"].map(str::to_owned));
+        // A recipe does each operation once; its ways hold the variations.
+        if let Some(recipe) = self.shown_recipe() {
+            operations.retain(|o| !recipe.steps.iter().any(|s| &s.operation == o));
+        }
         operations
     }
 }

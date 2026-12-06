@@ -249,9 +249,9 @@ fn data_host_platform_and_upload_errors_reach_the_client_before_startup() {
     let detail = String::from_utf8(upload.stderr).unwrap();
     assert_eq!(upload.status.code(), Some(5));
     assert!(
-        detail.contains("Copying Studio's helper program on workstation failed")
-            && detail.contains("Disk quota exceeded")
-            && detail.contains("free space"),
+        detail.contains("Studio couldn't copy its helper program to workstation")
+            && detail.contains("disk quota exceeded")
+            && detail.contains("Free space"),
         "{detail}"
     );
     assert_eq!(

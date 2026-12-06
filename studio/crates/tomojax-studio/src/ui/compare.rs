@@ -196,11 +196,14 @@ fn toolbar(state: &AppState) -> El {
         )
     })
     .collect();
+    // A narrow window wraps the zoom controls onto a second line rather than cut them off.
     let mut bar = row()
-        .h(42.)
+        .min_h(42.)
         .w_full()
         .px(14.)
-        .gap(12.)
+        .py(4.)
+        .gaps(4., 12.)
+        .flex_wrap()
         .items_center()
         .fill(canvas_bg())
         .child(canvas_segments(planes))

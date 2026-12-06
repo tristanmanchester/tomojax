@@ -40,6 +40,12 @@ impl AppState {
             .find_map(|j| j.found.column)
     }
 
+    /// The detector column the scan's next run will most likely find its centre at: the one
+    /// pinned, else the one its latest alignment found.
+    pub(crate) fn known_centre(&self, scan: &Asset) -> Option<f64> {
+        pinned_column(scan).or_else(|| self.found_centre(scan))
+    }
+
     /// Make `column` the scan's centre of rotation, which its runs then do not fit; `None`
     /// lets runs fit it again.
     pub(super) fn pin_centre(&mut self, column: Option<f64>) -> Result<(), String> {
@@ -162,17 +168,17 @@ pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
     else {
         // A file not read yet is read as the run opens it, and TomoJAX takes what it records.
         return records_no_geometry(scan).then_some(
-            "Choose the scan's geometry under What was read. Its file does not record one, and aligning and reconstructing need it.",
+            "Choose the scan's geometry under Geometry in What was read. Its file does not record one, and aligning and reconstructing need it.",
         );
     };
     let declared =
         |key: &str| !geometry[key].is_null() || !scan.open_parameters["geometry"][key].is_null();
     match kind {
         "lamino" if !declared("tilt") => {
-            Some("Enter the laminography tilt under What was read to run this scan.")
+            Some("Enter the laminography tilt under Geometry in What was read to run this scan.")
         }
         "cone" if !declared("source_to_axis") || !declared("source_to_detector") => {
-            Some("Enter the source distances under What was read to run this scan.")
+            Some("Enter the source distances under Geometry in What was read to run this scan.")
         }
         _ => None,
     }

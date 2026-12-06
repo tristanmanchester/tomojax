@@ -330,7 +330,7 @@ fn plot(
 }
 
 /// Finished, running, waiting and flagged scans over one bar.
-fn status_card(state: &AppState, series: &Series, progress: &Progress) -> El {
+fn status_card(series: &Series, progress: &Progress) -> El {
     let mut counts = row().gap(16.).items_end();
     for (n, title, tone) in [
         (progress.done, "Done", forest()),
@@ -351,17 +351,6 @@ fn status_card(state: &AppState, series: &Series, progress: &Progress) -> El {
                 ),
         );
     }
-    let at_once = if state.launcher() == Some("slurm") {
-        series.concurrency.get()
-    } else {
-        1
-    };
-    let note = format!(
-        "{} {} at a time{}",
-        at_once,
-        if at_once == 1 { "scan" } else { "scans" },
-        if series.paused { " · paused" } else { "" }
-    );
     col()
         .key("series-progress")
         .grow(1.)
@@ -373,8 +362,12 @@ fn status_card(state: &AppState, series: &Series, progress: &Progress) -> El {
         .border(1., line())
         .child(counts)
         .child(progress.bar(5.))
-        .child(spacer())
-        .child(label(note, 11., muted()))
+        // How many run at once is set in the inspector's footer, beside Run.
+        .children(
+            series
+                .paused
+                .then(|| label("Paused", 11., muted()).key("series-paused")),
+        )
 }
 
 /// The scan's middle slice or sinogram, with the reason it needs a look over it.
@@ -519,7 +512,7 @@ fn sheet_tools(state: &AppState, pages: usize) -> El {
             .child(icon_button(
                 "series-prev",
                 "Previous page",
-                Icon::Undo,
+                Icon::Left,
                 page > 0,
                 |s, _| s.series.page = s.series.page.saturating_sub(1),
             ))
@@ -629,7 +622,7 @@ pub(super) fn view(state: &AppState, series: &Series) -> El {
                 .gap(12.)
                 .w_full()
                 .items_stretch()
-                .child(status_card(state, series, &progress))
+                .child(status_card(series, &progress))
                 .child(chart(state, series, &runs, &review)),
         );
     if state.series.reviewing {
@@ -707,6 +700,42 @@ mod tests {
         }
         project.document.runs.push(run);
         project.document.jobs.push(job);
+    }
+
+    #[test]
+    fn the_review_steps_through_the_scans_that_need_a_look_and_round() {
+        let (_dir, mut state) = project_state();
+        let mut series = Series::new("/beamline/scans".into(), None);
+        let mut scans = vec![];
+        for i in 0..6 {
+            let mut asset = Asset::input(format!("/data/{i}.nxs").into(), false);
+            asset.kind = "scan".into();
+            series.members.push(Member {
+                scan: asset.id.clone(),
+                ..Default::default()
+            });
+            scans.push(asset.id.clone());
+            state.project.as_mut().unwrap().document.assets.push(asset);
+        }
+        for (scan, column) in scans.iter().zip([20., 26., 20., 14., 20., 20.]) {
+            ran(&mut state, scan, column);
+            let project = state.project.as_mut().unwrap();
+            project.document.jobs.last_mut().unwrap().series = Some(series.id.clone());
+        }
+        let key = series.id.clone();
+        state.project.as_mut().unwrap().document.series.push(series);
+        let mut ui = runtime(state, (1440., 1000.));
+        click(&mut ui, &key);
+        click(&mut ui, "series-review");
+        assert_eq!(ui.state.series.anchor, 1);
+        for (button, anchor) in [
+            ("review-next", 3),
+            ("review-next", 1),
+            ("review-previous", 3),
+        ] {
+            click(&mut ui, button);
+            assert_eq!(ui.state.series.anchor, anchor, "after {button}");
+        }
     }
 
     #[test]

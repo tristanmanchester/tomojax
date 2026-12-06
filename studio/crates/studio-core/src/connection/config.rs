@@ -127,6 +127,28 @@ impl Profile {
             ));
         }
         entry.validate()?;
+        let table = toml::to_string(entry)
+            .map_err(|e| Failure::blocked(e.to_string()))?
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| Failure::blocked(e.to_string()))?
+            .into_table();
+        Self::edit(name, prior, |doc| {
+            doc[name] = toml_edit::Item::Table(table);
+        })
+    }
+
+    /// Forget one entry, under the same lock and staleness check as saving it.
+    pub fn remove(name: &str, prior: &Profile) -> Result<(), Failure> {
+        Self::edit(name, Some(prior), |doc| {
+            doc.remove(name);
+        })
+    }
+
+    fn edit(
+        name: &str,
+        prior: Option<&Profile>,
+        change: impl FnOnce(&mut toml_edit::DocumentMut),
+    ) -> Result<(), Failure> {
         let path = Self::config_path()?;
         let parent = path
             .parent()
@@ -154,12 +176,7 @@ impl Profile {
                 "This connection has changed. Reopen it before saving.",
             ));
         }
-        let table = toml::to_string(entry)
-            .map_err(|e| Failure::blocked(e.to_string()))?
-            .parse::<toml_edit::DocumentMut>()
-            .map_err(|e| Failure::blocked(e.to_string()))?
-            .into_table();
-        doc[name] = toml_edit::Item::Table(table);
+        change(&mut doc);
         let text = doc.to_string();
         let mut stage = tempfile::NamedTempFile::new_in(parent)?;
         stage.write_all(text.as_bytes())?;

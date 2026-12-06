@@ -90,7 +90,7 @@ fn list(state: &AppState) -> El {
     }
     col()
         .key("recipes-sidebar")
-        .w(228.)
+        .w(256.)
         .h_full()
         .min_h(0.)
         .fill(paper())
@@ -195,6 +195,9 @@ fn editor(state: &AppState, recipe: &Recipe) -> El {
                     act(RecipeAction::Delete),
                 )),
         );
+    if let Some(removed) = &state.ui.recipe.removed {
+        body = body.child(removed_bar(removed));
+    }
     for (index, step) in recipe.steps.iter().enumerate() {
         let open = state.ui.recipe.open_step.as_deref() == Some(step.id.as_str());
         body = body.child(step_row(state, recipe, index, step, open));
@@ -207,6 +210,29 @@ fn editor(state: &AppState, recipe: &Recipe) -> El {
             stick_bottom: false,
         })
         .child(body)
+}
+
+/// What the last edit removed, with Undo until the next edit.
+fn removed_bar(removed: &crate::app::recipes::Removed) -> El {
+    row()
+        .key("recipe-removed")
+        .role("status")
+        .gap(10.)
+        .items_center()
+        .w_full()
+        .px(12.)
+        .py(6.)
+        .radius(8.)
+        .fill(panel())
+        .child(icon(Icon::Undo, 14., muted()))
+        .child(label(&removed.words, 12.5, ink()).grow(1.).min_w(0.).wrap())
+        .child(action_button(
+            "undo-removal",
+            "Undo",
+            false,
+            true,
+            act(RecipeAction::Undo),
+        ))
 }
 
 /// One step: its switch, title, what it does, its ways, Keep output, and moving it.
@@ -346,6 +372,10 @@ fn settings_words(operation: &str, way: &Way) -> String {
 
 /// Add a step from the worker's catalogue.
 fn adding(state: &AppState) -> El {
+    let catalogue = state.step_catalogue();
+    if catalogue.is_empty() {
+        return help("The recipe has every step Studio offers.");
+    }
     let mut body = col().key("adding-steps").gap(8.).w_full().child(
         action_button_icon(
             "add-step",
@@ -364,7 +394,7 @@ fn adding(state: &AppState) -> El {
             .gap(6.)
             .flex_wrap()
             .w_full();
-        for operation in state.step_catalogue() {
+        for operation in catalogue {
             let title = operation_title(&operation);
             menu = menu.child(chip(
                 &format!("add-{operation}"),

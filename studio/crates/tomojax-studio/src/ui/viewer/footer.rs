@@ -38,34 +38,38 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
     } else {
         0.
     };
-    let caption = if state.ui.workspace == Workspace::Compare {
-        state
-            .model
-            .comparison_planes
-            .iter()
-            .flatten()
-            .next()
-            .map_or("", |p| p.quality.as_str())
+    let plane = if state.ui.workspace == Workspace::Compare {
+        state.model.comparison_planes.iter().flatten().next()
     } else {
-        info.map_or("", |p| p.quality.as_str())
+        info
     };
+    // A side pane is too narrow for what the values are; the main pane leads with it.
+    let caption = plane.map_or_else(String::new, |p| match p.domain.as_str() {
+        domain if main && !domain.is_empty() => format!("{domain} · {}", p.quality),
+        _ => p.quality.clone(),
+    });
     // With no image yet the slider keeps its place but shows nothing to read.
     let shown = if count > 0 { 1. } else { 0. };
     // A raw scan's frames hold its flats and darks among the projections, so its slider
-    // counts frames, not projections.
-    let raw = kind == PlaneKind::Projection
-        && state.ui.workspace != Workspace::Compare
-        && state
-            .model
-            .active_asset
-            .as_ref()
-            .and_then(|id| state.project.as_ref()?.document.asset(id))
-            .is_some_and(|a| a.kind == "frames");
+    // says which kind of frame is showing and counts within that kind.
+    let raw = (kind == PlaneKind::Projection && state.ui.workspace != Workspace::Compare)
+        .then(|| {
+            state
+                .model
+                .active_asset
+                .as_ref()
+                .and_then(|id| state.project.as_ref()?.document.asset(id))
+        })
+        .flatten()
+        .filter(|a| a.kind == "frames");
     let place = if count > 0 { index + 1 } else { 0 };
-    let counter = if raw {
-        format!("frame {place} / {count}")
-    } else {
-        format!("{place} / {count}")
+    let counter = match raw {
+        Some(asset) => frame_role(&asset.inspection["flats_darks"]["frame_runs"], index)
+            .map_or_else(
+                || format!("Frame {place} / {count}"),
+                |(role, n, total)| format!("{role} {n} / {total}"),
+            ),
+        None => format!("{place} / {count}"),
     };
     col()
         .px(15.)
@@ -79,7 +83,7 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
                 format!("image-index-{}", kind.title().to_lowercase())
             },
             kind.title(),
-            caption,
+            &caption,
             (value, 1. / count.saturating_sub(1).max(1) as f32),
             &counter,
             count > 1,
@@ -94,4 +98,36 @@ pub(crate) fn image_footer(state: &AppState, kind: PlaneKind, main: bool) -> El 
                 }
             },
         ))
+}
+
+/// Which kind of frame stored frame `index` is, its place among frames of that kind and how
+/// many there are, from the header read's runs of `[first, count, kind]`.
+pub(crate) fn frame_role(runs: &serde_json::Value, index: usize) -> Option<(String, usize, usize)> {
+    let runs: Vec<(usize, usize, &str)> = runs
+        .as_array()?
+        .iter()
+        .filter_map(|run| {
+            Some((
+                run[0].as_u64()? as usize,
+                run[1].as_u64()? as usize,
+                run[2].as_str()?,
+            ))
+        })
+        .collect();
+    let &(first, _, kind) = runs
+        .iter()
+        .find(|(first, count, _)| (*first..first + count).contains(&index))?;
+    let same = runs.iter().filter(|run| run.2 == kind);
+    let before: usize = same
+        .clone()
+        .filter(|run| run.0 < first)
+        .map(|run| run.1)
+        .sum();
+    let mut word = kind.to_owned();
+    word[..1].make_ascii_uppercase();
+    Some((
+        word,
+        before + index - first + 1,
+        same.map(|run| run.1).sum(),
+    ))
 }

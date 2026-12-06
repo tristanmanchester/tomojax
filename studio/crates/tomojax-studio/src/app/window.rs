@@ -82,6 +82,11 @@ impl DisplayWindow {
         &mut self.fields[side].edit
     }
 
+    /// Whether either field holds a draft the user typed.
+    pub(crate) fn edited(&self) -> bool {
+        (0..2).any(|side| matches!(self.reading(side), Reading::Draft(_)))
+    }
+
     pub(crate) fn reading(&self, side: usize) -> Reading<'_> {
         self.fields[side].reading()
     }

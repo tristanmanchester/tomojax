@@ -143,7 +143,15 @@ pub(super) fn readouts(state: &AppState, kind: PlaneKind) -> Vec<El> {
     {
         sections.push(box_values(state));
         sections.push(cursor(state));
-        if let Some(asset) = state.model.active() {
+        // An open result record already gives the file.
+        let recorded = state.ui.result_record_open
+            && state
+                .model
+                .active_asset
+                .as_ref()
+                .and_then(|id| state.project.as_ref()?.document.asset(id))
+                .is_some_and(|a| a.made.is_some());
+        if let Some(asset) = state.model.active().filter(|_| !recorded) {
             sections.push(section(
                 "File",
                 number(&asset.path, 11., muted()).wrap().selectable(true),

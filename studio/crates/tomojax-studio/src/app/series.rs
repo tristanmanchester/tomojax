@@ -241,6 +241,30 @@ impl AppState {
         }
     }
 
+    /// The scan after (or before) the shown one among those that need a look, round the end.
+    pub(crate) fn review_step(&mut self, forward: bool) {
+        let Some(series) = self.active_series() else {
+            return;
+        };
+        let Some(project) = self.project.as_ref() else {
+            return;
+        };
+        let review: Vec<usize> = series
+            .review(&series.runs(&project.document))
+            .iter()
+            .map(|c| c.index)
+            .collect();
+        let at = review.iter().position(|&i| i == self.series.anchor);
+        let next = match (at, forward) {
+            (None, _) => review.first(),
+            (Some(at), true) => review.get((at + 1) % review.len()),
+            (Some(at), false) => review.get((at + review.len() - 1) % review.len()),
+        };
+        if let Some(&index) = next {
+            self.choose_series_scan(index, false);
+        }
+    }
+
     pub(crate) fn review_decision(&mut self, action: &str) -> Result<(), String> {
         let series = self.active_series().ok_or("Choose a series")?;
         let id = series.id.clone();

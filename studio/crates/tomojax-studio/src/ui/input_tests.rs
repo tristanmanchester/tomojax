@@ -669,3 +669,27 @@ fn focused_image_reads_a_pixel_and_pans_with_the_keyboard() {
     assert_eq!(mark, 9);
     assert!(uv[0] > 0.5);
 }
+
+#[test]
+fn leaving_the_window_fields_applies_what_was_typed() {
+    let mut runtime = keyed_runtime(PlaneKind::Axial);
+    runtime.update(|s, _| s.ui.display_open = true);
+    runtime.frame(1. / 60.);
+    runtime.update(|_, tx| tx.focus("window-low", true));
+    runtime.frame(1. / 60.);
+    let applied = runtime.state.window.applied();
+    runtime.update(|s, _| {
+        s.window.field_mut(0).replace_text("0.1");
+        s.window.field_mut(1).replace_text("0.9");
+    });
+    runtime.frame(1. / 60.);
+    // Moving from Minimum to Maximum stays in the pair: the window waits for both.
+    runtime.update(|_, tx| tx.focus("window-high", true));
+    runtime.frame(1. / 60.);
+    assert_eq!(runtime.state.window.applied(), applied);
+    // Leaving the pair, here for empty space, applies it.
+    runtime.update(|_, tx| tx.blur());
+    runtime.frame(1. / 60.);
+    assert_eq!(runtime.state.window.applied(), Some([0.1, 0.9]));
+    assert_eq!(runtime.state.model.error, None);
+}

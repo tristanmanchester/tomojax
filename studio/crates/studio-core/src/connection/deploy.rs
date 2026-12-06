@@ -106,10 +106,11 @@ ln -T -- "$part" '{path}' || {{ test -x '{path}' && printf '%s  %s\n' '{hash}' '
 "#
     );
     run(script, compressed.into(), Duration::from_secs(300)).map_err(|e| {
-        e.at(
-            "Copying Studio's helper program",
-            host,
-            "Check free space and write access in ~/.cache/tomojax there, then try again.",
+        e.couldnt(
+            &format!("copy its helper program to {host}"),
+            &format!(
+                "Free space in ~/.cache/tomojax on {host}, or make it writable, then try again."
+            ),
         )
     })?;
     Ok(path)
@@ -152,7 +153,7 @@ impl Platform {
     }
     fn data_host(uname: &str, host: &str) -> Result<Self, Failure> {
         Self::parse(uname).filter(|p| p.os == "linux" && matches!(p.arch.as_str(), "x86_64" | "aarch64")).ok_or_else(|| Failure::blocked(format!(
-            "Studio can't run on {host}, which reports {uname:?}. Connect to a computer running Linux on x86-64 or Arm64."
+            "Studio can't run on {host}: it runs {}. Connect to a computer running Linux on x86-64 or Arm64.", system_words(uname)
         )))
     }
     fn native() -> Self {
@@ -405,3 +406,20 @@ printf '%s\n' "$base/$version{suffix}/bin/python"
 #[cfg(test)]
 #[path = "deploy_tests.rs"]
 mod tests;
+
+/// A system as `uname -sm` reports it, in words: "Darwin arm64" is "macOS (Darwin arm64)".
+fn system_words(uname: &str) -> String {
+    let name = match uname.split_whitespace().next().unwrap_or_default() {
+        "Darwin" => "macOS",
+        "Linux" => "Linux",
+        other
+            if other.starts_with("MINGW")
+                || other.starts_with("CYGWIN")
+                || other.starts_with("MSYS") =>
+        {
+            "Windows"
+        }
+        _ => return format!("a system that reports itself as {}", uname.trim()),
+    };
+    format!("{name} ({})", uname.trim())
+}

@@ -350,7 +350,14 @@ fn setting(state: &AppState, step: &RecipeStep, way: &Way, settings: &Value, fie
     );
     let unit =
         crate::ui::unit_name(schema.get("x-unit").and_then(Value::as_str).unwrap_or("")).to_owned();
-    typed(state, &setting, body, &title, &unit, numeric)
+    // The hint names what a blank setting does: the schema's default, or TomoJAX's own.
+    let blank = schema
+        .get("default")
+        .filter(|d| !d.is_null())
+        .map(text_of)
+        .or_else(|| crate::wording::blank_number(definition(operation), field).map(str::to_owned))
+        .map_or_else(|| "Default".to_owned(), |value| format!("Default {value}"));
+    typed(state, &setting, body, &title, &unit, &blank, numeric)
 }
 
 /// What Align fits: any of the named parts; none leaves the geometry as read.
@@ -387,6 +394,12 @@ fn fit_parts(setting: &Setting<'_>) -> El {
 /// leaving the setting to TomoJAX; otherwise Default comes first.
 fn choices(setting: &Setting<'_>, options: Vec<Value>, default: Option<Value>) -> El {
     let mut choices = row().gap(4.).flex_wrap().w_full();
+    let chosen = if setting.current.is_null() {
+        default.as_ref()
+    } else {
+        Some(&setting.current)
+    };
+    let meaning = chosen.and_then(|c| crate::wording::choice_meaning(setting.field, &text_of(c)));
     if default.is_none() {
         let unset = setting.set(Value::Null);
         choices = choices.child(chip(
@@ -418,7 +431,14 @@ fn choices(setting: &Setting<'_>, options: Vec<Value>, default: Option<Value>) -
             move |s, tx| s.dispatch(action.clone(), tx),
         ));
     }
-    choices
+    match meaning {
+        Some(meaning) => col()
+            .gap(6.)
+            .w_full()
+            .child(choices)
+            .child(help(meaning).key(setting.key("-meaning"))),
+        None => choices,
+    }
 }
 
 /// A typed setting, and for a number, Vary to give it several values.
@@ -428,6 +448,7 @@ fn typed(
     mut body: El,
     title: &str,
     unit: &str,
+    blank: &str,
     numeric: bool,
 ) -> El {
     let (way, field) = (setting.way, setting.field);
@@ -441,7 +462,7 @@ fn typed(
         .cloned()
         .unwrap_or_else(|| TextEdit::new(&initial));
     let mut line = row().gap(6.).items_center().w_full().child(
-        input_hint(&setting.key(""), &shown, title, unit, "Default", move |s| {
+        input_hint(&setting.key(""), &shown, title, unit, blank, move |s| {
             s.ui.recipe
                 .fields
                 .entry(key.clone())

@@ -12,7 +12,11 @@ impl AppState {
         let list = self.files.listing.as_ref().ok_or("Choose a folder")?;
         // A path typed but not yet opened is where the person means: open it first.
         let typed = self.files.path.text.trim();
-        if self.files.selected.is_none() && !typed.is_empty() && typed != list.path.to_string() {
+        if self.files.selected.is_none()
+            && self.files.picked.is_empty()
+            && !typed.is_empty()
+            && typed != list.path.to_string()
+        {
             let typed = typed.into();
             return self.list_folder(Some(typed), None);
         }
@@ -23,18 +27,14 @@ impl AppState {
             .map_or(&list.path, |(path, _)| path)
             .clone();
         let folder = self.files.selected.is_none() && list.directory;
+        let writable = list.writable;
         let parent = if folder {
             Some(path.clone())
         } else {
             path.parent()
         };
         if let Some(parent) = parent {
-            let machine = self.machine().to_owned();
-            let recent = self.preferences.recent_folders.entry(machine).or_default();
-            recent.retain(|p| p != &parent);
-            recent.insert(0, parent);
-            recent.truncate(5);
-            self.preferences.save()?;
+            self.remember_folder(parent)?;
         }
         match purpose {
             Purpose::FirstScan => {
@@ -42,7 +42,7 @@ impl AppState {
                 return self.choose_results();
             }
             Purpose::Results => {
-                if !folder || !list.writable {
+                if !folder || !writable {
                     return Err("Choose a writable folder for results".into());
                 }
                 let files = self.browsing_files()?;
@@ -55,6 +55,15 @@ impl AppState {
                 }
                 self.claim_results(files, path, doc.name.clone(), doc.id.clone(), false);
                 return Ok(());
+            }
+            Purpose::Import if !self.files.picked.is_empty() => {
+                let picked = std::mem::take(&mut self.files.picked);
+                self.import_selected(
+                    picked
+                        .into_iter()
+                        .map(|file| (file.lexical().into(), false))
+                        .collect(),
+                )
             }
             Purpose::Import => self.import_selected(vec![(path.lexical().into(), folder)]),
             Purpose::Series => {
@@ -92,5 +101,15 @@ impl AppState {
         }
         self.files.close_browser();
         Ok(())
+    }
+
+    /// Puts `folder` first in this machine's recent folders, which the browser opens at.
+    fn remember_folder(&mut self, folder: WorkerPath) -> Result<(), String> {
+        let machine = self.machine().to_owned();
+        let recent = self.preferences.recent_folders.entry(machine).or_default();
+        recent.retain(|p| p != &folder);
+        recent.insert(0, folder);
+        recent.truncate(5);
+        self.preferences.save()
     }
 }

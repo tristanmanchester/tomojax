@@ -34,6 +34,8 @@ pub const SCENES: &[Scene] = &[
     ("new-project", |s| {
         s.files.creating = true;
         s.files.panel = crate::app::files::Panel::Connections;
+        // A typed name shows the results folder a blank field stands for.
+        s.files.project_name = rune::TextEdit::new("Walnut");
     }),
     ("scans", |s| scans(s)),
     ("scans-recipe", |s| {
@@ -152,6 +154,16 @@ pub const SCENES: &[Scene] = &[
             s.ui.recipe.open_step = Some(step.clone());
             s.ui.recipe.varying = Some((step, way, "iterations".into()));
             s.ui.recipe.vary_values = rune::TextEdit::new("20, 50, 100");
+        }
+    }),
+    ("recipe-removed", |s| {
+        branches(s);
+        let align = s
+            .shown_recipe()
+            .and_then(|r| r.steps.iter().find(|step| step.operation == "align"))
+            .map(|step| step.id.clone());
+        if let Some(align) = align {
+            let _ = s.recipe_edit(crate::app::recipes::RecipeAction::Remove(align));
         }
     }),
     ("recipe-add", |s| {

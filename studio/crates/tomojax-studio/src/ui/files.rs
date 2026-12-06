@@ -19,24 +19,18 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
     if !matches!(state.files.panel, Panel::Closed) {
         return None;
     }
-    let problem = state.connection_problem()?;
-    let next = if state.connection_state() == Some(State::WrongTomojax) {
-        action(
-            "failure-tomojax",
-            "Set up TomoJAX…",
-            true,
-            true,
-            Action::SetUpTomojax,
-        )
-    } else {
-        action(
-            "failure-connections",
-            "Connections",
-            false,
-            true,
-            Action::Connections(false),
-        )
-    };
+    let (key, title, act) = next_step(state)?;
+    let connection = state.connection_state()?;
+    let name = state.remote_project().unwrap_or("the computer");
+    let fault = matches!(connection, State::Blocked | State::WrongTomojax);
+    let words = state
+        .connection_problem()
+        .unwrap_or_else(|| match connection {
+            State::LoginNeeded => format!("Log in to {name} to use this project's scans."),
+            State::Closed => format!("Studio is not connected to {name}."),
+            _ => format!("Choose where {name} saves this project's results."),
+        });
+    let tone = if fault { error() } else { ink() };
     Some(
         row()
             .key("connection-failure")
@@ -46,15 +40,41 @@ pub(super) fn failure_banner(state: &AppState) -> Option<El> {
             .py(10.)
             .gap(12.)
             .items_center()
-            .fill(error_tint())
-            .child(icon(Icon::Alert, 16., error()))
-            .child(label(problem, 12., error()).wrap().grow(1.).min_w(0.))
-            .child(super::asking::ask_button(
-                "failure-ask-agent",
-                crate::app::asking::Ask::Open,
+            .fill(if fault { error_tint() } else { panel() })
+            .child(icon(
+                Icon::Alert,
+                16.,
+                if fault { error() } else { warning() },
             ))
-            .child(next),
+            .child(label(words, 12., tone).wrap().grow(1.).min_w(0.))
+            .children(fault.then(|| {
+                super::asking::ask_button("failure-ask-agent", crate::app::asking::Ask::Open)
+            }))
+            .child(action(&format!("failure-{key}"), title, true, true, act)),
     )
+}
+
+/// The one thing the project's connection needs before the project can use its data:
+/// a key word, the button's words and what it does.
+pub(super) fn next_step(state: &AppState) -> Option<(&'static str, &'static str, Action)> {
+    Some(match state.connection_state()? {
+        State::LoginNeeded => ("login", "Log in…", Action::Login),
+        State::WrongTomojax => ("tomojax", "Set up TomoJAX…", Action::SetUpTomojax),
+        State::Blocked | State::Waiting(_) | State::Closed => ("retry", "Retry now", Action::Retry),
+        State::Connected(_)
+            if matches!(
+                state.results_folder_needed(),
+                Some(ResultsFolder::Choose | ResultsFolder::Unusable)
+            ) =>
+        {
+            (
+                "results",
+                "Choose results folder…",
+                Action::Browse(Purpose::Results),
+            )
+        }
+        _ => return None,
+    })
 }
 
 pub fn view(state: &AppState) -> El {
@@ -78,7 +98,7 @@ pub fn view(state: &AppState) -> El {
             let title = match purpose {
                 Purpose::Results => "Where should this project save results?",
                 Purpose::FirstScan => "Choose the first scan",
-                Purpose::Import => "Import a scan",
+                Purpose::Import => "Add scans",
                 Purpose::Series => "Add a folder as a series",
                 Purpose::Folder => "Import an acquisition folder",
                 Purpose::Relink(..) => "Find the scan's file",
@@ -90,7 +110,9 @@ pub fn view(state: &AppState) -> El {
         Panel::Closed => return col(),
     };
     // Setting up a connection is where an agent helps most: it can look at the hosts itself.
-    let ask = matches!(panel.panel, Panel::Connections | Panel::Editor)
+    // While SSH asks its own questions, Cancel is the only other way out.
+    let asking_ssh = panel.setup.is_some() || state.connection_state() == Some(State::LoggingIn);
+    let ask = (matches!(panel.panel, Panel::Connections | Panel::Editor) && !asking_ssh)
         .then(|| super::asking::ask_button("connection-ask-agent", crate::app::asking::Ask::Open));
     col()
         .padding(24.)
@@ -126,6 +148,11 @@ pub fn view(state: &AppState) -> El {
         .child(body.min_h(0.).grow(1.).scroll(ScrollSpec {
             stick_bottom: false,
         }))
+        .children(match &panel.panel {
+            Panel::Editor => connect::footer(state),
+            Panel::Browser(purpose) => browser_footer(state, purpose),
+            _ => None,
+        })
 }
 
 /// One machine in the catalog: its name, what Studio knows about it, and what can be done next.
@@ -198,12 +225,10 @@ fn catalog(state: &AppState) -> El {
                 ));
             }
             let connection = state.connection_state();
-            let tone = match connection {
-                Some(State::Connected(_)) => forest(),
-                Some(State::Blocked | State::WrongTomojax) => error(),
-                _ => muted(),
-            };
-            status = Some((state.connection_status(), tone));
+            status = Some((
+                state.connection_words(None),
+                super::topbar::location_tone(state).0,
+            ));
             if let Some(next) = connection_action(state, connection) {
                 actions = actions.child(next);
             }
@@ -244,42 +269,19 @@ fn catalog(state: &AppState) -> El {
 
 use crate::app::session::ResultsFolder;
 
-/// The next step for the project's own connection, from its state.
+/// The next step for the project's own connection, else browsing its files.
 fn connection_action(state: &AppState, connection: Option<State>) -> Option<El> {
-    Some(match connection? {
-        State::LoginNeeded => action("login", "Log in…", true, true, Action::Login),
-        State::WrongTomojax => action(
-            "set-up-tomojax",
-            "Set up TomoJAX…",
-            true,
-            true,
-            Action::SetUpTomojax,
-        ),
-        State::Blocked | State::Waiting(_) | State::Closed => {
-            action("retry", "Retry now", true, true, Action::Retry)
-        }
-        State::Connected(_)
-            if matches!(
-                state.results_folder_needed(),
-                Some(ResultsFolder::Choose | ResultsFolder::Unusable)
-            ) =>
-        {
-            action(
-                "results",
-                "Choose results folder…",
-                true,
-                true,
-                Action::Browse(Purpose::Results),
-            )
-        }
-        State::Connected(_) if !state.data_offline() => action(
+    if let Some((key, title, act)) = next_step(state) {
+        return Some(action(key, title, true, true, act));
+    }
+    (matches!(connection, Some(State::Connected(_))) && !state.data_offline()).then(|| {
+        action(
             "browse",
             "Browse files…",
             true,
             true,
             Action::Browse(Purpose::Browse),
-        ),
-        _ => return None,
+        )
     })
 }
 
@@ -287,7 +289,8 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     let panel = &state.files;
     let mut content = col().gap(12.).w_full();
     let name = state.remote_project().unwrap_or("This computer");
-    content = content.child(strong(name, 14., forest()));
+    // Which computer's files these are: a caption, not a link.
+    content = content.child(strong(name, 13., muted()));
     if *purpose == Purpose::Results {
         let project = state
             .project
@@ -339,12 +342,6 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
         content = content.child(problem("browser-error", error));
     }
     content = folder_links(state, content);
-    if let Some(result) = &panel.transfer {
-        content = content.child(match result {
-            Ok(message) => label(message, 12., forest()).role("status").wrap(),
-            Err(error) => problem("transfer-error", error),
-        });
-    }
     let Some(list) = &panel.listing else {
         return content.child(help(if panel.loading {
             "Reading folder…"
@@ -354,12 +351,12 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     };
     let selected = panel.selected.as_ref();
     let enabled = !panel.loading;
-    content = content.child(file_actions(state, purpose, list));
     if let Some(warning) = unreadable(state) {
         content = content.child(warning);
     }
     content = content.child(separator());
-    content = file_rows(content, list, selected);
+    let adding = matches!(purpose, Purpose::FirstScan | Purpose::Import);
+    content = file_rows(content, list, selected, &panel.picked, adding);
     if list.after.is_some() {
         content = content.child(action(
             "more-files",
@@ -372,10 +369,13 @@ fn browser(state: &AppState, purpose: &Purpose) -> El {
     content
 }
 
+/// The folder's entries. While `adding` scans, files that are not scans read quieter.
 fn file_rows(
     mut content: El,
     list: &crate::protocol::Listing,
     selected: Option<&(studio_core::worker_path::WorkerPath, u64)>,
+    picked: &[studio_core::worker_path::WorkerPath],
+    adding: bool,
 ) -> El {
     // Hidden files and folders stay out of the way; a typed path still opens one.
     let shown = list
@@ -389,14 +389,19 @@ fn file_rows(
             list.path.clone()
         };
         let open = item.kind == "directory" || item.kind == "symlink";
-        let chosen = selected.is_some_and(|(p, _)| p == &path);
+        let chosen = picked.contains(&path) || selected.is_some_and(|(p, _)| p == &path);
         let act = if open {
             Action::List(Some(path))
         } else {
             Action::Select(path, item.size)
         };
+        // A scan's own file (a Nikon .xtekct, a Zeiss .txrm) is named by its format and
+        // marked like an HDF5 scan; other files stay plain.
+        let format = crate::app::describing::file_format(&item.name, false);
+        let scan = item.hdf5 || (!open && !format.is_empty());
         let kind = match item.kind.as_str() {
             _ if item.hdf5 => "HDF5",
+            _ if scan => format,
             "directory" => "Folder",
             "symlink" => "Link",
             "file" => "File",
@@ -430,7 +435,7 @@ fn file_rows(
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.dispatch(UiAction::Files(act.clone()), tx)
                 })
-                .child(if open || item.hdf5 {
+                .child(if open || scan {
                     icon(
                         if open { Icon::Folder } else { Icon::Layers },
                         15.,
@@ -440,11 +445,58 @@ fn file_rows(
                     // Plain files carry no glyph, so folders and scans stand out.
                     el().size(15., 15.)
                 })
-                .child(strong(&item.name, 12., ink()).grow(1.).min_w(0.).truncate())
+                .child(
+                    strong(
+                        &item.name,
+                        12.,
+                        if adding && !open && !scan {
+                            muted()
+                        } else {
+                            ink()
+                        },
+                    )
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate(),
+                )
                 .child(number(detail, 12., muted())),
         );
     }
     content
+}
+
+/// The browser's actions below its list, kept in view: what the purpose accepts, copies
+/// between the computers, and how the last copy went.
+fn browser_footer(state: &AppState, purpose: &Purpose) -> Option<El> {
+    let panel = &state.files;
+    let list = panel.listing.as_ref()?;
+    let mut footer = col().w_full().gap(10.);
+    if let Some(result) = &panel.transfer {
+        footer = footer.child(match result {
+            Ok((message, local)) => row()
+                .w_full()
+                .gap(12.)
+                .items_center()
+                .child(
+                    label(message, 12., forest())
+                        .role("status")
+                        .wrap()
+                        .grow(1.)
+                        .min_w(0.),
+                )
+                .children(local.clone().map(|file| {
+                    action(
+                        "show-copied",
+                        "Show in folder",
+                        false,
+                        true,
+                        Action::ShowLocal(file),
+                    )
+                })),
+            Err(error) => problem("transfer-error", error),
+        });
+    }
+    Some(footer.child(file_actions(state, purpose, list)))
 }
 
 /// A file size in the units people read: `386 KB`, `1.2 GB`.
@@ -545,11 +597,13 @@ fn folder_links(state: &AppState, content: El) -> El {
         .get(state.remote_project().unwrap_or("local"))
         .filter(|recent| !recent.is_empty())
     {
-        links = links
-            .child(el().w(1.).h(20.).fill(line()))
-            .child(label("Recent", 11., muted()));
+        // Recent folders get a row of their own, named, rather than a label among buttons.
+        let mut recents = row()
+            .gap(6.)
+            .items_center()
+            .child(label("Recent folders", 12., muted()).mr(4.));
         for (i, path) in recent.iter().take(3).enumerate() {
-            links = links.child(
+            recents = recents.child(
                 action(
                     &format!("recent-folder-{i}"),
                     path.name(),
@@ -560,6 +614,7 @@ fn folder_links(state: &AppState, content: El) -> El {
                 .help(path.to_string()),
             );
         }
+        return content.child(links).child(recents);
     }
     content.child(links)
 }
@@ -567,11 +622,12 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     let panel = &state.files;
     let selected = panel.selected.as_ref();
     let enabled = !panel.loading;
-    // Import takes the chosen file or folder, or with nothing chosen the folder shown.
-    let import = selected.map_or_else(
-        || "Import this folder".to_owned(),
-        |(path, _)| format!("Import {}", path.name()),
-    );
+    // Adding takes the files picked, or with none picked the folder shown.
+    let import = match panel.picked.as_slice() {
+        [] => "Add this folder".to_owned(),
+        [one] => format!("Add {}", one.name()),
+        many => format!("Add {} scans", many.len()),
+    };
     let accept = match purpose {
         Purpose::Results | Purpose::Export { .. } => Some("Use this folder"),
         Purpose::Series => Some("Add series"),
@@ -584,10 +640,13 @@ fn file_actions(state: &AppState, purpose: &Purpose, list: &crate::protocol::Lis
     };
     let mut actions = row().gap(8.);
     if let Some(accept) = accept {
+        // Importing the folder on screen is a choice to make, not the default: it leads only
+        // once something in it is chosen.
+        let lead = *purpose != Purpose::Import || !panel.picked.is_empty();
         actions = actions.child(action(
             "choose-worker-path",
             accept,
-            true,
+            lead,
             enabled && (*purpose != Purpose::Results || (list.writable && selected.is_none())),
             Action::Accept,
         ));

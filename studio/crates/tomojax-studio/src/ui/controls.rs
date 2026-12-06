@@ -5,6 +5,9 @@ pub use super::{format::*, forms::*};
 use super::{model::UiAction, tokens::*};
 use crate::AppState;
 
+mod properties;
+pub use properties::*;
+
 #[derive(Clone, Copy)]
 pub enum Icon {
     Folder,
@@ -20,6 +23,7 @@ pub enum Icon {
     Close,
     Up,
     Down,
+    Left,
     Right,
     Export,
     Link,
@@ -464,55 +468,6 @@ fn labeled(title: &str, control: El) -> El {
         .child(control)
 }
 
-pub fn section(title: &str, body: El) -> El {
-    col()
-        .w_full()
-        .gap(13.)
-        .pt(3.)
-        .child(strong(title, 13., ink()))
-        .child(body)
-}
-
-/// A label and a value read as data, such as a count or a length, in the data face.
-pub fn property(title: &str, value: impl Into<String>) -> El {
-    let value = value.into();
-    property_row(title, number(value.clone(), 11., ink()), value)
-}
-
-/// A label and a value said in words, such as "Not recorded in the file", in the text face.
-pub fn property_words(title: &str, value: impl Into<String>) -> El {
-    let value = value.into();
-    property_row(title, label(value.clone(), 11.5, ink()), value)
-}
-
-fn property_row(title: &str, shown: El, value: String) -> El {
-    row()
-        .w_full()
-        .gap(10.)
-        .justify_between()
-        .items_center()
-        .child(label(title, 11., muted()))
-        .child(shown.min_w(0.).shrink().truncate().help(value))
-}
-
-/// A property whose value is worth reading whole, such as a list of requested resources:
-/// the value wraps under itself instead of being cut off.
-pub fn property_wrap(title: &str, value: impl Into<String>) -> El {
-    row()
-        .w_full()
-        .gap(10.)
-        .items_start()
-        .child(label(title, 11., muted()))
-        .child(
-            // Paths and other long values break anywhere, as they have no spaces.
-            number(value, 11., ink())
-                .selectable(true)
-                .wrap_anywhere()
-                .grow(1.)
-                .min_w(0.),
-        )
-}
-
 /// One of a few exclusive choices that each need a sentence: a radio dot, a title with an
 /// optional note at its right (a time, a count), and the sentence under it.
 pub fn radio_card(
@@ -778,11 +733,17 @@ fn slider_on(
                         .truncate()
                         .help(caption),
                 )
-                .child(number(
-                    formatted,
-                    11.,
-                    if dark { canvas_ink() } else { muted() },
-                )),
+                .child({
+                    // A word ahead of the figures ("Flat 3 / 38") reads in the text face.
+                    let ink = if dark { canvas_ink() } else { muted() };
+                    let split = formatted.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+                    let (word, figures) = formatted.split_at(split);
+                    row()
+                        .gap(4.)
+                        .items_center()
+                        .children((!word.is_empty()).then(|| label(word.trim_end(), 11., ink)))
+                        .child(number(figures, 11., ink))
+                }),
         )
         .child(track)
 }

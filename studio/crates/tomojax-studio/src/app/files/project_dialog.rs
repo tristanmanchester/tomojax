@@ -21,6 +21,23 @@ impl AppState {
         );
     }
 
+    /// Opens the system's folder dialog for a project's results folder on this computer.
+    pub(super) fn choose_project_folder(tx: &mut Tx) {
+        tx.open_folder(
+            FileDialogOptions {
+                title: "Choose the results folder".into(),
+                ..Default::default()
+            },
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => s.files.results_path = TextEdit::new(path.display().to_string()),
+                Ok(None) => {}
+                Err(error) => s.files.error = Some(error.to_string()),
+            },
+        );
+    }
+
+    /// The folder a new project uses when its results field is left blank: the connection's
+    /// saved results folder, or a folder named after the project in Studio's data folder.
     pub(crate) fn default_results_folder(&self) -> String {
         if let Some(connection) = &self.files.new_connection {
             return Profile::load(connection)
@@ -51,7 +68,7 @@ impl AppState {
         } else {
             self.files.project_name = Default::default();
             self.files.new_connection = None;
-            self.files.results_path = TextEdit::new(self.default_results_folder());
+            self.files.results_path = TextEdit::default();
         }
         tx.focus_when_shown("project-name", true);
         Ok(())
@@ -160,8 +177,13 @@ impl AppState {
         if name.is_empty() {
             return Err("Enter a project name".into());
         }
-        let destination = PathBuf::from(self.files.results_path.text.trim());
         let connection = self.files.new_connection.clone();
+        let typed = self.files.results_path.text.trim();
+        let destination = PathBuf::from(if typed.is_empty() && connection.is_none() {
+            self.default_results_folder()
+        } else {
+            typed.to_owned()
+        });
         if !destination.is_absolute() || (connection.is_none() && destination.file_name().is_none())
         {
             return Err("Enter the full path of the results folder".into());

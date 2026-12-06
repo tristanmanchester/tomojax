@@ -48,7 +48,7 @@ impl AppState {
 
     /// What the whole scan like `id` takes: about how long, from an earlier run that made
     /// the same result, and about how many bytes it writes.
-    pub(crate) fn whole_like_cost(&self, id: &str) -> (Option<u64>, Option<u64>) {
+    pub(crate) fn whole_like_cost(&self, id: &str) -> (Option<u64>, Option<scans::Writes>) {
         let Ok(run) = self.whole_like(id) else {
             return (None, None);
         };
@@ -62,11 +62,11 @@ impl AppState {
         let Ok(expansion) = self.expansion(&run, scan, "estimate") else {
             return (None, None);
         };
-        let bytes = expansion
+        let writes: scans::Writes = expansion
             .results
             .iter()
-            .filter_map(|r| scans::result_bytes(scan, r))
-            .sum::<u64>();
+            .filter_map(|r| scans::result_bytes(scan, r, self.known_centre(scan)))
+            .sum();
         let keys: std::collections::BTreeSet<&str> =
             expansion.results.iter().map(|r| r.key.as_str()).collect();
         let took = self.project.as_ref().and_then(|p| {
@@ -78,7 +78,7 @@ impl AppState {
                 .filter(|j| j.planned.iter().any(|r| keys.contains(r.key.as_str())))
                 .find_map(|j| j.finished?.checked_sub(j.started?))
         });
-        (took, Some(bytes).filter(|b| *b > 0))
+        (took, Some(writes).filter(|w| w.bytes > 0))
     }
 
     /// Queue the whole scan like `id`; when that result exists already, show it.

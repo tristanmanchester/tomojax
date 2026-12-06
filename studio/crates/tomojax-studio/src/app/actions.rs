@@ -135,6 +135,34 @@ impl AppState {
         }
     }
 
+    /// A run action, after which focus leaves Run: Run greys out once its results are on
+    /// their way, and focus should not jump to whatever comes next on the page.
+    fn run_on_page(&mut self, action: super::scans::RunAction, tx: &mut Tx) -> Result<(), String> {
+        let start = matches!(action, super::scans::RunAction::Start);
+        self.run_action(action)?;
+        if start {
+            tx.blur();
+        }
+        Ok(())
+    }
+
+    /// A recipe edit. The Add a step menu opens below the recipe's steps, often below the
+    /// fold: the page scrolls to it and its first step takes focus.
+    fn recipe_on_page(
+        &mut self,
+        action: super::recipes::RecipeAction,
+        tx: &mut Tx,
+    ) -> Result<(), String> {
+        let opening =
+            matches!(action, super::recipes::RecipeAction::ToggleAdding) && !self.ui.recipe.adding;
+        self.recipe_edit(action)?;
+        if let Some(first) = self.step_catalogue().first().filter(|_| opening) {
+            tx.scroll_into_view("add-step-menu");
+            tx.focus_when_shown(format!("add-{first}"), tx.focus_visible());
+        }
+        Ok(())
+    }
+
     fn action(&mut self, action: UiAction, tx: &mut Tx) -> Result<(), String> {
         match action {
             UiAction::StackRole(volume) => self.ui.stack.volume = volume,
@@ -242,8 +270,8 @@ impl AppState {
             UiAction::CancelFileTask(id) => self.cancel_file_task(&id),
             UiAction::CancelImageRead(slot) => self.imaging.cancel_read(slot, self.engine.as_mut()),
             UiAction::SessionStartup(enabled) => self.session_startup(enabled)?,
-            UiAction::Run(action) => self.run_action(action)?,
-            UiAction::Recipe(action) => self.recipe_edit(action)?,
+            UiAction::Run(action) => self.run_on_page(action, tx)?,
+            UiAction::Recipe(action) => self.recipe_on_page(action, tx)?,
             UiAction::PinCentre(column) => self.pin_centre(column)?,
             UiAction::SetGeometryKind(kind) => self.ui.geometry.kind = kind,
             UiAction::PauseJob(id) => self.control_job(&id, "pause")?,

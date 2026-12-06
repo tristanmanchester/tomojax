@@ -102,6 +102,34 @@ pub fn key(source: &Source, steps: &[MadeStep], extent: Extent) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What a result's steps do that another's don't, in a few words for its name: a step added
+/// ("with Suppress rings"), dropped ("without Align"), done another way ("Joint alignment") or
+/// with other settings ("Align changed"). The first two differences are named; `None` when
+/// the steps do the same.
+pub fn difference(new: &[MadeStep], old: &[MadeStep]) -> Option<String> {
+    let title = |step: &MadeStep| super::expand::operation_title(&step.operation);
+    let find = |steps: &'_ [MadeStep], operation: &str| -> Option<MadeStep> {
+        steps.iter().find(|s| s.operation == operation).cloned()
+    };
+    let mut changes = vec![];
+    for step in new {
+        match find(old, &step.operation) {
+            None => changes.push(format!("with {}", title(step))),
+            Some(was) if was.way != step.way => changes.push(step.way.clone()),
+            Some(was) if canonical(&was.settings) != canonical(&step.settings) => {
+                changes.push(format!("{} changed", title(step)));
+            }
+            Some(_) => {}
+        }
+    }
+    for step in old {
+        if find(new, &step.operation).is_none() {
+            changes.push(format!("without {}", title(step)));
+        }
+    }
+    (!changes.is_empty()).then(|| changes.into_iter().take(2).collect::<Vec<_>>().join(" · "))
+}
+
 /// Settings with keys in order and unset (null) fields dropped, as `recipe::same` compares
 /// them.
 fn canonical(value: &Value) -> Value {
@@ -124,6 +152,55 @@ fn canonical(value: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_difference_names_what_the_new_steps_do() {
+        let step = |operation: &str, way: &str, settings: serde_json::Value| MadeStep {
+            operation: operation.into(),
+            way: way.into(),
+            settings,
+        };
+        let align = step("align", "Centre only", json!({"mode": "centre"}));
+        let old = vec![align.clone(), step("reconstruct", "Fourier", json!({}))];
+        let rings = step("correct.Rings", "Suppress rings", json!({}));
+        let mut new = vec![
+            rings,
+            align.clone(),
+            step("reconstruct", "Fourier", json!({})),
+        ];
+        assert_eq!(
+            difference(&new, &old).as_deref(),
+            Some("with Suppress rings")
+        );
+        assert_eq!(
+            difference(&old, &new).as_deref(),
+            Some("without Suppress rings")
+        );
+        new[1] = step("align", "Joint alignment", json!({"mode": "joint"}));
+        assert_eq!(
+            difference(&new, &old).as_deref(),
+            Some("with Suppress rings · Joint alignment")
+        );
+        let tuned = vec![
+            step(
+                "align",
+                "Centre only",
+                json!({"mode": "centre", "levels": 2}),
+            ),
+            old[1].clone(),
+        ];
+        assert_eq!(difference(&tuned, &old).as_deref(), Some("Align changed"));
+        // Unset fields are no change.
+        let same = vec![
+            step(
+                "align",
+                "Centre only",
+                json!({"mode": "centre", "levels": null}),
+            ),
+            old[1].clone(),
+        ];
+        assert_eq!(difference(&same, &old), None);
+    }
+
     use super::*;
     use serde_json::json;
 
