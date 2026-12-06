@@ -97,7 +97,31 @@ fn selection(
         .key("series-selection")
         .gap(10.)
         .w_full()
-        .child(strong(title, 13., ink()))
+        .child(
+            row()
+                .gap(4.)
+                .items_center()
+                .w_full()
+                .child(strong(title, 13., ink()).grow(1.).min_w(0.))
+                .children((state.series.reviewing && review.len() > 1).then(|| {
+                    row()
+                        .gap(2.)
+                        .child(icon_button(
+                            "review-previous",
+                            "Previous scan that needs a look",
+                            Icon::Left,
+                            true,
+                            |s, _| s.review_step(false),
+                        ))
+                        .child(icon_button(
+                            "review-next",
+                            "Next scan that needs a look",
+                            Icon::Right,
+                            true,
+                            |s, _| s.review_step(true),
+                        ))
+                })),
+        )
         .child(facts)
         .child(button("series-pin", &pin_title, false, can_pin, decide("pin")).w_full())
         .child(

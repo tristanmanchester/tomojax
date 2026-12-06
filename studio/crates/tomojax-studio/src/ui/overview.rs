@@ -155,7 +155,7 @@ fn run_card(state: &AppState, making: usize) -> El {
                 .flex_wrap()
                 .items_center()
                 .child(strong(
-                    "Run each scan's recipe on the whole scan, through every step, for everything not yet made,",
+                    "Run each scan's recipe on the whole scan, through every step, for everything not yet made",
                     14.,
                     ink(),
                 ).wrap())

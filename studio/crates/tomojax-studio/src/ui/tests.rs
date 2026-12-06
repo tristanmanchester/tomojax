@@ -2276,3 +2276,24 @@ fn a_result_record_tells_the_centre_it_found_as_a_column() {
     );
     assert_eq!(found_lines(&serde_json::Value::Null, None), []);
 }
+
+#[test]
+fn the_compare_toolbar_keeps_fit_at_the_smallest_window() {
+    use crate::ui::model::CompareMode;
+    for mode in [CompareMode::Difference, CompareMode::Flip] {
+        let (_dir, mut state) = comparison_state(2);
+        state.ui.compare_mode = mode;
+        let rt = runtime(state, (1180., 780.));
+        let fit = find(&rt, "fit-image");
+        assert!(
+            fit.visible[2] >= 32.,
+            "{mode:?}: Fit is cut off: {:?}",
+            fit.visible
+        );
+        let zoom_in = find(&rt, "zoom-in").rect;
+        assert!(
+            zoom_in[0] + zoom_in[2] <= fit.rect[0],
+            "zoom controls overlap"
+        );
+    }
+}

@@ -99,31 +99,40 @@ pub fn view(state: &AppState, narrow: bool, leading: f32) -> El {
             .help("Ask your own Claude Code or Codex about what this page shows"),
         );
     }
-    if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
+    if state.model.project.is_some() {
+        // On the Activity page the button stays, marked as where you are.
+        let here = state.ui.workspace == Workspace::Jobs;
         let title = activity_title(state);
-        bar = bar
-            .child(
-                quiet_button(
-                    "toggle-jobs",
-                    &title,
-                    state.ui.activity.is_open(),
-                    |s, _| {
-                        if s.ui.activity.is_open() {
-                            s.ui.activity.close();
-                        } else {
-                            s.show_activity();
-                        }
-                    },
-                )
-                .label("Activity"),
-            )
-            .child(icon_button(
-                "toggle-inspector",
-                "Inspector",
-                Icon::Inspector,
-                true,
-                |s, _| s.ui.inspector_open = !s.ui.inspector_open,
-            ));
+        let button = quiet_button(
+            "toggle-jobs",
+            &title,
+            here || state.ui.activity.is_open(),
+            move |s, _| {
+                if here {
+                    return;
+                }
+                if s.ui.activity.is_open() {
+                    s.ui.activity.close();
+                } else {
+                    s.show_activity();
+                }
+            },
+        )
+        .label("Activity");
+        bar = bar.child(if here {
+            button.current(rune::Current::Page)
+        } else {
+            button
+        });
+    }
+    if state.model.project.is_some() && state.ui.workspace != Workspace::Jobs {
+        bar = bar.child(icon_button(
+            "toggle-inspector",
+            "Inspector",
+            Icon::Inspector,
+            true,
+            |s, _| s.ui.inspector_open = !s.ui.inspector_open,
+        ));
     }
     bar
 }
@@ -246,9 +255,8 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
         .focusable(true)
         .expanded(open)
         .h(28.)
-        // As wide whatever it says, so the workspaces beside it stay put as the device
-        // and the connection's state come and go.
-        .w(if narrow { 150. } else { 320. })
+        .min_w(0.)
+        .shrink()
         .pl(10.)
         .pr(8.)
         .gap(7.)
@@ -272,7 +280,12 @@ fn location_chip(state: &AppState, narrow: bool) -> El {
                 .help(detail),
         );
     }
-    chip.child(spacer()).child(icon(Icon::Down, 13., muted()))
+    // The chip is as wide as what it says, in a slot as wide whatever it says, so the
+    // workspaces beside it stay put as the device and the connection's state come and go.
+    row()
+        .w(if narrow { 150. } else { 320. })
+        .items_center()
+        .child(chip.child(icon(Icon::Down, 13., muted())))
 }
 
 /// "Activity", with how many jobs run and how many wait in the queue.

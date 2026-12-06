@@ -422,8 +422,14 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
         .notes
         .iter()
         .filter(|note| matches!(note.level.as_str(), "warning" | "error" | "critical"))
+        .filter(|note| !note.message.trim().is_empty())
         .collect();
-    let show = if expanded { notes.len() } else { 3 };
+    // A finished job's warnings are part of its record: counted, and read under Details.
+    let show = match (expanded, active) {
+        (true, _) => notes.len(),
+        (false, true) => 3,
+        (false, false) => 0,
+    };
     if !notes.is_empty() {
         body = body.child(strong(
             format!(
@@ -437,7 +443,11 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
         for note in notes.iter().rev().take(show).rev() {
             body = body.child(
                 label(
-                    format!("{:.2} s · {}", note.time, note.message),
+                    format!(
+                        "At {} · {}",
+                        super::time_left(note.time),
+                        note.message.trim()
+                    ),
                     11.,
                     warning(),
                 )

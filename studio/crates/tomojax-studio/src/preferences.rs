@@ -94,7 +94,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ),
     ("next-row", "Next sidebar row", "Workspace", "bracketright"),
     ("run", "Run", "Scans", "mod+enter"),
-    ("queue", "Queue current operation", "Processing", "mod+r"),
+    ("queue", "Queue the operation", "Processing", "mod+r"),
     (
         "simulate",
         "Configure simulation",

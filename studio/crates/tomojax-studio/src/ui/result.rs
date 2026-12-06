@@ -221,7 +221,7 @@ fn everything(state: &AppState, result: &Asset, record: &Record) -> El {
         when = when.child(property("TomoJAX", version));
     }
     if let Some(project) = &state.project {
-        when = when.child(property_wrap(
+        when = when.child(property_path(
             "File",
             project
                 .resolve(&result.path)

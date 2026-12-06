@@ -130,7 +130,7 @@ fn file_facts(scan: &crate::project::Asset) -> El {
                 recorded_geometry(scan).map_or("Not recorded", geometry_name)
             },
         ))
-        .child(property_wrap("File", scan.path.to_string()))
+        .child(property_path("File", scan.path.to_string()))
 }
 
 /// Why no geometry is shown: the file is not read yet, or records none.
