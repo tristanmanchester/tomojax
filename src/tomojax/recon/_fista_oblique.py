@@ -286,6 +286,16 @@ def _fit_band(
     warm_start: bool,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Refine the local contrast using the coarse prediction along the rest of each ray."""
+    nx, ny = local.nx, local.ny
+    mx, my = orbit.lateral_margin(local, local.nz)
+    ox, oy, oz = grid_volume_origin(local)
+    local = replace(
+        local,
+        nx=nx + 2 * mx,
+        ny=ny + 2 * my,
+        vol_origin=(ox - mx * local.vx, oy - my * local.vy, oz),
+        vol_center=None,
+    )
     seed = reference.seed(local)
     # Equal-depth bands use one compiled grid. Translate the poses by the
     # band's physical origin so the represented detector rays stay fixed.
@@ -336,7 +346,7 @@ def _fit_band(
     info["resolved_tv_weight"] = float(metric.weight_over_contrast) / (
         float(nominal.weight_over_contrast) or 1
     )
-    return np.asarray(volume[selected]), info
+    return np.asarray(volume[selected, my : my + ny, mx : mx + nx]), info
 
 
 def oblique_bands(

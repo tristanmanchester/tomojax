@@ -157,6 +157,22 @@ class Orbit:
             )
         return cls(pixels, replace(coarse, center=(0.0, 0.0)), panel, wide, factor)
 
+    def lateral_margin(self, grid: Grid, depth: int) -> tuple[int, int]:
+        """Native cells traversed across a band, within the fitted exterior."""
+        rays = self.pixels[:, 1, :3].astype(np.float64)
+        pitch = np.array([grid.vx, grid.vy])
+        lateral, vertical = abs(rays[:, :2]), abs(rays[:, 2:])
+        slope = np.divide(
+            lateral, vertical, out=np.where(lateral > 0, np.inf, 0), where=vertical > 0
+        )
+        travel = depth * grid.vz * slope.max(axis=0)
+        # The coarse model and the output have the same lateral center. Keep
+        # their common faces when exterior attenuation was declared zero.
+        width = np.array([self.wide.nx * self.wide.vx, self.wide.ny * self.wide.vy])
+        available = np.maximum(0, np.floor((width / pitch - [grid.nx, grid.ny]) / 2))
+        mx, my = np.minimum(np.ceil(travel / pitch), available)
+        return int(mx), int(my)
+
     def samples(self, n: int) -> int:
         """Number of views resolving one coarse cell across the background diameter."""
         return min(n, math.ceil(math.pi * max(self.wide.nx, self.wide.ny)))
