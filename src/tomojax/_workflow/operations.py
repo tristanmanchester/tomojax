@@ -1047,7 +1047,7 @@ def align(
         leave ``image`` and ``grid`` as None and record their diagnostics in
         ``info["diagnostics"]`` (``focus_px``, ``binning``, ``views``, ``pairs``
         for half-turn focus, or ``estimator``, ``pairs``, ``rows``, and
-        ``overlap_px`` for full-turn opposing-ray correlation;
+        ``overlap_px`` and ``agreement`` for full-turn opposing-ray correlation;
         per-pair constraints and consistency statistics for
         ``opposite-views``). Joint fits record resolved settings in
         ``info["config"]``, convergence diagnostics in ``info["report"]``,

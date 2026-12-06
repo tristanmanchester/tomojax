@@ -1,5 +1,7 @@
 """Independent Radon integrals on an offset detector through a complete circular orbit."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -358,3 +360,26 @@ def test_explicit_fbp_angular_weight_preserves_the_full_turn_detector_edges():
     default = tj.reconstruct(scan, "fbp")
     uniform = tj.reconstruct(scan, "fbp", config=angular)
     np.testing.assert_allclose(uniform.volume, default.volume, atol=3e-7, rtol=2e-5)
+
+
+@pytest.mark.parametrize("tilt", [0.0, 35.0])
+def test_full_turn_center_says_when_opposing_rays_disagree(tilt):
+    # Forty small blobs filling the field on a full turn, declared as a parallel scan about
+    # an axis across the beam. Laminography breaks the conjugate-ray symmetry the measurement
+    # relies on; parallel CT keeps it.
+    grid = tj.Grid(48, 48, 24, 1, 1, 1)
+    detector = tj.Detector(64, 40, 1, 1)
+    angles = np.arange(240) * 1.5
+    z, y, x = np.mgrid[:24, :48, :48] - np.array([11.5, 23.5, 23.5])[:, None, None, None]
+    blobs = np.random.default_rng(0).uniform([-18, -18, -9], [18, 18, 9], (40, 3))
+    volume = sum(
+        np.exp(-0.25 * ((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2)) for cx, cy, cz in blobs
+    ).astype(np.float32)
+    truth = tj.LaminographyGeometry(grid, detector, angles, tilt=tilt)
+    data = np.asarray(tj.project(truth, volume))
+    scan = tj.Scan(data, tj.ParallelGeometry(grid, detector, angles))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        agreement = tj.align(scan, fit="center").info["diagnostics"]["agreement"]
+    told = any("half a turn apart agree poorly" in str(w.message) for w in caught)
+    assert (agreement > 0.9 and not told) if tilt == 0 else (agreement < 0.5 and told)

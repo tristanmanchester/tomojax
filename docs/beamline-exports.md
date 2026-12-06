@@ -136,7 +136,7 @@ tomojax inspect aligned.nxs
 tomojax reconstruct aligned.nxs -o half-acq-recon.nxs
 ```
 
-On an unposed, unrolled axial full turn, `tj.align(scan, fit="center")` locates the axis by matching how attenuation changes across opposing view pairs in their shared strip, and records `overlap_px`, `pairs`, and `rows` in `fit.info["diagnostics"]`. A detector-derived grid expands to the far edge and stays centered on the rotation axis, including when you save the corrected scan before aligning it. A grid supplied by the file or the caller keeps its extent.
+On an unposed, unrolled axial full turn, `tj.align(scan, fit="center")` locates the axis by matching how attenuation changes across opposing view pairs in their shared strip, and records `overlap_px`, `pairs`, `rows` and `agreement` in `fit.info["diagnostics"]`. `agreement` is how well rays half a turn apart match at the fitted center; a low value (the fit warns below 0.5) means the scan is not a parallel turn, as when a laminography scan is opened as parallel. A detector-derived grid expands to the far edge and stays centered on the rotation axis, including when you save the corrected scan before aligning it. A grid supplied by the file or the caller keeps its extent.
 
 On a full turn, the opposing views measure the region across the near edge of the panel. With `exterior="cylinder"`, all methods continue only the far edge. On a rolled panel, this edge is determined separately for each horizontal line through the detector. The truncation record reports the far-edge distance as `field_of_view_radius`, using the median over sampled lines when rolled.
 

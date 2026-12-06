@@ -59,6 +59,10 @@ def turn_center(
     at every lag so distant, unpaired structures cannot dilute a narrow match.
     Native contrast selects the global mode. Resolved gradients at one, two
     and four pixels locate it more precisely in the presence of slow shading.
+    ``agreement`` is the native correlation of conjugate columns at that center,
+    less what chance gives on that many shared pixels; a scan that is not a
+    parallel turn about an axis across the beam, such as laminography declared
+    as parallel, leaves it low and is reported.
     """
     _, height, width = map(int, projections.shape)
     lags = np.arange(1 - width, width, dtype=np.intp)
@@ -99,9 +103,19 @@ def turn_center(
         a0, mid, b0 = (score.item(i) for i in range(best - 1, best + 2))
         delta = 0.5 * (a0 - b0) / (a0 - 2 * mid + b0)
     center = -0.5 * (lags.item(best) + delta)
+    agreement = lower.item(best)
+    if agreement < 0.5:
+        progress.warn(
+            f"Rays half a turn apart agree poorly at the measured center (correlation "
+            f"{agreement:.2f}; a parallel turn about an axis across the beam gives close to 1), "
+            "so this center does not describe the scan. If the rotation axis is tilted, as in "
+            "laminography, declare that geometry and its tilt.",
+            stacklevel=7,
+        )
     return float(center), {
         "estimator": "opposing-ray correlation",
         "pairs": count,
         "rows": len(rows),
         "overlap_px": float(width - 2 * abs(center)),
+        "agreement": agreement,
     }
