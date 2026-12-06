@@ -397,3 +397,33 @@ def test_short_reversed_scan_with_stationary_stripes_and_a_drifting_flat():
     geometry = ParallelGeometry(Grid(width, width, 1, 0.8, 0.8, 1.2), detector, angles[::-1])
     fitted = tj.align(tj.Scan(profile[::-1, None].astype(np.float32), geometry), fit="center")
     assert fitted.scan.detector.center[0] / detector.du == pytest.approx(center, abs=0.1)
+
+
+@pytest.mark.parametrize(("seed", "center"), [(0, -7.4), (2, 4.7)])
+def test_half_turn_focus_on_broad_absorbers_extending_beyond_the_detector(seed, center):
+    # Analytic projections of eight Gaussians. The finite detector cuts through
+    # their tails at both ends, producing a different boundary value at every angle.
+    rng = np.random.default_rng(seed)
+    views, height, width = 384, 10, 64
+    angles = np.linspace(0, 180, views, endpoint=False)
+    theta = np.deg2rad(angles)
+    u = np.arange(width) - (width - 1) / 2 + center
+    v = np.arange(height) - (height - 1) / 2
+    panels = np.zeros((views, height, width))
+    for _ in range(8):
+        x, y = rng.uniform(-0.6 * width, 0.6 * width, 2)
+        z = rng.uniform(-height, height)
+        sx, sy = rng.uniform(0.13 * width, 0.34 * width, 2)
+        sz = rng.uniform(0.5 * height, 1.3 * height)
+        radius = np.hypot(sx * np.cos(theta), sy * np.sin(theta))
+        offset = (u - (x * np.cos(theta) - y * np.sin(theta))[:, None]) / radius[:, None]
+        amplitude = rng.uniform(0.006, 0.02) * sx * sy / radius
+        panels += amplitude[:, None, None] * np.exp(
+            -0.5 * (offset[:, None, :] ** 2 + ((v - z) / sz)[None, :, None] ** 2)
+        )
+    panels += rng.normal(0, 0.002, panels.shape)
+    geometry = ParallelGeometry(
+        Grid(width, width, height, 1, 1, 1), Detector(width, height, 1, 1), angles
+    )
+    fitted = tj.align(tj.Scan(panels.astype(np.float32), geometry), fit="center")
+    assert fitted.scan.detector.center[0] == pytest.approx(center, abs=0.5)
