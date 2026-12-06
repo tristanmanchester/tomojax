@@ -197,8 +197,8 @@ pub(super) fn statusbar(state: &AppState) -> El {
             );
         }
     }
-    let start =
-        state.model.backend.status.ends_with("startup canceled") || state.session_failed.is_some();
+    let start = state.model.backend.status.ends_with("startup canceled")
+        || state.session_failed().is_some();
     if work.is_empty() {
         // Beside Start session, the line says why the session is not running; otherwise the
         // latest news, if any.

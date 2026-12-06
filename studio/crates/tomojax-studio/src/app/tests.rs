@@ -234,17 +234,17 @@ fn a_session_that_stops_before_it_is_ready_says_why_and_waits_to_be_asked() {
         &mut state,
         ExecutorState::Gone(json!("executor output ended")),
     );
-    assert_eq!(state.session_failed.as_deref(), Some(missing));
+    assert_eq!(state.session_failed(), Some(missing));
     // Starting it again clears the cause while the new attempt runs.
     event(&mut state, ExecutorState::Starting(serde_json::Value::Null));
-    assert!(state.session_failed.is_none());
+    assert!(state.session_failed().is_none());
     // A session that was ready and then ended is started again by the worker.
     event(&mut state, ExecutorState::Ready(ready()));
     event(
         &mut state,
         ExecutorState::Gone(json!("executor output ended")),
     );
-    assert!(state.session_failed.is_none());
+    assert!(state.session_failed().is_none());
 }
 
 #[test]

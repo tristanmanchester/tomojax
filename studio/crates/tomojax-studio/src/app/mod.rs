@@ -55,6 +55,7 @@ use crate::{
 use durable::{JobSession, Pending};
 use local::{CANCELED, LocalEvent, LocalMessage, LocalTask, check_cancel};
 pub(crate) use scan_facts::scan_runs_recipe;
+use session::ExecutorRun;
 
 /// The local-task key of copies into a project, which **Cancel copy** stops.
 use serde_json::{Value, json};
@@ -97,12 +98,8 @@ pub struct AppState {
     /// The status line's news and when it came: news goes after a while, so a line about
     /// something finished ("Copied …") does not stay under later work.
     status_since: (String, Instant),
-    /// The executor's last line while starting: why it stopped if it never became ready.
-    executor_said: Option<String>,
-    /// The current session became ready. The worker does not start again one that stopped
-    /// before that; `session_failed` then holds why it stopped.
-    executor_ran: bool,
-    pub(crate) session_failed: Option<String>,
+    /// How the current session's executor got on.
+    executor_run: ExecutorRun,
     /// Studio has asked for a session since the last one ended or was stopped.
     session_asked: bool,
     /// The banner's message when it is about a condition, which ends it (`conditions`).
@@ -186,9 +183,7 @@ impl AppState {
             connection_epoch: 0,
             last_connection_status: String::new(),
             status_since: (String::new(), Instant::now()),
-            executor_said: None,
-            executor_ran: false,
-            session_failed: None,
+            executor_run: ExecutorRun::Quiet,
             session_asked: false,
             condition_message: None,
             results_problem: None,

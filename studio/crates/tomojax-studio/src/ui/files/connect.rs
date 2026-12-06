@@ -91,7 +91,7 @@ fn address_form(panel: &FilePanel) -> El {
         fields = fields.child(problem("ssh-form-error", message));
     }
     let editing = panel.original.is_some();
-    if !editing && panel.creating && !panel.names.is_empty() {
+    if !editing && panel.dialog.is_open() && !panel.names.is_empty() {
         let mut saved = col()
             .w_full()
             .pt(14.)

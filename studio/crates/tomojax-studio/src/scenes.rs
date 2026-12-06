@@ -32,7 +32,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("activity", |s| s.show_activity()),
     ("new-project", |s| {
-        s.files.creating = true;
+        s.files.dialog = crate::app::files::ProjectDialog::New;
         s.files.panel = crate::app::files::Panel::Connections;
         // A typed name shows the results folder a blank field stands for.
         s.files.project_name = rune::TextEdit::new("Walnut");

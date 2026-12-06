@@ -83,18 +83,16 @@ impl AppState {
         if matches!(self.files.panel, Panel::Browser(Purpose::Results)) {
             self.files.after_results = None;
         }
-        let settings = self.files.editing_project;
-        let creating = self.files.creating;
-        let editing_project = creating && matches!(self.files.panel, Panel::Editor);
+        let dialog = self.files.dialog;
+        let editing_project = dialog.is_open() && matches!(self.files.panel, Panel::Editor);
         let selected = self.files.new_connection.clone();
         self.files.close_browser();
-        self.files.editing_project = settings && (cancel_form || editing_project);
         if cancel_form {
-            self.files.creating = creating;
+            self.files.dialog = dialog;
             self.files.panel = Panel::Editor;
             tx.focus_when_shown("host", true);
         } else if editing_project {
-            self.files.creating = true;
+            self.files.dialog = dialog;
             self.files.new_connection = selected;
             self.files.panel = Panel::Connections;
         } else if cancel_saved {
