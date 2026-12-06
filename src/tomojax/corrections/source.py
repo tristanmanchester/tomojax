@@ -500,8 +500,16 @@ class _RawPixels:
     @contextmanager
     def prefetch(self, first: int, stop: int) -> Generator[Context | None]:
         from tomojax._data import FrameStack
+        from tomojax.core.host_volume import host_available_memory_bytes
 
         if not isinstance(self.counts, FrameStack) or stop <= first:
+            yield
+            return
+        room = host_available_memory_bytes()
+        views, _, cols = self.counts.shape
+        minimum = min(3, stop - first) * views * cols * self.counts.dtype.itemsize
+        if room is not None and minimum > room // 8:
+            # Even one raw row per block exceeds the read-ahead budget.
             yield
             return
         reader = RowReader(self.counts.window(slice(first, stop), slice(None)))

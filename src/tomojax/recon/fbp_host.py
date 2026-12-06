@@ -161,6 +161,11 @@ def _stage_rows(
     free = device_free_memory_bytes(device=device) or 0
     source = window.projections
     if isinstance(source, ProjectionSource) and source.device_rows and size <= free // 8:
+        from tomojax.core.host_volume import host_available_memory_bytes
+
+        room = host_available_memory_bytes()
+        if room is not None and size > room // 4:
+            return window
         lo, hi = max(0, window.start), min(source.shape[1], window.start + nv)
         if hi > lo:
             try:
