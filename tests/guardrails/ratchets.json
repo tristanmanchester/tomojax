@@ -56,7 +56,7 @@
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "explicit_any": 381,
-  "type_casts": 75,
+  "type_casts": 74,
   "broad_except": 22,
   "studio_allows": 1,
   "studio_long_files": {

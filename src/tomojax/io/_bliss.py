@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
-from tomojax._data import Hdf5Frames, child_dataset
+from tomojax._data import Hdf5Frames, child_dataset, hdf5_text
 from tomojax._typed_arrays import numpy_array, numpy_float64_array
 
 from ._datasets import ProjectionDataset
 from ._frame_blocks import FrameBlocks
+from ._hdf5_acquisition import LENGTH_IN_MM
 
 if TYPE_CHECKING:
     from ._acquisition import RawAcquisition
@@ -29,23 +30,6 @@ _ROTATIONS = (
     "hrrz_trig",
     "rot",
 )
-_LENGTH_MM: dict[str, float] = {
-    "m": 1000,
-    "meter": 1000,
-    "mm": 1,
-    "millimeter": 1,
-    "um": 0.001,
-    "micrometer": 0.001,
-    "µm": 0.001,
-    "μm": 0.001,
-    "nm": 1e-6,
-    "nanometer": 1e-6,
-    "cm": 10,
-}
-
-
-def _text(value: object) -> str:
-    return value.decode() if isinstance(value, bytes) else str(value)
 
 
 def _value(group: h5py.Group, key: str, default: object = None) -> object:
@@ -60,14 +44,14 @@ def _length(group: h5py.Group, key: str, *, default_unit: str) -> np.ndarray | N
     data = child_dataset(group, key)
     if data is None:
         return None
-    unit = _text(data.attrs.get("unit", data.attrs.get("units", default_unit)))
-    return numpy_float64_array(data[()]) * _LENGTH_MM[unit]
+    unit = hdf5_text(data.attrs.get("unit", data.attrs.get("units", default_unit)))
+    return numpy_float64_array(data[()]) * LENGTH_IN_MM[unit]
 
 
 def _category(entry: h5py.Group) -> int | None:
     if "technique/image_key" in entry:
         return int(numpy_float64_array(_value(entry, "technique/image_key")))
-    title = _text(_value(entry, "title", ""))
+    title = hdf5_text(_value(entry, "title", ""))
     for key, starts in (
         (2, ("dark",)),
         (1, ("reference images", "flat", "ref")),
@@ -84,11 +68,11 @@ def _sequence(file: h5py.File, data_path: str | None) -> tuple[h5py.Group, list[
     roots: dict[str, h5py.Group] = {
         k: g
         for k, g in entries.items()
-        if "technique/scan_category" in g or _text(_value(g, "title", "")).startswith("tomo:")
+        if "technique/scan_category" in g or hdf5_text(_value(g, "title", "")).startswith("tomo:")
     }
     if not roots:
         return None
-    selected = (data_path or _text(file.attrs.get("default", ""))).strip("/")
+    selected = (data_path or hdf5_text(file.attrs.get("default", ""))).strip("/")
     if selected in roots:
         root = roots[selected]
     elif data_path or len(roots) != 1:
@@ -96,7 +80,7 @@ def _sequence(file: h5py.File, data_path: str | None) -> tuple[h5py.Group, list[
     else:
         root = next(iter(roots.values()))
 
-    title = _text(_value(root, "title", ""))
+    title = hdf5_text(_value(root, "title", ""))
     if title not in {"tomo:basic", "tomo:fullturn", "tomo:fulltomo", "tomo:halfturn"}:
         raise ValueError(f"{root.name}: unsupported Bliss sequence {title!r}")
     if "measurement/scan_numbers" in root:
@@ -115,12 +99,13 @@ def _sequence(file: h5py.File, data_path: str | None) -> tuple[h5py.Group, list[
         sibling_entries: list[h5py.Group] = [
             g
             for g in root.file.values()
-            if isinstance(g, h5py.Group) and _text(_value(g, "title", ""))
+            if isinstance(g, h5py.Group) and hdf5_text(_value(g, "title", ""))
         ]
         sibling_roots: list[h5py.Group] = [
             g
             for g in sibling_entries
-            if "technique/scan_category" in g or _text(_value(g, "title", "")).startswith("tomo:")
+            if "technique/scan_category" in g
+            or hdf5_text(_value(g, "title", "")).startswith("tomo:")
         ]
         start = number(root)
         stop = min((number(g) for g in sibling_roots if number(g) > start), default=float("inf"))
@@ -140,7 +125,7 @@ def _detector_stack(entry: h5py.Group, detector_name: str | None) -> Hdf5Frames:
             g["data"]
             for g in groups
             if isinstance(g, h5py.Group)
-            and _text(g.attrs.get("NX_class", "")) == "NXdetector"
+            and hdf5_text(g.attrs.get("NX_class", "")) == "NXdetector"
             and "data" in g
         ]
         if len(found) != 1:
@@ -158,7 +143,7 @@ def _rotation_series(data: h5py.Group | h5py.Dataset, n: int) -> np.ndarray | No
     angles = numpy_float64_array(data[()])
     if angles.shape != (n,) and not (n == 1 and angles.ndim == 0):
         return None
-    unit = _text(data.attrs.get("unit", data.attrs.get("units", ""))).lower()
+    unit = hdf5_text(data.attrs.get("unit", data.attrs.get("units", ""))).lower()
     if unit in ("", "channel"):
         # Encoder channels and unlabeled motors have no established degree
         # scale; leave angles incomplete for a caller override.
@@ -172,7 +157,7 @@ def _rotation_series(data: h5py.Group | h5py.Dataset, n: int) -> np.ndarray | No
 
 def _angles(entry: h5py.Group, root: h5py.Group, n: int) -> np.ndarray:
     declared = numpy_array(_value(root, "technique/tomoconfig/rotation", [])).reshape(-1)
-    names = tuple(_text(v) for v in declared) or _ROTATIONS
+    names = tuple(hdf5_text(v) for v in declared) or _ROTATIONS
     # Prefer converted commands across all locations before considering motors.
     # A static positioner or raw channel must not hide a measured angular series.
     for name in (*("calc_" + v for v in names), *names):
@@ -201,7 +186,7 @@ def _collect_steps(
     if name is None:
         names = numpy_array(_value(root, "technique/tomoconfig/detector", [])).reshape(-1)
         name = names[0] if len(names) == 1 else None
-    name = _text(name) if name is not None else None
+    name = hdf5_text(name) if name is not None else None
     blocks: dict[int, list[Hdf5Frames]] = {0: [], 1: [], 2: []}
     angles: list[np.ndarray] = []
     positions: list[int] = []

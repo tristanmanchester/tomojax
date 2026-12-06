@@ -30,9 +30,8 @@ from ._format2 import (
     write_record,
 )
 from ._io_acquisition import ROTATION_ANGLE_PATHS, angle_scale_degrees
-from ._io_frames import NXTOMO_FRAME_PATHS, Hdf5Frames, LocatedFrames, locate_frames
+from ._io_frames import NXTOMO_FRAME_PATHS, Hdf5Frames, LocatedFrames, hdf5_text, locate_frames
 from ._io_helpers import (
-    attr_to_str,
     axes_log_warning,
     child_dataset,
     child_group,
@@ -383,7 +382,7 @@ def read_nxtomo(
         }
         geometry = child_group(entry, "geometry")
         if geometry is not None and "type" in geometry.attrs:
-            out["geometry_type"] = normalize_geometry_type(attr_to_str(geometry.attrs["type"]))
+            out["geometry_type"] = normalize_geometry_type(hdf5_text(geometry.attrs["type"]))
         load_detector_metadata(out, entry)
         load_source_metadata(out, entry)
         load_sample_metadata(out, entry)
@@ -502,9 +501,8 @@ def _required_entry_issues(f: h5py.File, e: h5py.Group) -> tuple[list[str], str 
     """Missing or misshapen required NXtomo members, the angle path and the view count."""
     issues = []
     field = e.get("definition")
-    stored = np.asarray(field).tolist() if isinstance(field, h5py.Dataset) else None
-    stored = stored.decode() if isinstance(stored, bytes) else stored
-    if "NXtomo" not in (stored, attr_to_str(e.attrs.get("definition"))):
+    stored = hdf5_text(field[()]) if isinstance(field, h5py.Dataset) else None
+    if "NXtomo" not in (stored, hdf5_text(e.attrs.get("definition", ""))):
         issues.append("entry/definition must be 'NXtomo'")
     data = e.get("instrument/detector/data")
     if data is None:
@@ -556,9 +554,8 @@ def _rotation_angle_issues(angles: h5py.Dataset, *, frames: int | None, path: st
         issues.append("rotation_angle must be 1D (n_views,)")
     elif frames is not None and angles.shape[0] != frames:
         issues.append("rotation_angle length must match #views in detector/data")
-    units = attr_to_str(angles.attrs.get("units"))
     try:
-        angle_scale_degrees(units or "", path=path)
+        angle_scale_degrees(hdf5_text(angles.attrs.get("units", "")), path=path)
     except ValueError as exc:
         issues.append(str(exc))
     return issues

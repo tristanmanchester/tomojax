@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
-from tomojax._data import child_dataset, locate_frames, native_file, projection_layout
+from tomojax._data import child_dataset, hdf5_text, locate_frames, native_file, projection_layout
 from tomojax.errors import InvalidParameter
 
 from ._acquisition import RawAcquisition
@@ -22,9 +22,11 @@ from ._datasets import ProjectionDataset
 if TYPE_CHECKING:
     from tomojax._data import LocatedFrames
 
-_MM = {
+LENGTH_IN_MM = {
     "m": 1000.0,
+    "meter": 1000.0,
     "mm": 1.0,
+    "millimeter": 1.0,
     "cm": 10.0,
     "um": 0.001,
     "µm": 0.001,
@@ -34,23 +36,19 @@ _MM = {
     "micrometer": 0.001,
     "micrometers": 0.001,
     "nm": 1e-6,
+    "nanometer": 1e-6,
 }
-
-
-def _text(value: object) -> str:
-    value = np.asarray(value).reshape(-1)[0]
-    return value.decode() if isinstance(value, bytes) else str(value)
 
 
 def _length(file: h5py.File, path: str) -> float | None:
     data = child_dataset(file, path)
     if data is None:
         return None
-    unit = _text(data.attrs.get("units", data.attrs.get("unit", ""))).strip().lower()
+    unit = hdf5_text(data.attrs.get("units", data.attrs.get("unit", ""))).strip().lower()
     # Without a recorded length unit, a physical pitch is not established.
-    if unit not in _MM:
+    if unit not in LENGTH_IN_MM:
         return None
-    value = float(np.asarray(data[()]).item()) * _MM[unit]
+    value = float(np.asarray(data[()]).item()) * LENGTH_IN_MM[unit]
     return value if np.isfinite(value) else None
 
 
@@ -65,7 +63,7 @@ def _entries(file: h5py.File) -> list[str]:
         label: object = (
             definition[()] if definition is not None else entry.attrs.get("definition", "")
         )
-        declared = _text(label) == "NXtomo"
+        declared = hdf5_text(label) == "NXtomo"
         scope = inherited or declared
         identity = (entry.id, scope)
         if identity in seen:
@@ -149,7 +147,7 @@ def _metadata(file: h5py.File, layout: str, entry: str, where: str) -> dict[str,
         ):
             item = child_dataset(file, path)
             if item is not None:
-                acquisition[field] = _text(item[()])
+                acquisition[field] = hdf5_text(item[()])
     else:
         prefix = entry + "/instrument/detector/"
         names = ("x_pixel_size", "y_pixel_size")
@@ -247,7 +245,7 @@ def read_hdf5_acquisition(
             "/measurement/sample/name" if name == "data_exchange" else entry + "/sample/name"
         )
         sample_label = child_dataset(file, sample_path)
-        sample_name = _text(sample_label[()]) if sample_label is not None else None
+        sample_name = hdf5_text(sample_label[()]) if sample_label is not None else None
     stack = located.stack
     key_values = located.image_key
     key_values = np.zeros(len(stack), np.int32) if key_values is None else key_values

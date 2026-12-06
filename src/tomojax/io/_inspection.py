@@ -18,6 +18,7 @@ from tomojax._data import (
     FrameStack,
     LoadedNXTomo,
     LocatedFrames,
+    hdf5_text,
     locate_frames,
     native_payload,
 )
@@ -26,7 +27,6 @@ from tomojax._typed_arrays import (
     linspace_indices,
     max_float,
     min_float,
-    numpy_array,
     numpy_float64_array,
     object_mapping,
     sum_float64,
@@ -71,23 +71,6 @@ class _ProjectionStack(Protocol):
     def dtype(self) -> np.dtype[Any]: ...
 
     def __getitem__(self, key: int | slice, /) -> object: ...
-
-
-def _attr_to_str(value: object, default: str | None = None) -> str | None:
-    if value is None:
-        return default
-    try:
-        if isinstance(value, bytes):
-            return value.decode("utf-8", errors="ignore")
-        if isinstance(value, np.ndarray):
-            array = numpy_array(value)
-            if array.shape == ():
-                return _attr_to_str(array.item(), default)
-            if array.size >= 1:
-                return _attr_to_str(cast("object", array.flat[0]), default)
-        return str(value)
-    except (TypeError, UnicodeDecodeError, ValueError):
-        return default
 
 
 def _dataset_at(file: h5py.File, path: str) -> h5py.Dataset | None:
@@ -264,7 +247,11 @@ def _angles_report(file: h5py.File, located: LocatedFrames | None) -> AnglesRepo
     else:
         path, values, keys = located.angles_path, located.angles, located.image_key
         dataset = None if path is None else _dataset_at(file, path)
-    units = None if dataset is None else _attr_to_str(dataset.attrs.get("units"))
+    units = (
+        None
+        if dataset is None or "units" not in dataset.attrs
+        else hdf5_text(dataset.attrs["units"])
+    )
     return _angle_summary(values, keys, path, units)
 
 
@@ -294,9 +281,7 @@ def _geometry_report(file: h5py.File) -> GeometryReport:
     found = isinstance(geom, h5py.Group) and "type" in geom.attrs
     return {
         "found": bool(found),
-        "type": _attr_to_str(geom.attrs.get("type"))
-        if found and isinstance(geom, h5py.Group)
-        else None,
+        "type": hdf5_text(geom.attrs["type"]) if found and isinstance(geom, h5py.Group) else None,
         "meta_found": False,
         "meta_keys": [],
     }

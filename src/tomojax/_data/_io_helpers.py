@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
+from ._io_frames import hdf5_text
 from ._io_types import LoadedDataset, SourceInfo
 
 LOG = logging.getLogger(__name__)
@@ -38,28 +39,6 @@ def _axes_warnings_silenced() -> bool:
 def axes_log_warning(message: str, *args: object) -> None:
     if not _axes_warnings_silenced():
         LOG.warning(message, *args)
-
-
-def attr_to_str(v: object, default: str | None = None) -> str | None:
-    """Robustly convert an HDF5 attribute to a Python string.
-
-    Handles h5py special string dtypes, numpy scalars/arrays, bytes, and plain str.
-    """
-    if v is None:
-        return default
-    try:
-        if isinstance(v, bytes):
-            return v.decode("utf-8", errors="ignore")
-        if isinstance(v, np.ndarray):
-            if v.shape == ():
-                v = v.item()
-                return attr_to_str(v, default)
-            # 1-D array of length 1 or more — take first element
-            if v.size >= 1:
-                return attr_to_str(v.flat[0], default)
-        return str(v)
-    except (TypeError, UnicodeDecodeError, ValueError):
-        return default
 
 
 def child_group(parent: h5py.Group, name: str) -> h5py.Group | None:
@@ -109,10 +88,10 @@ def native_file(file: h5py.File) -> bool:
             and (
                 "geometry_meta_json" in geometry.attrs
                 or (
-                    attr_to_str(geometry.attrs.get("NX_class")) == "NXcollection"
+                    hdf5_text(geometry.attrs.get("NX_class", "")) == "NXcollection"
                     and "type" in geometry.attrs
                     and isinstance(entry, h5py.Group)
-                    and attr_to_str(entry.attrs.get("definition")) == "NXtomo"
+                    and hdf5_text(entry.attrs.get("definition", "")) == "NXtomo"
                     and "data/projections" in entry
                 )
             )
@@ -152,7 +131,7 @@ def load_source_metadata(out: LoadedDataset, entry: h5py.Group) -> None:
     source_info: SourceInfo = {}
     for key in ("name", "type", "probe"):
         if (value := child_dataset(source_grp, key)) is not None:
-            source_info[key] = attr_to_str(value[()])
+            source_info[key] = hdf5_text(value[()])
     if not source_info:
         return
     out["source"] = source_info
@@ -168,4 +147,4 @@ def load_sample_metadata(out: LoadedDataset, entry: h5py.Group) -> None:
     sample_grp = child_group(entry, "sample")
     name = None if sample_grp is None else child_dataset(sample_grp, "name")
     if name is not None:
-        out["sample_name"] = attr_to_str(name[()], default=None)
+        out["sample_name"] = hdf5_text(name[()])

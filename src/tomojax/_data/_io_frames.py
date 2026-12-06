@@ -234,8 +234,7 @@ def _gda_metadata(
             "image_key_path": key_at,
             "angles_path": angles_at,
         }
-        units = file[angles_at].attrs.get("units", "")
-        units = units.decode() if isinstance(units, bytes) else str(units)
+        units = hdf5_text(file[angles_at].attrs.get("units", ""))
         # GDA's SmarAct angular command can inherit the positioner's linear
         # unit label. Restrict this correction to recognized rotation commands.
         if (
@@ -563,11 +562,13 @@ def _records(
     return cut(raw["image_key"]), cut(raw["angles"]), counts
 
 
-def _text(value: object) -> str:
-    """An HDF5 string attribute or scalar as text."""
-    items = np.asarray(value).reshape(-1)
-    item = items[0] if items.size else ""
-    return item.decode() if isinstance(item, bytes) else str(item)
+def hdf5_text(value: object) -> str:
+    """An HDF5 string attribute or value as text; an array gives its first element."""
+    if isinstance(value, np.ndarray):
+        if value.size == 0:
+            return ""
+        value = value.reshape(-1)[0]
+    return value.decode("utf-8", errors="ignore") if isinstance(value, bytes) else str(value)
 
 
 def _default_frames(file: h5py.File) -> str | None:
@@ -576,16 +577,16 @@ def _default_frames(file: h5py.File) -> str | None:
     Without a root ``@default`` each entry's own is followed; only one stack of frames
     among them is a default.
     """
-    entries = [_text(file.attrs["default"])] if "default" in file.attrs else list(file)
+    entries = [hdf5_text(file.attrs["default"])] if "default" in file.attrs else list(file)
     found: list[str] = []
     for name in entries:
         entry = file.get(name)
         if not isinstance(entry, h5py.Group) or "default" not in entry.attrs:
             continue
-        plot = entry.get(_text(entry.attrs["default"]))
+        plot = entry.get(hdf5_text(entry.attrs["default"]))
         if not isinstance(plot, h5py.Group) or "signal" not in plot.attrs:
             continue
-        where = f"{plot.name}/{_text(plot.attrs['signal'])}"
+        where = f"{plot.name}/{hdf5_text(plot.attrs['signal'])}"
         signal = linked_dataset(file, where)
         if signal is not None and signal.ndim in (2, 3):
             found.append(where)
@@ -596,7 +597,7 @@ def _groups_of_class(file: h5py.File, nx_class: str) -> list[h5py.Group]:
     groups: list[h5py.Group] = []
 
     def visit(_: str, item: h5py.Group | h5py.Dataset) -> None:
-        if isinstance(item, h5py.Group) and _text(item.attrs.get("NX_class", "")) == nx_class:
+        if isinstance(item, h5py.Group) and hdf5_text(item.attrs.get("NX_class", "")) == nx_class:
             groups.append(item)
 
     file.visititems(visit)
@@ -643,9 +644,9 @@ def _rotation_coordinate(
     """
     found: list[tuple[str, h5py.Dataset, str, str | None, bool]] = []
     for group in _groups_of_class(file, "NXdata"):
-        if "signal" not in group.attrs or group.get(_text(group.attrs["signal"])) != stack:
+        if "signal" not in group.attrs or group.get(hdf5_text(group.attrs["signal"])) != stack:
             continue
-        scan_axis = _text(group.attrs.get("axes", ".")) or "."  # the first axis: the frames'
+        scan_axis = hdf5_text(group.attrs.get("axes", ".")) or "."  # the first axis: the frames'
         names: set[str] = set() if scan_axis == "." else {scan_axis}
         names |= {
             attribute.removesuffix("_indices")
@@ -658,7 +659,7 @@ def _rotation_coordinate(
             item = group.get(name)
             if not isinstance(item, h5py.Dataset) or item.ndim != 1:
                 continue
-            units, units_path = _text(item.attrs.get("units", "")), None
+            units, units_path = hdf5_text(item.attrs.get("units", "")), None
             if not units.strip():
                 units, units_path = _recorded_units(entry, name)
             if units.strip().lower() in _ANGULAR_UNITS and all(item != f[1] for f in found):
@@ -682,7 +683,7 @@ def _recorded_units(entry: h5py.Group, name: str) -> tuple[str, str | None]:
 
     def visit(where: str, item: h5py.Group | h5py.Dataset) -> None:
         if isinstance(item, h5py.Dataset) and where.rsplit("/", 1)[-1] == name:
-            units = _text(item.attrs.get("units", "")).strip()
+            units = hdf5_text(item.attrs.get("units", "")).strip()
             if units and units not in recorded:
                 recorded[units] = f"{entry.name}/{where}"
 
@@ -729,8 +730,7 @@ def _degrees(
     key: np.ndarray | None,
     units_override: str | None = None,
 ) -> np.ndarray | None:
-    units = file[where].attrs.get("units", file[where].attrs.get("unit", b""))
-    units = units.decode() if isinstance(units, bytes) else str(units)
+    units = hdf5_text(file[where].attrs.get("units", file[where].attrs.get("unit", b"")))
     degrees = angles_in_degrees(
         values, units_override or units, frames=frames, path=path, image_key=key
     )
@@ -759,11 +759,8 @@ def _degree_convention(file: h5py.File, where: str) -> bool:
             definition = (
                 found[()] if isinstance(found, h5py.Dataset) else file[root].attrs.get("definition")
             )
-            if definition is not None:
-                value = np.asarray(definition).item()
-                value = value.decode() if isinstance(value, bytes) else str(value)
-                if value == "NXtomo":
-                    return True
+            if definition is not None and hdf5_text(definition) == "NXtomo":
+                return True
             root = root.rsplit("/", 1)[0]
     return False
 

@@ -33,7 +33,7 @@ from tomojax.geometry.api import nominal_axis_unit_from_inputs
 from tomojax.wire.arrays import Array, Axis, Coordinates, Fixed, Hdf5, Uniform
 
 from ._io_acquisition import angles_in_degrees, checked_image_key
-from ._io_frames import PinnedFrames, linked_dataset
+from ._io_frames import PinnedFrames, hdf5_text, linked_dataset
 from ._io_helpers import child_dataset, ensure_group, native_file
 from ._io_types import LoadedNXTomo, NXTomoMetadata, SourceInfo
 from ._record import array_record, metadata_record
@@ -596,7 +596,7 @@ def read_tables(
                 raise ValueError(f"angles_path {angles.name!r} has no angular units")
         tables["angles"] = angles_in_degrees(
             tables["angles"],
-            units.decode() if isinstance(units, bytes) else str(units),
+            hdf5_text(units),
             frames=n if n is not None else tables["angles"].size,
             path=f"angles_path {paths['angles']}",
             image_key=tables.get("image_key"),

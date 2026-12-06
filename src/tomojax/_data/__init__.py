@@ -19,6 +19,7 @@ from tomojax._data._io_frames import (
     Hdf5Frames,
     LocatedFrames,
     PinnedFrames,
+    hdf5_text,
     locate_frames,
     projection_layout,
 )
@@ -54,6 +55,7 @@ __all__ = [
     "calibration_issues",
     "child_dataset",
     "feature_record",
+    "hdf5_text",
     "load_nxtomo",
     "locate_frames",
     "metadata_record",
