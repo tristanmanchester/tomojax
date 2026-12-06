@@ -238,6 +238,12 @@ def _scheduled_volume(
         if parallel
         else nullcontext(),
         checkpoint.slabs(output) as finished,
+        data.prefetch(int(rows[0]), int(rows[-1]) + 1)
+        if parallel
+        and axial
+        and isinstance(data, ProjectionSource)
+        and (not planes or planes.step == 1)
+        else nullcontext() as binding,
         ThreadPoolExecutor(count) if parallel else nullcontext() as pool,
     ):
         if parallel:
@@ -248,7 +254,14 @@ def _scheduled_volume(
             progress.check_canceled()
             group = range(start, min(start + count, len(bands)))
             pending = [i for i in group if not finished.finished(*bands[i][:2])]
-            results = map(solve, pending) if pool is None else pool.map(solve, pending)
+            results = (
+                map(solve, pending)
+                if pool is None
+                else pool.map(
+                    lambda i: binding.copy().run(solve, i) if binding is not None else solve(i),
+                    pending,
+                )
+            )
             for i, record in zip(pending, results, strict=True):
                 info.update(record)
                 finished.add(*bands[i][:2])
