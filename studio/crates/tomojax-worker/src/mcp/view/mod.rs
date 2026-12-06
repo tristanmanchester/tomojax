@@ -8,7 +8,7 @@ mod poses;
 pub(super) mod preview;
 use super::{
     connection::{Inventory, Session},
-    jobs, ledger,
+    jobs,
     tools::query,
 };
 use anyhow::{Context, Result, ensure};
@@ -165,7 +165,7 @@ impl Reader<'_> {
     async fn read(&mut self, cmd: Value) -> Result<Value> {
         let output = query(self.session, cmd).await?;
         let v = output.get("value").context("missing read result")?;
-        ledger::tokens(v, &mut self.tokens);
+        self.tokens.extend(tomojax_jobs::publication::tokens(v));
         Ok(v.clone())
     }
     async fn layout(&mut self, src: &Value) -> Result<Value> {

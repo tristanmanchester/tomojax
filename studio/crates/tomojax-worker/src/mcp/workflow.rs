@@ -1,14 +1,14 @@
 //! Run typed operations in the executor and publish their handles only on success.
 use super::{
     connection::{Connections, Inventory, Session},
-    describe, jobs, ledger,
+    describe, jobs,
     tools::query,
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{DynamicImage, GrayImage, ImageFormat, RgbImage};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io::Cursor, time::Instant};
+use std::{io::Cursor, time::Instant};
 
 pub const OPERATIONS: &[&str] = &[
     "open",
@@ -204,9 +204,7 @@ pub async fn control(connections: &Connections, session: &Session, args: &Value)
         if let Some(worker) = product["handle"].as_str() {
             query(session, json!({"type":"close","handle":worker})).await?;
         } else {
-            let mut all = BTreeSet::new();
-            ledger::tokens(product, &mut all);
-            for token in all {
+            for token in tomojax_jobs::publication::tokens(product) {
                 query(session, json!({"type":"release","artifact":token})).await?;
             }
         }
@@ -312,9 +310,7 @@ pub async fn python(session: &Session, mut args: Value) -> Result<(Value, Vec<Va
         anyhow::Ok(())
     }
     .await;
-    let mut tokens = BTreeSet::new();
-    ledger::tokens(&images, &mut tokens);
-    for token in tokens {
+    for token in tomojax_jobs::publication::tokens(&images) {
         query(session, json!({"type":"release","artifact":token})).await?;
     }
     render?;

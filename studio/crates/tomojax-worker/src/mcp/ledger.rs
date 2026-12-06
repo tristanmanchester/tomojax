@@ -1,7 +1,6 @@
 //! Names and storage owned by one executor generation.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -30,22 +29,6 @@ fn alias<'a>(product: &Value, kind: &'a str) -> &'a str {
         "alignment" => "align",
         "simulation" => "sim",
         other => other,
-    }
-}
-
-pub fn tokens(value: &Value, result: &mut BTreeSet<String>) {
-    if value["type"] == "npy"
-        && let Some(token) = value["artifact"].as_str()
-    {
-        result.insert(token.into());
-    } else if let Some(fields) = value.as_object() {
-        for child in fields.values() {
-            tokens(child, result);
-        }
-    } else if let Some(items) = value.as_array() {
-        for child in items {
-            tokens(child, result);
-        }
     }
 }
 

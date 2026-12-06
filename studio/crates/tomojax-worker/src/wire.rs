@@ -131,7 +131,7 @@ impl Default for Outbox {
 impl Outbox {
     pub fn window(&mut self, n: u64) -> Result<()> {
         ensure!(
-            (65536..=1048576).contains(&n),
+            (BLOCK as u64..=1048576).contains(&n),
             "window must be 64 KiB to 1 MiB"
         );
         self.window = n as usize;

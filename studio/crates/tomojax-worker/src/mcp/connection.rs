@@ -507,7 +507,7 @@ async fn drive(
                 Some("block") => {
                     let size = row["bytes"]
                         .as_u64()
-                        .filter(|n| (1..=65536).contains(n))
+                        .filter(|&n| n > 0 && n <= crate::wire::BLOCK as u64)
                         .context("Invalid worker block size")?
                         as usize;
                     let mut bytes = vec![0; size];
