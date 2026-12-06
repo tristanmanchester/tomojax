@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In full-turn laminography, default FISTA-TV models fine structure just beyond the sides of each output band. This reduces copies of a focused layer that appeared at the edges of neighboring slices.
 - `tj.load` and `tj.load_frames` open CWI FleX-ray cone-vector scans directly (an orbit folder, a `.geom` file, or a parent directory holding all three source heights of a FIPS walnut, with per-orbit flat and dark fields). `tj.inspect` lists the geometry tables, omitted closing views, grid source, and calibration frame counts. `Scan.from_astra` uses ASTRA's default volume window bounds when `vol_geom` omits them.
 - Axial FBP reads raw scans in detector-row blocks shared across output slabs and keeps a corrected band on the GPU when it fits. FBP and FDK check streamed samples for non-finite values during reconstruction instead of reading the scan twice.
 - When `out=` is a writable C-ordered memmap of a named file on Linux, FBP, FDK, Fourier, and host-slab iterative output bands write contiguous axial slabs straight to the file without faulting old pages in as each GPU writes its result.

@@ -196,7 +196,7 @@ def projection_model(cfg: MethodConfig, geometry: ScanGeometry) -> str:
         from ._lamino_orbit import circular_oblique
 
         if circular_oblique(geometry, cfg):
-            return "oblique_ray_background_v1"
+            return "oblique_ray_background_v2"
     return "continued_horizontal_chords_v3"
 
 
@@ -224,7 +224,8 @@ def inversion_storage(
                 geometry, grid, geometry.detector, exterior=cfg.exterior == "cylinder"
             )
             depth = max(len(band.context) for band in orbit.sections(cfg, grid.nz, requested))
-            band = 4 * depth * grid.nx * grid.ny
+            mx, my = orbit.lateral_margin(grid, depth)
+            band = 4 * depth * (grid.nx + 2 * mx) * (grid.ny + 2 * my)
             coarse = 4 * math.prod(orbit.wide.shape)
             views = len(geometry.angles)
             sampled = 4 * orbit.samples(views) * orbit.detector.nv * orbit.detector.nu
