@@ -12,12 +12,13 @@ from scipy.stats import norm
 # Quadrature over the measured transverse spectrum, stratified by its power.
 SPECTRAL_SAMPLES = 192
 PATCH_SIDE = 144
-# Opposite-view matching, in survey pixels: the scale of the smooth projected mass removed before
-# matching, the pose error tolerated across an epipolar line, and the shifts along the line whose
+# Opposite-view matching. Texture is what remains after removing smooth projected mass on a
+# scale this fraction of the shorter frame side. Every lag is a multiple of that scale: the
+# misregistration tolerated across an epipolar line, and the shifts along the line whose
 # correlation is the background for each depth.
-TEXTURE_SCALE = 8.0
-EPIPOLAR_BAND = 3
-BACKGROUND_SHIFTS = (-24, -17, -10, 10, 17, 24)
+TEXTURE_FRACTION = 0.03
+EPIPOLAR_BAND = 0.4
+BACKGROUND_SHIFTS = (-3.0, -2.0, -1.25, 1.25, 2.0, 3.0)
 # Probability of reporting material at some depth where there is none.
 FALSE_DEPTH_RATE = 1e-3
 
@@ -136,7 +137,8 @@ def matched_depths(
     pairs = sorted({(min(i, j), max(i, j)) for i, j in enumerate(partner) if i != j})
     if len(pairs) < 3:
         return None
-    texture = frames - gaussian_filter(frames, (0, TEXTURE_SCALE, TEXTURE_SCALE))
+    scale = TEXTURE_FRACTION * min(rows, columns)
+    texture = frames - gaussian_filter(frames, (0, scale, scale))
     window = tukey(rows, 0.3)[:, None] * tukey(columns, 0.3)[None]
     y, x = np.mgrid[:rows, :columns].astype(float)
     detector = np.stack((x - (columns - 1) / 2, (y - (rows - 1) / 2) * v_over_u)).reshape(2, -1)
@@ -156,12 +158,12 @@ def matched_depths(
         correlation = np.fft.fftshift(np.fft.irfft2(spectrum, shape))
         correlation /= np.sqrt(np.sum(first**2) * np.sum(second**2)) or 1.0
         # Lags in (row, column) pixels: along the epipolar line, shifted along it for the
-        # background, and spread across it by the tolerated pose error.
+        # background, and spread across it by the tolerated misregistration.
         along = np.array([step[1] / v_over_u, step[0]])
         unit = along / np.linalg.norm(along)
         across = np.array([-unit[1], unit[0]])
-        shifts = np.array((0, *BACKGROUND_SHIFTS))
-        band = np.arange(-EPIPOLAR_BAND, EPIPOLAR_BAND + 1)
+        shifts = scale * np.array((0, *BACKGROUND_SHIFTS))
+        band = scale * EPIPOLAR_BAND * np.linspace(-1, 1, 7)
         lag = (
             depth[None, None, :, None] * along[:, None, None, None]
             + shifts[None, :, None, None] * unit[:, None, None, None]
@@ -180,6 +182,6 @@ def matched_depths(
     # Neighbouring pairs see nearly the same views, so the scores of the depths,
     # most of them empty, calibrate the background instead of the pair count.
     middle = np.median(score)
-    scale = 1.4826 * np.median(abs(score - middle))
-    found = depth[score - middle > norm.isf(FALSE_DEPTH_RATE / len(depth)) * scale]
+    width = 1.4826 * np.median(abs(score - middle))
+    found = depth[score - middle > norm.isf(FALSE_DEPTH_RATE / len(depth)) * width]
     return (float(found.min()), float(found.max())) if len(found) else None
