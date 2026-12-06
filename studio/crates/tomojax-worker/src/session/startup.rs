@@ -46,9 +46,8 @@ impl Session {
             return;
         }
         self.executor.take();
-        self.root = None;
-        match self.up.take() {
-            Some(at) if at.elapsed() >= Duration::from_secs(30) => {
+        match self.ready.take() {
+            Some(ready) if ready.at.elapsed() >= Duration::from_secs(30) => {
                 self.delay = Duration::from_secs(1);
             }
             Some(_) => {}

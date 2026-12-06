@@ -17,7 +17,7 @@ impl Session {
         if enabled {
             self.want();
         } else if self.scripts.idle() {
-            let reason = if self.root.is_none() {
+            let reason = if self.ready.is_none() {
                 "Session startup canceled"
             } else {
                 "Session stopped"
@@ -82,7 +82,7 @@ impl Session {
         for id in local {
             self.cancel(&id, "canceled", "canceled");
         }
-        if self.root.is_none() {
+        if self.ready.is_none() {
             self.executor.take();
         } else if let Some(executor) = &mut self.executor {
             executor.eof();
