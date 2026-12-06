@@ -368,3 +368,30 @@ def test_plan_matches_execution_across_cupy_pool_threshold(monkeypatch, method, 
         }
         actual = tj.reconstruct(source, method, **settings).info["placement"]["strategy"]
         assert plan.placement.strategy == actual == expected
+
+
+def test_joint_plan_counts_the_image_and_registration_samples_without_loading_frames():
+    from tomojax._workflow.smooth_alignment import resolve_alignment
+    from tomojax.core.projections import ProjectionSource
+
+    grid = tj.Grid(24, 24, 12, 1, 1, 1)
+    detector = tj.Detector(24, 12, 1, 1)
+    n = 96
+
+    def forbidden(*args):
+        pytest.fail("the joint plan tried to read detector samples")
+
+    source = ProjectionSource((n, 12, 24), forbidden)
+    snapshot = (Snapshot(0, "cpu:0", "host", None, None, 1 << 30),)
+
+    def plan(angles):
+        scan = tj.Scan(source, tj.ParallelGeometry(grid, detector, angles))
+        work = resolve_alignment(scan, fit="translations", grid=grid)
+        return plan_product(scan, work, snapshot=snapshot).placement
+
+    # At stationary geometry every exposure enters the image solve. A finely
+    # sampled arc also holds angular image samples and measures local motion.
+    stationary = plan(np.zeros(n))
+    sampled = plan(np.linspace(0, 30, n))
+    assert sampled.host_bytes > stationary.host_bytes
+    assert sampled.device_bytes >= stationary.device_bytes

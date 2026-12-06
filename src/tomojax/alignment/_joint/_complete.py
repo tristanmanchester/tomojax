@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 import math
 import time
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, NotRequired, TypedDict
 
 import jax
 from jax import jit
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from tomojax._typed_arrays import Device
     from tomojax.alignment._config import AlignConfig
 
+    from ._neighbor import NeighborMotion
     from ._pose import MotionPrior
     from ._stacks import Place, StorageRecord
 
@@ -40,6 +41,7 @@ class PoseRecord(TypedDict):
     steps: list[dict[str, float]]
     seconds: float
     stacks: list[StorageRecord]
+    neighbor_step_rms: NotRequired[float]
 
 
 class _Saved(NamedTuple):
@@ -222,6 +224,7 @@ def complete(
     sigma: float,
     capture_width: float,
     config: AlignConfig,
+    relative: NeighborMotion | None = None,
     placement: Mapping[str, Place] | None,
 ) -> tuple[jax.Array, PoseRecord, tuple[np.ndarray, np.ndarray]]:
     """Minimize the measured edge residual of every panel, including all selected shared terms.
@@ -263,6 +266,11 @@ def complete(
             raise ValueError("no finite residual scale for the measured poses")
         delta = max(capture_width, model_sigma * config.loss_width)
         c, steps, status = _iterate(c, panels, prior, ops, x, sigma, delta, config, saves)
+        correction = None
+        if relative is not None:
+            updated = relative.combine(c, ops, prior)
+            correction = float(jnp.sqrt(jnp.mean(jnp.sum(prior.expand(updated - c) ** 2, axis=1))))
+            c = updated
         metrics: list[jax.Array] = [
             part.metrics(part.rows(c, ops.parameters), *part.data) for part in panels
         ]
@@ -274,4 +282,6 @@ def complete(
         "seconds": time.perf_counter() - start,
         "stacks": [part.record for part in panels],
     }
+    if correction is not None:
+        record["neighbor_step_rms"] = correction
     return c, record, summary

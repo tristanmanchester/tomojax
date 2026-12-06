@@ -249,7 +249,7 @@ On a `started` record, `name` identifies the stage and `task` identifies this oc
 | --- | --- |
 | Correct raw frames, apply corrections to projections, or convert transmission to line integrals | `correct_raw_frames`, `correct_projections`, `log_transmission` |
 | Fit flat weights, fit corrections across detector rows, or apply the fitted row corrections | `fit_flat_weights`, `fit_row_corrections`, `apply_row_corrections` |
-| Select exposures for the joint alignment image and fit the original views | `select_alignment_views`, `fit_measured_poses` |
+| Select exposures for the joint alignment image, measure motion between nearby views and fit every original view | `select_alignment_views`, `measure_neighbor_motion`, `fit_measured_poses` |
 | Measure views for rejection and copy the retained views | `measure_view_statistics`, `copy_kept_views` |
 | Bin projections, hold the corrected stack, or produce the central sinograms for a preview | `bin_projections`, `hold_corrected_projections`, `central_sinograms` |
 | Wait for the first correction, statistics, or row-fit batch | `correct_view_batch`, `view_statistics`, `fit_detector_rows` |

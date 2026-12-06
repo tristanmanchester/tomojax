@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from ._pose import ViewOrder
 
 
-def _corners(
-    grid: Grid, poses: NDArray[np.float32], frames: NDArray[np.float64] | None, roll: float
+def detector_corners(
+    grid: Grid, poses: np.ndarray, frames: NDArray[np.float64] | None, roll: float
 ) -> NDArray[np.float64]:
     """Detector coordinates of the grid's eight physical corners in each view."""
     pitch = np.array([grid.vx, grid.vy, grid.vz])
@@ -52,7 +52,7 @@ def image_views(
     grid: Grid,
     detector: Detector,
     binning: int,
-    poses: NDArray[np.float32],
+    poses: np.ndarray,
     frames: NDArray[np.float64] | None,
     roll: float,
     order: ViewOrder,
@@ -63,19 +63,25 @@ def image_views(
     endpoints of every connected arc, both sides of each unresolved gap, and
     repeated exposures at stationary geometry.
     """
-    pixels = _corners(grid, poses, frames, roll) / (binning * np.array([detector.du, detector.dv]))
+    pixels = detector_corners(grid, poses, frames, roll) / (
+        binning * np.array([detector.du, detector.dv])
+    )
     with np.errstate(invalid="ignore"):
         steps: NDArray[np.float64] = np.asarray(
             np.linalg.norm(np.diff(pixels, axis=0), axis=-1), dtype=np.float64
         ).max(axis=1)
     breaks = ~order.linked | ~(steps <= 1) | (steps == 0)
-    selected: list[np.ndarray] = []
+    selected: list[int] = []
     for group in np.split(np.arange(len(poses)), np.flatnonzero(breaks) + 1):
         arc = np.r_[0.0, np.cumsum(steps[group[:-1]])]
-        count = min(len(group), 1 + math.ceil(arc[-1]))
-        positions = np.interp(np.linspace(0, arc[-1], count), arc, np.arange(len(group)))
-        selected.append(group[np.unique(np.rint(positions).astype(np.intp))])
-    return np.concatenate(selected)
+        first = 0
+        selected.append(int(group[first]))
+        while first < len(group) - 1:
+            # Rounding an evenly spaced node can leave a gap wider than a pixel.
+            # Take the last actual exposure inside the resolved interval.
+            first = max(first + 1, int(np.searchsorted(arc, arc[first] + 1, side="right")) - 1)
+            selected.append(int(group[first]))
+    return np.asarray(selected, dtype=np.intp)
 
 
 def transfer_poses(

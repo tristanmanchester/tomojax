@@ -19,7 +19,6 @@ from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import planes as preview_planes, selected_grid
 from tomojax.geometry import Detector, Grid, ScanGeometry, grid_volume_origin
 
-from ._exterior import Treatment, exterior_fraction
 from ._exterior_rows import detector_means
 from ._fbp_storage import first_device
 from ._lamino_orbit import Orbit, probe_points, quadrature_residual, sample_scores
@@ -30,6 +29,7 @@ from ._projection_batches import ViewBatches
 from ._solver_validation import validate_fista_config
 from ._truncation import truncation_record
 from ._tv_metric import metric_from_contrast, voxel_noise_weight
+from .exterior import Treatment, exterior_fraction
 from .fista_tv import FISTAConfig, batched_projector, calibrated_fista, fista
 
 

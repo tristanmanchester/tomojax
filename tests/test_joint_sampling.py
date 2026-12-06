@@ -14,7 +14,7 @@ import tomojax as tj
 from tomojax.alignment import AlignConfig
 
 # check-public-imports: allow-private
-from tomojax.alignment._joint import _fit, _noise, _visibility
+from tomojax.alignment._joint import _background, _fit, _neighbor, _noise, _visibility
 from tomojax.geometry import stack_view_poses
 
 pytestmark = pytest.mark.numerical
@@ -262,6 +262,15 @@ def test_image_nodes_follow_the_magnified_corner_motion_and_each_acquisition():
     np.testing.assert_array_equal(cone, [0, 4, 8, 9, 13, 17])
 
 
+def test_two_subpixel_steps_cannot_be_merged_across_an_unresolved_interval():
+    grid = tj.Grid(4, 4, 4, 1, 1, 1)
+    detector = tj.Detector(16, 16, 1, 1)
+    poses = np.tile(np.eye(4), (7, 1, 1))
+    poses[:, 0, 3] = 0.75 * np.arange(7)
+    nodes = _fit.image_views(grid, detector, 1, poses, None, 0.0, _fit.ViewOrder(7))
+    np.testing.assert_array_equal(nodes, np.arange(7))
+
+
 @pytest.mark.slow
 def test_angular_sampling_still_fits_a_jump_between_image_nodes():
     grid, detector, n = tj.Grid(12, 12, 6, 1, 1, 1), tj.Detector(18, 8, 1, 1), 256
@@ -337,7 +346,7 @@ def test_only_column_changes_shared_by_distant_rows_reduce_their_precision():
     y[:5, :2, 1] = np.nan
 
     def estimate():
-        _, full, _, _, _ = _fit._observations(
+        _, full, _, _, _, _ = _fit._observations(
             y, [1], y.shape[1:], AlignConfig(), times, np.delete(np.arange(10), 4)
         )
         return full[1].attenuation
@@ -364,3 +373,65 @@ def test_angularly_sampled_cone_fit_recovers_a_shared_horizontal_center_without_
     np.testing.assert_array_equal(result.poses, np.zeros((len(angles), 6)))
     horizontal, _ = result.info["calibration"]["center"]["change"]
     assert horizontal == pytest.approx(0.25 / detector.du, abs=0.01)
+
+
+def test_neighbor_motion_recovers_masked_jitter_and_preserves_a_quadratic_on_each_orbit():
+    # The geometry accelerates within each orbit, then starts over. Only the
+    # injected jitter is measurable from the high-pass part of the images.
+    t = np.linspace(0, 1, 120) ** 1.2
+    distance = np.tile(3 * t, 2)
+    positions = np.tile(t, 2)
+    corners = np.broadcast_to(distance[:, None, None], (len(distance), 8, 2))
+    h, w = 26, 34
+    v, u = np.indices((h, w))
+    rng = np.random.default_rng(42)
+    shift = rng.normal(0, 0.14, size=(len(distance), 2))
+
+    def feature(cx, cy, width):
+        x = u - cx - shift[:, 0, None, None]
+        y = v - cy - shift[:, 1, None, None]
+        return np.exp(-(x * x + y * y) / (2 * width**2))
+
+    data = (feature(8, 10, 3) + feature(24, 16, 4) + feature(19, 5, 2)).astype(np.float32)
+    mass = np.ones_like(data)
+    mass[:, 11:14, 3:6] = 0
+    data[mass == 0] = 30
+    motion = _neighbor.NeighborMotion.measure(data, mass, corners, positions, (1.0, 1.0))
+    trend = distance**2
+    trend[len(t) :] += 12
+    np.testing.assert_allclose(motion.reference @ trend, trend, atol=1e-10)
+    expected = shift - motion.reference @ shift
+    assert np.sqrt(np.mean((motion.shift[:, :2] - expected) ** 2)) < 0.025
+    assert np.max(np.abs(motion.shift[:, 2])) < 0.08
+    np.testing.assert_allclose(
+        motion.observable, np.broadcast_to(np.eye(3), motion.observable.shape), atol=1e-8
+    )
+
+
+def test_neighbor_registration_keeps_motion_parallel_to_a_straight_wire():
+    # A vertical wire measures horizontal translation and rotation. Its image
+    # supplies no information about translation along the length of the wire.
+    n, h, w = 96, 27, 35
+    rng = np.random.default_rng(16)
+    jitter = rng.normal(0, 0.18, n)
+    column = np.arange(w) - (w - 1) / 2
+    wire = np.exp(-0.5 * ((column - jitter[:, None]) / 2.5) ** 2)
+    data = np.broadcast_to(wire[:, None, :], (n, h, w)).astype(np.float32)
+    positions = np.arange(n)
+    corners = np.broadcast_to(positions[:, None, None] / 30, (n, 8, 2))
+    motion = _neighbor.NeighborMotion.measure(data, None, corners, positions, (1.0, 1.0))
+    observed = np.broadcast_to(np.diag([1.0, 0.0, 1.0]), (n, 3, 3))
+    np.testing.assert_allclose(motion.observable, observed, atol=1e-9)
+    discrepancy = motion.shift.copy()
+    discrepancy[:, 1] = rng.normal(0, 25, n)
+    update = motion._update(discrepancy)
+    assert np.max(np.abs(update[:, 1])) < 1e-8
+    assert np.sqrt(np.mean((update[:, 0] - jitter) ** 2)) < 0.07
+
+
+def test_exterior_reliability_uses_the_signed_error_in_attenuation_units():
+    intensity = np.array([3, -1, 2, 0], np.float32).reshape(2, 1, 2)
+    assert _background.attenuation_gain(intensity) == pytest.approx(2 / 3)
+    assert _background.attenuation_gain(intensity * 0.003) == pytest.approx(2 / 3)
+    assert _background.attenuation_gain(np.abs(intensity)) == 1
+    assert _background.attenuation_gain(intensity - 2) == 0

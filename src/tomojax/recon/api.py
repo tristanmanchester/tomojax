@@ -559,7 +559,7 @@ def _solve_band(
     )
     truncation = {} if reported is not None else truncation_record(geometry, detector, projections)
     from tomojax import progress
-    from tomojax.recon._exterior import Treatment, outside_data, subtract_background
+    from tomojax.recon.exterior import Treatment, outside_data, subtract_background
 
     det_grid = _detector_grid(geometry, detector)
     with progress.task(

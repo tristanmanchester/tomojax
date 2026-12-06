@@ -10,6 +10,7 @@ from tomojax.alignment._geometry.center_focus import angular_focus
 from tomojax.alignment._geometry.center_registration import paired_center
 from tomojax.alignment._geometry.detector_center import CenterSelection, opposite_samples
 from tomojax.alignment._geometry.fit_support import FitSupport, measure_support, survey_orbit
+from tomojax.alignment._joint._background import sample_workspace
 from tomojax.alignment._joint._disturbance import disturbed_report
 from tomojax.alignment._joint._fit import FitSchedule, fit_poses, fit_schedule
 from tomojax.alignment._joint._parameters import parse_fit
@@ -95,6 +96,7 @@ __all__ = [
     "measure_support",
     "opposite_samples",
     "parse_fit",
+    "sample_workspace",
     "survey_orbit",
     "trajectory_positions",
 ]
