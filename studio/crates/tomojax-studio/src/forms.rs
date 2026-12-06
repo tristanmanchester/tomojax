@@ -83,7 +83,7 @@ pub fn field_issue(ui: &UiState, parameters: &[ParameterView], error: DraftError
         .max_by_key(|parameter| parameter.name.len());
     let name = parameter.map_or_else(String::new, |parameter| parameter.name.clone());
     let within = plain_path(error.path.strip_prefix(&name).unwrap_or_default());
-    let label = || label(&definition(&ui.operation), &name);
+    let label = || crate::wording::label(&definition(&ui.operation), &name);
     let (control, place, within) = match parameter {
         None => (None, None, String::new()),
         Some(p) if p.name == "corrections" => {
@@ -124,15 +124,7 @@ pub fn definition(operation: &str) -> String {
     if operation == "plan" {
         return "Reconstruct".into();
     }
-    operation
-        .split('_')
-        .map(|word| {
-            let mut c = word.chars();
-            c.next()
-                .map(|a| a.to_uppercase().to_string() + c.as_str())
-                .unwrap_or_default()
-        })
-        .collect()
+    operation.split('_').map(studio_core::capitalized).collect()
 }
 
 fn plan_definition(operation: &str) -> Option<(&'static str, &'static str)> {
@@ -213,10 +205,6 @@ fn accepts(schema: &Value, kind: &str) -> bool {
             .is_some_and(|alternatives| alternatives.iter().any(|a| accepts(a, kind)))
 }
 
-fn label(definition: &str, key: &str) -> String {
-    crate::wording::label(definition, key)
-}
-
 pub fn initialize(
     ui: &mut UiState,
     catalog: &SchemaCatalog,
@@ -288,7 +276,7 @@ pub fn initialize(
         let effective_default = p.schema.get("x-default").cloned();
         views.push(ParameterView {
             name: p.name.clone(),
-            label: label(&definition, &p.name),
+            label: crate::wording::label(&definition, &p.name),
             help: {
                 let help = crate::wording::field(&definition, &p.name)
                     .map_or(p.description, |field| field.help.to_owned());
@@ -317,8 +305,10 @@ pub fn initialize(
                         v => v.to_string(),
                     },
                     label: match v {
-                        Value::String(s) => crate::wording::choice(&p.name, s)
-                            .map_or_else(|| sentence(&s.replace('_', " ")), str::to_owned),
+                        Value::String(s) => crate::wording::choice(&p.name, s).map_or_else(
+                            || studio_core::capitalized(&s.replace('_', " ")),
+                            str::to_owned,
+                        ),
                         Value::Null => "Default".into(),
                         Value::Bool(true) => "On".into(),
                         Value::Bool(false) => "Off".into(),
@@ -582,21 +572,15 @@ pub fn default_label(ui: &UiState, view: &ParameterView) -> String {
     };
     match value {
         Value::String(text) if view.kind == ParameterKind::Choice => {
-            format!("Default ({})", sentence(&text.replace('_', " ")))
+            format!(
+                "Default ({})",
+                studio_core::capitalized(&text.replace('_', " "))
+            )
         }
         Value::String(text) => text,
         Value::Null => "Default".into(),
         other => other.to_string(),
     }
-}
-
-/// "reconstruction" → "Reconstruction": schema values shown as labels.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -605,8 +589,8 @@ mod tests {
 
     #[test]
     fn schema_values_and_units_read_as_labels() {
-        assert_eq!(sentence("reconstruction"), "Reconstruction");
-        assert_eq!(sentence(""), "");
+        assert_eq!(studio_core::capitalized("reconstruction"), "Reconstruction");
+        assert_eq!(studio_core::capitalized(""), "");
         assert_eq!(crate::ui::unit_name("geometry_length"), "scan unit");
         assert_eq!(crate::ui::unit_name("degree"), "°");
         assert_eq!(crate::ui::unit_name("counts_per_line_integral"), "counts");

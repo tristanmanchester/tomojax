@@ -547,7 +547,7 @@ fn unreadable(state: &AppState) -> Option<El> {
 pub(crate) fn file_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
-        return format!("{bytes} byte{}", if bytes == 1 { "" } else { "s" });
+        return crate::wording::plural(bytes, "byte");
     }
     let mut value = bytes as f64;
     let mut unit = "";

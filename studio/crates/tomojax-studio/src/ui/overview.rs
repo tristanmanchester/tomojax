@@ -113,16 +113,16 @@ fn run_card(state: &AppState, making: usize) -> El {
         Ok((0, _, _)) if making > 0 => (
             format!(
                 "Nothing new to make: {} still being made.",
-                crate::app::agent_panel::plural(making, "result")
+                crate::wording::plural(making, "result")
             ),
             false,
         ),
         Ok((0, _, _)) => ("Everything here is made already.".to_owned(), false),
         Ok((results, scans, writes)) => (
             format!(
-                "Makes {results} result{} over {scans} scan{}{}{}.",
-                if *results == 1 { "" } else { "s" },
-                if *scans == 1 { "" } else { "s" },
+                "Makes {} over {}{}{}.",
+                crate::wording::plural(*results, "result"),
+                crate::wording::plural(*scans, "scan"),
                 if array && *scans > 1 {
                     format!(
                         " as one Slurm array, {} scans at a time",

@@ -257,7 +257,7 @@ impl TaskProgress {
                 };
                 return match METHODS.into_iter().find(|(method, _)| *method == text) {
                     Some((_, method)) => Cow::Borrowed(method),
-                    None => Cow::Owned(sentence(&text.replace('_', " "))),
+                    None => Cow::Owned(crate::capitalized(&text.replace('_', " "))),
                 };
             }
         };
@@ -337,15 +337,6 @@ fn numbered(words: &str, label: &str) -> String {
         Some(n) => format!("{words} {n}"),
         None => words.into(),
     }
-}
-
-/// Text with its first letter capitalised, as a status line starts.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

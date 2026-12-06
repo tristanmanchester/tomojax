@@ -602,11 +602,7 @@ pub(super) fn view(state: &AppState, series: &Series) -> El {
                         .gap(6.)
                         .w_full()
                         .child(label(
-                            format!(
-                                "{} {} in",
-                                progress.total,
-                                if progress.total == 1 { "scan" } else { "scans" }
-                            ),
+                            format!("{} in", crate::wording::plural(progress.total, "scan")),
                             12.,
                             muted(),
                         ))

@@ -230,7 +230,7 @@ fn request_sentence(form: &ResourceForm, r: &Resources) -> String {
             None => "TomoJAX uses the computer's GPUs.".into(),
         };
     };
-    let plural = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let plural = crate::wording::plural::<u64>;
     let mut items = Vec::new();
     if let Some(n) = r.gpus.filter(|n| *n > 0) {
         items.push(match &r.gpu_type {
@@ -324,8 +324,8 @@ fn slurm_choices(
                 "partitions",
                 "Partition",
                 &format!(
-                    "{count} Slurm partition{} your account may use. A partition is a group of the cluster’s computers with its own limits.",
-                    if count == 1 { "" } else { "s" }
+                    "{} your account may use. A partition is a group of the cluster’s computers with its own limits.",
+                    crate::wording::plural(count, "Slurm partition")
                 ),
                 rows,
             )),

@@ -695,17 +695,15 @@ pub fn missing(name: &str) -> Option<&'static str> {
         .map(|&(_, message)| message)
 }
 
+/// A count and its noun: "1 scan", "3 scans".
+pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, word: &str) -> String {
+    format!("{n} {word}{}", if n == N::from(1) { "" } else { "s" })
+}
+
 /// A setting's label, falling back to its schema name in sentence case.
 pub fn label(definition: &str, name: &str) -> String {
     field(definition, name).map_or_else(
-        || {
-            let text = name.replace('_', " ");
-            let mut chars = text.chars();
-            chars
-                .next()
-                .map(|c| c.to_uppercase().to_string() + chars.as_str())
-                .unwrap_or_default()
-        },
+        || studio_core::capitalized(&name.replace('_', " ")),
         |field| field.label.to_owned(),
     )
 }

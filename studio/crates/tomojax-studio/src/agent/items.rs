@@ -67,8 +67,8 @@ pub(crate) fn items(state: &AppState) -> String {
         out.push_str(&format!(
             "- {} · {} · makes {} {}\n",
             recipe.name,
-            crate::app::agent_panel::plural(recipe.steps.len(), "step"),
-            crate::app::agent_panel::plural(recipe.combinations().len(), "result"),
+            crate::wording::plural(recipe.steps.len(), "step"),
+            crate::wording::plural(recipe.combinations().len(), "result"),
             link(Target::Recipe {
                 id: recipe.id.clone(),
                 step: None,
@@ -80,10 +80,9 @@ pub(crate) fn items(state: &AppState) -> String {
         out.push_str(&format!("\nRuns ({})\n", doc.runs.len()));
         for run in doc.runs.iter().rev().take(20) {
             out.push_str(&format!(
-                "- {} on {} scan{} · {} · {}\n",
+                "- {} on {} · {} · {}\n",
                 run.recipe.name,
-                run.scans.len(),
-                if run.scans.len() == 1 { "" } else { "s" },
+                crate::wording::plural(run.scans.len(), "scan"),
                 run.extent.words(false),
                 link(Target::Run(run.id.clone()))
             ));

@@ -525,7 +525,11 @@ impl AppState {
                 let run = doc.runs.iter().find(|r| &r.id == id).ok_or_else(deleted)?;
                 Ok((
                     "run",
-                    format!("{} on {}", run.recipe.name, plural(run.scans.len(), "scan")),
+                    format!(
+                        "{} on {}",
+                        run.recipe.name,
+                        crate::wording::plural(run.scans.len(), "scan")
+                    ),
                 ))
             }
         }
@@ -559,10 +563,6 @@ impl AppState {
 
 /// The key of the panel's message box.
 pub(crate) const COMPOSER: &str = "agent-message";
-
-pub(crate) fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
-}
 
 fn at_view(name: String, view: &View) -> String {
     match view.slice {

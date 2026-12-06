@@ -235,10 +235,9 @@ impl AppState {
             self.jobs.arrays.push((queued.clone(), at_once));
         }
         self.model.status = format!(
-            "Making {results} result{} over {} scan{}.",
-            if results == 1 { "" } else { "s" },
-            queued.len(),
-            if queued.len() == 1 { "" } else { "s" }
+            "Making {} over {}.",
+            crate::wording::plural(results, "result"),
+            crate::wording::plural(queued.len(), "scan")
         );
         self.ui.activity.follow(queued);
         self.refresh_model();

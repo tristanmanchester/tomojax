@@ -269,9 +269,10 @@ pub(crate) fn found_lines(found: &Value, detector: Option<(usize, f64)>) -> Vec<
                     ),
                 });
             }
-            Value::Number(_) | Value::String(_) | Value::Bool(_) => {
-                out.push((words(name), plain(value)))
-            }
+            Value::Number(_) | Value::String(_) | Value::Bool(_) => out.push((
+                studio_core::capitalized(&name.replace('_', " ")),
+                plain(value),
+            )),
             _ => {}
         }
     }
@@ -284,16 +285,6 @@ pub(crate) fn found_lines(found: &Value, detector: Option<(usize, f64)>) -> Vec<
         walk("", summary, detector, &mut out);
     }
     out
-}
-
-/// A setting's name as words: `max_iterations` reads "Max iterations".
-fn words(name: &str) -> String {
-    let spaced = name.replace('_', " ");
-    let mut chars = spaced.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// A value without JSON's quotes and brackets where it has none of its own.

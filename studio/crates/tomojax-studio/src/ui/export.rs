@@ -42,8 +42,8 @@ pub(super) fn form(state: &AppState) -> El {
         body = body.child(property(
             "Writes",
             format!(
-                "{count} file{} · {}",
-                if count == 1 { "" } else { "s" },
+                "{} · {}",
+                crate::wording::plural(count, "file"),
                 super::files::file_size(bytes)
             ),
         ));

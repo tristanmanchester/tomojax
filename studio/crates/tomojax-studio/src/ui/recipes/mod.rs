@@ -78,14 +78,7 @@ fn list(state: &AppState) -> El {
                     s.dispatch(act(RecipeAction::Show(id.clone())), tx)
                 })
                 .child(strong(&recipe.name, 12.5, ink()).truncate())
-                .child(label(
-                    match users {
-                        1 => "1 scan".to_owned(),
-                        n => format!("{n} scans"),
-                    },
-                    11.,
-                    muted(),
-                )),
+                .child(label(crate::wording::plural(users, "scan"), 11., muted())),
         );
     }
     col()
@@ -138,10 +131,7 @@ fn editor(state: &AppState, recipe: &Recipe) -> El {
     };
     let off = recipe.steps.iter().filter(|s| !s.on).count();
     let results = recipe.combinations().len();
-    let mut summary = match recipe.steps.len() {
-        1 => "1 step".to_owned(),
-        n => format!("{n} steps"),
-    };
+    let mut summary = crate::wording::plural(recipe.steps.len(), "step");
     if off > 0 {
         summary.push_str(&format!(" · {off} switched off"));
     }

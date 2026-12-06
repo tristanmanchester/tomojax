@@ -443,11 +443,7 @@ fn warnings(
         (false, false) => 0,
     };
     let count = strong(
-        format!(
-            "{} recorded warning{}",
-            notes.len(),
-            if notes.len() == 1 { "" } else { "s" }
-        ),
+        crate::wording::plural(notes.len(), "recorded warning"),
         11.,
         warning(),
     );

@@ -586,8 +586,8 @@ impl AppState {
                     "Region",
                     format!("μ {mean:.5} {}", crate::ui::unit_name(&data.value_unit)),
                     format!(
-                        "{n} pixel{} · σ {:.5} · range {:.5}–{:.5}{}",
-                        if n == 1 { "" } else { "s" },
+                        "{} · σ {:.5} · range {:.5}–{:.5}{}",
+                        crate::wording::plural(n, "pixel"),
                         std,
                         min,
                         max,

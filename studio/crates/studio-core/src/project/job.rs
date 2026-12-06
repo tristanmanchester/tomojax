@@ -139,19 +139,8 @@ impl Job {
 
     pub fn subject(&self) -> String {
         if self.operation == "simulate" {
-            let phantom = self.parameters["phantom"]
-                .as_str()
-                .unwrap_or("shepp")
-                .replace('_', " ");
-            let mut chars = phantom.chars();
-            return format!(
-                "{}{} phantom",
-                chars
-                    .next()
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_default(),
-                chars.as_str()
-            );
+            let phantom = self.parameters["phantom"].as_str().unwrap_or("shepp");
+            return format!("{} phantom", crate::capitalized(&phantom.replace('_', " ")));
         }
         self.inputs
             .iter()
