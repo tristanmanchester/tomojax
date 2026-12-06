@@ -85,6 +85,7 @@ impl AppState {
             self.live.disconnected();
             self.imaging.detach();
             self.model.backend = Default::default();
+            self.executor_run = session::ExecutorRun::Absent;
         }
         if let Some(name) = self.remote_project() {
             self.engine = match session::Session::named(name, self.wake.clone()) {
@@ -211,7 +212,7 @@ impl AppState {
             }
             Err(error) => self.model.error = Some(error),
         }
-        self.model.backend.status = "Starting TomoJAX".into();
+        self.executor_run = session::ExecutorRun::Starting(None);
     }
 
     pub fn render_panes(&mut self, sizes: &[(u32, f32)]) -> Vec<crate::volume::RenderItem> {

@@ -191,7 +191,10 @@ fn a_stopped_executor_leaves_the_stored_planes_on_screen_and_readable() {
         ))),
         false,
     );
-    assert!(state.model.backend.status.starts_with("TomoJAX stopped"));
+    assert!(matches!(
+        state.executor_run(),
+        session::ExecutorRun::Stopped(_) | session::ExecutorRun::Failed(_)
+    ));
     let plane = state
         .imaging
         .plane(4)
@@ -245,6 +248,32 @@ fn a_session_that_stops_before_it_is_ready_says_why_and_waits_to_be_asked() {
         ExecutorState::Gone(json!("executor output ended")),
     );
     assert!(state.session_failed().is_none());
+    assert_eq!(
+        state.executor_run(),
+        &session::ExecutorRun::Stopped("executor output ended".into())
+    );
+    // Canceling a start is the person's choice: it offers Start session, and is no failure.
+    event(&mut state, ExecutorState::Starting(serde_json::Value::Null));
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("Session startup canceled")),
+    );
+    assert_eq!(state.executor_run(), &session::ExecutorRun::Canceled);
+    assert!(state.session_failed().is_none());
+    // A cancel after a failure keeps the failure's reason.
+    event(&mut state, ExecutorState::Starting(json!(missing)));
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("executor output ended")),
+    );
+    event(
+        &mut state,
+        ExecutorState::Gone(json!("Session startup canceled")),
+    );
+    assert_eq!(state.session_failed(), Some(missing));
+    // A worker with no session running is idle, whatever came before.
+    event(&mut state, ExecutorState::Idle(serde_json::Value::Null));
+    assert_eq!(state.executor_run(), &session::ExecutorRun::Idle);
 }
 
 #[test]
@@ -1647,8 +1676,8 @@ fn without_tomojax_the_start_screen_says_why_and_offers_another_computer() {
         false,
     );
     assert_eq!(
-        state.model.backend.status,
-        "TomoJAX stopped: ModuleNotFoundError: No module named 'tomojax'"
+        state.executor_run(),
+        &session::ExecutorRun::Failed("ModuleNotFoundError: No module named 'tomojax'".into())
     );
     let mut runtime = rune::Runtime::new(
         state,
@@ -2136,4 +2165,29 @@ fn connection_settings_studio_cannot_use_are_reported() {
     );
     assert!(error.contains("Fix the file"), "{error}");
     state.shutdown();
+}
+
+#[test]
+fn a_canceled_start_offers_start_session_in_the_status_bar() {
+    use crate::protocol::ExecutorState;
+    let (_directory, mut state) = registered_projection_fixture();
+    for executor in [
+        ExecutorState::Starting(serde_json::Value::Null),
+        ExecutorState::Gone(json!("Session startup canceled")),
+    ] {
+        state.worker_response(Response::Executor(executor), false);
+    }
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::ui::view,
+        (1440., 900.),
+        rune::Env::new(false, 1.),
+    );
+    runtime.frame(0.);
+    assert!(
+        runtime
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("start-session") && e.focusable)
+    );
 }

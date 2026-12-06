@@ -4,11 +4,13 @@ use std::process::Command;
 
 /// Fails at once, saying what is missing, when TomoJAX could not start for the test.
 fn tomojax_running(state: &AppState) {
-    let backend = &state.model.backend.status;
+    let backend = state.executor_run();
     assert!(
-        !backend.starts_with("TomoJAX stopped")
-            && (state.model.backend.ready || state.model.error.is_none()),
-        "TomoJAX did not start ({backend}; {:?}). Set TOMOJAX_STUDIO_PYTHON and TOMOJAX_TEST_PYTHON to a Python with tomojax installed, and build tomojax-worker with the same CARGO_TARGET_DIR.",
+        !matches!(
+            backend,
+            session::ExecutorRun::Stopped(_) | session::ExecutorRun::Failed(_)
+        ) && (state.model.backend.ready || state.model.error.is_none()),
+        "TomoJAX did not start ({backend:?}; {:?}). Set TOMOJAX_STUDIO_PYTHON and TOMOJAX_TEST_PYTHON to a Python with tomojax installed, and build tomojax-worker with the same CARGO_TARGET_DIR.",
         state.model.error
     );
 }
@@ -40,11 +42,11 @@ fn finish(state: &mut AppState, id: &str) -> Job {
         }
         assert!(
             Instant::now() < deadline,
-            "{}: {:?}; {:?}; {}",
+            "{}: {:?}; {:?}; {:?}",
             job.operation,
             job.stage,
             state.model.error,
-            state.model.backend.status
+            state.executor_run()
         );
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -500,7 +500,6 @@ pub struct JobView {
 pub struct BackendView {
     pub ready: bool,
     pub device: String,
-    pub status: String,
     pub capabilities: Vec<String>,
 }
 
@@ -513,29 +512,23 @@ impl BackendView {
 
 impl From<crate::protocol::Ready> for BackendView {
     fn from(ready: crate::protocol::Ready) -> Self {
-        let (device, status) = match ready.peer {
-            crate::protocol::Peer::Executor {
-                devices, versions, ..
-            } => (
-                devices
-                    .iter()
-                    .map(|d| {
-                        if d.platform == "cpu" {
-                            "CPU"
-                        } else {
-                            d.name.as_str()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-                format!("TomoJAX {}", versions.tomojax),
-            ),
-            crate::protocol::Peer::Worker { host, .. } => (String::new(), host),
+        let device = match ready.peer {
+            crate::protocol::Peer::Executor { devices, .. } => devices
+                .iter()
+                .map(|d| {
+                    if d.platform == "cpu" {
+                        "CPU"
+                    } else {
+                        d.name.as_str()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" · "),
+            crate::protocol::Peer::Worker { .. } => String::new(),
         };
         Self {
             ready: true,
             device,
-            status,
             capabilities: ready.capabilities,
         }
     }

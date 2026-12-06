@@ -24,10 +24,10 @@ pub(super) fn wait(state: &mut AppState, why: &str, done: impl Fn(&AppState) -> 
         state.poll();
         assert!(
             Instant::now() < until,
-            "{why}: {} {:?} {} jobs {:?} live {:?} {:?}",
+            "{why}: {} {:?} {:?} jobs {:?} live {:?} {:?}",
             state.connection_status(),
             state.model.error,
-            state.model.backend.status,
+            state.executor_run(),
             state
                 .model
                 .jobs
@@ -488,7 +488,10 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
                 .success()
         );
         wait(&mut state, "executor stopped", |s| {
-            s.model.backend.status.starts_with("TomoJAX stopped")
+            matches!(
+                s.executor_run(),
+                session::ExecutorRun::Stopped(_) | session::ExecutorRun::Failed(_)
+            )
         });
         assert!(
             shown(&state),
@@ -1030,7 +1033,8 @@ exec "$TOMOJAX_TEST_PYTHON" "$TOMOJAX_TEST_SLOWLINK" -- "$TOMOJAX_TEST_WORKER" "
     state.resources.editor.fields[0] = rune::TextEdit::new("2");
     state.confirm_resources(&mut Tx::default());
     wait(&mut state, "new interactive allocation queued", |s| {
-        !s.resources.changing_session && s.model.backend.status.contains("808")
+        !s.resources.changing_session
+            && s.session_waiting() == Some(session::SessionWait::Queued("808".into()))
     });
     assert_eq!(state.connection_epoch, connection_epoch);
     assert!(queued(&state, &id));
