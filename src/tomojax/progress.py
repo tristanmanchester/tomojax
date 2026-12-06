@@ -820,14 +820,23 @@ def task(name: TaskName, label: str, total: int | None, unit: str) -> Generator[
     if (
         name == "reconstruct"
         and parent is not None
-        and (parent.name in {"reconstruct", "level", "refine"} or parent.name in PREPARATION_TASKS)
+        and (
+            parent.name in {"reconstruct", "level", "refine", "fit_measured_poses"}
+            or parent.name in PREPARATION_TASKS
+        )
     ):
         yield
         return
     task = _Task(watcher, name, unit, total)
     token = current_task.set(task)
     try:
-        if name in CORRECTION_TASKS or name in ("align", "level", "refine", "reconstruct"):
+        if name in CORRECTION_TASKS or name in (
+            "align",
+            "level",
+            "refine",
+            "fit_measured_poses",
+            "reconstruct",
+        ):
             label = label.replace("_", " ").lower()
         watcher.emit(Started, task.id, parent.id if parent else None, name, label, total, unit)
         try:

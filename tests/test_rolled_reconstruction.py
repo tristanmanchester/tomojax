@@ -190,8 +190,7 @@ def test_raw_oblique_cone_slabs_follow_reindexed_rays_and_share_the_whole_scan_r
 
 @pytest.mark.parametrize("on_device", [False, True])
 def test_quarter_turn_preserves_the_fitted_rays_of_independent_planes(on_device):
-    # check-public-imports: allow-private
-    from tomojax.recon._exterior import outside_data
+    from tomojax.recon.exterior import outside_data
 
     width, rows = 80, 3
     pitch = 2 / width

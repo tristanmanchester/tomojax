@@ -345,7 +345,7 @@ def _held_storage(
         min(resident, max(volume // grid.nz, 4 * batch * rows * cols) * 4) if slabbed else resident
     )
     if not isinstance(cfg, FBPConfig) and cfg.exterior == "cylinder":
-        from ._exterior import storage
+        from .exterior import storage
 
         auxiliary_host, auxiliary_device = storage(
             geometry, grid, detector, views, pool if gpu else None

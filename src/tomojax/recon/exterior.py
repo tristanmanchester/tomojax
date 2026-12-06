@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 import math
@@ -19,9 +18,9 @@ from tomojax._typed_arrays import (
     numpy_float64_array,
 )
 from tomojax.core import checkpoint
-from tomojax.core.cuda_types import CuPyValue
 from tomojax.core.geometry.cone import cone_parts
 from tomojax.core.host_volume import host_array
+from tomojax.core.multires import LinearAxis
 from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, grid_volume_origin
 from tomojax.geometry.coverage import group_repeats, scan_outer_edge
 
@@ -32,8 +31,12 @@ from ._truncation import axis_distance
 from .cgls import CGLSConfig, resident_bytes
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import jax
     from numpy.typing import NDArray
+
+    from tomojax.core.cuda_types import CuPyValue
 
     from .fista_tv import FISTAConfig
     from .mlem import MLEMConfig
@@ -110,6 +113,11 @@ class _Binning(NamedTuple):
     factor: int
 
 
+def sampling_columns(columns: int) -> int:
+    """Number of detector columns used to resolve the smooth exterior field."""
+    return min(columns, max(64, min(128, math.ceil(columns / 4))))
+
+
 @dataclass(frozen=True)
 class _Sampling:
     detector: Detector
@@ -128,7 +136,7 @@ class _Sampling:
     ) -> _Sampling:
         # The exterior determines a smooth background. Resolve at least 64 columns
         # on small scans; bound the auxiliary lattice independently of the fine grid.
-        cols = min(detector.nu, max(64, min(128, math.ceil(detector.nu / 4))))
+        cols = sampling_columns(detector.nu)
         cols = max(1, cols // binning)
         ratio = detector.nu / cols
         rows = min(detector.nv, max(8, min(128, math.ceil(detector.nv / ratio))))
@@ -441,6 +449,7 @@ class Treatment(NamedTuple):
 
     @classmethod
     def record(cls, method: str, share: float, *, applied: bool) -> Treatment:
+        """Save the exterior treatment alongside the fitted background."""
         treatment = cls.for_fit(method, share, applied=applied)
         with checkpoint.loop("projection-model") as model:
             if model.saved is None:
@@ -449,6 +458,7 @@ class Treatment(NamedTuple):
 
     @classmethod
     def for_fit(cls, method: str, share: float, *, applied: bool) -> Treatment:
+        """Describe how the solver used the estimated exterior signal."""
         return (
             cls(
                 share,
@@ -466,6 +476,8 @@ def outside_data(
     detector: Detector,
     data: np.ndarray | jax.Array,
     config: CGLSConfig | FISTAConfig | SIRTConfig | MLEMConfig | SPDHGConfig,
+    *,
+    coarse_iterations: int = 20,
 ) -> tuple[np.ndarray | jax.Array | None, float]:
     """Estimate an additive ray background and its share of measured attenuation."""
     from ._fbp_storage import first_device
@@ -475,7 +487,14 @@ def outside_data(
     with first_device(config) if getattr(config, "devices", None) is not None else nullcontext():
         room, native = _resources()
         result, share = _background(
-            geometry, grid, detector, data, config, room=room, native=native
+            geometry,
+            grid,
+            detector,
+            data,
+            CGLSConfig(iterations=coarse_iterations),
+            positive=config.method == "mlem",
+            room=room,
+            native=native,
         )
         if native and result is not None:
             # The fine JAX solve cannot reuse cached CuPy blocks from the fit.
@@ -535,8 +554,9 @@ def _background(
     grid: Grid,
     detector: Detector,
     data: np.ndarray | jax.Array,
-    config: CGLSConfig | FISTAConfig | SIRTConfig | MLEMConfig | SPDHGConfig,
+    coarse: CGLSConfig,
     *,
+    positive: bool,
     room: int | None,
     native: bool,
 ) -> tuple[np.ndarray | jax.Array | None, float]:
@@ -603,39 +623,19 @@ def _background(
                 target,
                 measured_detector,
                 result.input[:, section],
-                config,
+                coarse,
                 local,
+                positive=positive,
                 native=native,
                 axial=independent and native,
                 oblique=oblique,
                 planes=independent,
             )
             if oblique is not None:
-                blocks = oblique.measured_rays(blocks, positive=config.method == "mlem")
+                blocks = oblique.measured_rays(blocks, positive=positive)
             for part, block in blocks:
                 result.write(part, section, block)
     return result.result()
-
-
-@dataclass(frozen=True)
-class LinearAxis:
-    lower: NDArray[np.intp]
-    upper: NDArray[np.intp]
-    fraction: Float32Array
-
-    @classmethod
-    def cells(cls, source: int, target: int) -> LinearAxis:
-        coordinate = np.clip((np.arange(target) + 0.5) * source / target - 0.5, 0, source - 1)
-        lower = coordinate.astype(np.intp)
-        return cls(
-            lower, np.minimum(lower + 1, source - 1), (coordinate - lower).astype(np.float32)
-        )
-
-    def interpolate(self, rows: Float32Array) -> Float32Array:
-        """Linear interpolation along the last axis, clamped at both end centers."""
-        left = np.take(rows, self.lower, axis=-1)
-        right = np.take(rows, self.upper, axis=-1)
-        return numpy_float32_array(left + (right - left) * self.fraction)
 
 
 def _resources() -> tuple[int | None, bool]:
@@ -661,17 +661,16 @@ def _model(
     grid: Grid,
     detector: Detector,
     data: np.ndarray | jax.Array,
-    config: CGLSConfig | FISTAConfig | SIRTConfig | MLEMConfig | SPDHGConfig,
+    coarse: CGLSConfig,
     sample: _Sampling,
     *,
+    positive: bool,
     native: bool,
     axial: bool,
     oblique: ObliqueExterior | None,
     planes: bool,
 ) -> Iterator[tuple[slice[int, int, None], Float32Array | CuPyValue]]:
     views, nv, _ = data.shape
-    # Fit the smooth exterior, not the noise of the synthetic continued rays.
-    coarse = CGLSConfig(iterations=20)
     d, wide = sample.detector, sample.grid
     edge = scan_outer_edge(geometry, d) if oblique is None else None
     if oblique is None and not sample.has_edge_signal(data, edge):
@@ -733,9 +732,7 @@ def _model(
         outside = np.concatenate([outside[:1], outside, outside[-1:]])
         wide = replace(wide, nz=wide.nz + 2)
     projected = _project(geometry, detector, wide, poses, outside, coarse, native=native)
-    yield from _interpolate(
-        projected, residual, scale, detector, native=native, positive=config.method == "mlem"
-    )
+    yield from _interpolate(projected, residual, scale, detector, native=native, positive=positive)
 
 
 def _interpolate(

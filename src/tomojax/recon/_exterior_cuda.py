@@ -19,9 +19,9 @@ if TYPE_CHECKING:
     import jax
     from numpy.typing import NDArray
 
+    from tomojax.core.multires import LinearAxis
     from tomojax.geometry import Detector, Geometry, Grid
 
-    from ._exterior import LinearAxis
     from .cgls import CGLSConfig
 
 

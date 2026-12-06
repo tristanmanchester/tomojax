@@ -364,8 +364,11 @@ def test_public_joint_alignment_composes_saved_nested_poses(monkeypatch, tmp_pat
         disturbance_positions,
         schedule,
         depth_reference,
+        sample_geometry,
     ):
         assert depth_reference is None
+        measured = sample_geometry(np.array([1, 3]), 1, (detector.nv, detector.nu))
+        np.testing.assert_allclose(stack_view_poses(measured, 2), before[[1, 3]], atol=5e-7)
         assert initial_center == 0
         assert disturbance_positions is None
         assert fit == ("translations", "rotations")

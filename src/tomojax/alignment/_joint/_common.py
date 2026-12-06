@@ -151,3 +151,13 @@ class PoseSolve(NamedTuple):
     ) -> jax.Array:
         h = solve(factor, g)
         return h - self.z.T @ (self.m @ (common.poses @ h))
+
+
+def summarize(out: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """Remove the shared offset and ramp after collecting every view's moments."""
+    gram = out[:, 3:].reshape(-1, 2, 2)
+    offsets = out[:, :2]
+    shared: jax.Array = jnp.asarray(
+        jnp.linalg.solve(jnp.sum(gram, 0), jnp.einsum("nij,nj->i", gram, offsets))
+    )
+    return offsets - shared, out[:, 2]

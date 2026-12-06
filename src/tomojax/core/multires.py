@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import cache
 import math
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+
+from tomojax._typed_arrays import Float32Array, numpy_float32_array
 
 from .geometry.base import Detector, Grid, grid_volume_origin
 
@@ -14,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import jax.numpy as jnp
+    from numpy.typing import NDArray
 
 
 def validate_scale_factor(factor: float) -> int:
@@ -180,3 +184,27 @@ def upsample_volume[Array: jnp.ndarray | np.ndarray](
     v = jimage.resize(vol, out_shape, method="linear", antialias=False)
     converted = v.astype(vol.dtype)
     return cast("Array", np.asarray(converted) if isinstance(vol, np.ndarray) else converted)
+
+
+@dataclass(frozen=True)
+class LinearAxis:
+    """Linear interpolation between two lattices spanning the same physical cell faces."""
+
+    lower: NDArray[np.intp]
+    upper: NDArray[np.intp]
+    fraction: Float32Array
+
+    @classmethod
+    def cells(cls, source: int, target: int) -> LinearAxis:
+        """Locate target cell centers between source cell centers."""
+        coordinate = np.clip((np.arange(target) + 0.5) * source / target - 0.5, 0, source - 1)
+        lower = coordinate.astype(np.intp)
+        return cls(
+            lower, np.minimum(lower + 1, source - 1), (coordinate - lower).astype(np.float32)
+        )
+
+    def interpolate(self, rows: Float32Array) -> Float32Array:
+        """Linear interpolation along the last axis, clamped at both end centers."""
+        left = np.take(rows, self.lower, axis=-1)
+        right = np.take(rows, self.upper, axis=-1)
+        return numpy_float32_array(left + (right - left) * self.fraction)

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import partial
 import math
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
 from tomojax._parameters import method_fit
-from tomojax._scan.model import Reconstruction, rebuild, record_of, with_grid
+from tomojax._scan.model import Reconstruction, rebuild, record_of, shifted_center, with_grid
 from tomojax._workflow.planning import require_geometry, resolve_grid
 from tomojax.alignment._integration import (
     CenterSelection,
@@ -20,6 +21,7 @@ from tomojax.alignment._integration import (
     initial_center_change,
     measure_support,
     opposite_samples,
+    sample_workspace,
     survey_orbit,
     trajectory_positions,
 )
@@ -37,7 +39,7 @@ if TYPE_CHECKING:
     from tomojax._workflow.region import RegionEstimate
     from tomojax.alignment import AlignConfig
     from tomojax.alignment._integration import FitRecord, FitSchedule, FitSupport
-    from tomojax.geometry import Grid
+    from tomojax.geometry import Grid, ScanGeometry
 
 
 def retained_views(scan: Scan, ranges: tuple[tuple[int, int], ...]) -> np.ndarray | None:
@@ -104,6 +106,19 @@ def _survey(scan: Scan, poses: np.ndarray, roll: float, config: AlignConfig) -> 
     )
 
 
+def _sample_geometry(
+    geometry: ScanGeometry, indices: np.ndarray, factor: int, window: tuple[int, int]
+) -> ScanGeometry:
+    """Locate the sampled rays of an alignment level on its original detector."""
+    from tomojax._data import views_of
+    from tomojax._scan.model import binned_geometry, detector_window
+
+    selected = views_of(geometry, indices)
+    h, w = window
+    crop = detector_window(slice(0, h), slice(0, w), geometry.detector)
+    return binned_geometry(rebuild(selected, detector=crop), factor)
+
+
 def _fit_kept(
     scan: Scan, plan: JointSelection, motion_at: np.ndarray | None, segments: np.ndarray
 ) -> tuple[jax.Array, Grid, np.ndarray | None, FitRecord, FitSupport | None]:
@@ -117,6 +132,7 @@ def _fit_kept(
     poses = np.asarray(stack_view_poses(scan.geometry, len(scan.angles)), np.float64)
     roll = float(getattr(scan.geometry, "detector_roll", 0.0))
     support = _survey(scan, poses, roll, plan.config) if plan.survey else None
+    exterior_geometry = shifted_center(scan.geometry, initial_center * scan.detector.du)
     try:
         volume, working, fitted, record = fit_poses(
             scan.projections,
@@ -124,6 +140,7 @@ def _fit_kept(
             support.grid if support is not None else scan.grid,
             scan.detector,
             fit=plan.fit,
+            sample_geometry=partial(_sample_geometry, exterior_geometry),
             initial_center=initial_center,
             keep_grid=grid is not None or support is not None,
             frames=plan.frames,
@@ -239,6 +256,28 @@ class JointSelection:
     frames: np.ndarray | None
     kept: np.ndarray | None
     survey: bool
+
+    def sampled_workspace(self, scan: Scan, available: int | None) -> tuple[int, int]:
+        """Additional simultaneous storage for the exterior, neighbor or angular image samples."""
+        from tomojax._data import views_of
+
+        geometry = scan.geometry
+        segments = acquisition_segments(geometry, scan.view_positions)
+        at = trajectory_positions(scan.view_positions, segments)
+        if self.kept is not None:
+            geometry = views_of(geometry, self.kept)
+            if at is not None:
+                at = at[self.kept]
+        return sample_workspace(
+            self.schedule,
+            geometry,
+            partial(_sample_geometry, geometry),
+            at,
+            self.frames,
+            survey=self.survey,
+            local="translations" in self.fit or "rotations" in self.fit,
+            available=available,
+        )
 
 
 def survey_memory(scan: Scan, views: int, config: AlignConfig) -> tuple[int, int]:

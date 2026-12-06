@@ -272,7 +272,9 @@ class Operators:
         self.common_images = into_buffer(self._common_images, 2)
         self.shared_data = jit(self._shared_data)
         self.forward_scores = jit(self.forward_scores, donate_argnums=(5,))
-        self.view_summary = jit(self._view_summary)
+        self.view_summary = jit(
+            lambda q, x, y, precision: _common.summarize(self.view_metrics(q, x, y, precision))
+        )
         self.back_rows = jit(self.back_rows)
         self._pose_back = jit(self._pose_back)
 
@@ -751,17 +753,10 @@ class Operators:
         batches = (jnp.arange(self.nb), *self.views(q))
         return jnp.stack(jax.lax.scan(step, (self._zeros(), self._zeros()), batches)[0])
 
-    def _view_summary(
+    def view_metrics(
         self, q: jax.Array, x: jax.Array, y: ArrayStack, precision: ArrayStack | None
-    ) -> tuple[jax.Array, jax.Array]:
-        """Each view's offset and row ramp, and its mean squared profiled residual.
-
-        The offset and ramp are the fit of the observations less the prediction,
-        less the views' shared offset and ramp: the solver holds the shared level
-        (``_common``), so only each view's deviation from it is profiled out. The
-        residual is what remains of each view, weighted by the precision and
-        averaged over the view's measured pixels.
-        """
+    ) -> jax.Array:
+        """Each view's offset, ramp, residual energy and two-by-two offset metric."""
         x = self.ray_volume(x)
 
         def step(z: IndexedViewBatch) -> jax.Array:
@@ -780,11 +775,7 @@ class Operators:
             return jnp.concatenate([jnp.stack([c0, c1], -1), energy[:, None], gram], -1)
 
         batches = (jnp.arange(self.nb), *self.views(q))
-        out = jax.lax.map(step, batches).reshape(self.padded_n, 7)[: self.n]
-        gram = out[:, 3:].reshape(-1, 2, 2)
-        offsets = out[:, :2]
-        shared = jnp.linalg.solve(jnp.sum(gram, 0), jnp.einsum("nij,nj->i", gram, offsets))
-        return offsets - shared, out[:, 2]
+        return jax.lax.map(step, batches).reshape(self.padded_n, 7)[: self.n]
 
     def _split(
         self, sw: jax.Array, precision: jax.Array | None, valid: jax.Array

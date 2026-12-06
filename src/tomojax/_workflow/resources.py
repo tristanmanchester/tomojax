@@ -125,6 +125,9 @@ def estimate(
             4 * math.prod(level.grid.shape) * 6 + pixels * 8
             for level, pixels in zip(plan.schedule.levels, data, strict=True)
         )
+        extra, exterior_device = plan.sampled_workspace(scan, available)
+        host_work += extra
+        state = max(state, exterior_device)
         if plan.survey:
             from tomojax._workflow.smooth_alignment import survey_memory
 

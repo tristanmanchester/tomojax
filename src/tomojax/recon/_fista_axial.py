@@ -22,12 +22,12 @@ from tomojax.core.registration import selected_grid
 from tomojax.geometry import Detector, Grid, ParallelGeometry, ScanGeometry, grid_volume_origin
 
 from ._axial_slabs import independent_planes
-from ._exterior import outside_data, subtract_background
 from ._fbp_storage import first_device
 from ._fista_initialization import power_start
 from ._projection import normal_equation_operators, projection_operators
 from ._solver_validation import validate_fista_config
 from ._tv_metric import TVMetric, resolve_tv_metric
+from .exterior import outside_data, subtract_background
 from .fista_tv import FISTAConfig, batched_projector, calibrated_fista, fista_planes
 
 
@@ -375,8 +375,8 @@ def automatic_bands(
             del volume
             progress.step("bands")
         progress.preview(lambda: preview_planes(result, selected_grid(grid, planes)), final=True)
-    from ._exterior import Treatment
     from ._truncation import truncation_record
+    from .exterior import Treatment
 
     treatment = Treatment.for_fit(
         "fista", (removed or 0.0) / mass if mass else 0.0, applied=removed is not None

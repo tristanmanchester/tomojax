@@ -120,7 +120,9 @@
                 "initialize_cgls",
                 "initialize_fista",
                 "initialize_solver",
+                "measure_neighbor_motion",
                 "plan_fourier_transform",
+                "select_alignment_views",
                 "view_statistics"
               ]
             },
@@ -147,6 +149,7 @@
                 "copy",
                 "estimate_region",
                 "export",
+                "fit_measured_poses",
                 "image",
                 "inspect",
                 "level",

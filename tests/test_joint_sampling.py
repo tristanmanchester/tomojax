@@ -14,7 +14,7 @@ import tomojax as tj
 from tomojax.alignment import AlignConfig
 
 # check-public-imports: allow-private
-from tomojax.alignment._joint import _fit, _noise, _visibility
+from tomojax.alignment._joint import _background, _fit, _neighbor, _noise, _visibility
 from tomojax.geometry import stack_view_poses
 
 pytestmark = pytest.mark.numerical
@@ -247,6 +247,47 @@ def test_image_prior_uses_the_rolled_and_cropped_detector_footprint():
     np.testing.assert_allclose(weight[:, 2, 2], [0, 0, 1, 0, 0], atol=1e-6)
 
 
+def test_image_nodes_follow_the_magnified_corner_motion_and_each_acquisition():
+    grid = tj.Grid(4, 4, 4, 1, 1, 1)
+    detector = tj.Detector(16, 16, 1, 1)
+    at = np.tile(np.arange(9), 2)
+    order = _fit.ViewOrder(len(at), at)
+    poses = np.tile(np.eye(4), (len(at), 1, 1))
+    poses[:, 0, 3] = at / 8
+    flat = _fit.image_views(grid, detector, 1, poses, None, 0.0, order)
+    np.testing.assert_array_equal(flat, [0, 8, 9, 17])
+    # Source y=-12, closest box face y=-2: projection magnifies the motion 20/10.
+    frame = [[0, 8, 0], [1, 0, 0], [0, 0, 1], [0, -12, 0]]
+    cone = _fit.image_views(grid, detector, 1, poses, np.tile(frame, (len(at), 1, 1)), 0.0, order)
+    np.testing.assert_array_equal(cone, [0, 4, 8, 9, 13, 17])
+
+
+def test_two_subpixel_steps_cannot_be_merged_across_an_unresolved_interval():
+    grid = tj.Grid(4, 4, 4, 1, 1, 1)
+    detector = tj.Detector(16, 16, 1, 1)
+    poses = np.tile(np.eye(4), (7, 1, 1))
+    poses[:, 0, 3] = 0.75 * np.arange(7)
+    nodes = _fit.image_views(grid, detector, 1, poses, None, 0.0, _fit.ViewOrder(7))
+    np.testing.assert_array_equal(nodes, np.arange(7))
+
+
+@pytest.mark.slow
+def test_angular_sampling_still_fits_a_jump_between_image_nodes():
+    grid, detector, n = tj.Grid(12, 12, 6, 1, 1, 1), tj.Detector(18, 8, 1, 1), 256
+    geometry = tj.ParallelGeometry(grid, detector, np.linspace(0, 180, n, endpoint=False))
+    z, y, x = np.indices(grid.shape)
+    volume = np.exp(-((x - 3.4) ** 2 + (y - 7.1) ** 2 + (z - 1.8) ** 2) / 3).astype(np.float32)
+    nominal = np.asarray(stack_view_poses(geometry, n))
+    scan = tj.Scan(np.zeros((n, 8, 18), np.float32), geometry)
+    shifts = np.zeros((n, 6))
+    shifts[1, 3] = 0.8
+    data = np.asarray(tj.project(scan.with_poses(shifts).geometry, volume))
+    _, _, table, info = _fit.fit_poses(data, nominal, grid, detector)
+    assert table is not None and info["image_view_count"] < n
+    assert info["measured_poses"] is not None and info["measured_poses"]["steps"]
+    assert table[1, 3] - 0.5 * (table[0, 3] + table[2, 3]) == pytest.approx(0.8, abs=0.12)
+
+
 def test_row_fitted_input_reads_each_row_once_across_detector_blocks_and_noise_windows():
     from tomojax.core.projections import ProjectionSource
 
@@ -268,3 +309,129 @@ def test_row_fitted_input_reads_each_row_once_across_detector_blocks_and_noise_w
     for (values, weights), (want, mask) in zip(actual, expected, strict=True):
         np.testing.assert_array_equal(values, want)
         np.testing.assert_array_equal(weights, mask)
+
+
+@pytest.mark.gpu
+def test_device_row_sampling_preserves_masks_partial_squares_and_native_noise():
+    from tomojax.core.projections import ProjectionSource
+
+    data = np.random.default_rng(39).normal(size=(27, 24, 35)).astype(np.float32)
+    data[:, 6:12, 12:18] = np.nan
+    requests = []
+
+    def read_rows(first, stop):
+        requests.append((first, stop))
+        return jax.device_put(data[:, first:stop])
+
+    source = ProjectionSource(data.shape, lambda ids, first, stop: data[ids, first:stop])
+    source.row_batch = 2
+    source.device_rows = read_rows
+    expected, scale, noise = _fit._read(data, [6, 3], window=(24, 30))
+    actual, measured_scale, measured_noise = _fit._read(source, [6, 3], window=(24, 30))
+    assert sorted(requests) == [(i, i + 2) for i in range(0, 24, 2)]
+    assert measured_scale == scale and measured_noise == noise
+    for (values, weights), (reference, observed) in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(values, reference)
+        np.testing.assert_array_equal(weights, observed)
+
+
+def test_only_column_changes_shared_by_distant_rows_reduce_their_precision():
+    # Different affine trends meet at a reset in acquisition time. The predicted
+    # row means should have no innovation on either side of the reset.
+    times = np.tile([0, 2, 5, 6, 8], 2)
+    trend = np.r_[times[:5] + 30, -times[5:]]
+    profile = np.arange(12, dtype=np.float32) - 5.5
+    noise = np.random.default_rng(42).normal(0, 0.1, size=(8, 12))
+    y = (trend[:, None, None] * profile + noise).astype(np.float32)
+    y[:5, :2, 1] = np.nan
+
+    def estimate():
+        _, full, _, _, _, _ = _fit._observations(
+            y, [1], y.shape[1:], AlignConfig(), times, np.delete(np.arange(10), 4)
+        )
+        return full[1].attenuation
+
+    assert estimate() == pytest.approx(0, abs=1e-8)
+    y[2, :2] += 4 * profile
+    assert estimate() == pytest.approx(0, abs=1e-4)
+    y[2, -2:] += 4 * profile
+    assert estimate() > 0.9
+
+
+@pytest.mark.slow
+def test_angularly_sampled_cone_fit_recovers_a_shared_horizontal_center_without_local_poses():
+    grid = tj.Grid(8, 8, 6, 0.8, 0.8, 1.1)
+    detector = tj.Detector(23, 18, 0.9, 1.2)
+    angles = np.linspace(0, 360, 360, endpoint=False)
+    geometry = tj.ConeGeometry(grid, detector, angles, tj.ConeBeam(40, 65), tilt=16)
+    measured = replace(geometry, detector=replace(detector, center=(0.25, -0.2)))
+    z, y, x = np.indices(grid.shape)
+    volume = np.exp(-((x - 2.8) ** 2 + (y - 4.1) ** 2 + (z - 2.3) ** 2) / 3.3).astype(np.float32)
+    data = np.asarray(tj.project(measured, volume))
+    result = tj.align(tj.Scan(data, geometry), fit="center", grid=grid, method="joint")
+    assert result.info["image_view_count"] < len(angles)
+    np.testing.assert_array_equal(result.poses, np.zeros((len(angles), 6)))
+    horizontal, _ = result.info["calibration"]["center"]["change"]
+    assert horizontal == pytest.approx(0.25 / detector.du, abs=0.01)
+
+
+def test_neighbor_motion_recovers_masked_jitter_and_preserves_a_quadratic_on_each_orbit():
+    # The geometry accelerates within each orbit, then starts over. Only the
+    # injected jitter is measurable from the high-pass part of the images.
+    t = np.linspace(0, 1, 120) ** 1.2
+    distance = np.tile(3 * t, 2)
+    positions = np.tile(t, 2)
+    corners = np.broadcast_to(distance[:, None, None], (len(distance), 8, 2))
+    h, w = 26, 34
+    v, u = np.indices((h, w))
+    rng = np.random.default_rng(42)
+    shift = rng.normal(0, 0.14, size=(len(distance), 2))
+
+    def feature(cx, cy, width):
+        x = u - cx - shift[:, 0, None, None]
+        y = v - cy - shift[:, 1, None, None]
+        return np.exp(-(x * x + y * y) / (2 * width**2))
+
+    data = (feature(8, 10, 3) + feature(24, 16, 4) + feature(19, 5, 2)).astype(np.float32)
+    mass = np.ones_like(data)
+    mass[:, 11:14, 3:6] = 0
+    data[mass == 0] = 30
+    motion = _neighbor.NeighborMotion.measure(data, mass, corners, positions, (1.0, 1.0))
+    trend = distance**2
+    trend[len(t) :] += 12
+    np.testing.assert_allclose(motion.reference @ trend, trend, atol=1e-10)
+    expected = shift - motion.reference @ shift
+    assert np.sqrt(np.mean((motion.shift[:, :2] - expected) ** 2)) < 0.025
+    assert np.max(np.abs(motion.shift[:, 2])) < 0.08
+    np.testing.assert_allclose(
+        motion.observable, np.broadcast_to(np.eye(3), motion.observable.shape), atol=1e-8
+    )
+
+
+def test_neighbor_registration_keeps_motion_parallel_to_a_straight_wire():
+    # A vertical wire measures horizontal translation and rotation. Its image
+    # supplies no information about translation along the length of the wire.
+    n, h, w = 96, 27, 35
+    rng = np.random.default_rng(16)
+    jitter = rng.normal(0, 0.18, n)
+    column = np.arange(w) - (w - 1) / 2
+    wire = np.exp(-0.5 * ((column - jitter[:, None]) / 2.5) ** 2)
+    data = np.broadcast_to(wire[:, None, :], (n, h, w)).astype(np.float32)
+    positions = np.arange(n)
+    corners = np.broadcast_to(positions[:, None, None] / 30, (n, 8, 2))
+    motion = _neighbor.NeighborMotion.measure(data, None, corners, positions, (1.0, 1.0))
+    observed = np.broadcast_to(np.diag([1.0, 0.0, 1.0]), (n, 3, 3))
+    np.testing.assert_allclose(motion.observable, observed, atol=1e-9)
+    discrepancy = motion.shift.copy()
+    discrepancy[:, 1] = rng.normal(0, 25, n)
+    update = motion._update(discrepancy)
+    assert np.max(np.abs(update[:, 1])) < 1e-8
+    assert np.sqrt(np.mean((update[:, 0] - jitter) ** 2)) < 0.07
+
+
+def test_exterior_reliability_uses_the_signed_error_in_attenuation_units():
+    intensity = np.array([3, -1, 2, 0], np.float32).reshape(2, 1, 2)
+    assert _background.attenuation_gain(intensity) == pytest.approx(2 / 3)
+    assert _background.attenuation_gain(intensity * 0.003) == pytest.approx(2 / 3)
+    assert _background.attenuation_gain(np.abs(intensity)) == 1
+    assert _background.attenuation_gain(intensity - 2) == 0

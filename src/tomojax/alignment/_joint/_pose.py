@@ -10,6 +10,7 @@ shared calibration columns border either local factor.
 
 from __future__ import annotations
 
+from itertools import pairwise
 import math
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -25,9 +26,9 @@ from . import _spline, _spline_solve
 from ._stacks import temporaries
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
-    from numpy.typing import ArrayLike
+    from numpy.typing import ArrayLike, NDArray
 
     from ._parameters import Parameters
 
@@ -191,11 +192,11 @@ class ViewOrder:
             if positions.shape != (self.n,) or not np.isfinite(positions).all():
                 raise ValueError(f"view positions need one finite value for each of {self.n} views")
             gaps = np.diff(positions)
-        self.linked = gaps > 0
+        self.linked: NDArray[np.bool_] = gaps > 0
         regular = np.median(gaps[self.linked]) if self.linked.any() else 1.0
-        self.steps = np.where(self.linked, gaps / regular, 0.0)
-        starts = np.r_[0, np.flatnonzero(~self.linked) + 1]
-        self.segments = list(zip(starts, np.r_[starts[1:], self.n], strict=True))
+        self.steps: NDArray[np.float64] = np.where(self.linked, gaps / regular, 0.0)
+        ends: list[int] = [0, *(np.flatnonzero(~self.linked) + 1).tolist(), self.n]
+        self.segments = list(pairwise(ends))
 
     def spline_design(self, spacing: int) -> sparse.csr_array:
         """Block-diagonal drift design: one spline per acquisition segment."""
@@ -396,7 +397,7 @@ class MotionPrior:
             "factor": jax.jit(self._factor, donate_argnums=(3,), keep_unused=True),
         }
         # The Schur solve needs only the factor, whose output buffer is donated.
-        self.solve = jax.jit(self._solve)
+        self.solve: Callable[[PoseFactor, jax.Array], jax.Array] = jax.jit(self._solve)
 
     def _factor_arguments(self) -> tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct, FactorShape]:
         """The factor's arguments but the matrices, and its result, as shapes."""
@@ -420,6 +421,19 @@ class MotionPrior:
             blocks, w, out = self._factor_arguments()
             last = out if name == "factor" else jax.ShapeDtypeStruct((self.size,), blocks.dtype)
             return temporaries(self._compiled[name], self.matrices, blocks, w, last)
+
+    def step_workspace(self) -> int:
+        """Device bytes for factoring and solving one full measured-pose system.
+
+        The factor lives across both calls. Unlike the joint image solve, this
+        step has no preallocated factor buffer to donate.
+        """
+        blocks, weights, factor = self._factor_arguments()
+        rhs = jax.ShapeDtypeStruct((self.size,), blocks.dtype)
+        forming = temporaries(self._compiled["factor"], self.matrices, blocks, weights, None)
+        solving = temporaries(jax.jit(self._solve), factor, rhs)
+        resident = sum(a.size * a.dtype.itemsize for a in jax.tree.leaves(factor))
+        return resident + max(forming, solving) + 2 * blocks.size * blocks.dtype.itemsize
 
     @property
     def U(self) -> jax.Array:
