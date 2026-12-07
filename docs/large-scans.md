@@ -184,7 +184,7 @@ recon = tj.load_reconstruction("volume.nxs")
 middle = recon.volume[recon.grid.nz // 2]
 ```
 
-To write directly from Python into a NumPy array you manage, create a writable C-ordered `float32` memmap of a named file (`np.lib.format.open_memmap` uses C order by default) and pass it as `out=`. This applies to FBP, FDK, Fourier, cone CGLS/SIRT/MLEM, and CUDA Joseph parallel/laminography CGLS and FISTA-TV. On Linux, finished axial slabs write directly to the named file and several GPUs write disjoint slabs in parallel, though a caller-supplied `out=` memmap can write more slowly on cluster filesystems such as GPFS than a CLI or worker output file:
+To write directly from Python into a NumPy array you manage, create a writable C-ordered `float32` memmap of a named file (`np.lib.format.open_memmap` uses C order by default) and pass it as `out=`. This applies to FBP, FDK, Fourier, cone CGLS/SIRT/MLEM, and CUDA Joseph parallel/laminography CGLS and FISTA-TV. On Linux, finished axial slabs write directly to the named file and several GPUs write disjoint slabs in parallel. On GPFS, writes into a file that is also memory-mapped run at about a quarter of the speed of writes into an unmapped file: 1.7 GiB/s against 6.4 GiB/s on Diamond's V100S nodes. A 57 GB volume then takes about 30 s to write through `out=`, against about 9 s through a NeXus output file named to the CLI or worker:
 
 ```python
 import numpy as np

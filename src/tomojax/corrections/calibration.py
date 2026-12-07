@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import jax
 from jax import device_put
 import numpy as np
 
+from tomojax import progress
 from tomojax._data import FrameStack
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
 
-from ._fields import CalibrationFrames, Fields, check_stack, flat_fields
-from ._flat_weights import view_weights, weight_rows
+from ._batches import correction_group
+from ._fields import CalibrationFrames, Fields, FlatFields, check_stack
+from ._flat_weights import ViewWeights, weight_bands, weight_rows
 from ._records import Correction
 from ._validation import positive_finite
 
@@ -163,6 +166,7 @@ def calibration(
     counts_steps: tuple[Step, ...] = (),
     flat_weights: FlatWeighting = FLAT_WEIGHTS,
     rows: tuple[int, int] | None = None,
+    publish: Callable[[Calibration, int], None] = lambda _calibration, _stop: None,
 ) -> Calibration:
     """Flat and dark fields of a whole ``shape`` detector, and each view's weights of them.
 
@@ -170,6 +174,9 @@ def calibration(
     ``"views"`` the ``counts`` themselves weight the sets (:mod:`._flat_weights`).
     With ``rows``, only the fields and weights of those detector rows are measured,
     from the rows they depend on; the calibration is then for those rows alone.
+    Rows are measured in bands from the first: after each, ``publish(calibration,
+    stop)`` says that the rows of ``rows`` before ``stop`` are final, so they can be
+    corrected while later rows are measured. The record is complete on return.
     """
     flat_weights = flat_weighting(flat_weights)
     at = (
@@ -178,27 +185,49 @@ def calibration(
     if at.shape != (views,) or not np.isfinite(at).all():
         raise ValueError(f"view_positions needs one finite position for each of the {views} views")
     view_scales, flat_scales = exposure_scales(exposure_times, flat_exposure_times, views, flats)
-    band = None if rows is None else weight_rows(rows, shape[0])
-    if band is not None and flats is not None:
-        flats = row_window(flats, band)
-    if band is not None and darks is not None:
-        darks = row_window(darks, band)
-    fields, records = flat_fields(
+    band = slice(0, shape[0]) if rows is None else weight_rows(rows, shape[0])
+    measured = FlatFields(
         flats, flat_positions, darks, white_level, shape, epsilon, flat_scales=flat_scales,
         dark_source=dark_source, rows=band,
     )  # fmt: skip
+    fields, record = measured.fields, measured.record
     if flat_scales is not None and exposure_times is not None:
-        records[0].settings["sample_exposure_range_s"] = [
+        record.settings["sample_exposure_range_s"] = [
             float(np.min(exposure_times)),
             float(np.max(exposure_times)),
         ]
     interpolation = position_weights(at, fields.positions, exposure_scales=view_scales)
+    weights = None
     if len(fields.positions) > 1:
-        records[0].settings["flat_weights"] = flat_weights
+        record.settings["flat_weights"] = flat_weights
         if flat_weights == "views":
-            fields.weights, found = view_weights(counts, fields, interpolation, counts_steps, rows)
-            records[0].found.update(found)
-    return Calibration(fields, records, interpolation, view_scales)
+            weights = ViewWeights(counts, fields, interpolation, counts_steps, rows)
+    fitted = Calibration(fields, (record,), interpolation, view_scales)
+    parts = weight_bands(band)
+    fitting = range(len(parts)) if weights is not None else None
+    with (
+        nullcontext()
+        if fitting is None
+        else correction_group("fit_flat_weights", ("flat weights",), fitting, "row bands")
+    ):
+        for part in parts:
+            measured.measure(
+                part,
+                None if flats is None else row_window(flats, part),
+                None if darks is None else row_window(darks, part),
+            )
+            ready = part.stop
+            if weights is not None:
+                ready = weights.fit(part.stop)
+                fields.weights = weights.weights if weights.intervals else None
+                progress.step("row bands")
+            if part.stop < band.stop:
+                publish(fitted, ready)
+    measured.finish()
+    publish(fitted, shape[0] if rows is None else rows[1])
+    if weights is not None:
+        record.found.update(weights.found())
+    return fitted
 
 
 def exposure_scales(

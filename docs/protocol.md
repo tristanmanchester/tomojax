@@ -100,8 +100,7 @@ The executor supports slice selections, direct NeXus reconstruction outputs, and
   correction reads to the rows or view batches each step requests: checking a
   checkpoint fingerprints the raw acquisition and correction recipe without
   fitting every detector row first; CUDA Fourier reuses one FFT plan per GPU
-  across slabs and delivers reader progress and observer exceptions on the
-  calling thread. Absolute-data FISTA on matching axial parallel detector rows
+  across slabs, and each GPU reads its own slabs' rows. Absolute-data FISTA on matching axial parallel detector rows
   and grid planes uses the same acquisition-wide calibration for trial and
   whole runs. With automatic TV weight it solves the same overlapping bands
   containing each requested plane and reports their stopping in

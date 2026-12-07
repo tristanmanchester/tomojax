@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, nullcontext
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 import jax
@@ -18,19 +18,21 @@ from tomojax.core.host_volume import store
 from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import SlabPlanes
 
+from ._device_slabs import stream_slabs
 from ._fourier_backend import fourier_slab_depth
 from ._host_arrays import validate_host_arrays
 from .fourier import sampling_coordinates
 from .planning import cuda_device
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable
     from concurrent.futures import Future
 
     from tomojax._typed_arrays import Device
     from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Grid, ScanGeometry
 
+    from ._device_slabs import Landed
     from ._fourier_backend import FourierPlan, PendingSlab
     from .fourier import FourierConfig, FourierSampling
 
@@ -65,7 +67,7 @@ def device_volume(
     with (
         progress.task("reconstruct", "fourier", None, "slabs"),
         checkpoint.slabs(output) as finished,
-        data.prefetch(lo, hi) if dense else nullcontext(),
+        data.prefetch(lo, hi) if dense else nullcontext() as binding,
     ):
         previews = SlabPlanes(grid) if progress.previewing() else None
         if previews is not None:
@@ -78,37 +80,28 @@ def device_volume(
                 if not finished.finished(i, min(grid.nz, i + depth))
             ]
             progress.remaining("slabs", len(pending))
+            if not pending:
+                break
+            workers = devices[: len(pending)]
+            announce(workers)
+            solve = _solver(
+                depth, grid, cfg, sample, data, output, durable=durable, previews=previews
+            )
             try:
-                slabs = _solve(
-                    devices,
-                    pending,
-                    depth,
-                    grid,
-                    cfg,
-                    sample,
-                    data,
-                    output,
-                    durable=durable,
-                    previews=previews,
-                )
-                with closing(slabs) as done:
-                    for first, stop, fingerprint in done:
-                        finished.add(first, stop, fingerprint=fingerprint)
-                        progress.step("slabs")
-                        progress.check_canceled()
-                if previews is not None:
-                    progress.preview(previews.images, final=True)
-                return output
+                stream_slabs(workers, iter(pending), solve, finished, binding)
+                break
             except (MemoryError, RuntimeError) as error:
-                if depth == 1 or not is_oom_error(error):
+                # A device out of memory retries thinner slabs; the observer's error ends the run.
+                if depth == 1 or not is_oom_error(error) or progress.handler_failed(error):
                     raise
             progress.retried("slab depth")
             depth = max(1, depth // 2)
+        if previews is not None:
+            progress.preview(previews.images, final=True)
+        return output
 
 
-def _solve(
-    devices: tuple[Device, ...],
-    starts: list[int],
+def _solver(
     depth: int,
     grid: Grid,
     cfg: FourierConfig,
@@ -118,42 +111,39 @@ def _solve(
     *,
     durable: bool,
     previews: SlabPlanes | None,
-) -> Generator[Completed]:
-    """Read on the caller, queue the FFTs on their devices and overlap independent writes."""
-    if not starts:
-        return
-    workers = devices[: len(starts)]
-    announce(workers)
-    plans: dict[Device, FourierPlan] = {}
-    pending: deque[Future[Completed]] = deque()
+) -> Callable[[Device, Callable[[], int | None], Landed], None]:
+    """A device worker: read and correct its next slab's rows while the previous slab computes."""
 
-    with ThreadPoolExecutor(len(workers)) as writers:
-        try:
-            for index, start in enumerate(starts):
-                device = workers[index % len(workers)]
-                section = slice(start, start + depth)
-                try:
-                    with jax.default_device(device), cuda_device(device):
-                        if device not in plans:
-                            plans[device] = sample.plan(grid, cfg, depth, "cupy", overlap=True)
-                        plan = plans[device]
-                        job = _enqueue(plan, sample, data, section, min(depth, grid.nz - start))
+    def solve(device: Device, take: Callable[[], int | None], landed: Landed) -> None:
+        with (
+            jax.default_device(device),
+            cuda_device(device),
+            ThreadPoolExecutor(1, thread_name_prefix="tomojax-fourier-writes") as writer,
+        ):
+            plan = sample.plan(grid, cfg, depth, "cupy", overlap=True)
+            pending: deque[Future[Completed]] = deque()
+            try:
+                while (start := take()) is not None:
+                    count = min(depth, grid.nz - start)
+                    job = _enqueue(plan, sample, data, slice(start, start + depth), count)
                     pending.append(
-                        writers.submit(
-                            _write, device, output, start, job, previews, durable=durable
-                        )
+                        writer.submit(_write, device, output, start, job, previews, durable=durable)
                     )
-                except (ValueError, MemoryError, RuntimeError) as error:
-                    if not progress.handler_failed(error):
-                        yield from (future.result() for future in pending)
-                    raise
-                if len(pending) == 2 * len(workers):
-                    yield pending.popleft().result()
-            yield from (future.result() for future in pending)
-        finally:
-            for device, plan in plans.items():
-                with cuda_device(device):
-                    plan.synchronize()
+                    # One slab computes or downloads while the next one's rows are read.
+                    if len(pending) == 2:
+                        landed(*pending.popleft().result())
+                while pending:
+                    landed(*pending.popleft().result())
+            except BaseException:
+                # Record the slabs already computed before the failure ends this worker.
+                for future in pending:
+                    if future.exception() is None:
+                        landed(*future.result())
+                raise
+            finally:
+                plan.synchronize()
+
+    return solve
 
 
 def _enqueue(

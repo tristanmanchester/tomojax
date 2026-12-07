@@ -845,7 +845,7 @@ def test_correct_cli_emits_only_json_and_preserves_usage_errors(tmp_path, capsys
     validate_tree([kinds[r.pop("event")](**r) for r in records])
 
 
-def test_observer_oom_during_a_slab_read_reaches_caller_without_retry():
+def test_observer_oom_during_fourier_slabs_reaches_caller_without_retry():
     from tomojax.core.projections import ProjectionSource
 
     grid = tj.Grid(6, 6, 11, 1, 1, 1)
@@ -855,11 +855,8 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry():
     error = jax.errors.JaxRuntimeError("RESOURCE_EXHAUSTED: out of memory")
 
     def read(ids, first, stop):
-        assert get_ident() == owner
         reads.append((first, stop))
-        with progress.task("load", "read detector rows", stop - first, "rows"):
-            progress.current_task.get().advance(stop - first, {})
-        raise AssertionError("a failed reader cannot produce a slab")
+        return np.ones((len(ids), stop - first, 7), np.float32)
 
     def observe(event):
         assert get_ident() == owner
@@ -871,12 +868,13 @@ def test_observer_oom_during_a_slab_read_reaches_caller_without_retry():
     with progress.watch(observe), pytest.raises(RuntimeError) as failure:
         tj.reconstruct(scan, "fourier", slices=slice(2, 4), devices=jax.local_devices()[:1])
     validate_tree(events, interrupted=True)
-    assert failure.value is error and reads == [(2, 4)]
+    # The observer's error is not a device out of memory: no thinner slabs read the rows again.
+    assert failure.value is error and len(reads) == 1
     assert isinstance(events[-1], progress.Advanced)
 
 
 @pytest.mark.gpu
-def test_fourier_reads_each_gpus_slab_with_the_callers_observer():
+def test_fourier_reads_each_gpus_slabs_on_that_gpu_and_reports_them_on_the_caller():
     from tomojax.core.projections import ProjectionSource
     from tomojax.recon import FourierConfig
 
@@ -890,8 +888,6 @@ def test_fourier_reads_each_gpus_slab_with_the_callers_observer():
 
     def read(ids, first, stop):
         read_devices.add(jax.config.jax_default_device)
-        with progress.task("load", "read slab", stop - first, "rows"):
-            progress.step("rows")
         return np.ones((len(ids), stop - first, 7), np.float32)
 
     def observe(event):
@@ -906,8 +902,7 @@ def test_fourier_reads_each_gpus_slab_with_the_callers_observer():
     validate_tree(events)
     assert set(devices) <= read_devices
     assert np.isfinite(result.volume).all()
-    loads = [e.task for e in events if isinstance(e, progress.Started) and e.label == "read slab"]
-    assert sum(isinstance(e, progress.Advanced) and e.task in loads for e in events) >= grid.nz
+    assert sum(isinstance(e, progress.Advanced) for e in events) >= grid.nz
 
 
 @pytest.mark.parametrize("at", ["first row batch", "last view batch"])

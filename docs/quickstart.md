@@ -422,7 +422,7 @@ its files and workers. When `checkpoint=` is set, a checkpointed loop saves at
 its next boundary before raising `progress.Canceled`, whose `checkpoint`
 attribute names the directory. A caller-supplied output array can contain completed
 slabs. Cancellation requested on the last completed unit preserves the result.
-An exception raised by the handler reaches the caller and ends event delivery, including an out-of-memory exception raised by the handler during CUDA Fourier slab reads.
+An exception raised by the handler reaches the caller and ends event delivery; an out-of-memory exception raised by the handler is not taken for a device running out of memory.
 
 Solver updates count full iterations, including a full sweep for subset methods.
 Alignment reports each completed Gauss–Newton step with its diagnostics.

@@ -61,22 +61,13 @@ class Fields:
         )
 
 
-def flat_fields(
-    flats: CalibrationFrames | None,
-    positions: np.ndarray | None,
-    darks: CalibrationFrames | None,
-    white_level: float | None,
-    shape: tuple[int, int],
-    epsilon: float,
-    *,
-    flat_scales: np.ndarray | None = None,
-    dark_source: str | None = None,
-    rows: slice | None = None,
-) -> tuple[Fields, tuple[Correction, ...]]:
-    """The mean flat of each set, the mean dark, and the record of them.
+class FlatFields:
+    """The mean flat of each set and the mean dark of a detector, measured a band at a time.
 
-    With ``rows``, ``flats`` and ``darks`` hold only those rows of the ``shape``
-    detector; the fields of other rows are unlit and the record describes ``rows``.
+    Allocates the fields of the whole ``shape`` detector, unlit until measured.
+    :meth:`measure` fills a band of rows from those rows of the frames;
+    :meth:`finish` checks that light was measured and completes ``record``, which
+    describes ``rows`` (all by default) once every one of them is measured.
 
     A pixel is usable where the flat exceeds the dark by at least ``epsilon`` and
     three standard errors of the two calibration means. Elsewhere the ratio is
@@ -86,67 +77,101 @@ def flat_fields(
     a transmission ratio nor an interpolation is determined by the calibration.
     An entirely unresolved calibration raises an input error, not an empty scan.
     """
-    if darks is None and flats is not None:
-        LOG.warning("no dark fields: correcting with a dark field of zero")
-    band = slice(0, shape[0]) if rows is None else rows
-    local = (band.stop - band.start, shape[1])
-    zero = np.zeros(local)
-    dark, dark_variance = (zero, zero) if darks is None else _moments(darks, local, "darks")
-    dark_frames = 0 if darks is None or dark_source is not None else len(darks)
-    settings: dict[str, Json]
-    if flats is None:
-        if white_level is None:
-            raise ValueError(
-                "no flat fields: pass flats=... (frames of the beam without the object, or "
-                "the counts of an unattenuated pixel)"
-            )
-        level = positive_finite(white_level, "white_level")
-        sets, frames = np.zeros(1), [1]
-        moments = ((level, zero, 1.0),)
-        settings = {"white_level": level, "darks": dark_frames}
-    else:
-        check_stack(flats, local, "flats")
-        where = np.zeros(len(flats)) if positions is None else np.asarray(positions, np.float64)
-        if where.shape != (len(flats),) or not np.isfinite(where).all():
-            raise ValueError(
-                f"flat_positions needs one finite position for each of the {len(flats)} flats"
-            )
-        sets = np.unique(where)
-        frames = [int(np.count_nonzero(where == position)) for position in sets]
 
-        moments = set_moments(flats, local, where, sets, flat_scales, dark)
-        settings = {"flats": len(flats), "darks": dark_frames, "flat_sets": len(sets)}
-        if flat_scales is not None:
-            settings["flat_exposure_times"] = (1 / flat_scales).tolist()
-        if len(sets) > 1:
-            settings["flat_positions"] = [float(p) for p in sets]
-    if dark_source is not None:
-        settings["dark_removed_by"] = dark_source
-    light, noise = host_array((len(sets), *shape)), host_array((len(sets), *shape))
-    usable = np.zeros(shape, bool)
-    usable[band] = True
-    for i, (mean, variance, scale) in enumerate(moments):
-        signal = mean - dark if flat_scales is None else mean
-        floor = np.maximum(epsilon, 3 * np.sqrt(variance + dark_variance * scale**2))
-        lit = np.isfinite(signal) & (signal > floor)
-        usable[band] &= lit
-        light[i, band] = signal
-        # One frame measures no noise: NaN, so its difference from another set is not judged.
-        relative = np.divide(variance, signal * signal, out=np.zeros(local), where=lit)
-        noise[i, band] = relative if frames[i] > 1 else np.nan
-        release_planes(light, i, i + 1)
-        release_planes(noise, i, i + 1)
-    if not np.any(usable):
-        raise ValueError(
-            "No detector pixels have resolved illumination above the dark field: "
-            "supply illuminated flats=... and matching darks=..., "
-            "or include an illuminated detector region in the crop"
+    def __init__(
+        self,
+        flats: CalibrationFrames | None,
+        positions: np.ndarray | None,
+        darks: CalibrationFrames | None,
+        white_level: float | None,
+        shape: tuple[int, int],
+        epsilon: float,
+        *,
+        flat_scales: np.ndarray | None = None,
+        dark_source: str | None = None,
+        rows: slice | None = None,
+    ) -> None:
+        if darks is None and flats is not None:
+            LOG.warning("no dark fields: correcting with a dark field of zero")
+        self.rows = slice(0, shape[0]) if rows is None else rows
+        self.epsilon, self.flat_scales = epsilon, flat_scales
+        dark_frames = 0 if darks is None or dark_source is not None else len(darks)
+        settings: dict[str, Json]
+        self.level = 0.0  # the white level, without flats
+        if flats is None:
+            if white_level is None:
+                raise ValueError(
+                    "no flat fields: pass flats=... (frames of the beam without the object, or "
+                    "the counts of an unattenuated pixel)"
+                )
+            self.level = positive_finite(white_level, "white_level")
+            sets, self.frames, self.where = np.zeros(1), [1], np.zeros(1)
+            settings = {"white_level": self.level, "darks": dark_frames}
+        else:
+            check_stack(flats, shape, "flats")
+            where = np.zeros(len(flats)) if positions is None else np.asarray(positions, np.float64)
+            if where.shape != (len(flats),) or not np.isfinite(where).all():
+                raise ValueError(
+                    f"flat_positions needs one finite position for each of the {len(flats)} flats"
+                )
+            sets, self.where = np.unique(where), where
+            self.frames = [int(np.count_nonzero(where == position)) for position in sets]
+            settings = {"flats": len(flats), "darks": dark_frames, "flat_sets": len(sets)}
+            if flat_scales is not None:
+                settings["flat_exposure_times"] = (1 / flat_scales).tolist()
+            if len(sets) > 1:
+                settings["flat_positions"] = [float(p) for p in sets]
+        if dark_source is not None:
+            settings["dark_removed_by"] = dark_source
+        self.fields = Fields(
+            host_array((len(sets), *shape)),
+            sets,
+            np.zeros(shape, np.float32),
+            np.zeros(shape, bool),
+            host_array((len(sets), *shape)),
         )
-    found: dict[str, Json] = {"pixels_without_light": int(np.count_nonzero(~usable[band]))}
-    whole_dark = np.zeros(shape, np.float32)
-    whole_dark[band] = dark
-    fields = Fields(light, sets, whole_dark, usable, noise)
-    return fields, (Correction("flat_dark", settings, found),)
+        self.record = Correction("flat_dark", settings, {})
+
+    def measure(
+        self, rows: slice, flats: CalibrationFrames | None, darks: CalibrationFrames | None
+    ) -> None:
+        """Measure detector ``rows`` from ``flats`` and ``darks`` holding those rows alone."""
+        fields = self.fields
+        local = (rows.stop - rows.start, fields.dark.shape[1])
+        zero = np.zeros(local)
+        dark, dark_variance = (zero, zero) if darks is None else _moments(darks, local, "darks")
+        moments = (
+            ((self.level, zero, 1.0),)
+            if flats is None
+            else set_moments(flats, local, self.where, fields.positions, self.flat_scales, dark)
+        )
+        usable = np.ones(local, bool)
+        for i, (mean, variance, scale) in enumerate(moments):
+            signal = mean - dark if self.flat_scales is None else mean
+            floor = np.maximum(self.epsilon, 3 * np.sqrt(variance + dark_variance * scale**2))
+            lit = np.isfinite(signal) & (signal > floor)
+            usable &= lit
+            fields.flats[i, rows] = signal
+            # One frame measures no noise: NaN, so its difference from another set is not judged.
+            relative = np.divide(variance, signal * signal, out=np.zeros(local), where=lit)
+            fields.noise[i, rows] = relative if self.frames[i] > 1 else np.nan
+        fields.usable[rows] = usable
+        fields.dark[rows] = dark
+
+    def finish(self) -> Correction:
+        """Check that light was measured, and record the pixels of ``rows`` without it."""
+        usable = self.fields.usable[self.rows]
+        if not np.any(usable):
+            raise ValueError(
+                "No detector pixels have resolved illumination above the dark field: "
+                "supply illuminated flats=... and matching darks=..., "
+                "or include an illuminated detector region in the crop"
+            )
+        for i in range(len(self.fields.positions)):
+            release_planes(self.fields.flats, i, i + 1)
+            release_planes(self.fields.noise, i, i + 1)
+        self.record.found["pixels_without_light"] = int(np.count_nonzero(~usable))
+        return self.record
 
 
 def check_stack(frames: CalibrationFrames, shape: tuple[int, int], name: str) -> None:

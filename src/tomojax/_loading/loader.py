@@ -9,7 +9,7 @@ Xradia acquisitions, CWI FleX-ray orbit folders, or TIFFs.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from functools import partial
 import logging
@@ -771,11 +771,15 @@ def calibrated_source(
             ]
         )
 
-    def read_calibration(rows: tuple[int, int] | None) -> Calibration:
+    def read_calibration(
+        rows: tuple[int, int] | None, publish: Callable[[Calibration, int], None]
+    ) -> Calibration:
         # A stored fit is of the whole detector, for every later job to reuse.
         if store is None:
-            return prepared(rows=rows)
-        return store.fitted(prepared, fit_store.pack, Calibration.from_fit)
+            return prepared(rows=rows, publish=publish)
+        return store.fitted(
+            partial(prepared, publish=publish), fit_store.pack, Calibration.from_fit
+        )
 
     with fit_store.using(store):
         source, kept, records = raw_source(

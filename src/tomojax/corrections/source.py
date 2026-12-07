@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-from contextvars import Context, ContextVar
+from contextvars import Context, ContextVar, copy_context
 from functools import cached_property, lru_cache, partial
 from itertools import groupby
-from threading import RLock
+from threading import Condition, RLock, Thread
 from typing import TYPE_CHECKING
 
 import jax
@@ -123,8 +123,54 @@ type _Apply = Callable[
     jax.Array,
 ]
 type _Rows = tuple[int, int] | None
-type _Fit = Callable[[_Rows], Calibration]
-type _Calibrate = Callable[[_Rows, _Rows], Calibration]
+type _Publish = Callable[[Calibration, int], None]
+type _Fit = Callable[[_Rows, _Publish], Calibration]
+type _Calibrate = Callable[[_Rows, _Rows], _Measuring]
+
+
+class _Measuring:
+    """A calibration measured on its own thread, its rows corrected as they become final."""
+
+    def __init__(self, measure: Callable[[_Publish], Calibration]) -> None:
+        self.ready = Condition()
+        self.fitted: Calibration | None = None
+        self.stop = -1  # rows before this are final; the whole calibration once ``done``
+        self.done = False
+        self.error: BaseException | None = None
+        context = copy_context()
+        Thread(
+            target=context.run, args=(self._run, measure), name="tomojax-calibration", daemon=True
+        ).start()
+
+    def _publish(self, fitted: Calibration, stop: int) -> None:
+        with self.ready:
+            self.fitted, self.stop = fitted, stop
+            self.ready.notify_all()
+
+    def _run(self, measure: Callable[[_Publish], Calibration]) -> None:
+        try:
+            fitted = measure(self._publish)
+        except BaseException as error:  # handed to every reader of the calibration
+            with self.ready:
+                self.error = error
+                self.ready.notify_all()
+            return
+        with self.ready:
+            self.fitted, self.done = fitted, True
+            self.ready.notify_all()
+
+    def through(self, stop: int | None) -> Calibration:
+        """The calibration once rows before ``stop`` are final (None: once complete)."""
+        with self.ready:
+            _ = self.ready.wait_for(
+                lambda: self.done
+                or self.error is not None
+                or (stop is not None and stop <= self.stop)
+            )
+            if self.error is not None:
+                raise self.error
+            assert self.fitted is not None
+            return self.fitted
 
 
 class _RawSource(CorrectedSource):
@@ -148,7 +194,8 @@ class _RawSource(CorrectedSource):
             # Rows read ahead are the rows this reconstruction reads: calibrate only those.
             ahead = raw.cached.get()
             inside = ahead is not None and ahead[0] <= band.start and band.stop <= ahead[1]
-            fitted = calibration((band.start, band.stop), ahead[:2] if inside else None)
+            measuring = calibration((band.start, band.stop), ahead[:2] if inside else None)
+            fitted = measuring.through(band.stop)
             pixels = raw.read(ids, band)
             return apply(ids, first, stop, band, local, pixels, fitted, fitted.device_fields)
 
@@ -161,13 +208,22 @@ class _RawSource(CorrectedSource):
         ):
             if size is None:
                 self.device_rows = lambda first, stop: device_read(np.arange(n), first, stop)
-            self.prefetch = raw.prefetch
+
+            @contextmanager
+            def prefetch(first: int, stop: int) -> Generator[Context | None]:
+                # Start measuring the calibration of the rows while they are read.
+                with raw.prefetch(first, stop) as binding:
+                    if (held := raw.cached.get()) is not None:
+                        _ = calibration((first, stop), held[:2])
+                    yield binding
+
+            self.prefetch = prefetch
             self.sampled = raw.sampled
 
     def _batches(self, size: int, selected: range) -> Iterator[tuple[int, jax.Array]]:
         """Keep calibration on the device until the next flat interval or the end of the sweep."""
         _, nv, nu = self.shape
-        fitted = self.calibration(None, None)
+        fitted = self.calibration(None, None).through(None)
         tables = lru_cache(maxsize=1)(fitted.device_fields)
         band, local = preview_window(self.steps, (nv, nu), 0, nv, 1)
         for start, stop, raw in view_batches(self.counts, len(selected), size, selected):
@@ -562,6 +618,13 @@ class _RawPixels:
         if not isinstance(self.counts, FrameStack) or stop <= first:
             yield
             return
+        held = self.cached.get()
+        if held is not None and held[0] <= first and stop <= held[1]:
+            # The rows are already being read ahead.
+            binding = Context()
+            _ = binding.run(self.cached.set, held)
+            yield binding
+            return
         room = host_available_memory_bytes()
         views, _, cols = self.counts.shape
         minimum = min(3, stop - first) * views * cols * self.counts.dtype.itemsize
@@ -656,27 +719,39 @@ def calibrated_pixels(
     n, nv, nu = counts.shape
     limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
     lock = RLock()
-    fits: dict[_Rows, Calibration] = {}
+    fits: dict[_Rows, _Measuring] = {}
 
-    def calibration(rows: _Rows, window: _Rows) -> Calibration:
-        """A calibration holding detector ``rows`` (None: all), else one fitted for ``window``."""
+    def measure(window: _Rows, publish: _Publish) -> Calibration:
+        fitted = prepare(window, publish)
+        if linear_limit is not None:
+            record = fitted.records[0]
+            record.found["linear_limit_line_integral"] = linear_limit_edge(
+                record, linear_limit, fitted.fields, fitted.view_scales
+            )
+        return fitted
+
+    def calibration(rows: _Rows, window: _Rows) -> _Measuring:
+        """The calibration measuring ``rows`` (None: all), else one started for ``window``."""
         with lock:
-            for held, fitted in fits.items():
-                if held is None or (rows is not None and held[0] <= rows[0] and rows[1] <= held[1]):
-                    return fitted
-            window = None if window == (0, nv) else window
-            fitted = fits[window] = prepare(window)
-            if linear_limit is not None:
-                record = fitted.records[0]
-                record.found["linear_limit_line_integral"] = linear_limit_edge(
-                    record, linear_limit, fitted.fields, fitted.view_scales
-                )
-            return fitted
+            found = next(
+                (
+                    fit
+                    for held, fit in fits.items()
+                    if held is None
+                    or (rows is not None and held[0] <= rows[0] and rows[1] <= held[1])
+                ),
+                None,
+            )
+            if found is None:
+                window = None if window == (0, nv) else window
+                found = fits[window] = _Measuring(partial(measure, window))
+        return found
 
     def used() -> Calibration:
-        """The calibration fitted last: the one the corrections read."""
+        """The calibration measured last: the one the corrections read."""
         with lock:
-            return next(reversed(fits.values())) if fits else calibration(None, None)
+            last = next(reversed(fits.values()), None)
+        return (calibration(None, None) if last is None else last).through(None)
 
     flat = _CalibrationRecord(used)
     log = Correction("log", {"epsilon": epsilon})

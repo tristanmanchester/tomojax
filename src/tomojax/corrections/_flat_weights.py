@@ -42,7 +42,7 @@ import numpy as np
 
 from tomojax import progress
 
-from ._batches import correction_group, view_batches
+from ._batches import view_batches
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -73,6 +73,10 @@ _LINEAR = np.array([0.0, 1.0]).reshape(2, 1, 1)
 # Median of a chi-square variable with one degree of freedom.
 _CHI2_MEDIAN = 0.4549
 _VIEW_BYTES = 128 * 2**20
+# Detector rows a calibration measures at a time, so the first rows are corrected soon after it
+# starts. Each band refits the _REACH cells either side of it: 48 cells redo at most 38% of
+# their fit, and a 256-row band of output is measured with its margins in one band.
+_BAND_ROWS = 768
 # A change of the flat, in log, that the views' weights make and a reconstruction shows.
 _MOVED = 0.01
 # The share of the detector over which such a change is news about the acquisition.
@@ -128,79 +132,132 @@ def _along_columns[T: np.generic](cells: NDArray[T], cols: int) -> NDArray[T]:
     return np.repeat(cells, _CELL, axis=-1)[..., :cols]
 
 
-def view_weights(
-    counts: CalibrationFrames,
-    fields: Fields,
-    interpolation: tuple[np.ndarray, ...],
-    counts_steps: tuple[Step, ...] = (),
-    rows: tuple[int, int] | None = None,
-) -> tuple[FlatWeights | None, dict[str, Json]]:
-    """The flat-set weights the views support on detector ``rows``, and what was found there.
+class ViewWeights:
+    """The flat-set weights the views support on detector ``rows``, fitted a band at a time.
 
-    ``fields`` are the whole detector's. A cell's weights depend on the views
-    within ``_REACH`` cells of it, so only those rows of the views are read, and
-    the weights are exactly those of a fit to the whole detector. Cells that
-    ``rows`` (all by default) do not read keep the weights of linear interpolation
-    by position. Returns ``None`` when no view lies between two flat sets of more
-    than one frame each.
+    ``fields`` hold the whole detector, measured near ``rows`` before :meth:`fit`
+    reads their views. A cell's weights depend on the views within ``_REACH``
+    cells of it, so only those rows of the views are read, and the weights are
+    exactly those of a fit to the whole detector. Cells that ``rows`` (all by
+    default) do not read keep the weights of linear interpolation by position.
     """
-    lo, hi, t, scales = interpolation
-    sets = len(fields.positions)
-    height, cols = fields.dark.shape
-    first, stop = rows or (0, height)
-    cells = (-(-height // _CELL), -(-cols // _CELL))
-    read, near = _cells_of(first, stop, height)
-    band = weight_rows((first, stop), height)
-    inner = slice(read.start - near.start, read.stop - near.start)
-    window, steps, local = _counts_window(counts, counts_steps, band, (height, cols))
-    near_fields = fields.window(band)
-    ends = np.zeros((sets - 1, 2, *cells), np.float32)
-    ends[:, 1] = 1.0
-    levels = np.zeros((sets - 1, 2, cells[0], cols), np.float32)
-    tally = np.zeros(5)  # the views' share, unmatched energy, pixels, their weights at each end
-    intervals = 0
-    for i in range(sets - 1):
-        inside = np.flatnonzero((lo == i) & (hi == i + 1) & (t > 0) & (t < 1))
-        # A set of one frame has no measured noise to tell its structure from.
-        if not inside.size or np.isnan(near_fields.noise[i : i + 2, 0, 0]).any():
-            continue
-        count = min(inside.size, max(64, -(-inside.size // 64)))
-        picks = inside[np.unique(np.linspace(0, inside.size - 1, count).round().astype(np.intp))]
-        sums, ratio = _sampled_sums(window, near_fields, i, picks, scales[picks], steps, local)
-        fitted, level, found = _fitted(sums, t[picks].astype(np.float64), ratio)
-        ends[i, :, read], levels[i, :, read] = fitted[:, inner], level[:, inner]
-        tally += found[:, inner].sum((1, 2))
-        intervals += 1
-    if not intervals:
-        return None, {}
-    weights = FlatWeights(ends, levels, (height, cols), (0, height))
-    share = round(float(tally[0] / max(tally[2], np.finfo(np.float64).tiny)), 4)
-    if not tally[0]:  # the views say nothing: every weight is linear interpolation
-        return weights, {"flat_weights_from_views": 0.0}
-    start, end = (round(float(w / tally[0]), 4) for w in tally[3:])
-    unmatched = float(f"{np.sqrt(tally[1] / tally[2]):.3g}")
-    moved, there = _moved(fields.window(slice(first, stop)), weights.window(slice(first, stop)))
-    if moved > _NEWS:
-        LOG.warning(
-            "The views do not follow the flat sets' positions over %.0f%% of the detector. "
-            "They hold the later set at %.2f at the start and %.2f at the end, moving the "
-            "flat by more than %g%% there. If a shadow covers both flat sets and no view "
-            "sees open beam there, the incident intensity is uncertain. Use clean flats "
-            "from a matching scan with flats=. To blend the recorded sets by position, use "
-            'flat_weights="position".',
-            100 * moved, *there, 100 * _MOVED,
-        )  # fmt: skip
-    elif moved:
-        LOG.info(
-            "flat sets weighted by the views: the flat moves by more than %g%% over %.2f%% of "
-            "the detector", 100 * _MOVED, 100 * moved,
-        )  # fmt: skip
-    return weights, {
-        "flat_weights_from_views": share,
-        "later_flat_weight": [start, end],
-        "flat_structure_unmatched": unmatched,
-        "flat_moved_by_views": round(moved, 4),
-    }
+
+    def __init__(
+        self,
+        counts: CalibrationFrames,
+        fields: Fields,
+        interpolation: tuple[np.ndarray, ...],
+        counts_steps: tuple[Step, ...] = (),
+        rows: tuple[int, int] | None = None,
+    ) -> None:
+        self.counts, self.fields, self.steps = counts, fields, counts_steps
+        self.interpolation = interpolation
+        height, cols = fields.dark.shape
+        self.rows = rows or (0, height)
+        self.read, self.near = _cells_of(*self.rows, height)
+        sets = len(fields.positions)
+        cells = (-(-height // _CELL), -(-cols // _CELL))
+        ends = np.zeros((sets - 1, 2, *cells), np.float32)
+        ends[:, 1] = 1.0
+        levels = np.zeros((sets - 1, 2, cells[0], cols), np.float32)
+        self.weights = FlatWeights(ends, levels, (height, cols), (0, height))
+        # Per interval of views: its sampled views, and their cell sums and flat ratio near rows.
+        self.intervals: list[tuple[int, np.ndarray, _CellSums, _Plane[np.float64]]] | None = None
+        self.summed, self.fitted = self.near.start, self.read.start
+        self.tally = np.zeros(5)  # the views' share, unmatched energy, pixels, weights at each end
+
+    def fit(self, stop: int) -> int:
+        """Sum the views' cells measured through row ``stop``, fitting every cell they settle.
+
+        Returns the row through which the weights of ``rows`` are final: interpolation
+        reads a row's cell and its neighbours.
+        """
+        lo, hi, t, scales = self.interpolation
+        fields, near, read = self.fields, self.near, self.read
+        height, cols = fields.dark.shape
+        summed = near.stop if stop >= min(height, near.stop * _CELL) else stop // _CELL
+        if self.intervals is None:
+            self.intervals = []
+            for i in range(len(fields.positions) - 1):
+                inside = np.flatnonzero((lo == i) & (hi == i + 1) & (t > 0) & (t < 1))
+                # A set of one frame has no measured noise to tell its structure from.
+                if (
+                    not inside.size
+                    or np.isnan(fields.noise[i : i + 2, near.start * _CELL, 0]).any()
+                ):
+                    continue
+                count = min(inside.size, max(64, -(-inside.size // 64)))
+                spaced = np.linspace(0, inside.size - 1, count).round().astype(np.intp)
+                picks = inside[np.unique(spaced)]
+                cells = (near.stop - near.start, -(-cols // _CELL))
+                sums = np.zeros((7, len(picks), *cells), np.float32)
+                self.intervals.append((i, picks, sums, np.zeros((cells[0], cols))))
+        if summed > self.summed:
+            band = slice(self.summed * _CELL, min(height, summed * _CELL))
+            window, steps, local = _counts_window(self.counts, self.steps, band, (height, cols))
+            cells = slice(self.summed - near.start, summed - near.start)
+            for i, picks, sums, ratio in self.intervals:
+                sums[:, :, cells], ratio[cells] = _sampled_sums(
+                    window, fields.window(band), i, picks, scales[picks], steps, local
+                )
+            self.summed = summed
+        final = read.stop if summed == near.stop else min(read.stop, summed - _REACH)
+        if final > self.fitted:
+            first = max(near.start, self.fitted - _REACH)
+            around = slice(first - near.start, summed - near.start)
+            new = slice(self.fitted - first, final - first)
+            ends, levels = self.weights.ends, self.weights.levels
+            for i, picks, sums, ratio in self.intervals:
+                fitted, level, found = _fitted(
+                    sums[:, :, around], t[picks].astype(np.float64), ratio[around]
+                )
+                ends[i, :, self.fitted : final] = fitted[:, new]
+                levels[i, :, self.fitted : final] = level[:, new]
+                self.tally += found[:, new].sum((1, 2))
+            self.fitted = final
+        return self.rows[1] if self.fitted == read.stop else (self.fitted - 1) * _CELL
+
+    def found(self) -> dict[str, Json]:
+        """What the views showed on ``rows``, once :meth:`fit` has reached their last row."""
+        tally = self.tally
+        if not self.intervals:
+            return {}
+        share = round(float(tally[0] / max(tally[2], np.finfo(np.float64).tiny)), 4)
+        if not tally[0]:  # the views say nothing: every weight is linear interpolation
+            return {"flat_weights_from_views": 0.0}
+        start, end = (round(float(w / tally[0]), 4) for w in tally[3:])
+        unmatched = float(f"{np.sqrt(tally[1] / tally[2]):.3g}")
+        rows = slice(*self.rows)
+        moved, there = _moved(self.fields.window(rows), self.weights.window(rows))
+        if moved > _NEWS:
+            LOG.warning(
+                "The views do not follow the flat sets' positions over %.0f%% of the detector. "
+                "They hold the later set at %.2f at the start and %.2f at the end, moving the "
+                "flat by more than %g%% there. If a shadow covers both flat sets and no view "
+                "sees open beam there, the incident intensity is uncertain. Use clean flats "
+                "from a matching scan with flats=. To blend the recorded sets by position, use "
+                'flat_weights="position".',
+                100 * moved, *there, 100 * _MOVED,
+            )  # fmt: skip
+        elif moved:
+            LOG.info(
+                "flat sets weighted by the views: the flat moves by more than %g%% over %.2f%% of "
+                "the detector", 100 * _MOVED, 100 * moved,
+            )  # fmt: skip
+        return {
+            "flat_weights_from_views": share,
+            "later_flat_weight": [start, end],
+            "flat_structure_unmatched": unmatched,
+            "flat_moved_by_views": round(moved, 4),
+        }
+
+
+def weight_bands(rows: slice) -> list[slice]:
+    """Bands of whole cells covering ``rows``, as nearly equal as fit ``_BAND_ROWS`` each."""
+    cells = -(-(rows.stop - rows.start) // _CELL)
+    count = -(-cells // (_BAND_ROWS // _CELL))
+    size = -(-cells // count) * _CELL
+    return [slice(a, min(rows.stop, a + size)) for a in range(rows.start, rows.stop, size)]
 
 
 def weight_rows(rows: tuple[int, int], height: int) -> slice:
@@ -291,12 +348,7 @@ def _sampled_sums(
     most = max(1, _VIEW_BYTES // (4 * height * cols))
     batch = -(-len(picks) // -(-len(picks) // most))
     sums: list[np.ndarray] = []
-    with (
-        correction_group(
-            "fit_flat_weights", ("flat weights",), range(0, len(picks), batch), "view batches"
-        ),
-        closing(view_batches(counts, len(picks), batch, picks)) as batches,
-    ):
+    with closing(view_batches(counts, len(picks), batch, picks)) as batches:
         for start, stop, raw in batches:
             progress.check_canceled()
             # Views past the batch's own are copies whose sums are dropped.
@@ -308,7 +360,6 @@ def _sampled_sums(
                 rows=rows,
             )  # fmt: skip
             sums.append(np.asarray(done)[:, : stop - start])
-            progress.step("view batches")
     # The ratio's mean over each cell's rows, at every column.
     starts = np.arange(0, height, _CELL, dtype=np.intp)
     measured = np.add.reduceat(fields.usable, starts, axis=0, dtype=np.int32)

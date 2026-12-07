@@ -17,6 +17,7 @@ from tomojax import progress
 from tomojax.cli.main import main
 from tomojax.corrections import Rings
 import tomojax.corrections.calibration
+import tomojax.corrections.source
 from tomojax.errors import InvalidParameter
 from tomojax.interactive import correction_preview
 
@@ -314,10 +315,8 @@ def _write_nxtomo(frames: tj.Frames, path: Path) -> None:
         rotation.attrs["units"] = "degree"
 
 
-def test_rows_read_ahead_fit_weights_from_their_own_rows_equal_to_the_whole_detector(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Detector tiles of different flat changes, tall enough that a band reads few of them.
+def _tall_raw_scan(path: Path) -> Path:
+    """Detector tiles of different flat changes, tall enough that a band reads few of them."""
     tiles = [_frames(c, seed=k)[0] for k, c in enumerate(["edge", "drifting pattern"] * 6)]
     height = ROWS * len(tiles)
     tall = tj.Frames(
@@ -330,19 +329,39 @@ def test_rows_read_ahead_fit_weights_from_their_own_rows_equal_to_the_whole_dete
         flats=np.concatenate([np.asarray(t.flats) for t in tiles], axis=1),
         darks=np.concatenate([np.asarray(t.darks) for t in tiles], axis=1),
     )
-    path = tmp_path / "raw.nxs"
     _write_nxtomo(tall, path)
+    return path
+
+
+def _counted_fits(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int] | None]:
+    """The detector rows of each flat-weight fit from now on (None: the whole detector)."""
     fitted: list[tuple[int, int] | None] = []
-    fit = tomojax.corrections.calibration.view_weights
+    weights = tomojax.corrections.calibration.ViewWeights
 
     def counted(*args: object) -> object:
         fitted.append(args[4] if len(args) > 4 else None)
-        return fit(*args)
+        return weights(*args)
 
-    monkeypatch.setattr("tomojax.corrections.calibration.view_weights", counted)
+    monkeypatch.setattr("tomojax.corrections.calibration.ViewWeights", counted)
+    return fitted
+
+
+def test_rows_read_ahead_fit_weights_from_their_own_rows_equal_to_the_whole_detector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _tall_raw_scan(tmp_path / "raw.nxs")
     # Batches of a few views, the last filled out with repeats, as on real detectors.
     monkeypatch.setattr("tomojax.corrections._flat_weights._VIEW_BYTES", 10 * 4 * 352 * COLS)
-    whole = np.asarray(tj.load(path).projections.rows(280, 300))
+    monkeypatch.setattr("tomojax.corrections._flat_weights._BAND_ROWS", 10**6)
+    reference = tj.load(path)
+    whole = np.asarray(reference.projections.rows(280, 300))
+    found = reference.corrections[0].found
+    # Rows are measured a few cells at a time and corrected as soon as theirs are final.
+    monkeypatch.setattr("tomojax.corrections._flat_weights._BAND_ROWS", 48)
+    fitted = _counted_fits(monkeypatch)
+    banded = tj.load(path)
+    np.testing.assert_allclose(np.asarray(banded.projections.rows(280, 300)), whole, atol=1e-6)
+    assert banded.corrections[0].found == pytest.approx(found, rel=1e-3)
     source = tj.load(path).projections
     with source.prefetch(272, 312):
         band = np.asarray(source.rows(280, 300))
@@ -350,6 +369,25 @@ def test_rows_read_ahead_fit_weights_from_their_own_rows_equal_to_the_whole_dete
     np.testing.assert_allclose(np.asarray(source.rows(290, 291)), band[:, 10:11], atol=1e-6)
     assert fitted == [None, (272, 312)]
     np.testing.assert_allclose(band, whole, atol=1e-6)
+
+
+def test_a_slab_of_a_raw_scan_reads_and_calibrates_its_rows_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan = tj.load(_tall_raw_scan(tmp_path / "raw.nxs"))
+    fitted = _counted_fits(monkeypatch)
+    readers: list[tuple[int, ...]] = []
+    reader = tomojax.corrections.source.RowReader
+
+    def counted(counts: np.ndarray) -> object:
+        readers.append(tuple(counts.shape))
+        return reader(counts)
+
+    monkeypatch.setattr("tomojax.corrections.source.RowReader", counted)
+    out = np.lib.format.open_memmap(tmp_path / "slab.npy", "w+", np.float32, (100, COLS, COLS))
+    tj.reconstruct(scan, "fbp", slices=slice(200, 300), out=out)
+    assert fitted == [(200, 300)]
+    assert readers == [(VIEWS, 100, COLS)]
 
 
 def test_the_command_line_chooses_the_blend_and_the_saved_scan_records_it(

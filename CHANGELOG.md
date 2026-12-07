@@ -4,6 +4,8 @@
 
 - Full-volume FBP of a raw scan starts sooner and keeps every GPU busy. Slabs of at most 8 slices stream through two workers per GPU, each slab fits its cylinder exterior from its own rows, and several GPUs take the next slab as each finishes. On Diamond K11 scan 52544 (8,000 views of 2,160 × 2,560), the whole volume takes 61 s instead of 94 s on one Blackwell GPU, 28 s instead of 42 s on eight, and 68 s instead of 131 s on four V100S.
 - Reconstructing a band of rows from a raw scan measures the flat and dark fields and the view-weighted flat blend only on the rows the band needs and the 144 rows either side that the blend depends on; the corrected rows equal those of a whole-detector calibration, and the calibration record describes those rows. The blend's fit sends sampled views to the GPU in batches. A 256-row band of K11 52544 takes 12.3 s instead of 18.9 s on one Blackwell GPU and 17.3 s instead of 28.5 s on four V100S.
+- Fourier reconstruction of a raw scan on CUDA gives each GPU a worker that reads its next slab's corrected rows while the previous slab is computed and written. The whole volume of K11 52544 takes 22.8 s instead of 27.6 s on eight Blackwell GPUs and 47 s instead of 50 s on four V100S. On GPFS, writing into a memory-mapped `out=` file runs at about 1.7 GiB/s, so a 57 GB volume takes at least 30 s to save that way; a NeXus output path writes without the mapping.
+- Correcting a band of rows of a raw scan reads the band and measures its calibration once. On a V100S node, correcting 200 views of a 256-row band of K11 52544 takes 4.9 s instead of 10.8 s. A whole-detector calibration is measured 768 rows at a time, so the first rows can be corrected before the rest are measured.
 
 ## 1.0.0rc18 (2026-12-07)
 
