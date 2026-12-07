@@ -448,10 +448,14 @@ def _storage(
     """Place data and normalizers together, reserving the solve's working buffers."""
     from tomojax.backends import device_free_memory_bytes
 
-    stream = should_stream(projections, fraction=0.2)
+    volume_bytes = grid.nx * grid.ny * grid.nz * 4
+    # A resident solve holds the data and its row weights, and four volumes: the
+    # iterate, its update, the backprojection and the column weights (with momentum
+    # also the extrapolated point).
+    state = (4 + cfg.accelerated) * volume_bytes
+    stream = should_stream(projections, fraction=0.85, reserve_bytes=state, copies=2)
     initial = _initial_volume(init_x, stream=stream)
     free = device_free_memory_bytes()
-    volume_bytes = grid.nx * grid.ny * grid.nz * 4
     column_bytes = cfg.subsets * grid.nx * grid.ny * (1 if axial else grid.nz) * 4
     budget = 256 * 1024**2 if free is None else free // 4
     cache = column_bytes <= budget
