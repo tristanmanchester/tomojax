@@ -1,10 +1,12 @@
-"""Full-volume reconstruction times for Diamond K11 scan 52544, measured 2026-11-26.
+"""Full-volume reconstruction times for Diamond K11 scan 52544.
 
     uv run python examples/gallery/speed_comparison.py docs/images/speed-comparison.png
 
 Each cell summarizes three worker launches in the mode with the lowest median
-for that method and configuration. The clock includes the final output flush
-and excludes input warm-up and one-time conversion. TomoPy used 40 CPU cores.
+for that method and configuration. TomoJAX runs as one process on all GPUs and
+writes with ``tomojax reconstruct scan.nxs -o volume.nxs``. The clock includes
+the final output flush and excludes input warm-up and one-time conversion.
+TomoPy used 40 CPU cores.
 """
 
 from __future__ import annotations
@@ -24,12 +26,12 @@ PANELS = (
 )
 BLUE, GRAY = "#2a78d6", "#52514e"
 
-# (Minimum, median, maximum) seconds in panel order. Both TomoJAX methods
-# used streaming in all four panels. The CPU has one result per node type.
+# (Minimum, median, maximum) seconds in panel order. The CPU has one result
+# per node type.
 FOURIER = {
     "TomoJAX Fourier": (
-        (67.52, 74.51, 77.81), (39.86, 41.28, 47.04),
-        (26.23, 27.87, 39.40), (35.69, 35.91, 39.02),
+        (44.57, 47.14, 56.37), (34.78, 35.35, 36.33),
+        (21.13, 21.71, 23.09), (24.05, 24.35, 24.43),
     ),
     "tomocupy fourierrec": (
         (108.06, 109.79, 118.28), (65.27, 66.35, 67.35),
@@ -46,8 +48,8 @@ FOURIER = {
 }  # fmt: skip
 FBP = {
     "TomoJAX FBP": (
-        (365.13, 367.44, 368.74), (101.17, 101.21, 101.66),
-        (59.27, 59.61, 59.70), (27.48, 28.99, 32.63),
+        (206.95, 207.49, 211.76), (66.02, 66.56, 68.65),
+        (61.00, 61.11, 61.16), (25.84, 26.09, 26.30),
     ),
     "tomocupy linerec": (
         (713.82, 714.11, 715.82), (187.66, 188.66, 188.79),
@@ -101,7 +103,7 @@ def main() -> None:
     for index, (title, ax) in enumerate(zip(PANELS, axes.flat, strict=True)):
         ax.set_title(title, weight="bold", fontsize=10)
         ax.set_xscale("log")
-        ax.set_xlim(20, 1750)
+        ax.set_xlim(15, 1750)
         ax.set_xticks([30, 100, 300, 1000], ["30", "100", "300", "1000"])
         ax.xaxis.set_minor_locator(NullLocator())
         ax.spines[["left", "right", "top"]].set_visible(False)

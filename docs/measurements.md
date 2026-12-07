@@ -4,7 +4,7 @@ Speed, accuracy, scaling, and memory of TomoJAX on parallel-beam, laminography, 
 
 ## Full-volume speed on a synchrotron scan
 
-Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 µm pitch) was reconstructed to a 56.6 GB single-precision volume on exclusive 40-core nodes with Tesla V100S 32 GB or RTX PRO 6000 Blackwell 96 GB GPUs. Each time is the median of three fresh launches from startup until the volume is flushed to disk, with pre-warmed files and fresh caches; TomoJAX and httomo read the original HDF5 layout, while the other libraries read a row-chunked copy whose 96.0 s conversion is excluded.
+Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 µm pitch) was reconstructed to a 56.6 GB single-precision volume on exclusive 40-core nodes with Tesla V100S 32 GB or RTX PRO 6000 Blackwell 96 GB GPUs. Each time is the median of three fresh launches from startup until the volume is flushed to disk, with pre-warmed files and fresh caches; TomoJAX and httomo read the original HDF5 layout, while the other libraries read a row-chunked copy whose 96.0 s conversion is excluded. TomoJAX runs as one process on all of a node's GPUs. Its headline rows write the volume with `tomojax reconstruct scan.nxs -o volume.nxs`, the route [large scans](large-scans.md#reconstruct-a-volume-larger-than-the-gpu) recommends for a full volume; the `out=` rows pass a NumPy memmap to `tj.reconstruct`. The other libraries run one process per GPU, except httomo, which uses one MPI rank per GPU.
 
 ![Four-panel log-scale chart of full-volume times (medians and repeat ranges) for nine libraries on 1 and 4 V100S and 1 and 8 Blackwell GPUs, Fourier methods above the line and FBP below.](images/speed-comparison.png)
 
@@ -12,8 +12,10 @@ Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 
 
 | Library and method | 1 V100S (s) | 4 V100S (s) | 1 Blackwell (s) | 8 Blackwell (s) |
 | --- | ---: | ---: | ---: | ---: |
-| TomoJAX Fourier (one process per GPU) | 74.51 | 41.28 | 27.87 | 35.91 |
-| TomoJAX FBP (one process per GPU) | 367.4 | 101.2 | 59.61 | 28.99 |
+| TomoJAX Fourier (`-o volume.nxs`) | 47.14 | 35.35 | 21.71 | 24.35 |
+| TomoJAX FBP (`-o volume.nxs`) | 207.5 | 66.56 | 61.11 | 26.09 |
+| TomoJAX Fourier (`out=` memmap) | 46.18 | 43.50 | 20.15 | 22.48 |
+| TomoJAX FBP (`out=` memmap) | 203.6 | 60.77 | 58.33 | 24.01 |
 | tomocupy (`fourierrec` / `linerec`) | 109.8 `fourierrec` | 66.35 `fourierrec` | 69.71 `fourierrec` | 45.77 `linerec` |
 | TomoPy `gridrec` (40 CPU cores) | 430.4 | — | 143.9 | — |
 | TIGRE FBP | 558.3 | 172.3 | 180.5 | 48.91 |
@@ -23,12 +25,11 @@ Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 
 | ASTRA FBP | 768.6 | 199.6 | 182.0 | 46.21 |
 | CIL FBP (TIGRE backend) | 1240 | 320.2 | 360.4 | 80.02 |
 
-TomoJAX had the lowest full-volume median in all four setups in this comparison. Its one-card runs used under 25 GiB host RAM and under 5.2 GiB VRAM.
+TomoJAX had the lowest full-volume median in all four setups: 2.3 times faster than the next library, tomocupy, on one V100S, 1.9 times on four V100S, 3.2 times on one Blackwell and 1.9 times on eight. Its runs used under 30 GiB of host RAM and at most 8.6 GiB of VRAM per GPU.
 
-The one-process-per-GPU comparison exposed two limits.
-
-- **Fourier beyond one Blackwell card:** adding cards slowed streaming Fourier from 27.87 s on one card to 35.91 s on eight. Streaming FBP sped up from 59.61 s to 28.99 s instead.
-- **256-row band on eight Blackwell cards:** LEAP FBP finished in 9.24 s against TomoJAX's 11.95 s, with ASTRA and TIGRE between them. Those three read the row-chunked copy; TomoJAX led the band on the other three setups.
+- **Output route:** on GPFS, writes into a memory-mapped NumPy file run at about a quarter of the speed of the command line's NeXus writes, so full-volume Fourier on four V100S takes 43.50 s through `out=` and 35.35 s through the command line. In every other case `out=` is 1–6 s faster, because the command line measures the flat-field calibration of the whole detector before it starts reconstructing.
+- **Fourier beyond one Blackwell card:** Fourier takes 21.71 s on one card and 24.35 s on eight. FBP drops from 61.11 s to 26.09 s.
+- **256-row band on eight Blackwell cards:** LEAP FBP finished in 9.24 s against TomoJAX Fourier's 9.83 s through `out=` (12.99 s through the command line); ASTRA took 10.86 s and TIGRE 11.75 s. Those three read the row-chunked copy. TomoJAX led the band on the other three setups.
 
 ## Reconstruction accuracy
 
@@ -79,22 +80,22 @@ On detector row 1080 of DIAD scan 52567, default SPDHG-TV and FISTA-TV predicted
 
 K11-52544 has 8,000 views. Reconstructing the full volume reads 88.47 GB of sample counts and writes 56.62 GB of float32 voxels. The central 256 detector rows read 10.49 GB and write 6.71 GB. Both methods also read the flat and dark exposures, fit the default view-based flat weights and use cylinder continuation.
 
-In a separate three-repeat comparison on exclusive 40-core nodes, sharing one raw reader and flat-weight fit reduced the eight-Blackwell full-volume Fourier median from 38.99 to 28.64 s. The flat fit on the last worker fell from 12.24 to 1.50 s, compilation from 14.84 to 4.98 s, and the first write began at 10.91 s instead of 29.67 s. Fourier on one Blackwell took 24.71 s. Reading and writing the full volume concurrently with one writer took 14.65 s without reconstruction.
+The table gives medians in seconds over three fresh launches on exclusive 40-core nodes, with one process using all the listed GPUs.
 
-The table gives full-volume and band Fourier medians in seconds over three cold worker launches on exclusive 40-core nodes. The V100S runs used bounded concurrent slab writes. The earlier two-Blackwell comparison used a single writer.
-
-| GPUs | Full, one process per GPU | Full, shared reader | 256 rows, one process per GPU | 256 rows, shared reader |
+| Region, method and output | 1 V100S | 4 V100S | 1 Blackwell | 8 Blackwell |
 | --- | ---: | ---: | ---: | ---: |
-| 1 V100S | 69.79 | 45.16 | 24.90 | 14.26 |
-| 2 V100S | 50.05 | 36.95 | 21.34 | 13.68 |
-| 4 V100S | 39.35 | 34.37 | 20.56 | 14.17 |
-| 2 Blackwell | 27.68 | 25.35 | 13.19 | 10.01 |
+| Full, Fourier, `-o volume.nxs` | 47.14 | 35.35 | 21.71 | 24.35 |
+| Full, Fourier, `out=` memmap | 46.18 | 43.50 | 20.15 | 22.48 |
+| Full, FBP, `-o volume.nxs` | 207.5 | 66.56 | 61.11 | 26.09 |
+| Full, FBP, `out=` memmap | 203.6 | 60.77 | 58.33 | 24.01 |
+| 256 rows, Fourier, `-o volume.nxs` | 17.67 | 17.52 | 9.66 | 12.99 |
+| 256 rows, Fourier, `out=` memmap | 12.22 | 11.85 | 8.04 | 9.83 |
+| 256 rows, FBP, `-o volume.nxs` | 35.99 | 21.26 | 14.33 | 15.32 |
+| 256 rows, FBP, `out=` memmap | 30.61 | 15.23 | 11.12 | 10.88 |
 
-On four V100S cards, compilation fell from 14.95 to 6.38 s and the first write moved from 24.44 to 16.40 s. During the 34.37 s run, reading sample counts occupied 11.80 s and writing occupied 13.02 s. The two operations overlapped. The coordinator waited 3.48 s for output slots or final writes. Running the same reader and four writers without reconstruction took 11.34 s, or one third of the reconstruction time. Peak host memory fell from 88.82 to 26.98 GiB. Peak memory per GPU rose from 6.67 to 8.49 GiB. Across the six four-card pairs, the largest middle-plane relative L2 difference was 8.58 × 10⁻⁶.
+Through the command line, full-volume FBP runs 3.1 times faster on four V100S than on one and 2.3 times faster on eight Blackwell cards than on one. Fourier gains less from more GPUs because reading the counts and writing the volume dominate it. On four V100S the command line's NeXus writes bring it from 47.14 to 35.35 s, while writes into the memory-mapped `out=` file run at 1.7 GiB/s against 6.4 GiB/s for an unmapped file and hold it at 43.50 s. On Blackwell, Fourier takes slightly longer on eight cards than on one.
 
-On one, two and four V100S cards, 256-row FBP went from 50.49, 30.98 and 21.21 s to 48.06, 29.17 and 20.92 s. The nine shared-reader middle planes matched the one-card baseline byte for byte.
-
-On eight Blackwells the 256-row FBP median fell from 13.15 s with one process per card to 11.10 s with a shared reader and one writer. LEAP took 9.24 s, ASTRA 10.86 s, and TIGRE 11.75 s on the converted input.
+Before reconstructing, the command line measures the flat-field calibration of the whole detector, which takes 6.0 s on a V100S node. That is why a 256-row band takes longer through the command line than through `out=`, which measures only the band's rows. Full volumes used 25–30 GiB of host RAM and bands 11–16 GiB; each GPU held at most 8.6 GiB for FBP and 6.7 GiB for Fourier.
 
 ### Multiple GPUs
 
@@ -115,7 +116,7 @@ Volumes larger than GPU memory are reconstructed in slabs and streamed to host m
 
 | Scan and workflow | Hardware | Time | Peak GPU / host RAM |
 | --- | --- | ---: | ---: |
-| DIAD `k11-52544` streaming Fourier (56.6 GB) | 1 Blackwell / 1 V100S | 27.87 s / 74.51 s | 5.2 / 17.3 GiB (Blackwell) |
+| DIAD `k11-52544` Fourier written by `tomojax reconstruct` (56.6 GB) | 1 Blackwell / 1 V100S | 21.71 s / 47.14 s | 6.5 / 25.2 GiB (Blackwell) |
 | Diamond I12, SIRT in slabs written to disk (56.6 GB) | RTX 4070 Laptop (8 GB) | 1436 s | 1.41 GB / 3.7 GB |
 | Zeiss CuO2, FDK in slabs written to disk (31 GiB) | RTX 4070 Laptop (8 GB) | 1054 s | 4.39 GiB / 14.2 GB |
 | 1024³ laminography, FBP in two slabs (4.3 GB) | RTX 4070 Laptop (8 GB) | 37 s | — |

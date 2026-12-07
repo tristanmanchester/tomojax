@@ -14,7 +14,7 @@ uv run python examples/gallery/geometry_montage.py DATA geometry-montage.png
 
 | Library | 1 V100S (s) | 4 V100S (s) | 1 Blackwell (s) | 8 Blackwell (s) |
 | --- | ---: | ---: | ---: | ---: |
-| TomoJAX | 74.51 Fourier | 41.28 Fourier | 27.87 Fourier | 28.99 FBP |
+| TomoJAX | 47.14 Fourier | 35.35 Fourier | 21.71 Fourier | 24.35 Fourier |
 | tomocupy | 109.8 `fourierrec` | 66.35 `fourierrec` | 69.71 `fourierrec` | 45.77 `linerec` |
 | ASTRA FBP | 768.6 | 199.6 | 182.0 | 46.21 |
 | TIGRE FBP | 558.3 | 172.3 | 180.5 | 48.91 |
