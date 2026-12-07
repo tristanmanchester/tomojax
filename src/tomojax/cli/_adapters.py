@@ -31,7 +31,6 @@ from tomojax._workflow.operations import (
 )
 from tomojax._workflow.planning import ResolvedReconstruction, resolve_reconstruction
 from tomojax._workflow.resources import sample
-from tomojax._workflow.smooth_alignment import resolve_alignment
 from tomojax.cli import execution as ex, operations as op, products as p
 from tomojax.cli._arguments import (
     arguments,
@@ -381,6 +380,8 @@ class Admission:
             config = setting.config
             settings = arguments(setting, self.context, layout_only=True)
             if isinstance(setting, op.AlignSettings):
+                from tomojax._workflow.smooth_alignment import resolve_alignment
+
                 local_motion(settings)
                 resolve_alignment(train, **settings)
                 config = operation.reference.config

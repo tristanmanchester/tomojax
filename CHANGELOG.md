@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `tomojax reconstruct -o volume.nxs`, and Studio and agent runs that save a NeXus volume, no longer measure the flat-field calibration of the whole detector before reconstructing. A band is calibrated from its own rows, as `tj.reconstruct` does, and the saved corrections record describes the calibration the reconstruction used.
+- `tomojax reconstruct -o volume.nxs`, and Studio and agent runs that save a NeXus volume, no longer measure the flat-field calibration of the whole detector before reconstructing. A band is calibrated from its own rows, as `tj.reconstruct` does, and the saved corrections record describes the calibration the reconstruction used. The command also no longer loads the alignment code. A 256-row band of K11 52544 saved as NeXus takes 11.8 s instead of 17.5 s on one V100S and 8.5 s instead of 9.7 s on one Blackwell GPU, within about 1 s of `tj.reconstruct` writing into an `out=` array. The reconstructed volumes are unchanged.
 
 ## 1.0.0rc19 (2026-12-07)
 

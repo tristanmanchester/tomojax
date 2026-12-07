@@ -23,14 +23,11 @@ def sample(
 ) -> tuple[Snapshot, ...]:
     """Sample only on the execution thread. CPU availability is host/cgroup room."""
     from tomojax._workflow.planning import ResolvedReconstruction
-    from tomojax._workflow.smooth_alignment import CenterSelection
     from tomojax.backends import device_free_memory_bytes
     from tomojax.core.devices import as_devices, current_device
     from tomojax.core.host_volume import host_available_memory_bytes
 
     clock = time()
-    if isinstance(plan, CenterSelection):
-        return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
     if isinstance(plan, ResolvedReconstruction):
         from tomojax.recon import FBPConfig, FourierConfig
         from tomojax.recon.planning import direct_devices
@@ -43,6 +40,11 @@ def sample(
             from tomojax.recon.planning import fourier_snapshot
 
             return fourier_snapshot(devices, clock)
+    elif plan is not None:
+        from tomojax._workflow.smooth_alignment import CenterSelection
+
+        if isinstance(plan, CenterSelection):
+            return (Snapshot(clock, "cpu:0", "host", None, None, host_available_memory_bytes()),)
 
     result = []
     for device in devices or (current_device(),):
@@ -63,21 +65,24 @@ def sample(
             and plan.method in {"cgls", "sirt", "mlem"}
             and plan.config.backend != "jax"
         ):
-            from importlib.util import find_spec
-
-            from tomojax.core.backend_policy import cuda_backend, cupy_available_bytes
-
-            if cuda_backend(device.platform) and find_spec("cupy") is not None:
-                import cupy
-
-                with cupy.cuda.Device(device.local_hardware_id):
-                    if cupy.cuda.is_available():
-                        result.append(
-                            Snapshot(
-                                clock, device_id(device), "cupy", None, None, cupy_available_bytes()
-                            )
-                        )
+            result.extend(_cupy_snapshots(device, clock))
     return tuple(result)
+
+
+def _cupy_snapshots(device: Device, clock: float) -> list[Snapshot]:
+    """CuPy's free memory on a GPU whose iterative solvers allocate through CuPy."""
+    from importlib.util import find_spec
+
+    from tomojax.core.backend_policy import cuda_backend, cupy_available_bytes
+
+    if not cuda_backend(device.platform) or find_spec("cupy") is None:
+        return []
+    import cupy
+
+    with cupy.cuda.Device(device.local_hardware_id):
+        if not cupy.cuda.is_available():
+            return []
+        return [Snapshot(clock, device_id(device), "cupy", None, None, cupy_available_bytes())]
 
 
 def estimate(
@@ -91,7 +96,25 @@ def estimate(
     transfers. Runtime compilation, allocator fragmentation and external allocations
     can change the eventual strategy and peak.
     """
-    from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
+    from tomojax._workflow.planning import ResolvedReconstruction
+
+    if isinstance(plan, ResolvedReconstruction):
+        from tomojax.recon.planning import inversion_storage
+
+        geometry = plan.scan.geometry
+        if plan.planes is not None and plan.method in {"fbp", "fourier"}:
+            from tomojax._scan.model import rebuild
+
+            geometry = rebuild(geometry, grid=plan.output_grid)
+        return inversion_storage(
+            plan.config,
+            geometry,
+            scan.projections,
+            snapshot,
+            planes=plan.planes,
+            warm_start=plan.warm_start,
+        )
+    from tomojax._workflow.smooth_alignment import CenterSelection
 
     views, rows, cols = scan.projections.shape
     from tomojax.core.projections import ProjectionSource
@@ -111,50 +134,33 @@ def estimate(
             # The opposing profiles, angular interpolation, and filtered columns of one row.
             work = max(work, 8 * 8 * plan.turn_pairs * cols)
         return Placement(devices, "resident", hosts + work, 0, snapshot)
-    if isinstance(plan, JointSelection):
-        # Levels execute in sequence and keep their host observations for the solve.
-        if plan.kept is not None:
-            views = len(plan.kept)
-            if not isinstance(scan.projections, ProjectionSource):
-                hosts += views * rows * cols * scan.projections.dtype.itemsize
-        bins = [level.binning for level in plan.schedule.levels]
-        data = [4 * views * (rows // b) * (cols // b) for b in bins]
-        host_work = 2 * sum(data)
-        # Image state and the observation, precision, prediction and derivative stacks.
-        state = max(
-            4 * math.prod(level.grid.shape) * 6 + pixels * 8
-            for level, pixels in zip(plan.schedule.levels, data, strict=True)
-        )
-        extra, exterior_device = plan.sampled_workspace(scan, available)
-        host_work += extra
-        state = max(state, exterior_device)
-        if plan.survey:
-            from tomojax._workflow.smooth_alignment import survey_memory
+    # Levels execute in sequence and keep their host observations for the solve.
+    if plan.kept is not None:
+        views = len(plan.kept)
+        if not isinstance(scan.projections, ProjectionSource):
+            hosts += views * rows * cols * scan.projections.dtype.itemsize
+    bins = [level.binning for level in plan.schedule.levels]
+    data = [4 * views * (rows // b) * (cols // b) for b in bins]
+    host_work = 2 * sum(data)
+    # Image state and the observation, precision, prediction and derivative stacks.
+    state = max(
+        4 * math.prod(level.grid.shape) * 6 + pixels * 8
+        for level, pixels in zip(plan.schedule.levels, data, strict=True)
+    )
+    extra, exterior_device = plan.sampled_workspace(scan, available)
+    host_work += extra
+    state = max(state, exterior_device)
+    if plan.survey:
+        from tomojax._workflow.smooth_alignment import survey_memory
 
-            scratch, cells = survey_memory(scan, views, plan.config)
-            host_work = max(host_work, scratch)
-            state = max(state, 4 * cells * 6 + max(data) * 8)
-        slabbed = available is not None and state > available
-        return Placement(
-            devices,
-            "slabbed" if slabbed else "resident",
-            hosts + host_work + (max(data) if slabbed else 0),
-            state,
-            snapshot,
-        )
-
-    from tomojax.recon.planning import inversion_storage
-
-    geometry = plan.scan.geometry
-    if plan.planes is not None and plan.method in {"fbp", "fourier"}:
-        from tomojax._scan.model import rebuild
-
-        geometry = rebuild(geometry, grid=plan.output_grid)
-    return inversion_storage(
-        plan.config,
-        geometry,
-        scan.projections,
+        scratch, cells = survey_memory(scan, views, plan.config)
+        host_work = max(host_work, scratch)
+        state = max(state, 4 * cells * 6 + max(data) * 8)
+    slabbed = available is not None and state > available
+    return Placement(
+        devices,
+        "slabbed" if slabbed else "resident",
+        hosts + host_work + (max(data) if slabbed else 0),
+        state,
         snapshot,
-        planes=plan.planes,
-        warm_start=plan.warm_start,
     )

@@ -76,14 +76,8 @@ def placement_text(placement: Placement) -> str:
 def plan_lines(scan: tj.Scan, work: Work, placement: Placement) -> list[tuple[str, str]]:
     """The plan as (heading, text) rows."""
     from tomojax._workflow.planning import ResolvedReconstruction
-    from tomojax._workflow.smooth_alignment import CenterSelection
 
     unit = unit_of(scan)
-    if isinstance(work, CenterSelection):
-        return [
-            ("method", _center_method(work)),
-            ("placement", placement_text(placement)),
-        ]
     if isinstance(work, ResolvedReconstruction):
         rows = [("method", f"{method_name(work)}: {'; '.join(work.reasons)}")]
         iterations = work.iteration_budget
@@ -96,6 +90,13 @@ def plan_lines(scan: tj.Scan, work: Work, placement: Placement) -> list[tuple[st
             rows.append(("region", f"{region}{zeroed}"))
         rows.append(("placement", placement_text(placement)))
         return rows
+    from tomojax._workflow.smooth_alignment import CenterSelection
+
+    if isinstance(work, CenterSelection):
+        return [
+            ("method", _center_method(work)),
+            ("placement", placement_text(placement)),
+        ]
     rows = [("method", "joint image and geometry fit")]
     if work.grid is not None:
         rows.append(("grid", grid_text(work.grid, unit)))
@@ -133,12 +134,9 @@ def plan_text(scan: tj.Scan, work: Work, placement: Placement) -> str:
 def plan_header(command: str, scan: tj.Scan, work: Work, placement: Placement) -> str:
     """One line saying what a run is about to do."""
     from tomojax._workflow.planning import ResolvedReconstruction
-    from tomojax._workflow.smooth_alignment import CenterSelection
 
     unit = unit_of(scan)
-    if isinstance(work, CenterSelection):
-        what = _center_method(work)
-    elif isinstance(work, ResolvedReconstruction):
+    if isinstance(work, ResolvedReconstruction):
         what = method_name(work)
         iterations = work.iteration_budget
         if iterations is not None:
@@ -146,8 +144,13 @@ def plan_header(command: str, scan: tj.Scan, work: Work, placement: Placement) -
         grid = work.scan.grid
         what += f" · {grid.nx}x{grid.ny}x{grid.nz} at {_length(grid.vx, unit)}"
     else:
-        bins = ", ".join(str(level.binning) for level in work.schedule.levels)
-        what = f"joint fit at binning {bins}"
+        from tomojax._workflow.smooth_alignment import CenterSelection
+
+        if isinstance(work, CenterSelection):
+            what = _center_method(work)
+        else:
+            bins = ", ".join(str(level.binning) for level in work.schedule.levels)
+            what = f"joint fit at binning {bins}"
     devices = ", ".join(placement.devices)
     free, host, device = _available(placement), placement.host_bytes, placement.device_bytes
     memory = f"{size(device)} of {free} on the device, {size(host)} on the host"

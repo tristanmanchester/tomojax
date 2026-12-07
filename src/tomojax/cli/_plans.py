@@ -8,12 +8,12 @@ import msgspec
 
 from tomojax._workflow.planning import ResolvedReconstruction
 from tomojax._workflow.resources import estimate, sample
-from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
 from tomojax.cli import products as p
 from tomojax.cli.wire_options import Grid
 
 if TYPE_CHECKING:
     from tomojax._scan.model import Scan
+    from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection
     from tomojax.wire.progress import Result
 
 
@@ -25,6 +25,18 @@ def plan_product(
 ) -> p.CenterPlan | p.FocusPlan | p.JointPlan | p.ReconPlan:
     """Keep the working arrays and numerical configuration out of the wire record."""
     placement = estimate(scan, work, sample(work) if snapshot is None else snapshot)
+    if isinstance(work, ResolvedReconstruction):
+        from tomojax.recon.api import solver_name
+
+        return p.ReconPlan(
+            solver_name(work.method, work.scan.geometry),
+            work.reasons,
+            work.iteration_budget,
+            msgspec.convert(work.output_grid, type=Grid, from_attributes=True),
+            placement,
+        )
+    from tomojax._workflow.smooth_alignment import CenterSelection
+
     if isinstance(work, CenterSelection):
         if work.focus is not None:
             return p.FocusPlan(
@@ -37,31 +49,21 @@ def plan_product(
         return p.CenterPlan(
             len(work.samples), ("Fit the center from near-opposite view pairs.",), placement
         )
-    if isinstance(work, JointSelection):
-        levels = tuple(
-            p.Level(
-                msgspec.convert(level.grid, type=Grid, from_attributes=True),
-                level.budget.iterations,
-                level.budget.image_iterations,
-            )
-            for level in work.schedule.levels
+    levels = tuple(
+        p.Level(
+            msgspec.convert(level.grid, type=Grid, from_attributes=True),
+            level.budget.iterations,
+            level.budget.image_iterations,
         )
-        return p.JointPlan(
-            (
-                "The fit measures its working grid from the projections. Grid sizes are estimates."
-                if work.survey
-                else "Joint fit. Working grids extending beyond the volume include padding.",
-            ),
-            levels,
-            placement,
-        )
-    from tomojax.recon.api import solver_name
-
-    return p.ReconPlan(
-        solver_name(work.method, work.scan.geometry),
-        work.reasons,
-        work.iteration_budget,
-        msgspec.convert(work.output_grid, type=Grid, from_attributes=True),
+        for level in work.schedule.levels
+    )
+    return p.JointPlan(
+        (
+            "The fit measures its working grid from the projections. Grid sizes are estimates."
+            if work.survey
+            else "Joint fit. Working grids extending beyond the volume include padding.",
+        ),
+        levels,
         placement,
     )
 

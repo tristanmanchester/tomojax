@@ -6,6 +6,8 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 import h5py
 import numpy as np
@@ -406,6 +408,21 @@ def test_the_command_line_records_the_calibration_its_band_was_corrected_with(
     with h5py.File(volume) as f:
         record = json.loads(f["entry/record"][()])
     assert record["geometry"]["meta"]["corrections"] == [c.to_dict() for c in scan.corrections]
+
+
+def test_the_command_line_reconstructs_without_loading_the_alignment_code(tmp_path: Path) -> None:
+    raw = _tall_raw_scan(tmp_path / "raw.nxs")
+    argv = ["reconstruct", str(raw), "-o", str(tmp_path / "v.nxs"), "--slices", "200:300"]
+    code = (
+        "import atexit, sys; from tomojax.cli.main import main; "
+        "atexit.register(lambda: print('ALIGNMENT', 'tomojax._workflow.smooth_alignment' in sys.modules)); "
+        f"main({[*argv, '--progress', 'none']!r})"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ALIGNMENT False" in result.stdout
 
 
 def test_the_command_line_chooses_the_blend_and_the_saved_scan_records_it(
