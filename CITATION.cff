@@ -6,7 +6,7 @@ type: software
 authors:
   - family-names: "Manchester"
     given-names: "Tristan"
-version: "1.0.0rc18"
+version: "1.0.0rc19"
 date-released: "2026-12-07"
 license: GPL-3.0-only
 repository-code: "https://github.com/tristanmanchester/tomojax"
