@@ -73,7 +73,7 @@
     "studio/crates/tomojax-studio/src/ui/mod.rs::asset_row": 155,
     "studio/crates/tomojax-studio/src/ui/overlays.rs::command_palette": 104,
     "studio/crates/tomojax-studio/src/ui/progress.rs::live": 254,
-    "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 154,
+    "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 140,
     "studio/crates/tomojax-worker/src/executor.rs::start": 107
   },
   "cuda_kernels": 48,

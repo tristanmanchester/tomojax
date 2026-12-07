@@ -4,20 +4,18 @@ use crate::{
     AppState,
     protocol::{ExportFormat, Parameter, Product},
 };
-use rune::{El, TextEdit, col};
+use rune::{El, TextEdit, col, el};
 use serde_json::Value;
 
-pub(super) fn form(state: &AppState) -> El {
+/// The menu of formats, opened from the format button beside the save action.
+pub(super) const FORMAT_MENU: &str = "export-format";
+
+/// Where an interchange format writes and its options. A TomoJAX result needs neither: its
+/// action asks where to save it.
+pub(super) fn form(state: &AppState) -> Option<El> {
     let selected = state.active_export_format();
-    let name = match selected {
-        "nxs" => "TomoJAX result (.nxs)",
-        "array" => "NumPy arrays (.npy)",
-        name => name,
-    };
-    let mut body = format_picker(state, selected, name);
-    let Some(format) = state.interchange_format() else {
-        return section("Output", body);
-    };
+    let format = state.interchange_format()?;
+    let mut body = col().gap(8.);
     let path = state
         .ui
         .export_path
@@ -61,7 +59,7 @@ pub(super) fn form(state: &AppState) -> El {
     for field in format.fields(&state.catalog, mask) {
         body = body.child(option(state, &field));
     }
-    section("Output", body)
+    Some(section(&format!("Save as {}", format.name), body))
 }
 
 /// One export option: a menu when its values are a known set, otherwise a text field.
@@ -275,46 +273,104 @@ fn issue_message(state: &AppState, format: &ExportFormat) -> String {
     )
 }
 
-fn format_picker(state: &AppState, selected: &str, name: &str) -> El {
-    let open = state.ui.choice_menu.as_deref() == Some("export-format");
-    let mut body = col().gap(8.).child(
-        button(
-            "export-format",
-            name,
-            false,
-            selected != "array",
-            move |s, _| {
-                s.ui.choice_menu = (!open).then(|| "export-format".into());
-            },
-        )
-        .w_full()
-        .justify_between()
-        .child(icon(Icon::Down, 14., muted())),
-    );
-    if open {
-        let spatial = state
-            .model
-            .active()
-            .is_some_and(|a| a.export == Export::Volume);
-        let choices = std::iter::once(("nxs", "TomoJAX result (.nxs)")).chain(
-            state
-                .catalog
-                .export_formats
-                .iter()
-                .filter(|f| spatial || !f.spatial_only)
-                .map(|f| (f.name.as_str(), f.name.as_str())),
-        );
-        for (key, label) in choices {
-            let action = UiAction::SetExportFormat(key.into());
-            body = body.child(menu_option(
-                &format!("export-format-{key}"),
-                label,
-                key == selected,
-                move |s, tx| s.dispatch(action.clone(), tx),
-            ));
-        }
+/// A format as the save action names it.
+fn format_title(format: &str) -> &str {
+    match format {
+        "nxs" => "TomoJAX result (.nxs)",
+        "array" => "NumPy arrays (.npy)",
+        name => name,
     }
-    body
+}
+
+/// The chosen format, beside the save action so the choice is always in view. Arrays have
+/// one format and no choice, and with nothing to save there is none to make.
+pub(super) fn format_choice(state: &AppState) -> El {
+    let selected = state.active_export_format();
+    if matches!(selected, "array" | "") {
+        return el();
+    }
+    let open = state.ui.choice_menu.as_deref() == Some(FORMAT_MENU);
+    rune::row()
+        .gap(10.)
+        .items_center()
+        .w_full()
+        .child(label("Save as", 11.5, muted()))
+        .child(
+            button(
+                FORMAT_MENU,
+                format_title(selected),
+                false,
+                true,
+                move |s, _| {
+                    s.ui.choice_menu = (!open).then(|| FORMAT_MENU.into());
+                },
+            )
+            .grow(1.)
+            .min_w(0.)
+            .justify_between()
+            .child(icon(Icon::Down, 14., muted())),
+        )
+}
+
+/// Every format the shown data can be saved in, above the format button, each saying what
+/// it writes.
+pub(super) fn format_menu(state: &AppState) -> El {
+    let selected = state.active_export_format();
+    let spatial = state
+        .model
+        .active()
+        .is_some_and(|a| a.export == Export::Volume);
+    let mut menu = super::topbar::popover(
+        &format!("{FORMAT_MENU}-choices"),
+        FORMAT_MENU,
+        300.,
+        "menu",
+        "Save as",
+    )
+    .anchored(FORMAT_MENU, rune::Side::Top, rune::Align::End, 6.);
+    let choices = std::iter::once((
+        "nxs",
+        "One .nxs file with the full record; opens again in Studio".to_owned(),
+    ))
+    .chain(
+        state
+            .catalog
+            .export_formats
+            .iter()
+            .filter(|f| spatial || !f.spatial_only)
+            .map(|f| (f.name.as_str(), writes(f))),
+    );
+    for (key, detail) in choices {
+        let action = UiAction::SetExportFormat(key.into());
+        menu = menu.child(
+            super::topbar::menu_item(
+                &format!("{FORMAT_MENU}-{key}"),
+                format_title(key),
+                Some(&detail),
+                move |s, tx| s.dispatch(action.clone(), tx),
+            )
+            .role("menuitemradio")
+            .checked(key == selected)
+            .fill(if key == selected {
+                sage()
+            } else {
+                rune::Color::TRANSPARENT
+            }),
+        );
+    }
+    menu
+}
+
+/// What a format writes, in words: "One .ome.tif file", "A folder of files".
+fn writes(format: &ExportFormat) -> String {
+    let ending = format.suffixes.first();
+    match (format.layout.as_str(), ending) {
+        ("file", Some(ending)) => format!("One {ending} file"),
+        ("group", Some(ending)) => format!("A {ending} file with its data beside it"),
+        ("directory", Some(ending)) => format!("A {ending} folder"),
+        ("directory", None) => "A folder of files".into(),
+        _ => "Files".into(),
+    }
 }
 
 pub(super) fn submit(state: &AppState) -> El {

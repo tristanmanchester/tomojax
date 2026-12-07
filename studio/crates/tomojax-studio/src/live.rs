@@ -155,6 +155,14 @@ impl LivePreviews {
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
+    /// The job whose slices are shown, or being read to show.
+    pub fn job(&self) -> Option<&str> {
+        self.frame
+            .as_ref()
+            .map(|frame| &frame.info)
+            .or(self.desired.as_ref().map(|preview| &preview.info))
+            .map(|info| info.job.as_str())
+    }
     pub fn loading(&self) -> bool {
         self.desired
             .as_ref()

@@ -339,12 +339,8 @@ fn explore(state: &AppState) -> El {
         sections.push(section("Display", display(state)));
     }
     sections.extend(super::plane_inspector::readouts(state, kind));
-    if !state.active_export_format().is_empty() {
-        if state.interchange_format().is_some() {
-            sections.insert(0, super::export::form(state));
-        } else {
-            sections.push(super::export::form(state));
-        }
+    if let Some(form) = super::export::form(state) {
+        sections.insert(0, form);
     }
     // A result made by a run leads with what it is and what made it.
     if let Some(result) = state.shown_result() {

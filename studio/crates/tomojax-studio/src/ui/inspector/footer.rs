@@ -60,6 +60,7 @@ pub(super) fn footer(state: &AppState) -> El {
             }
             content = content
                 .child(start_session(state))
+                .child(crate::ui::export::format_choice(state))
                 .child(crate::ui::export::submit(state));
         }
         Workspace::Scans

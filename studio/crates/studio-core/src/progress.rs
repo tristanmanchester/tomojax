@@ -112,38 +112,30 @@ pub struct Pace {
     /// The count and time of the latest advance, from which the next parts are timed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<(u64, f64)>,
-    /// Seconds per part and the parts each advance timed, after every device has made
-    /// its first part: a device's first part waits for that device to warm up.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parts: Vec<(f64, u64)>,
+    /// The parts timed and the seconds they took, after every device has made its first
+    /// part: a device's first part waits for that device to warm up.
+    #[serde(default)]
+    pub timed: u64,
+    #[serde(default)]
+    pub spent: f64,
 }
 impl Pace {
     fn is_empty(&self) -> bool {
-        self.last.is_none() && self.parts.is_empty()
+        self.last.is_none() && self.timed == 0
     }
 }
 impl TaskProgress {
-    /// Seconds left while the task runs: the parts to go at the time a part typically
-    /// takes (the median), once two timed parts have shown it. Setting up before the
-    /// first part, a device warming up for its first part, and the odd part that waits
-    /// on a read stretch only themselves, not every part still to come.
+    /// Seconds left while the task runs: the parts to go at the rate the timed parts came,
+    /// once two have been timed. Several devices finish parts in bursts with waits between
+    /// (a read, a write), so only the whole span counts: the time between two parts of one
+    /// burst says nothing of the waits still to come. Setting up before the first part and a
+    /// device warming up for its first part are left out.
     pub fn left(&self) -> Option<f64> {
-        if !self.state.active() || self.pace.parts.iter().map(|(_, parts)| parts).sum::<u64>() < 2 {
+        let Pace { timed, spent, .. } = self.pace;
+        if !self.state.active() || timed < 2 {
             return None;
         }
-        let mut paces = self.pace.parts.clone();
-        paces.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let half = paces
-            .iter()
-            .map(|(_, parts)| parts)
-            .sum::<u64>()
-            .div_ceil(2);
-        let mut counted = 0;
-        let (pace, _) = paces.iter().find(|(_, parts)| {
-            counted += parts;
-            counted >= half
-        })?;
-        Some(self.total?.saturating_sub(self.done) as f64 * pace)
+        Some(self.total?.saturating_sub(self.done) as f64 * spent / timed as f64)
     }
     /// Every device the task has run on: placements after the first name one each.
     fn place(&mut self, devices: &[String]) {
@@ -159,10 +151,8 @@ impl TaskProgress {
             && done > before
             && before >= self.devices.len().max(1) as u64
         {
-            self.pace.parts.push((
-                (time - then).max(0.) / (done - before) as f64,
-                done - before,
-            ));
+            self.pace.timed += done - before;
+            self.pace.spent += (time - then).max(0.);
         }
         if self.pace.last.is_none_or(|(before, _)| done > before) {
             self.pace.last = Some((done, time));
@@ -591,30 +581,27 @@ mod tests {
         let left = progress.current().unwrap().left().unwrap();
         assert!((left - 60.75).abs() < 1e-9, "{left}");
     }
-    /// The first 18 of 540 Fourier parts of a full DIAD scan on four GPUs, as the worker
-    /// timed them. Each GPU's first part waits for that GPU to warm up, and part 11 waited
-    /// on a read; the parts between took about 0.06 s, and the volume was written 51 s
-    /// after part 18. Pacing every part by those one-off waits said 3 minutes.
+    /// The first 30 of 540 Fourier parts of a full DIAD scan on four GPUs, as the worker
+    /// timed them at Diamond. The GPUs finish parts a few hundredths of a second apart, then
+    /// wait about a second for the next reads; the last part came 83.1 s after part 30, and
+    /// the result was written 0.3 s after that. Pacing by the gap inside a burst said 27 s.
     #[test]
-    fn a_warming_device_or_a_stalled_part_does_not_stretch_the_time_left() {
+    fn time_left_counts_the_waits_between_bursts_of_parts() {
         let mut progress = JobProgress::default();
         progress.apply("run", &start(1, None, "Fourier", Some(540)));
         let placed = |progress: &mut JobProgress, devices: &[&str]| {
             progress.apply(
                 "run",
-                &event(json!({"event":"placed","schema":2,"task":1,"time":0.8,"devices":devices})),
+                &event(json!({"event":"placed","schema":2,"task":1,"time":0.9,"devices":devices})),
             );
         };
         placed(&mut progress, &["gpu:0", "gpu:1", "gpu:2", "gpu:3"]);
         let times = [
-            13.89, 17.79, 17.85, 17.91, 17.97, 18.02, 18.08, 18.13, 18.19, 18.25, 19.64, 19.71,
-            19.77, 19.84, 19.90, 19.96, 20.02, 20.09,
+            18.55, 22.40, 22.46, 22.51, 22.56, 22.62, 22.68, 22.74, 22.78, 22.83, 23.77, 23.82,
+            23.88, 23.93, 23.98, 24.03, 24.08, 24.13, 24.66, 24.71, 24.76, 24.81, 24.87, 24.92,
+            24.98, 25.18, 25.23, 26.34, 26.40, 26.45,
         ];
         for (part, time) in times.into_iter().enumerate() {
-            placed(
-                &mut progress,
-                &[["gpu:0", "gpu:1", "gpu:2", "gpu:3"][part % 4]],
-            );
             progress.apply(
                 "run",
                 &event(json!({"event":"advanced","schema":2,"task":1,
@@ -622,7 +609,7 @@ mod tests {
             );
         }
         let left = progress.current().unwrap().left().unwrap();
-        assert!((25. ..60.).contains(&left), "{left}");
+        assert!((70. ..96.).contains(&left), "{left} s left; it took 83.1 s");
     }
     #[test]
     fn official_units_sparse_alignment_samples_and_warnings_survive_reload() {

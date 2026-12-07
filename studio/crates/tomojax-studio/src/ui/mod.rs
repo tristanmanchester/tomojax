@@ -37,6 +37,8 @@ mod progress;
 pub(crate) mod recipes;
 mod resources;
 pub(crate) mod result;
+#[cfg(test)]
+mod runs_and_saving_tests;
 pub(crate) mod scans;
 mod series;
 mod shortcuts;
@@ -52,7 +54,8 @@ mod welcome;
 use crate::AppState;
 use controls::*;
 pub(crate) use format::{
-    column, compact_number, coordinate, count, device_name, length, time_left, unit_name, when,
+    column, compact_number, coordinate, count, device_name, left_words, length, time_left,
+    unit_name, when,
 };
 use model::*;
 use rune::{Cx, El, ScrollSpec, col, el, row};
@@ -134,16 +137,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if state.ui.activity.is_open() && state.ui.workspace != Workspace::Jobs {
         result = result.child(overlays::jobs_drawer(state));
     }
-    match state.ui.choice_menu.as_deref() {
-        Some(topbar::PROJECT_MENU) => result = result.child(topbar::project_menu(state)),
-        Some(topbar::LOCATION_MENU) if state.model.project.is_some() => {
-            result = result.child(topbar::location_menu(state))
-        }
-        Some(_) if state.model.project.is_some() => {
-            result = result.children(scans::dial_menu(state));
-        }
-        _ => {}
-    }
+    result = result.children(open_menu(state));
     if state.ui.palette_open {
         result = result.child(overlays::command_palette(state));
     }
@@ -157,6 +151,18 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         result = result.child(panel);
     }
     result
+}
+
+/// The menu open over the window, if any.
+fn open_menu(state: &AppState) -> Vec<El> {
+    let project = state.model.project.is_some();
+    match state.ui.choice_menu.as_deref() {
+        Some(topbar::PROJECT_MENU) => vec![topbar::project_menu(state)],
+        Some(topbar::LOCATION_MENU) if project => vec![topbar::location_menu(state)],
+        Some(export::FORMAT_MENU) if project => vec![export::format_menu(state)],
+        Some(_) if project => scans::dial_menu(state).into_iter().collect(),
+        _ => vec![],
+    }
 }
 
 /// What fills the middle: a settings panel, the file browser, the welcome page, jobs, a

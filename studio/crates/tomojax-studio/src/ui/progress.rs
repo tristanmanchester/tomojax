@@ -260,11 +260,11 @@ pub fn live(state: &AppState, compact: bool) -> El {
 }
 
 pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool) -> El {
-    let Some(progress) = state
+    let Some((progress, script)) = state
         .project
         .as_ref()
         .and_then(|project| project.document.job(&job.id))
-        .map(|job| &job.telemetry)
+        .map(|job| (&job.telemetry, job.script.as_ref()))
     else {
         return el();
     };
@@ -321,21 +321,7 @@ pub fn telemetry(state: &AppState, job: &JobView, compact: bool, expanded: bool)
                         .child(el().h_full().w_frac(fraction).fill(forest()).radius(1.5)),
                 );
             }
-            if let Some(eta) = task.left() {
-                line_view = line_view.child(label(
-                    format!(
-                        "About {} left{}",
-                        super::time_left(eta),
-                        if task.state == TaskState::Paused {
-                            " · paused"
-                        } else {
-                            ""
-                        }
-                    ),
-                    11.,
-                    muted(),
-                ));
-            }
+            line_view = line_view.children(time_left(task, script));
             if !compact && expanded {
                 for metric in task.metrics.values() {
                     let value = metric
@@ -472,6 +458,23 @@ fn format_value(value: &serde_json::Value) -> String {
                 .map(str::to_owned)
                 .unwrap_or_else(|| "—".into())
         })
+}
+
+/// How long a task has left, and whether that lasts until the result or only to the end
+/// of the run's step.
+fn time_left(task: &TaskProgress, script: Option<&crate::project::script::Script>) -> Option<El> {
+    let eta = task.left()?;
+    let whole = script.is_none_or(|s| s.makes_the_result(&task.request));
+    let paused = if task.state == TaskState::Paused {
+        " · paused"
+    } else {
+        ""
+    };
+    Some(label(
+        format!("About {}{paused}", super::left_words(eta, whole)),
+        11.,
+        muted(),
+    ))
 }
 
 pub(super) fn task_count(task: &TaskProgress) -> String {

@@ -27,7 +27,7 @@ impl AppState {
             if queue {
                 return (
                     "Queue export",
-                    ready && self.export_plan_current(),
+                    ready && self.export_ready(),
                     UiAction::QueueExport,
                 );
             }

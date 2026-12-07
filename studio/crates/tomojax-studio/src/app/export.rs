@@ -205,7 +205,7 @@ impl AppState {
     }
 
     pub(super) fn queue_current_export(&mut self) -> Result<(), String> {
-        if !self.export_plan_current() {
+        if !self.export_ready() {
             return Err("Wait while Studio checks the export".into());
         }
         let id = self

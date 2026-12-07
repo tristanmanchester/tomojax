@@ -86,6 +86,17 @@ pub fn time_left(seconds: f64) -> String {
     }
 }
 
+/// Time left in a task: until the result exists when the task's step writes it, or only
+/// for this step when later steps follow, whose time is not known yet.
+pub fn left_words(seconds: f64, makes_the_result: bool) -> String {
+    let scope = if makes_the_result {
+        ""
+    } else {
+        " in this step"
+    };
+    format!("{} left{scope}", time_left(seconds))
+}
+
 /// A detector column, such as a centre of rotation: to a hundredth of a pixel.
 pub fn column(value: f64) -> String {
     format!("{value:.2}")

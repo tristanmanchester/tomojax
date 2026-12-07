@@ -407,6 +407,8 @@ fn job_files(state: &AppState, job: &JobView, mut body: El, show_files: bool) ->
     body
 }
 
+/// Activity's jobs by state. A finished job is listed while Activity tracks it, or while its
+/// slices are the ones shown, so they sit under its name rather than another job's.
 fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 5] {
     let (mut seen, mut running, mut queued, mut stopped, mut finished) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -415,7 +417,9 @@ fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 5] {
             _ if job.unconfirmed => seen.push(job),
             JobStatus::Running | JobStatus::Paused | JobStatus::Unknown => running.push(job),
             JobStatus::Queued => queued.push(job),
-            _ if !state.ui.activity.tracks(&job.id) => continue,
+            _ if !state.ui.activity.tracks(&job.id) && state.live.job() != Some(&job.id) => {
+                continue;
+            }
             JobStatus::Completed => finished.push(job),
             _ => stopped.push(job),
         }
@@ -432,7 +436,10 @@ fn activity_groups(state: &AppState) -> [(&'static str, Vec<&JobView>); 5] {
 pub fn jobs_drawer(state: &AppState) -> El {
     let groups = activity_groups(state);
     let mut rows = col().gap(8.);
-    if state.live.frame().is_some() || state.live.loading() {
+    let previews = state.live.frame().is_some() || state.live.loading();
+    let listed = |id: &str| groups.iter().flat_map(|(_, jobs)| jobs).any(|j| j.id == id);
+    // Slices from no listed job (a result processed in the session) lead the list.
+    if previews && state.live.job().is_none_or(|id| !listed(id)) {
         rows = rows.child(super::progress::live(state, true));
     }
     let transient = super::status::transient_rows(state);
@@ -460,6 +467,9 @@ pub fn jobs_drawer(state: &AppState) -> El {
                 rows = rows.child(separator());
             }
             rows = rows.child(job_row(state, job, true));
+            if previews && state.live.job() == Some(job.id.as_str()) {
+                rows = rows.child(super::progress::live(state, true));
+            }
         }
     }
     // A panel under its top-bar trigger, sized to its content. It opens by itself when work is

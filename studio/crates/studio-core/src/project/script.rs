@@ -44,6 +44,15 @@ impl Script {
             None => Some("Saving the result"),
         }
     }
+
+    /// Whether `request` is the line that writes the job's result, so a task's time left
+    /// in it is the time until the result exists. A line before it leaves later steps to
+    /// come, whose time nobody knows yet.
+    pub fn makes_the_result(&self, request: &str) -> bool {
+        self.lines
+            .last()
+            .is_none_or(|line| line["id"].as_str() == Some(request))
+    }
 }
 
 /// What a run is doing while it runs one of its lines.
@@ -348,6 +357,7 @@ mod tests {
         };
         let mut telemetry = JobProgress::default();
         assert_eq!(script.running_step(&telemetry), Some("Opening the scan"));
+        assert!(!script.makes_the_result("j.correct") && script.makes_the_result("j.result"));
         telemetry.answered.insert("j.open-0".into());
         telemetry.tasks.push(task("j.correct", TaskState::Running));
         assert_eq!(script.running_step(&telemetry), Some("Correcting"));

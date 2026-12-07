@@ -179,6 +179,12 @@ impl AppState {
             && self.interchange_format().is_some()
     }
 
+    /// Whether an export can be queued: once a running session has checked its settings,
+    /// or at once with no session running, since the export job checks them as it starts.
+    pub(crate) fn export_ready(&self) -> bool {
+        !self.model.backend.ready || self.export_plan_current()
+    }
+
     pub(crate) fn export_plan_current(&self) -> bool {
         self.validating_export()
             && self.validation.view.phase == Phase::Valid
@@ -295,9 +301,14 @@ impl AppState {
             }
         };
         if !self.model.backend.ready {
-            // An export is planned by TomoJAX, as a form is checked by it.
+            // An export runs as a job of its own, which checks its settings; a session is
+            // not started only to say what it will write.
             if self.validating_export() {
-                self.want_session();
+                changed |= self
+                    .validation
+                    .status(Phase::Idle, EXPORT_CHECKED_WHEN_IT_RUNS);
+                self.model.validation = self.validation.view.clone();
+                return changed;
             }
             let wait = self.tomojax_wait();
             changed |= self.validation.status(Phase::Waiting, wait);
@@ -727,3 +738,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests;
+
+/// What the export form says of its settings while no session runs to check them.
+pub(crate) const EXPORT_CHECKED_WHEN_IT_RUNS: &str =
+    "The export checks these settings when it starts, on CPU.";
