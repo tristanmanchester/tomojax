@@ -41,7 +41,7 @@ from tomojax.core.devices import BatchRanges, announce, as_devices, sum_batches,
 from tomojax.core.geometry.base import grid_volume_origin
 from tomojax.core.geometry.cone import cone_parts
 from tomojax.core.geometry.views import stack_view_poses
-from tomojax.core.host_transfer import copy_to_host, upload_host
+from tomojax.core.host_transfer import copy_to_host, upload_beside
 from tomojax.core.validation import validate_projection_stack
 from tomojax.errors import InvalidParameter
 from tomojax.recon._backend import reconstruction_backend
@@ -297,8 +297,10 @@ class _Prepared:
     def batch(self) -> int:
         """Bound transfers for the current row window, up to the configured view cap."""
         # Prefetch and transfer staging can retain several input buffers.
-        # Size these for the measured rows, not the uncropped detector.
-        mib = 8 if self.fan is not None and not self.fan.permuted else 64
+        # Size these for the measured rows, not the uncropped detector. Each
+        # batch reads and writes the whole volume once, so it holds as many
+        # views as fit: 64 views of a 2048 x 1024 detector take 512 MiB.
+        mib = 8 if self.fan is not None and not self.fan.permuted else 512
         transfer_views = max(1, (mib * 2**20) // (4 * self.detector.nu * self.detector.nv))
         return max(1, min(self.views_per_batch, transfer_views))
 
@@ -452,7 +454,7 @@ def _device_views(
     part = projections[start:stop]
     if isinstance(part, jax.Array):
         return jax.device_put(part.astype(jnp.float32), device)
-    return upload_host(np.asarray(part, np.float32), device)
+    return upload_beside(np.asarray(part, np.float32), device)
 
 
 @progress.task("reconstruct", "fdk", None, "batches")

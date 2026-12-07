@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from functools import partial
+from functools import cache, partial
 from itertools import product
 import math
 from typing import TYPE_CHECKING, Literal
@@ -159,6 +159,38 @@ def upload_host(array: np.ndarray, device: Device) -> jax.Array:
             assert layout is not None
             _upload_rows(source, layout, target.data.ptr, stream)
         return result
+
+
+@cache
+def _transfer_stream(device: int) -> cp.cuda.Stream:
+    import cupy as cp
+
+    with cp.cuda.Device(device):
+        return cp.cuda.Stream(non_blocking=True)
+
+
+def upload_beside(array: np.ndarray, device: Device) -> jax.Array:
+    """Upload while ``device`` computes; storage comes from CuPy's pool, shared with JAX.
+
+    JAX starts a host transfer, and :func:`upload_host` its allocation, only once
+    the device's queued computations finish, so a batch prefetched for the next
+    kernel would wait for the current one. This copy runs on a stream of its own,
+    through pinned tiles, and is complete on return. The caller may immediately
+    reuse host storage.
+    """
+    if device.platform != "gpu":
+        return upload_host(array, device)
+    import cupy as cp
+
+    source = np.ascontiguousarray(array, dtype=jax.dtypes.canonicalize_dtype(array.dtype))
+    row = source.itemsize * (source.shape[-1] if source.ndim else 1)
+    with cp.cuda.Device(device.local_hardware_id):
+        stream = _transfer_stream(device.local_hardware_id)
+        with stream:
+            target = cp.empty(source.shape, source.dtype)
+            if source.size:
+                _upload_rows(source, (row, row, source.nbytes // row), target.data.ptr, stream)
+            return jax.dlpack.from_dlpack(target)
 
 
 def copy_to_host(
