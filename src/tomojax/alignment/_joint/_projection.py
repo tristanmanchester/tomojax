@@ -264,6 +264,12 @@ def cropped_frames(
     return out
 
 
+# K's taps along each detector axis, and the factor by which K scales the variance of
+# independent pixel noise: the sum of the squared taps along each of the two axes.
+RESIDUAL_TAPS = (0.25, 0.5, 0.25)
+RESIDUAL_NOISE_GAIN = sum(t * t for t in RESIDUAL_TAPS) ** 2
+
+
 @overload
 def residual_filter(images: np.ndarray) -> np.ndarray: ...
 @overload
@@ -294,7 +300,7 @@ def residual_filter(images: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
             e[tuple(slice(lo, lo + n) if i == axis else slice(None) for i in range(a.ndim))]
             for lo in range(3)
         )
-        return 0.25 * left + 0.5 * middle + 0.25 * right
+        return RESIDUAL_TAPS[0] * left + RESIDUAL_TAPS[1] * middle + RESIDUAL_TAPS[2] * right
 
     return along(along(images, images.ndim - 1), images.ndim - 2)
 

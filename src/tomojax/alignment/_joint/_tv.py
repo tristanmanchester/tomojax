@@ -12,6 +12,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from ._projection import RESIDUAL_NOISE_GAIN
+
 F32 = jnp.float32
 F64 = jnp.float64
 
@@ -94,15 +96,17 @@ def inverse(
 
 @jax.jit
 def wiener(x: jax.Array, noise: float) -> jax.Array:
-    """Step damping: the noise variance over the mean square of the positive voxels.
+    """Step damping: the residual's noise variance over the mean square of the positive voxels.
 
     A Gauss-Newton step damped by it treats each voxel as a Wiener prior of the
     object's signal power: a voxel the data barely see moves no further than that
     signal could reach. The objective has no such term, so its minimum is unchanged.
+    The objective compares K-filtered residuals, so the noise variance is the one
+    K leaves, not the detector pixel's.
     """
     positive = x > 0
     power = jnp.sum(jnp.where(positive, x * x, 0), dtype=F64) / jnp.maximum(jnp.sum(positive), 1)
-    return (noise**2 / power).astype(np.float32)
+    return (noise**2 * RESIDUAL_NOISE_GAIN / power).astype(np.float32)
 
 
 def dot(a: jax.Array, b: jax.Array) -> jax.Array:
