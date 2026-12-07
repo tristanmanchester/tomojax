@@ -71,7 +71,7 @@ def test_host_slabs_reuse_compilation_and_bound_device_shapes(monkeypatch, depth
     cfg = FBPHostConfig(slices_per_batch=depth, views_per_batch=2, fbp=FBPConfig(backend="jax"))
     actual = fbp_host(geometry, grid, detector, data, config=cfg)
     assert calls and all(shape[0] == 2 and shape[1] <= row_bound for shape, _, _ in calls)
-    assert all(slab.nz == (3 if depth is not None else 11) for _, slab, _ in calls)
+    assert all(slab.nz == (3 if depth is not None else 7) for _, slab, _ in calls)
     assert len({(slab, det) for _, slab, det in calls}) == 1
     after = kernel._cache_size()
     assert after - before <= 1

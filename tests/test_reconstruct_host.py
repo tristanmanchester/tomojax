@@ -192,7 +192,7 @@ def test_fortran_output_propagates_write_failures(monkeypatch):
     writes = []
 
     def failing_copy(volume, target, **_):
-        writes.append(target.shape)
+        writes.append(target.__array_interface__["data"][0])
         raise OSError("output write failed")
 
     # Slabs reach the output through copy_to_host, not the array's __setitem__.
@@ -200,7 +200,7 @@ def test_fortran_output_propagates_write_failures(monkeypatch):
         importlib.import_module("tomojax.recon.fbp_host"), "copy_to_host", failing_copy
     )
     out = np.empty((19, 7, 9), np.float32, order="F")
-    # One writer makes a repeated write a retry, even on a multi-GPU host.
     with pytest.raises(OSError, match="output write failed"):
         tj.reconstruct(scan, "fbp", out=out, devices=jax.devices()[:1])
-    assert len(writes) == 1
+    # A GPU's two workers may each fail their own slab; no failed slab is written again.
+    assert writes and len(writes) == len(set(writes))

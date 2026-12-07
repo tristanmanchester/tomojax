@@ -101,7 +101,7 @@ def _bands(
         from tomojax.recon.fbp_host import axial_depth
 
         # Return to the coordinator to checkpoint, report progress and check for a stop.
-        depth = min(depth, axial_depth(grid.nz, None))
+        depth = min(depth, axial_depth(grid.nz, None, maximum=16))
     covered = np.zeros(detector.nv, bool)
     bands: list[Band] = []
     for z in range(0, grid.nz, depth):
@@ -203,6 +203,8 @@ def _scheduled_volume(
     if planes is not None or (count > 1 and not cone):
         bands, rows, axial, oblique = _bands(geometry, grid, detector, planes, count)
         output = validate_host_arrays(data, out, grid.shape, device_input=True)
+        if cfg.method == "fbp" and axial and (planes is None or planes.step == 1):
+            return _axial_fbp(geometry, grid, detector, data, cfg, output, workers, rows)
         if not (
             cfg.method == "fbp"
             and not cone
@@ -232,6 +234,42 @@ def _scheduled_volume(
         volume, info = _solve(geometry, grid, detector, data, cfg, out)
     info["truncation"] = truncation_record(geometry, detector, data)
     return volume, info
+
+
+def _axial_fbp(
+    geometry: ScanGeometry,
+    grid: Grid,
+    detector: Detector,
+    data: Samples,
+    cfg: FBPConfig | FourierConfig,
+    output: HostStack,
+    workers: tuple[Device, ...],
+    rows: np.ndarray,
+) -> tuple[HostStack, dict[str, object]]:
+    """Stream contiguous axial FBP planes from the measured rows they read, on every worker."""
+    lo, hi = int(rows[0]), int(rows[-1]) + 1
+    panel, pixels = detector, data
+    if (lo, hi) != (0, detector.nv):
+        panel = detector_band(detector, lo, hi)
+        pixels = (
+            data.subset(slice(None), slice(lo, hi), slice(None))
+            if isinstance(data, ProjectionSource)
+            else data[:, lo:hi]
+        )
+    primary = workers[0] if workers else None
+    with _placement(primary, cfg):
+        volume, info = _solve(
+            geometry, grid, panel, pixels, replace(cfg, devices=workers or None), output
+        )
+    if len(workers) > 1 and progress.previewing():
+        from tomojax.core.host_volume import mapped
+        from tomojax.core.registration import planes as preview_planes
+
+        progress.preview(lambda: preview_planes(mapped(output), grid), final=True)
+    info["truncation"] = truncation_record(
+        geometry, detector, data, rows=None if len(rows) == detector.nv else rows
+    )
+    return output, info
 
 
 def _run_bands(

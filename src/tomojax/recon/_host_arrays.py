@@ -11,6 +11,8 @@ from tomojax.core.host_volume import WorkArray
 from tomojax.core.projections import ProjectionSource
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import jax
 
     from tomojax.core.host_volume import HostStack
@@ -31,11 +33,14 @@ class ProjectionRows:
         return self.projections.shape[0], self.rows, self.projections.shape[2]
 
     def __getitem__(self, views: slice) -> np.ndarray:
+        return self.views(range(self.shape[0])[views])
+
+    def views(self, order: Sequence[int] | np.ndarray) -> np.ndarray:
+        """The window's rows of views ``order``, read together."""
         from tomojax.core.host_volume import gather_views
 
-        n, _, nu = self.shape
+        nu = self.shape[2]
         nv: int = self.projections.shape[1]
-        order = range(n)[views]
         lo, hi = max(0, self.start), min(nv, self.start + self.rows)
         if lo == self.start and hi == self.start + self.rows:
             return gather_views(self.projections, order, slice(lo, hi)).astype(

@@ -206,7 +206,7 @@ Input projections and `out=` must not overlap (including separate mappings of th
 Geometry-specific slab behavior:
 
 - **Cone-beam FDK:** processes z-slabs, filtering only the detector rows each slab projects onto. Use `fdk_host` with `FDKHostConfig(slices_per_batch=...)` for explicit slab depth (default uses about a third of free VRAM).
-- **Axial parallel FBP and Fourier with an unrolled detector:** processes axial z-slabs (at most 16 slices for FBP), reading only matching detector rows. C-ordered `(z, y, x)` keeps xy-planes contiguous on disk.
+- **Axial parallel FBP and Fourier with an unrolled detector:** processes axial z-slabs (at most 8 slices for FBP), reading only matching detector rows. C-ordered `(z, y, x)` keeps xy-planes contiguous on disk.
 - **Laminography and FBP with out-of-plane rotations:** processes z-slabs (sized to about half of free VRAM), streaming and filtering views per slab. Use `fbp_host` with `FBPHostConfig(slices_per_batch=...)` to override slab depth. A 1024³ laminography volume runs in [37 s on an 8 GB laptop GPU](measurements.md#large-volumes-memory-and-checkpointing).
 
 ### Stream raw frames directly into slabs

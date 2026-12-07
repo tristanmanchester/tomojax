@@ -24,6 +24,8 @@ import numpy as np
 
 from tomojax.core.projections import ProjectionSource
 
+from ._host_arrays import ProjectionRows
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -271,18 +273,19 @@ class Continuation:
         )
 
     def stack_radius(
-        self, projections: Rows | ProjectionSource
+        self, projections: Rows | ProjectionSource | ProjectionRows
     ) -> npt.NDArray[np.float32] | jax.Array:
         """:meth:`radius` of each detector row of a ``(views, nv, nu)`` stack, shape ``(nv, 1)``.
 
-        Read sampled views from a correction source in bounded groups. Host arrays
-        supply one frame view at a time, and device stacks reduce their fitted columns in place.
+        Read sampled views from a correction source or row window in bounded groups.
+        Host arrays supply one frame view at a time, and device stacks reduce their
+        fitted columns in place.
         """
         n, nv, nu = projections.shape
         window = self.window
         views = radius_views(n)
         if hasattr(projections, "devices") and not isinstance(
-            projections, np.ndarray | ProjectionSource
+            projections, np.ndarray | ProjectionSource | ProjectionRows
         ):
             import jax
 
@@ -291,15 +294,12 @@ class Continuation:
                     projections
                 )
         low, high = np.zeros((nv, window)), np.zeros((nv, window))
-        batch = (
-            max(1, (64 << 20) // (4 * nv * nu)) if isinstance(projections, ProjectionSource) else 1
-        )
+        grouped = isinstance(projections, ProjectionSource | ProjectionRows)
+        batch = max(1, (64 << 20) // (4 * nv * nu)) if grouped else 1
         for start in range(0, len(views), batch):
             ids = views[start : start + batch]
             group = (
-                projections.views(ids)
-                if isinstance(projections, ProjectionSource)
-                else projections[int(ids[0]) : int(ids[0]) + 1]
+                projections.views(ids) if grouped else projections[int(ids[0]) : int(ids[0]) + 1]
             )
             for frame in np.asarray(group):
                 low += np.square(frame[:, :window], dtype=np.float64) / len(views)

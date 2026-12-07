@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from contextvars import Context, ContextVar
-from functools import cache, cached_property, lru_cache, partial
+from functools import cached_property, lru_cache, partial
 from itertools import groupby
 from threading import RLock
 from typing import TYPE_CHECKING
@@ -119,8 +119,12 @@ class CorrectedSource(ProjectionSource):
 type _DeviceFields = tuple[jax.Array, jax.Array, jax.Array, jax.Array | None, bool]
 type _Tables = Callable[[int, int, tuple[int, ...]], _DeviceFields]
 type _Apply = Callable[
-    [ViewIDs, int, int, slice[int, int, None], Sequence[Step], jax.Array, _Tables], jax.Array
+    [ViewIDs, int, int, slice[int, int, None], Sequence[Step], jax.Array, Calibration, _Tables],
+    jax.Array,
 ]
+type _Rows = tuple[int, int] | None
+type _Fit = Callable[[_Rows], Calibration]
+type _Calibrate = Callable[[_Rows, _Rows], Calibration]
 
 
 class _RawSource(CorrectedSource):
@@ -129,7 +133,7 @@ class _RawSource(CorrectedSource):
     def __init__(
         self,
         counts: CalibrationFrames,
-        calibration: Callable[[], Calibration],
+        calibration: _Calibrate,
         steps: Sequence[Step],
         size: int | None,
         apply: _Apply,
@@ -141,9 +145,12 @@ class _RawSource(CorrectedSource):
 
         def device_read(ids: ViewIDs, first: int, stop: int) -> jax.Array:
             band, local = preview_window(steps, (nv, nu), first, stop, 1)
-            return apply(
-                ids, first, stop, band, local, raw.read(ids, band), calibration().device_fields
-            )
+            # Rows read ahead are the rows this reconstruction reads: calibrate only those.
+            ahead = raw.cached.get()
+            inside = ahead is not None and ahead[0] <= band.start and band.stop <= ahead[1]
+            fitted = calibration((band.start, band.stop), ahead[:2] if inside else None)
+            pixels = raw.read(ids, band)
+            return apply(ids, first, stop, band, local, pixels, fitted, fitted.device_fields)
 
         def read(ids: ViewIDs, first: int, stop: int) -> np.ndarray:
             return np.asarray(device_read(ids, first, stop))
@@ -160,7 +167,8 @@ class _RawSource(CorrectedSource):
     def _batches(self, size: int, selected: range) -> Iterator[tuple[int, jax.Array]]:
         """Keep calibration on the device until the next flat interval or the end of the sweep."""
         _, nv, nu = self.shape
-        tables = lru_cache(maxsize=1)(self.calibration().device_fields)
+        fitted = self.calibration(None, None)
+        tables = lru_cache(maxsize=1)(fitted.device_fields)
         band, local = preview_window(self.steps, (nv, nu), 0, nv, 1)
         for start, stop, raw in view_batches(self.counts, len(selected), size, selected):
             yield (
@@ -172,6 +180,7 @@ class _RawSource(CorrectedSource):
                     band,
                     local,
                     as_device(raw),
+                    fitted,
                     tables,
                 ),
             )
@@ -593,7 +602,7 @@ class _RawPixels:
 
 def raw_source(
     counts: CalibrationFrames,
-    prepare: Callable[[], Calibration],
+    prepare: _Fit,
     steps: Sequence[Step],
     *,
     epsilon: float,
@@ -635,7 +644,7 @@ def raw_source(
 
 def calibrated_pixels(
     counts: CalibrationFrames,
-    prepare: Callable[[], Calibration],
+    prepare: _Fit,
     prefix: Sequence[Step],
     epsilon: float,
     linear_limit: tuple[float, str] | None,
@@ -647,22 +656,29 @@ def calibrated_pixels(
     n, nv, nu = counts.shape
     limit = np.float32(np.inf if linear_limit is None else linear_limit[0])
     lock = RLock()
+    fits: dict[_Rows, Calibration] = {}
 
-    @cache
-    def fit() -> Calibration:
-        prepared = prepare()
-        if linear_limit is not None:
-            flat = prepared.records[0]
-            flat.found["linear_limit_line_integral"] = linear_limit_edge(
-                flat, linear_limit, prepared.fields, prepared.view_scales
-            )
-        return prepared
-
-    def calibration() -> Calibration:
+    def calibration(rows: _Rows, window: _Rows) -> Calibration:
+        """A calibration holding detector ``rows`` (None: all), else one fitted for ``window``."""
         with lock:
-            return fit()
+            for held, fitted in fits.items():
+                if held is None or (rows is not None and held[0] <= rows[0] and rows[1] <= held[1]):
+                    return fitted
+            window = None if window == (0, nv) else window
+            fitted = fits[window] = prepare(window)
+            if linear_limit is not None:
+                record = fitted.records[0]
+                record.found["linear_limit_line_integral"] = linear_limit_edge(
+                    record, linear_limit, fitted.fields, fitted.view_scales
+                )
+            return fitted
 
-    flat = _CalibrationRecord(calibration)
+    def used() -> Calibration:
+        """The calibration fitted last: the one the corrections read."""
+        with lock:
+            return next(reversed(fits.values())) if fits else calibration(None, None)
+
+    flat = _CalibrationRecord(used)
     log = Correction("log", {"epsilon": epsilon})
     tallies = _Findings(n, nv, 2)
 
@@ -673,9 +689,10 @@ def calibrated_pixels(
         band: slice[int, int, None],
         local: Sequence[Step],
         pixels: jax.Array,
+        fitted: Calibration,
         tables: _Tables,
     ) -> jax.Array:
-        fields, _, interpolation, _ = calibration()
+        fields, _, interpolation, _ = fitted
         lo, hi, blend, scale = interpolation
         sets, a, b = bracketing_sets(lo[ids], hi[ids])
         flats, dark, usable, weights, gaps = tables(band.start, band.stop, tuple(map(int, sets)))
@@ -708,7 +725,7 @@ def calibrated_pixels(
                     flat,
                     linear_limit,
                     fields,
-                    calibration().view_scales,
+                    fitted.view_scales,
                     float(total[1]) / (n * nv * nu),
                 )
         return result[:, output]

@@ -17,7 +17,7 @@ from tomojax import progress
 from tomojax.backends import device_free_memory_bytes
 from tomojax.backends.api import is_oom_error
 from tomojax.core import checkpoint
-from tomojax.core.devices import announce
+from tomojax.core.devices import announce, as_devices, current_device
 from tomojax.core.geometry.cone import require_parallel_beam
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.host_transfer import copy_to_host, upload_host
@@ -29,6 +29,7 @@ from tomojax.core.validation import (
 from tomojax.geometry import Detector, Geometry, Grid, grid_volume_origin
 
 from ._backend import reconstruction_backend
+from ._device_slabs import stream_slabs
 from ._fbp_filter import fft_length, horizontal_projections
 from ._host_arrays import ProjectionRows, validate_host_arrays
 from .fbp import (
@@ -43,9 +44,12 @@ from .fbp import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
+    from tomojax._typed_arrays import Device
     from tomojax.core.host_volume import HostStack
+
+    from ._device_slabs import Landed
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -55,12 +59,14 @@ class FBPHostConfig:
     The output remains in host storage, and so does the input unless it is a
     device array, which stays resident and is sliced there. For unrolled
     built-in axial parallel geometry, a slab is ``slices_per_batch`` axial (z)
-    slices with only the detector rows they need (balanced slabs of at most 16
-    when ``None``). For laminography, rolled detectors, and posed oblique
+    slices with only the detector rows they need (balanced slabs of at most 8
+    when ``None``). Each of the ``fbp.devices`` takes the next slab when it is
+    ready, fits that slab's exterior from its rows, and writes its previous
+    slab meanwhile. For laminography, rolled detectors, and posed oblique
     geometry, a slab is ``slices_per_batch`` z-slices; every native view batch
-    is read once per slab (with multiple GPUs sharing views when ``fbp.devices``
-    selects them). ``None`` sizes slabs to about half of the free device
-    memory, so a volume that fits is reconstructed in one pass.
+    is read once per slab (with multiple GPUs sharing views when
+    ``fbp.devices`` selects them). ``None`` sizes slabs to about half of the
+    free device memory, so a volume that fits is reconstructed in one pass.
     Filtering uses ``views_per_batch`` views at a time. Axial CUDA slabs with
     raw data read adjacent detector rows together and keep their correction on
     the GPU when the row band fits. Host arrays with many batches can stage
@@ -89,7 +95,7 @@ class FBPHostConfig:
     fbp: FBPConfig = field(default_factory=FBPConfig)
 
 
-def axial_depth(nz: int, requested: int | None, *, maximum: int = 16) -> int:
+def axial_depth(nz: int, requested: int | None, *, maximum: int = 8) -> int:
     """Balance automatic slabs without exceeding the depth limit or adding a slab."""
     if requested is not None:
         return min(requested, nz)
@@ -147,9 +153,9 @@ def _device_rows(projections: jax.Array, start: int, rows: int) -> jax.Array:
 
 
 def _stage_rows(
-    window: ProjectionRows, poses: jax.Array, views: int, backend: str
+    window: ProjectionRows, device: Device, views: int, backend: str
 ) -> ProjectionRows | jax.Array:
-    """Stage a bounded axial window when it saves many CUDA host submissions.
+    """Stage a bounded axial window on ``device`` when it saves many CUDA host submissions.
 
     The original stack stays on the host. Only this slab's rows are uploaded;
     filtering and backprojection still use the requested view-batch size.
@@ -157,10 +163,8 @@ def _stage_rows(
     """
     n, nv, nu = window.shape
     size = 4 * n * nv * nu
-    devices = poses.devices()
-    if backend != "cuda" or len(devices) != 1:
+    if backend != "cuda":
         return window
-    device = next(iter(devices))
     free = device_free_memory_bytes(device=device) or 0
     source = window.projections
     if isinstance(source, ProjectionSource) and source.device_rows and size <= free // 8:
@@ -188,11 +192,11 @@ def _stage_rows(
 class _VolumeWriter:
     """Keep at most one output transfer/write alive beside the current slab.
 
-    Each slab is recorded in ``finished`` once its write has landed.
+    ``landed(start, stop, None)`` reports each slab once its write has finished.
     """
 
-    def __init__(self, finished: checkpoint.Slabs, *, enabled: bool) -> None:
-        self.finished = finished
+    def __init__(self, landed: Landed, *, enabled: bool) -> None:
+        self.landed = landed
         self.pool = ThreadPoolExecutor(max_workers=1) if enabled else None
         self.pending: tuple[Future[None], int, int] | None = None
 
@@ -207,21 +211,19 @@ class _VolumeWriter:
 
         if self.pool is None:
             store()
-            progress.step("slabs")
-            self.finished.add(start, start + count)
+            self.landed(start, start + count, None)
             return
         self._land()
         progress.check_canceled()
         self.pending = (self.pool.submit(store), start, start + count)
 
     def _land(self) -> None:
-        """Wait for the pending write, and record its slab."""
+        """Wait for the pending write, and report its slab."""
         if self.pending is not None:
             write, first, stop = self.pending
             self.pending = None
             write.result()
-            progress.step("slabs")
-            self.finished.add(first, stop)
+            self.landed(first, stop, None)
 
     def __exit__(self, *args: object) -> None:
         try:
@@ -233,20 +235,6 @@ class _VolumeWriter:
         finally:
             if self.pool is not None:
                 self.pool.shutdown(wait=True, cancel_futures=True)
-
-
-def _output_memory(projections: np.ndarray | jax.Array | ProjectionSource, poses: jax.Array) -> int:
-    """Budget the device that will actually produce a resident-input slab.
-
-    Host input follows the pose/default device. Resident input is reconstructed
-    where it already lives, which need not be the current default device.
-    Sharded input does not identify one output-device budget.
-    """
-    devices = projections.devices() if isinstance(projections, jax.Array) else poses.devices()
-    if len(devices) != 1:
-        return 0
-    device = next(iter(devices))
-    return device_free_memory_bytes(device=device) or 0
 
 
 def fbp_host(
@@ -342,12 +330,12 @@ def fbp_into(
     projections, detector, fbp_cfg, rectangular = horizontal_projections(
         projections, geometry, detector, roll, fbp_cfg
     )
-    announce()
     poses = stack_view_poses(geometry, n_views)
     backend = reconstruction_backend(
         fbp_cfg.backend, cone=False, context="fbp_host", devices=poses.devices()
     )
     if not np.all(np.asarray(poses)[:, 2, :3] == [0, 0, 1]):
+        announce()
         return _general_slabs(
             poses,
             grid,
@@ -388,7 +376,13 @@ def _axial_slabs(
     *,
     full_turn: bool,
 ) -> HostStack:
-    """Filter contributing rows in a fixed local frame, including fitted shifts."""
+    """Filter contributing rows in a fixed local frame, including fitted shifts.
+
+    Workers take the next unfinished slab in z order, so they read neighbouring
+    detector rows. Each CUDA device has two workers, so one stages its slab
+    while the other's computes, and each worker's writer stores its previous
+    slab. The calling thread records finished slabs and progress.
+    """
     n_views = len(projections)
     host_poses = np.asarray(poses, np.float32)
     view_scale = view_weights(poses, fbp_cfg.scale)[0]
@@ -399,62 +393,80 @@ def _axial_slabs(
         padded = filter_detector(grid, detector, host_poses, pad_v=False)
         local_detector = replace(local_detector, nu=padded.nu)
     rows = local_detector.nv
-    ramp = row_filter(
-        fbp_cfg.filter, local_detector, projections, fbp_cfg.exterior, full_turn=full_turn
-    )
+    # Each slab fits its rows' exterior from its own views (all views of those rows).
+    filter, exterior = fbp_cfg.filter, fbp_cfg.exterior
     low = float(np.min(shifts))
+    z_mode = "integer" if integer else ("general" if np.any(shifts != low) else "fixed")
     params = np.zeros((n_views, 6), np.float32)
-    slab_bytes = 4 * grid.nx * grid.ny * depth
-    # Bound the previous result, its packed transfer and the current result;
-    # leave the remaining memory for input/filter workspaces and runtime caches.
     from tomojax.core.host_volume import WorkArray
 
     layout = output.layout if isinstance(output, WorkArray) else output
-    enabled = (
-        grid.nz > depth
-        and (layout.flags.f_contiguous or layout.flags.c_contiguous)
-        and slab_bytes <= _output_memory(projections, poses) // 4
-    )
-    progress.remaining("slabs", -(-grid.nz // depth))
+    contiguous = layout.flags.f_contiguous or layout.flags.c_contiguous
+    # Resident input is reconstructed where it lives, sharded input on the default device.
+    devices = as_devices(fbp_cfg.devices) or tuple(poses.devices())
+    if isinstance(projections, jax.Array):
+        held = tuple(projections.devices())
+        devices = held if len(held) == 1 else (current_device(),)
     starts = list(axial_row_starts(grid.nz, depth, detector.nv, rows, first, step, integer=integer))
-    with (
-        checkpoint.slabs(output) as finished,
-        projections.prefetch(max(0, starts[0][1]), min(detector.nv, starts[-1][1] + rows))
-        if isinstance(projections, ProjectionSource) and len(starts) > 1
-        else nullcontext(),
-        _VolumeWriter(finished, enabled=enabled) as write,
-    ):
-        for start, v_start, phase in starts:
-            progress.check_canceled()
-            if finished.finished(start, min(start + depth, grid.nz)):
-                continue
-            # Local grid/detector metadata stay identical for every slab. Only the
-            # fractional row phase changes, passed as a dynamic pose translation.
-            local_poses = host_poses.copy()
-            if not integer:
-                local_poses[:, 2, 3] += phase * detector.dv - low
-            volume = fbp_from_host(
-                local_poses,
-                _device_rows(projections, v_start, rows)
-                if isinstance(projections, jax.Array)
-                else _stage_rows(ProjectionRows(projections, v_start, rows), poses, views, backend),
-                view_scale,
-                params,
-                ramp.rows(v_start, v_start + rows),
-                0.0,
-                grid=local_grid,
-                detector=local_detector,
-                backend=backend,
-                batch_size=min(views, n_views),
-                z_mode="integer" if integer else ("general" if np.any(shifts != low) else "fixed"),
-                separable=True,
-                check_finite=True,
-            )
-            count = min(depth, grid.nz - start)
-            # Only one previous slab can remain pending while this slab computes.
-            target = output[start : start + count]
-            write(volume, target, start, count)
-            del volume
+
+    def solve(
+        device: Device,
+        take: Callable[[], tuple[int, int, float] | None],
+        landed: Landed,
+    ) -> None:
+        # Bound the previous result, its packed transfer and the current result;
+        # leave the remaining memory for input/filter workspaces and runtime caches.
+        free = device_free_memory_bytes(device=device) or 0
+        overlap = grid.nz > depth and contiguous and 4 * grid.nx * grid.ny * depth <= free // 4
+        with jax.default_device(device), _VolumeWriter(landed, enabled=overlap) as write:
+            while (slab := take()) is not None:
+                start, v_start, phase = slab
+                # Local grid/detector metadata stay identical for every slab. Only the
+                # fractional row phase changes, passed as a dynamic pose translation.
+                local_poses = host_poses.copy()
+                if not integer:
+                    local_poses[:, 2, 3] += phase * detector.dv - low
+                window = (
+                    _device_rows(projections, v_start, rows)
+                    if isinstance(projections, jax.Array)
+                    else _stage_rows(
+                        ProjectionRows(projections, v_start, rows), device, views, backend
+                    )
+                )
+                volume = fbp_from_host(
+                    local_poses,
+                    window,
+                    view_scale,
+                    params,
+                    row_filter(filter, local_detector, window, exterior, full_turn=full_turn),
+                    0.0,
+                    grid=local_grid,
+                    detector=local_detector,
+                    backend=backend,
+                    batch_size=min(views, n_views),
+                    z_mode=z_mode,
+                    separable=True,
+                    check_finite=True,
+                )
+                count = min(depth, grid.nz - start)
+                # Only one previous slab can remain pending while this slab computes.
+                write(volume, output[start : start + count], start, count)
+                del volume
+
+    with checkpoint.slabs(output) as finished:
+        pending = [s for s in starts if not finished.finished(s[0], min(s[0] + depth, grid.nz))]
+        progress.remaining("slabs", len(pending))
+        # Read ahead only the rows the unfinished slabs need.
+        with (
+            projections.prefetch(max(0, pending[0][1]), min(detector.nv, pending[-1][1] + rows))
+            if isinstance(projections, ProjectionSource) and len(pending) > 1
+            else nullcontext() as binding
+        ):
+            announce(devices)
+            # Two workers share each GPU: one reads, corrects and uploads its slab while
+            # the other's slab computes. CPU devices share the host's cores with the reader.
+            workers = devices * 2 if backend == "cuda" else devices
+            stream_slabs(workers, iter(pending), solve, finished, binding)
     return output
 
 
@@ -489,7 +501,9 @@ def _general_slabs(
     batch = min(views, parallel_filter_batch_size(len(poses), rows, transform))
     if slices is None:
         workspace = 16 * batch * rows * (transform + detector_f.nu)
-        free = _output_memory(projections, poses) or 2**30
+        # Resident input is reconstructed where it lives; sharded input has no one budget.
+        devices = projections.devices() if isinstance(projections, jax.Array) else poses.devices()
+        free = (len(devices) == 1 and device_free_memory_bytes(device=next(iter(devices)))) or 2**30
         slices = max(1, (free // 2 - workspace) // (4 * grid.nx * grid.ny))
     depth = min(slices, grid.nz)
     ox, oy, oz = grid_volume_origin(grid)

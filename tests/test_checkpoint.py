@@ -576,8 +576,8 @@ def test_slab_reconstructions_into_out_resume_from_the_first_unfinished_slab(
     fdk, fbp = map(importlib.import_module, ("tomojax.recon.fdk", "tomojax.recon.fbp_host"))
     ranges = fdk.host_slab_ranges
     monkeypatch.setattr(fdk, "host_slab_ranges", lambda grid, devices, _: ranges(grid, devices, 4))
-    monkeypatch.setattr(fbp, "_output_memory", lambda *_: 1)  # one-plane laminography slabs
-    # Axial FBP slabs are at most 16 planes deep: 64 planes make four.
+    monkeypatch.setattr(fbp, "device_free_memory_bytes", lambda **_: 1)  # one-plane lamino slabs
+    # Axial FBP slabs are at most 8 planes deep: 64 planes make eight.
     size = 24 if geometry == "lamino" else 64
     scan = tj.simulate("shepp", size=size, n_views=32, geometry=geometry).scan
     path = tmp_path / "run"

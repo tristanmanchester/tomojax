@@ -723,7 +723,11 @@ def calibrated_source(
     """Apply one acquisition's calibration and correction steps."""
     from tomojax.core.array_ops import check_binning
     from tomojax.corrections.api import positive_finite, validated_views_per_batch
-    from tomojax.corrections.calibration import calibration, check_calibration_layout
+    from tomojax.corrections.calibration import (
+        Calibration,
+        calibration,
+        check_calibration_layout,
+    )
     from tomojax.corrections.source import raw_source
 
     progress.check_canceled()
@@ -757,10 +761,7 @@ def calibrated_source(
     from tomojax.core import fit_store
 
     store = fit_store.current()
-    read_calibration = prepared
     if store is not None:
-        from tomojax.corrections.calibration import Calibration
-
         store = store.acquisition(frames.input_files).step(
             [
                 "flat_dark",
@@ -769,7 +770,13 @@ def calibrated_source(
                 [s.record().to_dict() for s in bound if s.domain == "counts"],
             ]
         )
-        read_calibration = partial(store.fitted, prepared, fit_store.pack, Calibration.from_fit)
+
+    def read_calibration(rows: tuple[int, int] | None) -> Calibration:
+        # A stored fit is of the whole detector, for every later job to reuse.
+        if store is None:
+            return prepared(rows=rows)
+        return store.fitted(prepared, fit_store.pack, Calibration.from_fit)
+
     with fit_store.using(store):
         source, kept, records = raw_source(
             frames.counts,

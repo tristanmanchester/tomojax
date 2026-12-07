@@ -16,6 +16,7 @@ import tomojax as tj
 from tomojax import progress
 from tomojax.cli.main import main
 from tomojax.corrections import Rings
+import tomojax.corrections.calibration
 from tomojax.errors import InvalidParameter
 from tomojax.interactive import correction_preview
 
@@ -311,6 +312,44 @@ def _write_nxtomo(frames: tj.Frames, path: Path) -> None:
         detector.create_dataset("image_key", data=key.astype(np.int32))
         rotation = entry.create_group("sample").create_dataset("rotation_angle", data=angle)
         rotation.attrs["units"] = "degree"
+
+
+def test_rows_read_ahead_fit_weights_from_their_own_rows_equal_to_the_whole_detector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Detector tiles of different flat changes, tall enough that a band reads few of them.
+    tiles = [_frames(c, seed=k)[0] for k, c in enumerate(["edge", "drifting pattern"] * 6)]
+    height = ROWS * len(tiles)
+    tall = tj.Frames(
+        np.concatenate([np.asarray(t.counts) for t in tiles], axis=1),
+        tj.ParallelGeometry(
+            tj.Grid(COLS, COLS, height, 1.0, 1.0, 1.0),
+            tj.Detector(COLS, height, 1.0, 1.0),
+            _geometry().angles,
+        ),
+        flats=np.concatenate([np.asarray(t.flats) for t in tiles], axis=1),
+        darks=np.concatenate([np.asarray(t.darks) for t in tiles], axis=1),
+    )
+    path = tmp_path / "raw.nxs"
+    _write_nxtomo(tall, path)
+    fitted: list[tuple[int, int] | None] = []
+    fit = tomojax.corrections.calibration.view_weights
+
+    def counted(*args: object) -> object:
+        fitted.append(args[4] if len(args) > 4 else None)
+        return fit(*args)
+
+    monkeypatch.setattr("tomojax.corrections.calibration.view_weights", counted)
+    # Batches of a few views, the last filled out with repeats, as on real detectors.
+    monkeypatch.setattr("tomojax.corrections._flat_weights._VIEW_BYTES", 10 * 4 * 352 * COLS)
+    whole = np.asarray(tj.load(path).projections.rows(280, 300))
+    source = tj.load(path).projections
+    with source.prefetch(272, 312):
+        band = np.asarray(source.rows(280, 300))
+    # Rows the band holds keep its calibration after the read-ahead.
+    np.testing.assert_allclose(np.asarray(source.rows(290, 291)), band[:, 10:11], atol=1e-6)
+    assert fitted == [None, (272, 312)]
+    np.testing.assert_allclose(band, whole, atol=1e-6)
 
 
 def test_the_command_line_chooses_the_blend_and_the_saved_scan_records_it(

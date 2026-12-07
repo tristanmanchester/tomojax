@@ -244,7 +244,6 @@ def parallel_filter_batch_size(n_views: int, nv: int, n_fft: int) -> int:
         "batch_size",
         "z_mode",
         "separable",
-        "cache_filtered",
     )
 )
 def _run_fbp_streamed(
@@ -261,24 +260,13 @@ def _run_fbp_streamed(
     batch_size: int,
     z_mode: str,
     separable: bool,
-    cache_filtered: bool = False,
     accum: jax.Array | None = None,
     first: int = 0,
     stop: int | None = None,
 ) -> jnp.ndarray:
-    """Bound filter batches; a bounded axial consumer may retain filtered rows."""
+    """Filter and backproject resident views in fixed-size batches."""
     n, nv, nu = projections.shape
     b = min(batch_size, n)
-    if cache_filtered and backend == "cuda" and separable and z_mode == "integer":
-        from ._fbp_cuda import backproject_filtered_cuda
-
-        filtered = _filter_axial_stack(projections, view_scale, filter, detector, b)
-        # A thread can consume every packed row of a shallow aligned slab at
-        # the same detector coordinate before moving to the next view.
-        run = min(16, nv) if nv == grid.nz and nv % 4 == 0 else None
-        return backproject_filtered_cuda(
-            poses, filtered, grid=grid, detector=detector, z_mode=z_mode, run=run
-        )
 
     def step(chunk: jnp.ndarray, accum: jnp.ndarray) -> jnp.ndarray:
         start = jnp.minimum(chunk * b, n - b)
@@ -312,34 +300,6 @@ def _run_fbp_streamed(
         step,
         jnp.zeros((grid.nz, grid.ny, grid.nx), dtype=jnp.float32) if accum is None else accum,
     )
-
-
-def _filter_axial_stack(
-    projections: jnp.ndarray,
-    view_scale: jnp.ndarray,
-    filter: RowFilter,
-    detector: Detector,
-    batch_size: int,
-) -> jnp.ndarray:
-    """Retain a corrected row slab's filtered views, without a whole-stack FFT.
-
-    The row-slab consumer bounds this storage and retries smaller row blocks on
-    OOM. A single gather then avoids repeatedly reading and writing its volume.
-    """
-    n, nv, nu = projections.shape
-    batches = (n + batch_size - 1) // batch_size
-    extra = batches * batch_size - n
-    data = jnp.pad(projections, ((0, extra), (0, 0), (0, 0)))
-    scale = jnp.pad(view_scale, ((0, extra),))
-
-    def step(_: None, chunk: jnp.ndarray) -> tuple[None, jnp.ndarray]:
-        start = chunk * batch_size
-        rows = jax.lax.dynamic_slice(data, (start, 0, 0), (batch_size, nv, nu))
-        weights = jax.lax.dynamic_slice(scale, (start,), (batch_size,))
-        return None, ramp_rows(rows * weights[:, None, None], filter, detector)
-
-    _, filtered = jax.lax.scan(step, None, jnp.arange(batches))
-    return filtered.reshape(batches * batch_size, detector.nv, detector.nu)[:n]
 
 
 def _backproject_into(
@@ -417,7 +377,6 @@ def _fbp_from_resident(
     separable: bool,
     z_mode: str,
     check_finite: bool,
-    cache_filtered: bool,
 ) -> jnp.ndarray:
     """Run projections already on the device without a host round trip."""
     projections = projections.astype(jnp.float32)
@@ -440,7 +399,6 @@ def _fbp_from_resident(
         batch_size=min(batch_size, projections.shape[0]),
         z_mode=z_mode,
         separable=separable,
-        cache_filtered=cache_filtered,
     )
 
 
@@ -459,7 +417,6 @@ def fbp_from_host(
     separable: bool,
     z_mode: str = "general",
     check_finite: bool = False,
-    cache_filtered: bool = False,
     devices: Device | Sequence[Device] | None = None,
 ) -> jnp.ndarray:
     """Stream host projections through the device in fixed-size view batches.
@@ -484,7 +441,6 @@ def fbp_from_host(
             separable=separable,
             z_mode=z_mode,
             check_finite=check_finite,
-            cache_filtered=cache_filtered,
         )
     split = view_split(devices, len(poses))
     if split is not None or progress.for_unit("batches") is not None:

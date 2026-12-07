@@ -63,13 +63,16 @@ _CELL = 16
 _WIDTH = 15
 # Cells each way of the window whose weights set the flat's level.
 _BROAD = 4
+# Cells each way whose views a cell's weights and levels depend on: one for its own fit, then
+# the broad weights and the scatter about them.
+_REACH = 1 + 2 * _BROAD
 # A weight known only to lie between 0 and 1 has variance 1/12.
 _PRIOR_PRECISION = 12.0
 # Linear interpolation in position: none of the later set at the earlier one, all of it at itself.
 _LINEAR = np.array([0.0, 1.0]).reshape(2, 1, 1)
 # Median of a chi-square variable with one degree of freedom.
 _CHI2_MEDIAN = 0.4549
-_VIEW_BYTES = 32 * 2**20
+_VIEW_BYTES = 128 * 2**20
 # A change of the flat, in log, that the views' weights make and a reconstruction shows.
 _MOVED = 0.01
 # The share of the detector over which such a change is news about the acquisition.
@@ -130,16 +133,27 @@ def view_weights(
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
     counts_steps: tuple[Step, ...] = (),
+    rows: tuple[int, int] | None = None,
 ) -> tuple[FlatWeights | None, dict[str, Json]]:
-    """The flat-set weights the views support, and what was found.
+    """The flat-set weights the views support on detector ``rows``, and what was found there.
 
-    ``fields`` are the whole detector's. Returns ``None`` when no view lies between
-    two flat sets of more than one frame each.
+    ``fields`` are the whole detector's. A cell's weights depend on the views
+    within ``_REACH`` cells of it, so only those rows of the views are read, and
+    the weights are exactly those of a fit to the whole detector. Cells that
+    ``rows`` (all by default) do not read keep the weights of linear interpolation
+    by position. Returns ``None`` when no view lies between two flat sets of more
+    than one frame each.
     """
     lo, hi, t, scales = interpolation
     sets = len(fields.positions)
-    rows, cols = fields.dark.shape
-    cells = (-(-rows // _CELL), -(-cols // _CELL))
+    height, cols = fields.dark.shape
+    first, stop = rows or (0, height)
+    cells = (-(-height // _CELL), -(-cols // _CELL))
+    read, near = _cells_of(first, stop, height)
+    band = weight_rows((first, stop), height)
+    inner = slice(read.start - near.start, read.stop - near.start)
+    window, steps, local = _counts_window(counts, counts_steps, band, (height, cols))
+    near_fields = fields.window(band)
     ends = np.zeros((sets - 1, 2, *cells), np.float32)
     ends[:, 1] = 1.0
     levels = np.zeros((sets - 1, 2, cells[0], cols), np.float32)
@@ -148,23 +162,24 @@ def view_weights(
     for i in range(sets - 1):
         inside = np.flatnonzero((lo == i) & (hi == i + 1) & (t > 0) & (t < 1))
         # A set of one frame has no measured noise to tell its structure from.
-        if not inside.size or np.isnan(fields.noise[i : i + 2, 0, 0]).any():
+        if not inside.size or np.isnan(near_fields.noise[i : i + 2, 0, 0]).any():
             continue
         count = min(inside.size, max(64, -(-inside.size // 64)))
         picks = inside[np.unique(np.linspace(0, inside.size - 1, count).round().astype(np.intp))]
-        sums, ratio = _sampled_sums(counts, fields, i, picks, scales[picks], counts_steps)
-        ends[i], levels[i], found = _fitted(sums, t[picks].astype(np.float64), ratio)
-        tally += found
+        sums, ratio = _sampled_sums(window, near_fields, i, picks, scales[picks], steps, local)
+        fitted, level, found = _fitted(sums, t[picks].astype(np.float64), ratio)
+        ends[i, :, read], levels[i, :, read] = fitted[:, inner], level[:, inner]
+        tally += found[:, inner].sum((1, 2))
         intervals += 1
     if not intervals:
         return None, {}
-    weights = FlatWeights(ends, levels, (rows, cols), (0, rows))
+    weights = FlatWeights(ends, levels, (height, cols), (0, height))
     share = round(float(tally[0] / max(tally[2], np.finfo(np.float64).tiny)), 4)
     if not tally[0]:  # the views say nothing: every weight is linear interpolation
         return weights, {"flat_weights_from_views": 0.0}
     start, end = (round(float(w / tally[0]), 4) for w in tally[3:])
     unmatched = float(f"{np.sqrt(tally[1] / tally[2]):.3g}")
-    moved, there = _moved(fields, weights)
+    moved, there = _moved(fields.window(slice(first, stop)), weights.window(slice(first, stop)))
     if moved > _NEWS:
         LOG.warning(
             "The views do not follow the flat sets' positions over %.0f%% of the detector. "
@@ -186,6 +201,19 @@ def view_weights(
         "flat_structure_unmatched": unmatched,
         "flat_moved_by_views": round(moved, 4),
     }
+
+
+def weight_rows(rows: tuple[int, int], height: int) -> slice:
+    """The detector rows whose views and fields set the weights of ``rows``."""
+    _, near = _cells_of(*rows, height)
+    return slice(near.start * _CELL, min(height, near.stop * _CELL))
+
+
+def _cells_of(first: int, stop: int, height: int) -> tuple[slice, slice]:
+    """The cells that rows ``first:stop`` interpolate between, and the cells those depend on."""
+    cells = -(-height // _CELL)
+    read = slice(max(0, first // _CELL - 1), min(cells, (stop - 1) // _CELL + 2))
+    return read, slice(max(0, read.start - _REACH), min(cells, read.stop + _REACH))
 
 
 def _moved(fields: Fields, weights: FlatWeights) -> tuple[float, tuple[float, float]]:
@@ -216,6 +244,24 @@ def _moved(fields: Fields, weights: FlatWeights) -> tuple[float, tuple[float, fl
     return fraction, (start, end)
 
 
+def _counts_window(
+    counts: CalibrationFrames, steps: tuple[Step, ...], band: slice, shape: tuple[int, int]
+) -> tuple[CalibrationFrames, tuple[Step, ...], slice]:
+    """The rows of ``counts`` that ``steps`` turn into ``band``, the steps there, and ``band``."""
+    if band == slice(0, shape[0]):
+        return counts, steps, slice(None)
+    # Both modules calibrate, and calibration fits these weights.
+    from ._rows import preview_window
+    from .calibration import row_window
+
+    native, local = preview_window(steps, shape, band.start, band.stop, 1)
+    return (
+        row_window(counts, native),
+        tuple(s for s in local if s.domain == "counts"),
+        slice(band.start - native.start, band.stop - native.start),
+    )
+
+
 def _sampled_sums(
     counts: CalibrationFrames,
     fields: Fields,
@@ -223,21 +269,27 @@ def _sampled_sums(
     picks: np.ndarray,
     scales: np.ndarray,
     counts_steps: tuple[Step, ...],
+    rows: slice,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Cell sums of views ``picks`` between sets ``earlier`` and the next, and the sets' log ratio.
 
-    The sums are ``(7, views, cells_v, cells_u)`` (:func:`_view_sums`); the ratio
-    is the mean over each cell's rows, ``(cells_v, columns)``.
+    ``rows`` of the corrected counts are those of ``fields``. The sums are
+    ``(7, views, cells_v, cells_u)`` (:func:`_view_sums`); the ratio is the mean
+    over each cell's rows, ``(cells_v, columns)``.
     """
-    rows, cols = fields.dark.shape
+    height, cols = fields.dark.shape
+    limits = np.finfo(np.float32)
+    flats = np.maximum(fields.flats[earlier : earlier + 2], limits.tiny, dtype=np.float32)
+    ratio = np.where(fields.usable, np.log(flats[1] / flats[0]), np.float32(0.0))
     dark, usable = jax.device_put(fields.dark), jax.device_put(fields.usable)
-    flat = jax.device_put(fields.flats[earlier])
-    limits = jnp.finfo(jnp.float32)
-    later = jnp.maximum(jax.device_put(fields.flats[earlier + 1]), limits.tiny)
-    ratio = jnp.where(usable, jnp.log(later / jnp.maximum(flat, limits.tiny)), 0.0)
+    flat, log_ratio = jax.device_put(fields.flats[earlier]), jax.device_put(ratio)
     # A float32 mean is known no better than its rounding, whatever its frames' scatter.
-    noise = jax.device_put(fields.noise[earlier : earlier + 2]) + limits.eps**2
-    batch = max(1, _VIEW_BYTES // (4 * rows * cols))
+    earlier_noise, later_noise = (
+        jax.device_put(n + limits.eps**2) for n in fields.noise[earlier : earlier + 2]
+    )
+    # Batches as even as fit, the last filled out with its final view, compile one program.
+    most = max(1, _VIEW_BYTES // (4 * height * cols))
+    batch = -(-len(picks) // -(-len(picks) // most))
     sums: list[np.ndarray] = []
     with (
         correction_group(
@@ -247,16 +299,20 @@ def _sampled_sums(
     ):
         for start, stop, raw in batches:
             progress.check_canceled()
+            # Views past the batch's own are copies whose sums are dropped.
+            fill = batch - (stop - start)
+            frames = np.concatenate([raw, np.repeat(raw[-1:], fill, axis=0)]) if fill else raw
             done = _view_sums(
-                jnp.asarray(raw), jax.device_put(scales[start:stop]), dark, flat, ratio,
-                noise[0], noise[1], usable, counts_steps=counts_steps,
+                jnp.asarray(frames), jax.device_put(np.resize(scales[start:stop], batch)), dark,
+                flat, log_ratio, earlier_noise, later_noise, usable, counts_steps=counts_steps,
+                rows=rows,
             )  # fmt: skip
-            sums.append(np.asarray(done))
+            sums.append(np.asarray(done)[:, : stop - start])
             progress.step("view batches")
     # The ratio's mean over each cell's rows, at every column.
-    starts = np.arange(0, rows, _CELL, dtype=np.intp)
+    starts = np.arange(0, height, _CELL, dtype=np.intp)
     measured = np.add.reduceat(fields.usable, starts, axis=0, dtype=np.int32)
-    total = np.add.reduceat(np.asarray(ratio), starts, axis=0, dtype=np.float64)
+    total = np.add.reduceat(ratio, starts, axis=0, dtype=np.float64)
     return np.concatenate(sums, axis=1), np.where(measured, total / np.maximum(measured, 1), np.nan)
 
 
@@ -268,9 +324,9 @@ def _fitted(
     Two scales are fitted: ``_BROAD`` cells each way, with linear interpolation
     as its prior, and one cell each way, with the broad weights as its prior.
     Returns ``(2, cells_v, cells_u)`` weights,
-    ``(2, cells_v, columns)`` levels, and a tally over the detector of the views'
-    share of the broad weights, the fine-structure energy that matches neither
-    set, the pixels, and the broad weight at each end where the views set it.
+    ``(2, cells_v, columns)`` levels, and on each cell ``(5, cells_v, cells_u)``
+    the views' share of the broad weights, the fine-structure energy that matches
+    neither set, the pixels, and the broad weight at each end where the views set it.
     """
     around = _windows(cell_sums[:6], 1)
     normal = _normal(around, t)
@@ -286,17 +342,16 @@ def _fitted(
     area = share * around[4].mean(0)
     neither = (broad * (1 - broad)).mean(0)  # 0 where each end matches one set
     energy = np.maximum(around[1].mean(0), 0.0)
-    found = [area.sum(), (share * energy * neither).sum(), around[4].mean(0).sum()]
-    found += [(area * broad[0]).sum(), (area * broad[1]).sum()]
+    found = [area, share * energy * neither, around[4].mean(0), area * broad[0], area * broad[1]]
     # A nearby change in texture informs the regional blend but does not make
     # this cell's own flat ratio a poor reference for the common row gain.
     local_quiet = 1 / (1 + _structure_precision(cell_sums[1], cell_sums[5]))
     levels = _levels(ends, broad, share, ratio, local_quiet)
     levels += _row_transmission(cell_sums, t, ratio, ends, levels, share)
-    return ends.astype(np.float32), levels, np.array(found)
+    return ends.astype(np.float32), levels, np.stack(found)
 
 
-@partial(jax.jit, static_argnames=("counts_steps",))
+@partial(jax.jit, static_argnames=("counts_steps", "rows"))
 def _view_sums(
     raw: jax.Array,
     scale: jax.Array,
@@ -308,9 +363,11 @@ def _view_sums(
     usable: jax.Array,
     *,
     counts_steps: tuple[Step, ...],
+    rows: slice,
 ) -> jax.Array:
     """Cell sums of each view's products with the flat sets' difference.
 
+    ``rows`` of the corrected counts are the rows of the fields.
     Pixels are weighted by the transmission around them (the inverse variance of
     a logged count), in the regression and in the running mean the high-pass
     removes, so opaque regions neither enter the fit nor leak into their neighbors.
@@ -322,6 +379,7 @@ def _view_sums(
     x = raw.astype(jnp.float32)
     for step in counts_steps:
         x = step.apply(x)
+    x = x[:, rows]
     tiny = jnp.finfo(jnp.float32).tiny
     signal = (x - dark) * scale[:, None, None]
     flat = jnp.where(usable, jnp.maximum(earlier, tiny), 1.0)

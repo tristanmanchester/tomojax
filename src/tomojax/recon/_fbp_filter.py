@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from tomojax._parameters import Filter
     from tomojax.core.geometry import Detector, Geometry
 
+    from ._host_arrays import ProjectionRows
     from .fbp import FBPConfig
 
 
@@ -81,7 +82,7 @@ class RowFilter(NamedTuple):
 def row_filter(
     filter: Filter,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray | ProjectionSource,
+    projections: jnp.ndarray | np.ndarray | ProjectionSource | ProjectionRows,
     exterior: Exterior = DEFAULT_EXTERIOR,
     *,
     separable: bool = True,

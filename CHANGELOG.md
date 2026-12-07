@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Full-volume FBP of a raw scan starts sooner and keeps every GPU busy. Slabs of at most 8 slices stream through two workers per GPU, each slab fits its cylinder exterior from its own rows, and several GPUs take the next slab as each finishes. On Diamond K11 scan 52544 (8,000 views of 2,160 × 2,560), the whole volume takes 61 s instead of 94 s on one Blackwell GPU, 28 s instead of 42 s on eight, and 68 s instead of 131 s on four V100S.
+- Reconstructing a band of rows from a raw scan measures the flat and dark fields and the view-weighted flat blend only on the rows the band needs and the 144 rows either side that the blend depends on; the corrected rows equal those of a whole-detector calibration, and the calibration record describes those rows. The blend's fit sends sampled views to the GPU in batches. A 256-row band of K11 52544 takes 12.3 s instead of 18.9 s on one Blackwell GPU and 17.3 s instead of 28.5 s on four V100S.
+
 ## 1.0.0rc18 (2026-12-07)
 
 - Studio says "Estimating time left…" until a run's pace settles, then counts down to the saved result; a step before the last says "left in this step" in the status line and in Activity. On a whole-scan Fourier run on four GPUs, the first figure now appears about a quarter of the way in and stays within a quarter of the true time.

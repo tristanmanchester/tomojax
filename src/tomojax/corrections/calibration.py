@@ -12,7 +12,7 @@ from tomojax._data import FrameStack
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
 
 from ._fields import CalibrationFrames, Fields, check_stack, flat_fields
-from ._flat_weights import view_weights
+from ._flat_weights import view_weights, weight_rows
 from ._records import Correction
 from ._validation import positive_finite
 
@@ -162,11 +162,14 @@ def calibration(
     counts: CalibrationFrames,
     counts_steps: tuple[Step, ...] = (),
     flat_weights: FlatWeighting = FLAT_WEIGHTS,
+    rows: tuple[int, int] | None = None,
 ) -> Calibration:
     """Flat and dark fields of a whole ``shape`` detector, and each view's weights of them.
 
     Arguments mean what they do for :func:`correct_frames`. With ``flat_weights``
     ``"views"`` the ``counts`` themselves weight the sets (:mod:`._flat_weights`).
+    With ``rows``, only the fields and weights of those detector rows are measured,
+    from the rows they depend on; the calibration is then for those rows alone.
     """
     flat_weights = flat_weighting(flat_weights)
     at = (
@@ -175,9 +178,14 @@ def calibration(
     if at.shape != (views,) or not np.isfinite(at).all():
         raise ValueError(f"view_positions needs one finite position for each of the {views} views")
     view_scales, flat_scales = exposure_scales(exposure_times, flat_exposure_times, views, flats)
+    band = None if rows is None else weight_rows(rows, shape[0])
+    if band is not None and flats is not None:
+        flats = row_window(flats, band)
+    if band is not None and darks is not None:
+        darks = row_window(darks, band)
     fields, records = flat_fields(
         flats, flat_positions, darks, white_level, shape, epsilon, flat_scales=flat_scales,
-        dark_source=dark_source,
+        dark_source=dark_source, rows=band,
     )  # fmt: skip
     if flat_scales is not None and exposure_times is not None:
         records[0].settings["sample_exposure_range_s"] = [
@@ -188,7 +196,7 @@ def calibration(
     if len(fields.positions) > 1:
         records[0].settings["flat_weights"] = flat_weights
         if flat_weights == "views":
-            fields.weights, found = view_weights(counts, fields, interpolation, counts_steps)
+            fields.weights, found = view_weights(counts, fields, interpolation, counts_steps, rows)
             records[0].found.update(found)
     return Calibration(fields, records, interpolation, view_scales)
 
