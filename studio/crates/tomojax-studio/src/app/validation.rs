@@ -175,7 +175,7 @@ fn accepts_operation(catalog: &SchemaCatalog, wrapper: &str, operation: &str) ->
 impl AppState {
     pub(super) fn validating_export(&self) -> bool {
         self.ui.workspace == Workspace::Explore
-            && self.ui.export_path.is_some()
+            && self.export_path().is_some()
             && self.interchange_format().is_some()
     }
 

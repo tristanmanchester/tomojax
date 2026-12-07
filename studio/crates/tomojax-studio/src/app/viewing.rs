@@ -642,7 +642,7 @@ impl AppState {
             )
             .collect();
         draft_choices.insert("studio:export_format".into(), self.ui.export_format.clone());
-        if let Some(path) = &self.ui.export_path {
+        if let Some(path) = self.export_path() {
             draft_edits.insert(
                 "studio:export_path".into(),
                 path.to_string_lossy().into_owned(),
@@ -735,10 +735,8 @@ impl AppState {
             .get("studio:export_format")
             .cloned()
             .unwrap_or_else(|| "nxs".into());
-        self.ui.export_path = context
-            .draft_edits
-            .get("studio:export_path")
-            .map(PathBuf::from);
+        let path = context.draft_edits.get("studio:export_path");
+        self.ui.export_destination = context.active.clone().zip(path).map(|(a, p)| (a, p.into()));
         self.ui.export_edits = context
             .draft_edits
             .iter()

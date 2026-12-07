@@ -463,15 +463,20 @@ fn format_value(value: &serde_json::Value) -> String {
 /// How long a task has left, and whether that lasts until the result or only to the end
 /// of the run's step.
 fn time_left(task: &TaskProgress, script: Option<&crate::project::script::Script>) -> Option<El> {
-    let eta = task.left()?;
-    let whole = script.is_none_or(|s| s.makes_the_result(&task.request));
+    let left = task.left()?;
+    let whole = script.is_none_or(|s| s.runs_to_the_result(task));
+    let about = if matches!(left, crate::progress::Left::About(_)) {
+        "About "
+    } else {
+        ""
+    };
     let paused = if task.state == TaskState::Paused {
         " · paused"
     } else {
         ""
     };
     Some(label(
-        format!("About {}{paused}", super::left_words(eta, whole)),
+        format!("{about}{}{paused}", super::left_words(left, whole)),
         11.,
         muted(),
     ))

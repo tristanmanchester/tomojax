@@ -45,13 +45,16 @@ impl Script {
         }
     }
 
-    /// Whether `request` is the line that writes the job's result, so a task's time left
-    /// in it is the time until the result exists. A line before it leaves later steps to
-    /// come, whose time nobody knows yet.
-    pub fn makes_the_result(&self, request: &str) -> bool {
-        self.lines
-            .last()
-            .is_none_or(|line| line["id"].as_str() == Some(request))
+    /// Whether a task's time left lasts until the job's result exists: the task is the
+    /// operation of the line that writes the result, not a part of it (holding the
+    /// corrected projections before FISTA) nor a line before it. Anything else leaves later
+    /// work to come, whose time nobody knows yet.
+    pub fn runs_to_the_result(&self, task: &crate::progress::TaskProgress) -> bool {
+        self.lines.last().is_none_or(|line| {
+            line["id"].as_str() == Some(task.request.as_str())
+                && task.parent.is_none()
+                && line["command"]["operation"]["type"].as_str() == Some(task.name.as_str())
+        })
     }
 }
 
@@ -357,7 +360,15 @@ mod tests {
         };
         let mut telemetry = JobProgress::default();
         assert_eq!(script.running_step(&telemetry), Some("Opening the scan"));
-        assert!(!script.makes_the_result("j.correct") && script.makes_the_result("j.result"));
+        let named = |request: &str, name: &str, parent: Option<u64>| TaskProgress {
+            name: name.into(),
+            parent,
+            ..task(request, TaskState::Running)
+        };
+        assert!(!script.runs_to_the_result(&named("j.correct", "fit_flat_weights", None)));
+        assert!(!script.runs_to_the_result(&named("j.result", "hold_corrected_projections", None)));
+        assert!(!script.runs_to_the_result(&named("j.result", "reconstruct", Some(7))));
+        assert!(script.runs_to_the_result(&named("j.result", "reconstruct", None)));
         telemetry.answered.insert("j.open-0".into());
         telemetry.tasks.push(task("j.correct", TaskState::Running));
         assert_eq!(script.running_step(&telemetry), Some("Correcting"));

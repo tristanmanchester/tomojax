@@ -472,7 +472,7 @@ impl AppState {
             }
             UiAction::SetExportFormat(format) => {
                 self.ui.export_format = format;
-                self.ui.export_path = None;
+                self.ui.export_destination = None;
                 self.ui.choice_menu = None;
             }
             UiAction::QueueExport => self.queue_current_export()?,

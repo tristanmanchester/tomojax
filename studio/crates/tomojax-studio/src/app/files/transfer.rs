@@ -72,7 +72,7 @@ impl AppState {
             return Err("Select the result to export".into());
         }
         if self.interchange_format().is_some() {
-            self.ui.export_path = Some(dest);
+            self.choose_export_path(dest);
         } else {
             let input = self
                 .project

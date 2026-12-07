@@ -133,7 +133,7 @@ Reconstruction and alignment scripts optionally request solver previews. Each jo
 Progress tasks are keyed by request and task ID, with parent IDs interpreted
 within their request. Open, run and save phases cannot overwrite one another's
 reused task IDs. Each task keeps its own count, per-part pace, placement and metric samples.
-`TaskProgress::title` translates every built-in stage name from the progress schema into plain words (passing a Python script's own stage through as its label), and `TaskProgress::left` estimates time left from the median time per part once every participating device has completed its first part and at least two timed parts have run. Units
+`TaskProgress::title` translates every built-in stage name from the progress schema into plain words (passing a Python script's own stage through as its label), and `TaskProgress::left` estimates time left from the pace of the later half of the parts timed since every participating device completed its first part, and reports `Left::Estimating` until that estimate settles: the finish it predicts must hold within a third of the time left over the latest tenth of it. `Script::runs_to_the_result` decides whether a time lasts until the result exists or only for the current step. Units
 come from the worker-generated metric registry in `docs/progress-metrics.md`.
 The job retains notes and all metric samples, including null gaps and categories.
 Plot rendering selects at most 600 original extrema per history and never joins

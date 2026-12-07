@@ -109,33 +109,114 @@ pub struct TaskProgress {
 /// How long a task's parts have taken, from which its time left is reckoned.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Pace {
-    /// The count and time of the latest advance, from which the next parts are timed.
+    /// Parts done and the time, at each advance since every device made its first part: a
+    /// device's first part waits for that device to warm up. Thinned as it grows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<(u64, f64)>,
+    /// When the task was foretold to finish, at each advance over the latest stretch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    finishes: Vec<(f64, f64)>,
+    /// Seconds left as of the latest advance, shown once the foretold finish holds still.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last: Option<(u64, f64)>,
-    /// The parts timed and the seconds they took, after every device has made its first
-    /// part: a device's first part waits for that device to warm up.
+    left: Option<f64>,
     #[serde(default)]
-    pub timed: u64,
-    #[serde(default)]
-    pub spent: f64,
+    settled: bool,
 }
 impl Pace {
     fn is_empty(&self) -> bool {
-        self.last.is_none() && self.timed == 0
+        self.marks.is_empty()
+    }
+    /// Takes the parts done by `time`. The time left comes from the pace of the later half
+    /// of the parts timed so far, which leaves behind the stalls of a start (reads coming
+    /// up to speed, a slab shape compiled once) as the task goes on. Several devices finish
+    /// parts in bursts with waits between, so a pace is the whole span over a run of parts,
+    /// never the gap inside a burst.
+    ///
+    /// The estimate is shown once it has settled, by the run's own steadiness: over the
+    /// latest tenth of the time it says is left, the finish it foretold moved by no more
+    /// than a third of that time (and a second, the countdown's own step). A first burst
+    /// of parts says nothing of the waits after it, and so cannot settle by itself: its
+    /// span is far shorter than the tenth of the time left it would have to hold for.
+    /// Once shown, the time stays until the foretold finish moves by twice as much.
+    fn advance(&mut self, done: u64, time: f64, total: Option<u64>) {
+        if self.marks.last().is_some_and(|(before, _)| done <= *before) {
+            return;
+        }
+        self.marks.push((done, time));
+        thin(&mut self.marks);
+        let (Some(total), [(first, began), .., _]) = (total, self.marks.as_slice()) else {
+            return;
+        };
+        let middle = first + (done - first) / 2;
+        let (from, then) = self.marks[self.marks.partition_point(|(d, _)| *d <= middle) - 1];
+        if from == done {
+            return;
+        }
+        let left = total.saturating_sub(done) as f64 * (time - then) / (done - from) as f64;
+        let stretch = left / 10.;
+        self.finishes.retain(|(at, _)| *at >= time - stretch);
+        self.finishes.push((time, time + left));
+        thin(&mut self.finishes);
+        let (low, high) = self.finishes.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(low, high), (_, finish)| (low.min(*finish), high.max(*finish)),
+        );
+        let allowed = if self.settled { 2. } else { 1. } * left / 3. + 1.;
+        self.left = Some(left);
+        self.settled = time - began >= stretch && high - low <= allowed;
     }
 }
+/// Keeps a record to at most 256 entries: every other one when it grows past, and the
+/// latest.
+fn thin<T: Copy>(entries: &mut Vec<T>) {
+    let count = entries.len();
+    if count <= 256 {
+        return;
+    }
+    let latest = entries[count - 1];
+    let mut index = 0_usize;
+    entries.retain(|_| {
+        index += 1;
+        !index.is_multiple_of(2)
+    });
+    if count.is_multiple_of(2) {
+        entries.push(latest);
+    }
+}
+/// A task's time left while it runs, once it can be told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Left {
+    /// Too few of the task's parts have come, or they came too unevenly, to tell yet.
+    Estimating,
+    /// About this many seconds.
+    About(f64),
+}
 impl TaskProgress {
-    /// Seconds left while the task runs: the parts to go at the rate the timed parts came,
-    /// once two have been timed. Several devices finish parts in bursts with waits between
-    /// (a read, a write), so only the whole span counts: the time between two parts of one
-    /// burst says nothing of the waits still to come. Setting up before the first part and a
-    /// device warming up for its first part are left out.
-    pub fn left(&self) -> Option<f64> {
-        let Pace { timed, spent, .. } = self.pace;
-        if !self.state.active() || timed < 2 {
+    /// The time left while the task runs with a known number of parts; see [`Pace`].
+    pub fn left(&self) -> Option<Left> {
+        if !self.state.active() || self.total.is_none() {
             return None;
         }
-        Some(self.total?.saturating_sub(self.done) as f64 * spent / timed as f64)
+        Some(match self.pace.left.filter(|_| self.pace.settled) {
+            Some(seconds) => Left::About(seconds),
+            None => Left::Estimating,
+        })
+    }
+    /// Times the parts once each device has made its first.
+    fn advance(&mut self, done: u64, time: f64) {
+        if done >= self.devices.len().max(1) as u64 {
+            self.pace.advance(done, time, self.total);
+        }
+    }
+    /// The least time left that any estimate over the latest stretch foretold, settled or
+    /// not: the time a run still needs at the least, as whether it will outlast a limit.
+    pub fn least_left(&self) -> Option<f64> {
+        if !self.state.active() {
+            return None;
+        }
+        let now = self.pace.marks.last()?.1;
+        let soonest = self.pace.finishes.iter().map(|(_, finish)| *finish);
+        Some(soonest.fold(f64::INFINITY, f64::min) - now)
     }
     /// Every device the task has run on: placements after the first name one each.
     fn place(&mut self, devices: &[String]) {
@@ -143,19 +224,6 @@ impl TaskProgress {
             if !self.devices.contains(device) {
                 self.devices.push(device.clone());
             }
-        }
-    }
-    /// Times the parts since the latest advance, once each device has made its first.
-    fn advance(&mut self, done: u64, time: f64) {
-        if let Some((before, then)) = self.pace.last
-            && done > before
-            && before >= self.devices.len().max(1) as u64
-        {
-            self.pace.timed += done - before;
-            self.pace.spent += (time - then).max(0.);
-        }
-        if self.pace.last.is_none_or(|(before, _)| done > before) {
-            self.pace.last = Some((done, time));
         }
     }
     pub fn fraction(&self) -> Option<f32> {
@@ -551,14 +619,21 @@ mod tests {
             "run",
             &event(json!({"event":"paused","schema":2,"task":2,"time":3.1})),
         );
-        // One advance shows no pace yet.
-        assert_eq!(progress.current().unwrap().left(), None);
+        // One advance tells nothing of the pace yet.
+        assert_eq!(progress.current().unwrap().left(), Some(Left::Estimating));
         progress.apply(
             "run",
             &event(json!({"event":"finished","schema":2,"task":2,"time":4.,"status":"done"})),
         );
         assert_eq!(progress.current().unwrap().id, 1);
         assert_eq!(progress.task("run", 2).unwrap().left(), None);
+    }
+    fn advance(progress: &mut JobProgress, done: u64, time: f64, total: u64) {
+        progress.apply(
+            "run",
+            &event(json!({"event":"advanced","schema":2,"task":1,
+            "time":time,"done":done,"total":total,"metrics":{},"eta":null})),
+        );
     }
     /// A task that spent a minute setting up before its first part (compiling) and then
     /// ran its 540 parts at an eighth of a second each has about a minute left, not the
@@ -567,49 +642,56 @@ mod tests {
     fn time_left_follows_the_pace_since_the_first_part() {
         let mut progress = JobProgress::default();
         progress.apply("run", &start(1, None, "Fourier", Some(540)));
-        let advance = |progress: &mut JobProgress, done: u64, time: f64| {
-            progress.apply(
-                "run",
-                &event(json!({"event":"advanced","schema":2,"task":1,
-                "time":time,"done":done,"total":540,"metrics":{},"eta":null})),
-            );
-        };
-        advance(&mut progress, 10, 60.);
-        advance(&mut progress, 11, 60.125);
-        assert_eq!(progress.current().unwrap().left(), None);
-        advance(&mut progress, 54, 65.5);
-        let left = progress.current().unwrap().left().unwrap();
-        assert!((left - 60.75).abs() < 1e-9, "{left}");
-    }
-    /// The first 30 of 540 Fourier parts of a full DIAD scan on four GPUs, as the worker
-    /// timed them at Diamond. The GPUs finish parts a few hundredths of a second apart, then
-    /// wait about a second for the next reads; the last part came 83.1 s after part 30, and
-    /// the result was written 0.3 s after that. Pacing by the gap inside a burst said 27 s.
-    #[test]
-    fn time_left_counts_the_waits_between_bursts_of_parts() {
-        let mut progress = JobProgress::default();
-        progress.apply("run", &start(1, None, "Fourier", Some(540)));
-        let placed = |progress: &mut JobProgress, devices: &[&str]| {
-            progress.apply(
-                "run",
-                &event(json!({"event":"placed","schema":2,"task":1,"time":0.9,"devices":devices})),
-            );
-        };
-        placed(&mut progress, &["gpu:0", "gpu:1", "gpu:2", "gpu:3"]);
-        let times = [
-            18.55, 22.40, 22.46, 22.51, 22.56, 22.62, 22.68, 22.74, 22.78, 22.83, 23.77, 23.82,
-            23.88, 23.93, 23.98, 24.03, 24.08, 24.13, 24.66, 24.71, 24.76, 24.81, 24.87, 24.92,
-            24.98, 25.18, 25.23, 26.34, 26.40, 26.45,
-        ];
-        for (part, time) in times.into_iter().enumerate() {
-            progress.apply(
-                "run",
-                &event(json!({"event":"advanced","schema":2,"task":1,
-                "time":time,"done":part + 1,"total":540,"metrics":{},"eta":null})),
-            );
+        advance(&mut progress, 10, 60., 540);
+        for done in 11..=100 {
+            advance(&mut progress, done, 60. + (done - 10) as f64 / 8., 540);
         }
-        let left = progress.current().unwrap().left().unwrap();
-        assert!((70. ..96.).contains(&left), "{left} s left; it took 83.1 s");
+        let Some(Left::About(left)) = progress.current().unwrap().left() else {
+            panic!("an even pace settles");
+        };
+        assert!((left - 55.).abs() < 1e-9, "{left}");
+    }
+    /// Two runs of the 540 Fourier parts of a full DIAD scan on four GPUs, as the worker
+    /// timed them. Parts come in bursts a few hundredths of a second apart with waits of up
+    /// to four seconds between, and the first fifty or so came slowly. Early on a count of
+    /// time left was far off (27 s with 48 s to go, then 2 min with 40 s to go), so there is
+    /// none until the estimate settles. From then on it stays within a quarter of the time
+    /// the task still took, give or take a few seconds.
+    #[test]
+    fn time_left_waits_until_the_estimate_settles() {
+        let runs: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/fourier-parts.json")).unwrap();
+        for (run, last_unsettled, settles_by) in [("rc18b", 77, 150), ("rc18", 40, 160)] {
+            let finished = runs[run]["finished"].as_f64().unwrap();
+            let mut progress = JobProgress::default();
+            progress.apply("run", &start(1, None, "Fourier", Some(540)));
+            progress.apply(
+                "run",
+                &event(json!({"event":"placed","schema":2,"task":1,"time":0.9,
+                "devices":["gpu:0","gpu:1","gpu:2","gpu:3"]})),
+            );
+            let mut first = None;
+            for (part, time) in runs[run]["parts"].as_array().unwrap().iter().enumerate() {
+                let (done, time) = (part as u64 + 1, time.as_f64().unwrap());
+                advance(&mut progress, done, time, 540);
+                match progress.current().unwrap().left().unwrap() {
+                    Left::Estimating => {
+                        assert!(first.is_none(), "{run}: estimating again at {done}");
+                        assert!(done < settles_by, "{run}: still estimating at {done}");
+                    }
+                    Left::About(left) => {
+                        let truth = finished - time;
+                        assert!(done > last_unsettled, "{run}: {left:.0} s at part {done}");
+                        assert!(
+                            (left - truth).abs() <= truth / 4. + 4.,
+                            "{run}: {left:.1} s left at part {done}; it took {truth:.1} s"
+                        );
+                        first.get_or_insert(done);
+                    }
+                }
+            }
+            assert!(first.is_some(), "{run} never settled");
+        }
     }
     #[test]
     fn official_units_sparse_alignment_samples_and_warnings_survive_reload() {

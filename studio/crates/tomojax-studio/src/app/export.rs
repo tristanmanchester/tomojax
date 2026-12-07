@@ -97,13 +97,23 @@ impl AppState {
             .find(|f| f.name == selected)
     }
 
+    /// Where the active result is to be exported, once a destination is chosen for it.
+    pub(crate) fn export_path(&self) -> Option<&std::path::Path> {
+        self.ui
+            .export_destination
+            .as_ref()
+            .filter(|(asset, _)| self.model.active_asset.as_ref() == Some(asset))
+            .map(|(_, path)| path.as_path())
+    }
+
+    /// Exports the active result to `path` once queued.
+    pub(crate) fn choose_export_path(&mut self, path: PathBuf) {
+        self.ui.export_destination = self.model.active_asset.clone().map(|asset| (asset, path));
+    }
+
     pub(super) fn export_parameters(&self) -> Result<Value, String> {
         let format = self.interchange_format().ok_or("Choose an export format")?;
-        let path = self
-            .ui
-            .export_path
-            .as_deref()
-            .ok_or("Choose a destination")?;
+        let path = self.export_path().ok_or("Choose a destination")?;
         let asset = self.model.active().ok_or("Select a result to export")?;
         let texts = self.export_texts()?;
         let mut parameters = format
@@ -215,9 +225,9 @@ impl AppState {
             .ok_or("Select a result to export")?;
         let input = self.project.as_ref().ok_or("No project")?.capture(id)?;
         let format = self.active_export_format().to_string();
-        let path = self.ui.export_path.clone().ok_or("Choose a destination")?;
+        let path = self.export_path().ok_or("Choose a destination")?.to_owned();
         self.queue_export(input, path, &format)?;
-        self.ui.export_path = None;
+        self.ui.export_destination = None;
         Ok(())
     }
     pub(super) fn queue_export(
@@ -344,7 +354,7 @@ tj.save('ramp.nxs', tj.Reconstruction(volume,geometry,'fbp',{},length_unit='mm')
             ("volume.example", "Test volume"),
         ] {
             state.ui.export_format = format.into();
-            state.ui.export_path = Some(root.join(name));
+            state.choose_export_path(root.join(name));
             state.ui.export_edits.extend([
                 ("crop/0/from".into(), rune::TextEdit::new("1")),
                 ("crop/0/to".into(), rune::TextEdit::new("31")),
@@ -416,7 +426,7 @@ for name in ['volume.tif', 'slices', 'volume.zarr', 'volume.example']:
                 serde_json::from_str(settings.to_str().unwrap()).unwrap();
             // Ask about a new destination to display a current plan after the first three commits.
             state.ui.export_format = "ImageJ TIFF".into();
-            state.ui.export_path = Some(root.join("detail.tif"));
+            state.choose_export_path(root.join("detail.tif"));
             drive(&mut state, &AppState::export_plan_current);
             state.refresh_images();
             drive(&mut state, &|s| {

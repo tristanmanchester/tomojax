@@ -598,11 +598,13 @@ fn a_running_job_that_will_outlast_its_time_limit_says_so() {
     });
     job.script = Some(script);
     job.status = JobStatus::Running;
-    // Issue 33: four minutes in, the band pass takes a minute a row: about 36 hours left.
+    // Issue 33: six minutes in, the band pass takes a minute a row: about 36 hours left.
+    // Too early for a settled count of time left, but sure to outlast the limit.
     for record in [
         json!({"event":"started","schema":2,"task":1,"time":0.,"parent":null,"name":"reconstruct","label":"Rows","total":2160,"unit":"rows"}),
         json!({"event":"advanced","schema":2,"task":1,"time":120.,"done":2,"total":2160,"metrics":{},"eta":null}),
         json!({"event":"advanced","schema":2,"task":1,"time":240.,"done":4,"total":2160,"metrics":{},"eta":null}),
+        json!({"event":"advanced","schema":2,"task":1,"time":360.,"done":6,"total":2160,"metrics":{},"eta":null}),
     ] {
         job.telemetry
             .apply("run", &serde_json::from_value(record).unwrap());
@@ -612,13 +614,13 @@ fn a_running_job_that_will_outlast_its_time_limit_says_so() {
         .over_time_limit
         .unwrap();
     assert!(
-        said.contains("About 36 h left") && said.contains("1.0 h time limit in about 56 min"),
+        said.contains("About 36 h left") && said.contains("1.0 h time limit in about 54 min"),
         "{said}"
     );
-    // Seconds left with 55 minutes to go is fine; so is a job with no time limit.
+    // Seconds left with 53 minutes to go is fine; so is a job with no time limit.
     job.telemetry.apply(
         "run",
-        &serde_json::from_value(json!({"event":"advanced","schema":2,"task":1,"time":300.,"done":2100,"total":2160,"metrics":{},"eta":null})).unwrap(),
+        &serde_json::from_value(json!({"event":"advanced","schema":2,"task":1,"time":420.,"done":2100,"total":2160,"metrics":{},"eta":null})).unwrap(),
     );
     assert_eq!(
         JobView::from_record(project, &job, false, false).over_time_limit,

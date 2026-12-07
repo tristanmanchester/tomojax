@@ -220,7 +220,9 @@ pub struct UiState {
     pub operation_menu: bool,
     pub choice_menu: Option<String>,
     pub export_format: String,
-    pub export_path: Option<std::path::PathBuf>,
+    /// Where to export, and the result it was chosen for: another result is not written
+    /// there under the first one's name.
+    pub export_destination: Option<(String, std::path::PathBuf)>,
     pub export_edits: BTreeMap<String, TextEdit>,
     pub selected_job: Option<String>,
     /// The palette's chosen row and the search it was chosen in: a new search starts at the top.
@@ -278,7 +280,7 @@ impl Default for UiState {
             operation_menu: false,
             choice_menu: None,
             export_format: "nxs".into(),
-            export_path: None,
+            export_destination: None,
             export_edits: BTreeMap::new(),
             selected_job: None,
             command_choice: Default::default(),

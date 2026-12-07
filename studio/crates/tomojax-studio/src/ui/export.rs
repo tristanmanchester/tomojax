@@ -17,9 +17,7 @@ pub(super) fn form(state: &AppState) -> Option<El> {
     let format = state.interchange_format()?;
     let mut body = col().gap(8.);
     let path = state
-        .ui
-        .export_path
-        .as_ref()
+        .export_path()
         .map(|p| p.to_string_lossy().into_owned());
     body = body.child(
         action_button(

@@ -22,7 +22,7 @@ impl AppState {
     pub(crate) fn queue_action(&self, operation: &str) -> (&'static str, bool, UiAction) {
         if matches!(operation, "save" | "export" | "export_array") {
             let format = self.active_export_format();
-            let queue = self.interchange_format().is_some() && self.ui.export_path.is_some();
+            let queue = self.interchange_format().is_some() && self.export_path().is_some();
             let ready = !self.data_offline() && !format.is_empty();
             if queue {
                 return (
@@ -294,7 +294,9 @@ fn over_time_limit(job: &Job) -> Option<String> {
     }
     let limit = f64::from(job.script.as_ref()?.resources.as_ref()?.time_minutes?) * 60.;
     let task = job.telemetry.current()?;
-    let left = task.left()?;
+    // A count still settling can be far off; the least of the recent ones warns only
+    // when even that outlasts the limit.
+    let left = task.least_left()?;
     // Task times count from when this attempt's request began running, so the latest of
     // them is how long the job has run; earlier requests are left out, which errs late.
     let ran = job

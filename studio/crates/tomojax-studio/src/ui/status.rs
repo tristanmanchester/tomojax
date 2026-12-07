@@ -11,7 +11,7 @@ pub(super) struct Work<'a> {
     /// What the cancel button stops, in its own words.
     cancel: &'static str,
     /// Whether the task's step writes the result, so its time left lasts until the result.
-    makes_the_result: bool,
+    runs_to_the_result: bool,
 }
 
 impl<'a> Work<'a> {
@@ -26,7 +26,7 @@ impl<'a> Work<'a> {
             action,
             warning: None,
             cancel: "Cancel",
-            makes_the_result: true,
+            runs_to_the_result: true,
         }
     }
 
@@ -52,8 +52,11 @@ impl<'a> Work<'a> {
             }
             line_view = line_view.child(number(task_count(task), 11., muted()));
             if let Some(eta) = task.left() {
-                line_view =
-                    line_view.child(label(left_words(eta, self.makes_the_result), 11., muted()));
+                line_view = line_view.child(label(
+                    left_words(eta, self.runs_to_the_result),
+                    11.,
+                    muted(),
+                ));
             }
         }
         if let Some(warning) = self.warning {
@@ -101,7 +104,7 @@ fn interactive(state: &AppState) -> Vec<Work<'_>> {
             action: Some(UiAction::CancelFileTask(id.into())),
             warning: None,
             cancel: "Cancel",
-            makes_the_result: true,
+            runs_to_the_result: true,
         });
     }
     let mut reads: Vec<_> = state.imaging.pending_reads().collect();
@@ -164,10 +167,10 @@ fn current_work(state: &AppState) -> Vec<Work<'_>> {
         if job.over_time_limit.is_some() {
             line.warning = Some("past its time limit");
         }
-        line.makes_the_result = known
+        line.runs_to_the_result = known
             .and_then(|j| j.script.as_ref())
             .zip(task)
-            .is_none_or(|(script, task)| script.makes_the_result(&task.request));
+            .is_none_or(|(script, task)| script.runs_to_the_result(task));
         work.push(line);
     }
     if state.ui.workspace == Workspace::Jobs {

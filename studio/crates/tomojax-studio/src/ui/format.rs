@@ -86,14 +86,14 @@ pub fn time_left(seconds: f64) -> String {
     }
 }
 
-/// Time left in a task: until the result exists when the task's step writes it, or only
-/// for this step when later steps follow, whose time is not known yet.
-pub fn left_words(seconds: f64, makes_the_result: bool) -> String {
-    let scope = if makes_the_result {
-        ""
-    } else {
-        " in this step"
+/// Time left in a task: until the result exists when the task makes it, or only for this
+/// step when later work follows, whose time is not known yet. Until the pace has settled
+/// there is no number to give.
+pub fn left_words(left: crate::progress::Left, to_the_result: bool) -> String {
+    let crate::progress::Left::About(seconds) = left else {
+        return "Estimating time left…".into();
     };
+    let scope = if to_the_result { "" } else { " in this step" };
     format!("{} left{scope}", time_left(seconds))
 }
 

@@ -5,9 +5,10 @@ use crate::project::{Job, JobStatus, script::Script};
 use crate::protocol::Progress;
 use serde_json::json;
 
-/// A run whose `request` step has made 10 of 100 parts at a second a part, after a first
-/// part that took its time; the run's script ends with the step that writes the result.
-fn running(request: &str) -> String {
+/// What Jobs and the status line say of a run whose `request` step runs a task `name` that
+/// has made `parts` of 200 parts at a second a part. The run's script ends with the step
+/// that reconstructs the result.
+fn running(request: &str, name: &str, parts: u64) -> Vec<String> {
     let (_directory, mut state) = project_state();
     let mut job = Job::new("run", json!({}), vec![]);
     job.status = JobStatus::Running;
@@ -25,13 +26,13 @@ fn running(request: &str) -> String {
             task: 1,
             time: 0.,
             parent: None,
-            name: "reconstruct".into(),
+            name: name.into(),
             label: "fbp".into(),
-            total: Some(100),
+            total: Some(200),
             unit: "slabs".into(),
         },
     );
-    for done in 1..=10 {
+    for done in 1..=parts {
         job.telemetry.apply(
             request,
             &Progress::Advanced {
@@ -39,7 +40,7 @@ fn running(request: &str) -> String {
                 task: 1,
                 time: 5. + done as f64,
                 done,
-                total: Some(100),
+                total: Some(200),
                 eta: None,
                 metrics: Default::default(),
             },
@@ -61,21 +62,46 @@ fn running(request: &str) -> String {
         .elements()
         .iter()
         .filter_map(|element| element.text.clone())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
-/// Ninety parts to go at a second each. Only the step that writes the result counts down to
-/// the result; an earlier step's time leaves out the steps after it, and says so.
+/// The lines in Jobs and the status line that tell the time left.
+fn lefts(texts: &[String]) -> Vec<&String> {
+    let lefts: Vec<_> = texts.iter().filter(|t| t.contains(" left")).collect();
+    assert!(lefts.len() >= 2, "the job and the status line: {texts:?}");
+    lefts
+}
+
+/// 160 parts to go at a second each. Only the reconstruction that makes the result counts
+/// down to the result, in Jobs and in the status line alike. A step before it, or a task
+/// inside that step before the reconstruction (holding the corrected projections before
+/// FISTA), leaves later work out of its time, and says so.
 #[test]
 fn time_left_says_whether_it_lasts_until_the_result() {
-    let last = running("j.result");
-    assert!(
-        last.contains("2 min left") && !last.contains("left in this step"),
-        "{last}"
-    );
-    let earlier = running("j.correct");
-    assert!(earlier.contains("2 min left in this step"), "{earlier}");
+    let last = running("j.result", "reconstruct", 40);
+    for line in lefts(&last) {
+        assert!(
+            line.contains("3 min left") && !line.contains("in this step"),
+            "{line}"
+        );
+    }
+    for (request, name) in [
+        ("j.correct", "fit_flat_weights"),
+        ("j.result", "hold_corrected_projections"),
+    ] {
+        for line in lefts(&running(request, name, 40)) {
+            assert!(line.contains("3 min left in this step"), "{name}: {line}");
+        }
+    }
+}
+
+/// Ten parts in, the pace has not settled: both places say so instead of giving a number.
+#[test]
+fn time_left_waits_for_the_pace_to_settle() {
+    let early = running("j.result", "reconstruct", 10);
+    let estimating = early.iter().filter(|t| t.contains("Estimating time left…"));
+    assert!(estimating.count() >= 2, "{early:?}");
+    assert!(!early.iter().any(|t| t.contains("min left")), "{early:?}");
 }
 
 /// One run has finished with its last slices still shown, and the next has started. The
@@ -161,7 +187,7 @@ fn an_export_queues_without_a_session() {
     state.ui.workspace = Workspace::Explore;
     state.ui.inspector_open = true;
     state.ui.export_format = "OME-TIFF".into();
-    state.ui.export_path = Some(temp.path().join("specimen.ome.tif"));
+    state.choose_export_path(temp.path().join("specimen.ome.tif"));
     assert!(!state.model.backend.ready);
     state.poll();
     assert_eq!(
@@ -183,5 +209,36 @@ fn an_export_queues_without_a_session() {
             .map(|j| j.operation.as_str())
             .collect::<Vec<_>>(),
         ["export"]
+    );
+}
+
+/// A destination chosen to export one result is not where a second result goes: choosing
+/// the second asks for its own, named after it, rather than queueing it under the first
+/// one's file name.
+#[test]
+fn each_result_exports_under_its_own_name() {
+    use super::tests::{find, viewing_state};
+    let (temp, mut state) = viewing_state();
+    let first = state.model.active_asset.clone().unwrap();
+    let mut second = state.model.assets[0].clone();
+    second.id = "joint-fbp".into();
+    second.name = "Joint FBP".into();
+    state.model.assets.push(second);
+    state.ui.workspace = Workspace::Explore;
+    state.ui.inspector_open = true;
+    state.ui.export_format = "OME-TIFF".into();
+    state.choose_export_path(temp.path().join("FISTA five-slice trial.ome.tif"));
+    state.model.active_asset = Some("joint-fbp".into());
+    assert_eq!(state.export_path(), None);
+    let rt = runtime(state, (1600., 1000.));
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(!texts.iter().any(|t| t.contains("FISTA")), "{texts:?}");
+    find(&rt, "export-path");
+    assert_eq!(rt.state.queue_action("export").0, "Choose destination…");
+    let mut state = rt.state;
+    state.model.active_asset = Some(first);
+    assert!(
+        state.export_path().is_some(),
+        "the first result keeps its own"
     );
 }
