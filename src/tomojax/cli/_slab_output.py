@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager, ExitStack
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -32,7 +33,9 @@ def write_volume(
     from tomojax._workflow.operations import reconstruct_resolved
 
     scan, grid = work.scan, work.output_grid
-    record = record_of(scan, grid=grid, include_projections=False)
+    # The corrections are recorded once the reconstruction has measured the rows it reads;
+    # recording them first would measure the calibration of the whole detector.
+    record = record_of(replace(scan, corrections=()), grid=grid, include_projections=False)
     record.geometry_metadata.pop("volume_role", None)
     record.geometry_metadata["reconstruction_method"] = work.method
     metadata = record.to_nxtomo_metadata()

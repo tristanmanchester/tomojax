@@ -390,6 +390,24 @@ def test_a_slab_of_a_raw_scan_reads_and_calibrates_its_rows_once(
     assert readers == [(VIEWS, 100, COLS)]
 
 
+def test_the_command_line_records_the_calibration_its_band_was_corrected_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _tall_raw_scan(tmp_path / "raw.nxs")
+    scan = tj.load(raw)
+    out = np.lib.format.open_memmap(tmp_path / "slab.npy", "w+", np.float32, (100, COLS, COLS))
+    tj.reconstruct(scan, "fbp", slices=slice(200, 300), out=out)
+    fitted = _counted_fits(monkeypatch)
+    volume = tmp_path / "band.nxs"
+    argv = ["reconstruct", str(raw), "-o", str(volume), "--method", "fbp", "--slices", "200:300"]
+    assert main([*argv, "--progress", "none"]) == 0
+    assert fitted == [(200, 300)]
+    np.testing.assert_allclose(tj.load_reconstruction(volume).volume, out, atol=1e-6)
+    with h5py.File(volume) as f:
+        record = json.loads(f["entry/record"][()])
+    assert record["geometry"]["meta"]["corrections"] == [c.to_dict() for c in scan.corrections]
+
+
 def test_the_command_line_chooses_the_blend_and_the_saved_scan_records_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

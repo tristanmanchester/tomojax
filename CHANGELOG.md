@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `tomojax reconstruct -o volume.nxs`, and Studio and agent runs that save a NeXus volume, no longer measure the flat-field calibration of the whole detector before reconstructing. A band is calibrated from its own rows, as `tj.reconstruct` does, and the saved corrections record describes the calibration the reconstruction used.
+
 ## 1.0.0rc19 (2026-12-07)
 
 - Full-volume FBP of a raw scan starts sooner and keeps every GPU busy. Slabs of at most 8 slices stream through two workers per GPU, each slab fits its cylinder exterior from its own rows, and several GPUs take the next slab as each finishes. On Diamond K11 scan 52544 (8,000 views of 2,160 × 2,560), the whole volume takes 61 s instead of 94 s on one Blackwell GPU, 28 s instead of 42 s on eight, and 68 s instead of 131 s on four V100S.
