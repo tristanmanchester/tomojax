@@ -3722,7 +3722,7 @@ wheels = [
 
 [[package]]
 name = "tomojax"
-version = "1.0.0rc17"
+version = "1.0.0rc18"
 source = { editable = "." }
 dependencies = [
     { name = "h5py" },
