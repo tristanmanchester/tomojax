@@ -150,8 +150,9 @@ def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     if len(devices) < 2:
         pytest.skip("requires two devices")
     scan = _parallel(rows=1, width=32, views=48)
-    # Accumulate the same view blocks sequentially on one CPU and in parallel
-    # on two. Regrouping a float32 transpose perturbs the fifth CGLS direction.
+    # Accumulate the same view blocks sequentially on one device and in parallel
+    # on two. Regrouping a float32 transpose perturbs the fifth CGLS direction by
+    # up to 0.2% of the image contrast on a GPU.
     from tomojax.recon import CGLSConfig, FISTAConfig
 
     config = (
@@ -163,7 +164,9 @@ def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     shared = tj.reconstruct(scan, method, devices=devices[:2], config=config)
     assert shared.info["truncation"] == single.info["truncation"]
     assert shared.info["truncation"]["outside_grid"] > 0
-    np.testing.assert_allclose(shared.volume, single.volume, rtol=1e-4, atol=1e-5)
+    single_volume = np.asarray(single.volume)
+    contrast = np.ptp(single_volume)
+    np.testing.assert_allclose(shared.volume, single_volume, rtol=0, atol=5e-3 * contrast)
 
 
 @pytest.mark.parametrize("method", ["cgls", "sirt", "mlem"])
