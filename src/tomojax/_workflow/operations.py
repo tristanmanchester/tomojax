@@ -636,9 +636,10 @@ def reconstruct(
     that exterior onto the measured rays, TomoJAX
     averages the exterior attenuation in-plane at the angular resolution set by
     the fitted view spacing, preventing coarse-fit lattice artifacts on
-    few-view scans. CGLS, SIRT, FISTA, and SPDHG subtract that estimate once
-    before the fine solve; MLEM adds its nonnegative estimate to the predicted
-    counts in each update. The scan keeps its original measurements, and an FBP
+    few-view scans. CGLS, SIRT, FISTA, and SPDHG subtract only that calibrated
+    exterior estimate once before the fine solve, leaving interior material to
+    the fine solver; MLEM adds its nonnegative estimate to the predicted counts
+    in each update. The scan keeps its original measurements, and an FBP
     or FDK warm start uses the same ``exterior`` setting. Set
     ``exterior="zero"`` in any method's configuration class to assume zero
     beyond the detector and fit the original measurements directly.
@@ -966,7 +967,11 @@ def align(
     joint solver, fitting an image and the selected parameters together across
     parallel, laminography and cone-beam scans. Axial parallel joint fits that
     include ``"center"`` initialize from the measured center. Existing poses
-    are preserved and the fitted correction is composed with them. On densely
+    are preserved and the fitted correction is composed with them. On full-turn
+    laminography scans, the joint fit sizes its working grid from the
+    specimen's depth measured from texture and from where opposite views line
+    up, keeping wide meshes, plates, and smooth deep material such as bubble
+    walls inside the fit. On densely
     sampled scans, the joint fit builds its working image from a subset of
     views spaced along each arc so projected motion stays within about one
     working detector pixel, measures neighbor shifts directly, accounts for

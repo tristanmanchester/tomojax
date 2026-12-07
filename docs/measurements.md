@@ -135,8 +135,8 @@ Checkpointing (`checkpoint=DIR`) a 64-row CGLS run on one V100S adds 1.6% wall t
 | Parallel twin, translations + rotations | V100S | 1488 | 4.0 → 0.93 px RMS |
 | Laminography twin, tilt + translations | Blackwell | 145 | 10 → 0.48 px RMS; tilt 34.50° vs 34.5° |
 | Cone twin, translations + rotations | Blackwell | 139 | 3.7 → 0.62 px RMS |
-| K11 `54013` ruby sphere, `fit=("center", "tilt")` | V100S | 783 | Within 0.14° and 0.29 px of sphere track |
-| FIPS Walnut 1, 3 orbits, `fit="translations"` | Blackwell | 140 | Heights −0.385, −0.753 mm vs −0.397, −0.794 mm |
+| K11 `54013` ruby sphere, center + tilt | V100S | 783 | Within 0.14° and 0.29 px of sphere track |
+| FIPS Walnut 1, 3 orbits, translations | Blackwell | 140 | Heights −0.385, −0.753 mm vs −0.397, −0.794 mm |
 
 On Walnut 1, alignment lowers FDK support error from 0.26 to 0.11, matching the authors' geometry. Across all 42 FIPS walnuts, median orbit-height disagreement is under a fifth of a voxel.
 
@@ -145,6 +145,7 @@ On Walnut 1, alignment lowers FDK support error from 0.26 to 0.11, matching the 
 ![Each orbit's height relative to orbit 1, recovered by tj.align, against the authors' correction](images/walnut_alignment_heights.png)
 
 - On a real 8,000-view scan, a Studio joint fit finishes in under 7 minutes by fitting the working image on a subset of views spaced within about one working detector pixel, measuring neighbor shifts directly, and updating every view's pose across the allocated GPUs.
+- **Laminography tilt and damped pose fits:** across 24 synthetic laminography tilt cases (beads, plate, inclined, and truncated specimens at 1% and 5% noise, starting up to 2° from the true tilt), every fit lands within 0.058° of the true tilt. On Diamond K11 scan `54013` (a ruby sphere beside a large bubble), a free tilt fit lands at −35.17° for an instrument value of −35.2°; on K11 `67208` (a TEM grid), free tilt lands at 34.89°. On synthetic scans of a truncated specimen in smooth haze and a specimen with a rig crossing the beam, pose error is 2.54 px RMS (3.86 px worst) and 0.75 px RMS (5.91 px worst).
 - **Crossing shadows:** on densely sampled scans, the joint fit accounts for column-wide attenuation changes shared across distant detector rows so a rig crossing the beam does not pull horizontal translations. On sparser scans, crossing attenuation can still pull poses; `result.info["disturbed_views"]` flags those views and `AlignConfig(exclude_views=...)` omits them from the fit.
 - **Axial rotations:** per-view rotations are weakly determined on axial parallel scans, worsening 5 of 13 synthetic scans and raising held-out error by 2% on a real 8,000-view parallel scan.
 
@@ -161,7 +162,7 @@ On a corrected synthetic scan the size of a DIAD scan (8,000 views of 2,160 × 2
 | Correction | Measured effect | Cost and limit |
 | --- | --- | --- |
 | Analytic cylinder continuation | On truncated phantoms, offset 4–99% → 0.1–6%, rim 60–1024% → 0.3–6%. Cropped Walnut 1 FDK rim: 548% → 23% | Negligible on V100S, up to 5% on Blackwell. Non-cylindrical exteriors keep partial cupping |
-| Iterative cylinder exterior | On 16-row DIAD bands reconstructed from 1,000 views, fitting the exterior reduced SPDHG-TV error against all-view FBP from 0.240 to 0.159 on scan 52567 and from 0.733 to 0.405 on 52579 (central slice, NRMSE inside 90% of the field radius) | Gaussian solvers subtract the exterior estimate once per fit. On scan 52567, each subsequent SIRT update took about 0.53 s on V100S and 0.125 s on Blackwell with either exterior setting. MLEM includes the estimate in each Poisson update |
+| Iterative cylinder exterior | On 16-row DIAD bands reconstructed from 1,000 views, fitting the exterior reduced SPDHG-TV error against all-view FBP from 0.240 to 0.159 on scan 52567 and from 0.733 to 0.405 on 52579 (central slice, NRMSE inside 90% of the field radius). On three-orbit FIPS Walnut 1, 10-iteration CGLS reaches 0.067 relative error against the authors' reference (0.037 inside the walnut); on a truncated cone-beam phantom, CGLS error inside the field is 0.041 | Gaussian solvers subtract only the calibrated exterior once per fit and reuse the coarse fit across later solves of the same pixels and geometry in the session (on three-orbit Walnut 1 on one Blackwell GPU, 4.5 s on the first solve and 2.2 s on later ones). On scan 52567, each subsequent SIRT update took about 0.53 s on V100S and 0.125 s on Blackwell with either exterior setting. MLEM includes the nonnegative estimate in each Poisson update |
 | Bracketing flat fields (`flat_weights="views"`) | Halves RMS error on stage-shadowed DIAD flats while leaving clean scans unchanged. Beat position interpolation in 618 of 1,056 fault simulations (355 ties, 83 losses) | Adds ~2 s on an 8,000-view DIAD scan. Worst loss (0.34 SD) occurs under broad shadows with little open beam |
 | Ring correction (`Rings()`) | Halves median fine-ring RMS on DIAD half-turns (0.29 → 0.13) and I13 full-turns (0.27 → 0.14). Alters off-axis structure far less than Algotom 1.7 | Adds ~10 s (half turn) or ~20 s (full turn) on V100S, 15 MiB VRAM. Swirls remain; features within 15 px of the axis are ambiguous with detector offsets |
 
@@ -181,12 +182,12 @@ Across ten full runs the ring fit took 23–70 s, depending on how much of the f
 
 | Correction of `k11-52567` | Time (s) |
 | --- | ---: |
-| `Frames.corrected(Rings())` | 102.7 |
-| The Studio job's `open` and `run correct` lines through `tomojax serve` | 111 |
-| `tomojax correct --rings -o scan.nxs`: correction, then saving 177 GB | 124 + 38 |
-| Flat, dark and log only | 80 |
-| `Rings()` with `binning=2` | 114 |
-| `Zingers(), Rings()` | 139 |
-| `Rings(), RejectViews()` | 295 |
+| Ring correction in Python | 102.7 |
+| Ring correction through Studio's worker | 111 |
+| Ring correction on the CLI, then saving 177 GB | 124 + 38 |
+| Flat, dark, and log only | 80 |
+| Ring correction with 2×2 binning | 114 |
+| Zinger and ring correction | 139 |
+| Ring correction and view rejection | 295 |
 
 `RejectViews` needs every corrected view before it can choose, so with it the corrected stack is written first; the ring fit, the ring inversion, the selection statistic and the copy of the kept views each read it back. The corrected values match the earlier code bit for bit on rows 1000–1015 with `Rings()`, `Rings(views=None)`, `Zingers(), Rings()` and no steps, and in the file `tomojax correct` writes.

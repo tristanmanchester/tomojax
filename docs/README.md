@@ -47,7 +47,7 @@ Median seconds of three fresh worker launches reconstructing a full Diamond K11 
 
 ## Python reference and modules
 
-Run `just docs` from a development checkout to build the Sphinx API reference at `.artifacts/docs/index.html` from the NumPy-style docstrings, and `just docstrings` to validate parameter coverage.
+Run `just docs` from a development checkout to build the Sphinx API reference at `.artifacts/docs/index.html` and generate the site's API pages from the NumPy-style docstrings, and `just docstrings` to validate parameter coverage.
 
 Import through public package roots or their `.api` facades; modules starting with `_` and `tomojax.core` are internal.
 

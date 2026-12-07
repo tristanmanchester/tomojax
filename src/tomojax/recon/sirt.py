@@ -87,10 +87,10 @@ class SIRTConfig:
         Model for material beyond the detector in tj.reconstruct.
         "cylinder" estimates the exterior contribution from
         a coarse fit to cylinder-continued detector rows (reused by later solves
-        of the same pixels and geometry in the session) and subtracts it before
-        the solve; "zero" fits the measured data directly. An analytic warm start
-        uses the same setting. Direct sirt() calls fit supplied data as given.
-        Default is 'cylinder'.
+        of the same pixels and geometry in the session) and subtracts only that
+        calibrated exterior before the solve; "zero" fits the measured data
+        directly. An analytic warm start uses the same setting. Direct sirt()
+        calls fit supplied data as given. Default is 'cylinder'.
     iterations : int, optional
         Number of complete sweeps. None stops a full-data solve at the estimated
         projection discrepancy or 50 sweeps. Ordered subsets use 50 sweeps.

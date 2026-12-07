@@ -259,8 +259,10 @@ projecting it onto the measured rays, TomoJAX averages the exterior attenuation
 at the in-plane resolution set by the spacing of the fitted views. Material
 moves only between exterior cells in the same plane, preserving their total
 attenuation. CGLS, SIRT, FISTA, and SPDHG
-subtract this background from private measurements. MLEM includes the
-nonnegative background in its Poisson mean; its subset update uses the share of
+subtract only this calibrated exterior projection from private measurements,
+leaving material inside the grid to the fine solver (joint alignment separately
+removes the coarse residual its working volume does not explain). MLEM includes
+the nonnegative background in its Poisson mean; its subset update uses the share of
 that mean produced inside the grid to minimize a separable likelihood bound.
 Both treatments keep the measured scan and the matched projector pair, and an
 FBP or FDK warm start uses the same `exterior` setting. In `info["truncation"]`,

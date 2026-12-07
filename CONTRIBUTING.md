@@ -31,7 +31,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
 | `just test-cov` | The same tests with branch coverage |
 | `just docstrings` | Validate NumPy-style public API docstrings |
-| `just docs` | Build the Python reference HTML into `.artifacts/docs/` |
+| `just docs` | Build the Python reference HTML into `.artifacts/docs/` and generate the site's API pages |
 | `just site` | Sync Markdown guides, generate API pages with `griffe`, and build `tomojax.dev` in `site/`. The Site workflow runs the same steps and deploys on a push to `main` that changes a guide, an image, the package source or `site/` |
 | `just typecheck` | Run `ty check` on `src/tomojax/` and `tools/`, failing on any warning |
 | `just imports` | Check dependency layers, cross-module private-name imports, and public-import guardrails |
@@ -90,7 +90,7 @@ After an intentional change (or when a ratchet drops), run `just guardrails` and
 
 ## Documentation and figures
 
-Write public API docstrings in NumPy style with `Parameters`, `Returns` (or `Yields`), and `Raises` sections, stating array shapes, coordinate frames, and units at boundaries. Include short `Examples` on main workflow entry points. Run `just docstrings` to validate coverage and `just docs` to build the HTML reference.
+Write public API docstrings in NumPy style with `Parameters`, `Returns` (or `Yields`), and `Raises` sections, stating array shapes, coordinate frames, and units at boundaries. Include short `Examples` on main workflow entry points. Run `just docstrings` to validate coverage and `just docs` to build the HTML reference and generate the site's API pages.
 
 Keep user guides in `docs/` (using US English consistently across code, CLI, schemas, and prose) and module-level interfaces in each package's `README.md`. Check commands against the actual CLI and public API.
 
