@@ -8,7 +8,11 @@ import pytest
 import tomojax as tj
 
 # check-public-imports: allow-private
-from tomojax.alignment._joint._projection import filtered_precision, residual_filter
+from tomojax.alignment._joint._projection import (
+    RESIDUAL_NOISE_GAIN,
+    filtered_precision,
+    residual_filter,
+)
 from tomojax.geometry import stack_view_poses
 
 
@@ -21,6 +25,14 @@ def test_the_filter_is_its_own_transpose():
         left = float(jnp.vdot(residual_filter(a), b))
         right = float(jnp.vdot(a, residual_filter(b)))
     assert left == pytest.approx(right, rel=1e-12)
+
+
+def test_the_noise_gain_is_the_variance_the_filter_leaves_of_pixel_noise():
+    # The step damping compares the filtered residual's noise with the signal, so
+    # the gain must be what K does to independent pixel noise away from the edges.
+    noise = np.random.default_rng(2).standard_normal((16, 200, 200))
+    filtered = residual_filter(noise)[:, 1:-1, 1:-1]
+    assert np.var(filtered) / np.var(noise) == pytest.approx(RESIDUAL_NOISE_GAIN, rel=0.02)
 
 
 def test_the_filter_gives_the_same_on_the_host_as_on_the_device():
