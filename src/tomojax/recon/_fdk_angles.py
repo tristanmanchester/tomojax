@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from tomojax.core.geometry.cone import ConeGeometry, cone_parts
+from tomojax.core.geometry.views import host_view_poses
 from tomojax.geometry.coverage import group_repeats, ordered_arc, reliability
 
 from ._detector_rows import DetectorRows
@@ -61,7 +62,9 @@ def grouped_angles(geometry: Geometry, n_views: int) -> Grouped:
     parts = cone_parts(geometry)
     if parts is None:
         raise ValueError("FDK needs a cone-beam trajectory")
-    poses = np.asarray([geometry.pose_matrix(i) for i in range(n_views)], np.float64)
+    poses = host_view_poses(geometry, n_views, dtype=np.float64)
+    if poses is None:
+        poses = np.asarray([geometry.pose_matrix(i) for i in range(n_views)], np.float64)
     azimuth = np.empty(n_views)
     start = 0
     for count, beam, _ in parts:
