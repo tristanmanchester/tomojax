@@ -53,6 +53,11 @@ if TYPE_CHECKING:
     from .types import DataTerm
 
 
+# A streamed step's gradient, gamma, restart, roundoff, discrepancy margin and
+# whether the gradient awaits verification.
+type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array | None, jax.Array]
+
+
 def _verification(
     state: CGLSState,
     x: jax.Array,
@@ -459,9 +464,8 @@ def _solve_streamed(
             margin = margin - alpha * state.gamma
             verify |= margin <= 0
 
-        def recompute(
-            recurrence: jax.Array,
-        ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array | None]:
+        def recompute(carry: _Verifying) -> _Verifying:
+            recurrence, _, _, roundoff, margin, _ = carry
             data_gradient, cancellation, energy = exact(x, key)
             exact_gradient = data_gradient - penalty(x)
             cancellation = cancellation + damp2 * jnp.abs(x)
@@ -483,14 +487,16 @@ def _solve_streamed(
                 exact_gamma,
                 restart,
                 roundoff | stalled,
-                None if target is None else energy - target,
+                margin if target is None else energy - target,
+                jnp.bool_(False),
             )
 
-        gradient, gamma_new, restart, roundoff, margin = jax.lax.cond(
-            verify,
+        # A loop taken at most once replaces the recurrence in place: a conditional
+        # would hold the recurrence and its replacement in separate volumes.
+        gradient, gamma_new, restart, roundoff, margin, _ = jax.lax.while_loop(
+            lambda carry: carry[-1],
             recompute,
-            lambda recurrence: (recurrence, gamma_new, jnp.bool_(False), roundoff, margin),
-            gradient,
+            (gradient, gamma_new, jnp.bool_(False), roundoff, margin, verify),
         )
         valid &= jnp.isfinite(gamma_new)
         return state.advanced(

@@ -612,10 +612,11 @@ def needs_volume_sweeps(
     grid: Grid, cfg: CGLSConfig | SIRTConfig | MLEMConfig, free: int | None
 ) -> bool:
     """Apply the CUDA solver's volume budget to a fixed free-memory sample."""
-    from .cgls import CGLSConfig
     from .sirt import SIRTConfig
 
-    volumes = 6 if isinstance(cfg, CGLSConfig) else 5
+    # CGLS streams the data, holding the iterate, normal residual and direction,
+    # and for a verification the exact gradient and its cancellation bound.
+    volumes = 5
     if isinstance(cfg, SIRTConfig):
         volumes += 2 * cfg.accelerated
     return free is not None and volumes * 4 * grid.nx * grid.ny * grid.nz > 0.85 * free

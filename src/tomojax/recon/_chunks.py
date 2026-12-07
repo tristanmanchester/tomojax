@@ -10,6 +10,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Protocol
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from tomojax import progress
@@ -118,18 +119,39 @@ def run_chunks[S](
     return state
 
 
+def _claim_working_memory(compiled: jax.stages.Compiled) -> None:
+    """Grow each GPU's pool by one region holding all of ``compiled``'s new buffers.
+
+    XLA grows a GPU pool region by region, each at least double the last, and
+    no buffer spans two regions. A program allocating a volume and then a larger
+    workspace gets a region sized for the volume, then fails to fit the
+    workspace in what remains below the pool's ceiling, though most of that
+    space is free. One block of the program's total takes one region instead.
+    """
+    stats = compiled.memory_analysis()
+    if stats is None:
+        return
+    need = stats.temp_size_in_bytes + stats.output_size_in_bytes - stats.alias_size_in_bytes
+    devices = {d for s in jax.tree.leaves(compiled.output_shardings) for d in s.device_set}
+    for device in devices:
+        free = (device.memory_stats() or {}).get("largest_free_block_bytes")
+        if device.platform == "gpu" and free is not None and need > free:
+            jnp.empty(need, jnp.uint8, device=device).delete()
+
+
 class Chunked[R]:
     """Fuse all phases when unwatched. Watched or checkpointed solves materialize chunk state."""
 
     def __init__(self, program: Callable[..., R], *, static_argnames: tuple[str, ...]) -> None:
         self.program = program
-        self.unwatched: Callable[..., R] = jax.jit(
+        self.unwatched = jax.jit(
             partial(program, drive=partial(run_chunks, task=None)), static_argnames=static_argnames
         )
 
     def __call__(self, *args: object, **kwargs: object) -> R:
         task = progress.for_unit("iterations")
         if task is None and not checkpoint.active():
+            _claim_working_memory(self.unwatched.lower(*args, **kwargs).compile())
             return self.unwatched(*args, **kwargs)
         progress.check_canceled()
         with ExitStack() as setup, checkpoint.loop() as saves:
