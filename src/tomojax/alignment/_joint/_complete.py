@@ -22,6 +22,7 @@ from . import _common
 from ._operators import Operators
 from ._parameters import Parameters
 from ._refine import Profile, ViewObjective
+from ._robust import BIWEIGHT
 from ._schur import batch_split
 from ._stacks import Stack, level_stacks, temporaries, transient_reserve
 
@@ -89,7 +90,7 @@ class _Panels:
                 masked=precision is not None,
             )
             self.x = place_arrays(x, device)
-            self.loss = ViewObjective(o, Profile())
+            self.loss = ViewObjective(o, Profile(), BIWEIGHT)
             self.metrics = jit(o.view_metrics)
             specs = o.stack_specs(precision)
             q = jax.ShapeDtypeStruct((o.padded_n, o.dofs), np.float32)
@@ -231,7 +232,9 @@ def complete(
     Each view is compared with the image as the joint fit compared its nodes: less
     the view's weighted offset and row ramp. The image was fitted to that
     comparison, so a narrower one, such as the refinement's edge filter, would
-    weigh the fine detail the image resolves least.
+    weigh the fine detail the image resolves least. Residuals are weighed by
+    Tukey's biweight, which gives none to what the image cannot explain at all,
+    such as a rig crossing views the image was not fitted on.
 
     Only the small scores and information matrices cross devices. The motion
     prior and gauge act on the original acquisition, across device boundaries.

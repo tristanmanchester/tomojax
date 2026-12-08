@@ -29,8 +29,9 @@ from tomojax.core.registration import planes
 from tomojax.wire.metrics import Metric
 
 from . import _common, _stacks, _tv as tv
-from ._operators import profiled_residual, robust_value
+from ._operators import profiled_residual
 from ._passes import DetectorPasses, line_search as _line_search
+from ._robust import robust_value
 from ._schur import ImageSolve, SchurOperands
 from ._stacks import Stack, into_buffer, level_stacks, temporaries, transient_reserve, unplaced
 from ._visibility import visibility_gradient
@@ -327,7 +328,6 @@ class _Level:
             moments: jax.Array,
         ) -> jax.Array:
             def batch(total: jax.Array, z: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, None]:
-                # The robust value is a sum over views, one batch at a time.
                 i, valid = z
                 rb, sb, swb = residual.read(i), step.read(i), sw.read(i)
                 wb = ops.batch_precision(None if w is None else w.read(i), valid)

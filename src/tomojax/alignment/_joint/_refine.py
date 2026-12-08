@@ -25,14 +25,9 @@ from tomojax.alignment._config import AlignConfig
 from tomojax.core import checkpoint
 from tomojax.core.robust import MAD_TO_SD
 
-from ._operators import (
-    column_gram,
-    column_score,
-    profiled_residual,
-    robust_batch,
-    robust_value,
-)
+from ._operators import column_gram, column_score, profiled_residual
 from ._passes import DetectorPasses
+from ._robust import LOG_TAIL, RobustLoss
 from ._stacks import Stack, level_stacks, temporaries, transient_reserve, unplaced
 
 if TYPE_CHECKING:
@@ -214,9 +209,12 @@ def edge_filter(ops: Operators, smoothing: float) -> EdgeFilter:
 class ViewObjective:
     """Batch-wise compared residuals and columns; only per-view summaries survive."""
 
-    def __init__(self, ops: Operators, comparison: _Comparison) -> None:
+    def __init__(
+        self, ops: Operators, comparison: _Comparison, robust: RobustLoss = LOG_TAIL
+    ) -> None:
         self.ops = ops
         self.filter = comparison
+        self.robust = robust
         self.stats = jax.jit(self._stats)
         self.value = jax.jit(self._value)
         self.consistency = jax.jit(self._consistency)
@@ -263,8 +261,8 @@ class ViewObjective:
                 nominal, qb, valid, x, precision=w, scales=scales, frames=frames, z_fast=o.z_fast
             )
             r = h.forward(raw[:, 0] - yy, w)
-            res, _, jw = robust_batch(r, h.forward(raw[:, 1:], w[:, None]), w, delta)
-            return column_score(jw, res), column_gram(jw), robust_value(r, w, delta)
+            res, _, jw = self.robust.batch(r, h.forward(raw[:, 1:], w[:, None]), w, delta)
+            return column_score(jw, res), column_gram(jw), self.robust.value(r, w, delta)
 
         g, gram, energy = jax.lax.map(step, self._batches(q))
         n, k = o.n, g.shape[-1]
@@ -287,7 +285,7 @@ class ViewObjective:
         def step(total: jax.Array, z: IndexedViewBatch) -> tuple[jax.Array, None]:
             inputs = self._z(z, y, precision)
             w = self.ops.batch_precision(inputs[-1], inputs[2])
-            return total + robust_value(self._residual(inputs, x), w, delta), None
+            return total + self.robust.value(self._residual(inputs, x), w, delta), None
 
         return jax.lax.scan(step, jnp.asarray(0.0, jnp.float64), self._batches(q))[0]
 
