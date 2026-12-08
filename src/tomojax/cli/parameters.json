@@ -3346,7 +3346,7 @@
             }
           ],
           "default": null,
-          "description": "None selects the axial center search when applicable and the joint fit otherwise.",
+          "description": "None measures fit=\"center\" directly on unposed, unrolled, well-sampled axial parallel scans and runs the joint fit otherwise. \"joint\" fits the image with the geometry, on any geometry and for any combination of parameters.",
           "x-choices": [
             "joint",
             "opposite-views"

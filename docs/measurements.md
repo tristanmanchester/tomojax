@@ -153,7 +153,7 @@ On Walnut 1, alignment lowers FDK support error from 0.26 to 0.11, matching the 
 
 ### Axial rotation center
 
-Direct `tj.align(scan, fit="center")` on unposed axial parallel half-turns recovers the axis under severe detector defects. Across 80 low-contrast 512-column scans with rings, streaks, and flat drift, its median error was 0.32 px (worst 2.4 px). Seeded joint fitting had 3.0 px median error, and opposite-views registration had 104 px. On 22 real DIAD specimen bands, direct centering agreed with opposite-views registration to 0.020 px median.
+Direct `tj.align(scan, fit="center")` on unposed axial parallel half-turns recovers the axis under severe detector defects. Across 80 low-contrast 512-column scans with rings, streaks, and flat drift, its median error was 0.32 px (worst 2.4 px). Seeded joint fitting had 3.3 px median error (19 of 80 within 1 px, against 71 for the direct fit), and opposite-views registration had 104 px. On 120 held-out synthetic scans and 96 crops of real DIAD and I13 scans, the joint fit was further from the axis than the direct fit in 106 cases and closer in 22, by at most 1.2 px. On 22 real DIAD specimen bands, direct centering agreed with opposite-views registration to 0.020 px median.
 
 On a corrected synthetic scan the size of a DIAD scan (8,000 views of 2,160 × 2,560 pixels, `bench/synthetic_scan.py`), the fit takes 3.5 s in a fresh process and 1.3 s after the first, on a node with one V100S and 10 cores. Correcting that scan from its raw file first takes 110 s.
 

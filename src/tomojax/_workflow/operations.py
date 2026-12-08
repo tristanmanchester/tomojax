@@ -1041,7 +1041,9 @@ def align(
         The part of the scan's grid to fit on, in place of ``grid``, as for
         :func:`reconstruct`.
     method : {"joint", "opposite-views"} or None, optional
-        None selects the axial center search when applicable and the joint fit otherwise.
+        None measures ``fit="center"`` directly on unposed, unrolled, well-sampled
+        axial parallel scans and runs the joint fit otherwise. "joint" fits the image
+        with the geometry, on any geometry and for any combination of parameters.
     motion : {"independent", "smooth"} or None, optional
         Whether each view moves independently of its neighbors (the default) or the
         motion is smooth drift with occasional slips, for a steady stage (see
