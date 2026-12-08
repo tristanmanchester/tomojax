@@ -111,6 +111,7 @@ pub fn summary(data: &Value) -> Option<String> {
         data["termination"].as_str(),
     ) {
         let stop = match reason {
+            "held_out_prediction" => "stopped where held-out views were predicted best",
             "projection_discrepancy" => "stopped at the estimated projection discrepancy",
             "noise_score" => "stopped at the estimated noise level",
             "objective_tolerance" => "stopped at the objective tolerance",

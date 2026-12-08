@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, overload
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from tomojax.core.cone import ConeModel
 from tomojax.core.joseph import PrivateJoseph
@@ -28,6 +29,21 @@ def resident_model(model: Model, backend: str) -> Model:
     if isinstance(model, ConeModel):
         return replace(model, _z_fast=True)
     return PrivateJoseph() if model == "joseph" else model
+
+
+def views_model(model: Model, views: np.ndarray, n_views: int) -> Model:
+    """``model`` for ``views``, increasing indices among a scan's ``n_views``.
+
+    A cone scan's runs of views keep their own source-detector arrangements.
+    """
+    if not isinstance(model, ConeModel):
+        return model
+    counts = [n_views if count is None else count for count, _, _ in model.parts]
+    kept = np.bincount(
+        np.searchsorted(np.cumsum(counts), views, side="right"), minlength=len(counts)
+    )
+    parts = zip(kept, model.parts, strict=True)
+    return replace(model, parts=tuple((int(k), *part[1:]) for k, part in parts if k))
 
 
 def is_joseph(model: Model) -> bool:

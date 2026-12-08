@@ -19,11 +19,19 @@ from tomojax.core.validation import (
     validate_volume,
 )
 from tomojax.recon._cgls_host import solve_on_host
+from tomojax.recon._cgls_steps import (
+    HeldViews,
+    held_step,
+    prediction_of,
+    verification,
+    verified_gradient,
+)
 from tomojax.recon._cgls_stopping import (
     CGLSState,
+    HeldOut,
     cancellation_magnitude,
-    precision_stalled,
     running,
+    selected,
     stopping_record,
 )
 from tomojax.recon._chunks import Chunked
@@ -40,6 +48,7 @@ from tomojax.recon._volume_storage import (
     preview_planes,
     resident_model,
     restore_volume,
+    views_model,
     voxel_spacing,
 )
 from tomojax.recon.cgls import CGLSConfig, resident_bytes
@@ -55,9 +64,9 @@ if TYPE_CHECKING:
     from .types import DataTerm
 
 
-# A streamed step's gradient, gamma, restart, roundoff, discrepancy margin and
-# whether the gradient awaits verification.
-type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array | None, jax.Array]
+# A streamed step's gradient, gamma, restart, roundoff and whether the gradient
+# awaits verification.
+type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]
 
 
 def _normal_residual(
@@ -73,48 +82,6 @@ def _normal_residual(
         return gradient, jnp.sum(gradient * gradient)
 
     return normal
-
-
-def _verification(
-    state: CGLSState,
-    x: jax.Array,
-    alpha: jax.Array,
-    direction_norm2: jax.Array,
-    gamma_new: jax.Array,
-    gamma: jax.Array,
-    threshold: jax.Array,
-) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Check small steps, requested convergence and periodically the FP32 floor."""
-    roundoff = jnp.all(
-        jnp.abs(alpha * state.direction)
-        <= jnp.finfo(jnp.float32).eps * jnp.maximum(jnp.abs(x), jnp.finfo(jnp.float32).tiny)
-    )
-    small_update = alpha * alpha * direction_norm2 <= jnp.finfo(jnp.float32).eps ** 2 * jnp.sum(
-        x * x
-    )
-    convergence_candidate = gamma_new <= threshold * threshold
-    near_precision = gamma_new <= jnp.finfo(jnp.float32).eps * gamma
-    check_due = ((state.iteration + 1) % 16 == 0) | state.restarted
-    verify = roundoff | small_update | convergence_candidate | (check_due & near_precision)
-    return roundoff, convergence_candidate, verify
-
-
-def _verified_gradient(
-    exact_gradient: jax.Array,
-    gradient: jax.Array,
-    cancellation: jax.Array,
-    state: CGLSState,
-    gamma_new: jax.Array,
-    candidate: jax.Array,
-    roundoff: jax.Array,
-) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Compare the recomputed gradient with its recurrence and cancellation bound."""
-    exact_gamma = jnp.sum(exact_gradient * exact_gradient)
-    bounded = jnp.all(jnp.abs(exact_gradient) <= 8 * jnp.finfo(jnp.float32).eps * cancellation)
-    gap2 = jnp.sum((exact_gradient - gradient) ** 2)
-    restart = candidate | roundoff | bounded | (gap2 > 0.01 * gamma_new)
-    stalled = precision_stalled(exact_gamma, state.gamma, state.residual_verified, bounded)
-    return exact_gamma, restart, stalled
 
 
 @partial(
@@ -150,7 +117,7 @@ def _solve_initial(
     gradient_damping: jax.Array | None = None,
     split: ViewSplit | None = None,
     data_term: DataTerm = "absolute",
-    target: jax.Array | None = None,
+    held: HeldViews | None = None,
 ) -> tuple[CGLSState, jax.Array, jax.Array, jax.Array]:
     # Iteration budgets and changing data/poses are dynamic: budget sweeps and
     # repeated scans reuse the same compiled executable.
@@ -178,6 +145,12 @@ def _solve_initial(
     )
     gamma = jnp.sum(gradient * gradient)
     threshold = absolute_tolerance + tolerance * jnp.sqrt(gamma)
+    prediction = prediction_of(
+        held, grid, detector, det_grid, backend, batch_size, interpolation, data_term
+    )
+    held_residual = None if prediction is None else prediction.residual(initial)
+    if held_residual is not None:
+        inputs_finite &= jnp.all(jnp.isfinite(held_residual))
     state = CGLSState(
         jnp.int32(0),
         initial,
@@ -187,9 +160,10 @@ def _solve_initial(
         ~(inputs_finite & jnp.isfinite(gamma)),
         jnp.bool_(False),
         jnp.bool_(True),
-        None if target is None else jnp.sum(residual * residual) - target,
+        None if held is None else jnp.float32(jnp.inf),
         jnp.bool_(True),
         jnp.int32(0),
+        held_residual,
     )
     return state, gamma, threshold, inputs_finite
 
@@ -228,7 +202,7 @@ def _solve(
     gradient_damping: jax.Array | None = None,
     split: ViewSplit | None = None,
     data_term: DataTerm = "absolute",
-    target: jax.Array | None = None,
+    held: HeldViews | None = None,
 ) -> CGLSState:
     forward, adjoint = _operators(
         poses, grid, detector, det_grid, backend, batch_size, model, interpolation,
@@ -254,6 +228,9 @@ def _solve(
 
     normal_residual = _normal_residual(adjoint, penalty_gradient, data_term)
     condition = partial(running, max_iters=max_iters, threshold=threshold)
+    prediction = prediction_of(
+        held, grid, detector, det_grid, backend, batch_size, interpolation, data_term
+    )
 
     def step(state: CGLSState) -> CGLSState:
         projected = project_residual(forward(state.direction), data_term)
@@ -265,13 +242,14 @@ def _solve(
             )
         valid = jnp.isfinite(denominator) & (denominator > 0)
         alpha = jnp.where(valid, state.gamma / jnp.where(valid, denominator, 1.0), 0.0)
+        alpha, margin, held_residual = held_step(prediction, state, alpha)
         # A finite denominator implies a finite direction, so the update keeps a
         # finite iterate finite; never retaining the previous one saves a volume.
-        stepped = valid
+        stepped = valid & (True if margin is None else margin > 0)
         x = jnp.where(valid, state.x + alpha * state.direction, state.x)
         residual = state.residual - alpha * projected
         # The update that spends the budget ends the solve: skip its normal residual.
-        final = state.iteration + 1 >= budget
+        final = (state.iteration + 1 >= budget) | ~stepped
         gradient, gamma_new = jax.lax.cond(
             final, lambda _r, x: (jnp.zeros_like(x), state.gamma), normal_residual, residual, x
         )
@@ -282,7 +260,7 @@ def _solve(
         # Check each voxel: a global volume norm can hide meaningful updates
         # to weak regions when another region contains much larger values.
         # Report this separately, as a roundoff limit.
-        roundoff, convergence_candidate, verify = _verification(
+        roundoff, convergence_candidate, verify = verification(
             state, x, alpha, direction_norm2, gamma_new, gamma, threshold
         )
         verify &= ~final
@@ -305,15 +283,10 @@ def _solve(
             exact_gradient = adjoint(
                 exact_residual, lambda r: project_residual(r, data_term)
             ) - penalty_gradient(x)
-            exact_gamma, restart, stalled = _verified_gradient(
-                exact_gradient,
-                gradient,
-                cancellation,
-                state,
-                gamma_new,
-                convergence_candidate,
-                roundoff,
-            )
+            exact_gamma, restart, stalled = verified_gradient(
+                exact_gradient, gradient, cancellation, state, gamma_new,
+                convergence_candidate, roundoff,
+            )  # fmt: skip
             return exact_residual, exact_gradient, exact_gamma, restart, roundoff | stalled
 
         residual, gradient, gamma_new, restart, roundoff = jax.lax.cond(
@@ -324,10 +297,9 @@ def _solve(
             gradient,
         )
         valid &= jnp.isfinite(gamma_new)
-        margin = None if target is None else jnp.sum(residual * residual) - target
         return state.advanced(
-            x, residual, gradient, gamma_new, margin, valid=valid, stepped=stepped,
-            restart=restart, verified=verify, roundoff=roundoff, measured=~final,
+            x, residual, gradient, gamma_new, margin, held_residual=held_residual, valid=valid,
+            stepped=stepped, restart=restart, verified=verify, roundoff=roundoff, measured=~final,
         )  # fmt: skip
 
     return jax.lax.while_loop(condition, step, state)
@@ -361,7 +333,7 @@ def _solve_streamed_initial(
     interpolation: str,
     gradient_damping: jax.Array | None = None,
     data_term: DataTerm = "absolute",
-    target: jax.Array | None = None,
+    held: HeldViews | None = None,
 ) -> tuple[CGLSState, jax.Array, jax.Array, jax.Array]:
     """CG on the normal equations with data streamed from a host source.
 
@@ -386,11 +358,17 @@ def _solve_streamed_initial(
     penalty = partial(
         regularization_normal, spacing=spacing, damping=damping, gradient_damping=gradient_damping
     )
-    data_gradient, _, energy = exact(initial, key)
+    data_gradient, _, _ = exact(initial, key)
     gradient = data_gradient - penalty(x0)
     gamma = jnp.sum(gradient * gradient)
     finite = jnp.all(jnp.isfinite(poses)) & jnp.all(jnp.isfinite(x0))
     threshold = absolute_tolerance + tolerance * jnp.sqrt(gamma)
+    prediction = prediction_of(
+        held, grid, detector, None, backend, batch_size, interpolation, data_term
+    )
+    held_residual = None if prediction is None else prediction.residual(x0)
+    if held_residual is not None:
+        finite &= jnp.all(jnp.isfinite(held_residual))
     state = CGLSState(
         jnp.int32(0),
         x0,
@@ -400,9 +378,10 @@ def _solve_streamed_initial(
         ~(finite & jnp.isfinite(gamma)),
         jnp.bool_(False),
         jnp.bool_(True),
-        None if target is None else energy - target,
+        None if held is None else jnp.float32(jnp.inf),
         jnp.bool_(True),
         jnp.int32(0),
+        held_residual,
     )
     return state, gamma, threshold, finite
 
@@ -438,7 +417,7 @@ def _solve_streamed(
     interpolation: str,
     gradient_damping: jax.Array | None = None,
     data_term: DataTerm = "absolute",
-    target: jax.Array | None = None,
+    held: HeldViews | None = None,
 ) -> CGLSState:
     normal, energy_of, exact = normal_equation_operators(
         poses, grid, detector, backend, batch_size, model, interpolation, data_term=data_term
@@ -449,6 +428,9 @@ def _solve_streamed(
         regularization_normal, spacing=spacing, damping=damping, gradient_damping=gradient_damping
     )
     condition = partial(running, max_iters=max_iters, threshold=threshold)
+    prediction = prediction_of(
+        held, grid, detector, None, backend, batch_size, interpolation, data_term
+    )
 
     def step(state: CGLSState) -> CGLSState:
         # The update that spends the budget ends the solve: its step needs ||A d||^2
@@ -466,52 +448,47 @@ def _solve_streamed(
             )
         valid = jnp.isfinite(denominator) & (denominator > 0)
         alpha = jnp.where(valid, state.gamma / jnp.where(valid, denominator, 1.0), 0.0)
-        x = jnp.where(valid, state.x + alpha * state.direction, state.x)
+        alpha, margin, held_residual = held_step(prediction, state, alpha)
+        if margin is not None:
+            final |= margin <= 0
+        stepped = valid & (True if margin is None else margin > 0)
+        # Fused with the iterate update, the gradient would not overwrite the
+        # residual in place and a held-out solve would need a sixth volume.
         gradient = state.residual - alpha * applied
+        gradient, alpha = jax.lax.optimization_barrier((gradient, alpha))
+        x = jnp.where(valid, state.x + alpha * state.direction, state.x)
         gamma_new = jnp.where(final, state.gamma, jnp.sum(gradient * gradient))
-        roundoff, convergence_candidate, verify = _verification(
+        roundoff, convergence_candidate, verify = verification(
             state, x, alpha, direction_norm2, gamma_new, gamma, threshold
         )
-
-        margin = state.discrepancy_margin
-        if margin is not None:
-            margin = margin - alpha * state.gamma
-            verify |= margin <= 0
         verify &= ~final
 
         def recompute(carry: _Verifying) -> _Verifying:
-            recurrence, _, _, roundoff, margin, _ = carry
-            data_gradient, cancellation, energy = exact(x, key)
+            recurrence, _, _, roundoff, _ = carry
+            data_gradient, cancellation, _ = exact(x, key)
             exact_gradient = data_gradient - penalty(x)
             cancellation = cancellation + damp2 * jnp.abs(x)
             if gradient_damping is not None:
                 cancellation = cancellation + gradient_damping**2 * gradient_normal(
                     jnp.abs(x), spacing, absolute_weights=True
                 )
-            exact_gamma, restart, stalled = _verified_gradient(
+            exact_gamma, restart, stalled = verified_gradient(
                 exact_gradient, recurrence, cancellation, state, gamma_new,
                 convergence_candidate, roundoff,
             )  # fmt: skip
-            return (
-                exact_gradient,
-                exact_gamma,
-                restart,
-                roundoff | stalled,
-                margin if target is None else energy - target,
-                jnp.bool_(False),
-            )
+            return exact_gradient, exact_gamma, restart, roundoff | stalled, jnp.bool_(False)
 
         # A loop taken at most once replaces the recurrence in place: a conditional
         # would hold the recurrence and its replacement in separate volumes.
-        gradient, gamma_new, restart, roundoff, margin, _ = jax.lax.while_loop(
+        gradient, gamma_new, restart, roundoff, _ = jax.lax.while_loop(
             lambda carry: carry[-1],
             recompute,
-            (gradient, gamma_new, jnp.bool_(False), roundoff, margin, verify),
+            (gradient, gamma_new, jnp.bool_(False), roundoff, verify),
         )
         valid &= jnp.isfinite(gamma_new)
         return state.advanced(
-            x, gradient, gradient, gamma_new, margin, valid=valid, stepped=valid,
-            restart=restart, verified=verify, roundoff=roundoff, measured=~final,
+            x, gradient, gradient, gamma_new, margin, held_residual=held_residual, valid=valid,
+            stepped=stepped, restart=restart, verified=verify, roundoff=roundoff, measured=~final,
         )  # fmt: skip
 
     return jax.lax.while_loop(condition, step, state)
@@ -533,8 +510,12 @@ def _placement(
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     *,
     grid: Grid,
+    stored: int,
 ) -> tuple[ViewSplit | None, bool]:
-    """How the projections are held: shared among devices, or streamed from the host."""
+    """How the projections are held: shared among devices, or streamed from the host.
+
+    ``n`` views are solved and ``stored`` views (theirs and any held out) held.
+    """
     split = view_split(cfg.devices, n)
     if split is not None:
         return split, False  # each device holds its share
@@ -551,7 +532,7 @@ def _placement(
     if free is None:
         return None, False
     # The resident solve's arrays come from one block that holds them all, or the data streams.
-    needed = resident_bytes(grid, np.shape(projections))
+    needed = resident_bytes(grid, (stored, *np.shape(projections)[1:]))
     return None, needed > free or not block_available(needed)
 
 
@@ -588,7 +569,7 @@ def _cgls_program(
     data_term: DataTerm,
     split: ViewSplit | None,
     drive: Drive[CGLSState],
-    target: jax.Array | None = None,
+    held: HeldViews | None = None,
 ) -> tuple[CGLSState, jax.Array, jax.Array, jax.Array]:
     options = {
         "grid": grid,
@@ -599,7 +580,7 @@ def _cgls_program(
         "interpolation": interpolation,
         "gradient_damping": gradient_damping,
         "data_term": data_term,
-        "target": target,
+        "held": held,
     }
     budget = jnp.int32(iterations)
     if streamed:
@@ -654,7 +635,7 @@ def _cgls_program(
                 failed
                 or roundoff
                 or gamma <= threshold_host * threshold_host
-                or (state.discrepancy_margin is not None and state.discrepancy_margin <= 0)
+                or (state.held_margin is not None and state.held_margin <= 0)
             ),
             # The update that spends the budget computes no normal residual.
             {Metric.normal_residual_norm.name: float(np.sqrt(gamma))} if count < iterations else {},
@@ -690,8 +671,6 @@ def _solver_info(
     threshold: jax.Array,
     inputs_finite: jax.Array,
     iterations: int,
-    target: float | None,
-    samples: int,
 ) -> dict[str, object]:
     """Transfer the final scalar diagnostics together while the volume stays on device."""
     finite, count, gamma, failed, roundoff, first_norm, tolerance, verified, recomputations = (
@@ -721,9 +700,7 @@ def _solver_info(
         roundoff=bool(roundoff),
         verified=bool(verified),
         recomputations=int(recomputations),
-        target=target,
-        margin=result.discrepancy_margin,
-        samples=samples,
+        margin=None if result.held_margin is None else float(jax.device_get(result.held_margin)),
     )
 
 
@@ -737,7 +714,7 @@ def cgls(
     config: CGLSConfig,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
     out: np.ndarray | None = None,
-    target: float | None = None,
+    held: HeldOut | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
     """Reconstruct with CGLS and return volume plus convergence diagnostics.
 
@@ -745,7 +722,8 @@ def cgls(
     rays, anisotropic voxels, detector offsets, and JAX explicit detector grids.
     It avoids operator-norm estimation and stores a constant number of volumes
     and sinograms, independent of iteration count. This public solver returns
-    host diagnostics and is not a differentiable reconstruction layer.
+    host diagnostics and is not a differentiable reconstruction layer. With
+    ``held``, it fits that half's views and stops on its held-out views.
     """
     cfg = config
     iterations, batch = cfg.iterations, cfg.views_per_batch
@@ -757,23 +735,30 @@ def cgls(
     validate_detector_grid(det_grid, detector, context="cgls")
     if init_x is not None:
         _ = validate_volume(init_x, grid, context="cgls", name="init_x")
-    split, stream = _placement(cfg, projections, n, det_grid, grid=grid)
+    all_poses = stack_view_poses(geometry, n)
+    _ = validate_pose_stack(all_poses, n, context="cgls")
+    fitted = np.arange(n) if held is None else held.fitted
+    stored = n if held is None else len(fitted) + len(held.held)
+    split, stream = _placement(cfg, projections, len(fitted), det_grid, grid=grid, stored=stored)
     announce(None if split is None else split.mesh.devices.flat, array=projections)
-    poses = stack_view_poses(geometry, n)
-    _ = validate_pose_stack(poses, n, context="cgls")
     hosted = solve_on_host(
         geometry, grid, detector, projections, init_x, cfg,
-        model=model, backend=backend, poses=poses, shared=split is not None, out=out,
-        det_grid=det_grid, target=target,
+        model=model, backend=backend, poses=all_poses, shared=split is not None, out=out,
+        det_grid=det_grid, held=held,
     )  # fmt: skip
     if hosted is not None:
         return hosted
-    model = resident_model(model, backend)
     initial = None if init_x is None else _as_float32(init_x)
     if is_joseph(model):
         from tomojax.core.validation import validate_physical_poses
 
-        validate_physical_poses(poses, "cgls", rigid=True)
+        validate_physical_poses(all_poses, "cgls", rigid=True)
+    held_views = None
+    if held is not None:
+        held_data = _as_float32(selected(projections, held.held))
+        held_views = HeldViews.placed(held, held_data, all_poses, model, backend, cfg.devices)
+    data_in, poses = selected(projections, fitted), all_poses[fitted]
+    model, n = resident_model(views_model(model, fitted, n), backend), len(fitted)
     solve = partial(
         _run_cgls,
         grid=grid,
@@ -789,14 +774,14 @@ def cgls(
         damping=jnp.float32(cfg.damping),
         streamed=stream,
         split=split,
-        target=target,
+        held=held_views,
     )
     if stream:
-        with host_source(np.asarray(projections)) as key:
+        with host_source(np.asarray(data_in)) as key:
             result, initial_gamma, threshold, inputs_finite = solve(poses, key, initial, det_grid)
             jax.block_until_ready(result)
     else:
-        data, poses, initial = _laid_out(split, projections, poses, initial)
+        data, poses, initial = _laid_out(split, data_in, poses, initial)
         result, initial_gamma, threshold, inputs_finite = solve(poses, data, initial, det_grid)
     assert iterations is not None
     info = {
@@ -806,8 +791,6 @@ def cgls(
             threshold,
             inputs_finite,
             iterations,
-            target,
-            n * detector.nu * detector.nv,
         ),
         "projector_backend": backend,
         "interpolation": cfg.interpolation if is_joseph(model) else None,

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 import math
 import operator
-from typing import ClassVar, Literal, get_args
+from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 
 import numpy as np
 
@@ -15,6 +15,9 @@ from tomojax.geometry import Detector, Geometry, Grid
 
 from .types import DataTerm
 
+if TYPE_CHECKING:
+    from ._cgls_stopping import HeldOut
+
 
 @dataclass(frozen=True, kw_only=True)
 class CGLSConfig:
@@ -24,17 +27,18 @@ class CGLSConfig:
     using the discrete matched adjoint. ``C`` is the identity for absolute data
     and subtracts each full detector view's mean for per-view contrast.
     With ``iterations=None``, ``tolerance=None``, and zero ``absolute_tolerance``,
-    ``damping``, and ``gradient_damping``, CGLS stops when the projection
-    residual RMS reaches an estimate of detector noise plus sampling error,
-    capped at 50 updates (on a one-pixel detector, only the numerical checks and
-    50-update cap apply). Numerical convergence, roundoff, and breakdown checks
-    still apply. Passing an explicit budget, tolerance, or penalty disables
-    discrepancy stopping and uses numerical stopping alone: stop when the
-    normal-residual norm falls below
+    ``damping``, and ``gradient_damping``, CGLS solves the even and the odd
+    views apart and returns the mean of the two halves. Each half holds out
+    every eighth view of the other half and stops before the first update that
+    would bring its projection of those views further from their data, capped at
+    50 updates (``termination="held_out_prediction"``). The held-out views carry
+    every error the model leaves unexplained, correlated detector noise and
+    motion included, so the stop needs no noise estimate. Numerical convergence,
+    roundoff, and breakdown checks still apply. Passing an explicit budget,
+    tolerance, or penalty solves all views together and uses numerical stopping
+    alone: stop when the normal-residual norm falls below
     ``absolute_tolerance + tolerance * initial_normal_residual_norm`` or after
-    ``iterations`` updates. On real scans, unmodeled errors such as motion,
-    scatter, or calibration bias often keep the residual above the local
-    estimate at 50 updates (``termination="iteration_limit"``).
+    ``iterations`` updates.
     ``roundoff_limit`` indicates voxelwise update stagnation or a normal gradient
     stagnating within an FP32 cancellation estimate, without claiming the
     requested tolerance. Before reporting convergence or roundoff, CGLS
@@ -257,12 +261,13 @@ def cgls(
         Float32 reconstruction of shape ``(nz, ny, nx)``.
     info : dict
         Solver diagnostics and effective work: ``effective_iterations``,
-        ``termination`` (``"projection_discrepancy"``, ``"iteration_limit"``,
+        ``termination`` (``"held_out_prediction"``, ``"iteration_limit"``,
         ``"converged"``, ``"roundoff_limit"``, or ``"numerical_breakdown"``),
-        ``early_stop``, ``measurement_noise_rms``, ``projection_error_rms``,
-        ``residual_rms`` (for discrepancy-stopped runs), and normal-residual
-        diagnostics (``converged``, ``normal_residual_norm``,
-        ``normal_residual_is_recomputed``, ``residual_recomputations``). The
+        ``early_stop``, and normal-residual diagnostics (``converged``,
+        ``normal_residual_norm``, ``normal_residual_is_recomputed``,
+        ``residual_recomputations``). A solve split into halves reports the
+        updates of both in ``effective_iterations`` and each half's own
+        diagnostics in ``halves``. The
         update that spends the iteration budget computes no normal residual,
         so a solve that ends on its budget reports the norm before that update.
         A small residual or iteration count does not establish reconstruction
@@ -294,31 +299,34 @@ def cgls(
     """
     cfg = CGLSConfig() if config is None else config
     check_cgls_geometry(geometry, cfg.interpolation)
-    discrepancy = None
-    if (
+    held_out = (
         cfg.iterations is None
         and cfg.tolerance is None
         and not (cfg.absolute_tolerance or cfg.damping or cfg.gradient_damping)
-    ):
-        from tomojax.core.validation import validate_projection_stack
-
-        from ._discrepancy import estimate
-
-        _ = validate_projection_stack(projections, detector, geometry=geometry, context="cgls")
-        discrepancy = estimate(
-            projections,
-            geometry,
-            grid,
-            detector,
-            linear=cfg.interpolation == "linear" and det_grid is None,
-            centered=cfg.data_term == "per_view_contrast",
-        )
+    )
     cfg = replace(
         cfg,
         iterations=50 if cfg.iterations is None else cfg.iterations,
         tolerance=1e-6 if cfg.tolerance is None else cfg.tolerance,
     )
-    target = None if discrepancy is None else discrepancy.target(math.prod(projections.shape))
+    views = int(projections.shape[0])
+    if not held_out or views < 2:  # a single view leaves nothing to hold out
+        return _solve(geometry, grid, detector, projections, init_x, cfg, det_grid, out, None)
+    return _held_out(geometry, grid, detector, projections, init_x, cfg, det_grid, out)
+
+
+def _solve(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: "_typed_arrays.JaxArray | np.ndarray",
+    init_x: "_typed_arrays.JaxArray | np.ndarray | None",
+    cfg: CGLSConfig,
+    det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",
+    out: np.ndarray | None,
+    held: "HeldOut | None",
+) -> "tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]":
+    """One CGLS solve, on every view or on the half that ``held`` fits."""
     from ._cgls_cuda import available, solve
 
     result = None
@@ -329,13 +337,72 @@ def cgls(
         host_initial=init_x is None or isinstance(init_x, np.ndarray),
         canonical=det_grid is None,
     ):
-        result = solve(geometry, grid, detector, projections, init_x, cfg, target=target)
+        result = solve(geometry, grid, detector, projections, init_x, cfg, held=held)
     if result is None:
         from ._cgls_jax import cgls as solve_jax
 
         result = solve_jax(
             geometry, grid, detector, projections, init_x=init_x, config=cfg, det_grid=det_grid,
-            out=out, target=target,
+            out=out, held=held,
         )  # fmt: skip
-    result[1]["measurement_noise_rms"] = None if discrepancy is None else discrepancy.noise
     return result
+
+
+# Views of the other half that each half predicts: every 8th, a sixteenth of the scan.
+_HELD_STRIDE = 8
+
+# Precedence of the halves' stop reasons when they differ.
+_REASONS = ("numerical_breakdown", "iteration_limit", "roundoff_limit", "converged")
+
+
+def _held_out(
+    geometry: Geometry,
+    grid: Grid,
+    detector: Detector,
+    projections: "_typed_arrays.JaxArray | np.ndarray",
+    init_x: "_typed_arrays.JaxArray | np.ndarray | None",
+    cfg: CGLSConfig,
+    det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",
+    out: np.ndarray | None,
+) -> "tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]":
+    """Solve the even and the odd views apart, each stopped by its prediction of the other's.
+
+    The result is the mean of the two halves. The first half waits in host
+    memory while the second solves, so the device holds one solve at a time.
+    """
+    import jax.numpy as jnp
+
+    from ._cgls_stopping import HeldOut
+
+    views = np.arange(int(projections.shape[0]))
+    halves: list[tuple[np.ndarray | _typed_arrays.JaxArray, dict[str, object]]] = []
+    for parity, name in enumerate(("even", "odd")):
+        held = HeldOut(views[parity::2], views[1 - parity :: 2][::_HELD_STRIDE])
+        with progress.task("solve", f"{name} views", cfg.iterations, "iterations"):
+            volume, info = _solve(
+                geometry, grid, detector, projections, init_x, cfg, det_grid,
+                out if parity else None, held,
+            )  # fmt: skip
+        halves.append((volume if parity else np.asarray(volume), info))
+        del volume  # the first half's device copy is gone before the second solve starts
+    (first, first_info), (volume, info) = halves
+    if isinstance(volume, np.ndarray):
+        volume += first
+        volume *= np.float32(0.5)
+    else:
+        volume = (volume + jnp.asarray(first)) * np.float32(0.5)
+    reasons = {first_info["termination"], info["termination"]}
+    total = 0
+    for half in (first_info, info):
+        count = half["effective_iterations"]
+        assert isinstance(count, int)
+        total += count
+    return volume, {
+        **info,
+        "effective_iterations": total,
+        "termination": reasons.pop()
+        if len(reasons) == 1
+        else next(reason for reason in _REASONS if reason in reasons),
+        "early_stop": bool(first_info["early_stop"] and info["early_stop"]),
+        "halves": (first_info, info),
+    }

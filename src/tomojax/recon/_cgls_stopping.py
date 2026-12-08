@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
+import numpy as np
+
 if TYPE_CHECKING:
     import jax
     from jax import Array
-    import numpy as np
 
     from tomojax.core.cuda_types import CuPyValue
 
@@ -47,6 +48,48 @@ def precision_stalled(
     return bounded & previous_verified & (norm2 >= previous_norm2)
 
 
+class HeldOut(NamedTuple):
+    """One half of a held-out CGLS solve: the views it fits and the views it predicts.
+
+    Both are increasing indices into the scan's views. The solve stops before
+    the first update that would not bring its prediction of the ``held`` views
+    closer to their data.
+    """
+
+    fitted: np.ndarray
+    held: np.ndarray
+
+
+def selected(array: np.ndarray | jax.Array, views: np.ndarray) -> np.ndarray | jax.Array:
+    """``array``'s ``views``, as a strided view where they are evenly spaced.
+
+    A strided view of a NumPy or memory-mapped stack copies nothing.
+    """
+    steps = np.unique(np.diff(views))
+    if len(views) and len(steps) <= 1:
+        step = int(steps[0]) if len(steps) else 1
+        return array[int(views[0]) : int(views[-1]) + 1 : step]
+    return array[views]
+
+
+if TYPE_CHECKING:
+
+    @overload
+    def held_gain(alpha: float, inner: float, norm2: float) -> float: ...
+
+    @overload
+    def held_gain(alpha: Array, inner: Array, norm2: Array) -> Array: ...
+
+
+def held_gain(alpha: float | Array, inner: float | Array, norm2: float | Array) -> float | Array:
+    """How much a step of ``alpha`` lowers the held-out residual's squared norm.
+
+    With held residual ``e`` and held projection ``q`` of the direction, the
+    step leaves ``||e - alpha q||^2 = ||e||^2 - (2 alpha <e, q> - alpha^2 ||q||^2)``.
+    """
+    return 2 * alpha * inner - alpha * alpha * norm2
+
+
 class CGLSState(NamedTuple):
     iteration: Array
     x: Array
@@ -56,9 +99,10 @@ class CGLSState(NamedTuple):
     failed: Array
     roundoff: Array
     residual_verified: Array
-    discrepancy_margin: Array | None
+    held_margin: Array | None
     restarted: Array
     residual_recomputations: Array
+    held_residual: Array | None = None
 
     def advanced(
         self,
@@ -68,6 +112,7 @@ class CGLSState(NamedTuple):
         gamma: Array,
         margin: Array | None,
         *,
+        held_residual: Array | None = None,
         valid: Array,
         stepped: Array,
         restart: Array,
@@ -96,6 +141,7 @@ class CGLSState(NamedTuple):
             margin,
             restart,
             self.residual_recomputations + verified.astype(jnp.int32),
+            held_residual,
         )
 
 
@@ -106,7 +152,7 @@ def running(state: CGLSState, *, max_iters: Array, threshold: Array) -> Array:
         & (state.gamma > threshold * threshold)
         & ~state.failed
         & ~state.roundoff
-        & (True if state.discrepancy_margin is None else state.discrepancy_margin > 0)
+        & (True if state.held_margin is None else state.held_margin > 0)
     )
 
 
@@ -145,15 +191,16 @@ def stopping_record(
     roundoff: bool,
     verified: bool,
     recomputations: int,
-    target: float | None,
     margin: float | Array | None,
-    samples: int,
 ) -> dict[str, object]:
-    """Numerical convergence, statistical discrepancy and work, in physical units."""
+    """Numerical convergence, the held-out stop and work.
+
+    ``margin`` is the held-out gain of the update the solve declined, if any.
+    """
     converged = not failed and gamma <= tolerance**2
     reason = termination(failed=failed, converged=converged, roundoff=roundoff)
-    if reason == "iteration_limit" and margin is not None and float(margin) <= 0:
-        reason = "projection_discrepancy"
+    if not (failed or converged) and margin is not None and float(margin) <= 0:
+        reason = "held_out_prediction"  # the declined update ended the solve
     return {
         "effective_iterations": count,
         "converged": converged,
@@ -164,8 +211,4 @@ def stopping_record(
         "residual_recomputations": recomputations,
         "initial_normal_residual_norm": first_norm,
         "normal_residual_tolerance": tolerance,
-        "projection_error_rms": None if target is None else (target / samples) ** 0.5,
-        "residual_rms": None
-        if margin is None or target is None
-        else (max(0, target + float(margin)) / samples) ** 0.5,
     }

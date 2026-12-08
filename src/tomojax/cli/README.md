@@ -106,9 +106,10 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   above), followed for iterative methods with exterior modeling active by
   `, modeled exterior subtracted from fit data` (or
   `, modeled exterior added to the Poisson mean` for `mlem`). Omitting
-  `--iterations` enables automatic stopping for `cgls` and full-data `sirt`
-  (estimated projection discrepancy, capped at 50 updates, with FISTA momentum
-  enabled on full-data `sirt` unless `relaxation` is set above 1) and for `fista` (estimated
+  `--iterations` enables automatic stopping for `cgls` (each half of the views
+  stops where it best predicts views held out from the other half, capped at 50
+  updates), for full-data `sirt` (estimated projection discrepancy, capped at 50
+  updates, with FISTA momentum unless `relaxation` is set above 1) and for `fista` (estimated
   proximal-gradient noise score, capped at 200 updates). Ordered-subset `sirt`
   and `mlem` run 50 sweeps, and `spdhg` runs ceil(600 × √B) updates for B sampled data blocks. Passing
   `--iterations N` fixes the budget (and runs plain sweeps for `sirt` unless

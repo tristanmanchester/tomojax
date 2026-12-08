@@ -676,38 +676,38 @@ def test_native_cgls_reports_completed_updates():
     assert updates == [1, 2]
 
 
+def _best_fixed_count_error(run, error, counts):
+    """The smallest error over solves held to each of ``counts`` updates per half."""
+    return min(error(run(iterations=k).volume) for k in counts)
+
+
 @pytest.mark.parametrize("stream", [False, True])
-def test_discrepancy_crosses_on_the_reported_cgls_update(stream):
+def test_held_out_stop_lands_near_the_best_update_count(stream):
     import tomojax as tj
 
-    fixture = tj.simulate("shepp", size=16, n_views=25, geometry="parallel")
+    fixture = tj.simulate("shepp", size=32, n_views=48, geometry="parallel")
     y = np.asarray(fixture.scan.projections)
     rng = np.random.default_rng(23)
-    y = y + np.float32(0.1 * y.std()) * rng.standard_normal(y.shape, dtype=np.float32)
+    y = y + np.float32(0.05 * y.std()) * rng.standard_normal(y.shape, dtype=np.float32)
     scan = tj.Scan(y, fixture.scan.geometry)
+    truth = np.asarray(fixture.phantom)
 
     def run(**settings):
         return tj.reconstruct(
             scan, "cgls", config=CGLSConfig(backend="jax", stream=stream, **settings)
         )
 
+    def error(volume):
+        return float(np.sqrt(np.mean((np.asarray(volume) - truth) ** 2)))
+
     result = run()
-    target = result.info["projection_error_rms"]
-    stop = result.info["effective_iterations"]
-    assert result.info["termination"] == "projection_discrepancy"
-    assert 0 < result.info["measurement_noise_rms"] <= target
-    for k, image in [(stop - 1, run(iterations=stop - 1).volume), (stop, result.volume)]:
-        rms = np.sqrt(np.mean((np.asarray(tj.project(scan.geometry, image)) - y) ** 2))
-        if k < stop:
-            assert rms > target
-        else:
-            assert rms <= target
-            assert result.info["residual_rms"] == pytest.approx(rms, rel=2e-4)
-    assert run(tolerance=0.5).info["projection_error_rms"] is None
+    assert [half["termination"] for half in result.info["halves"]] == ["held_out_prediction"] * 2
+    assert result.info["effective_iterations"] < 2 * 20
+    assert error(result.volume) <= 1.05 * _best_fixed_count_error(run, error, range(2, 30, 2))
 
 
-def test_discrepancy_noise_is_the_mean_photon_noise_behind_an_object_in_air():
-    """Photon noise grows behind dense material; the stop needs its mean power."""
+def test_held_out_stop_follows_photon_noise_behind_an_object_in_air():
+    """Photon noise grows behind dense material; the held-out views carry that noise."""
     import tomojax as tj
 
     n, rows, views = 128, 8, 64
@@ -723,6 +723,15 @@ def test_discrepancy_noise_is_the_mean_photon_noise_behind_an_object_in_air():
     sd = np.sqrt(np.exp(attenuation) / 2e4)
     noise = sd * np.random.default_rng(0).standard_normal(attenuation.shape)
     scan = tj.Scan((attenuation + noise).astype(np.float32), geometry)
-    result = tj.reconstruct(scan, "cgls", config=CGLSConfig(backend="jax"))
-    assert result.info["termination"] == "projection_discrepancy"
-    assert result.info["measurement_noise_rms"] == pytest.approx(np.sqrt(np.mean(sd**2)), rel=0.05)
+    across, along = np.meshgrid(u, u)
+    truth = np.where(across**2 + along**2 < 40**2, 3.0 / 80, 0.0)[None].repeat(rows, 0)
+
+    def run(**settings):
+        return tj.reconstruct(scan, "cgls", config=CGLSConfig(backend="jax", **settings))
+
+    def error(volume):
+        return float(np.sqrt(np.mean((np.asarray(volume) - truth) ** 2)))
+
+    result = run()
+    assert result.info["termination"] == "held_out_prediction"
+    assert error(result.volume) <= 1.05 * _best_fixed_count_error(run, error, range(2, 24, 2))
