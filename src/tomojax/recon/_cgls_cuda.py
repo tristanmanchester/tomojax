@@ -159,8 +159,11 @@ def solve(
             result, info = _iterate(
                 cp, ops, data, x, grid, cfg, saves, zero_start=initial is None, target=target
             )
-        volume = np.ascontiguousarray(cp.asnumpy(result).transpose(2, 1, 0))
-        del ops, data, x, result
+        del ops, data, x
+        # Transposed on the device, where the data's memory is now free: a host
+        # transpose of the copied volume strides through memory and is slower.
+        volume = cp.asnumpy(cp.ascontiguousarray(result.transpose(2, 1, 0)))
+        del result
     # The solve returns host arrays, so none of its device memory outlives it:
     # give the blocks back to the driver rather than keep them cached beside
     # JAX's allocator, where a later JAX call could not use them.

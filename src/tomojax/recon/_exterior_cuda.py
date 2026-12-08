@@ -272,7 +272,7 @@ def axial_fit(
             beta = np.divide(next_gamma, gamma, out=np.zeros_like(gamma), where=active & ~restart)
             kernels["xpay"](gradient, cp.asarray(beta), direction)
             gamma, verified = next_gamma, check
-        return np.ascontiguousarray(x.get().transpose(2, 1, 0))
+        return cp.ascontiguousarray(x.transpose(2, 1, 0)).get()
 
 
 @cache

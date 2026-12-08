@@ -19,6 +19,9 @@ import numpy as np
 from tomojax.core.cone import xla_stream
 
 if TYPE_CHECKING:
+    import cupy as cp
+    from cupy.cuda.texture import CUDAarray, TextureObject
+
     from tomojax.core.geometry.base import Detector, Grid
 
 _RUN = 8
@@ -45,39 +48,36 @@ extern "C" __global__ void abs_peak(const float* __restrict__ x, long long n, fl
     if ((threadIdx.x & 31) == 0) atomicMax((int*)peak, __float_as_int(m));
 }
 
-// Filtered (rows, nv) images as half textures read them: scaled so the peak is
-// HALF_PEAK (half floats reach 65504), each row led by `lead` zeros and padded to `pitch`.
+// Filtered images as half floats, scaled so the peak is HALF_PEAK (half floats
+// reach 65504).
 extern "C" __global__ void to_half(
     const float* __restrict__ src, const float* __restrict__ peak, __half* __restrict__ dst,
-    int nv, int pitch, int lead, long long total)
+    long long total)
 {
     long long i = blockIdx.x * (long long)blockDim.x + threadIdx.x;
     if (i >= total) return;
-    long long row = i / pitch;
-    int v = (int)(i - row * pitch) - lead;
     float gain = *peak > 0.f ? HALF_PEAK / *peak : 1.f;
-    dst[i] = __float2half_rn(v >= 0 && v < nv ? src[row * nv + v] * gain : 0.f);
+    dst[i] = __float2half_rn(src[i] * gain);
 }
 
-// Quantize in physical detector coordinates before adding the allocation's
-// integer texture lead. Adding that lead first loses fractional bits near
-// half bins, changing a weight by 1/256 depending on the buffer's alignment.
-// Texture hardware rounds exact half bins toward increasing coordinates.
-__device__ __forceinline__ float texture_row(float v, float shift)
+// Quantize in physical detector coordinates, as ASTRA's FDK weights do, then
+// move to the texel centre. Texture hardware rounds exact half bins toward
+// increasing coordinates.
+__device__ __forceinline__ float texture_row(float v)
 {
-    return floorf(v * 256.f + 0.5f) * (1.f / 256.f) + shift;
+    return floorf(v * 256.f + 0.5f) * (1.f / 256.f) + 0.5f;
 }
 
-// Filtered images (view, u, v), from to_half, are sampled through one texture per
-// view: the texture unit interpolates bilinearly (weights to 1/256, as ASTRA's FDK)
-// and returns zero beyond the detector; detector row v is texture column
-// v + vshift - 0.5. A warp covers 32 consecutive z voxels of one (x, y) column and
-// each lane steps through RUN of them 32 apart, so a warp's samples run down an image
-// column. A block holds a TX x TY tile of columns, which share the texture cache.
+// Filtered images (view, u, v), from to_half, are the layers of one block-linear
+// texture: the texture unit interpolates bilinearly (weights to 1/256, as ASTRA's
+// FDK) and returns zero beyond the detector; detector row v is texture column v.
+// A warp covers 32 consecutive z voxels of one (x, y) column and each lane steps
+// through RUN of them 32 apart, so a warp's samples run down an image column. A
+// block holds a TX x TY tile of columns, which share the texture cache.
 extern "C" __global__ void fdk_backproject(
-    const float* __restrict__ coeff, const unsigned long long* __restrict__ textures,
+    const float* __restrict__ coeff, cudaTextureObject_t images,
     const float* __restrict__ peak, float* __restrict__ vol, int nviews, int nx, int ny,
-    int nz, float vshift, float scale2)
+    int nz, float scale2)
 {
     __shared__ float cf[32 * NC];
     int lane = threadIdx.x & 31, wid = threadIdx.x >> 5;
@@ -101,7 +101,7 @@ extern "C" __global__ void fdk_backproject(
         int count = min(32, nviews - first);
         for (int w = 0; w < count; ++w) {
             const float* c = cf + w * NC;
-            cudaTextureObject_t image = textures[first + w];
+            int layer = first + w;
             float d0 = (float)ix - c[0], d1 = (float)iy - c[1];
             if (c[15] == 0.f && c[19] == 0.f) {
                 // Detector normal and u axis have no z part (turntable views): the
@@ -114,8 +114,8 @@ extern "C" __global__ void fdk_backproject(
                 #pragma unroll
                 for (int j = 0; j < RUN; ++j) {
                     if (j >= runs) break;
-                    acc[j] += tex2D<float>(
-                        image, texture_row(vbase + (float)j * vstep, vshift), u) * gg;
+                    acc[j] += tex2DLayered<float>(
+                        images, texture_row(vbase + (float)j * vstep), u, layer) * gg;
                 }
                 continue;
             }
@@ -130,7 +130,8 @@ extern "C" __global__ void fdk_backproject(
                 float lam = __fdividef(c[16], n01 + c[15] * d2);
                 float u = c[23] + lam * (u01 + c[19] * d2);
                 float v = c[24] + lam * (v01 + c[22] * d2);
-                acc[j] += tex2D<float>(image, texture_row(v, vshift), u + 0.5f) * (lam * lam);
+                float sample = tex2DLayered<float>(images, texture_row(v), u + 0.5f, layer);
+                acc[j] += sample * (lam * lam);
             }
         }
     }
@@ -170,30 +171,14 @@ def _module() -> Any:
 # CUDA resource destructors are forbidden on the callback thread.
 _RETIRED: dict[int, list[tuple[Any, ...]]] = {}
 _RETIRED_LOCK = Lock()
-# The texture start alignment CUDA requires (cudaDeviceProp.textureAlignment), and
-# the half pixels in it.
-_ALIGN = 512
-_LEAD = _ALIGN // 2
+_ARRAY_LAYERED = 1  # cudaArrayLayered
 
 
-@cache
-def _check_alignment(device: int) -> None:
-    """Raise unless ``_ALIGN`` meets this GPU's texture start and pitch alignment."""
-    import cupy as cp
+def _layers(half: cp.ndarray, stream: cp.cuda.Stream) -> tuple[TextureObject, CUDAarray]:
+    """A bilinear, zero-bordered layered texture over ``(view, u, v)`` half images.
 
-    props = cp.cuda.runtime.getDeviceProperties(device)
-    for key in ("textureAlignment", "texturePitchAlignment"):
-        need = int(props[key])
-        if need > _ALIGN or _ALIGN % need:
-            raise RuntimeError(f"FDK textures start on {_ALIGN} bytes; this GPU needs {key} {need}")
-
-
-def _textures(images: Any, width: int) -> tuple[list[Any], int]:
-    """One bilinear, zero-bordered texture per ``(rows, pitch)`` half image of ``images``.
-
-    Textures must start on a ``_ALIGN`` boundary, but XLA's buffers need not, so each
-    texture starts up to ``_LEAD`` pixels into its image's rows, which lead with that
-    many zeros; returns the textures and that start.
+    A CUDA array is block linear: the texture cache holds 2D neighbourhoods,
+    where pitched rows hold only runs along v. Returns the texture and its array.
     """
     import cupy as cp
 
@@ -205,24 +190,11 @@ def _textures(images: Any, width: int) -> tuple[list[Any], int]:
         runtime.cudaReadModeElementType,
         borderColors=(0, 0, 0, 0),
     )
-    _check_alignment(cp.cuda.Device().id)
-    rows, pitch = int(images.shape[1]), int(images.shape[2])
-    start = -images.data.ptr % _ALIGN // 2
-    textures = [
-        texture.TextureObject(
-            texture.ResourceDescriptor(
-                runtime.cudaResourceTypePitch2D,
-                arr=image[0, start:],
-                chDesc=channel,
-                width=_LEAD - start + width,
-                height=rows,
-                pitchInBytes=2 * pitch,
-            ),
-            sampling,
-        )
-        for image in images
-    ]
-    return textures, start
+    views, width, nv = (int(n) for n in half.shape)
+    array = texture.CUDAarray(channel, nv, width, views, _ARRAY_LAYERED)
+    array.copy_from(half, stream)
+    resource = texture.ResourceDescriptor(runtime.cudaResourceTypeArray, cuArr=array)
+    return texture.TextureObject(resource, sampling), array
 
 
 def _filter_into(stream: Any, images: Any, rows: Any, operator: Any, *, add: bool) -> None:
@@ -256,14 +228,12 @@ def _to_half(images: Any, half: Any) -> Any:
     module.get_function("abs_peak")((256,), (256,), (images, np.int64(images.size), peak))
     total = half.size
     module.get_function("to_half")(
-        (-(-total // 256),), (256,),
-        (images, peak, half, np.int32(images.shape[2]), np.int32(half.shape[2]),
-         np.int32(_LEAD), np.int64(total)),
-    )  # fmt: skip
+        (-(-total // 256),), (256,), (images, peak, half, np.int64(total))
+    )
     return peak
 
 
-def _launch(context: Any, out: Any, *buffers: Any, grid: Grid, det: Detector, scale: float) -> None:
+def _launch(context: Any, out: Any, *buffers: Any, grid: Grid, scale: float) -> None:
     import cupy as cp
 
     with xla_stream(context, out[0]) as stream:
@@ -283,22 +253,21 @@ def _launch(context: Any, out: Any, *buffers: Any, grid: Grid, det: Detector, sc
         if target.data.ptr != initial.data.ptr:
             target[...] = initial
         peak = _to_half(images, half)
-        textures, start = _textures(half, det.nv)
-        handles = cp.asarray([t.ptr for t in textures], cp.uint64)
+        layers, array = _layers(half, stream)
         tiles = -(-grid.nx // _TILE[0]) * -(-grid.ny // _TILE[1]) * -(-grid.nz // (32 * _RUN))
         try:
             _module().get_function("fdk_backproject")(
                 (tiles,),
                 (32 * _TILE[0] * _TILE[1],),
                 (
-                    coeff, handles, peak, target, np.int32(coeff.shape[0]),
+                    coeff, np.uint64(layers.ptr), peak, target, np.int32(coeff.shape[0]),
                     np.int32(grid.nx), np.int32(grid.ny), np.int32(grid.nz),
-                    np.float32(_LEAD - start + 0.5), np.float32(scale**2),
+                    np.float32(scale**2),
                 ),
             )  # fmt: skip
             finished.record(stream)
             with _RETIRED_LOCK:
-                retired.append((finished, textures, handles, peak))
+                retired.append((finished, layers, array, peak))
         except BaseException:
             # A failed event/retirement setup must not free textures while an
             # already-enqueued kernel uses them. Only the failure path waits.
@@ -326,14 +295,11 @@ def backproject_cuda(
     views, width = int(filtered.shape[0]), int(filtered.shape[2])
     if operator is not None:
         width = int(operator.shape[1])
-    # Rows lead with _LEAD zeros (see _textures) and pad to a multiple of _LEAD
-    # pixels, so every view's image aligns alike.
-    pitch = -(-(_LEAD + detector.nv) // _LEAD) * _LEAD
     shapes = (
         jax.ShapeDtypeStruct((grid.nz, grid.ny, grid.nx), jnp.float32),
-        jax.ShapeDtypeStruct((views, width, pitch), jnp.float16),
+        jax.ShapeDtypeStruct((views, width, detector.nv), jnp.float16),
     )
-    launch = partial(_launch, grid=grid, det=detector, scale=float(scale))
+    launch = partial(_launch, grid=grid, scale=float(scale))
     if operator is None:
         call = buffer_callback(launch, shapes, input_output_aliases={2: 0})
         return call(coeff, jnp.swapaxes(filtered, 1, 2), out)[0]

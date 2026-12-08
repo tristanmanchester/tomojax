@@ -65,13 +65,22 @@ def host_view_poses(
     Return None for custom geometries, whose per-view or stack implementation
     may be traced or use device state.
     """
-    from .cone import ConeGeometry
+    from .cone import ConeGeometry, ConeSegments
     from .lamino import LaminographyGeometry
     from .parallel import ParallelGeometry
 
     if type(geometry) is ConeGeometry:
         thetas = np.asarray(geometry.angles[: int(n_views)], dtype=np.float64)
         return geometry.pose_matrices(angles=thetas).astype(dtype)
+
+    if type(geometry) is ConeSegments:
+        stacks = []
+        for segment in geometry.segments:
+            stack = host_view_poses(segment, len(segment.angles), dtype=np.float64)
+            if stack is None:
+                return None
+            stacks.append(stack)
+        return np.concatenate(stacks)[: int(n_views)].astype(dtype)
 
     # Subclasses may override pose_matrix (for example to add calibrated
     # shifts). Only specialize the exact built-in implementation.

@@ -55,7 +55,7 @@
     "src/tomojax/recon/_projection.py::subset_operators": 104,
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
-  "explicit_any": 380,
+  "explicit_any": 378,
   "type_casts": 74,
   "broad_except": 22,
   "studio_allows": 1,

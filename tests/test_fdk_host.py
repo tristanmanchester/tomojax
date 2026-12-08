@@ -229,7 +229,9 @@ def test_cuda_fdk_waits_for_queued_kernel_when_event_record_fails(monkeypatch):
     class ObservedStream:
         def __init__(self, stream):
             self.stream = stream
-            self.ptr = stream.ptr
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
 
         def synchronize(self):
             waits.append(True)
@@ -253,7 +255,7 @@ def test_cuda_fdk_waits_for_queued_kernel_when_event_record_fails(monkeypatch):
     )
     target = cp.zeros((grid.nz, grid.ny, grid.nx), cp.float32)
     images = cp.asarray(np.swapaxes(data, 1, 2))
-    half = cp.empty((len(data), detector.nu, 2 * module._LEAD), cp.float16)
+    half = cp.empty((len(data), detector.nu, detector.nv), cp.float16)
     # The injected launch uses a separate nonblocking stream; finish input
     # initialization on its producer stream before bypassing JAX's dependencies.
     cp.cuda.get_current_stream().synchronize()
@@ -271,7 +273,6 @@ def test_cuda_fdk_waits_for_queued_kernel_when_event_record_fails(monkeypatch):
                 images,
                 target,
                 grid=grid,
-                det=detector,
                 scale=1.0,
             )
     assert waits == [True]
@@ -358,7 +359,7 @@ def test_cuda_fdk_accumulates_partial_output_tiles(shape):
         2.0,
     ],
 )
-def test_cuda_fdk_texture_alignment_preserves_physical_interpolation_weights(general, row):
+def test_cuda_fdk_texture_preserves_physical_interpolation_weights(general, row):
     import importlib
     from types import SimpleNamespace
 
@@ -376,32 +377,23 @@ def test_cuda_fdk_texture_alignment_preserves_physical_interpolation_weights(gen
     coeff = cp.asarray(coeff)
     images = cp.asarray(np.array([[[1.0, 2.0]]], np.float32))
     stream = cp.cuda.get_current_stream()
-    samples = []
-    for offset in (0, 128):
-        # Select both supported XLA alignments deliberately, not by chance.
-        backing = cp.empty(768, cp.float16)
-        aligned = (-backing.data.ptr % 512) // 2
-        half = backing[aligned + offset : aligned + offset + 512].reshape((1, 1, 512))
-        assert half.data.ptr % 512 == 2 * offset
-        target = cp.zeros((1, 1, 1), cp.float32)
-        module._launch(
-            SimpleNamespace(stream=stream.ptr),
-            (target, half),
-            coeff,
-            images,
-            target,
-            grid=Grid(1, 1, 1, 1.0, 1.0, 1.0),
-            det=Detector(1, 2, 1.0, 1.0),
-            scale=1.0,
-        )
-        samples.append(float(cp.asnumpy(target)[0, 0, 0]))
+    target = cp.zeros((1, 1, 1), cp.float32)
+    module._launch(
+        SimpleNamespace(stream=stream.ptr),
+        (target, cp.empty((1, 1, 2), cp.float16)),
+        coeff,
+        images,
+        target,
+        grid=Grid(1, 1, 1, 1.0, 1.0, 1.0),
+        scale=1.0,
+    )
     # CUDA's 1/256 interpolation weights round half bins toward increasing
     # detector coordinates. Both image values are exactly representable after
     # the peak-normalized half conversion; this independent scalar reference
     # includes interpolation across the zero-valued detector border.
     quantized = np.floor(float(np.float32(row)) * 256 + 0.5) / 256
     expected = max(0.0, 1.0 - abs(quantized)) + 2.0 * max(0.0, 1.0 - abs(quantized - 1.0))
-    np.testing.assert_array_equal(samples, [expected, expected])
+    assert float(cp.asnumpy(target)[0, 0, 0]) == expected
 
 
 @pytest.mark.parametrize("backend", ["jax", CUDA])
@@ -459,19 +451,20 @@ def test_per_view_arrangements_use_global_quadrature_and_physical_cosines(backen
     assert np.linalg.norm(host - batched) < tolerance * np.linalg.norm(batched)
 
 
-@pytest.mark.parametrize("limit", [7, 64])
+@pytest.mark.parametrize("limit", [7, 128])
 def test_prepared_batches_bound_input_transfer_storage(limit):
     from importlib import import_module
 
     geometry, grid, detector, _ = scan()
-    detector = replace(detector, nu=2048, nv=1024)
+    # 32 MiB views: 512 MiB of input holds 16 of them, 64 of a 512-row window.
+    detector = replace(detector, nu=4096, nv=2048)
     poses = np.asarray([geometry.pose_matrix(i) for i in range(8)], np.float64)
     prep = import_module("tomojax.recon.fdk")._prepare(
         geometry, grid, detector, poses, FDKConfig(backend="jax", views_per_batch=limit)
     )
-    assert prep.batch == min(limit, 8)
-    window = prep.window(3, 259)
-    assert window.batch == min(limit, 32)
+    assert prep.batch == min(limit, 16)
+    window = prep.window(3, 515)
+    assert window.batch == min(limit, 64)
     assert window.window(3, 67).batch == limit
 
 
