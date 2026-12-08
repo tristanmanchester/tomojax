@@ -20,6 +20,9 @@ if TYPE_CHECKING:
     from tomojax.geometry import Detector, Geometry, Grid
 
 
+PATCHES = 1024
+
+
 @runtime_checkable
 class _Bands(Protocol):
     def band(self, first: int, stop: int) -> tuple[np.ndarray, int, int]: ...
@@ -86,37 +89,46 @@ def estimate(
     linear: bool = True,
     centered: bool = False,
 ) -> Calibration | None:
-    """Estimate noise and resolution-limited power on at most 65,536 detector pixels.
+    """Estimate noise and resolution-limited power on at most 1,024 detector patches.
 
-    The centered Haar MAD estimates white Gaussian measurement noise. Below the
+    Each patch's centered Haar MAD estimates its local white measurement noise,
+    and the noise power is the mean over patches: photon noise is larger behind
+    dense material, and a median over the whole detector would give the typical
+    pixel's noise instead of the mean power the residual carries. Below the
     isotropic voxel Nyquist frequency, use the variance of linear interpolation
     over a uniform subvoxel phase. Outside this band, count the full signal
-    power. Subtract the contribution of white noise to both estimates of signal
+    power. Subtract each patch's white noise from both estimates of signal
     power before adding its measurement variance. Frequencies use isocenter
     magnification and voxel pitches along the two detector axes. Other
     interpolation models use the measurement term alone.
+
+    Patches lie on a tiling of the detector with a random offset, so every pixel
+    is equally likely to be sampled; fewer patches miss the scan's mean noise
+    power by several percent.
     """
     views, rows, cols = data.shape
     if rows * cols == 1:
         return None
     h, w = min(32, rows), min(32, cols)
     rng = np.random.default_rng(0)
-    count = min(views * (rows // h) * (cols // w), 65536 // (h * w))
+    count = min(views * (rows // h) * (cols // w), PATCHES)
     selected = (np.arange(count) + rng.random(count)) * views / count
-    rs = rng.integers(rows - h + 1, size=count)
-    cs = rng.integers(cols - w + 1, size=count)
+    rs = rng.integers(rows // h, size=count) * h + rng.integers(rows % h + 1, size=count)
+    cs = rng.integers(cols // w, size=count) * w + rng.integers(cols % w + 1, size=count)
     parts = cone_parts(geometry, detector)
     ends = np.cumsum([n or views for n, _, _ in parts]) if parts else None
     fu, fv = np.arange(w) / (2 * w * detector.du), np.arange(h)[:, None] / (2 * h * detector.dv)
     pitch = np.array((grid.vx, grid.vy, grid.vz))
     row_offset = detector.center[1] - (detector.nv - 1) * detector.dv / 2
     first_z = grid_volume_origin(grid)[2]
-    details: list[Float64Array] = []
-    energy = gain = 0.0
+    variance = 0.0
+    model = 0.0
     for index in sorted(range(count), key=rs.__getitem__):
         i = int(selected[index])
         patch = _patch(data, i, int(rs[index]), int(cs[index]), h, w)
-        details.append(_haar(patch))
+        detail = _haar(patch)
+        local = (float(np.median(np.abs(detail - np.median(detail)))) * MAD_TO_SD) ** 2
+        variance += local
         if linear:
             pose = np.asarray(geometry.pose_matrix(i), dtype=np.float64)
             rotation = pose[:3, :3]
@@ -134,14 +146,10 @@ def estimate(
             )
             rejected = _gain(fu * u, fv * v, aligned=aligned)
             spectrum = _cosines(h) @ patch @ _cosines(w).T
-            energy += float(np.mean(rejected * spectrum**2))
-            gain += float(np.mean(rejected))
-    high = np.concatenate(details)
-    median = float(np.median(high))
-    sigma = float(np.median(np.abs(high - median))) * MAD_TO_SD
-    model = max(0, (energy - sigma**2 * gain) / count)
+            model += float(np.mean(rejected * (spectrum**2 - local)))
+    sigma = math.sqrt(variance / count)
     noise_power = sigma**2 * (1 - int(centered) / (rows * cols))
-    return Calibration(sigma, math.sqrt(noise_power + model))
+    return Calibration(sigma, math.sqrt(noise_power + max(0, model / count)))
 
 
 def sirt_stopping(

@@ -704,3 +704,25 @@ def test_discrepancy_crosses_on_the_reported_cgls_update(stream):
             assert rms <= target
             assert result.info["residual_rms"] == pytest.approx(rms, rel=2e-4)
     assert run(tolerance=0.5).info["projection_error_rms"] is None
+
+
+def test_discrepancy_noise_is_the_mean_photon_noise_behind_an_object_in_air():
+    """Photon noise grows behind dense material; the stop needs its mean power."""
+    import tomojax as tj
+
+    n, rows, views = 128, 8, 64
+    geometry = ParallelGeometry(
+        Grid(n, n, rows, 1.0, 1.0, 1.0),
+        Detector(n, rows, 1.0, 1.0),
+        np.linspace(0, 180, views, endpoint=False),
+    )
+    u = np.arange(n) - (n - 1) / 2
+    # A uniform cylinder: the same chord profile at every angle, up to 3 at its axis.
+    chord = 3.0 * np.sqrt(np.clip(1 - (u / 40) ** 2, 0, None))
+    attenuation = np.broadcast_to(chord, (views, rows, n))
+    sd = np.sqrt(np.exp(attenuation) / 2e4)
+    noise = sd * np.random.default_rng(0).standard_normal(attenuation.shape)
+    scan = tj.Scan((attenuation + noise).astype(np.float32), geometry)
+    result = tj.reconstruct(scan, "cgls", config=CGLSConfig(backend="jax"))
+    assert result.info["termination"] == "projection_discrepancy"
+    assert result.info["measurement_noise_rms"] == pytest.approx(np.sqrt(np.mean(sd**2)), rel=0.05)
