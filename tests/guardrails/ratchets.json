@@ -76,7 +76,7 @@
     "studio/crates/tomojax-studio/src/ui/progress.rs::telemetry": 140,
     "studio/crates/tomojax-worker/src/executor.rs::start": 107
   },
-  "cuda_kernels": 47,
+  "cuda_kernels": 48,
   "cuda_switches": 37,
   "environment_reads": 20,
   "suppressions": {

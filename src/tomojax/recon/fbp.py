@@ -198,36 +198,10 @@ def _filter_views(
     """
     pad_v = (detector.nv - rows.shape[1]) // 2
     if separable:
-        filtered = _filter_rows_bounded(rows, view_scale, filter, detector)
+        filtered = ramp_rows(rows * view_scale[:, None, None], filter, detector)
         return jnp.pad(filtered, ((0, 0), (pad_v, pad_v), (0, 0))) if pad_v else filtered
     continued = continued_rows(rows, detector, filter.radius2)
     return oblique_filter(continued, params, filter.spectrum, arc_length, detector, pad_v)
-
-
-_FILTER_WORKSPACE_BYTES = 128 * 1024**2
-
-
-def _filter_rows_bounded(
-    rows: jnp.ndarray, view_scale: jnp.ndarray, filter: RowFilter, detector: Detector
-) -> jnp.ndarray:
-    """Bound FFT scratch without changing backprojection batches or their sums."""
-    n = rows.shape[0]
-    n_fft = 2 * (filter.measured.shape[0] - 1)
-    capacity = max(1, _FILTER_WORKSPACE_BYTES // (16 * rows.shape[1] * n_fft))
-    if capacity >= n:
-        return ramp_rows(rows * view_scale[:, None, None], filter, detector)
-    size = 1 << (capacity.bit_length() - 1)
-    batches = (n + size - 1) // size
-    padded = jnp.pad(rows, ((0, batches * size - n), (0, 0), (0, 0)))
-    weights = jnp.pad(view_scale, ((0, batches * size - n),))
-
-    def step(_: None, index: jnp.ndarray) -> tuple[None, jnp.ndarray]:
-        block = jax.lax.dynamic_slice_in_dim(padded, index * size, size)
-        scale = jax.lax.dynamic_slice_in_dim(weights, index * size, size)
-        return None, ramp_rows(block * scale[:, None, None], filter, detector)
-
-    _, values = jax.lax.scan(step, None, jnp.arange(batches))
-    return values.reshape(batches * size, rows.shape[1], detector.nu)[:n]
 
 
 def parallel_filter_batch_size(n_views: int, nv: int, n_fft: int) -> int:
