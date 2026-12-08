@@ -109,25 +109,31 @@ def _libraries() -> tuple[C.CDLL, C.CDLL]:
 
 @cache
 def open_devices() -> None:
-    """Start the CUDA driver and every visible GPU's context on a background thread, once.
+    """Start the CUDA driver and the contexts of JAX's GPUs on a background thread, once.
 
     JAX starts them itself on its first device operation, one GPU after another and
     holding Python's lock: 2.3 s with eight Blackwell GPUs. The driver and the eight
-    contexts opened together take 1.1 s, and the driver calls release Python's lock,
+    contexts take 1.2 to 1.7 s here, and the driver calls release Python's lock,
     so reading and correcting a scan go on meanwhile and JAX then finds its contexts
-    (the GPUs' primary contexts, which CuPy shares too) already open. Without CUDA
-    in JAX's platforms or without a driver, nothing starts; JAX reports any fault
-    when it starts.
+    (the GPUs' primary contexts, which CuPy shares too) already open. Only the GPUs
+    JAX uses (``jax_cuda_visible_devices``) are opened. Without CUDA in JAX's
+    platforms or without a driver, nothing starts; JAX reports any fault when it
+    starts.
     """
     import jax
 
     platforms = jax.config.jax_platforms
     if platforms and not {"cuda", "gpu"} & set(platforms.split(",")):
         return
-    threading.Thread(target=_open_devices, name="tomojax-cuda-start", daemon=True).start()
+    visible = jax.config.read("jax_cuda_visible_devices")
+    ordinals = None if visible == "all" else [int(ordinal) for ordinal in visible.split(",")]
+    threading.Thread(
+        target=_open_devices, args=(ordinals,), name="tomojax-cuda-start", daemon=True
+    ).start()
 
 
-def _open_devices() -> None:
+def _open_devices(ordinals: list[int] | None) -> None:
+    """Start the driver and the primary contexts of ``ordinals`` (None: every GPU)."""
     try:
         driver = C.CDLL("libcuda.so.1")
     except OSError:
@@ -141,8 +147,9 @@ def _open_devices() -> None:
         if not driver.cuDeviceGet(C.byref(device), ordinal):
             driver.cuDevicePrimaryCtxRetain(C.byref(context), device)
 
-    with ThreadPoolExecutor(max(1, count.value)) as pool:
-        _ = list(pool.map(retain, range(count.value)))
+    ordinals = list(range(count.value)) if ordinals is None else ordinals
+    with ThreadPoolExecutor(max(1, len(ordinals))) as pool:
+        _ = list(pool.map(retain, ordinals))
 
 
 def _check(code: int) -> None:
