@@ -96,12 +96,26 @@ fn installed(python: &str) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
 
+    /// Writes the script from a child shell. A file this test process held open for
+    /// writing could be inherited by another test thread's spawn, and running it would
+    /// then fail with "Text file busy".
     fn python(dir: &std::path::Path, body: &str) -> String {
         let path = dir.join("python");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut shell = std::process::Command::new("sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        shell
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .unwrap();
+        assert!(shell.wait().unwrap().success());
         path.to_string_lossy().into_owned()
     }
 
