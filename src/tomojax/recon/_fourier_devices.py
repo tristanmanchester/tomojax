@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from threading import Event
 from typing import TYPE_CHECKING
 
 import jax
+import jax.numpy as jnp
+import numpy as np
 
 from tomojax import progress
 from tomojax._typed_arrays import max_float, min_float
@@ -37,6 +40,8 @@ if TYPE_CHECKING:
     from .fourier import FourierConfig, FourierSampling
 
 type Completed = tuple[int, int, int | None]
+
+_COMPILED: set[Device] = set()  # devices whose workers have compiled the slab kernels
 
 
 def device_volume(
@@ -81,7 +86,15 @@ def device_volume(
             workers = devices[: len(pending)]
             announce(workers)
             solve = _solver(
-                depth, grid, cfg, sample, data, output, durable=durable, previews=previews
+                depth,
+                grid,
+                cfg,
+                sample,
+                data,
+                output,
+                first=workers[0],
+                durable=durable,
+                previews=previews,
             )
             try:
                 stream_slabs(workers, iter(pending), solve, finished, binding)
@@ -105,10 +118,19 @@ def _solver(
     data: ProjectionSource,
     output: HostStack,
     *,
+    first: Device,
     durable: bool,
     previews: SlabPlanes | None,
 ) -> Callable[[Device, Callable[[], int | None], Landed], None]:
-    """A device worker: read and correct its next slab's rows while the previous slab computes."""
+    """A device worker: read and correct its next slab's rows while the previous slab computes.
+
+    The first time a process uses a device, its worker runs a slab of zeros, so CuPy
+    compiles the kernels while the first rows are still being read. The first device
+    compiles alone; the others then load the compiled kernels from CuPy's cache
+    instead of compiling them again.
+    """
+    compiled = Event()
+    zeros = _zeros(data)
 
     def solve(device: Device, take: Callable[[], int | None], landed: Landed) -> None:
         with (
@@ -116,7 +138,15 @@ def _solver(
             cuda_device(device),
             ThreadPoolExecutor(1, thread_name_prefix="tomojax-fourier-writes") as writer,
         ):
-            plan = sample.plan(grid, cfg, depth, "cupy", overlap=True)
+            try:
+                plan = sample.plan(grid, cfg, depth, "cupy", overlap=True)
+                if device not in _COMPILED:
+                    if device != first:
+                        _ = compiled.wait()
+                    _ = _enqueue(plan, sample, zeros, slice(0, depth), min(depth, grid.nz)).wait()
+                    _COMPILED.add(device)
+            finally:
+                compiled.set()
             pending: deque[Future[Completed]] = deque()
             try:
                 while (start := take()) is not None:
@@ -140,6 +170,19 @@ def _solver(
                 plan.synchronize()
 
     return solve
+
+
+def _zeros(data: ProjectionSource) -> ProjectionSource:
+    """A source of zeros with the same shape and the same kind of rows as ``data``."""
+    views, _, columns = data.shape
+    zeros = ProjectionSource(
+        data.shape, lambda ids, first, stop: np.zeros((len(ids), stop - first, columns), np.float32)
+    )
+    if data.device_rows is not None:
+        zeros.device_rows = lambda first, stop: jnp.zeros(
+            (views, stop - first, columns), np.float32
+        )
+    return zeros
 
 
 def _enqueue(
