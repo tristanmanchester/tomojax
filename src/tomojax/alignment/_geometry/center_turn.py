@@ -33,8 +33,14 @@ def _angular_samples(
     return order[lo], order[hi], weight[:, None]
 
 
-def _covariance(a: Float64Array, b: Float64Array, lags: NDArray[np.intp]) -> Float64Array:
-    """Cross-products and energies restricted to the actual overlap at each lag."""
+def _covariance(
+    a: Float64Array, b: Float64Array, lags: NDArray[np.intp], *, envelope: bool
+) -> Float64Array:
+    """Cross-products and energies restricted to the actual overlap at each lag.
+
+    With ``envelope`` the cross-product is the magnitude of the analytic
+    correlation, which a phase common to every frequency does not change.
+    """
     width = len(a.T)
     nfft = 1 << (2 * width - 2).bit_length()
     cross = np.zeros(nfft // 2 + 1, dtype=np.complex128)
@@ -46,7 +52,14 @@ def _covariance(a: Float64Array, b: Float64Array, lags: NDArray[np.intp]) -> Flo
     )
     energy = xx[np.clip(width + lags, 0, width)] - xx[np.maximum(lags, 0)]
     energy += yy[np.clip(width - lags, 0, width)] - yy[np.maximum(-lags, 0)]
-    return np.stack((2 * np.fft.irfft(cross, nfft)[lags % nfft], energy))
+    if envelope:
+        one_sided = np.zeros(nfft, dtype=np.complex128)
+        one_sided[: len(cross)] = cross
+        one_sided[1 : nfft // 2] *= 2
+        product = np.abs(np.fft.ifft(one_sided))
+    else:
+        product = np.fft.irfft(cross, nfft)
+    return np.stack((2 * product[lags % nfft], energy))
 
 
 def turn_center(
@@ -59,6 +72,11 @@ def turn_center(
     at every lag so distant, unpaired structures cannot dilute a narrow match.
     Native contrast selects the global mode. Resolved gradients at one, two
     and four pixels locate it more precisely in the presence of slow shading.
+    Each gradient band is matched by the envelope of its correlation. A
+    detector whose response is not symmetric, such as one that smears along
+    its rows, gives conjugate views mirrored responses; their cross-spectrum
+    gains a phase that is close to constant over a band of fine detail and
+    would move the peak of the plain correlation by pixels.
     ``agreement`` is the native correlation of conjugate columns at that center,
     less what chance gives on that many shared pixels; a scan that is not a
     parallel turn about an axis across the beam, such as laminography declared
@@ -85,7 +103,7 @@ def turn_center(
             v[:] -= t[:, None] * ((t @ v) / (t @ t))
         for i, sigma in enumerate(bands):
             x, y = (filter_columns(v, sigma, order=1) for v in (a, b)) if sigma else (a, b)
-            cov[i] += _covariance(x, y, lags)
+            cov[i] += _covariance(x, y, lags, envelope=sigma > 0)
     numerator, energy = cov[:, 0], cov[:, 1]
     rho = np.divide(numerator, energy, out=np.zeros_like(energy), where=energy > 0).clip(0, 1)
     pairs = count * (width - abs(lags))

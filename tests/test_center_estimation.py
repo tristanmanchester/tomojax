@@ -427,3 +427,30 @@ def test_half_turn_focus_on_broad_absorbers_extending_beyond_the_detector(seed, 
     )
     fitted = tj.align(tj.Scan(panels.astype(np.float32), geometry), fit="center")
     assert fitted.scan.detector.center[0] == pytest.approx(center, abs=0.5)
+
+
+def test_full_turn_center_ignores_a_one_sided_detector_smear():
+    """A smear along the rows mirrors between conjugate views; it must not move the axis."""
+    n, views, axis = 256, 720, -23.4
+    angles = np.linspace(0, 360, views, endpoint=False)
+    u = np.arange(n) - (n - 1) / 2 + axis
+    theta = np.deg2rad(angles)
+    rng = np.random.default_rng(3)
+    sino = np.zeros((views, n))
+    for _ in range(30):
+        radius, phase, size = (
+            70 * np.sqrt(rng.random()),
+            2 * np.pi * rng.random(),
+            rng.uniform(1, 4),
+        )
+        track = radius * np.cos(theta + phase)
+        sino += rng.uniform(0.2, 1) * size * np.exp(-0.5 * ((u - track[:, None]) / size) ** 2)
+    # Half the signal trails to the right with a 6-pixel decay: a 3-pixel mean delay.
+    tail = np.exp(-np.arange(1, 32) / 6.0)
+    tail *= 0.5 / tail.sum()
+    kernel = np.r_[np.zeros(31), 0.5, tail]
+    smeared = np.stack([np.convolve(row, kernel, mode="same") for row in sino])
+    data = np.broadcast_to(smeared[:, None], (views, 4, n)).astype(np.float32).copy()
+    geometry = ParallelGeometry(Grid(n, n, 4, 1.0, 1.0, 1.0), Detector(n, 4, 1.0, 1.0), angles)
+    fit = tj.align(tj.Scan(data, geometry), fit="center")
+    assert fit.info["calibration"]["center"]["change"] == pytest.approx(axis, abs=0.3)
