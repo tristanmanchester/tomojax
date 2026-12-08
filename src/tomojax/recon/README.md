@@ -121,31 +121,46 @@ explicit weight with objective-tolerance stopping, per-view contrast, posed
 views, rolled detectors, nonmatching axial grids, cone beam and laminography
 solve on the full grid before selecting planes.
 
-With no iteration budget, unpenalized CGLS and full-data SIRT stop when the
-projection residual RMS reaches an estimated discrepancy, capped at 50 updates.
 Unpenalized least-squares solvers have no image-space regularizer: running them
 for hundreds of updates continues to lower the fitted projection residual while
-amplifying measurement noise and discretization error, so stopping near the
-error level acts as regularization. The discrepancy estimate combines detector
-noise, the mean over detector patches of each patch's MAD noise power in second
-differences (which a locally linear profile does not reach), with the
-signal power that detector sampling resolves more finely than the voxel grid. Within the voxel Nyquist band it includes linear
-interpolation's variation with subvoxel phase (for cubic interpolation or an
-explicit detector grid, only the measurement noise term is used; a one-pixel
-detector has no spatial noise statistic and falls back to the 50-update cap).
-The calculation uses bounded detector patches (up to 65,536 pixels) and
-magnification at isocenter. Motion, scatter, calibration bias, and correlated
-detector errors can leave the true projection residual above this local estimate,
-so on real scans the 50-update cap often ends the run. The stopping test uses
-the RMS over measured rays. At that point a weak fine feature can still gain
-contrast with more iterations, while noise in the same frequency band also grows.
+amplifying measurement noise and discretization error, so where they stop acts
+as regularization.
 
-Read `info["termination"]`, `effective_iterations`, `early_stop`,
-`projection_error_rms`, and `measurement_noise_rms` together. CGLS reports
-`residual_rms`, and SIRT reports `pre_update_residual_rms` at the point it
-projected for its last sweep (for accelerated SIRT that point includes momentum,
-while the returned volume completes the sweep and respects its bounds and
-support). `termination="projection_discrepancy"` records a crossing and
+With no iteration budget, unpenalized CGLS solves the even and the odd views
+apart. Each half holds out every eighth view of the other half (a sixteenth of
+the scan) and, before each update, computes how the update would change the
+squared residual of those views; it stops before the first update that would
+increase it, capped at 50 updates. The result is the mean of the two halves.
+The held-out views carry every error the model leaves unexplained, including
+correlated detector noise, motion and scatter, so no noise estimate is needed
+and the stop lands near the update count with the lowest image error. Projecting
+the held-out views adds a sixteenth of a forward projection to each update; the
+first half's volume waits in host memory while the second solves.
+`termination="held_out_prediction"` records that stop, `effective_iterations`
+counts the updates of both halves, and `info["halves"]` holds each half's record.
+
+With no iteration budget, full-data SIRT stops when the projection residual RMS
+reaches an estimated discrepancy, capped at 50 sweeps. The discrepancy estimate
+combines detector noise, the mean over detector patches of each patch's MAD
+noise power in second differences (which a locally linear profile does not
+reach), with the signal power that detector sampling resolves more finely than
+the voxel grid. Within the voxel Nyquist band it includes linear interpolation's
+variation with subvoxel phase (for cubic interpolation or an explicit detector
+grid, only the measurement noise term is used; a one-pixel detector has no
+spatial noise statistic and falls back to the 50-sweep cap). The calculation
+uses bounded detector patches (up to 65,536 pixels) and magnification at
+isocenter. Motion, scatter, calibration bias, and correlated detector errors can
+leave the true projection residual above this local estimate, so on real scans
+the 50-sweep cap often ends the run. The stopping test uses the RMS over
+measured rays. At that point a weak fine feature can still gain contrast with
+more iterations, while noise in the same frequency band also grows.
+
+Read SIRT's `info["termination"]`, `effective_iterations`, `early_stop`,
+`projection_error_rms`, `measurement_noise_rms`, and `pre_update_residual_rms`
+together; the last is the residual at the point SIRT projected for its last
+sweep (for accelerated SIRT that point includes momentum, while the returned
+volume completes the sweep and respects its bounds and support).
+`termination="projection_discrepancy"` records a crossing and
 `termination="iteration_limit"` records an exhausted budget; CGLS also reports
 its numerical reasons (`converged`, `roundoff_limit`, `numerical_breakdown`).
 On independent axial SIRT slabs, each slab estimates its own discrepancy and can
@@ -158,8 +173,9 @@ Full-data SIRT uses FISTA momentum by default when `iterations=None`, unless
 `relaxation` is set above 1. Pass `SIRTConfig(acceleration=False)` for plain SIRT with the
 same discrepancy stop. Passing an explicit `iterations` (or any explicit
 `tolerance`, `absolute_tolerance`, `damping`, or `gradient_damping` in CGLS)
-disables discrepancy stopping: CGLS uses its numerical tests up to that budget,
-and SIRT runs that many plain sweeps unless `acceleration=True` is also set.
+disables automatic stopping: CGLS solves all views together with its numerical
+tests up to that budget, and SIRT runs that many plain sweeps unless
+`acceleration=True` is also set.
 Ordered-subset SIRT (`subsets > 1`), MLEM/OSEM, and SPDHG run without early stopping
 and report `termination="iteration_limit"` and `early_stop=False`: each subset or
 block updates a different iterate, MLEM accepts nonnegative measurements in
@@ -167,17 +183,16 @@ arbitrary units without count calibration, and SPDHG's sampled block loss does
 not evaluate full-data optimality. SPDHG scales its default budget to
 `ceil(600 × √B)` updates for `B` measured-data blocks (an explicit `iterations`
 fixes the budget), and scales its automatic step sizes with block selection
-probability. To replay an automatic run, pass
-`iterations=info["effective_iterations"]` for CGLS, both `iterations` and
-`acceleration` from `info` for SIRT, and `resolved_tv_weight` and
-`effective_iterations` from `info` for FISTA.
+probability. To replay an automatic run with a fixed budget, pass both
+`iterations` and `acceleration` from `info` for SIRT, and `resolved_tv_weight`
+and `effective_iterations` from `info` for FISTA.
 
 ### Stopping rules across iterative solvers
 
 | Solver | Default when budget is omitted | Fixed-budget or manual control |
 | --- | --- | --- |
 | `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`), cap 200 updates | Pass explicit `tv_weight`, `tolerance=0`, or `iterations=N` |
-| `cgls` | Projection-discrepancy stop (unpenalized, `tolerance=None`), cap 50 updates; numerical checks also apply | Pass `iterations=N`, explicit tolerance, or `damping` / `gradient_damping` |
+| `cgls` | Held-out stop on two halves of the views (unpenalized, `tolerance=None`), cap 50 updates per half; numerical checks also apply | Pass `iterations=N`, explicit tolerance, or `damping` / `gradient_damping` |
 | `sirt` (`subsets=1`) | Projection-discrepancy stop, cap 50 sweeps; momentum on unless `relaxation` is set above 1 | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
 | `sirt` (`subsets > 1`) | Fixed budget of 50 sweeps (no momentum) | Pass `iterations=N` |
 | `mlem` | Fixed budget of 50 sweeps | Pass `iterations=N` |
@@ -411,7 +426,7 @@ SPDHG for TV regularization and nonnegativity constraints.
 ```python
 from tomojax.recon import CGLSConfig, cgls
 
-# Omit iterations and tolerance for automatic discrepancy stopping (cap 50):
+# Omit iterations and tolerance for the automatic held-out stop (cap 50 per half):
 volume, info = cgls(geometry, grid, detector, projections)
 # Pass an explicit budget or tolerance for numerical stopping alone:
 volume, info = cgls(

@@ -47,6 +47,7 @@ def report_automatic(info: Mapping[str, object]) -> None:
 
 
 _STOPS = {
+    "held_out_prediction": "stopped where held-out views were predicted best",
     "projection_discrepancy": "stopped at the estimated projection discrepancy",
     "noise_score": "stopped at the estimated noise level",
     "objective_tolerance": "stopped at the objective tolerance",

@@ -25,7 +25,9 @@ from tomojax.core.validation import (
 from tomojax.wire.metrics import Metric
 
 from ._cgls_stopping import (
+    HeldOut,
     cancellation_magnitude,
+    held_gain,
     precision_stalled,
     stopping_record,
 )
@@ -117,17 +119,23 @@ def solve(
     initial: jax.Array | np.ndarray | None,
     cfg: CGLSConfig,
     *,
-    target: float | None = None,
+    held: HeldOut | None = None,
 ) -> tuple[np.ndarray, dict[str, object]] | None:
-    """Return None only when CUDA is unavailable or the resident data would not fit."""
+    """Return None only when CUDA is unavailable or the resident data would not fit.
+
+    With ``held``, fit its ``fitted`` views and stop on its ``held`` views.
+    """
     cp = array_module()
     if not cp.cuda.is_available():
         return None
     with native_device(cp):
+        n_all = projections.shape[0]
+        fitted = np.arange(n_all) if held is None else held.fitted
+        stored = len(fitted) + (0 if held is None else len(held.held))
         if not native_fits(
             cfg,
             grid,
-            projections.shape,
+            (stored, *projections.shape[1:]),
             backend_policy.cupy_available_bytes() if cfg.stream is None else None,
         ):
             return None
@@ -147,19 +155,30 @@ def solve(
             raise ValueError("cgls: projections, initial volume and poses must be finite")
         if initial is not None and initial.shape != shape:
             raise ValueError("cgls: init_x must have the volume shape")
+
         # The iterate stays in private z-fast storage, read contiguously by every view.
-        ops = JosephCUDA(poses, grid, detector, views_per_batch=cfg.views_per_batch, z_fast=True)
-        data = cp.asarray(projections, dtype=cp.float32)
+        def operators(views: np.ndarray) -> JosephCUDA:
+            return JosephCUDA(
+                poses[views], grid, detector, views_per_batch=cfg.views_per_batch, z_fast=True
+            )
+
+        ops = operators(fitted)
+        data = cp.asarray(projections[fitted], dtype=cp.float32)
         x = (
             cp.zeros(shape[::-1], cp.float32)
             if initial is None
             else cp.array(initial.transpose(2, 1, 0), dtype=cp.float32, order="C")
         )
+        prediction = None
+        if held is not None:
+            prediction = _Held(cp, operators(held.held), projections[held.held], cfg.data_term)
+            if initial is not None:
+                prediction.measure(x)
         with checkpoint.loop() as saves:
             result, info = _iterate(
-                cp, ops, data, x, grid, cfg, saves, zero_start=initial is None, target=target
+                cp, ops, data, x, grid, cfg, saves, zero_start=initial is None, held=prediction
             )
-        del ops, data, x
+        del ops, data, x, prediction
         # Transposed on the device, where the data's memory is now free: a host
         # transpose of the copied volume strides through memory and is slower.
         volume = cp.asnumpy(cp.ascontiguousarray(result.transpose(2, 1, 0)))
@@ -201,6 +220,41 @@ def update_kernels(cp: CuPyValue) -> dict[str, CuPyValue]:
     }
 
 
+class _Held:
+    """The held-out views' data, operator and residual for the held-out stop.
+
+    ``margin`` is the gain of the last step priced, infinite before any.
+    """
+
+    def __init__(
+        self, cp: CuPyValue, ops: JosephCUDA, data: np.ndarray | jax.Array, data_term: DataTerm
+    ) -> None:
+        self.cp, self.ops, self.data_term = cp, ops, data_term
+        self.data = cp.asarray(data, dtype=cp.float32)
+        self.residual = project_residual(self.data.copy(), data_term, xp=cp)
+        self.margin = np.inf
+
+    def measure(self, x: CuPyValue) -> None:
+        """Replace the residual by the measured one at ``x``."""
+        predicted = self.ops.forward(x)
+        self.residual = project_residual(self.data - predicted, self.data_term, xp=self.cp)
+        self.margin = np.inf
+
+    def step(self, direction: CuPyValue, alpha: CuPyValue) -> bool:
+        """Take a step of ``alpha`` along ``direction`` if it lowers the held residual.
+
+        Returns whether it did.
+        """
+        cp = self.cp
+        projected = project_residual(self.ops.forward(direction), self.data_term, xp=cp)
+        terms = cp.stack((_dot(cp, self.residual, projected), _dot(cp, projected, projected)))
+        inner, norm2 = cp.asnumpy(terms)
+        self.margin = float(held_gain(float(alpha), float(inner), float(norm2)))
+        if self.margin > 0:
+            update_kernels(cp)["axpy"](cp.negative(alpha), projected, self.residual)
+        return self.margin > 0
+
+
 def _dot(cp: CuPyValue, u: CuPyValue, v: CuPyValue) -> CuPyValue:
     """The inner product of two arrays as a device scalar, without a product array."""
     return cp.dot(u.ravel(), v.ravel())
@@ -240,7 +294,7 @@ class _Scalars(NamedTuple):
     roundoff: bool
     verified: bool
     restart: bool
-    margin: float | None
+    margin: float | None = None
 
     def report(
         self,
@@ -248,8 +302,6 @@ class _Scalars(NamedTuple):
         gamma: float,
         tolerance: float,
         failed: bool | np.bool_,
-        target: float | None,
-        samples: int,
     ) -> dict[str, object]:
         return stopping_record(
             count=self.count,
@@ -261,10 +313,23 @@ class _Scalars(NamedTuple):
             roundoff=self.roundoff,
             verified=self.verified,
             recomputations=self.recomputations,
-            target=target,
             margin=self.margin,
-            samples=samples,
         )
+
+
+def _resumed(
+    cp: CuPyValue, x: CuPyValue, saved: checkpoint.Saved, held: _Held | None
+) -> tuple[CuPyValue, CuPyValue, CuPyValue, CuPyValue, CuPyValue, _Scalars]:
+    """The residual, gradient, its norm², direction, previous norm² and scalars ``saved`` kept.
+
+    The iterate goes into ``x`` and the held residual into ``held``.
+    """
+    arrays = saved.arrays
+    cp.copyto(x, cp.asarray(arrays[0]))
+    direction, gradient, residual, gamma, previous_gamma, *rest = map(cp.asarray, arrays[1:])
+    if held is not None:
+        (held.residual,) = rest
+    return residual, gradient, gamma, direction, previous_gamma, saved.scalars(_Scalars)
 
 
 def _iterate(
@@ -277,31 +342,24 @@ def _iterate(
     saves: checkpoint.Loop,
     *,
     zero_start: bool,
-    target: float | None,
+    held: _Held | None,
 ) -> tuple[CuPyValue, dict[str, object]]:
     k, damp2 = update_kernels(cp), np.float32(cfg.damping) ** 2
     if saves.saved is None:
         residual, gradient, gamma = _initial(cp, ops, data, x, cfg, zero_start=zero_start)
         direction, previous_gamma = cp.empty_like(gradient), gamma
-        margin = None if target is None else float(_dot(cp, residual, residual)) - target
-        scalars = _Scalars(float(cp.sqrt(gamma)), 0, 0, False, True, True, margin)
+        scalars = _Scalars(float(cp.sqrt(gamma)), 0, 0, False, True, True)
     else:
-        arrays, scalars = saves.saved.arrays, saves.saved.scalars(_Scalars)
-        cp.copyto(x, cp.asarray(arrays[0]))
-        direction, gradient, residual, gamma, previous_gamma = map(cp.asarray, arrays[1:])
-    initial_norm, count, recomputations, roundoff, verified, restart, margin = scalars
+        residual, gradient, gamma, direction, previous_gamma, scalars = _resumed(
+            cp, x, saves.saved, held
+        )
+    initial_norm, count, recomputations, roundoff, verified, restart, _ = scalars
     assert cfg.tolerance is not None
     assert cfg.iterations is not None
     tolerance = np.float32(cfg.absolute_tolerance + cfg.tolerance * initial_norm)
     failed = not np.isfinite(initial_norm)
     norm2, eps = float(gamma), np.finfo(np.float32).eps
-    while (
-        (margin is None or margin > 0)
-        and count < cfg.iterations
-        and norm2 > tolerance**2
-        and not failed
-        and not roundoff
-    ):
+    while count < cfg.iterations and norm2 > tolerance**2 and not failed and not roundoff:
         progress.check_canceled()
         if restart:
             cp.copyto(direction, gradient)
@@ -313,12 +371,13 @@ def _iterate(
         last = count + 1 >= cfg.iterations
         with progress.preparing("first_cgls_update", count):
             step = _step(
-                cp, ops, x, direction, residual, gamma, damp2, cfg.data_term, target, final=last
+                cp, ops, x, direction, residual, gamma, damp2, cfg.data_term, held, final=last
             )
         if step is None:
-            failed = True
+            # A declined step stops the solve; any other missing step is a breakdown.
+            failed = held is None or held.margin > 0
             break
-        gradient, gamma_new, norm2, roundoff, small_update, margin = step
+        gradient, gamma_new, norm2, roundoff, small_update = step
         del step  # hold the gradient only through ``gradient``
         count += 1
         failed = not np.isfinite(norm2)
@@ -329,10 +388,10 @@ def _iterate(
         verified = verified if last else roundoff or small_update or candidate or periodic
         restart = False
         if verified and not last and not failed:
-            residual, gradient, gamma_new, norm2, restart, roundoff, margin = _verify(
+            residual, gradient, gamma_new, norm2, restart, roundoff = _verify(
                 cp, ops, data, x, gradient, gamma_new, damp2,
                 data_term=cfg.data_term, candidate=candidate, roundoff=roundoff,
-                previous=previous, target=target,
+                previous=previous, held=held,
             )  # fmt: skip
             failed = not np.isfinite(norm2)
             recomputations += 1
@@ -346,13 +405,15 @@ def _iterate(
             progress.preview(lambda: planes(x, grid, reversed_axes=True))
         if not failed and not last and saves.due():
             flags = bool(roundoff), bool(verified), bool(restart)
-            state = _Scalars(initial_norm, count, recomputations, *flags, margin)
-            saves.save((x, direction, gradient, residual, gamma, previous_gamma), state)
+            state = _Scalars(initial_norm, count, recomputations, *flags)
+            arrays = (x, direction, gradient, residual, gamma, previous_gamma)
+            saves.save(arrays if held is None else (*arrays, held.residual), state)
     final = _Scalars(
-        initial_norm, count, recomputations, bool(roundoff), bool(verified), restart, margin
-    )
+        initial_norm, count, recomputations, bool(roundoff), bool(verified), restart,
+        None if held is None else held.margin,
+    )  # fmt: skip
     info = {
-        **final.report(cfg.iterations, norm2, float(tolerance), failed, target, data.size),
+        **final.report(cfg.iterations, norm2, float(tolerance), failed),
         "projector_backend": "cuda",
         "execution_backend": "cupy",
         "interpolation": "linear",
@@ -377,15 +438,16 @@ def _step(
     gamma: CuPyValue,
     damp2: np.float32,
     data_term: DataTerm,
-    target: float | None,
+    held: _Held | None,
     *,
     final: bool,
-) -> tuple[CuPyValue | None, CuPyValue, float, bool, bool, float | None] | None:
+) -> tuple[CuPyValue | None, CuPyValue, float, bool, bool] | None:
     """Advance ``x`` and ``residual`` along ``direction`` in place.
 
-    Returns the device gradient and its squared norm, the host norm and roundoff
-    tests, and the optional discrepancy margin. None signals a step breakdown.
-    A ``final`` step computes no gradient and returns the previous ``gamma``.
+    Returns the device gradient and its squared norm, and the host norm and
+    roundoff tests. None signals a step breakdown, or a step ``held`` declined,
+    which changes nothing. A ``final`` step computes no gradient and returns the
+    previous ``gamma``.
     """
     k = update_kernels(cp)
     eps, tiny = np.finfo(np.float32).eps, np.finfo(np.float32).tiny
@@ -396,6 +458,8 @@ def _step(
     if not np.isfinite(value) or value <= 0:
         return None
     alpha = gamma / denominator
+    if held is not None and not held.step(direction, alpha):
+        return None
     k["axpy"](alpha, direction, x)
     k["axpy"](cp.negative(alpha), projected, residual)
     del projected
@@ -406,12 +470,8 @@ def _step(
         gamma_new = _dot(cp, gradient, gradient)
     roundoff = _all(cp, k["tiny_step"], alpha, direction, x, eps, tiny)
     small_update = cp.square(alpha) * direction_norm2 <= cp.multiply(eps**2, _dot(cp, x, x))
-    metrics = (gamma_new, roundoff, small_update)
-    if target is not None:
-        metrics += (_dot(cp, residual, residual),)
-    stats = cp.asnumpy(cp.stack(metrics))
-    margin = None if target is None else float(stats[3]) - target
-    return gradient, gamma_new, float(stats[0]), bool(stats[1]), bool(stats[2]), margin
+    stats = cp.asnumpy(cp.stack((gamma_new, roundoff, small_update)))
+    return gradient, gamma_new, float(stats[0]), bool(stats[1]), bool(stats[2])
 
 
 def _verify(
@@ -427,9 +487,9 @@ def _verify(
     candidate: bool,
     roundoff: bool,
     previous: tuple[float, bool | np.bool_],
-    target: float | None,
-) -> tuple[CuPyValue, CuPyValue, CuPyValue, float, bool, bool | np.bool_, float | None]:
-    """Replace the recurrence with the measured residual before accepting a stop."""
+    held: _Held | None,
+) -> tuple[CuPyValue, CuPyValue, CuPyValue, float, bool, bool | np.bool_]:
+    """Replace the recurrences with the measured residuals before accepting a stop."""
     k = update_kernels(cp)
     prediction = ops.forward(x)
     cancellation = ops.adjoint(cancellation_magnitude(data, prediction, data_term))
@@ -449,5 +509,6 @@ def _verify(
     norm2, at_precision, gap = float(checks[0]), bool(checks[1]), float(checks[2])
     restart = candidate or roundoff or at_precision or gap > 0.01 * float(gamma)
     stalled = precision_stalled(norm2, previous[0], previous[1], at_precision)
-    margin = None if target is None else float(_dot(cp, residual, residual)) - target
-    return residual, exact, exact_gamma, norm2, restart, roundoff or stalled, margin
+    if held is not None:
+        held.measure(x)
+    return residual, exact, exact_gamma, norm2, restart, roundoff or stalled

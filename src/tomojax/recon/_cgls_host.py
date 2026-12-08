@@ -28,7 +28,7 @@ from tomojax.core.cone import ConeModel
 from tomojax.core.host_volume import fill, host_volume, scratch_directory
 from tomojax.wire.metrics import Metric
 
-from ._cgls_stopping import precision_stalled, stopping_record
+from ._cgls_stopping import HeldOut, held_gain, precision_stalled, stopping_record
 from ._cone_slabs import (
     Batch,
     ConeProblem,
@@ -76,7 +76,7 @@ def solve_on_host(
     shared: bool,
     out: np.ndarray | None,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
-    target: float | None = None,
+    held: HeldOut | None = None,
 ) -> tuple[np.ndarray, dict[str, object]] | None:
     """Solve with host volumes when the device can't hold the solver or ``out`` is given.
 
@@ -98,7 +98,7 @@ def solve_on_host(
     start = None if initial is None else np.asanyarray(initial)
     return solve(
         geometry, grid, detector, projections, start, cfg,
-        model=model, backend=backend, poses=poses, out=out, target=target,
+        model=model, backend=backend, poses=poses, out=out, held=held,
     )  # fmt: skip
 
 
@@ -114,9 +114,12 @@ def solve(
     backend: str,
     poses: jax.Array,
     out: np.ndarray | None = None,
-    target: float | None = None,
+    held: HeldOut | None = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
-    """Run validated CGLS settings with host volumes, in ``out`` or a C-ordered volume."""
+    """Run validated CGLS settings with host volumes, in ``out`` or a C-ordered volume.
+
+    With ``held``, fit its ``fitted`` views and stop on its ``held`` views.
+    """
     projections = host_projections(projections, "cgls")
     if isinstance(model, ConeModel):
         problem = cone_problem(
@@ -129,11 +132,123 @@ def solve(
         problem = parallel_problem(
             geometry, grid, detector, projections, poses=poses, batch=cfg.views_per_batch
         )
-    solver = _HostCGLS(problem, cfg, initial, out, target)
+    solver = _HostCGLS(problem, cfg, initial, out, held)
     with problem.using(out, solver.X, solver.G, solver.D, solver.W):
         info = solver.run()
     volume = problem.result(solver.x)
     return volume, {**info, "projector_backend": backend}
+
+
+class _NoHeldRows:
+    """A solve without held-out views: every step is taken."""
+
+    views = np.empty(0, np.intp)
+    margin: float | None = None
+
+    def take(
+        self, batch: Batch, first: int, stop: int, rows: np.ndarray | CuPyValue, *, residual: bool
+    ) -> None:
+        """Nothing to keep."""
+
+    def start(self) -> None:
+        """Nothing to clear."""
+
+    def accepts(self, _alpha: np.float32) -> bool:
+        """Every step."""
+        return True
+
+    def saved(self) -> tuple[np.ndarray, ...]:
+        """Nothing to save."""
+        return ()
+
+    def restore(self, arrays: tuple[np.ndarray, ...]) -> None:
+        """Nothing to restore."""
+
+
+class _HeldRows(_NoHeldRows):
+    """The held-out views' residual and projected direction, kept in host memory.
+
+    Sweeps project the held-out views with the fitted ones. :meth:`take` keeps
+    their rows and zeroes them, so the transpose and the fitted views' sums see
+    none of them. Per-view contrast compares each held-out view less its mean
+    over the whole detector, so the residual's sum over each view is kept too:
+    rows that no slab reaches hold only data. ``margin`` is the gain of the
+    last step priced.
+    """
+
+    def __init__(self, problem: ConeProblem, views: np.ndarray, *, contrast: bool) -> None:
+        _, nv, nu = problem.data.shape
+        self.problem, self.views, self.pixels = problem, views, nv * nu
+        self.residual = np.zeros((len(views), nv, nu), np.float32)
+        self.projected = np.zeros_like(self.residual)
+        self.outside: np.ndarray | None = None
+        if contrast:
+            self.outside = np.empty(problem.data.shape[0])
+            problem.engine.download(ViewStatistics(problem, views).outside_sum, self.outside)
+            self.outside = self.outside[views]
+        self.sums = np.zeros(len(views))  # each held view's residual summed over the detector
+        self.terms = np.zeros(2)  # <e, q> and ||q||^2 over the covered rows
+        self.view_sums = np.zeros(len(views))  # each held view's q summed
+        self.margin = np.inf
+
+    def positions(self, batch: Batch) -> tuple[np.ndarray, np.ndarray]:
+        """The batch rows holding held-out views, and those views' positions in :attr:`views`."""
+        rows = np.flatnonzero(np.isin(batch.views, self.views))
+        return rows, np.searchsorted(self.views, batch.views[rows])
+
+    def take(
+        self, batch: Batch, first: int, stop: int, rows: np.ndarray | CuPyValue, *, residual: bool
+    ) -> None:
+        """Keep the held-out views' rows (residuals or projections) and zero them in ``rows``."""
+        chosen, at = self.positions(batch)
+        if not len(chosen):
+            return
+        engine, xp = self.problem.engine, self.problem.engine.xp
+        index = xp.asarray(chosen)
+        values = rows[index]
+        rows[index] = 0
+        host = np.empty((len(chosen), stop - first, rows.shape[-1]), np.float32)
+        engine.download(values, host)
+        if residual:
+            self.residual[at, first:stop] = host
+            self.sums[at] += host.sum(axis=(1, 2), dtype=np.float64)
+            return
+        self.projected[at, first:stop] = host
+        current = self.residual[at, first:stop]
+        self.terms[0] += float(np.vdot(current, host))
+        self.terms[1] += float(np.vdot(host, host))
+        self.view_sums[at] += host.sum(axis=(1, 2), dtype=np.float64)
+
+    def start(self) -> None:
+        """Clear the residual sums before a sweep measures the held residual."""
+        self.sums[:] = 0 if self.outside is None else self.outside
+
+    def accepts(self, _alpha: np.float32) -> bool:
+        """Take a step of ``alpha`` if it lowers the held residual; return whether it does.
+
+        The direction's held rows come from the :meth:`take` of the sweep
+        before, whose sums this clears.
+        """
+        alpha = float(_alpha)
+        inner, norm2 = self.terms
+        if self.outside is not None:
+            inner -= float(np.dot(self.sums, self.view_sums)) / self.pixels
+            norm2 -= float(np.dot(self.view_sums, self.view_sums)) / self.pixels
+        self.margin = float(held_gain(alpha, inner, norm2))
+        if self.margin > 0:
+            self.projected *= np.float32(alpha)
+            self.residual -= self.projected
+            self.sums -= alpha * self.view_sums
+        self.terms[:], self.view_sums[:] = 0, 0
+        return self.margin > 0
+
+    def saved(self) -> tuple[np.ndarray, ...]:
+        """What a checkpoint keeps: the held residual and its per-view sums."""
+        return self.residual, self.sums
+
+    def restore(self, arrays: tuple[np.ndarray, ...]) -> None:
+        """Restore what :meth:`saved` kept."""
+        self.residual[...], self.sums[...] = arrays
 
 
 class _Scalars(NamedTuple):
@@ -144,7 +259,6 @@ class _Scalars(NamedTuple):
     beta: float | None
     count: int
     recomputations: int
-    margin: float | None
     failed: bool
     roundoff: bool
     verified: bool
@@ -159,9 +273,8 @@ class _HostCGLS:
         cfg: CGLSConfig,
         initial: np.ndarray | None,
         out: np.ndarray | None,
-        target: float | None = None,
+        held: HeldOut | None = None,
     ) -> None:
-        self.target, self.margin = target, None
         self.problem, self.cfg = problem, cfg
         self.plan, self.sweep, self.xp = problem.plan, problem.sweep, problem.engine.xp
         grid = self.plan.grid
@@ -173,7 +286,16 @@ class _HostCGLS:
             fill(self.x, initial)
         work = [host_volume(shape, scratch_directory(self.x)) for _ in range(3)]
         self.X, self.G, self.D, self.W = (problem.volume(a) for a in (self.x, *work))
-        self.views: NDArray[np.intp] = np.arange(int(problem.data.shape[0]))
+        self.views: NDArray[np.intp] = (
+            np.arange(int(problem.data.shape[0])) if held is None else held.fitted
+        )
+        self.held = (
+            _NoHeldRows()
+            if held is None
+            else _HeldRows(problem, held.held, contrast=cfg.data_term == "per_view_contrast")
+        )
+        # Sweeps that project the direction or the iterate also project the held-out views.
+        self.swept = np.concatenate((self.views, self.held.views))
         self.damp2 = np.float32(cfg.damping) ** 2
         self.smooth2 = np.float32(cfg.gradient_damping) ** 2
         self.penalized = bool(self.damp2 or self.smooth2)
@@ -232,17 +354,19 @@ class _HostCGLS:
 
         def finish(batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
             rows[0][...] = self.problem.measured(batch, first, stop) - rows[0]
+            self.held.take(batch, first, stop, rows[0], residual=True)
             if mean is not None:
                 rows[0][...] -= mean[batch.index, None, None]
-            if self.margin is not None:
-                self.margin += self.total(rows[0])
 
         return finish
 
     def gradient(self) -> tuple[float, float]:
-        """Replace G by ``A^T (y - A x) - damping^2 x``; return its norm² and the change²."""
-        self.margin = None if self.target is None else -self.target
+        """Replace G by ``A^T (y - A x) - damping^2 x``; return its norm² and the change².
+
+        The held-out views' residuals are measured in the same sweep.
+        """
         plan, stats = self.plan, {"gamma": 0.0, "gap": 0.0}
+        self.held.start()
 
         def source(k: int) -> tuple[Any, ...]:
             if self.zero:
@@ -267,7 +391,7 @@ class _HostCGLS:
             self.G.put(z0, z1, value)
 
         self.sweep.run(
-            self.views, source=source, finish=self.residual_rows(), sink=sink,
+            self.swept, source=source, finish=self.residual_rows(), sink=sink,
             prefetch=None if self.zero else self._prefetch(self.X), keep=self.keep,
         )  # fmt: skip
         self.zero = False
@@ -346,7 +470,8 @@ class _HostCGLS:
             stats["direction"] += self.total(direction)
             return (self.D.kernel(direction),)
 
-        def finish(batch: Batch, _first: int, _stop: int, rows: tuple[Any, ...]) -> None:
+        def finish(batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
+            self.held.take(batch, first, stop, rows[0], residual=False)
             if mean is not None:
                 rows[0][...] -= mean[batch.index, None, None]
             stats["energy"] += self.total(rows[0])
@@ -369,8 +494,7 @@ class _HostCGLS:
                     value += direction
             self.W.put(*plan.planes(k), value)
 
-        mean = None
-        read = source
+        mean, read = None, source
         ahead = self._prefetch(self.G) if beta is None else self._prefetch(self.G, self.D)
         if self.statistics is not None:
             # Update D exactly once, then reread it for the centered normal pass.
@@ -382,7 +506,7 @@ class _HostCGLS:
                 return (self.D.get(*plan.planes(k)),)
 
         self.sweep.run(
-            self.views, source=read, finish=finish, sink=sink,
+            self.swept, source=read, finish=finish, sink=sink,
             transposed=0 if final else None, prefetch=ahead, keep=self.keep,
         )  # fmt: skip
         return stats["energy"], stats["direction"]
@@ -407,8 +531,6 @@ class _HostCGLS:
 
         A ``final`` update leaves g, and returns ``old_gamma`` for its norm.
         """
-        if self.margin is not None:
-            self.margin -= float(alpha) * old_gamma
         gamma, roundoff, size = old_gamma if final else 0.0, True, 0.0
         volumes = (self.D, self.X) if final else (self.D, self.X, self.W, self.G)
         ahead = self._prefetch(*volumes)
@@ -437,23 +559,28 @@ class _HostCGLS:
                 del residual
         return gamma, roundoff, size
 
+    def start(self, saves: checkpoint.Loop) -> _Scalars:
+        """The loop's state: at the start, or as ``saves`` last kept it."""
+        if saves.saved is None:
+            gamma, _ = self.gradient()
+            return _Scalars(gamma, gamma, None, 0, 0, not np.isfinite(gamma), False, True)
+        arrays = saves.saved.arrays
+        for volume, values in zip((self.X, self.G, self.D), arrays[:3], strict=True):
+            volume.restore(values)
+        self.held.restore(arrays[3:])
+        self.zero = False
+        return saves.saved.scalars(_Scalars)
+
+    def save(self, saves: checkpoint.Loop, scalars: _Scalars) -> None:
+        """Keep the loop's volumes and held-out residual with ``scalars``."""
+        volumes = (self.X.contents(), self.G.contents(), self.D.contents())
+        saves.save((*volumes, *self.held.saved()), scalars)
+
     def run(self) -> dict[str, object]:
         """Iterate as the resident streamed solver does; return its record."""
         with checkpoint.loop() as saves:
             cfg = self.cfg
-            if saves.saved is None:
-                gamma, _ = self.gradient()
-                scalars = _Scalars(
-                    gamma, gamma, None, 0, 0, self.margin, not np.isfinite(gamma), False, True
-                )
-            else:
-                for volume, values in zip(
-                    (self.X, self.G, self.D), saves.saved.arrays, strict=True
-                ):
-                    volume.restore(values)
-                self.zero = False
-                scalars = saves.saved.scalars(_Scalars)
-            gamma, first, beta, count, recomputations, self.margin, *flags = scalars
+            gamma, first, beta, count, recomputations, *flags = self.start(saves)
             state: dict[str, bool] = dict(
                 zip(("failed", "roundoff", "verified"), flags, strict=True)
             )
@@ -463,7 +590,6 @@ class _HostCGLS:
             threshold = cfg.absolute_tolerance + cfg.tolerance * initial_norm
             while (
                 count < cfg.iterations
-                and (self.margin is None or self.margin > 0)
                 and gamma > threshold**2
                 and not (state["failed"] or state["roundoff"])
             ):
@@ -480,10 +606,11 @@ class _HostCGLS:
                     state["failed"] = True
                     break
                 alpha = np.float32(gamma / denominator)
+                if not self.held.accepts(alpha):  # the held-out views would fit worse: stop
+                    break
                 gamma_new, state["roundoff"], size = self.update(alpha, gamma, final=final)
                 verify = not final and (
-                    (self.margin is not None and self.margin <= 0)
-                    or state["roundoff"]
+                    state["roundoff"]
                     or float(alpha) ** 2 * direction_norm2 <= _EPS**2 * size
                     or gamma_new <= threshold**2
                     or (((count + 1) % 16 == 0 or beta is None) and gamma_new <= _EPS * first)
@@ -507,10 +634,7 @@ class _HostCGLS:
                 state["verified"] = state["verified"] if final else verify
                 if not final and saves.due():
                     flags = (bool(state[name]) for name in ("failed", "roundoff", "verified"))
-                    scalars = _Scalars(
-                        gamma, first, beta, count, recomputations, self.margin, *flags
-                    )
-                    saves.save((self.X.contents(), self.G.contents(), self.D.contents()), scalars)
+                    self.save(saves, _Scalars(gamma, first, beta, count, recomputations, *flags))
             if count:
                 progress.preview(lambda: self.X.preview(self.plan.grid), final=True)
             return self.record(gamma, threshold, initial_norm, count, recomputations, state)
@@ -549,9 +673,7 @@ class _HostCGLS:
                 roundoff=state["roundoff"],
                 verified=state["verified"],
                 recomputations=recomputations,
-                target=self.target,
-                margin=self.margin,
-                samples=int(np.prod(self.problem.data.shape)),
+                margin=self.held.margin,
             ),
             "interpolation": "linear",
             "views_per_batch": self.sweep.batch,

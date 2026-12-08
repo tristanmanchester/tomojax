@@ -497,14 +497,14 @@ def reconstruct(
         CUDA.
     ``cgls``
         Least squares by conjugate gradients. With no budget, tolerances, or
-        penalties, stops when the projection residual RMS reaches the estimated
-        detector noise and sampling error, capped at 50 updates (numerical
+        penalties, solves the even and the odd views apart, stops each half
+        before the update that would predict a held-out eighth of the other
+        half worse, capped at 50 updates, and averages the halves (numerical
         convergence, roundoff, and breakdown checks also apply). ``info``
-        reports ``termination``, ``early_stop``, ``effective_iterations``,
-        ``measurement_noise_rms``, ``projection_error_rms``, and
-        ``residual_rms``; on real scans unmodeled errors often reach the
-        50-update cap (``termination="iteration_limit"``). An explicit
-        ``iterations``, tolerance, or penalty selects numerical stopping alone.
+        reports ``termination`` (``"held_out_prediction"``), ``early_stop``,
+        ``effective_iterations`` and each half's record in ``halves``. An
+        explicit ``iterations``, tolerance, or penalty solves all views
+        together with numerical stopping alone.
     ``fista``
         Least squares with physical total variation, ``iterations`` (default
         200), optionally ``nonnegative``. Default ``tv_weight=None`` calibrates

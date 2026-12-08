@@ -243,7 +243,7 @@ def test_the_cuda_and_host_solvers_resume_to_the_uninterrupted_volume(
         pytest.param("cone", SIRTConfig(), True, marks=pytest.mark.gpu),
     ],
 )
-def test_discrepancy_stopping_resumes_at_the_same_sweep(
+def test_automatic_stopping_resumes_at_the_same_sweep(
     geometry: str, config: CGLSConfig | SIRTConfig, hosted: bool, tmp_path: Path
 ) -> None:
     scan = _scan(geometry)
@@ -270,12 +270,16 @@ def test_discrepancy_stopping_resumes_at_the_same_sweep(
     # The chunked loop reports its restored count. The host solvers report
     # after completing the next update.
     assert first in (2, 3)
-    assert whole.info["termination"] == "projection_discrepancy"
-    assert 2 < whole.info["effective_iterations"] < 50
+    # CGLS stops each half on its held-out views; SIRT at the noise estimate.
+    cgls = isinstance(config, CGLSConfig)
+    stop = "held_out_prediction" if cgls else "projection_discrepancy"
+    assert whole.info["termination"] == stop
+    assert 2 < whole.info["effective_iterations"] < (100 if cgls else 50)
     for key in (
         "effective_iterations",
         "termination",
         "early_stop",
+        "halves",
         "projection_error_rms",
         "measurement_noise_rms",
         "residual_rms",
