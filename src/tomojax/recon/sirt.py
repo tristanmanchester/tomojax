@@ -177,7 +177,7 @@ class SIRTConfig:
             raise InvalidParameter("relaxation", "sirt: relaxation must be finite and in (0, 2)")
         if self.acceleration and (self.subsets != 1 or self.step > 1):
             raise InvalidParameter(
-                "acceleration", "sirt: acceleration requires subsets=1 and relaxation <= 1"
+                "acceleration", "sirt: acceleration requires subsets=1 and relaxation of at most 1"
             )
         lower = -np.inf if self.lower_bound is None else float(self.lower_bound)
         upper = np.inf if self.upper_bound is None else float(self.upper_bound)
