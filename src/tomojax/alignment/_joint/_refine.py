@@ -14,7 +14,7 @@ and lets an inconsistent view move.
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, Protocol, TypedDict
 
 import jax
 import jax.numpy as jnp
@@ -25,7 +25,13 @@ from tomojax.alignment._config import AlignConfig
 from tomojax.core import checkpoint
 from tomojax.core.robust import MAD_TO_SD
 
-from ._operators import column_gram, column_score, robust_batch, robust_value
+from ._operators import (
+    column_gram,
+    column_score,
+    profiled_residual,
+    robust_batch,
+    robust_value,
+)
 from ._passes import DetectorPasses
 from ._stacks import Stack, level_stacks, temporaries, transient_reserve, unplaced
 
@@ -183,13 +189,34 @@ def relative_precision(
     return 2 * (reference + variance) / (reference + jnp.maximum(energy, 0) + 2 * variance)
 
 
-class EdgeObjective:
-    """Batch-wise filtered residuals and columns; only per-view summaries survive."""
+class Profile:
+    """The joint fit's comparison: each view less its weighted offset and row ramp."""
 
-    def __init__(self, ops: Operators, smoothing: float) -> None:
+    @staticmethod
+    def forward(a: jax.Array, precision: jax.Array | np.ndarray) -> jax.Array:
+        """Profile every (v, u) image of ``a``; precision broadcasts to its leading dimensions."""
+        w = jnp.broadcast_to(jnp.asarray(precision, jnp.float32), a.shape)
+        images = (-1, *a.shape[-2:])
+        flat = jnp.where(w > 0, a, 0).astype(jnp.float32).reshape(images)
+        return profiled_residual(flat, w.reshape(images)).reshape(a.shape)
+
+
+class _Comparison(Protocol):
+    def forward(self, a: jax.Array, precision: jax.Array | np.ndarray) -> jax.Array: ...
+
+
+def edge_filter(ops: Operators, smoothing: float) -> EdgeFilter:
+    """The refinement's edge filter on this level's detector, ``smoothing`` native pixels wide."""
+    full_panel = None if ops.projection.masked else (ops.detector.nv, ops.detector.nu)
+    return EdgeFilter(ops.ratios, smoothing, full_panel=full_panel)
+
+
+class ViewObjective:
+    """Batch-wise compared residuals and columns; only per-view summaries survive."""
+
+    def __init__(self, ops: Operators, comparison: _Comparison) -> None:
         self.ops = ops
-        full_panel = None if ops.projection.masked else (ops.detector.nv, ops.detector.nu)
-        self.filter = EdgeFilter(ops.ratios, smoothing, full_panel=full_panel)
+        self.filter = comparison
         self.stats = jax.jit(self._stats)
         self.value = jax.jit(self._value)
         self.consistency = jax.jit(self._consistency)
@@ -322,7 +349,7 @@ class _Refinement:
         y: ArrayStack,
         precision: ArrayStack | None,
         prior: MotionPrior,
-        objective: EdgeObjective,
+        objective: ViewObjective,
         ops: Operators,
         sigma: float,
         c0: jax.Array,
@@ -437,7 +464,7 @@ def refine(
     start = time.perf_counter()
     config = AlignConfig() if config is None else config
     iterations = config.refine_iterations
-    objective = EdgeObjective(ops, config.refine_smoothing)
+    objective = ViewObjective(ops, edge_filter(ops, config.refine_smoothing))
     transients = _transients(objective, x, prior, ops, precision)
     reserve = transient_reserve(transients)
     names = ("y", "precision")
@@ -472,7 +499,7 @@ def refine(
 
 
 def _transients(
-    objective: EdgeObjective,
+    objective: ViewObjective,
     x: jax.Array,
     prior: MotionPrior,
     ops: Operators,
@@ -515,7 +542,7 @@ def _refine(
     y: ArrayStack,
     precision: ArrayStack | None,
     prior: MotionPrior,
-    objective: EdgeObjective,
+    objective: ViewObjective,
     *,
     ops: Operators,
     sigma: float,

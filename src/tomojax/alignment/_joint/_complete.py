@@ -21,7 +21,7 @@ from tomojax.core.devices import announce, current_device, place_arrays
 from . import _common
 from ._operators import Operators
 from ._parameters import Parameters
-from ._refine import EdgeObjective
+from ._refine import Profile, ViewObjective
 from ._schur import batch_split
 from ._stacks import Stack, level_stacks, temporaries, transient_reserve
 
@@ -61,7 +61,6 @@ class _Panels:
         x: jax.Array,
         y: np.ndarray | jax.Array,
         precision: np.ndarray | jax.Array | None,
-        smoothing: float,
         placement: Mapping[str, Place] | None,
         solve_bytes: int,
     ) -> None:
@@ -90,7 +89,7 @@ class _Panels:
                 masked=precision is not None,
             )
             self.x = place_arrays(x, device)
-            self.loss = EdgeObjective(o, smoothing)
+            self.loss = ViewObjective(o, Profile())
             self.metrics = jit(o.view_metrics)
             specs = o.stack_specs(precision)
             q = jax.ShapeDtypeStruct((o.padded_n, o.dofs), np.float32)
@@ -227,10 +226,15 @@ def complete(
     relative: NeighborMotion | None = None,
     placement: Mapping[str, Place] | None,
 ) -> tuple[jax.Array, PoseRecord, tuple[np.ndarray, np.ndarray]]:
-    """Minimize the measured edge residual of every panel, including all selected shared terms.
+    """Minimize every panel's robust residual, including all selected shared terms.
 
-    Only the small scores and information matrices cross devices. The motion prior
-    and gauge act on the original acquisition, across device boundaries.
+    Each view is compared with the image as the joint fit compared its nodes: less
+    the view's weighted offset and row ramp. The image was fitted to that
+    comparison, so a narrower one, such as the refinement's edge filter, would
+    weigh the fine detail the image resolves least.
+
+    Only the small scores and information matrices cross devices. The motion
+    prior and gauge act on the original acquisition, across device boundaries.
     """
     start = time.perf_counter()
     split = batch_split(ops)
@@ -251,7 +255,6 @@ def complete(
                     x,
                     y,
                     precision,
-                    config.refine_smoothing,
                     placement,
                     solve_bytes if lo == 0 else 0,
                 )
