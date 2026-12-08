@@ -178,10 +178,22 @@ def test_streamed_uncached_private_norms(method, fixture, monkeypatch):
         original = module._storage
 
         def storage(*args, **kwargs):
-            initial, stream, _ = original(*args, **kwargs)
-            return initial, stream, False
+            initial, stream, rows, _ = original(*args, **kwargs)
+            return initial, stream, rows, False
 
         monkeypatch.setattr(module, "_storage", storage)
     monkeypatch.setattr(module, "should_stream", lambda *args, **kwargs: True)
     actual = solve(geometry, grid, detector, images, init_x=initial, config=cfg)[0]
+    np.testing.assert_allclose(actual, reference, rtol=3e-5, atol=3e-6)
+
+
+def test_resident_sirt_recomputes_row_weights_that_do_not_fit(fixture, monkeypatch):
+    geometry, grid, detector, initial, images = fixture
+    module = importlib.import_module("tomojax.recon.sirt")
+    cfg = module.SIRTConfig(iterations=3, subsets=3, views_per_batch=4, backend="cuda")
+    reference = module.sirt(geometry, grid, detector, images, init_x=initial, config=cfg)[0]
+    # The data fit on the device, the data and their row weights do not.
+    monkeypatch.setattr(module, "should_stream", lambda *args, copies=1, **kwargs: copies > 1)
+    actual, info = module.sirt(geometry, grid, detector, images, init_x=initial, config=cfg)
+    assert info["stream"] is False
     np.testing.assert_allclose(actual, reference, rtol=3e-5, atol=3e-6)
