@@ -126,9 +126,10 @@ projection residual RMS reaches an estimated discrepancy, capped at 50 updates.
 Unpenalized least-squares solvers have no image-space regularizer: running them
 for hundreds of updates continues to lower the fitted projection residual while
 amplifying measurement noise and discretization error, so stopping near the
-error level acts as regularization. The discrepancy estimate combines a Haar MAD
-for detector noise with the signal power that detector sampling resolves more
-finely than the voxel grid. Within the voxel Nyquist band it includes linear
+error level acts as regularization. The discrepancy estimate combines detector
+noise, the mean over detector patches of each patch's MAD noise power in second
+differences (which a locally linear profile does not reach), with the
+signal power that detector sampling resolves more finely than the voxel grid. Within the voxel Nyquist band it includes linear
 interpolation's variation with subvoxel phase (for cubic interpolation or an
 explicit detector grid, only the measurement noise term is used; a one-pixel
 detector has no spatial noise statistic and falls back to the 50-update cap).

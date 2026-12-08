@@ -61,12 +61,23 @@ def _gain(u: Float64Array, v: Float64Array, *, aligned: bool) -> Float64Array:
     return np.where(inside_nyquist, variance, 1)
 
 
-def _haar(patch: Float64Array) -> Float64Array:
+# A unit-norm second difference: blind to constant and linear signal, and no
+# wider than three pixels, so a sharp edge reaches few coefficients.
+_DETAIL = np.array([1.0, -2.0, 1.0]) / math.sqrt(6)
+
+
+def _detail(patch: Float64Array) -> Float64Array:
+    """Second differences at every other pixel, along every axis long enough to carry them.
+
+    White noise keeps its variance; a locally linear profile, such as a smooth
+    projection crossing a one-row patch, gives zero.
+    """
     for axis in (0, 1):
-        if patch.shape[axis] > 1:
-            difference = np.diff(patch, axis=axis)
-            indices = range(0, patch.shape[axis] - 1, 2)
-            patch = numpy_float64_array(np.take(difference, indices, axis=axis)) / math.sqrt(2)
+        if patch.shape[axis] >= len(_DETAIL):
+            patch = numpy_float64_array(
+                np.apply_along_axis(np.convolve, axis, patch, _DETAIL, mode="valid")
+            )
+            patch = numpy_float64_array(np.take(patch, range(0, patch.shape[axis], 2), axis=axis))
     return patch.ravel()
 
 
@@ -91,7 +102,7 @@ def estimate(
 ) -> Calibration | None:
     """Estimate noise and resolution-limited power on at most 1,024 detector patches.
 
-    Each patch's centered Haar MAD estimates its local white measurement noise,
+    Each patch's centered MAD of second differences estimates its local white measurement noise,
     and the noise power is the mean over patches: photon noise is larger behind
     dense material, and a median over the whole detector would give the typical
     pixel's noise instead of the mean power the residual carries. Below the
@@ -126,7 +137,7 @@ def estimate(
     for index in sorted(range(count), key=rs.__getitem__):
         i = int(selected[index])
         patch = _patch(data, i, int(rs[index]), int(cs[index]), h, w)
-        detail = _haar(patch)
+        detail = _detail(patch)
         local = (float(np.median(np.abs(detail - np.median(detail)))) * MAD_TO_SD) ** 2
         variance += local
         if linear:
