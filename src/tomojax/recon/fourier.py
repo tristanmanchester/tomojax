@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from functools import cache
 import math
 import operator
 from typing import TYPE_CHECKING, ClassVar, Literal
@@ -376,6 +377,19 @@ class FourierSampling:
         positions = self.rows[section]
         return positions if self.vertical is None else positions[:, None] + self.vertical
 
+    def view_rows(self) -> tuple[np.ndarray, np.ndarray]:
+        """Each view's half-open native row window over all planes, as :meth:`bounds`."""
+        shift = np.zeros(len(self.order)) if self.vertical is None else self.vertical
+        nv = self.detector.nv
+        first = np.clip(np.floor(min_float(self.rows) + shift), 0, nv - 1).astype(np.int64)
+        stop = np.ceil(max_float(self.rows) + shift).astype(np.int64) + 1
+        return first, np.minimum(np.maximum(stop, first + 1), nv)
+
+    def measured_rows(self) -> tuple[int, int]:
+        """Half-open native row window that any plane of any view samples."""
+        first, stop = self.view_rows()
+        return int(first.min()), int(stop.max())
+
     def bounds(self, low: float, high: float) -> tuple[int, int]:
         """Half-open native row window containing both interpolation neighbours."""
         nv = self.detector.nv
@@ -423,6 +437,31 @@ class FourierSampling:
         return _prepare_slab(projections, order, positions, depth, backend)
 
 
+def _check_device_samples(sampling: FourierSampling, projections: jax.Array) -> None:
+    """Check a device stack where it is, in one pass over each view's own rows."""
+    first, stop = (np.zeros(len(projections), np.int64) for _ in range(2))
+    lower, upper = sampling.view_rows()
+    first[sampling.order], stop[sampling.order] = lower, upper
+    if not _finite_windows()(projections, first, stop):
+        raise InvalidParameter(
+            "source", "fourier_reconstruct: sampled projection rows must be finite in FP32"
+        )
+
+
+@cache
+def _finite_windows() -> Callable[[jax.Array, np.ndarray, np.ndarray], jax.Array]:
+    """Whether every view's rows ``first[v]:stop[v]`` are finite, computed where they are."""
+    import jax
+    import jax.numpy as jnp
+
+    def finite(x: jax.Array, first: jax.Array, stop: jax.Array) -> jax.Array:
+        rows = jnp.arange(x.shape[1])
+        inside = (rows >= first[:, None]) & (rows < stop[:, None])
+        return (jnp.isfinite(x) | ~inside[:, :, None]).all()
+
+    return jax.jit(finite)
+
+
 def check_fourier_inputs(
     geometry: ScanGeometry,
     grid: Grid,
@@ -440,6 +479,9 @@ def check_fourier_inputs(
             "source", "fourier_reconstruct: projections must be a real NumPy array"
         )
     if projections is None or isinstance(projections, ProjectionSource) or not check_samples:
+        return
+    if sampling.layout is None and not isinstance(projections, np.ndarray):
+        _check_device_samples(sampling, projections)
         return
     # Blocks of 256 planes and groups of views of about 256 MiB of samples: a stack in
     # a file is then read in pieces of hundreds of rows a view, not one or two.

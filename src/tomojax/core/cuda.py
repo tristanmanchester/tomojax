@@ -7,6 +7,7 @@ Compiled binaries live beside the TomoJAX JAX cache and follow its
 """
 
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ctypes as C
 from functools import cache
@@ -16,6 +17,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import threading
 from typing import Any, Protocol
 
 import numpy as np
@@ -103,6 +105,44 @@ def _libraries() -> tuple[C.CDLL, C.CDLL]:
         getattr(nvrtc, name).argtypes = args
     nvrtc.nvrtcGetErrorString.restype = C.c_char_p
     return driver, nvrtc
+
+
+@cache
+def open_devices() -> None:
+    """Start the CUDA driver and every visible GPU's context on a background thread, once.
+
+    JAX starts them itself on its first device operation, one GPU after another and
+    holding Python's lock: 2.3 s with eight Blackwell GPUs. The driver and the eight
+    contexts opened together take 1.1 s, and the driver calls release Python's lock,
+    so reading and correcting a scan go on meanwhile and JAX then finds its contexts
+    (the GPUs' primary contexts, which CuPy shares too) already open. Without CUDA
+    in JAX's platforms or without a driver, nothing starts; JAX reports any fault
+    when it starts.
+    """
+    import jax
+
+    platforms = jax.config.jax_platforms
+    if platforms and not {"cuda", "gpu"} & set(platforms.split(",")):
+        return
+    threading.Thread(target=_open_devices, name="tomojax-cuda-start", daemon=True).start()
+
+
+def _open_devices() -> None:
+    try:
+        driver = C.CDLL("libcuda.so.1")
+    except OSError:
+        return
+    count = C.c_int()
+    if driver.cuInit(0) or driver.cuDeviceGetCount(C.byref(count)):
+        return
+
+    def retain(ordinal: int) -> None:
+        device, context = C.c_int(), C.c_void_p()
+        if not driver.cuDeviceGet(C.byref(device), ordinal):
+            driver.cuDevicePrimaryCtxRetain(C.byref(context), device)
+
+    with ThreadPoolExecutor(max(1, count.value)) as pool:
+        _ = list(pool.map(retain, range(count.value)))
 
 
 def _check(code: int) -> None:

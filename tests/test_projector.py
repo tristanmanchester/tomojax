@@ -189,8 +189,8 @@ def test_a_thin_volume_stages_only_its_planes_with_the_same_bits(monkeypatch, nz
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind", ["parallel", "lamino"])
 def test_private_storage_calls_give_the_public_bits(kind, monkeypatch):
-    # A call takes a z-fast copy when it fits; without room, or inside a trace,
-    # it reads the (z, y, x) array. Four planes make the parallel forward band-staged.
+    # A call takes a z-fast copy when it fits or inside a trace; without room it
+    # reads the (z, y, x) array. Four planes make the parallel forward band-staged.
     monkeypatch.setenv("TOMOJAX_CUDA_KERNELS", "1")
     geometry = replace(
         _geometry(kind), grid=tj.Grid(7, 5, 4, 1, 1, 1), detector=tj.Detector(9, 4, 1, 1)
@@ -206,6 +206,7 @@ def test_private_storage_calls_give_the_public_bits(kind, monkeypatch):
     results = [operator(x), operator.adjoint(y)]
     traced = jax.jit(lambda v, w: (tj.project(geometry, v), tj.backproject(geometry, w)))(x, y)
     monkeypatch.setattr("tomojax.recon._operators.device_free_memory_bytes", lambda: 0)
+    monkeypatch.setattr("tomojax.recon._operators.claim_working_memory", lambda compiled: False)
     for public in ([operator(x), operator.adjoint(y)], traced):
         for private, other in zip(results, public, strict=True):
             np.testing.assert_array_equal(
@@ -238,6 +239,10 @@ def test_private_storage_calls_give_the_public_bits(kind, monkeypatch):
             free = 4 * (math.prod(banded.projection_shape) + 7 * 5 * planes)
             monkeypatch.setattr(
                 "tomojax.recon._operators.device_free_memory_bytes", lambda f=free: f
+            )
+            monkeypatch.setattr(
+                "tomojax.recon._operators.claim_working_memory",
+                lambda compiled, fits=planes == 10**6: fits,
             )
             calls.append(np.asarray(banded(x)).view(np.uint32))
         assert banded._bands[0] == expected and banded._band_forward._cache_size() == 1

@@ -210,6 +210,7 @@ _SIRT_STATIC = (
     "model",
     "subsets",
     "cache_columns",
+    "store_rows",
     "axial",
     "acceleration",
     "stream",
@@ -240,6 +241,7 @@ def _segment(
     model: Model,
     subsets: int,
     cache_columns: bool,
+    store_rows: bool,
     axial: bool,
     acceleration: bool,
     stream: bool,
@@ -274,7 +276,7 @@ def _segment(
     if state is None:
         initial = constrain(jnp.zeros(shape, np.float32) if initial is None else initial)
 
-        rows = None if stream else jax.lax.map(row_weights, jnp.arange(subsets))
+        rows = jax.lax.map(row_weights, jnp.arange(subsets)) if store_rows else None
         # Avoid storing a volume for every subset on large scans. The exact subset
         # normalization is then recomputed at each update, not approximated by a
         # rescaled full-scan normalization. Cone updates share its ray geometry
@@ -444,16 +446,23 @@ def _storage(
     views: int,
     backend: str,
     axial: bool,
-) -> tuple[jax.Array | None, bool, bool]:
-    """Place data and normalizers together, reserving the solve's working buffers."""
+) -> tuple[jax.Array | None, bool, bool, bool]:
+    """Place data and normalizers, reserving the solve's working buffers.
+
+    Returns the initial volume and whether to stream the data, store the row
+    weights and cache the column weights. The data stay on the device before
+    the row weights do: a batch's row weights are recomputed from its geometry
+    far faster than its data cross from the host.
+    """
     from tomojax.backends import device_free_memory_bytes
 
     volume_bytes = grid.nx * grid.ny * grid.nz * 4
-    # A resident solve holds the data and its row weights, and four volumes: the
-    # iterate, its update, the backprojection and the column weights (with momentum
-    # also the extrapolated point).
+    # A resident solve holds the data, and the row weights when they fit, and four
+    # volumes: the iterate, its update, the backprojection and the column weights
+    # (with momentum also the extrapolated point).
     state = (4 + cfg.accelerated) * volume_bytes
-    stream = should_stream(projections, fraction=0.85, reserve_bytes=state, copies=2)
+    stream = should_stream(projections, fraction=0.85, reserve_bytes=state)
+    rows = not should_stream(projections, fraction=0.85, reserve_bytes=state, copies=2)
     initial = _initial_volume(init_x, stream=stream)
     free = device_free_memory_bytes()
     column_bytes = cfg.subsets * grid.nx * grid.ny * (1 if axial else grid.nz) * 4
@@ -479,8 +488,8 @@ def _storage(
         # work and optional projector packing; two images cover batch scratch.
         reserve = 6 * volume_bytes + 2 * image_bytes
         if free is not None and column_bytes + reserve <= free:
-            stream, cache = True, True
-    return initial, stream, cache
+            stream, rows, cache = True, False, True
+    return initial, stream, rows, cache
 
 
 @progress.reports_iterations(50)
@@ -722,7 +731,7 @@ class SIRTCall:
         model = resident_model(model, backend)
         iterations, subsets, batch = cfg.iterations, cfg.subsets, cfg.views_per_batch
         assert iterations is not None
-        initial, stream, cache_columns = _storage(
+        initial, stream, store_rows, cache_columns = _storage(
             projections,
             init_x,
             grid=grid,
@@ -780,7 +789,7 @@ class SIRTCall:
                 det_grid, iterations, jnp.float32(cfg.relaxation),
                 jnp.float32(lower), jnp.float32(upper), grid=grid, detector=detector,
                 backend=backend, batch=batch, model=model, subsets=subsets,
-                cache_columns=cache_columns,
+                cache_columns=cache_columns, store_rows=store_rows,
                 axial=axial, acceleration=cfg.acceleration, stream=stream,
                 host_columns=host_columns, column_device=column_device,
                 normalizer_device=normalizer_device, target=target,

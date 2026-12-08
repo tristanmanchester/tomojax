@@ -343,14 +343,30 @@ def _transfer_streams(device: int) -> tuple[CuPyValue, ...]:
         return _cached_transfer_streams(device)
 
 
-def _inverse_fft_plan(shape: tuple[int, int], depth: int) -> tuple[int, CuPyValue]:
-    """Own the batched C2R workspace rather than a global-cache allocation."""
+def _fft_plan(queue: CuPyValue | None, shape: tuple[int, ...], batch: int) -> CuPyValue:
+    """A batched R2C plan over rows (``shape`` of one length) or C2R plan over planes.
+
+    Plans are kept per device queue for later reconstructions: making and
+    destroying them costs more than a small slab's transforms.
+    """
+    import cupy
+
+    with _STREAMS_LOCK:
+        return _cached_fft_plan(
+            cupy.cuda.runtime.getDevice(), 0 if queue is None else queue.ptr, shape, batch
+        )
+
+
+@lru_cache(maxsize=4)
+def _cached_fft_plan(_device: int, _queue: int, shape: tuple[int, ...], batch: int) -> CuPyValue:
     from cupy.cuda import cufft
 
     cuda_fft = cast("Any", cufft)
+    if len(shape) == 1:
+        return cuda_fft.Plan1d(shape[0], cuda_fft.CUFFT_R2C, batch)
     py, px = shape
     qx = px // 2 + 1
-    return cuda_fft.CUFFT_INVERSE, cuda_fft.PlanNd(
+    return cuda_fft.PlanNd(
         shape,
         (py, qx),
         1,
@@ -359,7 +375,7 @@ def _inverse_fft_plan(shape: tuple[int, int], depth: int) -> tuple[int, CuPyValu
         1,
         px * py,
         cuda_fft.CUFFT_C2R,
-        depth,
+        batch,
         "C",
         2,
         px,
@@ -491,9 +507,7 @@ class FourierPlan:
             dtype = np.complex64 if self.cuda else np.complex128
             self.frequencies = xp.empty((depth, py, px // 2 + 1), dtype=dtype)
             if self.cuda:
-                self.inverse_direction, self.inverse_plan = _inverse_fft_plan(
-                    self.geometry.shape, depth
-                )
+                self.inverse_plan = _fft_plan(self.compute, self.geometry.shape, depth)
 
     def _interpolate_cuda(self, spectrum: CuPyValue, tails: tuple[CuPyValue, ...]) -> None:
         output = self.frequencies
@@ -583,7 +597,12 @@ class FourierPlan:
             ) * self.detector.du
             raw *= self.geometry.deapod
             fft_rows = raw
-        spectrum = xp.fft.rfft(fft_rows, n=self.geometry.nfft, axis=-1)
+        with (
+            _fft_plan(self.compute, (self.geometry.nfft,), fft_rows.size // self.geometry.nfft)
+            if self.cuda
+            else nullcontext()
+        ):
+            spectrum = xp.fft.rfft(fft_rows, n=self.geometry.nfft, axis=-1)
         del fft_rows  # cuFFT can reuse this stream's row storage for the Cartesian inverse.
         _ = xp.multiply(spectrum, self.geometry.projection_phase, out=spectrum)
         if self.cuda:
@@ -624,10 +643,12 @@ class FourierPlan:
         cy, cx = self.geometry.crop
         normalization = 1
         if self.cuda:
+            from cupy.cuda import cufft
+
             # cuFFT may destroy the input; the next slab overwrites every
             # frequency. Its inverse is unnormalized: normalize only the crop.
             volume = xp.empty((self.depth, *self.geometry.shape), dtype=np.float32)
-            self.inverse_plan.fft(self.frequencies, volume, self.inverse_direction)
+            self.inverse_plan.fft(self.frequencies, volume, cufft.CUFFT_INVERSE)
             normalization = self.geometry.shape[0] * self.geometry.shape[1]
         else:
             volume = xp.fft.irfft2(self.frequencies, s=self.geometry.shape, axes=(-2, -1))

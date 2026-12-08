@@ -118,6 +118,19 @@ def test_work_files_are_written_and_read_directly_and_seen_through_their_mapping
     np.testing.assert_array_equal(got, 7.0)
 
 
+def test_large_blocks_are_written_in_pieces_through_their_own_openings(tmp_path, monkeypatch):
+    monkeypatch.setattr(host_volume, "_WRITE_PIECE", 64)  # bytes: a 4 x 5 x 8 slab is ten pieces
+    rng = np.random.default_rng(6)
+    named = np.lib.format.open_memmap(tmp_path / "v.npy", "w+", np.float32, (6, 5, 8))
+    work = host_volume.host_volume((6, 5, 8), tmp_path)
+    for volume in (named, work):
+        volume[...] = 1.0
+        values = rng.random((4, 5, 8), np.float32)
+        host_volume.store(volume[1:5], values)
+        np.testing.assert_array_equal(np.asarray(volume[1:5]), values)
+        np.testing.assert_array_equal(np.asarray(volume[[0, 5]]), 1.0)
+
+
 @pytest.mark.parametrize("piece", [1, 1 << 20])  # a read per view, or runs read together
 def test_views_of_a_work_file_are_gathered_in_any_order(tmp_path, monkeypatch, piece):
     monkeypatch.setattr(host_volume, "_GATHER_BYTES", piece)

@@ -28,15 +28,21 @@ extern "C" __global__ void backproject(
     const float* initial, float* out, int nviews)
 {
     __shared__ float cf[32 * 16];
-    // Match the reference's rounded reciprocal before the coordinate multiply.
-    long count = (long)nx * ny * nz;
-    long first = (long)blockIdx.x * blockDim.x * RUN + threadIdx.x;
+    // A block covers a TILE_X by TILE_Y patch of voxels over a run of RUN z planes, so
+    // the detector samples one view projects it onto are few and reused from L1.
+    constexpr int tiles_x = (nx + TILE_X - 1) / TILE_X;
+    constexpr int tiles = tiles_x * ((ny + TILE_Y - 1) / TILE_Y);
+    int tile = blockIdx.x % tiles;
+    int ix = tile % tiles_x * TILE_X + threadIdx.x % TILE_X;
+    int iy = tile / tiles_x * TILE_Y + threadIdx.x / TILE_X;
+    int first = blockIdx.x / tiles * RUN;
+    bool inside = ix < nx && iy < ny;
     float x[RUN], y[RUN], z[RUN], total[RUN], fixed_wv[RUN];
     int fixed_iv[RUN];
+    // Match the reference's rounded reciprocal before the coordinate multiply.
     #pragma unroll
     for (int j = 0; j < RUN; ++j) {
-        long index = first + j * blockDim.x;
-        int ix = index % nx, iy = (index / nx) % ny, iz = index / ((long)ny * nx);
+        int iz = first + j;
         x[j] = (float)ix * vx + ox;
         y[j] = (float)iy * vy + oy;
         z[j] = (float)iz * vz + oz;
@@ -90,15 +96,18 @@ extern "C" __global__ void backproject(
     }
     #pragma unroll
     for (int j = 0; j < RUN; ++j) {
-        long index = first + j * blockDim.x;
-        if (index < count) out[index] = total[j] + (ACCUMULATE ? initial[index] : 0.f);
+        long index = ((long)(first + j) * ny + iy) * nx + ix;
+        if (inside && first + j < nz)
+            out[index] = total[j] + (ACCUMULATE ? initial[index] : 0.f);
     }
 }
 """
 
 _AXIAL_SOURCE = r"""
-// Threads span contiguous x; each shares one u interpolation across a z run.
-// Pack aligned detector rows at each u so one load serves four z planes.
+// A block covers a TILE_X by TILE_Y patch of voxels, so the detector samples one
+// view projects it onto are few and reused from L1. Each thread shares one u
+// interpolation across a z run. Packing aligned detector rows at each u lets one
+// load serve four z planes.
 struct alignas(4 * LANES) RowGroup { float value[LANES]; };
 
 __device__ __forceinline__ RowGroup read_rows(const float* image, int u, int v) {
@@ -112,9 +121,11 @@ extern "C" __global__ void backproject_axial(
     const float* initial, float* out, int nviews)
 {
     __shared__ float3 cf[128];
-    long xy = (long)blockIdx.x * blockDim.x + threadIdx.x;
-    long plane = (long)nx * ny;
-    int ix = xy % nx, iy = xy / nx, z = blockIdx.y * RUN;
+    constexpr int tiles_x = (nx + TILE_X - 1) / TILE_X;
+    int ix = blockIdx.x % tiles_x * TILE_X + threadIdx.x % TILE_X;
+    int iy = blockIdx.x / tiles_x * TILE_Y + threadIdx.x / TILE_X;
+    long xy = (long)iy * nx + ix, plane = (long)nx * ny;
+    int z = blockIdx.y * RUN;
     float x = (float)ix * vx + ox, y = (float)iy * vy + oy;
     float total[RUN] = {};
     for (int start = 0; start < nviews; start += blockDim.x) {
@@ -142,7 +153,7 @@ extern "C" __global__ void backproject_axial(
             }
         }
     }
-    if (xy < plane) {
+    if (ix < nx && iy < ny) {
         #pragma unroll
         for (int j = 0; j < RUN; ++j) {
             long index = (long)(z + j) * plane + xy;
@@ -151,6 +162,9 @@ extern "C" __global__ void backproject_axial(
     }
 }
 """
+
+
+_TILE = (16, 8)  # the voxel patch of each 128-thread block
 
 
 @cache
@@ -187,6 +201,7 @@ def _source(
         constants
         + f"#define MODE {mode}\n#define RUN {run}\n#define ACCUMULATE {int(accumulate)}\n"
         + f"#define FIRST_ROW {first_row}\n#define LANES {lanes}\n"
+        + f"#define TILE_X {_TILE[0]}\n#define TILE_Y {_TILE[1]}\n"
         + (_AXIAL_SOURCE if axial else _SOURCE)
     )
 
@@ -204,15 +219,13 @@ def _launch(
     axial: bool,
     lanes: int,
 ) -> None:
-    count = grid.nx * grid.ny * grid.nz
+    tiles = -(-grid.nx // _TILE[0]) * -(-grid.ny // _TILE[1])
     launch_kernel(
         _source(grid, detector, mode, run, accumulate=bool(initial), axial=axial, lanes=lanes),
         "backproject_axial" if axial else "backproject",
         options=("--fmad=false",),
         stream=context.stream,
-        grid=(-(-(grid.nx * grid.ny) // 128), -(-grid.nz // run))
-        if axial
-        else (-(-count // (128 * run)),),
+        grid=(tiles, -(-grid.nz // run)) if axial else (tiles * -(-grid.nz // run),),
         block=(128,),
         arguments=(poses, images, initial[0] if initial else out, out, np.int32(poses.shape[0])),
     )
@@ -234,9 +247,7 @@ def backproject_filtered_cuda(
     first += (detector.nv - 1) / 2
     axial = mode == 0 and grid.vz == detector.dv and abs(first - round(first)) <= 1e-5
     if run is None:
-        run = 16 if mode == 0 and grid.nx * grid.ny * grid.nz >= 16 * 1024**2 else 4
-        if axial:
-            run = min(run, grid.nz)
+        run = min(16 if mode == 0 and grid.nx * grid.ny * grid.nz >= 16 * 1024**2 else 4, grid.nz)
     packed = axial and run % 4 == 0 and detector.nv % 4 == 0 and round(first) % 4 == 0
     if packed:
         filtered = filtered.swapaxes(1, 2)

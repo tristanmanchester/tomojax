@@ -15,7 +15,7 @@ from tomojax import progress
 from tomojax.core import checkpoint
 from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.views import host_view_poses
-from tomojax.core.projections import ProjectionSource
+from tomojax.core.projections import ProjectionSource, device_source
 from tomojax.geometry import grid_volume_origin
 from tomojax.recon._fbp_storage import fbp_volume
 from tomojax.recon._host_arrays import validate_host_arrays
@@ -142,6 +142,8 @@ def direct_volume(
     execution = (
         replace(cfg, backend="cupy" if workers else "numpy") if cfg.method == "fourier" else cfg
     )
+    if cfg.method == "fourier" and workers and not isinstance(data, np.ndarray | ProjectionSource):
+        data = device_source(data)  # rows stay on the device
     if cfg.method == "fourier" and workers and isinstance(data, ProjectionSource):
         from ._fourier_devices import device_volume
 

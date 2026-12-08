@@ -16,9 +16,9 @@ import jax.numpy as jnp
 from tomojax import progress
 from tomojax.backends import device_free_memory_bytes
 from tomojax.core.devices import announce, as_devices, view_split
+from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.joseph import (
-    PrivateJoseph,
     backproject_bands,
     forward_bands,
     forward_kind,
@@ -28,6 +28,7 @@ from tomojax.core.joseph import (
 from tomojax.core.volume_layout import transpose_volume
 from tomojax.geometry import ParallelGeometry
 from tomojax.geometry.api import detector_grid_from_geometry_inputs
+from tomojax.recon._chunks import claim_working_memory
 from tomojax.recon._projection import projection_operators, resolve_geometry_projector
 from tomojax.recon._volume_storage import resident_model
 
@@ -82,8 +83,8 @@ def matched_operators(
     """The grid, the split of the views among ``devices`` and builders of their operators.
 
     The last item builds the same operators on solver-private z-fast storage
-    for a single-device CUDA Joseph projector, else is None. Building computes
-    the views' plane coefficients, so callers build only what they use.
+    for a single-device CUDA projector, else is None. Building computes the
+    views' coefficients, so callers build only what they use.
     """
     grid = geometry.grid if grid is None else grid
     detector = geometry.detector
@@ -107,7 +108,7 @@ def matched_operators(
         interpolation=interpolation,
     )
     private = resident_model(model, backend)
-    if split is not None or not isinstance(private, PrivateJoseph):
+    if split is not None or private == model:
         return grid, split, functools.partial(build, model, split=split), None
     return grid, split, functools.partial(build, model), functools.partial(build, private)
 
@@ -220,8 +221,7 @@ class Projector:
         volume = jnp.asarray(volume, jnp.float32)
         announce(None if self._split is None else self._split.mesh.devices.flat, array=volume)
         with progress.preparing("dispatch_projector"):
-            private = self._private_call(volume, 0, volume.size + math.prod(self.projection_shape))
-            projections = (private or self._forward)(volume)
+            projections = (self._private_call(volume, 0) or self._forward)(volume)
         if self._split is not None:
             projections = self._split.take(projections)
         return projections[:, 0, :] if squeezed else projections
@@ -254,8 +254,7 @@ class Projector:
         with progress.preparing("dispatch_adjoint"):
             if self._split is None:
                 projections = jnp.asarray(projections, jnp.float32)
-                elements = 2 * math.prod(self.volume_shape)
-                adjoint = self._band_adjoint or self._private_call(projections, 1, elements)
+                adjoint = self._band_adjoint or self._private_call(projections, 1)
                 volume = (adjoint or self._adjoint)(projections)
             else:
                 volume = self._split.gather(self._adjoint(self._split.place(projections)))
@@ -277,8 +276,13 @@ class Projector:
     @functools.cached_property
     def _bands(
         self,
-    ) -> tuple[Literal["bands", "axial", "generic"], Literal["axial", "gather"] | None]:
-        """Which forward the views take, and how the transpose fills z-fast bands."""
+    ) -> tuple[Literal["bands", "axial", "generic", "cone"], Literal["axial", "gather"] | None]:
+        """Which forward the views take, and how the transpose fills z-fast bands.
+
+        Cone beams have no band kernels: their calls take a z-fast copy or none.
+        """
+        if is_cone_beam(self.geometry):
+            return "cone", None
         coefficients, detector = self._coefficients, self.geometry.detector
         with jax.ensure_compile_time_eval():
             forward = forward_kind(coefficients, self.grid, detector)
@@ -289,7 +293,7 @@ class Projector:
     # the same result bits any way, except for views whose kernels stage
     # their own z-fast bands.
     @functools.cached_property
-    def _private_forward(self) -> Callable[[jax.Array], jax.Array] | None:
+    def _private_forward(self) -> jax.stages.Wrapped | None:
         if self._bands[0] == "bands":
             return None
         return jax.jit(lambda x: self._private_operators[0](transpose_volume(x)))
@@ -297,7 +301,7 @@ class Projector:
     @functools.cached_property
     def _band_forward(self) -> _BandForward | None:
         """The forward from z-fast bands, for when the copy does not fit; band depth is static."""
-        if self._build_private is None or (kind := self._bands[0]) == "bands":
+        if self._build_private is None or (kind := self._bands[0]) in ("bands", "cone"):
             return None
         coefficients, detector, axial = self._coefficients, self.geometry.detector, kind == "axial"
         return jax.jit(
@@ -308,7 +312,7 @@ class Projector:
         )
 
     @functools.cached_property
-    def _private_adjoint(self) -> Callable[[jax.Array], jax.Array]:
+    def _private_adjoint(self) -> jax.stages.Wrapped:
         return jax.jit(lambda y: transpose_volume(self._private_operators[1](y)))
 
     @functools.cached_property
@@ -325,28 +329,34 @@ class Projector:
         )
 
     def _private_call(
-        self, values: jax.Array, direction: int, elements: int
+        self, values: jax.Array, direction: int
     ) -> Callable[[jax.Array], jax.Array] | None:
-        """The private-storage call for ``direction`` when ``elements`` more floats fit.
+        """The private-storage call for ``direction`` when its buffers fit.
 
         A forward for which they do not takes z-fast bands as deep as fit instead.
 
-        Traced calls read the public array in place: free memory at trace time
-        says nothing about the memory when the compiled program runs.
+        Traced calls take the z-fast copy: free memory at trace time says
+        nothing about the memory when the compiled program runs, and kernels
+        reading (z, y, x) storage in place take up to 18 times as long
+        (laminography 1024 x 1024 x 256 on a V100S: 48.6 s against 2.7 s).
         """
-        if self._build_private is None or isinstance(values, Tracer):
+        if self._build_private is None:
             return None
-        free = device_free_memory_bytes()
-        if free is None:
-            return None
-        if 4 * elements <= free:
-            return self._private_adjoint if direction else self._private_forward
-        if direction or self._band_forward is None:
-            return None
+        private = self._private_adjoint if direction else self._private_forward
+        if isinstance(values, Tracer):
+            return private
+        if private is not None and claim_working_memory(
+            compiled := private.lower(values).compile()
+        ):
+            return compiled
         # Else the deepest band of a power of two planes, and a halo plane, that fits.
-        grid = self.grid
-        planes = (free // 4 - math.prod(self.projection_shape)) // (grid.nx * grid.ny) - 1
-        if planes < 8:
+        free, grid = device_free_memory_bytes(), self.grid
+        planes = (
+            -1
+            if free is None
+            else (free // 4 - math.prod(self.projection_shape)) // (grid.nx * grid.ny) - 1
+        )
+        if direction or self._band_forward is None or planes < 8:
             return None
         depth = 1 << (min(planes, grid.nz - 1).bit_length() - 1)
         return functools.partial(self._band_forward, depth=depth)

@@ -56,6 +56,18 @@ def test_fourier_workflow_preserves_geometry_and_recovers_independent_gaussian(b
     assert np.linalg.norm(actual.volume[0] - truth) / np.linalg.norm(truth) < 0.02
 
 
+def test_a_device_stack_is_checked_and_inverted_where_it_is():
+    # A device stack went to the host whole: twice for the finite check, then per slab.
+    scan = _scan()
+    expected = tj.reconstruct(scan, "fourier").volume
+    device = tj.Scan(jax.device_put(scan.projections), scan.geometry)
+    np.testing.assert_allclose(tj.reconstruct(device, "fourier").volume, expected, atol=1e-5)
+    data = np.array(scan.projections)
+    data[7, 1, 20] = np.nan
+    with pytest.raises(ValueError, match="sampled projection rows must be finite"):
+        tj.reconstruct(tj.Scan(jax.device_put(data), scan.geometry), "fourier")
+
+
 @pytest.mark.parametrize("filter", ["ramp", "hann", "shepp-logan"])
 def test_fourier_detector_response_matches_fbp_on_offset_gaussian(filter):
     scan = _scan()
