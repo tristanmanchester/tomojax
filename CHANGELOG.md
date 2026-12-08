@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Paired cone transposes, used by host-slab solves of volumes too large for the GPU, `backproject_pair` and MLEM with a background, run the faster separable kernel once for each image instead of a separate paired kernel. On the 512³ cone scan the paired transpose takes 0.28 s instead of 0.38 s on Blackwell and, for host slabs, 1.31 s instead of 1.45 s on a V100S; resident volumes on a V100S take 0.93 s instead of 0.89 s. The results are bit-identical.
 - CGLS no longer computes a transpose that it would only report: the update that spends the iteration budget skips the normal-equation residual, saving one transpose in each solve (one in 21 for 20 iterations). A solve that ends on its budget now reports `normal_residual_norm` as it stood before that last update, and the progress record of the last update carries no `normal_residual_norm`. Reconstructions are unchanged.
 - `tomojax reconstruct -o volume.nxs`, and Studio and agent runs that save a NeXus volume, no longer measure the flat-field calibration of the whole detector before reconstructing. A band is calibrated from its own rows, as `tj.reconstruct` does, and the saved corrections record describes the calibration the reconstruction used. The command also no longer loads the alignment code. A 256-row band of K11 52544 saved as NeXus takes 11.8 s instead of 17.5 s on one V100S and 8.5 s instead of 9.7 s on one Blackwell GPU, within about 1 s of `tj.reconstruct` writing into an `out=` array. The reconstructed volumes are unchanged.
 

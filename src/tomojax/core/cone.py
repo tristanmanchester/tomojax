@@ -593,28 +593,24 @@ def adjoint_pair_into(
             target[...] = initial
     coeff = cp.asarray(coeff)
     weighted, boxes, peak = _weighted_images(module, coeff, (images0, images1), grid, det)
-    # Channel-major planes also feed the original separable kernels without copies.
+    # Channel-major planes also feed the separable kernel without copies.
     separate = (weighted[0], weighted[1])
-    name = _separable_adjoint_kernel(grid, det)
-    paired_separable = name.startswith("sep_adjoint_cached")
-    separable = module.get_function("pair_sep_adjoint_cached" if paired_separable else name)
+    separable = module.get_function(_separable_adjoint_kernel(grid, det))
     dims = tuple(np.int32(x) for x in (grid.nx, grid.ny, grid.nz, det.nu, det.nv))
     extent = (grid.nx, grid.ny, grid.nz)
     views = int(coeff.shape[0])
-    # Each kernel walks every view, adding each of its tiles to the volume once.
+    # Each kernel walks every view, adding each of its tiles to the volume once. The
+    # separable part runs once per image: its fill already shares each row's z between
+    # two cells, and a paired fill was slower on Blackwell and on x-fast volumes.
     part = (coeff, boxes, np.int32(views))
     for axis in (0, 1):
-        depth = 32 if paired_separable else 64
         shape = (
-            (extent[axis], -(-extent[1 - axis] // 64), -(-grid.nz // depth))
+            (extent[axis], -(-extent[1 - axis] // 64), -(-grid.nz // 64))
             if z_fast
-            else (-(-extent[1 - axis] // 64), extent[axis], -(-grid.nz // depth))
+            else (-(-extent[1 - axis] // 64), extent[axis], -(-grid.nz // 64))
         )
-        if paired_separable:
-            separable(shape, (256,), (*part, np.int32(axis), *separate, *targets, *dims))
-        else:
-            for image, target in zip(separate, targets, strict=True):
-                separable(shape, (256,), (*part, np.int32(axis), image, target, *dims))
+        for image, target in zip(separate, targets, strict=True):
+            separable(shape, (256,), (*part, np.int32(axis), image, target, *dims))
     for axis in (0, 1, 2):
         nb, nc = (extent[i] for i in range(3) if i != axis)
         module.get_function(plane_kernel("pair_plane_adjoint", views))(
