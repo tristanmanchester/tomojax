@@ -56,11 +56,7 @@ def device_volume(
         depth = fourier_slab_depth(grid, sample.detector, cfg.slices_per_batch, "cupy")
     if planes and planes.step > 1:
         depth = 1
-    vertical = sample.vertical
-    lo, hi = sample.bounds(
-        min_float(sample.rows) + (min_float(vertical) if vertical is not None else 0),
-        max_float(sample.rows) + (max_float(vertical) if vertical is not None else 0),
-    )
+    lo, hi = sample.measured_rows()
     dense = sample.layout is None and (planes is None or planes.step == 1)
     durable = checkpoint.active()
 

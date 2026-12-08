@@ -302,6 +302,27 @@ class ProjectionSource:
         return samples.reshape((*vi.shape, width))
 
 
+def device_source(projections: jax.Array) -> ProjectionSource:
+    """A device stack whose detector rows stay on the device for device readers.
+
+    A reader's rows come to the device current where it reads them; host reads
+    fetch only the requested views and rows.
+    """
+    import jax
+
+    from tomojax.core.devices import current_device
+
+    def read(ids: np.ndarray, first: int, stop: int) -> np.ndarray:
+        return np.asarray(projections[ids, first:stop], np.float32)
+
+    views, rows, cols = projections.shape
+    source = ProjectionSource((views, rows, cols), read)
+    source.device_rows = lambda first, stop: jax.device_put(
+        projections[:, first:stop].astype(np.float32), current_device()
+    )
+    return source
+
+
 def joined(stacks: tuple[ProjectionSource | np.ndarray | jax.Array, ...]) -> ProjectionSource:
     """Read concatenated projection stacks in their input order, including across boundaries."""
     offsets = np.cumsum([0, *(len(stack) for stack in stacks)])
