@@ -12,10 +12,15 @@ Each step is recorded in `Scan.corrections` and saved with the scan.
 
 A corrected scan retains the original acquisition. Read a half-open detector
 band with `scan.projections.rows(first, stop)`, or a batch of frames with
-`scan.projections.views(slice(first, stop))`. The first request fits the
-calibration, including the sampled views used to weight multiple flat sets.
-Subsequent requests share that fit. HDF5 and TIFF readers can select native
-detector windows. Flat and dark means accumulate in float64.
+`scan.projections.views(slice(first, stop))`. A band read ahead measures the
+flat and dark fields and the view-weighted flat blend only on the requested rows
+plus the 144 rows (9 cells) on either side that the blend depends on, reading
+and calibrating the band once; the corrected rows match a whole-detector
+calibration, and the calibration record describes those rows. Later reads inside
+a fitted window reuse that calibration. A whole-detector calibration is measured
+768 rows at a time and published as each part is ready, so correction of the
+first rows starts before the rest is measured. HDF5 and TIFF readers can select
+native detector windows. Flat and dark means accumulate in float64.
 
 A pixel whose flat does
 not exceed the dark by `epsilon` and three standard errors of their means (or

@@ -27,9 +27,9 @@ Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 
 
 TomoJAX had the lowest full-volume median in all four setups: 2.3 times faster than the next library, tomocupy, on one V100S, 1.9 times on four V100S, 3.2 times on one Blackwell and 1.9 times on eight. Its runs used under 30 GiB of host RAM and at most 8.6 GiB of VRAM per GPU.
 
-- **Output route:** on GPFS, writes into a memory-mapped NumPy file run at about a quarter of the speed of the command line's NeXus writes, so full-volume Fourier on four V100S takes 43.50 s through `out=` and 35.35 s through the command line. In every other case `out=` is 1–6 s faster, because the command line measures the flat-field calibration of the whole detector before it starts reconstructing.
+- **Output route:** on GPFS, writes into a memory-mapped NumPy file run at about a quarter of the speed of the command line's NeXus writes, so full-volume Fourier on four V100S takes 43.50 s through `out=` and 35.35 s through the command line in the table above. In the table, the command line calibrated the whole detector before reconstructing; recording corrections after reconstructing and skipping alignment imports brings a NeXus band to 11.79 s on one V100S and 8.51 s on one Blackwell (within 0.5–1.4 s of `out=`) and four-V100S full Fourier to 31.46 s.
 - **Fourier beyond one Blackwell card:** Fourier takes 21.71 s on one card and 24.35 s on eight. FBP drops from 61.11 s to 26.09 s.
-- **256-row band on eight Blackwell cards:** LEAP FBP finished in 9.24 s against TomoJAX Fourier's 9.83 s through `out=` (12.99 s through the command line); ASTRA took 10.86 s and TIGRE 11.75 s. Those three read the row-chunked copy. TomoJAX led the band on the other three setups.
+- **256-row band on eight Blackwell cards:** in the comparison above, LEAP FBP finished in 9.24 s against TomoJAX Fourier's 9.83 s through `out=` (12.99 s through the command line), while ASTRA took 10.86 s and TIGRE 11.75 s on the row-chunked copy. With parallel block writes, background GPU opening, overlapped Fourier kernel compilation, and kept FFT plans, Fourier through `out=` takes 5.17 s on one Blackwell card and 7.39 s on eight (against LEAP FBP's 8.19 s). TomoJAX led the band on the other three setups.
 
 ## Reconstruction accuracy
 
@@ -63,6 +63,7 @@ Warm FDK on one walnut orbit takes 1.02 s in TomoJAX versus 1.71 s in ASTRA at m
 
 - **Per-iteration cost against ASTRA:** on the three-orbit walnut on one Blackwell card, a CGLS or SIRT iteration takes 1.30 s in TomoJAX and 1.28 s in ASTRA, whose backprojector is approximate. A 16-subset sweep takes 1.39 s for OS-SART and 1.34 s for OSEM in TomoJAX, against 2.10 s and 1.83 s in ASTRA with its column norms held on the GPU. With `exterior="zero"`, ten CGLS iterations from FDK finish in 15.6 s against ASTRA's 15.9 s; the default cylinder exterior adds 4.5 s to the first solve of a scan and 2.2 s to each later solve of the same pixels, which reuses its fit, and its OSEM update backprojects two images per subset.
 - **Over-resolved detectors:** on one unbinned walnut orbit, a CGLS iteration takes 1.39 s in TomoJAX and 1.15 s in ASTRA on a 501³ grid, and 3.47 s and 3.37 s on a 1001³ grid. 2×2 binning (`scan.binned(2)`) preserves NNLS accuracy and speeds up TomoJAX 3.5×.
+- **512³ and 1024³ cone scans on one 32 GB V100S:** warm host-to-host FDK takes 0.61–0.65 s at 512³, 5.66 s at 1024³ (against TIGRE's 7.54 s), and 1.41 s on the walnut (against LEAP's 2.98 s). Twenty CGLS iterations stay on the GPU at 1024³ in 298.5 s (against ASTRA's 364.8 s) and take 18.88 s at 512³ (against ASTRA's 23.32 s). Fifty plain SIRT iterations keep projections on the GPU at 1024³ and finish in 747.3 s at 18.2 GB peak VRAM (matching ASTRA's 0.101 error in 854.7 s; TIGRE reaches 0.170 in 782 s).
 
 ### TV regularization and laminography
 
@@ -95,7 +96,7 @@ The table gives medians in seconds over three fresh launches on exclusive 40-cor
 
 Through the command line, full-volume FBP runs 3.1 times faster on four V100S than on one and 2.3 times faster on eight Blackwell cards than on one. Fourier gains less from more GPUs because reading the counts and writing the volume dominate it. On four V100S the command line's NeXus writes bring it from 47.14 to 35.35 s, while writes into the memory-mapped `out=` file run at 1.7 GiB/s against 6.4 GiB/s for an unmapped file and hold it at 43.50 s. On Blackwell, Fourier takes slightly longer on eight cards than on one.
 
-Before reconstructing, the command line measures the flat-field calibration of the whole detector, which takes 6.0 s on a V100S node. That is why a 256-row band takes longer through the command line than through `out=`, which measures only the band's rows. Full volumes used 25–30 GiB of host RAM and bands 11–16 GiB; each GPU held at most 8.6 GiB for FBP and 6.7 GiB for Fourier.
+The command-line rows in the table above included a 6.0 s whole-detector calibration on V100S. Recording corrections after reconstructing and skipping alignment imports calibrates a band only on its own rows: a 256-row Fourier band saved as NeXus takes 11.79 s on one V100S (against 11.29 s through `out=`) and 8.51 s on one Blackwell (against 7.73 s through `out=`), and full-volume Fourier on four V100S takes 31.46 s. Full volumes used 25–30 GiB of host RAM and bands 11–16 GiB; each GPU held at most 8.6 GiB for FBP and 6.7 GiB for Fourier.
 
 ### Multiple GPUs
 

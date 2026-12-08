@@ -515,9 +515,11 @@ def sirt(
     projection residual at its input point and stops after the first sweep that
     reaches the estimated measurement and sampling error.
     Large independent axial planes use host slabs and invocation-owned host
-    normalizers. Large host projection stacks
-    stream with exact row recomputation, also allowing reusable column weights
-    to fit in device memory. Cone-beam solves whose working set exceeds the
+    normalizers. Projections stay on the device whenever they fit beside the
+    working volumes (recomputing each batch's row weights when data and row
+    weights do not fit together), and stream from the host with exact row
+    recomputation when they do not fit (also letting reusable column weights
+    fit in device memory). Cone-beam solves whose working set exceeds the
     device, or given ``out``, update the volume a z slab at a time; it stays
     on the device when it fits beside that sweep, and otherwise in host memory
     as a C-ordered NumPy volume (``out`` if given).

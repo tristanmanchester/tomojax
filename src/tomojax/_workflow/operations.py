@@ -491,8 +491,10 @@ def reconstruct(
         translations; no cone beams or tilted axes. Omitting ``filter``
         (default) keeps the sharper, noisier native response; ``filter="ramp"``,
         ``"shepp-logan"`` or ``"hann"`` matches FBP's detector response at
-        Fourier speed. Input and output stay on the host;
-        :class:`~tomojax.recon.FourierConfig` selects NumPy or CuPy CUDA.
+        Fourier speed. Output stays on the host (host arrays and raw scans are
+        read in slabs; device-resident JAX arrays on unrolled detectors stay on
+        the device); :class:`~tomojax.recon.FourierConfig` selects NumPy or CuPy
+        CUDA.
     ``cgls``
         Least squares by conjugate gradients. With no budget, tolerances, or
         penalties, stops when the projection residual RMS reaches the estimated
@@ -593,11 +595,14 @@ def reconstruct(
     Fourier, FBP and FDK assign independent volume bands to the visible devices
     (for oblique or rolled-detector FBP on host projections, each GPU filters a
     share of the views and their partial slabs are summed).
-    Use ``devices=`` to select a subset. On CUDA with a raw scan, Fourier keeps
-    one reusable FFT plan and its buffers per GPU across slabs, reads corrected
-    rows directly onto the owning GPU, and delivers nested reader progress and
-    observer exceptions (including out-of-memory exceptions from the observer) on
-    the calling thread. On a rolled detector, FBP reads each native view batch
+    Use ``devices=`` to select a subset. On CUDA with a raw scan or a
+    device-resident JAX array on an unrolled detector, each GPU's Fourier worker
+    keeps its forward and inverse FFT plans across slabs and reconstructions,
+    compiles kernels on zeros while the first rows are read on first use, and
+    reads its next slab's rows on the GPU while the previous slab computes and
+    writes; the calling thread reports each finished slab, and an observer
+    exception (including an out-of-memory exception) ends the run without a
+    slab-depth retry. On a rolled detector, FBP reads each native view batch
     once per slab and fits each horizontal line's exterior cylinder once across
     all views. CGLS and FISTA can share views across
     the requested devices, each projecting its share against the full volume.

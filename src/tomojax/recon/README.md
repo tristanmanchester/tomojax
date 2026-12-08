@@ -210,7 +210,11 @@ private z-contiguous storage. Warm starts and support masks enter as public
 `(z, y, x)` arrays; a tiled permutation packs them at the solve boundary and
 restores the public output without changing the physical grid or the matched
 forward/transpose pair. This also applies to CGLS with streamed projections
-and a resident volume. Host-slab solvers and CPU execution use public storage;
+and a resident volume, and to single-device CUDA `tj.project`, `tj.backproject`,
+and `tj.Projector` calls (parallel, laminography, and cone beam, including
+inside `jax.jit` and autodiff traces; eager calls fall back to bands or
+in-place kernels when the compiled program's working memory does not fit).
+Host-slab solvers and CPU execution use public storage;
 the private layout is not a user option or a different reconstruction model.
 
 All reconstruction method configs accept
@@ -367,13 +371,14 @@ with a working CUDA 12 runtime/toolkit and NVIDIA driver. The default
 `backend="auto"` uses CuPy when its current CUDA device is among the GPUs
 selected for reconstruction. The direct `fourier` call uses one device.
 `tj.reconstruct` can split the output planes across all selected GPUs; on CUDA
-with a raw scan (`tj.load` or `Frames.corrected(...)`), each GPU reuses one FFT
-plan and its output buffers across all slabs assigned to it, reads corrected
-detector rows directly onto that GPU while overlapping transforms, downloads, and
-background slab writes, and keeps projection reads on the calling thread so
-nested reader progress and observer exceptions (including an out-of-memory
-exception raised by the observer) reach the caller without triggering a
-slab-depth retry.
+with a raw scan (`tj.load` or `Frames.corrected(...)`) or a device-resident JAX
+array on an unrolled detector, each GPU has a worker that keeps its forward and
+inverse cuFFT plans across slabs and reconstructions, compiles kernels on zeros
+while the first rows are read on first use, and reads its next slab's rows
+directly on the GPU while the previous slab computes and is written. As in FBP,
+workers deliver no reader progress; the calling thread reports each finished
+slab, and an observer exception (including an out-of-memory exception raised by
+the observer) ends the run without triggering a slab-depth retry.
 With no matching CUDA device, it uses NumPy's double-precision FFT. CUDA uses single-precision
 FFTs and a real inverse FFT to store only half the
 Cartesian spectrum. Angular interpolation fractions retain double-precision

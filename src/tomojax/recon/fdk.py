@@ -108,7 +108,8 @@ class FDKConfig:
         Default is 'auto'.
     views_per_batch : int, optional
         Maximum views processed together. Batches also cap FP32 input storage at
-        64 MiB (or one view) to bound host transfer staging. Default is 64.
+        512 MiB (or one view; 8 MiB on non-permuted rolled detectors) to bound
+        host transfer staging. Default is 64.
     devices : jax.Device or sequence of jax.Device or None, optional
         JAX device or sequence of devices. None uses the current default; multiple
         devices divide the views and each hold the full volume.

@@ -72,7 +72,8 @@ Execution results include bounded `info` and an input manifest. Each manifest no
 
 A format-2 dataset includes the worker operation and its input lineage in the
 JSON document at `/entry/record`. Reconstruction to a file adds the resolved
-solver settings after writing the last volume band. Saved array references
+solver settings and the measured corrections record after writing the last
+volume band, so a slice band calibrates only the rows it reads. Saved array references
 name the HDF5 signal. The scan signal has axes `(view, v, u)`, and volumes,
 working images and phantoms have axes `(z, y, x)`.
 
@@ -99,8 +100,8 @@ The executor supports slice selections, direct NeXus reconstruction outputs, and
 - A raw-scan script that corrects, aligns, and reconstructs bounds its
   correction reads to the rows or view batches each step requests: checking a
   checkpoint fingerprints the raw acquisition and correction recipe without
-  fitting every detector row first; CUDA Fourier reuses one FFT plan per GPU
-  across slabs, and each GPU reads its own slabs' rows. Absolute-data FISTA on matching axial parallel detector rows
+  fitting every detector row first; CUDA Fourier keeps FFT plans per GPU
+  across slabs and reconstructions, and each GPU reads its own slabs' rows. Absolute-data FISTA on matching axial parallel detector rows
   and grid planes uses the same acquisition-wide calibration for trial and
   whole runs. With automatic TV weight it solves the same overlapping bands
   containing each requested plane and reports their stopping in
