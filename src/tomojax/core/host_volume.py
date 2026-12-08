@@ -8,6 +8,7 @@ so a volume larger than memory never stays resident.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 import math
@@ -645,16 +646,43 @@ def read_at(descriptor: int, out: np.ndarray, position: int, *, drop: bool = Fal
 def write_at(descriptor: int, block: np.ndarray, position: int, *, drop: bool = False) -> None:
     """Write the contiguous ``block`` to the file at byte ``position``.
 
-    With ``drop``, sync the writes before returning and advise the OS to discard
-    cached pages where supported.
+    A large block is written in pieces at once, each through its own opening of
+    the file: a parallel file system can stream each open file at a fraction of
+    its bandwidth (GPFS, once its cache holds the data just read: 1.3 GB/s for
+    one, 4 GB/s for eight). With ``drop``, sync the writes before returning and
+    advise the OS to discard cached pages where supported.
     """
-    view, done = memoryview(block).cast("B"), 0
-    while done < len(view):
-        done += os.pwrite(descriptor, view[done:], position + done)
+    view = memoryview(block).cast("B")
+    pieces = range(0, len(view), _WRITE_PIECE)
+    if len(pieces) == 1 or not _PROC_FD.is_dir():
+        _write_all(descriptor, view, position)
+    else:
+        path = _PROC_FD / str(descriptor)
+
+        def piece(start: int) -> None:
+            opened = os.open(path, os.O_WRONLY)
+            try:
+                _write_all(opened, view[start : start + _WRITE_PIECE], position + start)
+            finally:
+                os.close(opened)
+
+        for done in [_PIECE_WRITERS.submit(piece, start) for start in pieces]:
+            done.result()
     if drop:
         (os.fdatasync if hasattr(os, "fdatasync") else os.fsync)(descriptor)
     if drop and hasattr(os, "posix_fadvise"):
         os.posix_fadvise(descriptor, position, len(view), os.POSIX_FADV_DONTNEED)
+
+
+_PROC_FD = Path("/proc/self/fd")
+_WRITE_PIECE = 16 << 20
+_PIECE_WRITERS = ThreadPoolExecutor(8, thread_name_prefix="tomojax-pwrite")
+
+
+def _write_all(descriptor: int, view: memoryview, position: int) -> None:
+    done = 0
+    while done < len(view):
+        done += os.pwrite(descriptor, view[done:], position + done)
 
 
 def _work_file(array: np.ndarray) -> tuple[int, int] | None:
