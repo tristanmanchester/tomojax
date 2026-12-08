@@ -38,6 +38,7 @@ from ._projection import (
     Projection,
     cone_parameter_scales,
 )
+from ._robust import robust_batch, robust_value
 from ._stacks import Stack, into_buffer
 
 if TYPE_CHECKING:
@@ -63,39 +64,6 @@ type _LinearCarry = tuple[jax.Array, jax.Array, tuple[ArrayStack, ArrayStack, Ar
 type _BatchLinearization = tuple[
     jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array
 ]
-
-
-def robust_value(residual: jax.Array, precision: jax.Array, delta: float | jax.Array) -> jax.Array:
-    """Masked quadratic-core, log-tail loss; FP64 sum."""
-    r = jnp.where(precision > 0, residual, 0).astype(jnp.float64)
-    d = jnp.asarray(delta, jnp.float64)
-    a = jnp.abs(r)
-    loss = jnp.where(a <= d, 0.5 * r * r, d * d * (0.5 + jnp.log(jnp.maximum(a, d) / d)))
-    return jnp.sum(precision.astype(jnp.float64) * loss, dtype=jnp.float64)
-
-
-def robust_batch(
-    residual: jax.Array,
-    columns: jax.Array,
-    precision: jax.Array,
-    delta: float | jax.Array,
-    *,
-    half: bool = False,
-) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """IRLS square-root weights, and weighted residuals and columns (view, k, v, u).
-
-    ``half`` rounds the weights and weighted columns to FP16 values (5e-4
-    relative) for storage; the weighted residual uses the rounded weights.
-    """
-    r = jnp.where(precision > 0, residual, 0)
-    a = jnp.abs(r.astype(jnp.float64))
-    d = jnp.asarray(delta, jnp.float64)
-    sw = jnp.sqrt(precision.astype(jnp.float64) * jnp.minimum(1.0, d / jnp.maximum(a, d)) ** 2)
-    # reduce_precision rounds even where XLA would keep excess precision.
-    rounded = partial(jax.lax.reduce_precision, exponent_bits=5, mantissa_bits=10)
-    sw = rounded(sw.astype(jnp.float32)) if half else sw.astype(jnp.float32)
-    j = (columns * sw[:, None]).astype(jnp.float32)
-    return (sw * r).astype(jnp.float32), sw, rounded(j) if half else j
 
 
 def _offset_and_ramp(

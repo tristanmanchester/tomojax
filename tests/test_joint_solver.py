@@ -9,7 +9,11 @@ import numpy as np
 import pytest
 
 import tomojax as tj
-from tomojax.alignment._joint import _refine, _solver  # check-public-imports: allow-private
+from tomojax.alignment._joint import (  # check-public-imports: allow-private
+    _refine,
+    _robust,
+    _solver,
+)
 from tomojax.alignment._joint._operators import (  # check-public-imports: allow-private
     Operators,
     profile,
@@ -537,3 +541,28 @@ def test_the_levels_gradient_includes_the_shared_offset_and_ramp():
             plus = objective(*(h * d for d in direction))
             minus = objective(*(-h * d for d in direction))
             assert (plus - minus) / (2 * h) == pytest.approx(analytic, rel=2e-3)
+
+
+@pytest.mark.parametrize("loss", [_robust.LOG_TAIL, _robust.BIWEIGHT])
+def test_irls_weights_give_each_robust_losss_gradient(loss):
+    rng = np.random.default_rng(3)
+    with jax.enable_x64(True):
+        residual = jnp.asarray(rng.normal(size=(3, 4, 5)) * 2.0)
+        columns = jnp.asarray(rng.normal(size=(3, 2, 4, 5)))
+        precision = jnp.asarray(rng.uniform(0.0, 2.0, size=(3, 4, 5)))
+        res, sw, jw = loss.batch(residual, columns, precision, 0.7)
+
+        def value(x):
+            moved = residual + jnp.einsum("k,nkvu->nvu", x, columns)
+            return loss.value(moved, precision, 0.7)
+
+        gradient = jax.grad(value)(jnp.zeros(2))
+        np.testing.assert_allclose(jnp.einsum("nkvu,nvu->k", jw, res), gradient, rtol=1e-5)
+
+
+def test_the_biweight_gives_no_weight_beyond_its_cutoff():
+    cutoff = _robust.BIWEIGHT_CUTOFF * 0.5
+    residual = jnp.asarray([[0.0, 0.5 * cutoff, cutoff, 3 * cutoff]])
+    with jax.enable_x64(True):
+        _, sw, _ = _robust.biweight_batch(residual, jnp.ones((1, 1, 4)), jnp.ones((1, 4)), 0.5)
+    np.testing.assert_allclose(sw, [[1.0, 0.75, 0.0, 0.0]], atol=1e-7)
