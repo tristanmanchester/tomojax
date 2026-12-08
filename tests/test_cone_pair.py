@@ -67,9 +67,9 @@ def test_uncached_sirt_preserves_masked_subset_updates(monkeypatch, backend):
     storage, uncached = module._storage, []
 
     def without_columns(*args, **kwargs):
-        initial, stream, _ = storage(*args, **kwargs)
+        initial, stream, rows, _ = storage(*args, **kwargs)
         uncached.append(True)
-        return initial, stream, False
+        return initial, stream, rows, False
 
     monkeypatch.setattr(module, "_storage", without_columns)
     paired, _ = sirt(geometry, grid, detector, data, init_x=truth * 0.1, config=cfg)
