@@ -60,21 +60,25 @@ class SIRTConfig:
     A subset updates ``x += relaxation * C * A.T * R * (data - A*x)``, where
     ``R = 1 / (A*support)`` and ``C = 1 / (A.T*ones)``; zero denominators give
     zero weights. The forward operator and transpose are exactly matched.
-    ``relaxation`` must be in (0, 2); ordered subsets can cycle on inconsistent
-    data, so use fewer subsets or lower relaxation for the final refinement.
+    ``relaxation`` must be in (0, 2). By default plain full-data SIRT takes 1.75,
+    which reaches the error of 50 sweeps at 1 in about 30 with the same smallest
+    error against truth; momentum and ordered subsets take 1. Ordered subsets can
+    cycle on inconsistent data, so use fewer subsets or lower relaxation for the
+    final refinement.
 
     With ``iterations=None`` and ``subsets=1``, full-data SIRT stops when the
     projection residual RMS at the sweep input reaches an estimate of detector
     noise plus sampling error, capped at 50 sweeps (a one-pixel detector runs to
     the 50-sweep cap). With ``acceleration=None`` (the default), full-data SIRT
     also enables fixed FISTA momentum whenever ``iterations=None`` and
-    ``relaxation <= 1``. Pass ``acceleration=False`` for plain SIRT with the
-    same discrepancy stop. Passing an explicit ``iterations`` disables
-    discrepancy stopping and runs that many plain sweeps unless
+    ``relaxation`` is None or at most 1. Pass ``acceleration=False`` for plain
+    SIRT with the same discrepancy stop. Passing an explicit ``iterations``
+    disables discrepancy stopping and runs that many plain sweeps unless
     ``acceleration=True`` is also set (requires ``subsets=1`` and
-    ``relaxation <= 1``). Ordered subsets (``subsets > 1``) run a fixed sweep
-    budget (default 50, no momentum). Momentum reduces the sweeps needed for
-    the same weighted least-squares objective without changing the projector.
+    ``relaxation`` None or at most 1). Ordered subsets (``subsets > 1``) run a
+    fixed sweep budget (default 50, no momentum). Momentum reduces the sweeps
+    needed for the same weighted least-squares objective without changing the
+    projector.
 
     ``lower_bound`` and ``upper_bound`` clip each update. ``support`` is a volume
     mask: zero excludes a voxel from reconstruction and fixes it to zero,
@@ -97,11 +101,13 @@ class SIRTConfig:
     subsets : int, optional
         Number of interleaved view subsets visited per sweep; one uses the
         simultaneous method. Default is 1.
-    relaxation : float, optional
-        Update scale strictly between 0 and 2. Default is 1.0.
+    relaxation : float | None, optional
+        Update scale strictly between 0 and 2. None takes 1.75 for plain
+        full-data SIRT and 1 with momentum or ordered subsets.
     acceleration : bool, optional
-        Apply FISTA momentum to full-data SIRT; requires subsets=1 and relaxation <=
-        1. None enables momentum for an eligible solve with an omitted budget.
+        Apply FISTA momentum to full-data SIRT; requires subsets=1 and relaxation
+        None or at most 1. None enables momentum for an eligible solve with an
+        omitted budget.
     lower_bound : float | None, optional
         Lower voxel-value bound, or None for no explicit lower bound.
     upper_bound : float | None, optional
@@ -121,7 +127,7 @@ class SIRTConfig:
     exterior: _parameters.Exterior = _parameters.DEFAULT_EXTERIOR
     iterations: int | None = None
     subsets: int = 1
-    relaxation: float = 1.0
+    relaxation: float | None = None
     acceleration: bool | None = None
     lower_bound: float | None = None
     upper_bound: float | None = None
@@ -140,7 +146,25 @@ class SIRTConfig:
         """
         if self.acceleration is not None:
             return self.acceleration
-        return self.iterations is None and self.subsets == 1 and self.relaxation <= 1
+        return (
+            self.iterations is None
+            and self.subsets == 1
+            and (self.relaxation is None or self.relaxation <= 1)
+        )
+
+    @property
+    def step(self) -> float:
+        """The update scale this solve uses.
+
+        Returns
+        -------
+        float
+            ``relaxation``, or when it is None 1.75 for plain full-data SIRT and 1
+            with momentum or ordered subsets.
+        """
+        if self.relaxation is not None:
+            return self.relaxation
+        return 1.75 if self.subsets == 1 and not self.accelerated else 1.0
 
     def __post_init__(self) -> None:
         _parameters.check_exterior(self.exterior)
@@ -149,9 +173,9 @@ class SIRTConfig:
             check_count(self.iterations, "iterations", minimum=0, context="sirt")
         for name, minimum in (("views_per_batch", 1), ("subsets", 1)):
             check_count(getattr(self, name), name, minimum=minimum, context="sirt")
-        if not math.isfinite(self.relaxation) or not 0 < self.relaxation < 2:
+        if not math.isfinite(self.step) or not 0 < self.step < 2:
             raise InvalidParameter("relaxation", "sirt: relaxation must be finite and in (0, 2)")
-        if self.acceleration and (self.subsets != 1 or self.relaxation > 1):
+        if self.acceleration and (self.subsets != 1 or self.step > 1):
             raise InvalidParameter(
                 "acceleration", "sirt: acceleration requires subsets=1 and relaxation <= 1"
             )
@@ -786,7 +810,7 @@ class SIRTCall:
             volume, count, energy = _solve(
                 poses, data, initial,
                 None if cfg.support is None else jnp.asarray(cfg.support),
-                det_grid, iterations, jnp.float32(cfg.relaxation),
+                det_grid, iterations, jnp.float32(cfg.step),
                 jnp.float32(lower), jnp.float32(upper), grid=grid, detector=detector,
                 backend=backend, batch=batch, model=model, subsets=subsets,
                 cache_columns=cache_columns, store_rows=store_rows,

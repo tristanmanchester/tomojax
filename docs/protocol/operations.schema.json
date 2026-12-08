@@ -1776,8 +1776,15 @@
           "default": 1
         },
         "relaxation": {
-          "type": "number",
-          "default": 1.0
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "acceleration": {
           "anyOf": [

@@ -136,6 +136,31 @@ def test_sirt_dense_updates_with_bounds_support_and_tail(
     assert info["stream"] is stream
 
 
+@pytest.mark.parametrize(
+    ("options", "step"),
+    [
+        ({"iterations": 3}, 1.75),
+        ({"acceleration": False}, 1.75),
+        ({}, 1.0),
+        ({"iterations": 3, "acceleration": True}, 1.0),
+        ({"iterations": 3, "subsets": 2}, 1.0),
+        ({"iterations": 3, "relaxation": 0.5}, 0.5),
+    ],
+)
+def test_plain_full_data_sirt_takes_an_over_relaxed_step(options, step):
+    """Momentum needs a unit step and ordered subsets can cycle; plain SIRT takes 1.75."""
+    config = SIRTConfig(**options)
+    assert config.step == step
+    grid, detector = tj.Grid(8, 8, 1, 1, 1, 1), tj.Detector(8, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, detector, np.linspace(0, 180, 6, endpoint=False))
+    data = np.asarray(tj.project(geometry, np.ones((1, 8, 8), np.float32)))
+    volume, _ = sirt(geometry, grid, detector, data, config=config)
+    explicit, _ = sirt(
+        geometry, grid, detector, data, config=SIRTConfig(**{**options, "relaxation": step})
+    )
+    np.testing.assert_array_equal(np.asarray(volume), np.asarray(explicit))
+
+
 @pytest.mark.numerical
 @pytest.mark.parametrize("subsets", [1, 3])
 def test_public_sirt_converges_on_consistent_data(subsets):

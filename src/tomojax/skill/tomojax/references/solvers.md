@@ -8,7 +8,7 @@ Unpenalized CGLS and SIRT have no image-space regularizer: running them for hund
 | --- | --- | --- | --- |
 | `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`) | Up to 200 updates | Pass explicit `tv_weight`, `tolerance=0`, or `iterations=N` |
 | `cgls` | Projection-discrepancy stop (when unpenalized and `tolerance=None`) | Up to 50 updates | Pass `iterations=N`, explicit tolerance, or `damping` / `gradient_damping` |
-| `sirt` (`subsets=1`) | Projection-discrepancy stop; FISTA momentum on when `relaxation <= 1` | Up to 50 sweeps | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
+| `sirt` (`subsets=1`) | Projection-discrepancy stop; FISTA momentum on unless `relaxation` is set above 1 | Up to 50 sweeps | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
 | `sirt` (`subsets > 1`), `mlem` | Fixed sweep budget (no momentum) | 50 sweeps | Pass `iterations=N` |
 | `spdhg` | Block budget scales with view count | ceil(600 × √B) updates for B blocks | Pass `iterations=N` |
 | `cgls_multires` | Explicit per-level budgets (`(32, 16)`), numerical stopping per level | Per-level budgets | Pass `iterations_per_level=(...)` |
