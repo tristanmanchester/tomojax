@@ -11,6 +11,7 @@ from tomojax.recon import FBPConfig, fbp
 
 # check-public-imports: allow-private
 from tomojax.recon._fbp_weights import fbp_weights
+from tomojax.recon.filters import get_fbp_filter_np
 
 
 def poses_for(geometry: ParallelGeometry | LaminographyGeometry, n: int) -> np.ndarray:
@@ -288,18 +289,15 @@ def test_repeated_laminography_exposures_equal_their_mean_and_preserve_physical_
 
 
 @pytest.mark.numerical
-def test_filter_workspace_tiles_keep_odd_tail_views_and_scales(monkeypatch):
+def test_filter_workspace_batches_keep_the_odd_tail_rows(monkeypatch):
     import importlib
 
-    module = importlib.import_module("tomojax.recon.fbp")
-    rng = np.random.default_rng(13)
-    rows = jnp.asarray(rng.normal(size=(17, 3, 19)).astype(np.float32))
-    scales = jnp.linspace(0.3, 1.7, 17)
-    # Rows of 19 columns, continued by 19 a side, in a 64-point transform.
-    detector = Detector(19, 3, 1.0, 1.0)
-    spectrum = module.row_filter("ramp", detector, rows)
-    reference = module._filter_rows_bounded(rows, scales, spectrum, detector)
-    monkeypatch.setattr(module, "_FILTER_WORKSPACE_BYTES", 16 * 3 * 64 * 4)
-    tiled = module._filter_rows_bounded(rows, scales, spectrum, detector)
-    # The tiled and untiled FFT batches can round differently.
-    np.testing.assert_allclose(tiled, reference, rtol=1e-6, atol=2e-7)
+    module = importlib.import_module("tomojax.recon._row_filter")
+    rows = jnp.asarray(np.random.default_rng(13).normal(size=(17, 3, 19)).astype(np.float32))
+    kernel = jnp.asarray(get_fbp_filter_np("ramp", 19 + 2 * 7, 1.0, "float32"))
+    reference = module.filter_rows(rows, kernel, 19, 7, 7)
+    # Four rows of the 128-point transform per batch: 51 rows leave a tail of 3.
+    monkeypatch.setattr(module, "_WORKSPACE_BYTES", 16 * 128 * 4)
+    batched = module.filter_rows(rows, kernel, 19, 7, 7)
+    # The batched and whole FFTs can round differently.
+    np.testing.assert_allclose(batched, reference, rtol=1e-6, atol=2e-7)

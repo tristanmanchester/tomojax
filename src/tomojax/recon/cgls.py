@@ -262,8 +262,10 @@ def cgls(
         ``early_stop``, ``measurement_noise_rms``, ``projection_error_rms``,
         ``residual_rms`` (for discrepancy-stopped runs), and normal-residual
         diagnostics (``converged``, ``normal_residual_norm``,
-        ``normal_residual_is_recomputed``, ``residual_recomputations``). A
-        small residual or iteration count does not establish reconstruction
+        ``normal_residual_is_recomputed``, ``residual_recomputations``). The
+        update that spends the iteration budget computes no normal residual,
+        so a solve that ends on its budget reports the norm before that update.
+        A small residual or iteration count does not establish reconstruction
         accuracy.
 
     Raises

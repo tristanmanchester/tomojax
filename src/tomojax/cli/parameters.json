@@ -2065,9 +2065,16 @@
           "description": "Number of interleaved view subsets visited per sweep; one uses the simultaneous method. Default is 1."
         },
         "relaxation": {
-          "type": "number",
-          "default": 1.0,
-          "description": "Update scale strictly between 0 and 2. Default is 1.0."
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Update scale strictly between 0 and 2. None takes 1.75 for plain full-data SIRT and 1 with momentum or ordered subsets."
         },
         "acceleration": {
           "anyOf": [
@@ -2079,7 +2086,7 @@
             }
           ],
           "default": null,
-          "description": "Apply FISTA momentum to full-data SIRT; requires subsets=1 and relaxation <= 1. None enables momentum for an eligible solve with an omitted budget."
+          "description": "Apply FISTA momentum to full-data SIRT; requires subsets=1 and relaxation None or at most 1. None enables momentum for an eligible solve with an omitted budget."
         },
         "lower_bound": {
           "anyOf": [

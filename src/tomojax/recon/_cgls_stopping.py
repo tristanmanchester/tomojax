@@ -73,8 +73,14 @@ class CGLSState(NamedTuple):
         restart: Array,
         verified: Array,
         roundoff: Array,
+        measured: Array,
     ) -> CGLSState:
-        """Restart a drifted direction and preserve the last finite norm on breakdown."""
+        """Restart a drifted direction and preserve the last finite norm on breakdown.
+
+        Without a ``measured`` normal residual (the update that spends the
+        budget computes none), ``gamma`` is the previous one and so is its
+        verification.
+        """
         import jax.numpy as jnp
 
         direction = jnp.where(restart, gradient, gradient + (gamma / self.gamma) * self.direction)
@@ -86,7 +92,7 @@ class CGLSState(NamedTuple):
             jnp.where(valid, gamma, self.gamma),
             ~valid,
             jnp.where(valid, roundoff, self.roundoff),
-            jnp.where(valid, verified, self.residual_verified),
+            jnp.where(valid & measured, verified, self.residual_verified),
             margin,
             restart,
             self.residual_recomputations + verified.astype(jnp.int32),

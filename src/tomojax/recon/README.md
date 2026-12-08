@@ -153,8 +153,8 @@ stop at a different sweep; `info["slab_stopping"]` lists each slab's `start`,
 largest sweep count across slabs, `termination` is `iteration_limit` if any slab
 hit the cap, and `early_stop` is `True` only when every slab stopped early.
 
-Full-data SIRT uses FISTA momentum by default when `iterations=None` and
-`relaxation <= 1`. Pass `SIRTConfig(acceleration=False)` for plain SIRT with the
+Full-data SIRT uses FISTA momentum by default when `iterations=None`, unless
+`relaxation` is set above 1. Pass `SIRTConfig(acceleration=False)` for plain SIRT with the
 same discrepancy stop. Passing an explicit `iterations` (or any explicit
 `tolerance`, `absolute_tolerance`, `damping`, or `gradient_damping` in CGLS)
 disables discrepancy stopping: CGLS uses its numerical tests up to that budget,
@@ -177,7 +177,7 @@ probability. To replay an automatic run, pass
 | --- | --- | --- |
 | `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`), cap 200 updates | Pass explicit `tv_weight`, `tolerance=0`, or `iterations=N` |
 | `cgls` | Projection-discrepancy stop (unpenalized, `tolerance=None`), cap 50 updates; numerical checks also apply | Pass `iterations=N`, explicit tolerance, or `damping` / `gradient_damping` |
-| `sirt` (`subsets=1`) | Projection-discrepancy stop, cap 50 sweeps; momentum on when `relaxation <= 1` | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
+| `sirt` (`subsets=1`) | Projection-discrepancy stop, cap 50 sweeps; momentum on unless `relaxation` is set above 1 | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
 | `sirt` (`subsets > 1`) | Fixed budget of 50 sweeps (no momentum) | Pass `iterations=N` |
 | `mlem` | Fixed budget of 50 sweeps | Pass `iterations=N` |
 | `spdhg` | One block per update, with ceil(600 × √B) updates for B blocks | Pass `iterations=N` |
@@ -196,8 +196,11 @@ uv run python examples/gallery/sirt_momentum.py Walnut1 sirt-momentum.png
 ```
 
 SIRT uses the exact matched projector pair with row and column normalization;
-`SIRTConfig()` defaults to `exterior="cylinder", iterations=None, subsets=1, relaxation=1.0, acceleration=None, lower_bound=None, upper_bound=None, support=None`.
-Pass `lower_bound=0` for nonnegativity.
+`SIRTConfig()` defaults to `exterior="cylinder", iterations=None, subsets=1, relaxation=None, acceleration=None, lower_bound=None, upper_bound=None, support=None`.
+Pass `lower_bound=0` for nonnegativity. Plain full-data sweeps take a relaxation
+of 1.75 unless one is given: the step reaches the error of 50 unit-step sweeps in
+about 30, with the same smallest error against truth. Momentum and ordered subsets
+take 1.
 More subsets select interleaved OS-SART, with one full sweep per iteration;
 one view per subset gives SART. Bounds apply after every subset update, and
 voxels outside the support stay zero. Ordered subsets can cycle on inconsistent

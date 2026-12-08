@@ -7,7 +7,7 @@ measurements remain host resident.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import jax
 import jax.numpy as jnp
@@ -537,6 +537,14 @@ def curvature_operator(
     return lambda x: _summed(split, batches, local, shared=(x,))
 
 
+class NormalEquations(NamedTuple):
+    """The normal-equation operators of :func:`normal_equation_operators`."""
+
+    normal: Callable[[jax.Array], tuple[jax.Array, jax.Array]]
+    energy: Callable[[jax.Array], jax.Array]
+    gradient: Callable[[jax.Array | None, jax.Array], tuple[jax.Array, jax.Array, jax.Array]]
+
+
 def normal_equation_operators(
     poses: jax.Array,
     grid: Grid,
@@ -548,14 +556,12 @@ def normal_equation_operators(
     *,
     data_term: DataTerm = "absolute",
     det_grid: tuple[jax.Array, jax.Array] | None = None,
-) -> tuple[
-    Callable[[jax.Array], tuple[jax.Array, jax.Array]],
-    Callable[[jax.Array | None, jax.Array], tuple[jax.Array, jax.Array, jax.Array]],
-]:
-    """Return ``(normal, gradient)`` streaming data from a :func:`host_source` key.
+) -> NormalEquations:
+    """Return ``normal``, ``energy`` and ``gradient``, streaming data from a ``host_source`` key.
 
     ``normal(d)`` returns ``(||A d||^2, A^T A d)`` in one pass over view batches,
-    touching no measured data. ``gradient(x, key)`` returns ``A^T (y - A x)`` and
+    touching no measured data; ``energy(d)`` returns ``||A d||^2`` alone, without
+    the transpose. ``gradient(x, key)`` returns ``A^T (y - A x)`` and
     the cancellation scale ``|A|^T (|y| + |A x|)`` and the squared data-residual
     norm, reading each batch of ``y``
     from the host. Only volume-sized arrays and one batch are ever on the device.
@@ -613,7 +619,18 @@ def normal_equation_operators(
         zero = ops.zeros_volume()
         return jax.lax.fori_loop(0, ops.count, body, (zero, zero, jnp.float32(0)))
 
-    return curvature_operator(ops, data_term=data_term), gradient
+    def energy(direction: jax.Array) -> jax.Array:
+        project = ops.projector(direction)
+
+        def body(chunk: jax.Array, total: jax.Array) -> jax.Array:
+            start, batch, valid = ops.select(chunk)
+            projected = project_residual(project(start, batch), data_term)
+            projected = jnp.where(valid[:, None, None], projected, 0.0)
+            return total + jnp.vdot(projected, projected).real
+
+        return jax.lax.fori_loop(0, ops.count, body, jnp.float32(0))
+
+    return NormalEquations(curvature_operator(ops, data_term=data_term), energy, gradient)
 
 
 def poisson_operators(

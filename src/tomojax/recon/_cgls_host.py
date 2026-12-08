@@ -312,10 +312,11 @@ class _HostCGLS:
         )  # fmt: skip
         return within[0]
 
-    def normal(self, beta: float | None) -> tuple[float, float]:
+    def normal(self, beta: float | None, *, final: bool) -> tuple[float, float]:
         """Set D to ``G + beta D`` (``G`` for None), W to the normal operator on D.
 
         Returns ``||A D||²`` and ``||D||²``; :attr:`edge_energy` becomes ``||∇D||²``.
+        A ``final`` pass, whose update ends the solve, skips the transpose and W.
         """
         plan, stats = self.plan, {"energy": 0.0, "direction": 0.0}
         updated: set[int] = set()
@@ -351,6 +352,11 @@ class _HostCGLS:
             stats["energy"] += self.total(rows[0])
 
         def sink(k: int, accumulated: tuple[Any, ...], sources: tuple[Any, ...]) -> None:
+            if final:
+                if self.smooth2:
+                    direction = (sources or (self.D.get(*plan.planes(k)),))[0]
+                    self.edge_energy += self.edges(k, direction, halo)
+                return
             value = accumulated[0]
             if self.penalized:
                 direction = (sources or (self.D.get(*plan.planes(k)),))[0]
@@ -377,7 +383,7 @@ class _HostCGLS:
 
         self.sweep.run(
             self.views, source=read, finish=finish, sink=sink,
-            prefetch=ahead, keep=self.keep,
+            transposed=0 if final else None, prefetch=ahead, keep=self.keep,
         )  # fmt: skip
         return stats["energy"], stats["direction"]
 
@@ -394,12 +400,18 @@ class _HostCGLS:
 
         return start
 
-    def update(self, alpha: np.float32, old_gamma: float) -> tuple[float, bool, float]:
-        """``x += alpha d``, ``g -= alpha w``; return ``||g||²``, voxel roundoff and ``||x||²``."""
+    def update(
+        self, alpha: np.float32, old_gamma: float, *, final: bool
+    ) -> tuple[float, bool, float]:
+        """``x += alpha d``, ``g -= alpha w``; return ``||g||²``, voxel roundoff and ``||x||²``.
+
+        A ``final`` update leaves g, and returns ``old_gamma`` for its norm.
+        """
         if self.margin is not None:
             self.margin -= float(alpha) * old_gamma
-        gamma, roundoff, size = 0.0, True, 0.0
-        ahead = self._prefetch(self.D, self.X, self.W, self.G)
+        gamma, roundoff, size = old_gamma if final else 0.0, True, 0.0
+        volumes = (self.D, self.X) if final else (self.D, self.X, self.W, self.G)
+        ahead = self._prefetch(*volumes)
         for k in range(self.plan.count):
             z0, z1 = self.plan.planes(k)
             if k + 1 < self.plan.count:
@@ -410,16 +422,19 @@ class _HostCGLS:
             current += step
             roundoff &= not self.moves(step, current)
             del step
-            applied = self.W.view(z0, z1)
-            applied *= alpha
-            residual = self.G.view(z0, z1)
-            residual -= applied
-            del applied
-            gamma, size = gamma + self.total(residual), size + self.total(current)
+            size += self.total(current)
             self.X.put(z0, z1, current)
-            self.G.put(z0, z1, residual)
-            # Do not retain completed slabs across the next upload.
-            del current, residual
+            del current
+            if not final:
+                applied = self.W.view(z0, z1)
+                applied *= alpha
+                residual = self.G.view(z0, z1)
+                residual -= applied
+                del applied
+                gamma += self.total(residual)
+                self.G.put(z0, z1, residual)
+                # Do not retain completed slabs across the next upload.
+                del residual
         return gamma, roundoff, size
 
     def run(self) -> dict[str, object]:
@@ -453,7 +468,9 @@ class _HostCGLS:
                 and not (state["failed"] or state["roundoff"])
             ):
                 progress.check_canceled()
-                energy, direction_norm2 = self.normal(beta)
+                # The update that spends the budget ends the solve: skip its normal residual.
+                final = count + 1 >= cfg.iterations
+                energy, direction_norm2 = self.normal(beta, final=final)
                 denominator = (
                     energy
                     + float(self.damp2) * direction_norm2
@@ -463,8 +480,8 @@ class _HostCGLS:
                     state["failed"] = True
                     break
                 alpha = np.float32(gamma / denominator)
-                gamma_new, state["roundoff"], size = self.update(alpha, gamma)
-                verify = (
+                gamma_new, state["roundoff"], size = self.update(alpha, gamma, final=final)
+                verify = not final and (
                     (self.margin is not None and self.margin <= 0)
                     or state["roundoff"]
                     or float(alpha) ** 2 * direction_norm2 <= _EPS**2 * size
@@ -478,18 +495,17 @@ class _HostCGLS:
                 count += 1
                 if (task := progress.for_unit("iterations")) is not None:
                     residual = gamma_new if np.isfinite(gamma_new) else gamma
-                    self.problem.completed(
-                        task.advance,
-                        count,
-                        {Metric.normal_residual_norm.name: float(np.sqrt(residual))},
-                    )
+                    norm = {Metric.normal_residual_norm.name: float(np.sqrt(residual))}
+                    self.problem.completed(task.advance, count, {} if final else norm)
                 progress.preview(lambda: self.X.preview(self.plan.grid))
                 if not np.isfinite(gamma_new):
                     state["failed"] = True
                     break
                 beta = None if restart else gamma_new / gamma
-                gamma, state["verified"] = gamma_new, verify
-                if saves.due():
+                gamma = gamma_new
+                # The last update keeps the previous norm and its verification.
+                state["verified"] = state["verified"] if final else verify
+                if not final and saves.due():
                     flags = (bool(state[name]) for name in ("failed", "roundoff", "verified"))
                     scalars = _Scalars(
                         gamma, first, beta, count, recomputations, self.margin, *flags

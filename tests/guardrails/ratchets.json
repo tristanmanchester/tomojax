@@ -45,13 +45,13 @@
   },
   "long_files": {
     "src/tomojax/alignment/_joint/_solver.py": 970,
-    "src/tomojax/core/cone.py": 826
+    "src/tomojax/core/cone.py": 822
   },
   "long_functions": {
     "src/tomojax/alignment/_joint/_fit.py::fit_poses": 154,
     "src/tomojax/cli/simulate.py::_build_parser": 111,
     "src/tomojax/core/_cuda_axial.py::transpose_axial_vu_cuda": 110,
-    "src/tomojax/recon/_cgls_jax.py::_solve": 125,
+    "src/tomojax/recon/_cgls_jax.py::_solve": 123,
     "src/tomojax/recon/_projection.py::subset_operators": 104,
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },

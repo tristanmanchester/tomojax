@@ -342,7 +342,10 @@ def test_fixed_update_solvers_preserve_the_schedule(monkeypatch, method, seconds
     elif method == "mlem":
         cfg = MLEMConfig(**options, views_per_batch=2)
     else:
-        cfg = SIRTConfig(**options, views_per_batch=2, acceleration=method == "accelerated")
+        # One view is solved exactly by a unit step.
+        cfg = SIRTConfig(
+            **options, views_per_batch=2, relaxation=1.0, acceleration=method == "accelerated"
+        )
         method = "sirt"
     reference = tj.reconstruct(subject, method, config=cfg)
     monkeypatch.setattr("tomojax.recon._chunks.monotonic", count(step=seconds).__next__)

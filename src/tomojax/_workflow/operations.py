@@ -523,10 +523,11 @@ def reconstruct(
     ``sirt``
         SIRT, OS-SART, bounds, and support via :class:`~tomojax.recon.SIRTConfig`.
         With ``iterations=None`` and ``subsets=1``, stops at the estimated
-        projection discrepancy up to 50 sweeps and enables FISTA momentum when
-        ``relaxation <= 1``. Pass ``SIRTConfig(acceleration=False)`` for plain
-        automatic SIRT, or an explicit ``iterations`` for that many plain sweeps
-        (add ``acceleration=True`` for momentum). Ordered subsets
+        projection discrepancy up to 50 sweeps and enables FISTA momentum unless
+        ``relaxation`` is set above 1. Pass ``SIRTConfig(acceleration=False)`` for
+        plain automatic SIRT, or an explicit ``iterations`` for that many plain
+        sweeps (add ``acceleration=True`` for momentum). Plain full-data sweeps
+        take a relaxation of 1.75 unless one is given. Ordered subsets
         (``subsets > 1``) use a fixed budget (default 50 sweeps, no momentum).
         ``info`` reports ``termination``, ``early_stop``,
         ``effective_iterations``, ``acceleration``, ``measurement_noise_rms``,

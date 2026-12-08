@@ -145,7 +145,7 @@ class _HostSIRT:
         if cfg.acceleration:
             work = problem.work(self.x)
             self.point = problem.volume(work if self.zero else fill(work, self.x))
-        self.relaxation, self.momentum = np.float32(cfg.relaxation), np.float32(0)
+        self.relaxation, self.momentum = np.float32(cfg.step), np.float32(0)
         self.accelerated = cfg.acceleration
         self.energy: float | None = None
 

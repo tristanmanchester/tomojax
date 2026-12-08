@@ -46,6 +46,8 @@ from tomojax.recon.cgls import CGLSConfig, resident_bytes
 from tomojax.wire.metrics import Metric
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tomojax.geometry import Detector, Geometry, Grid
 
     from ._chunks import Drive, Metrics
@@ -56,6 +58,21 @@ if TYPE_CHECKING:
 # A streamed step's gradient, gamma, restart, roundoff, discrepancy margin and
 # whether the gradient awaits verification.
 type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array | None, jax.Array]
+
+
+def _normal_residual(
+    adjoint: Callable[..., jax.Array],
+    penalty_gradient: Callable[[jax.Array], jax.Array],
+    data_term: DataTerm,
+) -> Callable[[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]:
+    """``A^T r - R x`` and its squared norm, given the residual ``r`` and iterate ``x``."""
+
+    def normal(residual: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array]:
+        gradient = adjoint(residual, partial(project_residual, data_term=data_term))
+        gradient = gradient - penalty_gradient(x)
+        return gradient, jnp.sum(gradient * gradient)
+
+    return normal
 
 
 def _verification(
@@ -199,6 +216,7 @@ def _solve(
     data: jax.Array,
     det_grid: tuple[jax.Array, jax.Array] | None,
     max_iters: jax.Array,
+    budget: jax.Array,
     damping: jax.Array,
     *,
     grid: Grid,
@@ -221,17 +239,9 @@ def _solve(
         # Cubic convolution has negative lobes. A.T @ abs(residual) is not
         # a cancellation bound: the roundoff estimate needs abs(A).T instead.
         _, magnitude_adjoint = _operators(
-            poses,
-            grid,
-            detector,
-            det_grid,
-            backend,
-            batch_size,
-            model,
-            interpolation,
-            absolute_weights=True,
-            split=split,
-        )
+            poses, grid, detector, det_grid, backend, batch_size, model, interpolation,
+            absolute_weights=True, split=split,
+        )  # fmt: skip
     damp2 = damping * damping
     spacing = voxel_spacing(model, grid)
 
@@ -242,6 +252,7 @@ def _solve(
         gradient_damping=gradient_damping,
     )
 
+    normal_residual = _normal_residual(adjoint, penalty_gradient, data_term)
     condition = partial(running, max_iters=max_iters, threshold=threshold)
 
     def step(state: CGLSState) -> CGLSState:
@@ -259,8 +270,11 @@ def _solve(
         stepped = valid
         x = jnp.where(valid, state.x + alpha * state.direction, state.x)
         residual = state.residual - alpha * projected
-        gradient = adjoint(residual, lambda r: project_residual(r, data_term)) - penalty_gradient(x)
-        gamma_new = jnp.sum(gradient * gradient)
+        # The update that spends the budget ends the solve: skip its normal residual.
+        final = state.iteration + 1 >= budget
+        gradient, gamma_new = jax.lax.cond(
+            final, lambda _r, x: (jnp.zeros_like(x), state.gamma), normal_residual, residual, x
+        )
         valid &= jnp.isfinite(gamma_new)
         # A requested normal-residual tolerance can lie below attainable FP32
         # accuracy, especially for inconsistent damped systems. Continuing a
@@ -271,6 +285,7 @@ def _solve(
         roundoff, convergence_candidate, verify = _verification(
             state, x, alpha, direction_norm2, gamma_new, gamma, threshold
         )
+        verify &= ~final
 
         def recompute(
             _recurrence: jax.Array, gradient: jax.Array
@@ -312,7 +327,7 @@ def _solve(
         margin = None if target is None else jnp.sum(residual * residual) - target
         return state.advanced(
             x, residual, gradient, gamma_new, margin, valid=valid, stepped=stepped,
-            restart=restart, verified=verify, roundoff=roundoff,
+            restart=restart, verified=verify, roundoff=roundoff, measured=~final,
         )  # fmt: skip
 
     return jax.lax.while_loop(condition, step, state)
@@ -356,7 +371,7 @@ def _solve_streamed_initial(
     ``A^T (y - A x) - R x``, under the same verification rules as ``_solve``.
     Only volume-sized arrays and one view batch occupy the device.
     """
-    _, exact = normal_equation_operators(
+    exact = normal_equation_operators(
         poses,
         grid,
         detector,
@@ -365,7 +380,7 @@ def _solve_streamed_initial(
         model,
         interpolation,
         data_term=data_term,
-    )
+    ).gradient
     initial, x0 = initialize_volume(initial, model, grid)
     spacing = voxel_spacing(model, grid)
     penalty = partial(
@@ -412,6 +427,7 @@ def _solve_streamed(
     poses: jax.Array,
     key: jax.Array,
     max_iters: jax.Array,
+    budget: jax.Array,
     damping: jax.Array,
     *,
     grid: Grid,
@@ -424,15 +440,8 @@ def _solve_streamed(
     data_term: DataTerm = "absolute",
     target: jax.Array | None = None,
 ) -> CGLSState:
-    normal, exact = normal_equation_operators(
-        poses,
-        grid,
-        detector,
-        backend,
-        batch_size,
-        model,
-        interpolation,
-        data_term=data_term,
+    normal, energy_of, exact = normal_equation_operators(
+        poses, grid, detector, backend, batch_size, model, interpolation, data_term=data_term
     )
     damp2 = damping * damping
     spacing = voxel_spacing(model, grid)
@@ -442,7 +451,12 @@ def _solve_streamed(
     condition = partial(running, max_iters=max_iters, threshold=threshold)
 
     def step(state: CGLSState) -> CGLSState:
-        energy, applied = normal(state.direction)
+        # The update that spends the budget ends the solve: its step needs ||A d||^2
+        # but not the normal residual A^T A d would update.
+        final = state.iteration + 1 >= budget
+        energy, applied = jax.lax.cond(
+            final, lambda d: (energy_of(d), jnp.zeros_like(d)), normal, state.direction
+        )
         applied = applied + penalty(state.direction)
         direction_norm2 = jnp.sum(state.direction**2)
         denominator = energy + damp2 * direction_norm2
@@ -454,7 +468,7 @@ def _solve_streamed(
         alpha = jnp.where(valid, state.gamma / jnp.where(valid, denominator, 1.0), 0.0)
         x = jnp.where(valid, state.x + alpha * state.direction, state.x)
         gradient = state.residual - alpha * applied
-        gamma_new = jnp.sum(gradient * gradient)
+        gamma_new = jnp.where(final, state.gamma, jnp.sum(gradient * gradient))
         roundoff, convergence_candidate, verify = _verification(
             state, x, alpha, direction_norm2, gamma_new, gamma, threshold
         )
@@ -463,6 +477,7 @@ def _solve_streamed(
         if margin is not None:
             margin = margin - alpha * state.gamma
             verify |= margin <= 0
+        verify &= ~final
 
         def recompute(carry: _Verifying) -> _Verifying:
             recurrence, _, _, roundoff, margin, _ = carry
@@ -474,14 +489,9 @@ def _solve_streamed(
                     jnp.abs(x), spacing, absolute_weights=True
                 )
             exact_gamma, restart, stalled = _verified_gradient(
-                exact_gradient,
-                recurrence,
-                cancellation,
-                state,
-                gamma_new,
-                convergence_candidate,
-                roundoff,
-            )
+                exact_gradient, recurrence, cancellation, state, gamma_new,
+                convergence_candidate, roundoff,
+            )  # fmt: skip
             return (
                 exact_gradient,
                 exact_gamma,
@@ -501,7 +511,7 @@ def _solve_streamed(
         valid &= jnp.isfinite(gamma_new)
         return state.advanced(
             x, gradient, gradient, gamma_new, margin, valid=valid, stepped=valid,
-            restart=restart, verified=verify, roundoff=roundoff,
+            restart=restart, verified=verify, roundoff=roundoff, measured=~final,
         )  # fmt: skip
 
     return jax.lax.while_loop(condition, step, state)
@@ -591,6 +601,7 @@ def _cgls_program(
         "data_term": data_term,
         "target": target,
     }
+    budget = jnp.int32(iterations)
     if streamed:
         state, first_gamma, threshold, finite = _solve_streamed_initial(
             poses,
@@ -603,7 +614,7 @@ def _cgls_program(
 
         def advance(state: CGLSState, end: int) -> CGLSState:
             return _solve_streamed(
-                state, first_gamma, threshold, poses, data, end, damping, **options
+                state, first_gamma, threshold, poses, data, end, budget, damping, **options
             )
     else:
         state, first_gamma, threshold, finite = _solve_initial(
@@ -627,6 +638,7 @@ def _cgls_program(
                 data,
                 det_grid,
                 end,
+                budget,
                 damping,
                 split=split,
                 **options,
@@ -644,9 +656,8 @@ def _cgls_program(
                 or gamma <= threshold_host * threshold_host
                 or (state.discrepancy_margin is not None and state.discrepancy_margin <= 0)
             ),
-            {
-                Metric.normal_residual_norm.name: float(np.sqrt(gamma)),
-            },
+            # The update that spends the budget computes no normal residual.
+            {Metric.normal_residual_norm.name: float(np.sqrt(gamma))} if count < iterations else {},
         )
 
     return (

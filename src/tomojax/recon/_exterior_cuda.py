@@ -235,6 +235,8 @@ def axial_fit(
             alpha = np.divide(gamma, denominator, out=np.zeros_like(gamma), where=active)
             step = cp.asarray(alpha)
             kernels["axpy"](step, direction, x)
+            if count == config.iterations:
+                break  # the budget's last update: its normal residual would go unused
             kernels["axpy"](-step[None, :, None], prediction, residual)
             del prediction
             gradient = planes.ops.adjoint(residual)

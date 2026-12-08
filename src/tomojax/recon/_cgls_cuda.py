@@ -309,8 +309,12 @@ def _iterate(
             k["xpay"](gradient, gamma / previous_gamma, direction)
         previous = norm2, verified
         gradient = None  # release the previous gradient before the transpose allocates the next
+        # The update that spends the budget ends the solve: skip its normal residual.
+        last = count + 1 >= cfg.iterations
         with progress.preparing("first_cgls_update", count):
-            step = _step(cp, ops, x, direction, residual, gamma, damp2, cfg.data_term, target)
+            step = _step(
+                cp, ops, x, direction, residual, gamma, damp2, cfg.data_term, target, final=last
+            )
         if step is None:
             failed = True
             break
@@ -321,9 +325,10 @@ def _iterate(
         candidate = bool(norm2 <= tolerance**2)
         # Confirm a restart promptly; an accurate recurrence waits for the next period.
         periodic = (count % 16 == 0 or restart) and norm2 <= eps * initial_norm**2
-        verified = roundoff or small_update or candidate or periodic
+        # The last update keeps the previous norm and its verification.
+        verified = verified if last else roundoff or small_update or candidate or periodic
         restart = False
-        if verified and not failed:
+        if verified and not last and not failed:
             residual, gradient, gamma_new, norm2, restart, roundoff, margin = _verify(
                 cp, ops, data, x, gradient, gamma_new, damp2,
                 data_term=cfg.data_term, candidate=candidate, roundoff=roundoff,
@@ -336,9 +341,10 @@ def _iterate(
         previous_gamma, gamma = gamma, gamma_new
         if (task := progress.for_unit("iterations")) is not None:
             # The stopping statistics above already wait for the updated iterate.
-            task.advance(count, {Metric.normal_residual_norm.name: float(np.sqrt(norm2))})
+            norm = {} if last else {Metric.normal_residual_norm.name: float(np.sqrt(norm2))}
+            task.advance(count, norm)
             progress.preview(lambda: planes(x, grid, reversed_axes=True))
-        if not failed and saves.due():
+        if not failed and not last and saves.due():
             flags = bool(roundoff), bool(verified), bool(restart)
             state = _Scalars(initial_norm, count, recomputations, *flags, margin)
             saves.save((x, direction, gradient, residual, gamma, previous_gamma), state)
@@ -372,11 +378,14 @@ def _step(
     damp2: np.float32,
     data_term: DataTerm,
     target: float | None,
-) -> tuple[CuPyValue, CuPyValue, float, bool, bool, float | None] | None:
+    *,
+    final: bool,
+) -> tuple[CuPyValue | None, CuPyValue, float, bool, bool, float | None] | None:
     """Advance ``x`` and ``residual`` along ``direction`` in place.
 
     Returns the device gradient and its squared norm, the host norm and roundoff
     tests, and the optional discrepancy margin. None signals a step breakdown.
+    A ``final`` step computes no gradient and returns the previous ``gamma``.
     """
     k = update_kernels(cp)
     eps, tiny = np.finfo(np.float32).eps, np.finfo(np.float32).tiny
@@ -390,11 +399,13 @@ def _step(
     k["axpy"](alpha, direction, x)
     k["axpy"](cp.negative(alpha), projected, residual)
     del projected
-    gradient = ops.adjoint(project_residual(residual, data_term, xp=cp))
-    k["negaxpy"](damp2, x, gradient)
+    gradient, gamma_new = None, gamma
+    if not final:
+        gradient = ops.adjoint(project_residual(residual, data_term, xp=cp))
+        k["negaxpy"](damp2, x, gradient)
+        gamma_new = _dot(cp, gradient, gradient)
     roundoff = _all(cp, k["tiny_step"], alpha, direction, x, eps, tiny)
     small_update = cp.square(alpha) * direction_norm2 <= cp.multiply(eps**2, _dot(cp, x, x))
-    gamma_new = _dot(cp, gradient, gradient)
     metrics = (gamma_new, roundoff, small_update)
     if target is not None:
         metrics += (_dot(cp, residual, residual),)

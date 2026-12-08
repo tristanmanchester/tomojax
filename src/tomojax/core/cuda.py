@@ -293,6 +293,7 @@ def launch_kernel(
     grid: tuple[int, ...],
     block: tuple[int, ...],
     arguments: tuple[_Buffer | np.int32 | np.float32, ...],
+    shared: int = 0,
 ) -> None:
     """Launch CUDA C on the context owning an XLA execution stream.
 
@@ -310,6 +311,8 @@ def launch_kernel(
         One to three launch dimensions.
     arguments : tuple
         JAX callback buffers, or explicit NumPy float32/int32 scalars.
+    shared : int, optional
+        Bytes of dynamic shared memory per block, beyond 48 KiB where the device allows.
 
     Notes
     -----
@@ -319,6 +322,9 @@ def launch_kernel(
     args = arguments
     with _current(stream) as context:
         _, func = _loaded(source, name, options, context)
+        if shared > 48 * 1024:
+            # CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES
+            _check(_libraries()[0].cuFuncSetAttribute(func, 8, shared))
         values: list[C.c_int32 | C.c_float | C.c_void_p] = []
         for a in args:
             if isinstance(a, np.signedinteger):
@@ -330,7 +336,9 @@ def launch_kernel(
         params = (C.c_void_p * len(values))(*(C.addressof(v) for v in values))
         grid = (*grid, 1, 1)[:3]
         block = (*block, 1, 1)[:3]
-        _check(_libraries()[0].cuLaunchKernel(func, *grid, *block, 0, int(stream), params, None))
+        _check(
+            _libraries()[0].cuLaunchKernel(func, *grid, *block, shared, int(stream), params, None)
+        )
 
 
 class Offset:
