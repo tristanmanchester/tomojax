@@ -1654,18 +1654,23 @@ extern "C" __global__ void cone_pose_vjp(
 }
 
 // Compact separable tiles cache all view metadata and process two z cells per lane.
-#define CACHED_ULEN 78
+#define CACHED_ULEN 74
+// R's row: 64 cells and 4 of padding, so rows i and i + 1 of the four-cell reads fall in
+// different banks.
+#define CACHED_ROW 68
 template <int ZT>
 __device__ __forceinline__ void sep_adjoint_cached_tile(
     const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
     const float* __restrict__ img, float* __restrict__ vol,
     int nx, int ny, int nz, int nu, int nv)
 {
-    __shared__ float R[CACHED_ULEN][ZT + 1];
-    __shared__ float s_fb[CACHED_ULEN], s_t[CACHED_ULEN], s_rc0[CACHED_ULEN];
-    __shared__ float s_f0[CACHED_ULEN], s_idf[CACHED_ULEN];
+    // Rows of R are 16-byte aligned: the accumulation reads four cells at a time.
+    __shared__ __align__(16) float R[CACHED_ULEN][CACHED_ROW];
+    __shared__ float s_fb[CACHED_ULEN];
+    // Per column: t, rc0, the first candidate row's offset (see below) and 1 / (t DVc).
+    __shared__ float4 s_col[CACHED_ULEN];
     __shared__ int s_taps[CACHED_ULEN];
-    __shared__ float s_margin[CACHED_ULEN];
+    __shared__ int2 s_rows[TB];  // each tile row's candidate columns
     __shared__ float all_cf[VMAX][12];
     __shared__ int all_skip[VMAX];
     __shared__ int2 all_foot[VMAX];
@@ -1679,6 +1684,9 @@ __device__ __forceinline__ void sep_adjoint_cached_tile(
     // Stripes of ZT / 8 cells spread the four z lanes across shared-memory banks.
     int my_b = b0 + tid / 4, my_c = (tid % 4) * (ZT / 8);
     float my_bf = (float)my_b;
+    // The fill's lanes: adjacent cells jj0 and jj1 of every column.
+    const int jj0 = 2 * (tid % (ZT / 2)), jj1 = jj0 + 1;
+    const float jcf0 = (float)(c0 + jj0), jcf1 = (float)(c0 + jj1);
     if (!any_view(coeff, axis_box, nviews, a, true)) return;
     float acc[ZT / 4];
     #pragma unroll
@@ -1727,80 +1735,88 @@ __device__ __forceinline__ void sep_adjoint_cached_tile(
                     float r0 = (c[3] + fu * c[6]) - c[0], r1 = (c[4] + fu * c[7]) - c[1];
                     int col_axis = fabsf(r1) > fabsf(r0) ? 1 : 0;
                     float ra = a == 0 ? r0 : r1, rb = a == 0 ? r1 : r0;
-                    float t = K * (1.0f / ra);
+                    float t = K * reciprocal(ra);   // the forward's t
                     float rc0 = c[5] + fu * c[8];
                     // Columns sampled along the other axis contribute nothing here.
-                    s_t[i] = t; s_fb[i] = col_axis == a ? Sb + t * rb : -1e30f; s_rc0[i] = rc0;
+                    s_fb[i] = col_axis == a ? Sb + t * rb : -1e30f;
                     // z cells step with v at 1/idf per row (either sign). Cell j takes
                     // the rows strictly between (j - 1 - f0) idf and (j + 1 - f0) idf,
-                    // at most taps of them.
-                    float idf = 1.f / (t * DVc);
-                    s_f0[i] = Sc + t * (rc0 - Sc); s_idf[i] = idf;
+                    // the lower (j - f0) idf - |idf|, at most taps of them.
+                    float idf = reciprocal(t * DVc);
+                    float f0 = Sc + t * (rc0 - Sc);
                     // A footprint wider than the image still needs at most nv rows.
                     float margin = vertical_support_margin(idf, Sc, t, rc0, DVc, nz, nv);
-                    s_margin[i] = margin;
-                    // Widen both endpoints, keeping the tap count warp-uniform.
-                    float taps = fminf(2.f * (fabsf(idf) + margin), (float)nv);
+                    // The first candidate row is j idf + lower, rounded at most
+                    // 3 eps (|j idf| + |f0 idf| + |idf|) below: within a second margin.
+                    float lower = -f0 * idf - fabsf(idf) - 2.f * margin;
+                    s_col[i] = make_float4(t, rc0, lower, idf);
+                    // Cells j and j + 1 take rows below min(j, j + 1) idf + lower +
+                    // 4 margin + 3 |idf| (the shift idf rounds within a margin); the
+                    // count stays warp-uniform.
+                    float taps = fminf(3.f * fabsf(idf) + 6.f * margin, (float)nv);
                     s_taps[i] = col_axis == a ? min((int)floorf(taps) + 1, nv) : 0;
                 }
-                __syncthreads();
-                const float* col = image + (long)(ulo + tid / (ZT / 2)) * nv;
-                for (int i = tid / (ZT / 2), j = tid % (ZT / 2); i < ulen;
-                     i += blockDim.x / (ZT / 2), col += (blockDim.x / (ZT / 2)) * nv) {
-                    float t = s_t[i], rc0 = s_rc0[i], f0 = s_f0[i], idf = s_idf[i];
-                    int taps = s_taps[i];
-                    #pragma unroll
-                    for (int run = 0; run < 2; ++run) {
-                        int jj = j + run * (ZT / 2);
-                        float jcf = (float)(c0 + jj);
-                        float v1 = (jcf - 1.f - f0) * idf, v2 = (jcf + 1.f - f0) * idf;
-                        int va = max((int)floorf(pixel_bound(fminf(v1, v2) - s_margin[i], nv)) + 1, 0);
-                        float s = 0.f;
-                        // Common interior footprints avoid repeated bounds checks;
-                        // boundary and wider footprints keep every original tap.
-                        if (taps == 2 && va + 1 < nv) {
-                            s += __ldg(col + va) * trif(Sc + t * ((rc0 + (float)va * DVc) - Sc), jcf);
-                            s += __ldg(col + va + 1) * trif(Sc + t * ((rc0 + (float)(va + 1) * DVc) - Sc), jcf);
-                        } else if (taps == 3 && va + 2 < nv) {
-                            s += __ldg(col + va) * trif(Sc + t * ((rc0 + (float)va * DVc) - Sc), jcf);
-                            s += __ldg(col + va + 1) * trif(Sc + t * ((rc0 + (float)(va + 1) * DVc) - Sc), jcf);
-                            s += __ldg(col + va + 2) * trif(Sc + t * ((rc0 + (float)(va + 2) * DVc) - Sc), jcf);
-                        } else if (taps <= 3) {
-                            if (taps > 0 && va < nv)
-                                s += __ldg(col + va) * trif(Sc + t * ((rc0 + (float)va * DVc) - Sc), jcf);
-                            if (taps > 1 && va + 1 < nv)
-                                s += __ldg(col + va + 1) * trif(Sc + t * ((rc0 + (float)(va + 1) * DVc) - Sc), jcf);
-                            if (taps > 2 && va + 2 < nv)
-                                s += __ldg(col + va + 2) * trif(Sc + t * ((rc0 + (float)(va + 2) * DVc) - Sc), jcf);
-                        } else {
-                            #pragma unroll 4
-                            for (int q = 0; q < taps; ++q) {
-                                int vv = va + q;
-                                if (vv < 0 || vv >= nv) continue;
-                                s += __ldg(col + vv) * trif(Sc + t * ((rc0 + (float)vv * DVc) - Sc), jcf);
-                            }
-                        }
-                        R[i][jj] = s;
-                    }
-                }
-                __syncthreads();
-                if (my_b < nb) {
-                    float h1 = my_bf - 1.f - Sb, h2 = my_bf + 1.f - Sb;
+                // Meanwhile threads past the columns find each tile row's candidate
+                // columns: the projections of its edges b - 1 and b + 1, one column of
+                // margin either side (which covers a fast division's error).
+                if (tid >= 128 && tid < 128 + TB) {
+                    float row = (float)(b0 + tid - 128);
+                    float h1 = row - 1.f - Sb, h2 = row + 1.f - Sb;
                     float den1 = h1 * DUa - K * DUb, den2 = h2 * DUa - K * DUb;
                     int ia = 0, ib = ulen - 1;
                     if (!crosses_zero(den1, den2)) {
-                        float w1 = (K * rb0 - h1 * ra0) / den1;
-                        float w2 = (K * rb0 - h2 * ra0) / den2;
+                        float w1 = __fdividef(K * rb0 - h1 * ra0, den1);
+                        float w2 = __fdividef(K * rb0 - h2 * ra0, den2);
                         ia = max((int)floorf(pixel_bound(fminf(w1, w2), nu)) - 1 - ulo, 0);
                         ib = min((int)ceilf(pixel_bound(fmaxf(w1, w2), nu)) + 1 - ulo, ulen - 1);
                     }
-                    for (int i = ia; i <= ib; ++i) {
+                    s_rows[tid - 128] = make_int2(ia, ib);
+                }
+                __syncthreads();
+                const float* col = image + (long)(ulo + tid / (ZT / 2)) * nv;
+                #pragma unroll 2
+                for (int i = tid / (ZT / 2); i < ulen;
+                     i += blockDim.x / (ZT / 2), col += (blockDim.x / (ZT / 2)) * nv) {
+                    float4 p = s_col[i];
+                    float t = p.x, rc0 = p.y;
+                    int taps = s_taps[i];   // the same for the whole warp
+                    // Rows from the lower of the two cells' first candidates; each row's
+                    // z is computed once and weighs both cells. Rows outside a cell's
+                    // window weigh zero, which leaves its sum unchanged.
+                    float first = __fmaf_rn(jcf0, p.w, p.z);
+                    first = fminf(first, __fadd_rn(first, p.w));
+                    first = fminf(fmaxf(first, -2.f), (float)nv + 1.f);
+                    int va = max(__float2int_rd(first) + 1, 0);
+                    const float* tap = col + va;
+                    float fv = (float)va, s0 = 0.f, s1 = 0.f;
+                    // The forward's arithmetic for row v's z: Sc + t ((rc0 + v DVc) - Sc).
+                    #define SEP_ROW(q) { float x = __ldg(tap + q); \
+                        float fc = __fmaf_rn(t, __fsub_rn(__fmaf_rn(fv + (float)q, DVc, rc0), Sc), Sc); \
+                        s0 = __fmaf_rn(x, trif(fc, jcf0), s0); s1 = __fmaf_rn(x, trif(fc, jcf1), s1); }
+                    if (taps >= 1 && taps <= 5 && va + taps <= nv) {
+                        SEP_ROW(0);
+                        if (taps >= 2) SEP_ROW(1);
+                        if (taps >= 3) SEP_ROW(2);
+                        if (taps >= 4) SEP_ROW(3);
+                        if (taps >= 5) SEP_ROW(4);
+                    } else {
+                        for (int q = 0; q < taps && va + q < nv; ++q) SEP_ROW(q);
+                    }
+                    #undef SEP_ROW
+                    *reinterpret_cast<float2*>(&R[i][jj0]) = make_float2(s0, s1);
+                }
+                __syncthreads();
+                if (my_b < nb) {
+                    int2 range = s_rows[tid / 4];
+                    for (int i = range.x; i <= range.y; ++i) {
                         float wb = trif(s_fb[i], my_bf);
                         if (wb == 0.f) continue;
                         #pragma unroll
-                        for (int j = 0; j < ZT / 4; ++j) {
+                        for (int j = 0; j < ZT / 4; j += 4) {
                             int offset = j % (ZT / 8) + (j / (ZT / 8)) * (ZT / 2);
-                            acc[j] += wb * R[i][my_c + offset];
+                            float4 r = *reinterpret_cast<const float4*>(&R[i][my_c + offset]);
+                            acc[j] += wb * r.x; acc[j + 1] += wb * r.y;
+                            acc[j + 2] += wb * r.z; acc[j + 3] += wb * r.w;
                         }
                     }
                 }
