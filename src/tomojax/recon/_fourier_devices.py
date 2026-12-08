@@ -138,6 +138,9 @@ def _solver(
             cuda_device(device),
             ThreadPoolExecutor(1, thread_name_prefix="tomojax-fourier-writes") as writer,
         ):
+            # Claim a first slab before compiling, so a device that waits for the first
+            # device's compile still gets its share of a short run.
+            start = take()
             try:
                 plan = sample.plan(grid, cfg, depth, "cupy", overlap=True)
                 if device not in _COMPILED:
@@ -149,7 +152,7 @@ def _solver(
                 compiled.set()
             pending: deque[Future[Completed]] = deque()
             try:
-                while (start := take()) is not None:
+                while start is not None:
                     count = min(depth, grid.nz - start)
                     job = _enqueue(plan, sample, data, slice(start, start + depth), count)
                     pending.append(
@@ -158,6 +161,7 @@ def _solver(
                     # One slab computes or downloads while the next one's rows are read.
                     if len(pending) == 2:
                         landed(*pending.popleft().result())
+                    start = take()
                 while pending:
                     landed(*pending.popleft().result())
             except BaseException:
