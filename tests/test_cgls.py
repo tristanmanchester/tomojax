@@ -348,9 +348,11 @@ def test_cancellation_estimate_does_not_stop_decreasing_normal_residual():
         actual, info = cgls(geometry, grid, detector, data, init_x=initial, config=config)
         from dataclasses import replace
 
+        # The update that spends a budget computes no normal residual: this
+        # solve reports the norm one update before the one that stopped above.
         _, previous = cgls(
             geometry, grid, detector, data, init_x=initial,
-            config=replace(config, iterations=info["effective_iterations"] - 1),
+            config=replace(config, iterations=info["effective_iterations"]),
         )  # fmt: skip
     np.testing.assert_array_equal(np.asarray(actual)[0], initial[0])
     np.testing.assert_allclose(np.asarray(actual)[1], truth[1], rtol=2e-4, atol=1e-7)

@@ -59,9 +59,9 @@ def first_gradient(
         det_grid=runtime.detector_grid,
     )(None, projections)
     if split is None:
-        normal, _ = normal_equation_operators(
+        normal = normal_equation_operators(
             runtime.poses, grid, detector, backend, batch, model, det_grid=runtime.detector_grid
-        )
+        ).normal
 
         def apply_normal(x: jax.Array) -> jax.Array:
             return normal(x)[1]

@@ -3,7 +3,7 @@
 | Metric | Meaning | Unit |
 |---|---|---|
 | `loss` | Sampled reconstruction objective, null between samples | objective units |
-| `normal_residual_norm` | Euclidean norm of the CGLS normal-equation residual | normal-equation units |
+| `normal_residual_norm` | Euclidean norm of the CGLS normal-equation residual; absent at the update that spends the iteration budget, which computes none | normal-equation units |
 | `objective` | Joint image and pose objective at the accepted step | objective units |
 | `pose_step_rms` | RMS accepted pose displacement | working pixels |
 | `proposed_pose_step_rms` | RMS pose displacement before line search | working pixels |

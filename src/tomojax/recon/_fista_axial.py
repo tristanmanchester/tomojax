@@ -91,9 +91,9 @@ def _step_bound(
     start = power_start(adjoint(convert_element_type(sample, np.float32)))
     # The same positive in-plane normal operator repeats on every row;
     # a Collatz bound on the represented blocks bounds the whole stack.
-    normal, _ = normal_equation_operators(
+    normal = normal_equation_operators(
         stack_view_poses(packed, n), packed.grid, packed.detector, backend, batch, model
-    )
+    ).normal
     limit = float(
         normal_upper_bound(lambda x: normal(x)[1], start, iterations=cfg.power_iterations)
     )
