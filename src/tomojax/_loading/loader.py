@@ -52,6 +52,7 @@ from tomojax._scan.model import (
     scan_from_record,
     selected_scan,
 )
+from tomojax.core.cuda import open_devices
 from tomojax.core.host_volume import discard_failed_outputs
 from tomojax.core.input_files import InputFiles, current_inputs, reading
 from tomojax.core.registration import preview_sinograms, registration
@@ -247,6 +248,7 @@ def load_native(path: str | PathLike[str], **options: Any) -> Scan | Frames:
     """Open the selected measurements in their resolved domain."""
     file = Path(path)
     progress.check_canceled()
+    open_devices()  # while the scan is read and corrected
     if not file.exists():
         with progress.task("load", file.name, None, "views"):
             raise FileNotFoundError(f"no such file: {file}")
@@ -969,6 +971,7 @@ def load_frames(
 
 
 def load_raw_frames_with_declaration(path: str | PathLike[str], **options: Any) -> Frames:
+    open_devices()  # while the frames are read and corrected
     with (
         reading(owner="result"),
         discard_failed_outputs() as outputs,
