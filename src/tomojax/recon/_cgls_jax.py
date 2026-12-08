@@ -64,9 +64,9 @@ if TYPE_CHECKING:
     from .types import DataTerm
 
 
-# A streamed step's gradient, gamma, restart, roundoff, discrepancy margin and
-# whether the gradient awaits verification.
-type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array | None, jax.Array]
+# A streamed step's gradient, gamma, restart, roundoff and whether the gradient
+# awaits verification.
+type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]
 
 
 def _normal_residual(
@@ -296,8 +296,6 @@ def _solve(
             residual,
             gradient,
         )
-        if prediction is not None:
-            held_residual = jax.lax.cond(verify, prediction.residual, lambda _: held_residual, x)
         valid &= jnp.isfinite(gamma_new)
         return state.advanced(
             x, residual, gradient, gamma_new, margin, held_residual=held_residual, valid=valid,
@@ -454,8 +452,11 @@ def _solve_streamed(
         if margin is not None:
             final |= margin <= 0
         stepped = valid & (True if margin is None else margin > 0)
-        x = jnp.where(valid, state.x + alpha * state.direction, state.x)
+        # Fused with the iterate update, the gradient would not overwrite the
+        # residual in place and a held-out solve would need a sixth volume.
         gradient = state.residual - alpha * applied
+        gradient, alpha = jax.lax.optimization_barrier((gradient, alpha))
+        x = jnp.where(valid, state.x + alpha * state.direction, state.x)
         gamma_new = jnp.where(final, state.gamma, jnp.sum(gradient * gradient))
         roundoff, convergence_candidate, verify = verification(
             state, x, alpha, direction_norm2, gamma_new, gamma, threshold
@@ -463,7 +464,7 @@ def _solve_streamed(
         verify &= ~final
 
         def recompute(carry: _Verifying) -> _Verifying:
-            recurrence, _, _, roundoff, held_residual, _ = carry
+            recurrence, _, _, roundoff, _ = carry
             data_gradient, cancellation, _ = exact(x, key)
             exact_gradient = data_gradient - penalty(x)
             cancellation = cancellation + damp2 * jnp.abs(x)
@@ -475,23 +476,14 @@ def _solve_streamed(
                 exact_gradient, recurrence, cancellation, state, gamma_new,
                 convergence_candidate, roundoff,
             )  # fmt: skip
-            if prediction is not None:
-                held_residual = prediction.residual(x)
-            return (
-                exact_gradient,
-                exact_gamma,
-                restart,
-                roundoff | stalled,
-                held_residual,
-                jnp.bool_(False),
-            )
+            return exact_gradient, exact_gamma, restart, roundoff | stalled, jnp.bool_(False)
 
         # A loop taken at most once replaces the recurrence in place: a conditional
         # would hold the recurrence and its replacement in separate volumes.
-        gradient, gamma_new, restart, roundoff, held_residual, _ = jax.lax.while_loop(
+        gradient, gamma_new, restart, roundoff, _ = jax.lax.while_loop(
             lambda carry: carry[-1],
             recompute,
-            (gradient, gamma_new, jnp.bool_(False), roundoff, held_residual, verify),
+            (gradient, gamma_new, jnp.bool_(False), roundoff, verify),
         )
         valid &= jnp.isfinite(gamma_new)
         return state.advanced(

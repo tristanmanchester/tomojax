@@ -384,6 +384,7 @@ def _held_out(
                 out if parity else None, held,
             )  # fmt: skip
         halves.append((volume if parity else np.asarray(volume), info))
+        del volume  # the first half's device copy is gone before the second solve starts
     (first, first_info), (volume, info) = halves
     if isinstance(volume, np.ndarray):
         volume += first

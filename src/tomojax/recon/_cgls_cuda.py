@@ -149,9 +149,7 @@ def solve(
         assert poses is not None
         _ = validate_pose_stack(poses, n, context="cgls")
         validate_physical_poses(poses, "cgls", rigid=True)
-        if not np.isfinite(projections).all() or (
-            initial is not None and not np.isfinite(initial).all()
-        ):
+        if initial is not None and not np.isfinite(initial).all():
             raise ValueError("cgls: projections, initial volume and poses must be finite")
         if initial is not None and initial.shape != shape:
             raise ValueError("cgls: init_x must have the volume shape")
@@ -174,6 +172,10 @@ def solve(
             prediction = _Held(cp, operators(held.held), projections[held.held], cfg.data_term)
             if initial is not None:
                 prediction.measure(x)
+        # Each half checks the views it holds; together the halves hold every view.
+        held_data = () if prediction is None else (prediction.data,)
+        if not all(bool(cp.isfinite(values).all()) for values in (data, *held_data)):
+            raise ValueError("cgls: projections, initial volume and poses must be finite")
         with checkpoint.loop() as saves:
             result, info = _iterate(
                 cp, ops, data, x, grid, cfg, saves, zero_start=initial is None, held=prediction
@@ -232,6 +234,7 @@ class _Held:
         self.cp, self.ops, self.data_term = cp, ops, data_term
         self.data = cp.asarray(data, dtype=cp.float32)
         self.residual = project_residual(self.data.copy(), data_term, xp=cp)
+        self.projected: CuPyValue | None = None
         self.margin = np.inf
 
     def measure(self, x: CuPyValue) -> None:
@@ -240,18 +243,23 @@ class _Held:
         self.residual = project_residual(self.data - predicted, self.data_term, xp=self.cp)
         self.margin = np.inf
 
-    def step(self, direction: CuPyValue, alpha: CuPyValue) -> bool:
-        """Take a step of ``alpha`` along ``direction`` if it lowers the held residual.
-
-        Returns whether it did.
-        """
+    def project(self, direction: CuPyValue) -> CuPyValue:
+        """Project ``direction`` into the held-out views; return ``<e, q>`` and ``||q||²``."""
         cp = self.cp
-        projected = project_residual(self.ops.forward(direction), self.data_term, xp=cp)
-        terms = cp.stack((_dot(cp, self.residual, projected), _dot(cp, projected, projected)))
-        inner, norm2 = cp.asnumpy(terms)
-        self.margin = float(held_gain(float(alpha), float(inner), float(norm2)))
+        self.projected = project_residual(self.ops.forward(direction), self.data_term, xp=cp)
+        return cp.stack(
+            (_dot(cp, self.residual, self.projected), _dot(cp, self.projected, self.projected))
+        )
+
+    def step(self, alpha: CuPyValue, host_alpha: float, terms: np.ndarray) -> bool:
+        """Step the held residual by ``alpha`` if that lowers it; return whether it does.
+
+        ``terms`` are what :meth:`project` returned for the step's direction.
+        """
+        self.margin = float(held_gain(host_alpha, float(terms[0]), float(terms[1])))
         if self.margin > 0:
-            update_kernels(cp)["axpy"](cp.negative(alpha), projected, self.residual)
+            update_kernels(self.cp)["axpy"](self.cp.negative(alpha), self.projected, self.residual)
+        self.projected = None
         return self.margin > 0
 
 
@@ -391,7 +399,7 @@ def _iterate(
             residual, gradient, gamma_new, norm2, restart, roundoff = _verify(
                 cp, ops, data, x, gradient, gamma_new, damp2,
                 data_term=cfg.data_term, candidate=candidate, roundoff=roundoff,
-                previous=previous, held=held,
+                previous=previous,
             )  # fmt: skip
             failed = not np.isfinite(norm2)
             recomputations += 1
@@ -454,11 +462,15 @@ def _step(
     projected = project_residual(ops.forward(direction), data_term, xp=cp)
     direction_norm2 = _dot(cp, direction, direction)
     denominator = _dot(cp, projected, projected) + cp.multiply(damp2, direction_norm2)
-    value = float(denominator)
+    # One transfer for the step and, with held-out views, their test.
+    scalars = (
+        (denominator, gamma) if held is None else (denominator, gamma, *held.project(direction))
+    )
+    value, host_gamma, *terms = cp.asnumpy(cp.stack(scalars))
     if not np.isfinite(value) or value <= 0:
         return None
     alpha = gamma / denominator
-    if held is not None and not held.step(direction, alpha):
+    if held is not None and not held.step(alpha, float(host_gamma / value), np.asarray(terms)):
         return None
     k["axpy"](alpha, direction, x)
     k["axpy"](cp.negative(alpha), projected, residual)
@@ -466,7 +478,8 @@ def _step(
     gradient, gamma_new = None, gamma
     if not final:
         gradient = ops.adjoint(project_residual(residual, data_term, xp=cp))
-        k["negaxpy"](damp2, x, gradient)
+        if damp2:  # three volume passes that change nothing without damping
+            k["negaxpy"](damp2, x, gradient)
         gamma_new = _dot(cp, gradient, gradient)
     roundoff = _all(cp, k["tiny_step"], alpha, direction, x, eps, tiny)
     small_update = cp.square(alpha) * direction_norm2 <= cp.multiply(eps**2, _dot(cp, x, x))
@@ -487,7 +500,6 @@ def _verify(
     candidate: bool,
     roundoff: bool,
     previous: tuple[float, bool | np.bool_],
-    held: _Held | None,
 ) -> tuple[CuPyValue, CuPyValue, CuPyValue, float, bool, bool | np.bool_]:
     """Replace the recurrences with the measured residuals before accepting a stop."""
     k = update_kernels(cp)
@@ -509,6 +521,4 @@ def _verify(
     norm2, at_precision, gap = float(checks[0]), bool(checks[1]), float(checks[2])
     restart = candidate or roundoff or at_precision or gap > 0.01 * float(gamma)
     stalled = precision_stalled(norm2, previous[0], previous[1], at_precision)
-    if held is not None:
-        held.measure(x)
     return residual, exact, exact_gamma, norm2, restart, roundoff or stalled
