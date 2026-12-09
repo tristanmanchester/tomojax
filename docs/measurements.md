@@ -2,105 +2,125 @@
 
 Speed, accuracy, scaling, and memory of TomoJAX on parallel-beam, laminography, and cone-beam CT scans. Benchmark scripts are in [bench/](../bench/README.md) and [examples/](../examples/README.md).
 
+The rc20 comparisons include fresh-process timings, reconstruction and pose errors, and per-run memory measurements. [Evidence, scripts and per-library results](https://github.com/tristanmanchester/tomojax-diamond/blob/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/report.md)
+
 ## Full-volume speed on a synchrotron scan
 
-Diamond K11 (DIAD) scan `k11-52544` (8,000 views of 2,160 × 2,560 pixels, 0.54 µm pitch) was reconstructed to a 56.6 GB single-precision volume on exclusive 40-core nodes with Tesla V100S 32 GB or RTX PRO 6000 Blackwell 96 GB GPUs. Each time is the median of three fresh launches from startup until the volume is flushed to disk, with pre-warmed files and fresh caches; TomoJAX and httomo read the original HDF5 layout, while the other libraries read a row-chunked copy whose 96.0 s conversion is excluded. TomoJAX runs as one process on all of a node's GPUs. Its headline rows write the volume with `tomojax reconstruct scan.nxs -o volume.nxs`, the route [large scans](large-scans.md#reconstruct-a-volume-larger-than-the-gpu) recommends for a full volume; the `out=` rows pass a NumPy memmap to `tj.reconstruct`. The other libraries run one process per GPU, except httomo, which uses one MPI rank per GPU.
+Diamond K11 (DIAD) scan 52544 has 8,000 views of 2,160 × 2,560 pixels at 0.54 µm pitch. Its full reconstruction occupies 56.62 GB in float32. Each column used an exclusive Diamond node, 40 CPU cores, and either Tesla V100S 32 GB or RTX PRO 6000 Blackwell 96 GB cards. Times include startup, correction, reconstruction, and the final disk flush. Input files were prewarmed and workers started with fresh compilation caches.
 
-![Four-panel log-scale chart of full-volume times (medians and repeat ranges) for nine libraries on 1 and 4 V100S and 1 and 8 Blackwell GPUs, Fourier methods above the line and FBP below.](images/speed-comparison.png)
-
-*Full-volume times on Diamond `k11-52544` across four GPU setups, median and three-repeat range from launch to final flush, excluding input conversion.*
+![Full-volume reconstruction times for nine libraries, with three-repeat ranges, on one and four V100S and one and eight Blackwell GPUs.](images/speed-comparison.png)
 
 | Library and method | 1 V100S (s) | 4 V100S (s) | 1 Blackwell (s) | 8 Blackwell (s) |
 | --- | ---: | ---: | ---: | ---: |
-| TomoJAX Fourier (`-o volume.nxs`) | 47.14 | 35.35 | 21.71 | 24.35 |
-| TomoJAX FBP (`-o volume.nxs`) | 207.5 | 66.56 | 61.11 | 26.09 |
-| TomoJAX Fourier (`out=` memmap) | 46.18 | 43.50 | 20.15 | 22.48 |
-| TomoJAX FBP (`out=` memmap) | 203.6 | 60.77 | 58.33 | 24.01 |
-| tomocupy (`fourierrec` / `linerec`) | 109.8 `fourierrec` | 66.35 `fourierrec` | 69.71 `fourierrec` | 45.77 `linerec` |
-| TomoPy `gridrec` (40 CPU cores) | 430.4 | — | 143.9 | — |
-| TIGRE FBP | 558.3 | 172.3 | 180.5 | 48.91 |
-| Nabu FBP | 591.8 | 184.8 | 186.8 | 71.49 |
-| httomo (`LPRec` / FBP) | 722.5 `LPRec` | 461.7 `LPRec` | 198.5 `LPRec` | 132.5 FBP |
-| LEAP FBP | 753.3 | 198.2 | 227.7 | 51.28 |
-| ASTRA FBP | 768.6 | 199.6 | 182.0 | 46.21 |
-| CIL FBP (TIGRE backend) | 1240 | 320.2 | 360.4 | 80.02 |
+| TomoJAX Fourier | 50.94 | 45.95 | 17.59 | 19.28 |
+| TomoJAX Fourier (ramp) | 52.70 | 47.20 | 18.09 | 19.44 |
+| TomoJAX Fourier (Shepp–Logan) | 55.91 | 46.66 | 18.12 | 19.44 |
+| TomoJAX FBP | 212.6 | 64.42 | 64.54 | 25.10 |
+| tomocupy fourierrec | 103.9 | 50.71 | 64.94 | 39.34 |
+| tomocupy fourierrec (Parzen) | 101.6 | 50.46 | 66.95 | 38.94 |
+| tomocupy linerec | 686.7 | 184.3 | 177.7 | 40.56 |
+| TomoPy gridrec (40 CPU cores) | 378.7 | — | 146.9 | — |
+| httomo LPRec | 799.2 | 409.2 | 205.0 | 157.8 |
+| httomo FBP | 1246.0 | 522.4 | 329.2 | 136.6 |
+| ASTRA FBP | 715.4 | 197.6 | 175.4 | 44.23 |
+| TIGRE FBP | 532.6 | 161.2 | 176.2 | 49.06 |
+| LEAP FBP | 703.5 | 193.9 | 217.7 | 48.40 |
+| CIL FBP | 1146.6 | 308.5 | 314.0 | 78.61 |
+| Nabu FBP | 503.2 | 178.9 | 185.3 | 70.64 |
+| Nabu HBP | 304.8 | 119.7 | 132.6 | 63.99 |
 
-TomoJAX had the lowest full-volume median in all four setups: 2.3 times faster than the next library, tomocupy, on one V100S, 1.9 times on four V100S, 3.2 times on one Blackwell and 1.9 times on eight. Its runs used under 30 GiB of host RAM and at most 8.6 GiB of VRAM per GPU.
+Each cell shows the fastest tested configuration for that library and method, using the median of three launches. Chunk and filter sweeps shared their nodes with calibrated TomoJAX runs. The paired table below gives same-job ratios. TomoJAX wrote to a NumPy memmap with the fitted rotation axis supplied explicitly. The direct NeXus CLI used the detector midpoint because the raw file omits that calibration. TomoJAX and httomo read the original layout. The other seven libraries needed a row-chunked copy whose recorded preparation took 96.0 s, and Nabu also needed a 0.1 s metadata wrapper. Both costs are excluded above. TIGRE and LEAP ran both in native multi-GPU mode and split into one worker per card. The faster median is shown.
 
-- **Output route:** on GPFS, writes into a memory-mapped NumPy file run at about a quarter of the speed of the command line's NeXus writes, so full-volume Fourier on four V100S takes 43.50 s through `out=` and 35.35 s through the command line in the table above. In the table, the command line calibrated the whole detector before reconstructing; recording corrections after reconstructing and skipping alignment imports brings a NeXus band to 11.79 s on one V100S and 8.51 s on one Blackwell (within 0.5–1.4 s of `out=`) and four-V100S full Fourier to 31.46 s.
-- **Fourier beyond one Blackwell card:** Fourier takes 21.71 s on one card and 24.35 s on eight. FBP drops from 61.11 s to 26.09 s.
-- **256-row band on eight Blackwell cards:** in the comparison above, LEAP FBP finished in 9.24 s against TomoJAX Fourier's 9.83 s through `out=` (12.99 s through the command line), while ASTRA took 10.86 s and TIGRE 11.75 s on the row-chunked copy. With parallel block writes, background GPU opening, overlapped Fourier kernel compilation, and kept FFT plans, Fourier through `out=` takes 5.17 s on one Blackwell card and 7.39 s on eight (against LEAP FBP's 8.19 s). TomoJAX led the band on the other three setups.
+### Full scan and 256-row band against the fastest alternative
+
+The settings trials also tested larger tomocupy chunks, its LPRec algorithm and its default Parzen window. Tomocupy LPRec rejected the 8,000 recorded K11 angles because their first step implies 8,110 uniformly spaced views over 180°. httomo LPRec ran on the recorded angles. Each ratio below compares the fastest other measurement with a calibrated TomoJAX measurement from the same job. Times are seconds. The quality comparison uses a noisy disk phantom with the same angles, width, sampling, and rotation center. It allows up to 2% more relative L2 error and noise, an equally sharp or sharper edge at 0.25 px radial sampling, and up to 0.02 more absolute error in normalized small-disk contrast. Where no tested TomoJAX setting in that job met all four criteria, the table gives the fastest paired TomoJAX time and marks the quality difference.
+
+| Region | GPUs | Fastest other | Paired TomoJAX | Other / TomoJAX at comparable quality |
+| --- | --- | --- | --- | ---: |
+| Full | 1 × V100S | tomocupy fourierrec (Parzen) 101.6 | TomoJAX Fourier 50.94 | Different quality |
+| Full | 4 × V100S | tomocupy fourierrec (Parzen) 50.46 | TomoJAX Fourier 45.95 | Different quality |
+| Full | 1 × Blackwell | tomocupy fourierrec 64.94 | TomoJAX Fourier 17.96 | 3.62× |
+| Full | 8 × Blackwell | tomocupy fourierrec (Parzen) 38.94 | TomoJAX Fourier 19.28 | Different quality |
+| 256 rows | 1 × V100S | tomocupy fourierrec 23.38 | TomoJAX Fourier 13.38 | 1.75× |
+| 256 rows | 4 × V100S | tomocupy fourierrec (Parzen) 17.40 | TomoJAX Fourier (ramp) 12.81 | Different quality |
+| 256 rows | 1 × Blackwell | tomocupy fourierrec 16.98 | TomoJAX Fourier 6.34 | 2.68× |
+| 256 rows | 8 × Blackwell | LEAP FBP 9.00 | TomoJAX Fourier (ramp) 7.77 | Different quality |
+
+At comparable phantom quality, tomocupy fourierrec was the fastest other method for the full scan. Its time divided by TomoJAX’s was 2.04×, 1.10×, 3.62× and 2.04× on one and four V100S and one and eight Blackwell GPUs, respectively.
 
 ## Reconstruction accuracy
 
 ### Fourier inverse and filtered backprojection
 
-Tested on DIAD `k11-52544` row 1080 and an analytic disk phantom of matching width and view count (50,000 photons per bin).
+The 32-row synthetic scan uses exact chord integrals, 20,000 flat-field photons per pixel, and disks with radii from 3 to 200 pixels inside a larger cylinder. Each reconstruction was oriented, translated to the truth grid, and rescaled for its library’s attenuation units. Noise is the standard deviation divided by the mean in uniform material. Edge width is the 10–90% rise at the cylinder boundary.
 
-ASTRA, CIL, and TIGRE FBP match TomoJAX FBP to correlation 0.9999 after resolving orientation and units. Native Fourier keeps sharper edges than FBP and passes more noise, giving correlation 0.981 on the real slice. Passing `filter="ramp"` matches FBP's detector response at the same full-volume speed and VRAM, raising correlation to 0.994.
+| Method | Relative L2 | Noise | Edge width (px) | 3 px disk contrast (truth = 1) |
+| --- | ---: | ---: | ---: | ---: |
+| TomoJAX Fourier | 0.190 | 0.197 | 1.25 | 1.013 |
+| TomoJAX Fourier (ramp) | 0.127 | 0.131 | 1.50 | 1.003 |
+| TomoJAX Fourier (Shepp–Logan) | 0.106 | 0.109 | 2.00 | 0.995 |
+| TomoJAX FBP | 0.129 | 0.133 | 1.50 | 1.003 |
+| tomocupy fourierrec | 0.189 | 0.196 | 1.25 | 1.013 |
+| tomocupy fourierrec (Parzen) | 0.044 | 0.022 | 5.75 | 0.606 |
+| TomoPy gridrec (40 CPU cores) | 0.219 | 0.223 | 1.25 | 1.096 |
+| ASTRA FBP | 0.129 | 0.133 | 1.50 | 1.003 |
+| LEAP FBP | 0.105 | 0.108 | 1.75 | 0.996 |
 
-| Method | Clean rel. L2 | Noisy rel. L2 | Central / outer edge (px) |
-| --- | ---: | ---: | ---: |
-| TomoJAX Fourier (`filter=None`) | 0.42% | 17% | 1.04 / 1.11 |
-| TomoJAX FBP (`filter="ramp"`) | 0.35% | 12% | 1.36 / 1.37 |
-| TomoJAX Fourier (`filter="ramp"`) | 0.40% | 11% | 1.36 / 1.40 |
+On physical row 1080 of K11 scan 52544, the workers followed tomocupy’s virtual slice mappings and selected httomo’s detector-row dimension from its output shape. Registering four patches to calibrated TomoJAX FBP and scoring four independent patches gave correlations of 0.9847 for tomocupy fourierrec, 0.9985 for httomo FBP, 0.9847 for httomo LPRec.
 
-### Cone-beam CT against ASTRA and TIGRE
+### Cone-beam CT and laminography
 
-Convergence uses three-orbit FIPS Walnut 1 (2×2 binned, 501³ grid) and a noise-free 501³ ellipsoid phantom on one Blackwell GPU. FDK and SIRT timings are warm, host to host, on an 8 GB RTX 4070 Laptop GPU.
+All rows below used one V100S. FDK times are warm, from host data to a host volume. CGLS, SIRT and FISTA-TV times are estimated at a common reconstruction error by interpolating between measured iteration budgets. Each library used its fastest tested setting that reached the target. For synthetic scans the error is relative L2 inside the field of view. For FIPS Walnut 1 it is relative L2 inside the walnut against the authors’ reference reconstruction.
 
-| Library | Walnut CGLS best held-out (time) | Phantom CGLS error (best → 1,280) | Phantom SIRT error |
-| --- | ---: | ---: | ---: |
-| TomoJAX | 0.0220 at 40 iters (30.3 s) | 0.076 → 0.11 | 0.012 |
-| ASTRA | 0.0220 at 57 iters (34.9 s) | 0.081 → 0.33 | 0.012 |
-| TIGRE | 0.0221 at 40 iters (55.1 s) | 0.078 (stopped early) | 0.021 |
+| Scan | Method | Target or achieved error | TomoJAX (s) | Fastest other (s) | Other / TomoJAX |
+| --- | --- | ---: | ---: | --- | ---: |
+| 512³ cone | FDK | 0.1426 / 0.1426 | 0.63 | TIGRE 0.76 | 1.20× |
+| 512³ cone | CGLS | 0.0748 | 17.65 | ASTRA 21.92 | 1.24× |
+| 512³ cone | SIRT | 0.0609 | 71.13 | ASTRA, Relaxation 1.75 82.65 | 1.16× |
+| 512³ cone | FISTA | 0.0639 | 40.15 | TIGRE 399.44 | 9.95× |
+| 1024³ cone | FDK | 0.1902 / 0.1902 | 5.62 | TIGRE 7.50 | 1.33× |
+| 1024³ cone | CGLS | 0.0686 | 290.16 | ASTRA 365.35 | 1.26× |
+| 1024³ cone | SIRT | 0.1257 | 289.37 | ASTRA, Relaxation 1.75 359.12 | 1.24× |
+| Walnut 1, three orbits | FDK | 0.0867 / 0.0864 | 1.46 | LEAP 3.01 | 2.06× |
+| Walnut 1, three orbits | CGLS | 0.0500 | 58.18 | ASTRA 87.38 | 1.50× |
+| Walnut 1, three orbits | SIRT | 0.1238 | 206.87 | ASTRA, Relaxation 1.75 194.77 | 0.94× |
+| 512 × 512 × 128 laminography | CGLS | 0.3203 | 11.50 | ASTRA 15.32 | 1.33× |
+| 512 × 512 × 128 laminography | SIRT | 0.2542 | 179.84 | ASTRA, Relaxation 1.75 171.74 | 0.95× |
+| 1024 × 1024 × 256 laminography | CGLS | 0.3206 | 166.65 | ASTRA 233.93 | 1.40× |
+| 1024 × 1024 × 256 laminography | SIRT | 0.3373 | 352.56 | ASTRA, Relaxation 1.75 565.94 | 1.61× |
 
-All three CGLS solvers reach the same best held-out residual within 0.5% and semi-converge past it. Because ASTRA's backprojector is approximate, its fitted residual rises after 226 updates and its phantom error quadruples by 1,280. TIGRE stops early after detecting divergence.
+A ≤ time means the first measured iteration budget already reached the target. An exact ranking is unavailable when an earlier crossing could change the winner. TIGRE’s and ASTRA’s SIRT were timed both at their default relaxation of 1 and at 1.75, TomoJAX’s default for plain SIRT. LEAP uses fixed relaxation of 0.9. At 512³, the first FDK call took 3.49 s in TomoJAX and 0.87 s in TIGRE. LEAP had the lowest warm FDK reconstruction error (0.123), compared with 0.143 for TomoJAX and TIGRE.
 
-Warm FDK on one walnut orbit takes 1.02 s in TomoJAX versus 1.71 s in ASTRA at matched error (0.091). On a 1024³ scan, FDK from host memory back to host memory takes 8.0 s warm versus 20.3 s in ASTRA and 30.7 s in TIGRE. Twelve iterations of accelerated nonnegative SIRT beat 24 iterations in ASTRA and TIGRE at equal or lower residual across four real scans.
+### TV regularization
 
-![Warm SIRT times of TomoJAX, ASTRA and TIGRE on the walnut with one and three orbits, the Nikon seeds and the Zeiss HDtomo scan, each with its common-projector residual.](images/sirt-times.png)
+The 512³ cone comparison swept the TV weight separately in each library’s units. The cone FISTA comparison includes a GPU projector and CPU TV proximal step for CIL, whose packaged GPU regularizer requires a newer glibc than the Diamond nodes provide.
 
-- **Per-iteration cost against ASTRA:** on the three-orbit walnut on one Blackwell card, a CGLS or SIRT iteration takes 1.30 s in TomoJAX and 1.28 s in ASTRA, whose backprojector is approximate. A 16-subset sweep takes 1.39 s for OS-SART and 1.34 s for OSEM in TomoJAX, against 2.10 s and 1.83 s in ASTRA with its column norms held on the GPU. With `exterior="zero"`, ten CGLS iterations from FDK finish in 15.6 s against ASTRA's 15.9 s; the default cylinder exterior adds 4.5 s to the first solve of a scan and 2.2 s to each later solve of the same pixels, which reuses its fit, and its OSEM update backprojects two images per subset.
-- **Over-resolved detectors:** on one unbinned walnut orbit, a CGLS iteration takes 1.39 s in TomoJAX and 1.15 s in ASTRA on a 501³ grid, and 3.47 s and 3.37 s on a 1001³ grid. 2×2 binning (`scan.binned(2)`) preserves NNLS accuracy and speeds up TomoJAX 3.5×.
-- **512³ and 1024³ cone scans on one 32 GB V100S:** warm host-to-host FDK takes 0.61–0.65 s at 512³, 5.66 s at 1024³ (against TIGRE's 7.54 s), and 1.41 s on the walnut (against LEAP's 2.98 s). Twenty CGLS iterations stay on the GPU at 1024³ in 298.5 s (against ASTRA's 364.8 s) and take 18.88 s at 512³ (against ASTRA's 23.32 s). Fifty plain SIRT iterations keep projections on the GPU at 1024³ and finish in 747.3 s at 18.2 GB peak VRAM (matching ASTRA's 0.101 error in 854.7 s; TIGRE reaches 0.170 in 782 s).
+TomoJAX reached 0.0164 relative error in 116.9 s at 100 iterations. CIL reached 0.0241 relative error in 2086.9 s at 50 iterations. TIGRE reached 0.1784 relative error in 765.6 s at 100 iterations.
 
-### TV regularization and laminography
+At the same tuned weight, TIGRE reached its lowest sampled error of 0.0639 after 25 iterations in 399.4 s.
 
-Tested on a noisy 128³ parallel phantom (50 iterations, RTX 4070 Laptop GPU) and simulated laminography scans with independent fine-mesh truths.
+### Held-out projections on a DIAD scan
 
-TomoJAX FISTA-TV reaches 0.075 relative L2 error in 0.32 s warm. TIGRE FISTA reaches 0.10 in 9.1 s.
-
-In laminography, automatic nonnegative FISTA-TV cuts FBP's measured-band error roughly in half (0.17 to 0.074 on rock). It also lowers missing-cone error from 0.32 to 0.18.
-
-On detector row 1080 of DIAD scan 52567, default SPDHG-TV and FISTA-TV predicted 192 withheld views with nearly equal error. The ratio of their mean squared errors (SPDHG/FISTA) was 1.000 with 1,000 training views and 0.999 with 7,000. On one RTX PRO 6000 Blackwell, SPDHG-TV and FISTA-TV took 6.81 s and 8.45 s for 1,000 views, and 18.79 s and 64.18 s for all 8,000. Times are medians of three warm solves and exclude reading the data and fitting the shared exterior.
+In an earlier SPDHG study on detector row 1080 of DIAD scan 52567, default SPDHG-TV and FISTA-TV predicted 192 withheld views with nearly equal error. The ratio of their mean squared errors (SPDHG/FISTA) was 1.000 with 1,000 training views and 0.999 with 7,000. On one RTX PRO 6000 Blackwell, SPDHG-TV and FISTA-TV took 6.81 s and 8.45 s for 1,000 views, and 18.79 s and 64.18 s for all 8,000. Times are medians of three warm solves and exclude reading the data and fitting the shared exterior.
 
 ## Scaling and memory
 
 ### Raw file to flushed volume on several GPUs
 
-K11-52544 has 8,000 views. Reconstructing the full volume reads 88.47 GB of sample counts and writes 56.62 GB of float32 voxels. The central 256 detector rows read 10.49 GB and write 6.71 GB. Both methods also read the flat and dark exposures, fit the default view-based flat weights and use cylinder continuation.
+The full volume reads 88.47 GB of sample counts and writes 56.62 GB. The central 256 rows read 10.49 GB and write 6.71 GB. The table shows calibrated TomoJAX runs under the primary all-library jobs, with the largest sampled GPU and host memory across the four setups and three repeats.
 
-The table gives medians in seconds over three fresh launches on exclusive 40-core nodes, with one process using all the listed GPUs.
-
-| Region, method and output | 1 V100S | 4 V100S | 1 Blackwell | 8 Blackwell |
-| --- | ---: | ---: | ---: | ---: |
-| Full, Fourier, `-o volume.nxs` | 47.14 | 35.35 | 21.71 | 24.35 |
-| Full, Fourier, `out=` memmap | 46.18 | 43.50 | 20.15 | 22.48 |
-| Full, FBP, `-o volume.nxs` | 207.5 | 66.56 | 61.11 | 26.09 |
-| Full, FBP, `out=` memmap | 203.6 | 60.77 | 58.33 | 24.01 |
-| 256 rows, Fourier, `-o volume.nxs` | 17.67 | 17.52 | 9.66 | 12.99 |
-| 256 rows, Fourier, `out=` memmap | 12.22 | 11.85 | 8.04 | 9.83 |
-| 256 rows, FBP, `-o volume.nxs` | 35.99 | 21.26 | 14.33 | 15.32 |
-| 256 rows, FBP, `out=` memmap | 30.61 | 15.23 | 11.12 | 10.88 |
-
-Through the command line, full-volume FBP runs 3.1 times faster on four V100S than on one and 2.3 times faster on eight Blackwell cards than on one. Fourier gains less from more GPUs because reading the counts and writing the volume dominate it. On four V100S the command line's NeXus writes bring it from 47.14 to 35.35 s, while writes into the memory-mapped `out=` file run at 1.7 GiB/s against 6.4 GiB/s for an unmapped file and hold it at 43.50 s. On Blackwell, Fourier takes slightly longer on eight cards than on one.
-
-The command-line rows in the table above included a 6.0 s whole-detector calibration on V100S. Recording corrections after reconstructing and skipping alignment imports calibrates a band only on its own rows: a 256-row Fourier band saved as NeXus takes 11.79 s on one V100S (against 11.29 s through `out=`) and 8.51 s on one Blackwell (against 7.73 s through `out=`), and full-volume Fourier on four V100S takes 31.46 s. Full volumes used 25–30 GiB of host RAM and bands 11–16 GiB; each GPU held at most 8.6 GiB for FBP and 6.7 GiB for Fourier.
+| Region and method | 1 V100S (s) | 4 V100S (s) | 1 Blackwell (s) | 8 Blackwell (s) | Max GPU / host (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full, Fourier | 52.87 | 46.33 | 17.65 | 20.28 | 8.7 / 29.5 |
+| Full, Fourier (ramp) | 55.65 | 48.60 | 18.71 | 19.44 | 8.2 / 29.5 |
+| Full, FBP | 212.6 | 64.42 | 64.54 | 25.10 | 8.6 / 29.6 |
+| 256 rows, Fourier | 20.70 | 12.98 | 6.23 | 7.85 | 6.7 / 15.4 |
+| 256 rows, Fourier (ramp) | 12.49 | 12.57 | 5.96 | 7.77 | 6.7 / 15.4 |
+| 256 rows, FBP | 34.40 | 17.45 | 12.48 | 9.31 | 8.6 / 15.9 |
 
 ### Multiple GPUs
 
-Warm scaling with `devices=` on Diamond `k11-52567` (64 × 2,560 × 2,560, 50 iterations, PCIe V100S) and binned Walnut 1 (501³, 20 iterations, NVLink H100).
+An earlier scaling study measured warm scaling with `devices=` on Diamond `k11-52567` (64 × 2,560 × 2,560, 50 iterations, PCIe V100S) and binned Walnut 1 (501³, 20 iterations, NVLink H100).
 
 | Scan, method, and interconnect | 1 GPU (s) | 2 GPUs (speedup) | 4 GPUs (speedup) |
 | --- | ---: | ---: | ---: |
@@ -117,7 +137,7 @@ Volumes larger than GPU memory are reconstructed in slabs and streamed to host m
 
 | Scan and workflow | Hardware | Time | Peak GPU / host RAM |
 | --- | --- | ---: | ---: |
-| DIAD `k11-52544` Fourier written by `tomojax reconstruct` (56.6 GB) | 1 Blackwell / 1 V100S | 21.71 s / 47.14 s | 6.5 / 25.2 GiB (Blackwell) |
+| DIAD `k11-52544` Fourier, calibrated `out=` memmap (56.6 GB) | 1 Blackwell / 1 V100S | 17.65 s / 52.87 s | 8.6 / 25.4 GiB (Blackwell) |
 | Diamond I12, SIRT in slabs written to disk (56.6 GB) | RTX 4070 Laptop (8 GB) | 1436 s | 1.41 GB / 3.7 GB |
 | Zeiss CuO2, FDK in slabs written to disk (31 GiB) | RTX 4070 Laptop (8 GB) | 1054 s | 4.39 GiB / 14.2 GB |
 | 1024³ laminography, FBP in two slabs (4.3 GB) | RTX 4070 Laptop (8 GB) | 37 s | — |
@@ -130,17 +150,19 @@ Checkpointing (`checkpoint=DIR`) a 64-row CGLS run on one V100S adds 1.6% wall t
 
 ### Known-pose twins and real scans
 
-`tj.align` with its default settings on one GPU; times start once the scan is decoded. Native-pitch twins add drift, slips, 0.1° angular jitter, column offsets, and 20,000-photon noise; landmark RMS is in native pixels after removing one rigid gauge.
+These rc20 fits ran on one V100S. Time starts once the scan is decoded. The three twins have known drift, slips, angular jitter, and 20,000-photon noise. Landmark RMS is in native detector pixels after removing one rigid gauge.
 
-| Scan and fit | GPU | Time (s) | Accuracy |
-| --- | --- | ---: | --- |
-| Parallel twin, translations + rotations | V100S | 1488 | 4.0 → 0.93 px RMS |
-| Laminography twin, tilt + translations | Blackwell | 145 | 10 → 0.48 px RMS; tilt 34.50° vs 34.5° |
-| Cone twin, translations + rotations | Blackwell | 139 | 3.7 → 0.62 px RMS |
-| K11 `54013` ruby sphere, center + tilt | V100S | 783 | Within 0.14° and 0.29 px of sphere track |
-| FIPS Walnut 1, 3 orbits, translations | Blackwell | 140 | Heights −0.385, −0.753 mm vs −0.397, −0.794 mm |
+| Scan and fit | Time (s) | Accuracy |
+| --- | ---: | --- |
+| Parallel twin, translations and rotations | 438 | 0.375 px RMS, worst view 1.44 px |
+| Laminography twin, tilt and translations | 733 | 0.466 px RMS, tilt −34.497° for −34.5° truth |
+| Cone twin, translations and rotations | 214 | 0.313 px RMS, worst view 1.43 px |
+| K11 54013 ruby sphere, center and tilt | 569 | 0.116° and 0.234 px from the sphere track |
+| FIPS Walnut 1, three orbits, translations | 292 warm, 313 cold | Heights −0.385 and −0.753 mm against the authors’ −0.397 and −0.794 mm |
 
-On Walnut 1, alignment lowers FDK support error from 0.26 to 0.11, matching the authors' geometry. Across all 42 FIPS walnuts, median orbit-height disagreement is under a fifth of a voxel.
+On a separate translation-only twin (720 views, 256 × 256 pixels), TomoJAX took 36.0 s warm with 0.025 px landmark RMS. TomoPy’s fastest configuration, joint-default on 20 CPU cores, took 302.3 s with 1.89 px RMS. Its lowest RMS over all settings was 1.28 px.
+
+In the earlier 42-walnut study, alignment lowered FDK support error from 0.26 to 0.11, matching the authors' geometry. Across all 42 FIPS walnuts, median orbit-height disagreement is under a fifth of a voxel.
 
 ![Vertical and axial slices of the walnut reconstructed with the published, original, TomoJAX-aligned and corrected geometries](images/walnut_alignment_slices.png)
 
@@ -153,13 +175,37 @@ On Walnut 1, alignment lowers FDK support error from 0.26 to 0.11, matching the 
 
 ### Axial rotation center
 
-Direct `tj.align(scan, fit="center")` on unposed axial parallel half-turns recovers the axis under severe detector defects. Across 80 low-contrast 512-column scans with rings, streaks, and flat drift, its median error was 0.32 px (worst 2.4 px). Seeded joint fitting had 3.3 px median error (19 of 80 within 1 px, against 71 for the direct fit), and opposite-views registration had 104 px. On 120 held-out synthetic scans and 96 crops of real DIAD and I13 scans, the joint fit was further from the axis than the direct fit in 106 cases and closer in 22, by at most 1.2 px. On 22 real DIAD specimen bands, direct centering agreed with opposite-views registration to 0.020 px median.
+The held-out set contains 120 synthetic scans with a planted axis and 96 seeded crops of real scans. A crop tests whether the estimated axis moves by the known amount. On the 22 DIAD bands the uncropped reference comes from opposite views. The table compares the default TomoJAX center fit with the fastest other search on the same set. All methods received corrected data.
 
-On a corrected synthetic scan the size of a DIAD scan (8,000 views of 2,160 × 2,560 pixels, `bench/synthetic_scan.py`), the fit takes 3.5 s in a fresh process and 1.3 s after the first, on a node with one V100S and 10 cores. Correcting that scan from its raw file first takes 110 s.
+| Set | Fits | TomoJAX median error (px), time (s) | Fastest other median error (px), time (s) | Within 1 px, TomoJAX / other |
+| --- | ---: | --- | --- | ---: |
+| Held-out synthetic scans | 120 | 0.029, 0.30 | Algotom default, ten cores 193.258, 0.82 | 119 / 9 |
+| Held-out real crops | 96 | 0.031, 0.57 | Algotom default, ten cores 61.875, 19.25 | 95 / 32 |
+| Stress suite, detector defects | 80 | 0.317, 0.09 | Algotom default 74.589, 0.20 | 71 / 3 |
+| Stress suite, clean | 80 | 0.009, 0.08 | Algotom default 85.434, 0.20 | 80 / 18 |
+| DIAD uncropped vs opposite views | 22 | 0.019, 2.88 | Algotom default 0.258, 20.99 | 22 / 19 |
+| DIAD cropped | 44 | 0.012, 0.95 | Algotom default 0.250, 19.47 | 44 / 41 |
 
-- **Limits:** smooth, nearly stationary objects with defects reached 3.3 px error, spoiled-flat setup scans missed ±120 px crops by up to 11 px, and dark bands return arbitrary offsets.
+The joint center fit was within one pixel on 106/120 synthetic scans and 63/96 real crops. On `analytic-09` it missed the planted center by 54.69 px. The direct fit missed by 0.008 px.
+
+On I13 159815 the full-height fit gave +119.20 px from the detector midpoint, compared with +120.0 px in the beamline’s Savu record.
+
+### PyTorch bridge
+
+The projection loss and gradient stayed on one V100S. The timings are medians after warm-up over three measurements of five calls each.
+
+| Geometry and grid | Views | PyTorch autograd (ms) | JAX autodiff (ms) | Relative gradient difference |
+| --- | ---: | ---: | ---: | ---: |
+| Parallel, 256 × 256 × 256 | 256 | 20.9 | 17.3 | 3.3e-07 |
+| Parallel, 512 × 512 × 512 | 512 | 278.7 | 256.4 | 1.5e-07 |
+| Lamino, 64 × 256 × 256 | 384 | 36.2 | 33.4 | 5.2e-07 |
+| Lamino, 128 × 512 × 512 | 768 | 504.8 | 472.0 | 7.3e-07 |
+| Cone, 256 × 256 × 256 | 256 | 57.9 | 59.5 | 7.2e-08 |
+| Cone, 512 × 512 × 512 | 512 | 860.0 | 891.2 | 9.1e-08 |
 
 ## Automatic corrections
+
+The following measurements come from the separate correction studies.
 
 | Correction | Measured effect | Cost and limit |
 | --- | --- | --- |

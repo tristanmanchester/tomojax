@@ -2,11 +2,12 @@
 
     uv run python examples/gallery/speed_comparison.py docs/images/speed-comparison.png
 
-Each cell summarizes three worker launches in the mode with the lowest median
-for that method and configuration. TomoJAX runs as one process on all GPUs and
-writes with ``tomojax reconstruct scan.nxs -o volume.nxs``. The clock includes
-the final output flush and excludes input warm-up and one-time conversion.
-TomoPy used 40 CPU cores.
+Each point is the median of three fresh launches with 40 CPU cores on the same
+node shared with a TomoJAX configuration in its trial. Times include the final flush. Libraries
+using a row-chunked copy needed 96.0 s of one-time input preparation. The
+calibrated TomoJAX runs used a NumPy output memmap. Source: the rc20 evidence
+repository, results/2026-12-08/rc20. The chart takes the fastest complete
+configuration of each method and shows the range of its three launches.
 """
 
 from __future__ import annotations
@@ -30,56 +31,92 @@ BLUE, GRAY = "#2a78d6", "#52514e"
 # per node type.
 FOURIER = {
     "TomoJAX Fourier": (
-        (44.57, 47.14, 56.37), (34.78, 35.35, 36.33),
-        (21.13, 21.71, 23.09), (24.05, 24.35, 24.43),
+        (49.87, 50.94, 53.47), (45.25, 45.95, 50.86),
+        (17.47, 17.59, 18.88), (19.24, 19.28, 19.63),
+    ),
+    "TomoJAX Fourier (ramp)": (
+        (51.70, 52.70, 56.03), (44.61, 47.20, 49.35),
+        (17.90, 18.09, 19.12), (19.21, 19.44, 19.86),
+    ),
+    "TomoJAX Shepp-Logan": (
+        (52.38, 55.91, 57.40), (46.48, 46.66, 48.33),
+        (17.99, 18.12, 18.30), (19.00, 19.44, 19.47),
     ),
     "tomocupy fourierrec": (
-        (108.06, 109.79, 118.28), (65.27, 66.35, 67.35),
-        (69.61, 69.71, 69.75), (44.99, 45.82, 46.39),
+        (103.57, 103.87, 105.82), (49.70, 50.71, 52.44),
+        (64.61, 64.94, 65.22), (39.19, 39.34, 39.35),
+    ),
+    "tomocupy Parzen": (
+        (101.56, 101.57, 103.51), (50.22, 50.46, 50.72),
+        (66.87, 66.95, 67.10), (37.99, 38.94, 39.48),
     ),
     "httomo LPRec": (
-        (721.59, 722.48, 724.16), (436.13, 461.66, 504.96),
-        (197.59, 198.54, 199.80), (153.78, 153.87, 156.66),
+        (796.61, 799.21, 800.58), (408.29, 409.19, 410.46),
+        (203.50, 205.00, 205.19), (155.91, 157.76, 160.11),
     ),
     "TomoPy gridrec (CPU)": (
-        (372.83, 430.41, 464.66), None,
-        (143.47, 143.87, 144.93), None,
+        (377.84, 378.74, 383.53), None,
+        (142.92, 146.90, 148.40), None,
     ),
 }  # fmt: skip
 FBP = {
     "TomoJAX FBP": (
-        (206.95, 207.49, 211.76), (66.02, 66.56, 68.65),
-        (61.00, 61.11, 61.16), (25.84, 26.09, 26.30),
+        (210.89, 212.58, 212.78), (63.43, 64.42, 66.47),
+        (64.30, 64.54, 64.89), (25.01, 25.10, 26.81),
     ),
     "tomocupy linerec": (
-        (713.82, 714.11, 715.82), (187.66, 188.66, 188.79),
-        (186.84, 187.14, 187.30), (45.14, 45.77, 47.13),
+        (686.41, 686.68, 686.79), (184.10, 184.33, 184.49),
+        (177.48, 177.74, 177.81), (40.36, 40.56, 40.95),
     ),
     "TIGRE FBP": (
-        (538.57, 558.34, 635.40), (167.63, 172.34, 175.79),
-        (178.22, 180.50, 180.85), (47.67, 48.91, 51.97),
+        (529.93, 532.64, 562.62), (155.69, 161.19, 165.67),
+        (170.78, 176.21, 176.35), (47.84, 49.06, 50.40),
     ),
     "Nabu FBP": (
-        (559.72, 591.79, 602.50), (175.91, 184.85, 190.04),
-        (179.26, 186.84, 191.20), (69.17, 71.49, 72.16),
+        (502.77, 503.17, 580.15), (170.25, 178.90, 182.37),
+        (182.30, 185.33, 190.32), (68.98, 70.64, 70.97),
+    ),
+    "Nabu HBP": (
+        (301.80, 304.78, 344.85), (119.31, 119.74, 120.99),
+        (131.42, 132.58, 133.39), (63.78, 63.99, 65.32),
     ),
     "ASTRA FBP": (
-        (747.91, 768.64, 788.81), (199.37, 199.59, 200.22),
-        (179.38, 182.04, 186.80), (44.90, 46.21, 46.22),
+        (714.95, 715.36, 718.12), (195.96, 197.55, 198.37),
+        (173.49, 175.38, 177.15), (42.51, 44.23, 44.57),
     ),
     "LEAP FBP": (
-        (719.15, 753.28, 791.64), (197.11, 198.18, 209.99),
-        (220.85, 227.70, 262.19), (49.77, 51.28, 51.38),
+        (702.53, 703.54, 709.72), (188.00, 193.94, 196.16),
+        (217.50, 217.70, 219.35), (48.20, 48.40, 48.69),
     ),
     "httomo FBP": (
-        (1168.36, 1170.10, 1170.70), (578.96, 586.80, 648.50),
-        (322.24, 322.52, 324.90), (132.42, 132.49, 133.76),
+        (1221.68, 1245.98, 1314.58), (520.50, 522.39, 524.60),
+        (327.16, 329.18, 329.40), (135.90, 136.63, 137.45),
     ),
     "CIL FBP": (
-        (1235.79, 1240.20, 1253.64), (312.83, 320.18, 341.68),
-        (324.12, 360.43, 360.72), (79.57, 80.02, 80.06),
+        (1146.22, 1146.58, 1151.43), (308.24, 308.47, 309.08),
+        (313.98, 314.03, 323.73), (77.15, 78.61, 79.21),
     ),
 }  # fmt: skip
+
+# Relative L2 error and 10-90% edge width (pixels) on the 32-row phantom.
+QUALITY = {
+    "TomoJAX Fourier": (0.1895, 1.25),
+    "TomoJAX Fourier (ramp)": (0.1269, 1.50),
+    "TomoJAX Shepp-Logan": (0.1058, 2.00),
+    "TomoJAX FBP": (0.1290, 1.50),
+    "tomocupy fourierrec": (0.1886, 1.25),
+    "tomocupy Parzen": (0.0444, 5.75),
+    "tomocupy linerec": (0.1289, 1.50),
+    "TomoPy gridrec (CPU)": (0.2192, 1.25),
+    "httomo LPRec": (0.1887, 1.25),
+    "httomo FBP": (0.2360, 1.75),
+    "ASTRA FBP": (0.1289, 1.50),
+    "TIGRE FBP": (0.1289, 1.50),
+    "LEAP FBP": (0.1047, 1.75),
+    "CIL FBP": (0.1323, 1.50),
+    "Nabu FBP": (0.1291, 1.50),
+    "Nabu HBP": (0.1114, 1.75),
+}
 
 
 def main() -> None:
@@ -87,15 +124,21 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     style()
-    fig, axes = plt.subplots(2, 2, figsize=(5.3, 8.35), sharey=True)
-    fig.subplots_adjust(left=0.32, right=0.997, bottom=0.055, top=0.83, wspace=0.14, hspace=0.29)
-    fig.text(0.006, 0.98, "Diamond K11 scan 52544", va="top", size=14, weight="bold")
+    fig, axes = plt.subplots(2, 2, figsize=(8.4, 10.1), sharey=True)
+    fig.subplots_adjust(left=0.46, right=0.997, bottom=0.055, top=0.83, wspace=0.14, hspace=0.29)
+    fig.text(0.006, 0.98, "Diamond K11 scan 52544 · rc20", va="top", size=14, weight="bold")
     fig.text(0.006, 0.943, "Full volume · 2160 \u00d7 2560 \u00d7 2560 voxels", va="top", size=11)
-    fig.text(0.006, 0.913, "Seconds from launch to last output written", va="top", size=11)
+    fig.text(
+        0.006,
+        0.913,
+        "Elapsed seconds on K11 · relative L2 and edge width on a matched phantom",
+        va="top",
+        size=11,
+    )
     fig.text(
         0.006,
         0.882,
-        "Fastest mode · dots are medians, whiskers span three runs",
+        "Best settings per method · range of three launches · row-chunked inputs add 96 s once",
         va="top",
         color=GRAY,
     )
@@ -116,7 +159,7 @@ def main() -> None:
         for family, methods in (("Fourier-type", FOURIER), ("Filtered backprojection", FBP)):
             if index % 2 == 0:
                 ax.text(
-                    -0.03,
+                    -0.65,
                     y,
                     family,
                     transform=ax.get_yaxis_transform(),
@@ -125,13 +168,24 @@ def main() -> None:
                     fontsize=9,
                     weight="bold",
                 )
+                if family == "Fourier-type":
+                    for x, label in ((-0.37, "Rel. L2"), (-0.04, "Edge (px)")):
+                        ax.text(
+                            x,
+                            y,
+                            label,
+                            transform=ax.get_yaxis_transform(),
+                            ha="right",
+                            va="center",
+                            size=8,
+                        )
             ax.axhline(y, color="0.77", lw=0.75)
             for method, measurements in methods.items():
                 y += 1
                 color = BLUE if method.startswith("TomoJAX") else GRAY
                 if index % 2 == 0:
                     ax.text(
-                        -0.03,
+                        -0.65,
                         y,
                         method,
                         transform=ax.get_yaxis_transform(),
@@ -140,6 +194,18 @@ def main() -> None:
                         fontsize=10,
                         color=color,
                     )
+                    if method in QUALITY:
+                        error, edge = QUALITY[method]
+                        for x, label in ((-0.37, f"{error:.3f}"), (-0.04, f"{edge:.2f}")):
+                            ax.text(
+                                x,
+                                y,
+                                label,
+                                transform=ax.get_yaxis_transform(),
+                                ha="right",
+                                va="center",
+                                size=9,
+                            )
                 cell = measurements[index]
                 if cell is None:
                     continue

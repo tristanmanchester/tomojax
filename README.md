@@ -93,16 +93,16 @@ Build a scan from arrays with `tj.Scan(projections, geometry)` and simulate proj
 
 ## Benchmarks
 
-| Library | 1 V100S (s) | 4 V100S (s) | 1 Blackwell (s) | 8 Blackwell (s) |
-| --- | ---: | ---: | ---: | ---: |
-| TomoJAX | 47.14 Fourier | 35.35 Fourier | 21.71 Fourier | 24.35 Fourier |
-| tomocupy | 109.8 `fourierrec` | 66.35 `fourierrec` | 69.71 `fourierrec` | 45.77 `linerec` |
-| ASTRA FBP | 768.6 | 199.6 | 182.0 | 46.21 |
-| TIGRE FBP | 558.3 | 172.3 | 180.5 | 48.91 |
-| LEAP FBP | 753.3 | 198.2 | 227.7 | 51.28 |
-| TomoPy `gridrec` (CPU) | 430.4 | — | 143.9 | — |
+TomoJAX 1.0.0rc20 reconstructed Diamond K11 scan 52544 (8,000 views, 56.62 GB output). The table gives median seconds from launch through the final disk flush. Each row compares three interleaved repeats on the same exclusive node, with the fastest competing configuration for that GPU count.
 
-Median seconds of three fresh worker launches reconstructing a full Diamond K11 (DIAD) scan (8,000 views of 2,160 × 2,560 pixels into a 56.62 GB volume) from process startup until the volume is flushed to disk on Tesla V100S 32 GB and RTX PRO 6000 Blackwell 96 GB nodes (40 CPU cores; excludes the 96.0 s one-time input rechunking required by the five comparison libraries above). See [measurements](https://tomojax.dev/measurements/#full-volume-speed-on-a-synchrotron-scan) and the [full-volume speed chart](https://github.com/tristanmanchester/tomojax/blob/main/docs/images/speed-comparison.png) for all nine libraries, repeat ranges, and scaling limits (such as Fourier beyond one Blackwell card).
+| GPUs | Fastest other (s) | Paired TomoJAX (s) | Other / TomoJAX at comparable quality |
+| --- | --- | --- | ---: |
+| 1 × V100S | tomocupy fourierrec (Parzen) 101.6 | TomoJAX Fourier 50.94 | Different quality |
+| 4 × V100S | tomocupy fourierrec (Parzen) 50.46 | TomoJAX Fourier 45.95 | Different quality |
+| 1 × Blackwell | tomocupy fourierrec 64.94 | TomoJAX Fourier 17.96 | 3.62× |
+| 8 × Blackwell | tomocupy fourierrec (Parzen) 38.94 | TomoJAX Fourier 19.28 | Different quality |
+
+The Parzen window reduced phantom noise and broadened the edge to 5.75 px, compared with 1.25 px for TomoJAX Fourier. The last column gives a ratio only where a paired TomoJAX run met the error, noise, edge-width and contrast criteria. At comparable phantom quality, tomocupy fourierrec was the fastest other method for the full scan. Its time divided by TomoJAX’s was 2.04×, 1.10×, 3.62× and 2.04× in GPU order above. TomoJAX and httomo read the beamline layout directly. The other libraries used a row-chunked copy that cost 96.0 s to prepare once. The measurement report includes 256-row bands, additional tomocupy settings, and reconstruction error and edge resolution for each method. [Measurements](https://tomojax.dev/measurements/#full-volume-speed-on-a-synchrotron-scan) · [Full-volume chart](https://github.com/tristanmanchester/tomojax/blob/main/docs/images/speed-comparison.png)
 
 Volumes larger than GPU memory stream automatically in slabs: SIRT of a whole Diamond I12 scan (1801 views of 2160 × 2560 pixels into a 56.6 GB volume) ran on an 8 GB laptop GPU using 1.4 GB of VRAM at 1.13× the per-voxel time of an in-core scan ([large scans](https://tomojax.dev/large-scans/)).
 
