@@ -48,6 +48,10 @@ The settings trials also tested larger tomocupy chunks, its LPRec algorithm and 
 
 At comparable phantom quality, tomocupy fourierrec was the fastest other method for the full scan. Its time divided by TomoJAX’s was 2.04×, 1.10×, 3.62× and 2.04× on one and four V100S and one and eight Blackwell GPUs, respectively.
 
+![The same K11 crop reconstructed with TomoJAX Fourier, tomocupy fourierrec and tomocupy Parzen. Under the crops, full-volume timings and measured phantom edge profiles show how Parzen broadens the edge.](images/k11-speed-quality.png)
+
+On one V100S, TomoJAX Fourier and tomocupy fourierrec took 50.9 and 103.9 s for the full scan. Both resolved the phantom edge in 1.25 px. Tomocupy’s Parzen filter took 101.6 s and broadened the edge to 5.75 px while reducing relative noise from 0.196 to 0.022. The crops show the same 192 × 192 pixels of real detector row 1080, divided by each crop’s mean and displayed with a common gray window. The points and lines show medians and ranges from three launches in the same job. [Print figure, caption and plot inputs](https://github.com/tristanmanchester/tomojax-diamond/blob/5fcdefb/paper/figures/README.md#k11-throughput-and-sharpness)
+
 ## Reconstruction accuracy
 
 ### Fourier inverse and filtered backprojection
@@ -90,6 +94,10 @@ All rows below used one V100S. FDK times are warm, from host data to a host volu
 | 1024 × 1024 × 256 laminography | SIRT | 0.3373 | 352.56 | ASTRA, Relaxation 1.75 565.94 | 1.61× |
 
 TIGRE's and ASTRA's SIRT were timed both at their default relaxation of 1 and at 1.75, TomoJAX's default for plain SIRT. LEAP uses fixed relaxation of 0.9. At 512³, the first (cold) FDK call took 3.49 s in TomoJAX and 0.87 s in TIGRE. LEAP had the lowest warm FDK reconstruction error (0.123), compared with 0.143 for TomoJAX and TIGRE.
+
+![First and repeat FDK calls on one V100S for two synthetic cones and Walnut 1. TomoJAX takes longer on the first call and less time on repeat calls in all three comparisons.](images/fdk-first-repeat.png)
+
+For a single reconstruction in a fresh process, use the first-call bars. For repeated calls in that process, use the repeat-call medians. On Walnut 1, for example, TomoJAX took 4.49 s on the first call and 1.46 s on repeat calls. LEAP took 3.12 and 3.01 s, respectively, at a similar error against the published reference. [Print figure, caption and per-call sources](https://github.com/tristanmanchester/tomojax-diamond/blob/5fcdefb/paper/figures/README.md#first-and-repeat-fdk-calls)
 
 ![Walnut SIRT error against the authors’ AGD reference versus elapsed seconds. At error 0.1238, ASTRA at relaxation 1.75 crosses before TomoJAX.](images/equal-error-sirt-walnut.png)
 
