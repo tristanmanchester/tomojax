@@ -29,12 +29,28 @@ functions in `tomojax.recon` directly (`cgls`, `cgls_multires`, `fista`, `fbp_ho
 `fdk_host`, `fourier`, and the others) does not expose `checkpoint=`. See
 [Resume a run after a kill](../../../docs/large-scans.md#resume-a-run-after-a-kill).
 
+## Stopping rules across iterative solvers
+
+| Solver | Default when budget is omitted | Fixed-budget or manual control |
+| --- | --- | --- |
+| `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`), cap 200 updates | Pass explicit `tv_weight` or `tolerance=0` to disable noise-score stopping (`iterations=N` alone sets a ceiling while keeping noise-score stopping active when `tv_weight` and `tolerance` are `None`) |
+| `cgls` | Held-out stop on two halves of the views (at least 2 views, unpenalized, `tolerance=None`), cap 50 updates per half; numerical checks also apply | Pass `iterations=N`, explicit `tolerance` (including `0.0`), or positive `absolute_tolerance` / `damping` / `gradient_damping` |
+| `sirt` (`subsets=1`) | Projection-discrepancy stop, cap 50 sweeps; momentum on unless `relaxation` is set above 1 | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
+| `sirt` (`subsets > 1`) | Fixed budget of 50 sweeps (no momentum) | Pass `iterations=N` |
+| `mlem` | Fixed budget of 50 sweeps | Pass `iterations=N` |
+| `spdhg` | One block per update, with ceil(600 × √B) updates for B blocks | Pass `iterations=N` |
+| `cgls_multires` | Explicit per-level budgets (`iterations_per_level=(32, 16)`), numerical stopping per level | Pass `iterations_per_level=(...)` and `config=CGLSConfig(tolerance=...)` |
+
+## Data terms
+
 CGLS, FISTA and SPDHG default to `data_term="absolute"`, fitting the line integrals after the configured exterior correction.
 `data_term="per_view_contrast"` profiles one constant per complete detector view in the
 residual, not just in the input data; the projector and its exact transpose are
 unchanged. Absolute background density is then not recoverable. This option is
 explicit: no geometry or reconstruction method silently selects it. Profiling
 can lose genuine broad density even for a contained object.
+
+## FISTA weights and stopping
 
 FISTA's `tv_weight` is dimensionless. An explicit value's effective weight for
 the summed data loss is `alpha * s * W * dV / (L * h)`: `s` is the global
@@ -86,6 +102,8 @@ when the budget was exhausted), and `termination` (`"noise_score"`,
 `"objective_tolerance"`, or `"iteration_limit"`). The expert array solver can replay an automatic run with
 `resolved_tv_weight` and `effective_iterations`.
 
+### Depth bands for laminography and parallel scans
+
 On a complete circular laminography orbit, default FISTA-TV models the coarse
 attenuation along each oblique ray, then solves for native-resolution structure
 in the requested depth bands. Each native-resolution band extends sideways by
@@ -121,6 +139,8 @@ explicit weight with objective-tolerance stopping, per-view contrast, posed
 views, rolled detectors, nonmatching axial grids, cone beam and laminography
 solve on the full grid before selecting planes.
 
+## CGLS held-out stopping
+
 Unpenalized least-squares solvers have no image-space regularizer: running them
 for hundreds of updates continues to lower the fitted projection residual while
 amplifying measurement noise and discretization error, so where they stop acts
@@ -140,6 +160,8 @@ counts the updates of both halves, and `info["halves"]` holds each half's record
 A single-view scan takes the all-view numerical path even with every default.
 
 ![Even and odd CGLS training views, the monitored subset of each opposite half, and the final average of the two independently stopped volumes.](../../../docs/images/cgls-halves.svg)
+
+## SIRT stopping and acceleration
 
 With no iteration budget, full-data SIRT stops when the projection residual RMS
 reaches an estimated discrepancy, capped at 50 sweeps. The discrepancy estimate
@@ -195,18 +217,6 @@ the median across bands, so a single global budget/weight does not reproduce
 bands that stopped with different counts or weights; `slab_stopping` records
 each band).
 
-### Stopping rules across iterative solvers
-
-| Solver | Default when budget is omitted | Fixed-budget or manual control |
-| --- | --- | --- |
-| `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`), cap 200 updates | Pass explicit `tv_weight` or `tolerance=0` to disable noise-score stopping (`iterations=N` alone sets a ceiling while keeping noise-score stopping active when `tv_weight` and `tolerance` are `None`) |
-| `cgls` | Held-out stop on two halves of the views (at least 2 views, unpenalized, `tolerance=None`), cap 50 updates per half; numerical checks also apply | Pass `iterations=N`, explicit `tolerance` (including `0.0`), or positive `absolute_tolerance` / `damping` / `gradient_damping` |
-| `sirt` (`subsets=1`) | Projection-discrepancy stop, cap 50 sweeps; momentum on unless `relaxation` is set above 1 | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
-| `sirt` (`subsets > 1`) | Fixed budget of 50 sweeps (no momentum) | Pass `iterations=N` |
-| `mlem` | Fixed budget of 50 sweeps | Pass `iterations=N` |
-| `spdhg` | One block per update, with ceil(600 × √B) updates for B blocks | Pass `iterations=N` |
-| `cgls_multires` | Explicit per-level budgets (`iterations_per_level=(32, 16)`), numerical stopping per level | Pass `iterations_per_level=(...)` and `config=CGLSConfig(tolerance=...)` |
-
 ![The central slice of FIPS walnut 1 and an enlarged region, reconstructed by FDK, CGLS, plain SIRT and the default SIRT with momentum, each after 50 updates. Plain SIRT is still blurred; SIRT with momentum is as sharp as CGLS and FDK.](../../../docs/images/sirt-momentum.png)
 
 FIPS walnut 1 (Der Sarkissian et al. 2019, Zenodo 2686726): all 1200 views of the middle
@@ -243,6 +253,8 @@ inside `jax.jit` and autodiff traces; eager calls fall back to bands or
 in-place kernels when the compiled program's working memory does not fit).
 Host-slab solvers and CPU execution use public storage;
 the private layout is not a user option or a different reconstruction model.
+
+## Truncated scans and exterior attenuation
 
 All reconstruction method configs accept
 `exterior="cylinder"` (default) or `exterior="zero"` to select the model beyond
@@ -302,6 +314,8 @@ of the measurements, `data_model` records `"continued_exterior"` or
 `"measured"`, and `background_treatment` records `"subtracted"`,
 `"additive_poisson"`, or `"none"`.
 
+## Filtered backprojection and FDK
+
 Direct FBP pads, filters and backprojects one view batch at a time. On a rolled
 detector, FBP and FDK filter along physical horizontal detector lines (quarter
 turns permute rows and columns with no interpolation; other roll angles use
@@ -352,6 +366,8 @@ Input and output must not overlap, including separate mappings of the same file.
 Completed slabs are written immediately, so a later exception can leave partial
 output. Callers own memmap flushing. Device workspace and runtime caches remain
 additional costs; batch dimensions are not a hard process-memory cap.
+
+## Fourier inversion
 
 `fourier` (`tj.reconstruct(scan, "fourier")`, and the automatic choice for
 well-sampled axial half-turn and full-turn scans with angles recorded directly
@@ -426,6 +442,8 @@ interpolation can introduce artifacts on sharp or undersampled scans; see
 and [Fourier accuracy](../../../docs/measurements.md#fourier-inverse-and-filtered-backprojection)
 for speed, memory, and agreement with FBP and analytic truth.
 
+## CGLS and multiresolution initialization
+
 `cgls` solves unconstrained least squares with a matched discrete adjoint and
 optional scalar damping and quadratic smoothness. It supports JAX and CUDA execution. Iteration
 budgets are dynamic, so changing the budget reuses compiled code. Use FISTA or
@@ -496,6 +514,8 @@ noisy data. The default schedule is not an automatic image-quality criterion.
 Each new level shape can require compilation. A numerical breakdown at any
 level raises `FloatingPointError`.
 
+## CUDA FISTA storage
+
 CUDA Joseph `fista` uses host slabs automatically when resident state
 would exceed device memory; its `out=` argument explicitly selects host output.
 The host route supports ordinary TV and box constraints without a support mask.
@@ -506,6 +526,8 @@ when their aggregate exceeds half of available host RAM. The output owns its
 file until released. Projections and a haloed TV tile still need device space;
 the exact halo grows with `tv_prox_iterations`. Host execution is not a
 differentiable layer.
+
+## Projector interpolation
 
 Every solver projects with one model: bilinear voxel-center plane integration
 (Joseph) for parallel beams and laminography, with CUDA kernels on CUDA, and
@@ -527,6 +549,8 @@ also applies at every level
 of `cgls_multires`, with its value retained in each level's diagnostics.
 
 
+## CGLS residual checks
+
 `normal_residual_is_recomputed` distinguishes directly evaluated diagnostics
 from the recursively updated norm at an iteration limit. `residual_recomputations`
 counts additional checks beyond initialization. Small global updates trigger
@@ -546,6 +570,8 @@ periodic check resumes the 16-update cadence so long runs keep a steady cost per
 update. The componentwise cancellation test and requested convergence tolerance
 remain unchanged; a precision-limited result is still reported as
 `roundoff_limit`.
+
+## Cone-beam slab reconstruction
 
 Cone-beam CGLS, SIRT and MLEM switch to slab sweeps when the solver's working
 set would not fit on the device, or when `out=` is given. Each z slab of the
@@ -583,6 +609,8 @@ device even for one-plane slabs, the solve raises `MemoryError` and more SIRT
 subsets reduce it. `info` records `slices_per_batch` and the bytes moved to
 and from the device.
 
+## MLEM and OSEM
+
 `mlem` models nonnegative linear Poisson measurements, not raw transmission
 counts. `MLEMConfig(subsets=1)` is MLEM; larger values give angle-interleaved
 OSEM, with `iterations` counting full passes through the views. OSEM can cycle
@@ -590,8 +618,7 @@ near convergence. The boolean `support` mask fixes excluded voxels to zero;
 initial zeros are absorbing under multiplicative updates. `warm_start=True`
 starts from FBP/FDK clipped to nonnegative values, retaining its zero set.
 
-
-### Parallel and laminographic CGLS beyond device memory
+## Parallel and laminographic CGLS beyond device memory
 
 CUDA linear Joseph solves (single-GPU, multi-GPU, and host-slab CGLS and FISTA)
 use the separable axial CUDA Joseph projector pair on axial parallel scans (with
