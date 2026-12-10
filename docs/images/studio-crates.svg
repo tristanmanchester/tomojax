@@ -1,95 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="340" viewBox="0 0 900 340" role="img" aria-labelledby="title description">
-  <title id="title">Studio Cargo workspace crates and boundaries</title>
-  <desc id="description">The Studio Cargo workspace separates the desktop app (tomojax-studio) and the worker (tomojax-worker) around studio-core. studio-core has no graphics or HDF5 dependencies. tomojax-worker depends on tomojax-io for NPY and HDF5 reads and tomojax-jobs for durable execution, and supervises the Python executor (tomojax serve).</desc>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#326578"/></marker>
-  </defs>
-  <rect width="900" height="340" rx="10" fill="#f6f9fb"/>
-
-  <!-- Left: Desktop app -->
-  <g fill="white" stroke="#bcced4">
-    <rect x="22" y="22" width="276" height="128" rx="9"/>
-  </g>
-  <g font-family="system-ui,sans-serif" fill="#173e50">
-    <text x="40" y="54" font-size="19" font-weight="600">tomojax-studio</text>
-    <text x="40" y="77" font-size="14">Rune UI, wgpu slice and 3D volume</text>
-    <text x="40" y="96" font-size="14">compositor, forms, durable job UI,</text>
-    <text x="40" y="115" font-size="14">imaging cache, askpass helper</text>
-    <text x="40" y="137" font-size="13" fill="#326578">Links Vulkan / platform graphics</text>
-  </g>
-
-  <!-- Center: studio-core -->
-  <g fill="#e6f2f2" stroke="#bcced4">
-    <rect x="22" y="192" width="276" height="126" rx="9"/>
-  </g>
-  <g font-family="system-ui,sans-serif" fill="#173e50">
-    <text x="40" y="224" font-size="19" font-weight="600">studio-core</text>
-    <text x="40" y="247" font-size="14">Projects, manifest, connections,</text>
-    <text x="40" y="266" font-size="14">protocol types, previews, pixel framing,</text>
-    <text x="40" y="285" font-size="14">transfers, state-machine tests</text>
-    <text x="40" y="306" font-size="13" fill="#326578">No Rune, wgpu, winit, or HDF5</text>
-  </g>
-
-  <!-- Right top: tomojax-worker -->
-  <g fill="white" stroke="#bcced4">
-    <rect x="356" y="22" width="276" height="128" rx="9"/>
-  </g>
-  <g font-family="system-ui,sans-serif" fill="#173e50">
-    <text x="374" y="54" font-size="19" font-weight="600">tomojax-worker</text>
-    <text x="374" y="77" font-size="14">Session pipes, request admission,</text>
-    <text x="374" y="96" font-size="14">file transfers, executor supervisor,</text>
-    <text x="374" y="115" font-size="14">and Rust MCP stdio server</text>
-    <text x="374" y="137" font-size="13" fill="#326578">Bundled beside Studio in the wheel</text>
-  </g>
-
-  <!-- Right bottom: tomojax-io and tomojax-jobs -->
-  <g fill="white" stroke="#bcced4">
-    <rect x="356" y="192" width="246" height="126" rx="9"/>
-    <rect x="622" y="192" width="256" height="126" rx="9"/>
-  </g>
-  <g font-family="system-ui,sans-serif" fill="#173e50">
-    <text x="374" y="224" font-size="18" font-weight="600">tomojax-io</text>
-    <text x="374" y="247" font-size="14">Bounded NPY and HDF5 reads,</text>
-    <text x="374" y="266" font-size="14">NeXus metadata, JPEG/zstd/Pco</text>
-    <text x="374" y="285" font-size="14">plane encoders</text>
-    <text x="374" y="306" font-size="13" fill="#326578">Links static HDF5 + zlib-ng</text>
-
-    <text x="640" y="224" font-size="18" font-weight="600">tomojax-jobs</text>
-    <text x="640" y="247" font-size="14">Durable job scripts, locks,</text>
-    <text x="640" y="266" font-size="14">checkpoints, receipts, inline,</text>
-    <text x="640" y="285" font-size="14">process, and Slurm runners</text>
-    <text x="640" y="306" font-size="13" fill="#326578">Survives client disconnects</text>
-  </g>
-
-  <!-- Far right top: Python executor -->
-  <g fill="#e6f2f2" stroke="#bcced4">
-    <rect x="688" y="22" width="190" height="128" rx="9"/>
-  </g>
-  <g font-family="system-ui,sans-serif" fill="#173e50">
-    <text x="706" y="54" font-size="18" font-weight="600">tomojax serve</text>
-    <text x="706" y="78" font-size="14">Python numerical</text>
-    <text x="706" y="97" font-size="14">executor (JAX/CUDA)</text>
-    <text x="706" y="126" font-size="13" fill="#326578">Owns arrays and saves</text>
-  </g>
-
-  <!-- Dependency / IPC arrows -->
-  <g fill="none" stroke="#326578" stroke-width="2" marker-end="url(#arrow)">
-    <!-- studio -> studio-core -->
-    <path d="M160 150V188"/>
-    <!-- worker -> studio-core -->
-    <path d="M402 150L302 222"/>
-    <!-- worker -> tomojax-io -->
-    <path d="M478 150V188"/>
-    <!-- worker -> tomojax-jobs -->
-    <path d="M566 150L694 188"/>
-  </g>
-  <!-- Runtime IPC arrows -->
-  <g fill="none" stroke="#326578" stroke-width="2" stroke-dasharray="5 4" marker-start="url(#arrow)" marker-end="url(#arrow)">
-    <path d="M302 86H352"/>
-    <path d="M636 86H684"/>
-  </g>
-  <g font-family="system-ui,sans-serif" fill="#326578" font-size="12" text-anchor="middle">
-    <text x="327" y="76">SSH/pipe</text>
-    <text x="660" y="76">JSONL</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="310" viewBox="0 0 800 310" role="img" aria-labelledby="title desc">
+<title id="title">Studio runtime and Cargo dependencies</title><desc id="desc">The desktop app and worker link studio-core. The worker also links tomojax-io and tomojax-jobs. IO depends on core and core depends on jobs. Dashed lines connect processes.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="310" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<rect x="14" y="23" width="218" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="26" y="46" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">tomojax-studio</text>
+<text x="26" y="69" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Desktop window and GPU</text>
+<rect x="283" y="23" width="230" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="295" y="46" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">tomojax-worker</text>
+<text x="295" y="69" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">File I/O, sessions and MCP</text>
+<rect x="592" y="23" width="194" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="604" y="46" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">tomojax serve</text>
+<text x="604" y="69" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Python executor</text>
+<path d="M232 53H278" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)" stroke-dasharray="5 4"/>
+<path d="M514 53H586" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)" stroke-dasharray="5 4"/>
+<rect x="14" y="159" width="218" height="61" rx="7" fill="#e6f2f2" stroke="#c4d2d7"/>
+<text x="26" y="182" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">studio-core</text>
+<text x="26" y="205" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Project and protocol types</text>
+<rect x="283" y="159" width="230" height="61" rx="7" fill="#e6f2f2" stroke="#c4d2d7"/>
+<text x="295" y="182" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">tomojax-io</text>
+<text x="295" y="205" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">NPY and HDF5 readers</text>
+<rect x="562" y="159" width="224" height="61" rx="7" fill="#e6f2f2" stroke="#c4d2d7"/>
+<text x="574" y="182" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">tomojax-jobs</text>
+<text x="574" y="205" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Scripts, locks and receipts</text>
+<path d="M122 84V153" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M320 84L208 153" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M396 84V153" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M487 84L596 153" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M283 188H237" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M125 221V246H672V225" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<text x="16" y="277" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Solid arrows point to Cargo dependencies. Dashed arrows connect processes.</text>
+<text x="16" y="298" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Static HDF5 is a build feature. Detached process and Slurm jobs can outlive the client.</text>
+</g>
 </svg>
