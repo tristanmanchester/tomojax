@@ -2,9 +2,9 @@
 
     uv run python examples/gallery/rock_missing_cone.py rock-missing-cone.png
 
-A 0.25 mm thick slab cut from the sandstone core (``bench/phantoms/porous_rock.py``,
+A 0.28 mm thick slab cut from the sandstone core (``bench/phantoms/porous_rock.py``,
 voxelized 1.5 times finer than the grid) is scanned in laminography: 720 views
-over a full turn, the rotation axis tilted 35° from the slab's normal, with
+over a full turn, the slab normal tilted 35° from detector vertical, with
 Poisson noise. No view measures the frequencies in a cone about the axis, so
 FBP elongates every grain along the axis; FISTA-TV with nonnegativity fills
 part of the cone. The figure shows an in-plane slice and a vertical section of

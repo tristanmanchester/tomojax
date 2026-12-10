@@ -4,7 +4,7 @@ An additively manufactured Ti-6Al-4V lattice cylinder
 (``bench/phantoms/lattice_part.py``) is scanned in lab cone beam with a cone
 of about ten degrees at its top and bottom faces. FDK's approximation shows
 there as smeared, darkened horizontal plates; CGLS started from FDK fits the
-cone-beam data exactly and restores them, along with the build defects.
+cone-beam data and reduces these artifacts.
 
     uv run python examples/gallery/lattice_cone.py images/gallery/lattice-cone.png
 """
@@ -46,6 +46,13 @@ def simulate(seed: int = 0) -> tuple[tj.Scan, np.ndarray, dict[str, object]]:
     return tj.Scan(measured.astype(np.float32), geometry), downsample(truth, N), meta
 
 
+def scoring_cylinder(n: int, fov_mm: float) -> np.ndarray:
+    """Voxels in the 5.2 mm radius, 10.4 mm tall cylinder around the build axis."""
+    centers = (np.arange(n) - n / 2 + 0.5) * (fov_mm / n)
+    z, y, x = np.meshgrid(centers, centers, centers, indexing="ij", sparse=True)
+    return (np.hypot(x, y) < 5.2) & (np.abs(z) < 5.2)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("output", type=Path)
@@ -55,10 +62,7 @@ def main() -> None:
     cgls = np.asarray(tj.reconstruct(scan, "cgls", iterations=30, warm_start=True).volume)
 
     style()
-    # Errors are over the part's bounding cylinder, not the air round it.
-    centers = (np.arange(N) - N / 2 + 0.5) / N * float(meta["fov_mm"])
-    x, y, z = np.meshgrid(centers, centers, centers, indexing="ij")
-    mask = (np.hypot(x, y) < 5.2) & (np.abs(z) < 5.2)
+    mask = scoring_cylinder(N, float(meta["fov_mm"]))
     rows = (("xz through the axis", np.s_[:, N // 2, :]), ("xy in the top skin", None))
     top = 0.16
     fig, axes = plt.subplots(2, 3, figsize=(7.2, 5.0))
