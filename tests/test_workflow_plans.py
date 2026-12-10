@@ -42,6 +42,20 @@ def test_snapshot_controls_estimate_while_run_reports_actual():
     assert len(actual.info["placement"]["devices"]) == 1
 
 
+@pytest.mark.parametrize(("destination", "slices"), [("array", None), ("return", slice(1, 4, 2))])
+def test_direct_plan_accounts_for_output_and_selected_planes(destination, slices):
+    source = scan([0, 45, 90, 135])
+    work = resolve_reconstruction(
+        source, "fbp", output=destination, slices=slices, devices=jax.devices()[:1]
+    )
+    room = (Snapshot(4, "cpu:0", "host", None, None, 1 << 30),)
+    plan = plan_product(source, work, snapshot=room)
+    out = np.empty(source.grid.shape, np.float32) if destination == "array" else None
+    actual = tj.reconstruct(source, "fbp", slices=slices, out=out, devices=jax.devices()[:1])
+    assert plan.placement.strategy == actual.info["placement"]["strategy"] == "slabbed"
+    assert actual.volume.shape == work.output_grid.shape
+
+
 def test_planning_a_dense_fbp_volume_on_two_cards_counts_slab_buffers():
     source = scan([0, 45, 90, 135])
     work = resolve_reconstruction(source, "fbp")
@@ -81,6 +95,18 @@ def _summary(capsys):
     result = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert result["event"] == "result" and result["outputs"] == []
     return result["info"]["summary"]
+
+
+def test_cli_plan_matches_saved_direct_volume(tmp_path, capsys):
+    source = tmp_path / "source.nxs"
+    output = tmp_path / "volume.nxs"
+    tj.save(source, scan([0, 45, 90, 135]))
+    args = ["reconstruct", str(source), "-o", str(output), "--method", "fbp", "--progress", "json"]
+    assert main([*args, "--dry-run"]) == 0
+    strategy = _summary(capsys)["placement"]["strategy"]
+    assert main(args) == 0
+    actual = tj.load_reconstruction(output)
+    assert strategy == actual.info["placement"]["strategy"] == "slabbed"
 
 
 def test_reconstruction_cli_plan_resolves_method_grid_and_budget(tmp_path, capsys):

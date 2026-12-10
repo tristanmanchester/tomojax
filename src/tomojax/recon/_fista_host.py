@@ -433,12 +433,12 @@ def check_fista_storage(
     """Check resident-only objectives against the same placement decision as the CUDA solver."""
     from tomojax.backends import device_free_memory_bytes
 
-    from ._fista_axial import largest_band, supports_bands
+    from ._fista_axial import largest_band, uses_automatic_bands
 
     error = host_objective_error(cfg)
     if error is None:
         return
-    if cfg.tv_weight is None and supports_bands(geometry, grid, geometry.detector, cfg):
+    if uses_automatic_bands(geometry, grid, geometry.detector, cfg):
         geometry, projections = largest_band(
             replace(geometry, grid=grid),
             projections,

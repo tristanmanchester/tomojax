@@ -215,6 +215,13 @@ def supports_bands(
     )
 
 
+def uses_automatic_bands(
+    geometry: ScanGeometry, grid: Grid, detector: Detector, config: FISTAConfig
+) -> TypeGuard[ParallelGeometry]:
+    """Calibrate and solve each axial band independently for automatic TV weights."""
+    return config.tv_weight is None and supports_bands(geometry, grid, detector, config)
+
+
 def supports_window(
     geometry: ScanGeometry, grid: Grid, detector: Detector, config: FISTAConfig
 ) -> TypeGuard[ParallelGeometry]:

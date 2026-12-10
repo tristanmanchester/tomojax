@@ -1,4 +1,5 @@
 //! Overview matches each result to its column by what made it, not by its name.
+use super::model::Workspace;
 use super::tests::{click, last_job, runtime, scans_state};
 use crate::app::overview::Cell;
 use studio_core::recipe::{Doing, Way};
@@ -57,4 +58,8 @@ fn a_trial_keeps_its_column_after_a_second_way_renames_it() {
         cells.iter().all(|c| *c == trial || *c == Cell::NotMade),
         "{cells:?}"
     );
+    rt.update(|s, _| s.ui.workspace = Workspace::Overview);
+    rt.frame(1. / 60.);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains(&format!("Second way of {}: not made", scan.name)));
 }

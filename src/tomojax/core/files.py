@@ -20,6 +20,15 @@ if TYPE_CHECKING:
     from tomojax.core.host_volume import WorkArray
 
 
+def fsync_path(path: Path) -> None:
+    """Flush file contents or directory entries before publishing a checkpoint."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def output_dataset(dataset: h5py.Dataset) -> WorkArray | np.memmap:
     """Open the allocated pixels for positional slab writes independently of HDF5's seeks."""
     from tomojax.core.host_volume import FileMapping, WorkArray

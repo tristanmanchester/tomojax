@@ -44,6 +44,16 @@ def normalize_axis_unit(axis_unit: Sequence[float]) -> tuple[float, float, float
     return x, y, z
 
 
+def axis_pose(axis: np.ndarray, angle_degrees: float) -> PoseMatrix:
+    """World-from-object pose for a view around a fixed lab-frame axis."""
+    ez = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    pose = np.eye(4, dtype=np.float64)
+    pose[:3, :3] = (
+        align_u_to_v(ez, axis) @ rot_axis_angle(ez, float(np.deg2rad(angle_degrees)))[:3, :3]
+    )
+    return tuple(map(tuple, pose))
+
+
 @dataclass
 class RotationAxisGeometry:
     """Parallel-ray geometry with an arbitrary lab-frame rotation axis direction.
@@ -111,15 +121,7 @@ class RotationAxisGeometry:
         IndexError
             If the view index is outside the angle sequence.
         """
-        angle_deg = float(self.angles[i])
-        theta = float(np.deg2rad(angle_deg))
-        axis = self.rotation_axis()
-        ez = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-        S = align_u_to_v(ez, axis)
-        Rz = rot_axis_angle(ez, theta)[:3, :3]
-        T = np.eye(4, dtype=np.float64)
-        T[:3, :3] = S @ Rz
-        return tuple(map(tuple, T))
+        return axis_pose(self.rotation_axis(), float(self.angles[i]))
 
     def rays_for_view(self, i: int) -> RayPair:
         """Return detector rays for one view.

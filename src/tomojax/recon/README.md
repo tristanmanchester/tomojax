@@ -29,6 +29,21 @@ functions in `tomojax.recon` directly (`cgls`, `cgls_multires`, `fista`, `fbp_ho
 `fdk_host`, `fourier`, and the others) does not expose `checkpoint=`. See
 [Resume a run after a kill](../../../docs/large-scans.md#resume-a-run-after-a-kill).
 
+## Choosing a solver
+
+Call `tj.reconstruct(scan)` to use the geometry and poses already attached to the scan.
+The default chooses Fourier inversion for well-sampled axial parallel half or full turns,
+including scans with axial rotations. It chooses CGLS for multi-orbit cone scans,
+cone arcs shorter than 180° plus the fan angle, and offset full turns without FDK coverage.
+Other scans use FBP (FDK for cone beams). Inspect `result.info["automatic"]` for the
+reason, or choose a solver explicitly to set its filter, iterations or TV weight.
+
+For an iterative reconstruction, `warm_start=True` starts with FBP or FDK.
+`result.info` records the solver configuration and stopping reason. The
+[large-scan guide](../../../docs/large-scans.md) explains selected planes,
+output arrays and checkpoint resume. The [storage table](../../../docs/support-matrix.md#reconstruction-storage-by-method)
+shows which methods write the whole volume into caller-owned storage.
+
 ## Stopping rules across iterative solvers
 
 | Solver | Default when budget is omitted | Fixed-budget or manual control |

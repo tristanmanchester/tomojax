@@ -47,7 +47,7 @@ import zlib
 import numpy as np
 
 from tomojax import progress
-from tomojax.core.files import replaced_when_complete
+from tomojax.core.files import fsync_path, replaced_when_complete
 from tomojax.core.host_volume import HostStack, WorkArray, mapped_storage, store
 from tomojax.core.input_files import check_checkpoint, publishing
 from tomojax.core.projections import ProjectionSource
@@ -124,14 +124,6 @@ def _read(manifest: Path) -> _Manifest:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _fsync_directory(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def _remove_directory(path: Path) -> None:
@@ -250,7 +242,7 @@ class Session:
                     ):
                         np.lib.format.write_array(stream, host, allow_pickle=False)
                     del host
-                _fsync_directory(directory)
+                fsync_path(directory)
                 entry: _Entry = {"directory": name, "arrays": count, "record": dict(record)}
                 self.manifest["entries"][key] = entry
                 self.manifest["saved"] = _now()
@@ -277,7 +269,7 @@ class Session:
     def _write_manifest(self) -> None:
         with replaced_when_complete(self.path / _MANIFEST, "a checkpoint record") as part:
             _ = part.write_text(json.dumps(self.manifest, default=_scalar))
-        _fsync_directory(self.path)
+        fsync_path(self.path)
 
     def canceled(self) -> bool:
         """Whether the run's watch asked it to stop."""

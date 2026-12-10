@@ -113,6 +113,7 @@ def estimate(
             snapshot,
             planes=plan.planes,
             warm_start=plan.warm_start,
+            host_output=plan.output == "array" or plan.direct_to_file,
         )
     from tomojax._workflow.smooth_alignment import CenterSelection
 

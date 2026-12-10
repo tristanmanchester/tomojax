@@ -19,38 +19,6 @@ if TYPE_CHECKING:
     from .fdk import FDKConfig
 
 
-def fbp_volume(
-    geometry: Geometry,
-    grid: Grid,
-    detector: Detector,
-    projections: jnp.ndarray | np.ndarray | ProjectionSource,
-    config: FBPConfig,
-    det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
-    out: HostStack | None,
-    *,
-    slab_planes: int | None = None,
-) -> tuple[jnp.ndarray | HostStack, dict[str, object]]:
-    """FBP (FDK for cone beams) and its record, in ``out`` or host slabs when too large.
-
-    ``slab_planes`` fixes the depth of host FDK slabs; None sizes them from free memory.
-    """
-    from .fbp import fbp
-
-    if out is not None and det_grid is not None:
-        raise ValueError("host output does not support explicit detector grids")
-    if (
-        isinstance(projections, ProjectionSource)
-        or out is not None
-        or (det_grid is None and too_large_for_the_device(grid, config))
-    ):
-        volume = _host_fbp(
-            geometry, grid, detector, projections, config, out=out, slab_planes=slab_planes
-        )
-        return volume, {"config": config, "host_slabs": True}
-    volume = fbp(geometry, grid, detector, projections, config=config, det_grid=det_grid)
-    return volume, {"config": config}
-
-
 def first_device(cfg: object) -> AbstractContextManager[object]:
     """Make the configuration's first device the default, or leave JAX's own."""
     import jax
@@ -173,7 +141,7 @@ def fdk_config(cfg: FBPConfig) -> FDKConfig:
     )
 
 
-def _host_fbp(
+def host_fbp(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,

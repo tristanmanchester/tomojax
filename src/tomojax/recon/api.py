@@ -498,7 +498,7 @@ def reconstruct_arrays(
     solver = None
     section = slice(0, grid.nz)
     if cfg.method == "fista":
-        from ._fista_axial import automatic_bands, prepare, supports_bands
+        from ._fista_axial import automatic_bands, prepare, uses_automatic_bands
         from ._lamino_orbit import circular_oblique
 
         if circular_oblique(geometry, cfg):
@@ -515,7 +515,7 @@ def reconstruct_arrays(
                 warm_start=warm_start,
             )
 
-        if cfg.tv_weight is None and supports_bands(geometry, grid, detector, cfg):
+        if uses_automatic_bands(geometry, grid, detector, cfg):
             return automatic_bands(
                 replace(geometry, grid=grid, detector=detector),
                 projections,

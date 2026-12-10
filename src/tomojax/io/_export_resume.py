@@ -14,7 +14,7 @@ from time import monotonic
 
 import msgspec
 
-from tomojax.core.files import replaced_when_complete
+from tomojax.core.files import fsync_path, replaced_when_complete
 from tomojax.core.input_files import check_output, publishing
 from tomojax.errors import Canceled, InvalidParameter
 from tomojax.io._export_data import Values
@@ -25,14 +25,6 @@ _MARKER = "tomojax-export-1"
 
 def partial_path(path: Path) -> Path:
     return path.with_name(f".{path.name}.partial")
-
-
-def sync(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 @dataclass
@@ -107,14 +99,14 @@ class Journal:
         if not force and monotonic() - self.last < INTERVAL:
             return
         for path in self.dirty:
-            sync(path)
+            fsync_path(path)
         for parent in {p.parent for p in self.dirty}:
-            sync(parent)
+            fsync_path(parent)
         with replaced_when_complete(self.root / "journal.json", "export journal") as temporary:
             _ = temporary.write_text(
                 json.dumps(asdict(self.state), allow_nan=False), encoding="utf-8"
             )
-        sync(self.root)
+        fsync_path(self.root)
         self.dirty.clear()
         self.last = monotonic()
 

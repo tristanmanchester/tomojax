@@ -12,12 +12,12 @@ from tomojax.core.projections import ProjectionSource
 from tomojax.wire.resources import Placement, Snapshot
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     import jax
 
     from tomojax._typed_arrays import Device
-    from tomojax.geometry import Detector, Grid, ScanGeometry
+    from tomojax.geometry import Grid, ScanGeometry
     from tomojax.recon.api import MethodConfig
 
     from .cgls import CGLSConfig
@@ -104,25 +104,6 @@ def fourier_snapshot(devices: tuple[Device, ...] | None, clock: float) -> tuple[
     return tuple(samples)
 
 
-def _fourier_storage(
-    grid: Grid,
-    detector: Detector,
-    views: int,
-    requested: int | None,
-    *,
-    cpu: bool,
-    room: int | None,
-) -> tuple[int, int]:
-    from ._fourier_backend import fourier_slab_depth
-    from ._fourier_grid import transform_grid
-
-    depth = fourier_slab_depth(
-        grid, detector, requested, "numpy" if cpu else "cupy", available=room
-    )
-    shape, _ = transform_grid(grid, detector)
-    return depth, depth * (16 * math.prod(shape) + 4 * views * detector.nu)
-
-
 def _source_slab_storage(
     cfg: FBPConfig | FourierConfig,
     geometry: ScanGeometry,
@@ -142,14 +123,18 @@ def _source_slab_storage(
     axial = np.all(poses[:, 2, :3] == [0, 0, 1])
     cpu = all(s.scope == "host" for s in snapshot)
     if isinstance(cfg, FourierConfig):
-        depth, working = _fourier_storage(
+        from ._fourier_backend import fourier_slab_depth
+        from ._fourier_grid import transform_grid
+
+        depth = fourier_slab_depth(
             grid,
             detector,
-            views,
             cfg.slices_per_batch,
-            cpu=cpu,
-            room=snapshot[0].available if snapshot else None,
+            "numpy" if cpu else "cupy",
+            available=snapshot[0].available if snapshot else None,
         )
+        shape, _ = transform_grid(grid, detector)
+        working = depth * (16 * math.prod(shape) + 4 * views * detector.nu)
         span = ((depth - 1) * grid.vz + float(np.ptp(shifts))) / detector.dv
         rows = min(detector.nv, math.ceil(span) + 2)
     elif is_cone_beam(geometry):
@@ -200,6 +185,29 @@ def projection_model(cfg: MethodConfig, geometry: ScanGeometry) -> str:
     return "continued_horizontal_chords_v3"
 
 
+def direct_slabs(
+    cfg: FBPConfig | FourierConfig,
+    grid: Grid,
+    *,
+    streamed: bool,
+    host_output: bool,
+    planes: range | None,
+    workers: int,
+    free: Callable[[], int | None],
+) -> bool:
+    """Select the slab route for a direct solve from its output, input and device budget."""
+    from ._fbp_storage import needs_fbp_slabs
+
+    return (
+        cfg.method == "fourier"
+        or streamed
+        or host_output
+        or planes is not None
+        or workers > 1
+        or needs_fbp_slabs(grid, free())
+    )
+
+
 def inversion_storage(
     cfg: MethodConfig,
     geometry: ScanGeometry,
@@ -208,13 +216,14 @@ def inversion_storage(
     *,
     planes: range | None,
     warm_start: bool,
+    host_output: bool = False,
 ) -> Placement:
     """Estimate host and device bytes from the arrays and the current placement policy."""
     import msgspec
 
     output_bytes = 0
     if cfg.method == "fista":
-        from ._fista_axial import largest_band, supports_bands, supports_window, window
+        from ._fista_axial import largest_band, supports_window, uses_automatic_bands, window
         from ._lamino_orbit import Orbit, circular_oblique
 
         grid = geometry.grid
@@ -241,7 +250,7 @@ def inversion_storage(
             return Placement(
                 cards, "slabbed", host if gpu else host + working, working if gpu else 0, snapshot
             )
-        if cfg.tv_weight is None and supports_bands(geometry, grid, geometry.detector, cfg):
+        if uses_automatic_bands(geometry, grid, geometry.detector, cfg):
             requested = range(grid.nz) if planes is None else planes
             output_bytes = 4 * len(requested) * grid.nx * grid.ny
             geometry, data = largest_band(geometry, data, cfg, requested)
@@ -252,7 +261,20 @@ def inversion_storage(
 
     streamed = isinstance(data, ProjectionSource)
     devices = tuple(dict.fromkeys(s.device for s in snapshot))
-    if isinstance(cfg, FBPConfig | FourierConfig) and (streamed or len(devices) > 1):
+    if isinstance(cfg, FBPConfig | FourierConfig):
+        if not direct_slabs(
+            cfg,
+            geometry.grid,
+            streamed=streamed,
+            host_output=host_output,
+            planes=planes,
+            workers=len(devices),
+            free=lambda: snapshot[0].available if snapshot else None,
+        ):
+            volume = 4 * math.prod(geometry.grid.shape)
+            return Placement(
+                devices, "resident", data.nbytes, volume + 8 * math.prod(data.shape), snapshot
+            )
         placement = _source_slab_storage(cfg, geometry, snapshot)
         return (
             placement
@@ -269,6 +291,7 @@ def inversion_storage(
         devices,
         warm_start=warm_start,
         automatic_band=bool(output_bytes),
+        host_output=host_output and planes is None,
     )
     return (
         msgspec.structs.replace(
@@ -288,9 +311,8 @@ def _held_storage(
     *,
     warm_start: bool,
     automatic_band: bool,
+    host_output: bool,
 ) -> Placement:
-    from .fbp import FBPConfig
-
     grid, detector = geometry.grid, geometry.detector
     views, rows, cols = map(int, data.shape)
     hosts = data.nbytes
@@ -302,31 +324,19 @@ def _held_storage(
     resident = _recon_bytes(
         cfg, volume, projections, grid, data.shape, automatic_band=automatic_band
     )
-    if cfg.method == "fourier":
-        cpu = all(s.scope == "host" for s in snapshot)
-        _, buffers = _fourier_storage(
-            grid, detector, views, getattr(cfg, "slices_per_batch", None), cpu=cpu, room=room
-        )
-        return Placement(
-            devices,
-            "slabbed",
-            hosts + volume + (buffers if cpu else 0),
-            0 if cpu else buffers,
-            snapshot,
-        )
     from .cgls import CGLSConfig
     from .fista_tv import FISTAConfig, fista_view_batch
     from .mlem import MLEMConfig
     from .sirt import SIRTConfig
 
-    if isinstance(cfg, FBPConfig):
-        from ._fbp_storage import needs_fbp_slabs
-
-        slabbed = needs_fbp_slabs(grid, room)
+    if isinstance(cfg, CGLSConfig):
+        slabbed = _cgls_slabs(
+            cfg, geometry, data, room, pool, gpu=gpu, warm_start=warm_start, host_output=host_output
+        )
+    elif host_output:
+        slabbed = True
     elif isinstance(cfg, SIRTConfig | MLEMConfig):
         slabbed = _algebraic_slabs(cfg, geometry, views, room, pool, gpu=gpu, warm_start=warm_start)
-    elif isinstance(cfg, CGLSConfig):
-        slabbed = _cgls_slabs(cfg, geometry, data, room, pool, gpu=gpu, warm_start=warm_start)
     elif isinstance(cfg, FISTAConfig):
         from ._fista_host import fista_host_required
 
@@ -344,7 +354,7 @@ def _held_storage(
     working = (
         min(resident, max(volume // grid.nz, 4 * batch * rows * cols) * 4) if slabbed else resident
     )
-    if not isinstance(cfg, FBPConfig) and cfg.exterior == "cylinder":
+    if cfg.exterior == "cylinder":
         from .exterior import storage
 
         auxiliary_host, auxiliary_device = storage(
@@ -383,8 +393,7 @@ def _algebraic_slabs(
     from ._cone_slabs import (
         algebraic_sweep,
         cone_windows,
-        cuda_slab_depth,
-        needs_volume_sweeps,
+        host_volumes,
         resident_sweep_depth,
     )
 
@@ -403,10 +412,11 @@ def _algebraic_slabs(
             )
             is not None
         )
-    if (
-        not gpu
-        or not needs_volume_sweeps(grid, cfg, free)
-        or reconstruction_backend(cfg.backend, cone=True, context="reconstruct") != "cuda"
+    if not gpu or not host_volumes(
+        grid,
+        cfg,
+        reconstruction_backend(cfg.backend, cone=True, context="reconstruct"),
+        available=lambda: free,
     ):
         return False
     windows = cone_windows(geometry, grid, detector, model, views, common_height=False)
@@ -417,14 +427,7 @@ def _algebraic_slabs(
         warm_start=warm_start,
         additive=cfg.method == "mlem" and cfg.exterior == "cylinder",
     )
-    if pool is None:
-        return True
-    return (
-        resident_sweep_depth(
-            grid, sweep["resident"], lambda: cuda_slab_depth(windows, grid, free=pool, **sweep)
-        )
-        is None
-    )
+    return resident_sweep_depth(windows, grid, free=pool, **sweep) is None
 
 
 def _cgls_slabs(
@@ -436,30 +439,43 @@ def _cgls_slabs(
     *,
     gpu: bool,
     warm_start: bool,
+    host_output: bool,
 ) -> bool:
     from tomojax.core.geometry.cone import is_cone_beam
 
     from ._backend import reconstruction_backend
     from ._cgls_cuda import available, native_fits
-    from ._cgls_host import host_sweep_supported
-    from ._cone_slabs import needs_volume_sweeps
+    from ._cgls_host import host_sweep_required
     from ._fbp_storage import needs_fbp_slabs
 
     grid = geometry.grid
     cone = is_cone_beam(geometry)
-    if (
-        not gpu
-        or not needs_volume_sweeps(grid, cfg, free)
-        or reconstruction_backend(cfg.backend, cone=cone, context="cgls") != "cuda"
+    canonical = not getattr(geometry, "detector_roll", 0.0)
+    backend = reconstruction_backend(cfg.backend, cone=cone, context="cgls") if gpu else "jax"
+    if not host_sweep_required(
+        cfg,
+        grid,
+        backend,
+        shared=cfg.devices is not None,
+        cone=cone,
+        parallel=canonical,
+        required=host_output,
+        available=lambda: free,
     ):
         return False
-    canonical = not getattr(geometry, "detector_roll", 0.0)
+    if host_output:
+        return True
     host_initial = not warm_start or needs_fbp_slabs(grid, free)
-    if available(
-        geometry, data, cfg, host_initial=host_initial, canonical=canonical
-    ) and native_fits(cfg, grid, data.shape, pool):
-        return False
-    return host_sweep_supported(cfg, shared=cfg.devices is not None, cone=cone, parallel=canonical)
+    if available(geometry, data, cfg, host_initial=host_initial, canonical=canonical):
+        from .cgls import held_partitions
+
+        partitions = held_partitions(cfg, data.shape[0])
+        stored = max(
+            (len(fit) + len(monitor) for fit, monitor in partitions), default=data.shape[0]
+        )
+        if native_fits(cfg, grid, (stored, *data.shape[1:]), pool):
+            return False
+    return True
 
 
 def _recon_bytes(

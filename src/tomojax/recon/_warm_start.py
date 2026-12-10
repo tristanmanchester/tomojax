@@ -9,7 +9,7 @@ import jax.numpy as jnp
 from tomojax.core import checkpoint
 from tomojax.core.validation import validate_projection_stack
 
-from ._fbp_storage import fbp_volume
+from ._fbp_storage import host_fbp, too_large_for_the_device
 
 _SLAB_PLANES = 64  # host FDK slab depth for warm starts
 
@@ -42,9 +42,15 @@ def fbp_start(
     )
     # Thin host slabs: XLA keeps the device memory FDK used, and host solvers
     # allocate their own through CuPy next.
+    from .fbp import fbp
+
     with checkpoint.suspended():
-        volume, _ = fbp_volume(
-            geometry, grid, detector, projections, config, det_grid, out, slab_planes=_SLAB_PLANES
+        if out is not None and det_grid is not None:
+            raise ValueError("host output does not support explicit detector grids")
+        if out is None and (det_grid is not None or not too_large_for_the_device(grid, config)):
+            return fbp(geometry, grid, detector, projections, config=config, det_grid=det_grid)
+        volume = host_fbp(
+            geometry, grid, detector, projections, config, out=out, slab_planes=_SLAB_PLANES
         )
     from tomojax.core.host_volume import WorkArray
 

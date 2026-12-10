@@ -150,13 +150,41 @@ def test_json_with_a_watch_directory_writes_images_and_the_same_stream(tmp_path,
     assert h5py.is_hdf5(tmp_path / "watched" / "r.nxs")
 
 
-def test_unwritable_watch_reports_only_failure(tmp_path, scan, capsys):
+def test_unwritable_watch_warns_and_preserves_saved_result(tmp_path, scan, capsys):
     watch = tmp_path / "watch"
     (watch / "slice_z.png").mkdir(parents=True)
     args = ["reconstruct", str(scan), "-o", str(tmp_path / "r.nxs"), "--method", "cgls"]
-    assert main([*args, "--iterations", "3", "--watch-dir", str(watch), "--progress", "json"]) == 1
-    events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
-    assert [event for event in events if event in {"result", "error"}] == ["error"]
+    assert main([*args, "--iterations", "3", "--watch-dir", str(watch), "--progress", "json"]) == 0
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["event"] for r in records if r["event"] in {"result", "error"}] == ["result"]
+    assert any(r.get("level") == "warning" and "--watch-dir" in r["message"] for r in records)
+    assert h5py.is_hdf5(tmp_path / "r.nxs")
+
+
+def test_failed_named_preview_lists_only_the_saved_volume(tmp_path, scan, capsys):
+    blocked = tmp_path / "slice.png"
+    blocked.mkdir()
+    output = tmp_path / "volume.nxs"
+    args = [
+        "reconstruct",
+        str(scan),
+        "-o",
+        str(output),
+        "--method",
+        "cgls",
+        "--iterations",
+        "1",
+        "--preview",
+        str(blocked),
+        "--force",
+        "--progress",
+        "json",
+    ]
+    assert main(args) == 0
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert events[-1]["event"] == "result" and events[-1]["outputs"] == [str(output)]
+    assert any(e.get("level") == "warning" and "slice.png" in e["message"] for e in events)
+    assert h5py.is_hdf5(output)
 
 
 def test_named_preview_and_watch_cannot_write_the_same_image(tmp_path, scan, capsys):

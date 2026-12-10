@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax.backends.host_stream import host_source
-from tomojax.core.devices import ViewSplit, announce, view_split
+from tomojax.core.devices import ViewSplit, announce, device_float32, view_split
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.validation import (
     validate_detector_grid,
@@ -494,15 +494,6 @@ def _solve_streamed(
     return jax.lax.while_loop(condition, step, state)
 
 
-def _as_float32(array: object) -> jax.Array:
-    # Cast host arrays on the host; a device-side cast would compile a separate
-    # program. device_put avoids the transient second device copy that
-    # jnp.asarray makes of a host array.
-    if isinstance(array, jax.Array):
-        return array if array.dtype == jnp.float32 else array.astype(jnp.float32)
-    return jax.device_put(np.asarray(array, dtype=np.float32))
-
-
 def _placement(
     cfg: CGLSConfig,
     projections: jnp.ndarray | np.ndarray,
@@ -544,7 +535,7 @@ def _laid_out(
 ) -> tuple[jax.Array, jax.Array, jax.Array | None]:
     """The data, poses and start for :func:`_solve`: on one device, or on ``split``'s."""
     if split is None:
-        return _as_float32(projections), poses, initial
+        return device_float32(projections), poses, initial
     # Each device's views of the data; the poses and start on all, wherever they were.
     return split.place(projections), *split.everywhere((poses, initial))
 
@@ -748,14 +739,14 @@ def cgls(
     )  # fmt: skip
     if hosted is not None:
         return hosted
-    initial = None if init_x is None else _as_float32(init_x)
+    initial = None if init_x is None else device_float32(init_x)
     if is_joseph(model):
         from tomojax.core.validation import validate_physical_poses
 
         validate_physical_poses(all_poses, "cgls", rigid=True)
     held_views = None
     if held is not None:
-        held_data = _as_float32(selected(projections, held.held))
+        held_data = device_float32(selected(projections, held.held))
         held_views = HeldViews.placed(held, held_data, all_poses, model, backend, cfg.devices)
     data_in, poses = selected(projections, fitted), all_poses[fitted]
     model, n = resident_model(views_model(model, fitted, n), backend), len(fitted)

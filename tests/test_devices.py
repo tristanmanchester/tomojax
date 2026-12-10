@@ -19,6 +19,23 @@ if len(jax.devices()) < 2:
 N, VIEWS = 16, 37  # views that do not divide among the devices
 
 
+def test_float32_conversion_retains_sharding_and_reuses_device_buffers():
+    from jax.sharding import Mesh, NamedSharding, PartitionSpec
+
+    from tomojax.core.devices import device_float32
+
+    devices = jax.devices()[:2]
+    sharding = NamedSharding(Mesh(np.array(devices), ("view",)), PartitionSpec("view"))
+    host = np.arange(8, dtype=np.int16)
+    distributed = jax.device_put(host, sharding)
+    converted = device_float32(distributed)
+    assert converted.sharding == distributed.sharding
+    assert converted.dtype == np.float32
+    assert device_float32(converted) is converted
+    np.testing.assert_array_equal(converted, host)
+    np.testing.assert_array_equal(device_float32(host), host)
+
+
 def _phantom() -> np.ndarray:
     c = (np.arange(N) - (N - 1) / 2) / (N / 4)
     z, y, x = np.meshgrid(c, c, c, indexing="ij")

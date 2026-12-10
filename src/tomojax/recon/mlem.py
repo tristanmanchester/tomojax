@@ -16,7 +16,7 @@ from tomojax import _parameters, progress
 from tomojax._parameters import ProjectorBackend, check_backend
 from tomojax.backends import device_free_memory_bytes
 from tomojax.backends.host_stream import host_source, should_stream
-from tomojax.core.devices import announce
+from tomojax.core.devices import announce, device_float32
 from tomojax.core.geometry.views import stack_view_poses
 from tomojax.core.validation import (
     validate_detector_grid,
@@ -324,12 +324,6 @@ def _mlem_program(
 _solve = Chunked(_mlem_program, static_argnames=_MLEM_STATIC)
 
 
-def _device(array: object) -> jax.Array:
-    if isinstance(array, jax.Array):
-        return jnp.asarray(array, jnp.float32)
-    return jax.device_put(np.asarray(array, np.float32))
-
-
 def _run_device(
     geometry: Geometry,
     grid: Grid,
@@ -361,17 +355,19 @@ def _run_device(
     indices = np.arange(subsets)[:, None] + subsets * np.arange(count)[None, :]
     valid = indices < n
     indices = order[np.minimum(indices, n - 1)].astype(np.int32)
-    initial = None if initial is None else _device(initial)
+    initial = None if initial is None else device_float32(initial)
     stream = should_stream(projections, copies=1 + int(background is not None))
     if stream:
         check_measurements(projections, "mlem")
-    context = host_source(np.asarray(projections)) if stream else nullcontext(_device(projections))
+    context = (
+        host_source(np.asarray(projections)) if stream else nullcontext(device_float32(projections))
+    )
     background_context = (
         nullcontext(None)
         if background is None
         else host_source(np.asarray(background))
         if stream
-        else nullcontext(_device(background))
+        else nullcontext(device_float32(background))
     )
     with context as data, background_context as additive:
         # Query after these persistent inputs occupy their device storage.
@@ -526,7 +522,7 @@ def run_mlem(
     )  # fmt: skip
     storage, rows = {}, isinstance(projections, RowReader)
     if isinstance(model, ConeModel) and (
-        out is not None or rows or host_volumes(grid, cfg, backend)
+        host_volumes(grid, cfg, backend, required=out is not None or rows)
     ):
         from ._mlem_host import solve as solve_host
 

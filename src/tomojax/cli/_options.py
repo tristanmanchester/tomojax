@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from tomojax.cli._progress import ProgressParser
+    from tomojax.cli._watch import WatchDirectory
     from tomojax.core.json_values import JsonValue
 
 EXPERT_EPILOG = (
@@ -251,6 +252,7 @@ def check_paths(
     inputs: Iterable[str | Path | None] = (),
     outputs: Iterable[str | Path | None] = (),
     force: bool = False,
+    watch: WatchDirectory | None = None,
 ) -> None:
     """Require existing inputs and check for colliding destinations and existing outputs."""
     resolved_inputs: set[Path] = set()
@@ -262,11 +264,14 @@ def check_paths(
             resolved_inputs.add(candidate)
     try:
         with reading(*resolved_inputs):
-            check_destinations((Path(p) for p in outputs if p is not None), force=force)
+            paths = tuple(Path(p) for p in outputs if p is not None)
+            check_destinations(paths, force=force)
     except FileExistsError as exc:
         parser.fail(str(exc), hint="pass --force to replace it")
     except ValueError as exc:
         parser.error(str(exc))
+    if watch is not None:
+        check_destinations((*paths, *watch.destinations), force=True)
 
 
 def check_destinations(outputs: Iterable[Path], *, force: bool) -> None:

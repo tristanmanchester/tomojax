@@ -264,6 +264,8 @@ completed work in the unit named by `started`. An unknown total is `null`,
 and a later advance can revise the total. Times are seconds since the watch began.
 The [v2 JSON schema](../../../docs/protocol/progress.schema.json) defines the records.
 
+If a watch image or optional reconstruction PNG cannot be written, the CLI reports a warning. A completed reconstruction or alignment still exits 0. Check the terminal result’s `outputs` for the files that were written. A failure to save the primary output exits 1.
+
 A successful command exits 0 and ends the JSON stream with a `result` record whose `outputs` list each primary written output (excluding `--watch-dir` preview PNGs) and whose `info.summary.corrections` carries the scan's ordered correction history for scan-producing commands (`correct`, `reconstruct`, `align`, and `simulate`). Operational failures emit an `error` with a
 machine-readable kind and exit 1. Cancellation closes active tasks, emits a
 `canceled` error and exits 130. An internal exception emits an `internal` error,

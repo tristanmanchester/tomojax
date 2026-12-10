@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .axis import axis_pose
 from .base import Angles, Detector, Grid, PoseMatrix, RayPair, parallel_detector_rays
-from .transforms import align_u_to_v, rot_axis_angle
 
 
 def laminography_tilt_matrix(tilt: float, tilt_about: str) -> np.ndarray:
@@ -107,15 +107,7 @@ class LaminographyGeometry:
         IndexError
             If the view index is outside the angle sequence.
         """
-        theta = float(np.deg2rad(self.angles[i]))
-        axis = self.rotation_axis()
-        ez = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-        S = align_u_to_v(ez, axis)
-        Rz = rot_axis_angle(ez, theta)[:3, :3]
-        R = S @ Rz
-        T = np.eye(4, dtype=np.float64)
-        T[:3, :3] = R
-        return tuple(map(tuple, T))  # 4x4
+        return axis_pose(self.rotation_axis(), float(self.angles[i]))
 
     def rays_for_view(self, i: int) -> RayPair:
         """Return detector ray callbacks for inspection tools.

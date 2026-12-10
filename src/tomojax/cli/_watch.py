@@ -44,15 +44,12 @@ class WatchDirectory:
         self._error: Exception | None = None
         self._thread = Thread(target=self._write_until_stopped, name="tomojax-watch", daemon=True)
 
-    def check_destinations(self, *outputs: str | None) -> None:
-        """Reserve distinct names for the final outputs and the repeatedly rewritten previews."""
-        from tomojax.cli._options import check_destinations
-
-        paths = [Path(path) for path in outputs if path is not None]
-        paths.extend(
+    @property
+    def destinations(self) -> tuple[Path, ...]:
+        """Image paths reserved by this watch."""
+        return tuple(
             self.path / name for kind, name in IMAGES.items() if kind != "poses" or self._working
         )
-        check_destinations(paths, force=True)
 
     def observe(self, event: progress.Event) -> None:
         """Track task labels and keep the newest preview; never blocks on writing."""
@@ -117,7 +114,9 @@ class WatchDirectory:
             self._condition.notify()
         self._thread.join()
         if self._error is not None and kind is None:
-            raise OSError(f"writing --watch-dir images failed: {self._error}") from self._error
+            progress.note(
+                "warning", f"Could not write --watch-dir images in {self.path}: {self._error}"
+            )
 
 
 def watch_directory(path: str | None, *, working: bool) -> WatchDirectory | None:

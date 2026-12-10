@@ -385,9 +385,7 @@ def _run(
     scan = tj.load(args.data, apply_poses=args.apply_poses)
     progress.check_canceled()
     if not args.dry_run:
-        check_paths(parser, outputs=[args.out], force=args.force)
-        if watch is not None:
-            watch.check_destinations(args.out)
+        check_paths(parser, outputs=[args.out], force=args.force, watch=watch)
     work = partial(_solve, args, metadata, config, watch, scan)
     return checkpointed(None if args.dry_run else args.checkpoint, work)
 

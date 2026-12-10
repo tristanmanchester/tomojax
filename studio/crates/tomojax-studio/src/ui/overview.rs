@@ -396,7 +396,10 @@ fn cell(
             .key(key)
             .wrap(),
         Cell::Part(words) => label(words, 12., muted()).key(key),
-        Cell::NotMade => label("Not made", 12., muted()).key(key),
+        Cell::NotMade => label("·", 12., muted())
+            .key(key)
+            .label(format!("{name} of {}: not made", scan.name))
+            .help("Not made"),
         Cell::NotInRecipe => label("—", 12., muted())
             .key(key)
             .help("Not in this scan's recipe"),

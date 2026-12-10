@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import numpy as np
 
@@ -49,6 +49,12 @@ class ResolvedReconstruction:
     warm_start: bool
     planes: range | None = None
     devices: tuple[Device, ...] | None = None
+    output: Literal["return", "array", "file"] = "return"
+
+    @property
+    def direct_to_file(self) -> bool:
+        """Whether the solver can fill its NeXus dataset while reconstructing."""
+        return self.output == "file" and self.method in {"fbp", "fourier"}
 
     @property
     def output_grid(self) -> Grid:
@@ -132,6 +138,7 @@ def resolve_reconstruction(
     devices: Any = None,
     plane: tuple[str, int] | None = None,
     slices: range | slice | int | Callable[[int], slice | None] | None = None,
+    output: Literal["return", "array", "file"] = "return",
     metadata_only: bool = False,
     shape: tuple[int, int, int] | None = None,
     **settings: Any,
@@ -199,7 +206,7 @@ def resolve_reconstruction(
         devices = as_devices(devices)
 
     return ResolvedReconstruction(
-        scan, cfg, cylinder, tuple(reasons), info, bool(warm_start), planes, devices
+        scan, cfg, cylinder, tuple(reasons), info, bool(warm_start), planes, devices, output
     )
 
 

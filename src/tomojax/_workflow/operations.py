@@ -459,245 +459,16 @@ def reconstruct(
     devices: Device | Sequence[Device] | None = None,
     checkpoint: str | PathLike[str] | None = None,
 ) -> Reconstruction:
-    """Reconstruct ``scan`` with ``method``.
+    """Reconstruct a volume using the scan's geometry and calibrated poses.
 
-    ``auto`` (default) chooses Fourier inversion for well-sampled axial parallel
-    scans with half-turn or full-turn coverage that are unposed or carry axial
-    rotations about z alone, matched CGLS for multi-orbit segmented cone
-    geometry, cone arcs shorter than 180 degrees plus the fan angle (from the
-    effective source orbit), or full-turn offset-cone scans failing FDK
-    coverage, and FBP/FDK otherwise (including single-orbit ``ConeSegments``
-    with per-view detector offsets that pass FDK coverage, as well as
-    laminography and tilted-axis scans; for laminography, nonnegative ``fista``
-    estimates unmeasured missing-cone frequencies using bounds and TV). It
-    reconstructs with the geometry and poses the scan carries, on its grid or
-    the ``grid`` given; it fits no poses (use :func:`align`).
-    It estimates nothing: a center comes from the file or from :func:`align`.
-    ``info["automatic"]`` records those choices and limitations. Explicit
-    methods bypass this policy.
+    With ``method="auto"``, TomoJAX chooses Fourier inversion, FBP/FDK or CGLS
+    from the acquisition geometry and angular coverage. The result records the
+    choice in ``info["automatic"]``. Select a method explicitly to set its
+    algorithm-specific options. Use :func:`align` to fit a center or poses.
 
-    ``fbp``
-        Filtered backprojection: parallel/laminography FBP and cone-beam FDK,
-        with Parker weights for short cone scans and conjugate-ray overlap
-        weights for offset-detector full turns. Rolled detectors filter along
-        physical horizontal detector lines (quarter turns permute axes without
-        interpolation; other rolls use cubic resampling). FDK derives angular
-        weights, repeated-view grouping, and short-scan coverage from the
-        effective source orbit, including pose-carried angles. ``filter`` is
-        ``ramp`` (default), ``shepp-logan`` or ``hann``. Volumes too large for
-        the device are reconstructed in slabs on the host.
-    ``fourier``
-        Fourier-slice inversion of axial parallel half-turn and full-turn scans,
-        with nonuniform or repeated angles, offset-detector overlap weighting,
-        rolled detectors (exact quarter-turn permutation, cubic resampling onto
-        horizontal lines otherwise), axial pose rotations about z, and per-view
-        translations; no cone beams or tilted axes. Omitting ``filter``
-        (default) keeps the sharper, noisier native response; ``filter="ramp"``,
-        ``"shepp-logan"`` or ``"hann"`` matches FBP's detector response at
-        Fourier speed. Output stays on the host (host arrays and raw scans are
-        read in slabs; device-resident JAX arrays on unrolled detectors stay on
-        the device); :class:`~tomojax.recon.FourierConfig` selects NumPy or CuPy
-        CUDA.
-    ``cgls``
-        Least squares by conjugate gradients. With at least two views,
-        ``iterations=None``, ``tolerance=None``, and zero ``absolute_tolerance``,
-        ``damping``, and ``gradient_damping``, solves the even and the odd views
-        apart, stops each half before the update that would predict a held-out
-        eighth of the other half worse, capped at 50 updates, and averages the
-        halves (numerical convergence, roundoff, and breakdown checks also
-        apply). ``info`` reports ``termination`` (``"held_out_prediction"``),
-        ``early_stop``, ``effective_iterations`` and each half's record in
-        ``halves``. A single view, or an explicit ``iterations``, relative
-        ``tolerance``, or positive penalty/absolute tolerance, solves all views
-        together with numerical stopping alone.
-    ``fista``
-        Least squares with physical total variation, ``iterations`` (default
-        200), optionally ``nonnegative``. Default ``tv_weight=None`` calibrates
-        TV from detector noise and linear interpolation error propagated through
-        the backprojector, and stops when the proximal gradient mapping falls
-        below the estimated noise level or reaches ``iterations``. An axial
-        band can sample angles between full gradient evaluations. Its stopping
-        score always uses all views. ``loss_full_view_interval``, when present,
-        gives the interval between full measurements of the loss. ``info``
-        reports ``resolved_tv_weight``, ``effective_tv_weight``,
-        ``noise_score_rms``, ``effective_iterations``, ``early_stop``,
-        ``termination`` (``"noise_score"`` when it stopped at the noise level),
-        and ``slab_stopping`` on banded automatic axial solves. An
-        explicit positive ``tv_weight`` bypasses calibration and runs to
-        ``iterations``; zero disables TV.
-    ``sirt``
-        SIRT, OS-SART, bounds, and support via :class:`~tomojax.recon.SIRTConfig`.
-        With ``iterations=None`` and ``subsets=1``, stops at the estimated
-        projection discrepancy up to 50 sweeps and enables FISTA momentum unless
-        ``relaxation`` is set above 1. Pass ``SIRTConfig(acceleration=False)`` for
-        plain automatic SIRT, or an explicit ``iterations`` for that many plain
-        sweeps (add ``acceleration=True`` for momentum). Plain full-data sweeps
-        take a relaxation of 1.75 unless one is given. Ordered subsets
-        (``subsets > 1``) use a fixed budget (default 50 sweeps, no momentum).
-        ``info`` reports ``termination``, ``early_stop``,
-        ``effective_iterations``, ``acceleration``, ``measurement_noise_rms``,
-        ``projection_error_rms``, ``pre_update_residual_rms``, and
-        ``slab_stopping`` for independent axial slabs. Replay a whole-volume
-        automatic run with both ``iterations`` and ``acceleration`` from
-        ``info`` (on multi-slab solves, ``effective_iterations`` is the maximum
-        across slabs, so one global budget can advance slabs that stopped
-        earlier).
-    ``spdhg``
-        The same objective as ``fista`` by stochastic primal-dual updates:
-        one block of views per update, in an order drawn with ``seed``.
-        The default runs ``ceil(600 * sqrt(B))`` updates for B blocks
-        (``termination="iteration_limit"``, ``early_stop=False``) and uses the
-        same isolated-voxel noise calibration as ``fista`` when
-        ``tv_weight=None``.
-
-    ``mlem`` is linear Poisson MLEM/OSEM (fixed sweep budget, default 50,
-    ``termination="iteration_limit"``, ``early_stop=False``), not transmission
-    counts (``MLEMConfig``). ``warm_start`` uses FBP/FDK for iterative methods;
-    ``grid`` overrides the scan's output grid.
-
-    ``slices`` selects axial planes on the resolved volume grid: pass a
-    half-open ``range`` or ``slice``, a positive integer stride starting at
-    plane zero, or ``None`` for the whole grid. The returned grid records the
-    first selected voxel center and the spacing between planes. For ``fbp``
-    (including FDK) and ``fourier``, only the contributing detector rows are
-    read for axial parallel and cone-beam scans. For an unposed, unrolled axial
-    parallel scan whose grid matches the detector rows one-to-one (same count,
-    vertical spacing, and vertical origin), absolute-data FISTA calibrates whole
-    volumes and trials from the same sample across the acquisition. The default
-    TV weight uses groups of adjacent detector rows. Each requested plane comes
-    from the same overlapping band and stopping update in both runs. With an
-    explicit TV weight and fixed iterations, the solver holds the selected span
-    plus the rows its TV updates can reach. On a full-turn laminography scan,
-    default automatic FISTA fits a coarse background through the full depth and
-    refines only the native-resolution bands containing the selected planes,
-    extending each band sideways by the distance a ray travels across it (up to
-    the edge of the coarse model) and writing only the requested field so fine
-    structure just outside the output stays out of neighboring slice edges.
-    Explicit weight with objective-tolerance stopping, per-view contrast, other
-    coupled or nonmatching geometries, and other iterative methods solve on the
-    full grid and return the selected planes.
-
-    ``out`` is a writable float32 array or memmap of shape ``(grid.nz, grid.ny,
-    grid.nx)`` (or the selected output shape when ``slices`` is given) for
-    ``fbp``, ``fourier``, CUDA Joseph ``fista``, ``cgls`` with a supported
-    host-slab projector, and ``sirt`` and ``mlem`` on cone beams (and for any
-    method when ``slices`` is given): supported whole-volume paths write host
-    slabs straight into ``out``, while non-slab iterative ``slices`` runs such
-    as ``spdhg`` copy the selected planes into ``out`` after solving. Automatic-weight
-    FISTA also writes whole volumes into ``out`` on its axial and full circular
-    laminography band paths, including on CPU. Use a
-    C-ordered memmap of a named file (for example from
-    ``np.lib.format.open_memmap``): on Linux, FBP, FDK, Fourier, and host-slab
-    iterative output bands write contiguous axial slabs straight to that file,
-    with several GPUs writing disjoint slabs concurrently. For large FBP, FDK,
-    or Fourier volumes on cluster filesystems such as GPFS, writing a NeXus
-    file through the CLI (``-o``) or worker and opening it with
-    :func:`load_reconstruction` is faster than passing a caller-opened memmap.
-    It must not overlap the scan, and a later failure can leave
-    it partly written. Cone CGLS, SIRT and MLEM also use host slabs on their
-    own when their volumes would not fit on the device; with a memmapped
-    ``out``, CGLS keeps its three work volumes in temporary files beside it.
-    CUDA linear Joseph CGLS also supports parallel/laminography host slabs.
-    Large CGLS host state automatically uses temporary files (``TMPDIR``);
-    the returned array owns its file until released.
-
-    ``config`` is from :mod:`tomojax.recon`; keywords replace its fields.
-    Method-specific options (such as ``iterations``, ``tv_weight``, ``filter``,
-    or ``config``) require an explicit ``method`` rather than ``method="auto"``.
-    Mismatched config classes or inapplicable method options raise
-    ``ValueError``; unknown keyword arguments raise ``TypeError``.
-
-    Fourier, FBP and FDK assign independent volume bands to the visible devices
-    (for oblique or rolled-detector FBP on host projections, each GPU filters a
-    share of the views and their partial slabs are summed).
-    Use ``devices=`` to select a subset. On CUDA with a raw scan or a
-    device-resident JAX array on an unrolled detector, each GPU's Fourier worker
-    keeps its forward and inverse FFT plans across slabs and reconstructions,
-    compiles kernels on zeros while the first rows are read on first use, and
-    reads its next slab's rows on the GPU while the previous slab computes and
-    writes; the calling thread reports each finished slab, and an observer
-    exception (including an out-of-memory exception) ends the run without a
-    slab-depth retry. On a rolled detector, FBP reads each native view batch
-    once per slab and fits each horizontal line's exterior cylinder once across
-    all views. CGLS and FISTA can share views across
-    the requested devices, each projecting its share against the full volume.
-    FISTA also shares automatic TV calibration. For resident float32 CUDA volumes
-    of at least 64 MiB it can distribute its gradient reduction and TV update
-    in overlapping slabs. The returned volume matches a single-device result
-    up to floating-point reduction order.
-
-    :attr:`Reconstruction.info` holds ``config`` and solver records (iterations,
-    termination, losses). Fourier's ``backend`` records the actual selected
-    implementation separately from the requested configuration.
-
-    An object wider than the detector leaves nonzero attenuation at the ends of
-    detector rows. By default (``exterior="cylinder"``), ``fbp`` (including
-    cone-beam FDK) and ``fourier`` continue each detector row past its outer
-    edges before filtering, as the projection of a uniform cylinder about the
-    rotation axis fitted to the row's edge values, removing the bright rim and
-    bowl of a zero exterior. Rows ending at zero continue as zero, so contained
-    objects reconstruct unchanged. Edges, contrast between neighboring regions,
-    and fine detail inside the field of view do not depend on the continuation,
-    while the absolute level is only as accurate as the cylinder model and
-    non-cylindrical exteriors (such as a square bar) retain partial cupping and
-    rim error. Outside the field of view the analytic volume holds the
-    reconstruction of the continued scan (``region="cyl"`` masks it).
-
-    For iterative methods (``cgls``, ``sirt``, ``fista``, ``spdhg``, ``mlem``),
-    ``exterior="cylinder"`` estimates the part of each measured line integral
-    formed outside the reconstruction grid from a coarse 20-iteration fit to
-    those continued rows (skipped when the detector edges are zero or no
-    extended rays miss the grid), scaled by one gain per fitted volume (one for
-    a coupled cone-beam fit, and one per plane where axial planes are fitted
-    independently, so a slice trial matches the whole volume). TomoJAX keeps
-    that coarse fit in memory for the session and reuses it on later solves of
-    the same pixels and geometry, refitting automatically if the pixels or
-    geometry change. Before projecting
-    that exterior onto the measured rays, TomoJAX
-    averages the exterior attenuation in-plane at the angular resolution set by
-    the fitted view spacing, preventing coarse-fit lattice artifacts on
-    few-view scans. CGLS, SIRT, FISTA, and SPDHG subtract only that calibrated
-    exterior estimate once before the fine solve, leaving interior material to
-    the fine solver; MLEM adds its nonnegative estimate to the predicted counts
-    in each update. The scan keeps its original measurements, and an FBP
-    or FDK warm start uses the same ``exterior`` setting. Set
-    ``exterior="zero"`` in any method's configuration class to assume zero
-    beyond the detector and fit the original measurements directly.
-
-    Every reconstruction records ``info["truncation"]`` regardless of
-    ``exterior`` or method: ``edge_ratio`` (mean edge value over the rows' mean,
-    zero for a contained object), ``outside_fraction`` (the share of the
-    continued scan's attenuation beyond the detector), ``interior_shift`` (the
-    estimated change on the rotation axis from using the cylinder exterior, in
-    the volume's units: compare it with the contrast you measure), ``radius``
-    (median fitted cylinder radius), and ``field_of_view_radius`` (distance from
-    the axis to the nearer detector edge, or to the far edge on an offset axial
-    parallel full turn; median over sampled horizontal chords on a rolled
-    detector), in the scan's length unit. Iterative methods also record
-    ``outside_grid`` (signed sum of the modeled exterior divided by the sum of
-    the measurements), ``data_model`` (``"continued_exterior"``,
-    ``"oblique_ray_background"`` or ``"measured"``), and ``background_treatment`` (``"subtracted"``,
-    ``"additive_poisson"``, or ``"none"``).
-
-    ``checkpoint`` names a directory where the run saves its state, so a run
-    killed by a scheduler time limit, preemption, or a node failure resumes
-    when called again with the same directory, scan, and settings, returning
-    the volume an uninterrupted run returns. Checking a checkpoint on a raw scan
-    fingerprints the input acquisition and correction recipe without fitting
-    corrected detector rows first. Iterative solvers save their loop
-    state at a boundary once both 10 minutes and 20 times the previous save
-    duration have passed (capping periodic save overhead at 5% of the run);
-    host-slab runs save each slab as it finishes (flushing and fingerprinting
-    named ``out`` memmaps instead of copying their planes). On SIGTERM inside a
-    checkpointed loop on the main thread, or when canceled through
-    :meth:`tomojax.progress.Control.cancel`, the run finishes its current
-    iteration or slab, saves, and raises :class:`tomojax.errors.Canceled` whose
-    ``checkpoint`` attribute names the directory. Hard
-    kills resume from the last completed save. The directory is deleted when
-    the call returns. Another run's checkpoint, a directory of unrelated files,
-    an incompatible format, or a directory locked by another process is refused
-    with :class:`tomojax.errors.InvalidParameter`. Resuming on a different GPU
-    model, device count, build, or slab partition can change the last bits.
+    See the reconstruction guide (https://tomojax.dev/reconstruction) for
+    solver selection, stopping rules and truncation diagnostics. The large-scan
+    guide (https://tomojax.dev/large-scans) covers storage and checkpoint resume.
 
     Parameters
     ----------
@@ -721,7 +492,7 @@ def reconstruct(
         FBP/FDK, Fourier, host-slab CGLS, cone SIRT/MLEM, CUDA Joseph FISTA
         and automatic-weight axial or full circular laminography FISTA bands.
         All methods accept output storage for selected planes. Its storage
-        must not overlap the input.
+        must not overlap the input. A failed solve can leave it partially written.
     config : reconstruction config or None, optional
         Method-specific settings; explicit keywords replace its fields.
     filter : str or None, optional
@@ -779,6 +550,7 @@ def reconstruct(
         grid=grid,
         region=region,
         slices=slices,
+        output="return" if out is None else "array",
         config=config,
         filter=filter,
         iterations=iterations,

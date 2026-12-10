@@ -48,7 +48,7 @@ def write_volume(
             checkpoint_file=work_file("volume.nxs", require_on_resume=True),
         ) as dataset,
     ):
-        if work.method in {"fbp", "fourier"}:
+        if work.direct_to_file:
             target = output_dataset(dataset)
             try:
                 result = reconstruct_resolved(work, out=target, checkpoint=checkpoint)

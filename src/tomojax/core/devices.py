@@ -41,6 +41,13 @@ if TYPE_CHECKING:
 VIEWS = "views"  # the mesh axis the views are split along
 
 
+def device_float32(array: object) -> jax.Array:
+    """Cast host inputs before transfer and keep JAX arrays on their existing sharding."""
+    if isinstance(array, jax.Array):
+        return array if array.dtype == jnp.float32 else array.astype(jnp.float32)
+    return jax.device_put(np.asarray(array, dtype=np.float32))
+
+
 def place_arrays[T](arrays: T, device: Device | NamedSharding) -> T:
     """Copy a tree of array leaves to a device or mesh, retaining its registered containers."""
     return jax.device_put(arrays, device)

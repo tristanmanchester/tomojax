@@ -57,9 +57,24 @@ _EPS = float(np.finfo(np.float32).eps)
 _TINY = np.finfo(np.float32).tiny
 
 
-def host_sweep_supported(cfg: CGLSConfig, *, shared: bool, cone: bool, parallel: bool) -> bool:
-    """Volume sweeps support unshared cone rays and canonical linear CUDA Joseph rays."""
-    return not shared and (cone or (parallel and cfg.interpolation == "linear"))
+def host_sweep_required(
+    cfg: CGLSConfig,
+    grid: Grid,
+    backend: str,
+    *,
+    shared: bool,
+    cone: bool,
+    parallel: bool,
+    required: bool,
+    available: Callable[[], int | None] | None = None,
+) -> bool:
+    """Choose volume sweeps for a supported single-device projector."""
+    supported = not shared and (
+        cone or (parallel and backend == "cuda" and cfg.interpolation == "linear")
+    )
+    if required and not supported:
+        raise ValueError("cgls: out and row readers need a supported Joseph geometry on one device")
+    return supported and host_volumes(grid, cfg, backend, required=required, available=available)
 
 
 def solve_on_host(
@@ -84,16 +99,15 @@ def solve_on_host(
     several devices. CUDA linear Joseph supports parallel and tilted scans.
     """
     cone = isinstance(model, ConeModel)
-    supported = host_sweep_supported(
+    if not host_sweep_required(
         cfg,
+        grid,
+        backend,
         shared=shared,
         cone=cone,
-        parallel=model == "joseph" and backend == "cuda" and det_grid is None,
-    )
-    rows = isinstance(projections, RowReader)
-    if (out is not None or rows) and not supported:
-        raise ValueError("cgls: out and row readers need a supported Joseph geometry on one device")
-    if not supported or (out is None and not rows and not host_volumes(grid, cfg, backend)):
+        parallel=model == "joseph" and det_grid is None,
+        required=out is not None or isinstance(projections, RowReader),
+    ):
         return None
     start = None if initial is None else np.asanyarray(initial)
     return solve(

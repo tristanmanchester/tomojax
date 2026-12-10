@@ -601,17 +601,20 @@ class _Ring:
         return accumulate
 
 
-def host_volumes(grid: Grid, cfg: CGLSConfig | SIRTConfig | MLEMConfig, backend: str) -> bool:
-    """Whether the resident solver's volume state requires host sweeps on this device."""
+def host_volumes(
+    grid: Grid,
+    cfg: CGLSConfig | SIRTConfig | MLEMConfig,
+    backend: str,
+    *,
+    required: bool = False,
+    available: Callable[[], int | None] | None = None,
+) -> bool:
+    """Select volume sweeps for explicit host I/O or when CUDA cannot hold the solver state."""
     from tomojax.backends import device_free_memory_bytes
 
-    return backend == "cuda" and needs_volume_sweeps(grid, cfg, device_free_memory_bytes())
-
-
-def needs_volume_sweeps(
-    grid: Grid, cfg: CGLSConfig | SIRTConfig | MLEMConfig, free: int | None
-) -> bool:
-    """Apply the CUDA solver's volume budget to a fixed free-memory sample."""
+    if required or backend != "cuda":
+        return required
+    free = (available or device_free_memory_bytes)()
     from .sirt import SIRTConfig
 
     # CGLS streams the data, holding the iterate, normal residual and direction,
@@ -854,11 +857,20 @@ def cone_windows(
     return plans
 
 
-def resident_sweep_depth(grid: Grid, resident: int, fit: Callable[[], int]) -> int | None:
-    """Keep the iterates resident if at least a 64-plane sweep (or the whole grid) fits."""
-    if resident:
+def resident_sweep_depth(
+    plans: Callable[[int], SlabPlan],
+    grid: Grid,
+    *,
+    resident: int,
+    views: int,
+    channels: int,
+    batch: int,
+    free: int | None,
+) -> int | None:
+    """Keep live iterates on the GPU if a 64-plane sweep (or the whole grid) fits beside them."""
+    if resident and free is not None:
         try:
-            depth = fit()
+            depth = cuda_slab_depth(plans, grid, views, channels, batch, resident, free)
         except MemoryError:
             return None
         if depth >= min(64, grid.nz):
@@ -902,7 +914,13 @@ def cone_problem(
     keep = isinstance(engine, JaxEngine)
     depth = (
         resident_sweep_depth(
-            grid, resident, lambda: slab_depth(plans, sweeps, channels, batch, engine, resident)
+            plans,
+            grid,
+            resident=resident,
+            views=sweeps,
+            channels=channels,
+            batch=batch,
+            free=backend_policy.cupy_available_bytes() if resident else None,
         )
         if isinstance(engine, CudaEngine)
         else None

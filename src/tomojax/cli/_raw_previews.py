@@ -58,7 +58,12 @@ def reconstruction_plan(
     scan: tj.Scan, operation: op.Reconstruct, options: Arguments
 ) -> ResolvedReconstruction:
     """Resolve a file or handle reconstruction on the extent in the command."""
-    return resolve_reconstruction(scan, slices=partial(slice_extent, operation.slices), **options)
+    return resolve_reconstruction(
+        scan,
+        slices=partial(slice_extent, operation.slices),
+        output="return" if operation.path is msgspec.UNSET else "file",
+        **options,
+    )
 
 
 def fit_scan(

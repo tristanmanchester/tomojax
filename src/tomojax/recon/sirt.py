@@ -704,7 +704,7 @@ class SIRTCall:
         cone, rows = isinstance(model, ConeModel), isinstance(projections, RowReader)
         if (out is not None or rows) and not cone:
             raise ValueError("sirt: out and row readers need a cone-beam geometry")
-        hosted = out is not None or rows or host_volumes(grid, cfg, backend)
+        hosted = host_volumes(grid, cfg, backend, required=out is not None or rows)
         if axial:
             result = self._slabs(geometry, grid, detector, projections, init_x, cfg)
             if result is not None:

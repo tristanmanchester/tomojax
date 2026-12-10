@@ -305,20 +305,15 @@ def cgls(
     """
     cfg = CGLSConfig() if config is None else config
     check_cgls_geometry(geometry, cfg.interpolation)
-    held_out = (
-        cfg.iterations is None
-        and cfg.tolerance is None
-        and not (cfg.absolute_tolerance or cfg.damping or cfg.gradient_damping)
-    )
+    halves = held_partitions(cfg, int(projections.shape[0]))
     cfg = replace(
         cfg,
         iterations=50 if cfg.iterations is None else cfg.iterations,
         tolerance=1e-6 if cfg.tolerance is None else cfg.tolerance,
     )
-    views = int(projections.shape[0])
-    if not held_out or views < 2:  # a single view leaves nothing to hold out
+    if not halves:
         return _solve(geometry, grid, detector, projections, init_x, cfg, det_grid, out, None)
-    return _held_out(geometry, grid, detector, projections, init_x, cfg, det_grid, out)
+    return _held_out(geometry, grid, detector, projections, init_x, cfg, det_grid, out, halves)
 
 
 def _solve(
@@ -361,6 +356,19 @@ _HELD_STRIDE = 8
 _REASONS = ("numerical_breakdown", "iteration_limit", "roundoff_limit", "converged")
 
 
+def held_partitions(cfg: CGLSConfig, count: int) -> tuple[tuple[range, range], ...]:
+    """Views fitted and monitored per half, or no split for a fixed or penalized solve."""
+    if (
+        count < 2
+        or cfg.iterations is not None
+        or cfg.tolerance is not None
+        or (cfg.absolute_tolerance or cfg.damping or cfg.gradient_damping)
+    ):
+        return ()
+    views = range(count)
+    return tuple((views[i::2], views[1 - i :: 2][::_HELD_STRIDE]) for i in (0, 1))
+
+
 def _held_out(
     geometry: Geometry,
     grid: Grid,
@@ -370,6 +378,7 @@ def _held_out(
     cfg: CGLSConfig,
     det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",
     out: np.ndarray | None,
+    partitions: tuple[tuple[range, range], ...],
 ) -> "tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]":
     """Solve the even and the odd views apart, each stopped by its prediction of the other's.
 
@@ -380,10 +389,11 @@ def _held_out(
 
     from ._cgls_stopping import HeldOut
 
-    views = np.arange(int(projections.shape[0]))
     halves: list[tuple[np.ndarray | _typed_arrays.JaxArray, dict[str, object]]] = []
-    for parity, name in enumerate(("even", "odd")):
-        held = HeldOut(views[parity::2], views[1 - parity :: 2][::_HELD_STRIDE])
+    for parity, ((fitted, monitored), name) in enumerate(
+        zip(partitions, ("even", "odd"), strict=True)
+    ):
+        held = HeldOut(np.asarray(fitted), np.asarray(monitored))
         with progress.task("solve", f"{name} views", cfg.iterations, "iterations"):
             volume, info = _solve(
                 geometry, grid, detector, projections, init_x, cfg, det_grid,

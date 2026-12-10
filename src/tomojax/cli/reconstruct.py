@@ -394,9 +394,7 @@ def _run(
     scan = tj.load(args.data, apply_poses=args.apply_poses)
     progress.check_canceled()
     if not args.dry_run:
-        check_paths(parser, outputs=[args.out, args.preview], force=args.force)
-        if watch is not None:
-            watch.check_destinations(args.out, args.preview)
+        check_paths(parser, outputs=[args.out, args.preview], force=args.force, watch=watch)
     work = partial(_solve, args, metadata, config, watch, scan, planes)
     return checkpointed(None if args.dry_run else args.checkpoint, work)
 
@@ -424,6 +422,7 @@ def _solve(
         slices=planes,
         shape=shape,
         config=config,
+        output="return" if args.include_scan or args.preview else "file",
         metadata_only=bool(args.dry_run),
         warm_start=args.warm_start,
     )
@@ -442,7 +441,7 @@ def _solve(
             "Fit one with tomojax align --fit center before reconstructing.",
             args.data,
         )
-    if work.method in {"fbp", "fourier"} and not (args.include_scan or args.preview):
+    if work.direct_to_file:
         with progress.previews() if watch is not None else nullcontext():
             resolved = _resolved_settings(args, metadata, scan, work, work.info)
             return _stream_volume(args, work, resolved)
@@ -455,17 +454,22 @@ def _solve(
     resolved = _resolved_settings(args, metadata, scan, work, result.info)
     with recording("reconstruct", args, resolved):
         tj.save(args.out, result, include_scan=args.include_scan)
+    outputs = [args.out]
     if args.preview is not None:
         from tomojax.cli._images import save_volume_plane
 
         progress.check_canceled()
         label = f"z plane · {result.method} · {Path(args.out).name}"
-        _ = save_volume_plane(Path(args.preview), result.volume, result.grid, "z", label)
+        try:
+            _ = save_volume_plane(Path(args.preview), result.volume, result.grid, "z", label)
+        except OSError as exc:
+            progress.note("warning", f"Could not write preview {args.preview}: {exc}")
+        else:
+            outputs.append(args.preview)
     if args.progress == "json":
         from tomojax.cli._results import saved_result
 
-        outputs = tuple(str(p) for p in (args.out, args.preview) if p is not None)
-        return saved_result(args.out, result, outputs=outputs)
+        return saved_result(args.out, result, outputs=tuple(outputs))
     stopped = solve_summary(result.info)
     ended = "" if stopped is None else f"; {stopped}"
     beyond = beyond_detector(result.info)

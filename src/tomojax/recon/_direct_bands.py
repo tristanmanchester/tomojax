@@ -17,11 +17,11 @@ from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.views import host_view_poses
 from tomojax.core.projections import ProjectionSource, device_source
 from tomojax.geometry import grid_volume_origin
-from tomojax.recon._fbp_storage import fbp_volume, needs_fbp_slabs
+from tomojax.recon._fbp_storage import host_fbp, needs_fbp_slabs
 from tomojax.recon._host_arrays import validate_host_arrays
 from tomojax.recon._truncation import truncation_record
 from tomojax.recon.fourier import FourierConfig, fourier_into
-from tomojax.recon.planning import cuda_device, direct_devices
+from tomojax.recon.planning import cuda_device, direct_devices, direct_slabs
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -64,7 +64,8 @@ def _solve(
     out: HostStack | None,
 ) -> tuple[jax.Array | HostStack, dict[str, object]]:
     if cfg.method == "fbp":
-        return fbp_volume(geometry, grid, detector, data, cfg, None, out)
+        volume = host_fbp(geometry, grid, detector, data, cfg, out=out)
+        return volume, {"config": cfg, "host_slabs": True}
     volume = fourier_into(
         geometry,
         grid,
@@ -139,6 +140,27 @@ def direct_volume(
 ) -> tuple[jax.Array | HostStack, dict[str, object]]:
     """Schedule disjoint bands for each worker and sample diagnostics over their native rows."""
     workers = direct_devices(cfg, devices)
+    from tomojax.backends import device_free_memory_bytes
+
+    if cfg.method == "fbp":
+        from .fbp import fbp
+
+        with _placement(workers[0], cfg):
+            if not direct_slabs(
+                cfg,
+                grid,
+                streamed=isinstance(data, ProjectionSource),
+                host_output=out is not None,
+                planes=planes,
+                workers=len(workers),
+                free=device_free_memory_bytes,
+            ):
+                assert not isinstance(data, ProjectionSource)
+                volume = fbp(geometry, grid, detector, data, config=cfg)
+                return volume, {
+                    "config": cfg,
+                    "truncation": truncation_record(geometry, detector, data),
+                }
     execution = (
         replace(cfg, backend="cupy" if workers else "numpy") if cfg.method == "fourier" else cfg
     )
@@ -167,8 +189,6 @@ def direct_volume(
         and len(workers) > 1
     ):
         # Whole FBP results that fit the first device retain their device-array contract.
-        from tomojax.backends import device_free_memory_bytes
-
         free = device_free_memory_bytes(device=workers[0])
         if not needs_fbp_slabs(grid, free):
             import jax

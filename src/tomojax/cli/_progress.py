@@ -196,12 +196,6 @@ def _owned_messages(mode: str) -> Generator[None]:
         package.setLevel(level)
 
 
-def _write_result(result: Result | int | None, command: str) -> None:
-    if not isinstance(result, Result):
-        raise RuntimeError(f"{command} did not return a result")
-    print(msgspec.json.encode(result).decode(), flush=True)
-
-
 def _failed(error: Exception, mode: str, prog: str) -> int:
     """Report a command's failure; return its exit status, or re-raise a TomoJAX bug."""
     record = progress.error_record(error)
@@ -263,13 +257,15 @@ def run_command(
         with (
             reading(owner="request"),
             display,
-            watch or nullcontext(),
             _owned_messages(mode),
             progress.watch(handler, control=token),
+            watch or nullcontext(),
         ):
             result = operation()
         if mode == "json":
-            _write_result(result, command)
+            if not isinstance(result, Result):
+                raise RuntimeError(f"{command} did not return a result")
+            print(msgspec.json.encode(result).decode(), flush=True)
         elif isinstance(result, int):
             return result
     except Exception as exc:
