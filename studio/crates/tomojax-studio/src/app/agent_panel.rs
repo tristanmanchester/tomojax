@@ -190,6 +190,15 @@ impl AppState {
                 panel.decline_all();
             }
             PanelAction::StartOver => {
+                let fresh = Conversation::default();
+                if let Some(dir) = &panel.dir
+                    && let Err(error) = fresh.save(dir)
+                {
+                    panel.problem = Some(format!(
+                        "Studio could not start a new conversation: {error}"
+                    ));
+                    return;
+                }
                 panel.decline_all();
                 panel.client = None;
                 panel.working = false;
@@ -197,7 +206,7 @@ impl AppState {
                 panel.expanded.clear();
                 panel.pictures.clear();
                 panel.problem = None;
-                panel.conversation = Conversation::default();
+                panel.conversation = fresh;
                 if let Some(dir) = &panel.dir
                     && let Err(error) = std::fs::remove_dir_all(dir.join("pictures"))
                     && error.kind() != std::io::ErrorKind::NotFound
@@ -208,7 +217,6 @@ impl AppState {
                         dir.join("pictures").display()
                     ));
                 }
-                panel.save();
             }
             PanelAction::Refer(reference) => {
                 // The "@word" being typed gives way to what it picked.

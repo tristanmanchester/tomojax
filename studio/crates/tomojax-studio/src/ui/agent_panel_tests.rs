@@ -201,6 +201,32 @@ fn ask_about_this_starts_from_the_page_and_at_picks_from_the_project() {
 }
 
 #[test]
+fn starting_over_keeps_the_conversation_and_pictures_if_saving_fails() {
+    let (dir, mut state) = panel_state();
+    let agent = dir.path().join("agent");
+    let picture = agent.join("pictures/test.png");
+    let file = agent.join("conversation.json");
+    std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+    std::fs::write(&picture, b"saved picture").unwrap();
+    // A directory in the destination makes the atomic replacement fail on every platform.
+    std::fs::create_dir(&file).unwrap();
+    state.agent_panel.conversation.session = Some("old-session".into());
+    let mut rt = runtime(state, (1540., 980.));
+    rt.update(|s, tx| s.panel(PanelAction::StartOver, tx));
+    assert!(rt.state.agent_panel.problem.is_some());
+    assert_eq!(
+        rt.state.agent_panel.conversation.session.as_deref(),
+        Some("old-session")
+    );
+    assert_eq!(std::fs::read(&picture).unwrap(), b"saved picture");
+    std::fs::remove_dir(&file).unwrap();
+    rt.update(|s, tx| s.panel(PanelAction::StartOver, tx));
+    assert!(rt.state.agent_panel.problem.is_none());
+    assert_eq!(Conversation::load(&agent).unwrap(), Conversation::default());
+    assert!(!picture.exists());
+}
+
+#[test]
 fn the_conversation_comes_back_when_the_project_opens_again() {
     let (dir, mut state) = panel_state();
     let kept = Conversation {
