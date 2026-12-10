@@ -25,6 +25,11 @@ from typing import Any
 
 import griffe
 
+if __package__:
+    from .check_docstrings import PUBLIC_DATA
+else:  # python tools/docs_api.py
+    from check_docstrings import PUBLIC_DATA
+
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB = "https://github.com/tristanmanchester/tomojax/blob/main"
 # (module, page slug); a name is documented on the first page that exports it.
@@ -315,6 +320,17 @@ class Pages:
         """Format a function's or a class constructor's signature, one line if it fits."""
         params, star, slash = [], False, False
         listed = [p for p in obj.parameters if p.name not in {"self", "cls"}]
+        if obj.is_class and any(base.canonical_path == "typing.NamedTuple" for base in obj.bases):
+            listed = [
+                griffe.Parameter(
+                    field.name,
+                    kind=griffe.ParameterKind.positional_or_keyword,
+                    annotation=field.annotation,
+                    default=field.value,
+                )
+                for field in obj.members.values()
+                if "instance-attribute" in field.labels and field.annotation is not None
+            ]
         for p in listed:
             kind = p.kind.value
             if kind == "positional-only":
@@ -348,25 +364,28 @@ class Pages:
         path = Path(obj.filepath).resolve().relative_to(ROOT).as_posix()
         return f"[{path}:{obj.lineno}]({GITHUB}/{path}#L{obj.lineno})"
 
-    def summary(self, obj: Any, context: list[str]) -> str:
+    def summary(self, doc: str, context: list[str]) -> str:
         """Return the first sentence block of an object's docstring, as Markdown."""
-        if not obj.docstring:
-            return ""
-        first = obj.docstring.value.strip().split("\n\n", 1)[0]
+        first = doc.strip().split("\n\n", 1)[0]
         return " ".join(self.inline(first, context).split())
 
-    def render(self, name: str, obj: Any, module: str) -> list[str]:
+    def render(self, name: str, obj: Any, module: str, doc: str) -> list[str]:
         """Render one exported object as Markdown."""
         context = [module, f"{module}.{name}", "tomojax"]
         out = [f"## `{name}`", ""]
-        doc = self.describe(obj.docstring.value, context) if obj.docstring else ""
         if obj.is_function or obj.is_class:
             prefix = "class " if obj.is_class else ""
             out += ["```python", self.signature(name, obj, prefix=prefix), "```", ""]
-        elif obj.is_attribute:
+        elif obj.is_attribute or obj.is_type_alias:
             value = f" = {obj.value}" if obj.value is not None else ""
-            out += ["```python", f"{name}{value}", "```", ""]
-        out += [f"<small>Defined in {self.source(obj)}</small>", "", doc, ""]
+            prefix = "type " if obj.is_type_alias else ""
+            out += ["```python", f"{prefix}{name}{value}", "```", ""]
+        out += [
+            f"<small>Defined in {self.source(obj)}</small>",
+            "",
+            self.describe(doc, context),
+            "",
+        ]
         for member in self.members(obj):
             heading = f"{name}.{member.name}"
             out += [f"### `{heading}`", ""]
@@ -394,9 +413,10 @@ class Pages:
         rendered = []
         for name, obj in self.exports(module):
             public = f"{module}.{name}"
-            body.append(f"| [`{name}`]({self.urls[public]}) | {self.summary(obj, context)} |")
+            doc = obj.docstring.value if obj.docstring else PUBLIC_DATA.get(self.home[obj.path], "")
+            body.append(f"| [`{name}`]({self.urls[public]}) | {self.summary(doc, context)} |")
             if self.home[obj.path] == public:
-                rendered += self.render(name, obj, module)
+                rendered += self.render(name, obj, module, doc)
         front = {
             "title": module,
             "description": " ".join(ROLE.sub(r"\3", first).replace("``", "").split()),

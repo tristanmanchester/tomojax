@@ -4,6 +4,7 @@ import ast
 from pathlib import Path
 
 from numpydoc.docscrape import NumpyDocString
+import pytest
 from tools.check_docstrings import PUBLIC_DATA, docstring_errors, public_data, public_objects
 
 
@@ -15,6 +16,9 @@ def test_public_discovery_includes_methods_and_jit_functions():
     assert "tomojax.datasets.SimulationArtifacts.has_enabled" in objects
     assert "tomojax.forward.joseph_pose_normal_equations" in objects
     assert "tomojax.forward.api.residual_loss" in objects
+    assert "tomojax.torch.Projector" in objects
+    assert "tomojax.torch.Projector.forward" in objects
+    assert "tomojax.torch.Projector.adjoint" in objects
     assert set(public_data()) <= PUBLIC_DATA.keys()
     assert "tomojax.geometry.Grid" not in objects  # Already exported at the root.
 
@@ -41,6 +45,25 @@ def test_generated_reference_uses_public_volume_axes(tmp_path, monkeypatch):
     index = (tmp_path / ".artifacts" / "api-source" / "index.rst").read_text()
     assert "Volumes use ``(z, y, x)``" in index
     assert "projections use ``(view, v, u)``" in index
+    torch = (tmp_path / ".artifacts" / "api-source" / "tomojax.torch.rst").read_text()
+    assert ".. autoclass:: tomojax.torch.Projector\n   :members:" in torch
+
+
+def test_site_reference_documents_named_tuple_fields_and_public_aliases():
+    griffe = pytest.importorskip("griffe")
+    root = Path(__file__).resolve().parents[1]
+    from tools.docs_api import Pages
+
+    loader = griffe.GriffeLoader(search_paths=[root / "src"])
+    package = loader.load("tomojax")
+    loader.resolve_aliases(implicit=False, external=None)
+    pages = Pages(package)
+    assert "class Simulation(scan: Scan, phantom: np.ndarray)" in pages.page("tomojax")
+    for public, prose in PUBLIC_DATA.items():
+        module, name = public.rsplit(".", 1)
+        if name != "__version__":
+            section = pages.page(module).split(f"## `{name}`\n", 1)[1].split("\n## ", 1)[0]
+            assert prose in section
 
 
 def test_optional_torch_sections_without_importing_pytorch():

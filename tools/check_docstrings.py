@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import argparse
 from importlib import import_module
+from importlib.util import find_spec
 import inspect
 from typing import TYPE_CHECKING, Any, TypeGuard
 
-from numpydoc.docscrape import get_doc_object
-from numpydoc.validate import validate
-
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from types import ModuleType
 
 PUBLIC_MODULES = (
     "tomojax",
@@ -25,6 +24,7 @@ PUBLIC_MODULES = (
     "tomojax.interactive",
     "tomojax.datasets",
     "tomojax.forward",
+    "tomojax.torch",
     "tomojax.forward.api",
     "tomojax.corrections.api",
     "tomojax.recon.api",
@@ -55,10 +55,23 @@ def _is_library_callable(obj: Any) -> TypeGuard[Callable[..., Any]]:
     return callable(obj) and (getattr(obj, "__module__", "") or "").startswith("tomojax")
 
 
+def _public_module(name: str) -> ModuleType:
+    if name == "tomojax.torch" and find_spec("torch") is None:
+        # Inspect the real bridge class and its methods in a CPU-only docs environment.
+        from sphinx.ext.autodoc.mock import mock
+
+        with mock(["torch"]):
+            # Sphinx would otherwise document its mock base's (*args, **kwargs)
+            # constructor in place of the bridge's own __init__.
+            vars(import_module("torch.nn"))["Module"] = object
+            return import_module(name)
+    return import_module(name)
+
+
 def public_data(modules: Sequence[str] = PUBLIC_MODULES) -> Iterator[str]:
     """Yield the exported constants and typing aliases that need prose entries."""
     for module_name in modules:
-        module = import_module(module_name)
+        module = _public_module(module_name)
         for name in module.__all__:
             if not _is_library_callable(getattr(module, name)):
                 yield f"{module_name}.{name}"
@@ -90,7 +103,7 @@ def public_objects(modules: Sequence[str] = PUBLIC_MODULES) -> Iterator[tuple[st
     """Yield exported callables and their public methods, without duplicate aliases."""
     seen: set[int] = set()
     for module_name in modules:
-        module = import_module(module_name)
+        module = _public_module(module_name)
         for name in module.__all__:
             obj = getattr(module, name)
             # Constants and typing aliases have no callable documentation contract.
@@ -119,6 +132,9 @@ def public_objects(modules: Sequence[str] = PUBLIC_MODULES) -> Iterator[tuple[st
 
 def docstring_errors(name: str, obj: Any) -> list[tuple[str, str]]:
     """Return actionable numpydoc errors for one public callable."""
+    from numpydoc.docscrape import get_doc_object
+    from numpydoc.validate import validate
+
     # Resolve objects ourselves: numpydoc's string resolver can import a same-named
     # submodule instead of validating the exported function (for example cgls).
     result = validate(get_doc_object(obj))
