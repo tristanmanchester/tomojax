@@ -62,6 +62,28 @@ def test_annotations_and_results_conform(tmp_path):
         conforms("control", c.call("control", action="close", target=made["handle"]))
 
 
+def test_preview_dry_run_validates_without_rendering_or_publishing(tmp_path):
+    with connection(tmp_path) as c:
+        sim = c.call("simulate", size=12, n_views=10, geometry="lamino", tilt=35)[
+            "structuredContent"
+        ]
+        scan = sim["members"]["scan"]
+        handles = c.call("status")["structuredContent"]["handles"]
+        region = {"type": "region_preview", "source": scan}
+        plane = {"type": "slice", "source": scan, "axis": "z", "index": 6, "method": "fbp"}
+        roi = [[4, 8], [0, 10], [0, 12]]
+        for op in (region, {**plane, "roi": roi}):
+            reply = c.call("preview", operation=op, dry_run=True)
+            assert not reply["isError"], reply
+            data = reply["structuredContent"]
+            assert data["type"] == "validated" and data["operation"] == op["type"]
+            assert "handle" not in data and "panels" not in data
+            assert all(block["type"] != "image" for block in reply["content"])
+        assert c.call("status")["structuredContent"]["handles"] == handles
+        for invalid in ({**plane, "roi": [[0, 2]] * 3}, {**plane, "index": 1000}):
+            assert c.call("preview", operation=invalid, dry_run=True)["isError"]
+
+
 def test_describe_replies_stand_on_their_own(tmp_path):
     import json
 

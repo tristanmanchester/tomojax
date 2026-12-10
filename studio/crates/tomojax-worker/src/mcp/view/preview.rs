@@ -104,11 +104,8 @@ impl Reader<'_> {
     }
 }
 
-pub(crate) async fn run(
-    session: &Session,
-    inventory: &Inventory,
-    mut command: Value,
-) -> Result<(Value, Vec<Value>)> {
+/// Extract the display crop before sending the underlying operation to the executor.
+pub(crate) fn take_roi(command: &mut Value) -> Result<Option<Vec<[usize; 2]>>> {
     let roi: Option<Vec<[usize; 2]>> = command
         .as_object_mut()
         .unwrap()
@@ -127,6 +124,15 @@ pub(crate) async fn run(
             "slice index outside volume roi"
         );
     }
+    Ok(roi)
+}
+
+pub(crate) async fn run(
+    session: &Session,
+    inventory: &Inventory,
+    command: Value,
+    roi: Option<Vec<[usize; 2]>>,
+) -> Result<(Value, Vec<Value>)> {
     let output = query(session, command.clone()).await?;
     let product = &output["value"];
     let reader = Reader {

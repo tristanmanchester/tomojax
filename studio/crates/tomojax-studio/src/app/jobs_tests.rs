@@ -561,6 +561,13 @@ fn a_pinned_centre_opens_every_run_there_and_leaves_the_fit() {
     state.model.active_asset = Some(scan.clone());
     state.refresh_model();
     state.set_workspace(Workspace::Scans);
+    state.ui.run.first = rune::TextEdit::new("4");
+    let recon = state.project.as_mut().unwrap().document.recipes[0]
+        .steps
+        .iter_mut()
+        .find(|step| step.operation == "reconstruct")
+        .unwrap();
+    recon.ways[0].doing = studio_core::recipe::Doing::Settings(json!({"method": "fbp"}));
     let (columns, _) = crate::app::scan_facts::detector_columns(state.active_scan().unwrap())
         .expect("the detector is known");
     let column = (columns as f64 - 1.) / 2. - 1.5;
@@ -583,6 +590,36 @@ fn a_pinned_centre_opens_every_run_there_and_leaves_the_fit() {
             .all(|l| l["command"]["operation"]["type"] != "align"),
         "a pinned centre leaves Align nothing to fit"
     );
+    let trial = run.planned[0].asset.clone().unwrap();
+    let trial_open = opened.clone();
+    state.pin_centre(Some(column + 2.)).unwrap();
+    state
+        .run_action(super::scans::RunAction::WholeLike(trial.clone()))
+        .unwrap();
+    drive(&mut state, &settled);
+    let project = state.project.as_ref().unwrap();
+    let whole = project.document.jobs.last().unwrap();
+    assert_eq!(whole.status, JobStatus::Completed, "{:?}", whole.error);
+    assert_eq!(whole.inputs[0].open_parameters, trial_open);
+    let volume = |id: &str| {
+        let asset = project.document.asset(id).unwrap();
+        assert_eq!(asset.made.as_ref().unwrap().source.open, trial_open);
+        hdf5::File::open(project.resolve(&asset.path).lexical())
+            .unwrap()
+            .dataset("/entry/volume/data")
+            .unwrap()
+    };
+    let band = volume(&trial);
+    let full = volume(whole.planned[0].asset.as_deref().unwrap());
+    assert_eq!((band.shape()[0], full.shape()[0]), (4, 16));
+    assert_eq!(&band.shape()[1..], &full.shape()[1..]);
+    let plane = full.shape()[1] * full.shape()[2];
+    let actual = full.read_raw::<f32>().unwrap();
+    let expected = band.read_raw::<f32>().unwrap();
+    assert!(expected.iter().any(|v| v.abs() > 0.1));
+    for (a, b) in actual[6 * plane..10 * plane].iter().zip(expected) {
+        assert!((a - b).abs() < 1e-5, "whole {a}, trial {b}");
+    }
 }
 
 #[test]

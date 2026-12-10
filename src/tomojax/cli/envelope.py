@@ -80,7 +80,7 @@ class Block(Record, tag="block"):
     """Read this many raw bytes immediately after the newline."""
 
     request: Id
-    bytes: Positive
+    bytes: Annotated[int, msgspec.Meta(gt=0, le=65536)]
 
 
 class Pixels(Record, tag="pixels"):

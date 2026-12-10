@@ -375,11 +375,7 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
                     "The session",
                     "Runs in TomoJAX's session while Studio is connected; disconnecting interrupts it",
                 ),
-                (
-                    Where::Queue,
-                    "The queue",
-                    "A job of its own that keeps running without Studio",
-                ),
+                (Where::Queue, "The queue", queue_lifetime(state)),
             ] {
                 menu = menu.child(option(
                     format!("run-place-{place:?}").to_lowercase(),
@@ -392,6 +388,15 @@ pub(crate) fn dial_menu(state: &AppState) -> Option<El> {
         }
     }
     Some(menu)
+}
+
+fn queue_lifetime(state: &AppState) -> &'static str {
+    match state.launcher().or(state.resources.launcher) {
+        Some("process" | "slurm") => "The job keeps running after Studio disconnects",
+        Some("inline") => "Keep Studio connected until this job finishes",
+        _ if state.remote_project().is_none() => "Keep Studio connected until this job finishes",
+        _ => "Connect to see how this computer runs queued jobs",
+    }
 }
 
 /// The recipe's steps as chips: off, done more than one way, and where the run stops.

@@ -9,6 +9,7 @@ use studio_core::recipe::run::{Extent, Run, Where};
 use studio_core::recipe::{RUN, Recipe};
 use studio_core::resources::Resources;
 
+mod jobs;
 mod writes;
 use writes::ends_corrected;
 pub(crate) use writes::{Writes, result_bytes};
@@ -343,6 +344,16 @@ impl AppState {
         scan: &Asset,
         job: &str,
     ) -> Result<Expansion, String> {
+        self.expand_scan(run, scan, job)
+            .map(|(expansion, _)| expansion)
+    }
+
+    fn expand_scan(
+        &self,
+        run: &Run,
+        scan: &Asset,
+        job: &str,
+    ) -> Result<(Expansion, project::CapturedInput), String> {
         let project = self.project.as_ref().ok_or("Open a project")?;
         // Opening and correcting need no geometry; aligning and reconstructing do.
         if needs_geometry(run)
@@ -355,7 +366,7 @@ impl AppState {
                 missing.to_owned()
             });
         }
-        let mut input = project.capture(&scan.id)?;
+        let mut input = project::CapturedInput::from_asset(scan, project.data_root());
         input.open_parameters = scan.opened();
         let root = project.data_root().to_owned();
         let taken = |path: &str| {
@@ -367,7 +378,7 @@ impl AppState {
         };
         let others = self.scan_made(&scan.id);
         let centre = pinned_words(scan, &input.open_parameters);
-        expand(
+        let expansion = expand(
             run,
             &Target {
                 job,
@@ -378,7 +389,8 @@ impl AppState {
                 others: &others,
                 centre,
             },
-        )
+        )?;
+        Ok((expansion, input))
     }
 
     /// The scan's results, made or being made, oldest first: a new one is named apart from them.
@@ -489,59 +501,6 @@ impl AppState {
         // The Scans page shows its run's progress and failure itself, so Activity stays shut.
         self.refresh_model();
         Ok(())
-    }
-
-    /// One job for each of a run's scans, each making only the results not made or being
-    /// made already; a scan with nothing new to make has no job.
-    pub(crate) fn run_jobs(&self, mut run: Run) -> Result<(Run, Vec<project::Job>), String> {
-        let known = self.known_keys();
-        let project = self.project.as_ref().ok_or("Open a project")?;
-        let mut jobs = vec![];
-        for id in &run.scans {
-            let scan = project.document.asset(id).ok_or("A scan is missing")?;
-            let mut input = project.capture(id)?;
-            input.open_parameters = scan.opened();
-            let mut job = project::Job::new(RUN, json!({}), vec![input]);
-            let expansion = self
-                .expansion(&run, scan, &job.id)?
-                .only(|r| !known.contains(&r.key));
-            if expansion.results.is_empty() {
-                continue;
-            }
-            job.name = format!("Run · {}", scan.name);
-            job.recipe_name = Some(run.recipe.name.clone());
-            job.run = Some(run.id.clone());
-            job.planned = expansion.results;
-            let session = run.place == Where::Session;
-            job.script = Some(project::script::Script {
-                lines: expansion.lines,
-                session,
-                resources: if session {
-                    None
-                } else {
-                    self.job_resources(RUN)?
-                },
-                ..Default::default()
-            });
-            jobs.push(job);
-        }
-        run.jobs = jobs.iter().map(|j| j.id.clone()).collect();
-        Ok((run, jobs))
-    }
-
-    /// Keep the run in the project and submit its jobs.
-    pub(crate) fn submit_run(
-        &mut self,
-        run: Run,
-        jobs: Vec<project::Job>,
-    ) -> Result<Vec<String>, String> {
-        self.project
-            .as_mut()
-            .ok_or("Open a project")?
-            .document
-            .runs
-            .push(run);
-        self.capture_jobs(jobs)
     }
 
     /// A scan's results, newest first: those made, then those its jobs are making.

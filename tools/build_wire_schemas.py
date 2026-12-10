@@ -10,6 +10,7 @@ from typing import Any, get_args
 
 import msgspec
 
+from tomojax.cli import _native_wire
 from tomojax.cli.envelope import Credit, ExecutorEvent, PixelWindow, Request, Response, WorkerReady
 from tomojax.cli.operations import ExecutionInput
 from tomojax.cli.products import Output
@@ -21,6 +22,25 @@ DIRECTORY = ROOT / "docs" / "protocol"
 BASE = "https://tomojax.dev/protocol/"
 
 
+def _worker_components(
+    envelopes: tuple[object, ...],
+) -> tuple[tuple[dict[str, Any], ...], dict[str, Any]]:
+    """Include the native payloads in the same request and result envelopes as Python."""
+    requests = len(envelopes)
+    replies = requests + len(_native_wire.COMMANDS)
+    roots, defs = msgspec.json.schema_components(
+        (*envelopes, *_native_wire.COMMANDS, *_native_wire.RESULTS)
+    )
+    for envelope, field, variants in (
+        ("Request", "command", roots[requests:replies]),
+        ("ResultReply", "result", roots[replies:]),
+    ):
+        properties = defs[envelope]["properties"]
+        # Empty lists returned by job staging and enumeration have the same shape.
+        properties[field] = {"anyOf": [properties[field], *variants]}
+    return roots[:requests], defs
+
+
 def documents() -> dict[str, dict[str, Any]]:
     """Define each shared model in its owner's document and link users to it."""
     documents = {}
@@ -30,10 +50,23 @@ def documents() -> dict[str, dict[str, Any]]:
         ("progress", (ProgressRecord,)),
         ("operations", (ExecutionInput,)),
         ("products", (Output,)),
-        ("worker", (Credit, PixelWindow, Request, Response, WorkerReady, ExecutorEvent)),
+        (
+            "worker",
+            (
+                Credit,
+                PixelWindow,
+                Request,
+                Response,
+                WorkerReady,
+                ExecutorEvent,
+                _native_wire.UploadReady,
+            ),
+        ),
     ):
         filename = f"{name}.schema.json"
-        roots, defs = msgspec.json.schema_components(types)
+        roots, defs = (
+            _worker_components(types) if name == "worker" else msgspec.json.schema_components(types)
+        )
         if name == "arrays":
             # Cross-field constraints on a pose descriptor supplement the field types.
             columns = [

@@ -21,51 +21,49 @@ impl AppState {
             .asset(result.parent.as_deref()?)
     }
 
-    /// The recipe that made `result`, named as the result reads under its scan.
-    fn made_recipe(&self, result: &Asset) -> Result<Recipe, String> {
+    /// The recorded recipe and a copy of the scan with the opening settings it used.
+    fn made_settings(&self, id: &str) -> Result<(Recipe, Asset), String> {
+        let result = self.asset(id)?;
         let record = result
             .made
             .as_ref()
             .ok_or("This result has no record of what made it")?;
-        let scan = self
+        let mut scan = self
             .result_scan(result)
-            .ok_or("The scan this result was made from is no longer in the project")?;
-        Ok(record.recipe(&compare::short_name(&result.name, &scan.name)))
+            .ok_or("The scan this result was made from is no longer in the project")?
+            .clone();
+        let recipe = record.recipe(&compare::short_name(&result.name, &scan.name));
+        scan.open_parameters.clone_from(&record.source.open);
+        scan.load = Value::Null;
+        Ok((recipe, scan))
     }
 
     /// A run of the whole scan with exactly the settings that made `id`, in the queue.
-    pub(crate) fn whole_like(&self, id: &str) -> Result<Run, String> {
-        let result = self.asset(id)?;
-        let scan = result.parent.clone().ok_or("This result has no scan")?;
-        Ok(Run::new(
-            &self.made_recipe(result)?,
-            vec![scan],
+    fn whole_like(&self, id: &str) -> Result<(Run, Asset), String> {
+        let (recipe, scan) = self.made_settings(id)?;
+        let run = Run::new(
+            &recipe,
+            vec![scan.id.clone()],
             Extent::Whole,
             None,
             Where::Queue,
-        ))
+        );
+        Ok((run, scan))
     }
 
     /// What the whole scan like `id` takes: about how long, from an earlier run that made
     /// the same result, and about how many bytes it writes.
     pub(crate) fn whole_like_cost(&self, id: &str) -> (Option<u64>, Option<scans::Writes>) {
-        let Ok(run) = self.whole_like(id) else {
+        let Ok((run, scan)) = self.whole_like(id) else {
             return (None, None);
         };
-        let Some(scan) = self
-            .project
-            .as_ref()
-            .and_then(|p| p.document.asset(&run.scans[0]))
-        else {
-            return (None, None);
-        };
-        let Ok(expansion) = self.expansion(&run, scan, "estimate") else {
+        let Ok(expansion) = self.expansion(&run, &scan, "estimate") else {
             return (None, None);
         };
         let writes: scans::Writes = expansion
             .results
             .iter()
-            .filter_map(|r| scans::result_bytes(scan, r, self.known_centre(scan)))
+            .filter_map(|r| scans::result_bytes(&scan, r, self.known_centre(&scan)))
             .sum();
         let keys: std::collections::BTreeSet<&str> =
             expansion.results.iter().map(|r| r.key.as_str()).collect();
@@ -83,13 +81,14 @@ impl AppState {
 
     /// Queue the whole scan like `id`; when that result exists already, show it.
     pub(crate) fn run_whole_like(&mut self, id: &str) -> Result<(), String> {
-        let (run, jobs) = self.run_jobs(self.whole_like(id)?)?;
+        let (run, scan) = self.whole_like(id)?;
+        let (run, jobs) = self.run_jobs_on(run, &[&scan])?;
         if jobs.is_empty() {
-            let made = self.whole_like(id).ok().and_then(|run| {
-                let scan = self.project.as_ref()?.document.asset(&run.scans[0])?;
-                let key = self.expansion(&run, scan, "find").ok()?.results.pop()?.key;
-                self.result_by_key(&key).map(|a| a.id.clone())
-            });
+            let made = self
+                .expansion(&run, &scan, "find")?
+                .results
+                .into_iter()
+                .find_map(|r| self.result_by_key(&r.key).map(|a| a.id.clone()));
             match made {
                 Some(made) => {
                     self.model.status = "The whole scan is made like this already.".into();
@@ -109,9 +108,7 @@ impl AppState {
     /// Make the settings that made `id` the recipe its scan runs: a recipe already in the
     /// project with the same steps, or a new one.
     pub(crate) fn adopt_settings(&mut self, id: &str) -> Result<(), String> {
-        let result = self.asset(id)?;
-        let recipe = self.made_recipe(result)?;
-        let scan = result.parent.clone().ok_or("This result has no scan")?;
+        let (recipe, scan) = self.made_settings(id)?;
         let project = self.project.as_mut().ok_or("Open a project")?;
         let same = |r: &Recipe| {
             r.steps.len() == recipe.steps.len()
@@ -131,7 +128,7 @@ impl AppState {
         };
         let scan = project
             .document
-            .asset_mut(&scan)
+            .asset_mut(&scan.id)
             .ok_or("The scan this result was made from is no longer in the project")?;
         scan.recipe = Some(recipe_id);
         self.model.status = format!("{} now runs the recipe {name}.", scan.name);

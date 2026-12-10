@@ -47,11 +47,7 @@ class Client:
         assert self.read()["type"] == "ready"
         row = self.read()
         if row["state"] == "idle":
-            # A session behind a launcher waits until asked for. session_startup is a
-            # native command, outside the executor protocol this client checks.
-            request = {"id": "session", "command": {"type": "session_startup", "enabled": True}}
-            self.proc.stdin.write(json.dumps(request).encode() + b"\n")
-            self.proc.stdin.flush()
+            self.send("session", "session_startup", enabled=True)
         while row.get("state") in ("idle", "starting", None):
             row = self.read()
         assert row["state"] == "ready", row
@@ -138,6 +134,78 @@ def client(schema, tmp_path):
                 if proc.poll() is None:
                     proc.kill()
                 proc.wait(8)
+
+
+def test_native_files_jobs_and_upload_conform_to_the_worker_schema(client, tmp_path):
+    import hashlib
+
+    # The worker's handshake is the inventory a client sees. Validate a request for
+    # every advertised command, including the ones only Slurm can execute.
+    job = str(tmp_path / "jobs" / "trial")
+    line = {"id": "trial.inspect", "command": {"type": "inspect", "path": str(tmp_path)}}
+    commands = {
+        "fetch": {"storage": {"type": "npy", "path": "v.npy"}, "shape": [4], "encoding": "float32"},
+        "list": {},
+        "project_results": {"action": "verify", "path": "results", "project": "p"},
+        "stored": {"path": "scan.nxs"},
+        "read_image_stack": {"path": "scan.tif", "cache": "cache", "settings": {"sample": True}},
+        "peek": {"path": "."},
+        "copy": {"sources": [{"path": "v.npy", "name": "v.npy"}], "destination": "copy"},
+        "upload": {"path": "scan", "bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()},
+        "download": {"path": "scan"},
+        "status": {},
+        "control": {"target": "run", "action": "cancel"},
+        "shutdown": {},
+        "submit": {"directory": job, "script": [line]},
+        "series_control": {"jobs": "jobs", "series": "s", "paused": True},
+        "stage_array_task": {"directory": job, "script": [line]},
+        "submit_array": {"directories": [job], "concurrency": 2},
+        "site_resources": {},
+        "set_session_resources": {"resources": {"partition": "cpu", "cores": 4}},
+        "session_startup": {"enabled": True},
+        "jobs": {"root": "."},
+        "job": {"directory": job},
+        "job_control": {"directory": job, "action": "abandon"},
+    }
+    assert set(commands) == set(client.rows[0]["capabilities"])
+    for kind, fields in commands.items():
+        client.schema.validate({"id": "example", "command": {"type": kind, **fields}})
+
+    client.send("entries", "list", path=str(tmp_path))
+    assert client.end("entries")["result"]["path"] == str(tmp_path)
+    client.send("all", "jobs", root=str(tmp_path))
+    assert client.end("all")["result"] == {"type": "jobs", "jobs": []}
+
+    client.send("stage", "stage_array_task", directory=job, script=[line])
+    assert client.end("stage")["result"]["jobs"] == [{"directory": job}]
+    client.send("staged", "jobs", root=str(tmp_path))
+    (entry,) = client.end("staged")["result"]["jobs"]
+    assert entry["directory"] == job and entry["state"] == "not_launched"
+    client.send("page", "job", directory=job)
+    assert client.end("page")["result"]["records"] == []
+
+    client.send("inventory", "site_resources")
+    assert client.end("inventory")["result"]["type"] == "site_resources"
+    client.send("peek", "peek", path=str(tmp_path))
+    assert "jobs" in client.end("peek")["result"]["subdirectories"]
+
+    payload = b"abc"
+    target = tmp_path / "uploaded"
+    client.send(
+        "put",
+        "upload",
+        path=str(target),
+        bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        notify_ready=True,
+    )
+    assert client.read() == {"type": "progress", "request": "put", "stage": "upload_ready"}
+    header = {"type": "block", "request": "put", "bytes": len(payload)}
+    client.schema.validate(header)
+    client.proc.stdin.write(json.dumps(header).encode() + b"\n" + payload)
+    assert client.end("put")["result"] == {"type": "ack"}
+    assert target.read_bytes() == payload
+    client.shutdown()
 
 
 def test_executor_starts_beside_a_file_named_like_a_standard_module(tmp_path):
