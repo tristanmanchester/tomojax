@@ -277,7 +277,7 @@ def test_separately_allocated_norms_match_inline_cache(problem, monkeypatch):
 @pytest.fixture
 def host_slabs(monkeypatch):
     """Force cone EM onto one-plane host slabs."""
-    monkeypatch.setattr(import_module("tomojax.recon.mlem"), "host_volumes", lambda *_: True)
+    monkeypatch.setattr(import_module("tomojax.recon.mlem"), "host_volumes", lambda *_, **__: True)
     monkeypatch.setattr(
         import_module("tomojax.recon._cone_slabs"), "slab_depth", lambda *_, **__: 1
     )

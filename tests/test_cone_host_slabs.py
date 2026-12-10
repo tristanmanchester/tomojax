@@ -57,7 +57,7 @@ def host(monkeypatch):
         monkeypatch.setattr(_cone_slabs, "slab_depth", lambda *_, **__: depth)
         monkeypatch.setattr(_cone_slabs, "ROW_BAND", 3)  # rows finished in bands of three
         for name in ("tomojax.recon._cgls_host", "tomojax.recon.sirt"):
-            monkeypatch.setattr(import_module(name), "host_volumes", lambda *_: True)
+            monkeypatch.setattr(import_module(name), "host_volumes", lambda *_, **__: True)
 
     return force
 
