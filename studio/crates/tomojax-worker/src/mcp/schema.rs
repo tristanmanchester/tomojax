@@ -150,7 +150,9 @@ pub fn output(name: &str) -> Value {
         "view" => {
             json!({"count":integer,"mean":{"type":["number","null"]},"histogram":array,"profile":array,"columns":array,"table":array})
         }
-        "preview" => json!({"handle":text,"bounds":array}),
+        "preview" => {
+            json!({"handle":text,"bounds":array,"type":text,"operation":text,"parameters":object})
+        }
         "submit" | "cancel_job" => json!({"job":text}),
         "jobs" => json!({"jobs":array,"state":text,"offset":integer}),
         "download" | "upload" => json!({"bytes":integer,"sha256":text}),

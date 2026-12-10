@@ -1146,6 +1146,26 @@ pub(super) fn last_job(rt: &Runtime<AppState>) -> crate::project::Job {
 }
 
 #[test]
+fn the_queue_choice_explains_the_connections_job_lifetime() {
+    for (launcher, words) in [
+        (None, "Keep Studio connected"),
+        (Some("inline"), "Keep Studio connected"),
+        (Some("process"), "keeps running"),
+        (Some("slurm"), "keeps running"),
+    ] {
+        let (_dir, mut state) = scans_state();
+        state.resources.launcher = launcher;
+        let mut rt = runtime(state, (1540., 980.));
+        click(&mut rt, crate::ui::scans::PLACE_DIAL);
+        settle(&mut rt);
+        assert!(
+            rt.accessibility_json().to_string().contains(words),
+            "{launcher:?}"
+        );
+    }
+}
+
+#[test]
 fn run_makes_one_job_through_every_step_of_the_recipe() {
     use studio_core::recipe::RUN;
     let (_dir, mut state) = scans_state();
@@ -2131,7 +2151,9 @@ fn shortening_only_the_time_limit_keeps_the_estimate_and_warns() {
 
 #[test]
 fn a_trial_result_runs_the_whole_scan_like_it_lends_its_settings_and_deletes_with_its_file() {
-    let (_dir, state) = scans_state();
+    let (dir, mut state) = scans_state();
+    let trial_open = serde_json::json!({"geometry": {"kind": "parallel", "detector_center": [2.5, 0.25]}, "data_path": "/original"});
+    state.project.as_mut().unwrap().document.assets[0].load = trial_open.clone();
     let mut rt = runtime(state, (1540., 980.));
     click(&mut rt, "run-start");
     assert_eq!(rt.state.model.error, None);
@@ -2161,6 +2183,12 @@ fn a_trial_result_runs_the_whole_scan_like_it_lends_its_settings_and_deletes_wit
         made.made = Some(job.record(&planned));
         doc.job_mut(&job.id).unwrap().planned[0].asset = Some(made.id.clone());
         doc.assets.push(made);
+        doc.assets[0].load = serde_json::json!({"geometry": {"kind": "cone", "detector_center": [-1., 0.]}, "data_path": "/changed"});
+        let project = s.project.as_mut().unwrap();
+        project.changed().unwrap();
+        project.flush().unwrap();
+        drop(s.project.take());
+        s.project = Some(Project::open(dir.path(), false).unwrap());
         s.refresh_model();
         s.show_result("made-1".into());
     });
@@ -2176,6 +2204,16 @@ fn a_trial_result_runs_the_whole_scan_like_it_lends_its_settings_and_deletes_wit
     assert_ne!(whole.id, job.id);
     assert!(whole.planned[0].extent.is_whole());
     assert_eq!(whole.planned[0].steps, planned.steps);
+
+    assert_eq!(whole.inputs[0].open_parameters, trial_open);
+    let open = &whole.script.as_ref().unwrap().lines[0]["command"];
+    assert_eq!(open["geometry"], trial_open["geometry"]);
+    assert_eq!(open["data_path"], "/original");
+    assert_eq!(whole.record(&whole.planned[0]).source.open, trial_open);
+    assert_eq!(
+        rt.state.project.as_ref().unwrap().document.assets[0].load["data_path"],
+        "/changed"
+    );
 
     // Its settings as the recipe: the same steps as the scan's recipe, so that one.
     click(&mut rt, "adopt-settings");

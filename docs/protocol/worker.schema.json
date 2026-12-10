@@ -49,6 +49,9 @@
     },
     {
       "$ref": "#/$defs/ExecutorEvent"
+    },
+    {
+      "$ref": "#/$defs/UploadReady"
     }
   ],
   "$defs": {
@@ -101,120 +104,184 @@
                     {
                       "anyOf": [
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plane"
+                          "anyOf": [
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plane"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Slice"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CenterSweep"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
+                            }
+                          ],
+                          "discriminator": {
+                            "propertyName": "type",
+                            "mapping": {
+                              "plane": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plane",
+                              "slice": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Slice",
+                              "center_sweep": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CenterSweep",
+                              "correction_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview",
+                              "align_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview",
+                              "region_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
+                            }
+                          }
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Slice"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CenterSweep"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
+                          "anyOf": [
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Python"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Read"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Statistics"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Run"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Inspect"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Open"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plan"
+                            },
+                            {
+                              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Validate"
+                            }
+                          ],
+                          "discriminator": {
+                            "propertyName": "type",
+                            "mapping": {
+                              "python": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Python",
+                              "read": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Read",
+                              "statistics": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Statistics",
+                              "run": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Run",
+                              "inspect": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Inspect",
+                              "open": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Open",
+                              "plan": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plan",
+                              "validate": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Validate"
+                            }
+                          }
                         }
-                      ],
-                      "discriminator": {
-                        "propertyName": "type",
-                        "mapping": {
-                          "plane": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plane",
-                          "slice": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Slice",
-                          "center_sweep": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CenterSweep",
-                          "correction_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/CorrectionPreview",
-                          "align_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/AlignPreview",
-                          "region_preview": "https://tomojax.dev/protocol/operations.schema.json#/$defs/RegionPreview"
-                        }
-                      }
+                      ]
                     },
                     {
                       "anyOf": [
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Python"
+                          "$ref": "#/$defs/Describe"
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Read"
+                          "$ref": "#/$defs/Devices"
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Statistics"
+                          "$ref": "#/$defs/Close"
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Run"
+                          "$ref": "#/$defs/Release"
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Inspect"
+                          "$ref": "#/$defs/ControlRequest"
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Open"
+                          "$ref": "#/$defs/Status"
                         },
                         {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plan"
-                        },
-                        {
-                          "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Validate"
+                          "$ref": "#/$defs/Shutdown"
                         }
                       ],
                       "discriminator": {
                         "propertyName": "type",
                         "mapping": {
-                          "python": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Python",
-                          "read": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Read",
-                          "statistics": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Statistics",
-                          "run": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Run",
-                          "inspect": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Inspect",
-                          "open": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Open",
-                          "plan": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plan",
-                          "validate": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Validate"
+                          "describe": "#/$defs/Describe",
+                          "devices": "#/$defs/Devices",
+                          "close": "#/$defs/Close",
+                          "release": "#/$defs/Release",
+                          "control": "#/$defs/ControlRequest",
+                          "status": "#/$defs/Status",
+                          "shutdown": "#/$defs/Shutdown"
                         }
                       }
                     }
                   ]
                 },
                 {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/Describe"
-                    },
-                    {
-                      "$ref": "#/$defs/Devices"
-                    },
-                    {
-                      "$ref": "#/$defs/Close"
-                    },
-                    {
-                      "$ref": "#/$defs/Release"
-                    },
-                    {
-                      "$ref": "#/$defs/ControlRequest"
-                    },
-                    {
-                      "$ref": "#/$defs/Status"
-                    },
-                    {
-                      "$ref": "#/$defs/Shutdown"
-                    }
-                  ],
-                  "discriminator": {
-                    "propertyName": "type",
-                    "mapping": {
-                      "describe": "#/$defs/Describe",
-                      "devices": "#/$defs/Devices",
-                      "close": "#/$defs/Close",
-                      "release": "#/$defs/Release",
-                      "control": "#/$defs/ControlRequest",
-                      "status": "#/$defs/Status",
-                      "shutdown": "#/$defs/Shutdown"
-                    }
-                  }
+                  "$ref": "#/$defs/Fetch"
                 }
               ]
             },
             {
-              "$ref": "#/$defs/Fetch"
+              "$ref": "#/$defs/ListFiles"
+            },
+            {
+              "$ref": "#/$defs/ClaimFolder"
+            },
+            {
+              "$ref": "#/$defs/VerifyFolder"
+            },
+            {
+              "$ref": "#/$defs/DeleteResult"
+            },
+            {
+              "$ref": "#/$defs/Stored"
+            },
+            {
+              "$ref": "#/$defs/ReadImageStack"
+            },
+            {
+              "$ref": "#/$defs/Peek"
+            },
+            {
+              "$ref": "#/$defs/CopyFiles"
+            },
+            {
+              "$ref": "#/$defs/Upload"
+            },
+            {
+              "$ref": "#/$defs/Download"
+            },
+            {
+              "$ref": "#/$defs/SessionStartup"
+            },
+            {
+              "$ref": "#/$defs/SiteResources"
+            },
+            {
+              "$ref": "#/$defs/SetSessionResources"
+            },
+            {
+              "$ref": "#/$defs/Submit"
+            },
+            {
+              "$ref": "#/$defs/StageArrayTask"
+            },
+            {
+              "$ref": "#/$defs/SubmitArray"
+            },
+            {
+              "$ref": "#/$defs/SeriesControl"
+            },
+            {
+              "$ref": "#/$defs/Jobs"
+            },
+            {
+              "$ref": "#/$defs/Job"
+            },
+            {
+              "$ref": "#/$defs/JobControl"
             }
           ]
         },
@@ -591,7 +658,8 @@
         },
         "bytes": {
           "type": "integer",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 65536
         }
       },
       "required": [
@@ -841,35 +909,75 @@
         "result": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Pixels"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Pixels"
+                },
+                {
+                  "$ref": "https://tomojax.dev/protocol/products.schema.json#/$defs/Output"
+                },
+                {
+                  "$ref": "#/$defs/Description"
+                },
+                {
+                  "$ref": "#/$defs/DeviceList"
+                },
+                {
+                  "$ref": "#/$defs/StatusReport"
+                },
+                {
+                  "$ref": "#/$defs/Ack"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "pixels": "#/$defs/Pixels",
+                  "output": "https://tomojax.dev/protocol/products.schema.json#/$defs/Output",
+                  "description": "#/$defs/Description",
+                  "devices": "#/$defs/DeviceList",
+                  "status": "#/$defs/StatusReport",
+                  "ack": "#/$defs/Ack"
+                }
+              }
             },
             {
-              "$ref": "https://tomojax.dev/protocol/products.schema.json#/$defs/Output"
+              "$ref": "#/$defs/Listing"
             },
             {
-              "$ref": "#/$defs/Description"
+              "$ref": "#/$defs/ProjectPath"
             },
             {
-              "$ref": "#/$defs/DeviceList"
+              "$ref": "#/$defs/StoredResult"
             },
             {
-              "$ref": "#/$defs/StatusReport"
+              "$ref": "#/$defs/PeekFile"
             },
             {
-              "$ref": "#/$defs/Ack"
+              "$ref": "#/$defs/PeekDirectory"
+            },
+            {
+              "$ref": "#/$defs/CopyResult"
+            },
+            {
+              "$ref": "#/$defs/DownloadResult"
+            },
+            {
+              "$ref": "#/$defs/SessionAllocation"
+            },
+            {
+              "$ref": "#/$defs/SiteResourcesResult"
+            },
+            {
+              "$ref": "#/$defs/JobResult"
+            },
+            {
+              "$ref": "#/$defs/JobsResult"
+            },
+            {
+              "$ref": "#/$defs/StagedJobs"
             }
-          ],
-          "discriminator": {
-            "propertyName": "type",
-            "mapping": {
-              "pixels": "#/$defs/Pixels",
-              "output": "https://tomojax.dev/protocol/products.schema.json#/$defs/Output",
-              "description": "#/$defs/Description",
-              "devices": "#/$defs/DeviceList",
-              "status": "#/$defs/StatusReport",
-              "ack": "#/$defs/Ack"
-            }
-          }
+          ]
         }
       },
       "required": [
@@ -1328,6 +1436,1659 @@
         "jobs",
         "pixel_credit",
         "python"
+      ],
+      "additionalProperties": false
+    },
+    "UploadReady": {
+      "title": "UploadReady",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "progress"
+          ]
+        },
+        "request": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage": {
+          "enum": [
+            "upload_ready"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "request",
+        "stage"
+      ],
+      "additionalProperties": false
+    },
+    "ListFiles": {
+      "title": "ListFiles",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "list"
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "default": 4096
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimFolder": {
+      "title": "ClaimFolder",
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "claim"
+          ]
+        },
+        "type": {
+          "enum": [
+            "project_results"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exact": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "action",
+        "type",
+        "project",
+        "parent",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyFolder": {
+      "title": "VerifyFolder",
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "verify"
+          ]
+        },
+        "type": {
+          "enum": [
+            "project_results"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "type",
+        "project",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "DeleteResult": {
+      "title": "DeleteResult",
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "delete"
+          ]
+        },
+        "type": {
+          "enum": [
+            "project_results"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "type",
+        "project",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "Stored": {
+      "title": "Stored",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "stored"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "inspection": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "ReadImageStack": {
+      "title": "ReadImageStack",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "read_image_stack"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        },
+        "settings": {
+          "$ref": "#/$defs/StackSettings"
+        }
+      },
+      "required": [
+        "type",
+        "path",
+        "cache",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "StackSettings": {
+      "title": "StackSettings",
+      "type": "object",
+      "properties": {
+        "sample": {
+          "type": "boolean",
+          "default": false
+        },
+        "volume": {
+          "type": "boolean",
+          "default": false
+        },
+        "angles": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "flats": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "darks": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reverse": {
+          "type": "boolean",
+          "default": false
+        },
+        "pitch": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "unit": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Peek": {
+      "title": "Peek",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "peek"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "CopyFiles": {
+      "title": "CopyFiles",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "copy"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CopySource"
+          }
+        },
+        "destination": {
+          "type": "string"
+        },
+        "documents": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "required": [
+        "type",
+        "sources",
+        "destination"
+      ],
+      "additionalProperties": false
+    },
+    "CopySource": {
+      "title": "CopySource",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "path",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Upload": {
+      "title": "Upload",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "upload"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "notify_ready": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "type",
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "Download": {
+      "title": "Download",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "download"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "SessionStartup": {
+      "title": "SessionStartup",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "session_startup"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "SiteResources": {
+      "title": "SiteResources",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "site_resources"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "SetSessionResources": {
+      "title": "SetSessionResources",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "set_session_resources"
+          ]
+        },
+        "resources": {
+          "$ref": "#/$defs/Resources"
+        }
+      },
+      "required": [
+        "type",
+        "resources"
+      ],
+      "additionalProperties": false
+    },
+    "Resources": {
+      "title": "Resources",
+      "type": "object",
+      "properties": {
+        "partition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gpus": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gpu_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cores": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "memory_mib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "time_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "additional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Submit": {
+      "title": "Submit",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "submit"
+          ]
+        },
+        "directory": {
+          "type": "string"
+        },
+        "script": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScriptLine"
+          },
+          "minItems": 1
+        },
+        "series": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "options": {
+          "type": "string",
+          "default": ""
+        },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "type",
+        "directory",
+        "script"
+      ],
+      "additionalProperties": false
+    },
+    "ScriptLine": {
+      "title": "ScriptLine",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "anyOf": [
+            {
+              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Run"
+            },
+            {
+              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Open"
+            },
+            {
+              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Inspect"
+            },
+            {
+              "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plan"
+            }
+          ],
+          "discriminator": {
+            "propertyName": "type",
+            "mapping": {
+              "run": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Run",
+              "open": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Open",
+              "inspect": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Inspect",
+              "plan": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Plan"
+            }
+          }
+        },
+        "publish": {
+          "type": "boolean",
+          "default": false
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "StageArrayTask": {
+      "title": "StageArrayTask",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "stage_array_task"
+          ]
+        },
+        "directory": {
+          "type": "string"
+        },
+        "script": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScriptLine"
+          },
+          "minItems": 1
+        },
+        "series": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "directory",
+        "script"
+      ],
+      "additionalProperties": false
+    },
+    "SubmitArray": {
+      "title": "SubmitArray",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "submit_array"
+          ]
+        },
+        "directories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "concurrency": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "directories",
+        "concurrency"
+      ],
+      "additionalProperties": false
+    },
+    "SeriesControl": {
+      "title": "SeriesControl",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "series_control"
+          ]
+        },
+        "jobs": {
+          "type": "string"
+        },
+        "series": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "jobs",
+        "series",
+        "paused"
+      ],
+      "additionalProperties": false
+    },
+    "Jobs": {
+      "title": "Jobs",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "jobs"
+          ]
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "Job": {
+      "title": "Job",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "job"
+          ]
+        },
+        "directory": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 65536
+        }
+      },
+      "required": [
+        "type",
+        "directory"
+      ],
+      "additionalProperties": false
+    },
+    "JobControl": {
+      "title": "JobControl",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "job_control"
+          ]
+        },
+        "directory": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "abandon",
+            "cancel",
+            "pause",
+            "resume"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "directory",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "Listing": {
+      "title": "Listing",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "list"
+          ]
+        },
+        "directory": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileEntry"
+          }
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "directory",
+        "path",
+        "writable",
+        "entries",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "FileEntry": {
+      "title": "FileEntry",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "directory",
+            "file",
+            "other",
+            "symlink"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modified": {
+          "type": "number"
+        },
+        "hdf5": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "size",
+        "modified",
+        "hdf5"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectPath": {
+      "title": "ProjectPath",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "project_results"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "StoredResult": {
+      "title": "StoredResult",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "stored"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arrays": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/StoredArray"
+          }
+        },
+        "report": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "arrays",
+        "report"
+      ],
+      "additionalProperties": false
+    },
+    "StoredArray": {
+      "title": "StoredArray",
+      "description": "Image stacks may have an unspecified value unit.",
+      "type": "object",
+      "properties": {
+        "storage": {
+          "anyOf": [
+            {
+              "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Npy"
+            },
+            {
+              "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Hdf5"
+            },
+            {
+              "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Member"
+            }
+          ],
+          "discriminator": {
+            "propertyName": "type",
+            "mapping": {
+              "npy": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Npy",
+              "hdf5": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Hdf5",
+              "member": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Member"
+            }
+          }
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "dtype": {
+          "type": "string",
+          "minLength": 1
+        },
+        "axes": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Axis"
+          }
+        },
+        "unit": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixed": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Fixed"
+          },
+          "default": []
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Column"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "storage",
+        "shape",
+        "dtype",
+        "axes",
+        "unit",
+        "domain"
+      ],
+      "additionalProperties": false
+    },
+    "PeekFile": {
+      "title": "PeekFile",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "peek"
+          ]
+        },
+        "datasets": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DatasetHeader"
+          }
+        },
+        "unreadable": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "datasets",
+        "unreadable"
+      ],
+      "additionalProperties": false
+    },
+    "DatasetHeader": {
+      "title": "DatasetHeader",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "dtype": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "dtype"
+      ],
+      "additionalProperties": false
+    },
+    "PeekDirectory": {
+      "title": "PeekDirectory",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "peek"
+          ]
+        },
+        "record": {
+          "type": "boolean"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "datasets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "candidate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "subdirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subdirectory_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tiff_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checkpoints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "record",
+        "directory",
+        "datasets",
+        "candidate_count",
+        "subdirectories",
+        "subdirectory_count",
+        "tiff_files",
+        "checkpoints",
+        "omitted"
+      ],
+      "additionalProperties": false
+    },
+    "CopyResult": {
+      "title": "CopyResult",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "copy"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "path",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "DownloadResult": {
+      "title": "DownloadResult",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "download"
+          ]
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        }
+      },
+      "required": [
+        "type",
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "SessionAllocation": {
+      "title": "SessionAllocation",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "session_allocation"
+          ]
+        },
+        "resources": {
+          "$ref": "#/$defs/Resources"
+        },
+        "session": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "resources",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "SiteResourcesResult": {
+      "title": "SiteResourcesResult",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "site_resources"
+          ]
+        },
+        "site": {
+          "$ref": "#/$defs/SiteInventory"
+        },
+        "defaults": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "job_defaults": {
+          "type": "object"
+        },
+        "session": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "session_resources": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "site",
+        "defaults",
+        "job_defaults",
+        "session",
+        "session_resources"
+      ],
+      "additionalProperties": false
+    },
+    "SiteInventory": {
+      "title": "SiteInventory",
+      "type": "object",
+      "properties": {
+        "checked_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "partitions": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "checked_at",
+        "partitions",
+        "devices"
+      ],
+      "additionalProperties": false
+    },
+    "JobResult": {
+      "title": "JobResult",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "job"
+          ]
+        },
+        "directory": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "canceled",
+            "completed",
+            "failed",
+            "interrupted",
+            "not_launched",
+            "queued",
+            "running",
+            "unknown"
+          ]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "pause_requested": {
+          "type": "boolean"
+        },
+        "abandoned": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resources"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launcher": {
+          "anyOf": [
+            {
+              "enum": [
+                "inline",
+                "process",
+                "slurm"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "preview": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "directory",
+        "state",
+        "cancel_requested",
+        "pause_requested",
+        "abandoned",
+        "receipt",
+        "checkpoint",
+        "resources",
+        "launcher",
+        "job_name",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "JobsResult": {
+      "title": "JobsResult",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "jobs"
+          ]
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobState"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "jobs"
+      ],
+      "additionalProperties": false
+    },
+    "JobState": {
+      "title": "JobState",
+      "type": "object",
+      "properties": {
+        "directory": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "canceled",
+            "completed",
+            "failed",
+            "interrupted",
+            "not_launched",
+            "queued",
+            "running",
+            "unknown"
+          ]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "pause_requested": {
+          "type": "boolean"
+        },
+        "abandoned": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resources"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launcher": {
+          "anyOf": [
+            {
+              "enum": [
+                "inline",
+                "process",
+                "slurm"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "directory",
+        "state",
+        "cancel_requested",
+        "pause_requested",
+        "abandoned",
+        "receipt",
+        "checkpoint",
+        "resources",
+        "launcher",
+        "job_name",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "StagedJobs": {
+      "title": "StagedJobs",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "jobs"
+          ]
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobDirectory"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "jobs"
+      ],
+      "additionalProperties": false
+    },
+    "JobDirectory": {
+      "title": "JobDirectory",
+      "type": "object",
+      "properties": {
+        "directory": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "directory"
       ],
       "additionalProperties": false
     }

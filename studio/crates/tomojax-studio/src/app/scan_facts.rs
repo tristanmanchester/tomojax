@@ -161,7 +161,7 @@ impl AppState {
 
 /// What the scan still needs before it can run, in words, if anything.
 pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
-    let geometry = &scan.load_settings()["geometry"];
+    let geometry = &scan.opened()["geometry"];
     let Some(kind) = geometry["kind"]
         .as_str()
         .or_else(|| recorded_geometry(scan))
@@ -171,8 +171,7 @@ pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
             "Choose the scan's geometry under Geometry in What was read. Its file does not record one, and aligning and reconstructing need it.",
         );
     };
-    let declared =
-        |key: &str| !geometry[key].is_null() || !scan.open_parameters["geometry"][key].is_null();
+    let declared = |key: &str| !geometry[key].is_null();
     match kind {
         "lamino" if !declared("tilt") => {
             Some("Enter the laminography tilt under Geometry in What was read to run this scan.")
@@ -187,7 +186,7 @@ pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
 /// The detector column the scan's runs take as the centre of rotation, when pinned.
 pub(crate) fn pinned_column(scan: &Asset) -> Option<f64> {
     let (columns, pitch) = detector_columns(scan)?;
-    let offset = scan.load_settings()["geometry"]["detector_center"][0].as_f64()?;
+    let offset = scan.opened()["geometry"]["detector_center"][0].as_f64()?;
     Some((columns as f64 - 1.) / 2. - offset / pitch)
 }
 

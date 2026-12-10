@@ -90,9 +90,12 @@ pub async fn run(
     name: &str,
     cmd: Value,
 ) -> Result<(Value, Vec<Value>)> {
-    let (cmd, full, dry) = prepare(session, inventory, name, cmd)?;
+    let (mut cmd, full, dry) = prepare(session, inventory, name, cmd)?;
     if name == "preview" {
-        return super::view::preview::run(session, inventory, cmd).await;
+        let roi = super::view::preview::take_roi(&mut cmd)?;
+        if !dry {
+            return super::view::preview::run(session, inventory, cmd, roi).await;
+        }
     }
     let start = Instant::now();
     let request = if dry {

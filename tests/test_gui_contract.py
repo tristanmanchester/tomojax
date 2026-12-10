@@ -112,6 +112,25 @@ def test_progress_events_are_nonterminal(schemas, name, fields):
     assert not schemas["progress"].is_valid({**event, "surprise": True})
 
 
+def test_native_schema_rejects_malformed_commands_replies_and_upload_notifications(schemas):
+    worker = schemas["worker"]
+    for cmd in (
+        {"type": "jobs"},
+        {"type": "list", "limit": 0},
+        {"type": "project_results", "action": "claim", "project": "p", "path": "/x"},
+        {"type": "set_session_resources", "resources": {"gpus": "two"}},
+        {"type": "submit_array", "directories": ["/jobs/1"], "concurrency": 0},
+    ):
+        assert not worker.is_valid({"id": "r", "command": cmd}), cmd
+    for result in ({"type": "jobs", "jobs": [42]}, {"type": "download", "bytes": 5}):
+        assert not worker.is_valid(
+            {"type": "result", "request": "r", "channel": None, "result": result}
+        )
+    assert not worker.is_valid({"type": "block", "request": "r", "bytes": 65537})
+    assert not worker.is_valid({"type": "progress", "stage": "upload_ready"})
+    assert not worker.is_valid({"type": "progress", "request": "r", "stage": "other"})
+
+
 def test_worker_schema_identifies_the_stage_independently_of_its_label(schemas):
     record = dict(
         schema=2,

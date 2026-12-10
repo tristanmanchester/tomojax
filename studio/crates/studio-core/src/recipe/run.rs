@@ -96,7 +96,7 @@ fn ordinal(n: u32, unit: &str) -> String {
 pub enum Where {
     /// In the open interactive session: answers in seconds, while Studio stays connected.
     Session,
-    /// As a job of its own, which keeps running without Studio.
+    /// Through the connection's job launcher.
     #[default]
     Queue,
 }

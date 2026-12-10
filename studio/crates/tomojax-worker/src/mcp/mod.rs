@@ -138,7 +138,7 @@ share one physical length unit. Check slices before trusting a residual. Use dry
 before large jobs on tools that support it. See tools/list for installed workflows.
 To show the user a structure, draw view marks in array indices and ask; make the agreed
 region a feature and outline it with view features. Use python for sweeps or custom measures.
-Use submit with saved inputs for a job that must survive disconnection. Reconnect and use
+Use submit with saved inputs on a process or slurm connection for a job that must survive disconnection. Reconnect and use
 jobs to read its receipt and result slices. The laptop paths of upload and download use
 the client project directory.",
             )

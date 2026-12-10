@@ -113,7 +113,7 @@ pub(crate) fn result_bytes(scan: &Asset, planned: &Planned, centre: Option<f64>)
 /// Whether `scan` is a parallel scan whose angles go all the way round, which TomoJAX
 /// reconstructs on a grid that holds the whole circle its axis sweeps.
 fn parallel_full_turn(scan: &Asset) -> bool {
-    let geometry = scan.load_settings()["geometry"]["kind"]
+    let geometry = scan.opened()["geometry"]["kind"]
         .as_str()
         .map(str::to_owned)
         .or_else(|| crate::app::scan_facts::recorded_geometry(scan).map(str::to_owned));
