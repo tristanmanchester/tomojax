@@ -948,6 +948,11 @@ class tomojax.io.ProjectionDataset(
         *,
         input_files: 'tuple[InputFiles, ...]' = <factory>,
     ) -> None
+    .detector_sampling(
+        self,
+        *,
+        allow_pixels: 'bool',
+    ) -> 'tuple[tuple[float, float] | None, dict[str, object]]'
     .from_nxtomo(
         cls,
         payload: 'LoadedNXTomo',

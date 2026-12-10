@@ -33,9 +33,10 @@ def test_angle_sidecar_rejects_empty_or_nonfinite_acquisition(tmp_path, values, 
         load_angles(path)
 
 
-def test_angle_sidecar_does_not_drop_a_corrupted_view(tmp_path):
+@pytest.mark.parametrize("row", ["not-a-number", ", ,"])
+def test_angle_sidecar_does_not_drop_a_corrupted_view(tmp_path, row):
     path = tmp_path / "angles.csv"
-    path.write_text("angle\n0\nnot-a-number\n90\n")
+    path.write_text(f"angle\n0\n{row}\n90\n")
     with pytest.raises(ValueError, match="line 3"):
         load_angles(path)
 

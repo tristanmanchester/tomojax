@@ -68,3 +68,22 @@ def test_a_sharp_step_measures_under_a_voxel_and_the_command_line_agrees(tmp_pat
         text=True,
     ).stdout
     assert json.loads(printed) == pytest.approx(direct)
+
+
+@pytest.mark.parametrize("inside", [0.1, 0.9])
+def test_constant_signals_have_zero_noise_and_only_measurable_scores(tmp_path, inside):
+    feature = ball()
+    volume = np.where(feature, inside, 0.1)
+    paths = [tmp_path / f"{name}.npy" for name in ("volume", "feature", "surround")]
+    for path, array in zip(paths, (volume, feature, shell(feature)), strict=True):
+        np.save(path, array)
+    result = subprocess.run(
+        [sys.executable, "-Werror", str(SCRIPT), *paths], capture_output=True, check=True, text=True
+    )
+    found = json.loads(result.stdout, parse_constant=pytest.fail)
+    assert found["contrast_to_noise"] is None
+    assert found["noise"] == 0
+    if inside == 0.1:
+        assert found["edge_width"] is None
+    else:
+        assert 0 < found["edge_width"] < 1

@@ -7,7 +7,6 @@ from contextlib import nullcontext
 from dataclasses import asdict, replace
 from functools import partial
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING, get_args
 
 import numpy as np
@@ -380,8 +379,6 @@ def _run(
 ) -> Result | None:
     import tomojax as tj
 
-    if not Path(args.data).exists():
-        raise FileNotFoundError(f"input not found: {args.data}")
     outputs = [] if args.dry_run else [args.out]
     check_paths(parser, inputs=[args.data, args.config], outputs=outputs, force=args.force)
     progress.check_canceled()

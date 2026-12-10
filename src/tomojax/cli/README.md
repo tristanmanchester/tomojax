@@ -26,11 +26,10 @@
   `tomojax <command> --config-keys` lists the keys a file may set, with their
   defaults (`tomojax reconstruct --method NAME --config-keys` filters to one method);
   explicit command-line options override the file.
-- Exit status is 0 on success, 1 on failure (for `inspect`, also when the
-  dataset is invalid, a preview fails, or a missing input is checked with
-  `--progress json`, which emits `kind="input"`), 2 for a usage error (including
-  a missing input path to `inspect` without `--progress json`), and 130 when a
-  command is interrupted.
+- Exit status is 0 on success, 1 on failure, 2 for a usage error, and 130 when
+  a command is interrupted. `inspect` exits 1 if the input path is missing,
+  the dataset is invalid, or a preview fails. With `--progress json`, a
+  missing input produces an error record with `kind="input"`.
 - `tomojax --version` prints the version.
 - A usage error prints the message, a hint where the fix is known (`--force` for an
   existing output, the close match for a mistyped command, choice, option or config

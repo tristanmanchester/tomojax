@@ -43,18 +43,20 @@ def load_angles(path: str | Path) -> np.ndarray:
             text = line.strip()
             if not text or text.startswith("#"):
                 continue
-            values = text.replace(",", " ").split()
+            fields = text.replace(",", " ").split()
+            if not fields:
+                raise ValueError(f"missing angle in {sidecar} at line {number}: {text!r}")
             try:
-                angle = float(values[0])
+                angle = float(fields[0])
             except ValueError as exc:
                 if not rows:
                     continue
                 raise ValueError(
-                    f"invalid angle in {sidecar} at line {number}: {values[0]!r}"
+                    f"invalid angle in {sidecar} at line {number}: {fields[0]!r}"
                 ) from exc
-            if len(values) > 1:
+            if len(fields) > 1:
                 raise ValueError(
-                    f"{sidecar} line {number} holds {len(values)} values ({text!r}): "
+                    f"{sidecar} line {number} holds {len(fields)} values ({text!r}): "
                     "an angle file holds one column, the angle in degrees"
                 )
             rows.append(angle)

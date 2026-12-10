@@ -373,9 +373,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     source = args.data
 
     def run() -> Result | None:
-        for path in [source, *input_paths(args)]:
-            if path is not None and not Path(path).exists():
-                raise FileNotFoundError(f"input not found: {path}")
         check_paths(
             parser,
             inputs=[source, *input_paths(args), metadata["config_path"]],

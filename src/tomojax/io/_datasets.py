@@ -388,23 +388,40 @@ class ProjectionDataset:
         _merge_geometry_metadata_dict(payload, self.geometry_metadata)
         return payload
 
-    def _recorded_pitches(self) -> tuple[float | None, float | None]:
-        """The pixel pitches the file recorded without a whole detector, wherever it put them.
+    def detector_sampling(
+        self, *, allow_pixels: bool
+    ) -> tuple[tuple[float, float] | None, dict[str, object]]:
+        """Resolve detector pitches and their metadata before constructing a panel.
 
-        A raw acquisition reader keeps them under ``acquisition``; a partial NXtomo
-        record at the top level or a partial detector in its own mapping.
+        Parameters
+        ----------
+        allow_pixels : bool
+            Use unit pixels for a parallel record that lacks calibrated pitches.
+            Cone distances require calibrated pitches.
+
+        Returns
+        -------
+        pitches : tuple of float or None
+            Horizontal and vertical pitch in geometry length units, or None if unknown.
+        metadata : dict
+            Geometry metadata for this sampling, including its length unit when known.
         """
-        meta = self.geometry_metadata
+        meta = dict(self.geometry_metadata)
+        if self.detector is not None:
+            return (self.detector.du, self.detector.dv), meta
         for found in (
             meta.get("acquisition", {}).get("detector_pixel_size"),
             meta.get("detector_pixel_size"),
         ):
             if found is not None and all(p is not None for p in found):
-                return float(found[0]), float(found[1])
+                return (float(found[0]), float(found[1])), meta
         partial = getattr(self._metadata, "detector", None)
         if isinstance(partial, dict) and {"du", "dv"} <= partial.keys():
-            return float(partial["du"]), float(partial["dv"])
-        return None, None
+            return (float(partial["du"]), float(partial["dv"])), meta
+        if allow_pixels and self.geometry_type == "parallel":
+            meta.update(detector_pixel_size_status="not_recorded", length_unit="pixel")
+            return (1.0, 1.0), meta
+        return None, meta
 
     def with_detector(self, detector: Detector) -> ProjectionDataset:
         """Replace the first panel, preserving relative centers across cone segments.
@@ -453,13 +470,11 @@ class ProjectionDataset:
         """
         if self.detector is not None or self.geometry_type != "parallel":
             return self
-        meta = {"detector_center_status": "not_recorded", **self.geometry_metadata}
-        du, dv = self._recorded_pitches()
-        if du is None or dv is None:
-            du = dv = 1.0
-            meta = {**meta, "detector_pixel_size_status": "not_recorded", "length_unit": "pixel"}
+        pitches, meta = self.detector_sampling(allow_pixels=True)
+        assert pitches is not None
+        meta.setdefault("detector_center_status", "not_recorded")
         _, nv, nu = cast("np.ndarray", self.projections).shape  # a record without a detector
-        detector = Detector(nu, nv, du, dv, (0.0, 0.0))
+        detector = Detector(nu, nv, *pitches, (0.0, 0.0))
         return replace_dataset(self, detector=detector, geometry_metadata=meta)
 
 

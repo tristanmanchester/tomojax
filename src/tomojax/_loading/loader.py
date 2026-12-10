@@ -853,8 +853,9 @@ def load_frames(
     defaults to the 501-cubed 0.1 mm reference grid unless ``grid=`` is passed.
     Generic TIFF stacks without acquisition metadata need ``angles`` (degrees) and
     ``flats`` (frames or one level). A parallel-beam file with no recorded pixel
-    size loads in pixel units (pitch 1, ``length_unit`` "pixel"), and
-    ``pixel_size`` sets physical units; a cone-beam file requires a physical
+    size loads in pixel units (pitch 1, ``length_unit`` "pixel"). Changing the
+    center on a unit-pitch detector keeps pixel units. Pass ``pixel_size=1``
+    for a physical pitch of one. A cone-beam file requires a physical
     pixel size because its distances fix the unit. When the rotation center is
     not recorded, it defaults to the middle of the detector with
     ``detector_center_status`` "not_recorded". A raw HDF5 file whose selected
@@ -876,7 +877,8 @@ def load_frames(
     Fixed-layout vendor formats, TIFF and MATLAB phase files reject HDF5 dataset paths.
     HDF5 calibration paths use the same automatic
     dataset discovery as the input and stay lazy: another scan's file supplies its
-    flat or dark frames, and a stack that labels none supplies every frame.
+    marked flat or dark frames or its separate calibration dataset. A dedicated
+    detector stack without scan metadata supplies every frame.
 
     Parameters
     ----------

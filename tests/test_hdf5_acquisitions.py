@@ -203,6 +203,57 @@ def test_esrf_return_images_are_not_sample_views(tmp_path):
     assert frames.source.geometry_metadata["return_images_excluded"] == 1
 
 
+@pytest.mark.parametrize(
+    ("recorded", "argument", "pitch", "unit"),
+    [
+        (None, "detector", 1, "pixel"),
+        (None, "geometry", 1, "pixel"),
+        (None, "center", 1, "pixel"),
+        (None, "pixel_size", 1, "mm"),
+        (None, "detector", 0.25, "mm"),
+        (1000, "detector", 1, "mm"),
+        (0, "detector", 0.25, "mm"),  # replacing an unusable recorded pitch
+        (250, "center", 0.25, "mm"),
+    ],
+)
+def test_nxtomo_length_unit_survives_center_override_and_save(
+    tmp_path, recorded, argument, pitch, unit
+):
+    source = tmp_path / "input.nx"
+    _nxtomo(source)
+    if recorded is not None:
+        with h5py.File(source, "a") as file:
+            for axis in "xy":
+                ds = file.create_dataset(
+                    f"entry0000/instrument/detector/{axis}_pixel_size", data=recorded
+                )
+                ds.attrs["units"] = "um"
+    center = (0.25, -0.5)
+    detector = tj.Detector(1, 1, pitch, pitch, center)
+    options = {
+        "detector": {"detector": detector},
+        "geometry": {
+            "geometry": tj.ParallelGeometry(
+                tj.Grid(1, 1, 1, pitch, pitch, pitch), detector, [0, 90, 0]
+            )
+        },
+        "center": {"geometry": tj.DeclaredGeometry(detector_center=center)},
+        "pixel_size": {
+            "geometry": tj.DeclaredGeometry(detector_center=center),
+            "pixel_size": pitch,
+        },
+    }
+    scan = tj.load(source, **options[argument])
+    assert scan.detector == detector
+    saved = tmp_path / "saved.nxs"
+    tj.save(saved, scan)
+    with h5py.File(saved) as file:
+        ds = file["entry/instrument/detector/x_pixel_size"]
+        assert ds[()] == pitch and ds.attrs["units"] == unit
+    assert tj.inspect(saved)["loading"]["length_unit"] == unit
+    assert tj.load(saved).detector == detector
+
+
 def test_an_entry_declared_nxtomo_by_attribute_keeps_its_unitless_angles(tmp_path):
     path = tmp_path / "scan.nx"
     _nxtomo(path, declared_by_attribute=True)

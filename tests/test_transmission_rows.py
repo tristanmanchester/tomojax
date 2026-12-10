@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 from tomojax.corrections import Step, correct_frames
-from tomojax.corrections.api import corrected_row_source
+from tomojax.corrections.api import corrected_row_source, slab_steps
+from tomojax.errors import InvalidParameter
 
 
 def test_whole_row_fits_cover_every_row_and_keep_cpu_placement(monkeypatch):
@@ -97,6 +98,14 @@ class PhaseRows(Step):
 
     def apply_fit(self, batch, fit):
         return fit[:, None] * batch
+
+
+def test_slab_steps_validate_the_member_type_and_report_its_original_position():
+    with pytest.raises(TypeError, match="corrections.*object"):
+        slab_steps([object()])
+    with pytest.raises(InvalidParameter, match="row-local") as exc:
+        slab_steps([PhaseRows(), CountsOffset(2)])
+    assert exc.value.path == "corrections[1]"
 
 
 def inputs():

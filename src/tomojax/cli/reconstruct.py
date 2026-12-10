@@ -282,8 +282,6 @@ class _Args(argparse.Namespace):
     ) -> tuple[MethodConfig | None, slice | int | None]:
         if self.grid is not None and min(self.grid) < 1:
             parser.error("--grid dimensions must be positive integers")
-        if not Path(self.data).exists():
-            raise FileNotFoundError(f"input not found: {self.data}")
         if self.out is not None and not self.dry_run:
             from tomojax.io.dataset_paths import check_native_destination
 
