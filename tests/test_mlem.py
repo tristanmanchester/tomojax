@@ -318,7 +318,7 @@ def test_host_cone_updates_match_dense_transpose_without_consuming_inputs(
             init_x=initial,
             config=MLEMConfig(iterations=iterations, subsets=3, support=support, views_per_batch=2),
         )
-        assert isinstance(volume, np.ndarray) and info["host_volume"]
+        assert isinstance(volume, np.ndarray) and info["host_slabs"]
         assert volume.flags.c_contiguous
         np.testing.assert_allclose(volume.ravel(), expected, rtol=2e-5, atol=2e-6)
     assert np.isnan(initial[0]).all()
@@ -350,7 +350,8 @@ def test_host_cone_warm_start_fills_out_before_em(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(import_module("tomojax.recon._cone_slabs"), "slab_depth", lambda *_: 2)
     actual = tj.reconstruct(tj.Scan(data, geometry), "mlem", config=cfg, warm_start=True, out=out)
-    assert actual.volume is out and actual.info["host_volume"]
+    assert actual.volume is out and actual.info["host_slabs"]
+    assert actual.info["placement"]["strategy"] == "slabbed"
     np.testing.assert_allclose(out, expected, rtol=4e-5, atol=2e-6)
 
 

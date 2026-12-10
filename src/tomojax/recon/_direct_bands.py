@@ -17,7 +17,7 @@ from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.geometry.views import host_view_poses
 from tomojax.core.projections import ProjectionSource, device_source
 from tomojax.geometry import grid_volume_origin
-from tomojax.recon._fbp_storage import fbp_volume
+from tomojax.recon._fbp_storage import fbp_volume, needs_fbp_slabs
 from tomojax.recon._host_arrays import validate_host_arrays
 from tomojax.recon._truncation import truncation_record
 from tomojax.recon.fourier import FourierConfig, fourier_into
@@ -170,7 +170,7 @@ def direct_volume(
         from tomojax.backends import device_free_memory_bytes
 
         free = device_free_memory_bytes(device=workers[0])
-        if free is None or volume.nbytes <= 0.4 * free:
+        if not needs_fbp_slabs(grid, free):
             import jax
 
             volume = jax.device_put(volume, workers[0])

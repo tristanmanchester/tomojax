@@ -41,7 +41,7 @@ def fbp_volume(
     if (
         isinstance(projections, ProjectionSource)
         or out is not None
-        or (det_grid is None and too_large_for_the_device(geometry, grid, config))
+        or (det_grid is None and too_large_for_the_device(grid, config))
     ):
         volume = _host_fbp(
             geometry, grid, detector, projections, config, out=out, slab_planes=slab_planes
@@ -61,23 +61,19 @@ def first_device(cfg: object) -> AbstractContextManager[object]:
     return jax.default_device(devices[0]) if devices else nullcontext()
 
 
-def too_large_for_the_device(geometry: Geometry, grid: Grid, cfg: FBPConfig) -> bool:
+def too_large_for_the_device(grid: Grid, cfg: FBPConfig) -> bool:
     """Whether an FBP volume would take more than 40% of free device memory."""
     from tomojax.backends import device_free_memory_bytes
 
     # View-shared reconstruction holds the whole volume on every device.
     with first_device(cfg):
         free = device_free_memory_bytes()
-    return needs_fbp_slabs(geometry, grid, free)
+    return needs_fbp_slabs(grid, free)
 
 
-def needs_fbp_slabs(geometry: Geometry, grid: Grid, free: int | None) -> bool:
-    """Use host slabs for a canonical detector when the volume exceeds its device budget."""
-    return (
-        not getattr(geometry, "detector_roll", 0)
-        and free is not None
-        and 4 * grid.nx * grid.ny * grid.nz > 0.4 * free
-    )
+def needs_fbp_slabs(grid: Grid, free: int | None) -> bool:
+    """Whether the FP32 output volume exceeds its device budget."""
+    return free is not None and 4 * grid.nx * grid.ny * grid.nz > 0.4 * free
 
 
 def selected_slab(grid: Grid, index: int) -> tuple[Grid, int]:
@@ -110,7 +106,7 @@ def check_host_fbp_samples(
     axial_index: int | None,
 ) -> None:
     """Check the measured rows each host slab will read, scanning overlapping windows once."""
-    if not too_large_for_the_device(geometry, grid, cfg):
+    if not too_large_for_the_device(grid, cfg):
         return
 
     import numpy as np

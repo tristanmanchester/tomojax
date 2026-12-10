@@ -203,7 +203,7 @@ def test_low_memory_plan_and_run_agree_on_rolled_slab_eligibility(monkeypatch, m
     if method in ("fbp", "fourier"):
         options["devices"] = jax.devices()[:1]
     actual = tj.reconstruct(subject, method, **options)
-    expected = "slabbed" if method == "fourier" or not roll else "resident"
+    expected = "slabbed" if method in ("fbp", "fourier") or not roll else "resident"
     assert actual.info["placement"]["strategy"] == expected
     assert planned.placement.strategy == expected
 

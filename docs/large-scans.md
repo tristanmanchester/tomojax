@@ -15,8 +15,8 @@ TomoJAX uses available host RAM, including the job's memory limit, to choose bet
 | Array | Spills to a temporary file when |
 | --- | --- |
 | Corrected projections explicitly held in host memory | The output would leave less room than the batch workspace or one eighth of available RAM, whichever is larger |
-| Host-slab volume (FBP, FDK, Fourier, cone SIRT/MLEM) | Volume exceeds half of available RAM (independent axial SIRT and MLEM allocate their full output array in RAM) |
-| Multi-volume solver state (host-slab CGLS, FISTA-TV, accelerated SIRT) | Combined output and work volumes exceed half of available RAM |
+| Host-slab volume (FBP, FDK, Fourier, independent axial SIRT/MLEM, cone SIRT/MLEM) | Volume exceeds half of available RAM |
+| Multi-volume solver state (host-slab CGLS, FISTA-TV, accelerated cone SIRT) | Combined output and work volumes exceed half of available RAM |
 
 Pass a raw scan from `tj.load` or `Frames.corrected(...)` straight to `tj.reconstruct` without calling `scan.held()`. Axial FBP and Fourier read the scan once in bounded detector-row blocks sized for available host memory and share those reads across GPUs; FDK requests guarded, rounded row windows per slab (adjacent windows can overlap across slabs or devices), and full-frame corrections such as `Paganin` read full frames before cropping. When a GPU needs a few rows from each view in a large block, CPU threads gather them into two pinned buffers of up to 16 MiB each, overlapping transfer with filling.
 
@@ -32,9 +32,9 @@ Temporary files go in Python's standard temporary directory. A cluster job whose
 
 | Method | Projections | Volume |
 | --- | --- | --- |
-| FBP (parallel and laminography) | Read on demand by detector row (axial) or view batch (oblique) from a raw scan, or streamed from host memory | Switches to host slabs above 40% of free VRAM (on an unrolled detector), or whenever reading a raw projection source or writing `out=` |
+| FBP (parallel and laminography) | Read on demand by detector row (axial) or view batch (oblique) from a raw scan, or streamed from host memory | Switches to host slabs when the FP32 output exceeds 40% of free VRAM, including with a rolled detector, or whenever reading a raw projection source or writing `out=` |
 | Fourier (axial parallel only) | Read on demand by detector row from a raw scan, from host arrays or memmaps by row slab, or directly on the GPU from a device-resident JAX array (unrolled detector) | Always built in host slabs |
-| FDK (cone beam) | Read on demand by detector-row band from a raw scan, or from host memory when volume is in host slabs | Switches to host z-slabs above 40% of free VRAM (on an unrolled detector), or whenever reading a raw projection source or writing `out=` |
+| FDK (cone beam) | Read on demand by detector-row band from a raw scan, or from host memory when volume is in host slabs | Switches to host z-slabs when the FP32 output exceeds 40% of free VRAM, or whenever reading a raw projection source or writing `out=` |
 | CGLS | Streamed when resident data and solver state exceed free VRAM | Switches to host slabs automatically for cone beam and CUDA linear Joseph parallel/laminography |
 | SIRT and MLEM | Kept on the GPU when projections fit beside the working volumes (SIRT recomputes row weights per batch if both do not fit together); streamed in view batches (or detector-row bands on cone slabs) when they do not | Switches to host slabs automatically on independent axial parallel planes and cone-beam scans |
 | FISTA-TV | Streamed under the same rule; host-volume sweeps keep a detector-row ring | CUDA Joseph switches unmasked ordinary TV to host slabs when resident state does not fit |
@@ -202,7 +202,7 @@ volume.flush()
 
 On macOS, direct NeXus reconstruction checks output collisions against live inputs automatically, while a caller-created `out=` memmap can be refused when the operating system cannot identify its backing file beside a live scan.
 
-Input projections and `out=` must not overlap (including separate mappings of the same file). Completed slabs are written as they finish, so an interrupted run can leave partial data on disk (pass `checkpoint=` to resume from the last finished slab). Host-slab routes set `Reconstruction.info["host_slabs"] = True` (except cone host MLEM, which records `info["host_volume"]`) and are not differentiable.
+Input projections and `out=` must not overlap (including separate mappings of the same file). Completed slabs are written as they finish, so an interrupted run can leave partial data on disk (pass `checkpoint=` to resume from the last finished slab). Host-slab routes set `Reconstruction.info["host_slabs"] = True` and are not differentiable.
 
 Geometry-specific slab behavior:
 

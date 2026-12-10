@@ -93,7 +93,7 @@ def solve(
         x[z0:z1, :, :] *= xp.asarray(np.unpackbits(em.seen[z0:z1, :, :], axis=2, count=grid.nx))
         release_planes(x, z0, z1)
     record: dict[str, object] = {
-        "host_volume": not problem.on_device,
+        "host_slabs": not problem.on_device,
         "slices_per_batch": problem.plan.depth,
     }
     return problem.result(x), record

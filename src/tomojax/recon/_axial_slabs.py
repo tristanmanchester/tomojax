@@ -9,6 +9,7 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.core import checkpoint
+from tomojax.core.host_volume import host_array, store
 from tomojax.core.registration import planes
 from tomojax.geometry import ParallelGeometry, grid_volume_origin
 
@@ -95,8 +96,8 @@ def axial_slabs(
     without calling ``solve`` when the geometry is not exactly separable or
     storage fits. ``solve(geometry, data, initial, support, section)`` receives one slab;
     it must preserve its method, subsets, bounds and iteration budget. Inputs
-    stay caller-owned. The result is a new host array; no volume is written to
-    disk. Buffer counts estimate this solver's peak workspace conservatively.
+    stay caller-owned. The assembled host volume spills to a temporary file
+    above half of available host memory.
     """
     from tomojax.backends import device_free_memory_bytes
 
@@ -118,7 +119,7 @@ def axial_slabs(
     if depth is None:
         return None
     origin = grid_volume_origin(grid)
-    output = np.empty((grid.nz, grid.ny, grid.nx), np.float32)
+    output = host_array(grid.shape)
     info = {}
     from ._chunks import partial_sweep
 
@@ -148,7 +149,7 @@ def axial_slabs(
                     )
             finally:
                 partial_sweep.reset(partition)
-            output[start:stop, :, :] = np.asarray(volume)
+            store(output[start:stop], np.asarray(volume))
             # Do not retain the previous device slab while allocating the next.
             del volume
             finished.add(start, stop, info=info if summarize is not None else None)

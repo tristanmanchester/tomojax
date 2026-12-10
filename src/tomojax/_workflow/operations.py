@@ -867,7 +867,7 @@ def reconstruct_resolved(
             planes=selected,
             devices=plan.devices,
         )
-    slabbed = bool(info.get("host_slabs") or info.get("host_volume"))
+    slabbed = bool(info.get("host_slabs"))
     info["placement"] = actual.record(slabbed=slabbed)
     from tomojax.core.host_volume import WorkArray, scratch_directory
 

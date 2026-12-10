@@ -13,6 +13,7 @@ import pytest
 import tomojax as tj
 import tomojax.backends
 from tomojax.backends.host_stream import host_buffer, read_block, should_stream, write_block
+from tomojax.recon import MLEMConfig, SIRTConfig
 
 
 def test_measurement_placement_reserves_solver_workspace(monkeypatch):
@@ -57,13 +58,15 @@ def _scan(kind, nz=19):
     geometry = tj.ParallelGeometry(grid, detector, angles)
     if kind == "lamino":
         geometry = tj.LaminographyGeometry(grid, detector, angles * 2, tilt=25)
+    elif kind == "rolled":
+        geometry = replace(geometry, detector_roll=23.0)
     elif kind == "cone":
         geometry = tj.ConeGeometry(grid, detector, angles * 2, tj.ConeBeam(30, 45))
     data = np.random.default_rng(132).normal(size=(13, 20, 11)).astype(np.float32)
     return tj.Scan(data, geometry)
 
 
-@pytest.mark.parametrize("kind", ["parallel", "lamino"])
+@pytest.mark.parametrize("kind", ["parallel", "lamino", "rolled"])
 @pytest.mark.parametrize("device_input", [False, True])
 def test_volume_larger_than_the_device_is_reconstructed_in_host_slabs(
     monkeypatch, kind, device_input
@@ -71,14 +74,16 @@ def test_volume_larger_than_the_device_is_reconstructed_in_host_slabs(
     scan = _scan(kind)
     if device_input:
         scan = replace(scan, projections=jax.device_put(scan.projections))
-    expected = np.asarray(tj.reconstruct(scan, "fbp", filter="hann").volume)
+    devices = jax.local_devices()[:1]
+    reference = tj.reconstruct(scan, "fbp", filter="hann", devices=devices)
+    assert reference.info["placement"]["strategy"] == "resident"
     # The dispatch and the host module's own slab budget both see a tiny device.
     host = importlib.import_module("tomojax.recon.fbp_host")
     monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda *, device=None: 4096)
     monkeypatch.setattr(host, "device_free_memory_bytes", lambda **kwargs: 4096)
-    actual = tj.reconstruct(scan, "fbp", filter="hann")
+    actual = tj.reconstruct(scan, "fbp", filter="hann", devices=devices)
     assert isinstance(actual.volume, np.ndarray) and actual.info["host_slabs"]
-    np.testing.assert_allclose(actual.volume, expected, atol=3e-6, rtol=5e-5)
+    np.testing.assert_allclose(actual.volume, reference.volume, atol=3e-6, rtol=5e-5)
 
 
 def test_the_default_reconstructs_a_posed_laminography_scan_whose_volume_is_on_the_host(
@@ -137,7 +142,41 @@ def test_a_host_volume_too_large_for_memory_is_held_in_a_temporary_file(
         tj.reconstruct(scan)
 
 
-@pytest.mark.parametrize("kind", ["parallel", "lamino", "cone", "fourier"])
+@pytest.mark.parametrize("config_type", [SIRTConfig, MLEMConfig])
+def test_independent_axial_solvers_spill_above_half_available_host_memory(
+    tmp_path, monkeypatch, config_type
+):
+    from tomojax.core import host_volume
+
+    grid = tj.Grid(7, 5, 5, 0.8, 1.1, 1)
+    detector = tj.Detector(9, 5, 0.9, 1, (0.25, 0))
+    geometry = tj.ParallelGeometry(grid, detector, np.arange(0, 180, 15))
+    truth = np.random.default_rng(42).uniform(0.1, 1, grid.shape).astype(np.float32)
+    scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
+    cfg = config_type(iterations=3, exterior="zero")
+    reference = tj.reconstruct(scan, cfg.method, config=cfg, warm_start=False)
+    assert reference.info["placement"]["strategy"] == "resident"
+
+    monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda **_: 1)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    for available, spill in [(2 * truth.nbytes, False), (2 * truth.nbytes - 2, True)]:
+        monkeypatch.setattr(host_volume, "host_available_memory_bytes", lambda n=available: n)
+        result = tj.reconstruct(scan, cfg.method, config=cfg, warm_start=False)
+        assert result.info["host_slabs"] and result.info["slices_per_batch"] == 1
+        assert isinstance(result.volume, np.memmap) == spill
+        assert result.info.get("temporary_file") == (str(tmp_path) if spill else None)
+        np.testing.assert_allclose(result.volume, reference.volume, atol=3e-6, rtol=3e-5)
+    assert not list(tmp_path.iterdir())
+    planes = slice(1, 5, 2)
+    out = np.empty_like(truth[planes])
+    selected = tj.reconstruct(
+        scan, cfg.method, config=cfg, warm_start=False, slices=planes, out=out
+    )
+    assert selected.volume is out and "temporary_file" not in selected.info
+    np.testing.assert_allclose(out, reference.volume[planes], atol=3e-6, rtol=3e-5)
+
+
+@pytest.mark.parametrize("kind", ["parallel", "lamino", "rolled", "cone", "fourier"])
 @pytest.mark.parametrize("storage", ["C", "F", "strided"])
 def test_out_is_filled_and_returned(tmp_path, kind, storage):
     scan = _scan("parallel" if kind == "fourier" else kind, nz=4)

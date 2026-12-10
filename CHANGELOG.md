@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Independent axial SIRT and MLEM now spill host-slab output to a temporary file above half of available host RAM. Parallel and laminography FBP now use host slabs for rolled detectors when the output exceeds 40% of free device memory. Cone MLEM reports host-slab placement under `info["host_slabs"]`, replacing `info["host_volume"]`.
+
 ## 1.0.0rc20 (2026-12-08)
 
 - On CUDA, the ramp filter of FBP and FDK runs as one kernel for transforms of up to 8192 points (detector rows up to about 3,000 pixels plus their exterior): it pads, transforms, filters and keeps the needed columns of two rows at a time, instead of separate padding, FFT, multiply, scaling and cropping passes. Filtering 16 rows of the 8,000 views of K11 52544 takes 29 ms instead of 61 ms on a V100S (Nabu: 33 ms) and 8.8 ms instead of 16.4 ms on Blackwell. The filtered rows agree with a double-precision filter at least as closely as before. Longer transforms keep the previous path.

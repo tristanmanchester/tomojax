@@ -322,7 +322,7 @@ def _held_storage(
     if isinstance(cfg, FBPConfig):
         from ._fbp_storage import needs_fbp_slabs
 
-        slabbed = needs_fbp_slabs(geometry, grid, room)
+        slabbed = needs_fbp_slabs(grid, room)
     elif isinstance(cfg, SIRTConfig | MLEMConfig):
         slabbed = _algebraic_slabs(cfg, geometry, views, room, pool, gpu=gpu, warm_start=warm_start)
     elif isinstance(cfg, CGLSConfig):
@@ -454,7 +454,7 @@ def _cgls_slabs(
     ):
         return False
     canonical = not getattr(geometry, "detector_roll", 0.0)
-    host_initial = not warm_start or needs_fbp_slabs(geometry, grid, free)
+    host_initial = not warm_start or needs_fbp_slabs(grid, free)
     if available(
         geometry, data, cfg, host_initial=host_initial, canonical=canonical
     ) and native_fits(cfg, grid, data.shape, pool):

@@ -786,7 +786,7 @@ def axial_fbp_plane(
 
     if not independent_planes(geometry, grid, detector):
         return None
-    if too_large_for_the_device(geometry, grid, cfg):
+    if too_large_for_the_device(grid, cfg):
         from ._fbp_storage import first_device, selected_slab
         from .fbp_host import FBPHostConfig, fbp_host
 
