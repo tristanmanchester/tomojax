@@ -25,4 +25,8 @@ backprojection = operator.adjoint(projections)
 
 Inputs must be contiguous CUDA `float32` tensors with 16-byte-aligned storage on a CUDA device visible to JAX; standard PyTorch allocations satisfy alignment, and `.clone()` fixes an unaligned slice view before passing it. Strided or broadcast upstream gradients from PyTorch are copied contiguous automatically for the backward pass. Do not modify an input tensor while a projection is running. Each direction compiles on its first call and reuses the compiled kernel thereafter.
 
+![Warm loss and gradient times on one V100S. Torch takes 20.9 versus 17.3 ms on the small parallel grid and 860.0 versus 891.2 ms on the large cone grid.](images/torch-jax-times.png)
+
+Both frameworks use the same TomoJAX kernels. Relative gradient differences ranged from 7.2 × 10⁻⁸ to 7.3 × 10⁻⁷. [rc20 timings and gradients](measurements.md#pytorch-bridge)
+
 Because JAX and PyTorch share GPU memory, importing `tomojax` sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` (unless already set) so JAX allocates on demand instead of reserving 75% of the GPU up front. Import `tomojax` before JAX runs its first operation; see [GPU allocator](large-scans.md#gpu-allocator) and [PyTorch bridge measurements](measurements.md#pytorch-bridge) for details.

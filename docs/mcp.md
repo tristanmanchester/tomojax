@@ -16,6 +16,8 @@ uv pip install --prerelease=allow "tomojax[cuda12,spectra]" tomojax-studio
 
 For a remote connection, install TomoJAX with the compute machine's CPU or CUDA dependencies there. On the laptop, `tomojax mcp --connection NAME` starts the native server for that connection. With the base package alone, `tomojax serve` runs the Python executor. If the launcher cannot find `tomojax-worker` in its environment or on `PATH`, `tomojax mcp` prints the install command for the matching Studio wheel. See [remote session setup](remote.md).
 
+![The tomography worker acts on scans on the data host. Studio window MCP acts on controls. The project agent uses those window tools and requests approval for changes.](images/mcp-interfaces.svg)
+
 ### Claude Code
 
 Add the server, then allow its tools so that calls run without a permission prompt:
@@ -178,6 +180,10 @@ Handles do not outlive the server, so a later session cannot reuse `@scan-…` I
 ## Point at a feature
 
 An agent can show you exactly what it means instead of describing it. `view` takes `marks`: points, arrows, boxes, circles, polylines, polygons and text, each with an optional label and color. A position is either array indices of the source, `[z, y, x]` for a volume or `[view, v, u]` for projections, or a pixel in an image an earlier `view` returned, `{"pixel": [x, y], "image": "render-12"}` with the origin at the top left, which the server converts to indices. Either way a mark lands on the same voxel in every plane, ROI and zoom; a circle is a sphere, and each plane shows its cross-section. Index ticks along the image edges, or a pixel grid with `grid`, help the agent aim. The result reports, for each mark, its positions in array indices and, for each plane, whether it was drawn, its pixel in the image, the value under it, and that value's percentile in the plane and place within the display limits. A point or arrow head on flat ground, with no peak, trough or edge within 2 samples, also gets a `warning` and, when structure exists on that plane, `nearest`: the array indices, distance, value and percentile of the closest structure (on a completely flat plane, `warning` is returned with no `nearest`). A point with `snap` set to `peak`, `trough` or `edge` moves, on each plane, to the brightest or darkest sample or the steepest edge within `within` index units (5 by default), and the report gives where it moved to and how far.
+
+![A click below the walnut shell resolves to axial slice 250, row 101.15, column 250. Snapping to a nearby peak moves the seed to row 94, column 249.](images/mcp-walnut-point.png)
+
+FIPS Walnut 1, authors’ AGD reference. The pixel belongs to the original MCP render. The enlargement shows the two marks returned by `view` for the same click.
 
 `view` images stay within 1568 pixels on the long edge and 1.15 megapixels, so a model sees them unscaled and its pixel positions match the server's. Give `source` a list to show several candidates side by side on the same planes, with the same marks and outlines, and `limits` to fix the display range.
 

@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="416" viewBox="0 0 800 416" role="img" aria-labelledby="title desc">
+<title id="title">Even and odd views in default undamped CGLS</title><desc id="desc">Each solve fits alternating views and monitors every eighth view in the opposite half. It declines a non-improving update and the two accepted images are averaged.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="416" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<text x="18" y="31" text-anchor="start" font-size="20" font-weight="650" fill="#173e50">View index in acquisition order</text>
+<text x="182" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">0</text>
+<rect x="170" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="170" y="125" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="182" y="145" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<text x="215" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">1</text>
+<rect x="203" y="80" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="215" y="100" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<rect x="203" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="248" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">2</text>
+<rect x="236" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="236" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="281" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">3</text>
+<rect x="269" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="269" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="314" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">4</text>
+<rect x="302" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="302" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="347" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">5</text>
+<rect x="335" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="335" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="380" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">6</text>
+<rect x="368" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="368" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="413" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">7</text>
+<rect x="401" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="401" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="446" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">8</text>
+<rect x="434" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="434" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="479" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">9</text>
+<rect x="467" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="467" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="512" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">10</text>
+<rect x="500" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="500" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="545" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">11</text>
+<rect x="533" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="533" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="578" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">12</text>
+<rect x="566" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="566" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="611" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">13</text>
+<rect x="599" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="599" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="644" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">14</text>
+<rect x="632" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="632" y="125" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<text x="677" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">15</text>
+<rect x="665" y="80" width="25" height="26" rx="3" fill="#fff" stroke="#ccd7d9"/>
+<rect x="665" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="710" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">16</text>
+<rect x="698" y="80" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="698" y="125" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="710" y="145" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<text x="743" y="65" text-anchor="middle" font-size="14" font-weight="400" fill="#173e50">17</text>
+<rect x="731" y="80" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="743" y="100" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<rect x="731" y="125" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<text x="18" y="100" text-anchor="start" font-size="16" font-weight="650" fill="#173e50">Even-view solve</text>
+<text x="18" y="145" text-anchor="start" font-size="16" font-weight="650" fill="#173e50">Odd-view solve</text>
+<text x="774" y="100" text-anchor="start" font-size="17" font-weight="400" fill="#173e50">…</text>
+<text x="774" y="145" text-anchor="start" font-size="17" font-weight="400" fill="#173e50">…</text>
+<rect x="20" y="173" width="16" height="16" rx="2" fill="#14766a" stroke="#14766a"/>
+<text x="43" y="187" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Fit</text>
+<rect x="98" y="173" width="16" height="16" rx="2" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="106" y="187" text-anchor="middle" font-size="16" font-weight="650" fill="#173e50">×</text>
+<text x="122" y="187" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Monitor</text>
+<rect x="216" y="173" width="16" height="16" rx="2" fill="white" stroke="#ccd7d9"/>
+<text x="239" y="187" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Unused in this solve</text>
+<path d="M18 204 H780" fill="none" stroke="#ccd7d9" stroke-width="2"/>
+<text x="18" y="230" text-anchor="start" font-size="18" font-weight="650" fill="#173e50">Each half</text>
+<text x="126" y="230" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Decline a step that fails to improve the monitored squared residual.</text>
+<text x="126" y="253" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">At most 50 accepted updates per half.</text>
+<text x="18" y="280" text-anchor="start" font-size="18" font-weight="650" fill="#173e50">Return</text>
+<text x="126" y="280" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">(even-view volume + odd-view volume) / 2</text>
+<path d="M18 303 H780" fill="none" stroke="#ccd7d9" stroke-width="2"/>
+<text x="18" y="328" text-anchor="start" font-size="18" font-weight="650" fill="#173e50">Fixed-budget comparison</text>
+<rect x="170" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="203" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="236" y="342" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="248" y="362" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<rect x="269" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="302" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="335" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="368" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="401" y="342" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="413" y="362" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<rect x="434" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="467" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="500" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="533" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="566" y="342" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="578" y="362" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<rect x="599" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="632" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="665" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="698" y="342" width="25" height="26" rx="3" fill="#14766a" stroke="#14766a"/>
+<rect x="731" y="342" width="25" height="26" rx="3" fill="#f7d8af" stroke="#bb7c44"/>
+<text x="743" y="362" text-anchor="middle" font-size="19" font-weight="650" fill="#173e50">×</text>
+<text x="18" y="361" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Stride 5, offset 2</text>
+<text x="18" y="394" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Fit each candidate budget on the same training views. Score it on views 2, 7, 12, 17, …</text>
+</g>
+</svg>

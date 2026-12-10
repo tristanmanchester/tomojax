@@ -32,6 +32,10 @@ Glass spheres between PEKK plates in Diamond K11 laminography scan 54286, aligne
 uv run python examples/gallery/k11_glass_layer.py k11-54286.nxs k11-glass-layer.png
 ```
 
+![FBP and FISTA-TV on the same K11 glass layer, shown in-plane and in vertical section. The haze around the layer is weaker under TV regularization.](images/k11-fbp-fista.png)
+
+On a 6.48 µm grid, FBP and 100-iteration nonnegative FISTA-TV use separate display ranges. [Scan and reconstruction settings](real-laminography.md#reconstruct-with-the-recorded-geometry)
+
 ## A snail shell from a lab cone-beam scan
 
 ![A snail shell drawn from outside and cut open along its axis, beside a slice through the axis showing every whorl and a slice across the spire showing the wall as a spiral.](../images/gallery/zeiss-shell.png)

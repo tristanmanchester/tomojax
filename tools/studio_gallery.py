@@ -1,6 +1,6 @@
 """Rebuild the watch-movement Studio project and capture the README and docs pictures.
 
-    just studio-gallery [--work DIR] [--rebuild]
+    just studio-gallery [--work DIR] [--rebuild] [--verified DIR]
 
 ``examples/studio_watch_scan.py`` writes a raw scan of the README's watch movement
 with an off-centre axis, a wobbling and drifting sample, ringing detector columns
@@ -10,10 +10,11 @@ captures each picture from the finished project with a live worker
 (``watch_gallery`` in ``studio/crates/tomojax-studio/src/app/gallery_tests.rs``).
 ``tools/verify_studio.py`` stays the small, fast capture set of ``just studio-verify``.
 
-Needs a CUDA GPU, a source build of Studio, Blender 4.5 and the gVXR environment
-of ``bench/README.md`` (under ``.artifacts`` or ``--blender`` and ``--gvxr-python``).
-The scan and project are kept in ``--work`` and reused; ``--rebuild`` starts the
-project again from the scan.
+Creating the scan and both reconstructions needs a CUDA GPU, Blender 4.5 and
+the gVXR environment of ``bench/README.md`` (under ``.artifacts`` or ``--blender``
+and ``--gvxr-python``). A source build of Studio can recapture a completed project
+in ``--work`` with software rendering. ``--rebuild`` starts the project again
+from the scan.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ def capture(work: Path, scan: Path, stage: Path, size: str, scale: float) -> Non
     env = os.environ.copy()
     for key in ("TOMOJAX_STUDIO_INPUT", "TOMOJAX_STUDIO_DEMO"):
         _ = env.pop(key, None)
-    env["TOMOJAX_TEST_PYTHON"] = sys.executable
+    env["TOMOJAX_STUDIO_PYTHON"] = sys.executable
     env["TOMOJAX_GALLERY"] = json.dumps(
         [str(scan), str(work / "Watch movement"), str(stage), size, str(scale)]
     )
@@ -88,6 +89,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--out", type=Path, default=ROOT / "docs" / "images", help="Where the pictures go"
     )
     _ = parser.add_argument(
+        "--verified",
+        type=Path,
+        help="Also publish the six guide scenes from a completed just studio-verify capture",
+    )
+    _ = parser.add_argument(
         "--rebuild", action="store_true", help="Make the project again from the scan"
     )
     _ = parser.add_argument("--blender", type=Path, help="Blender 4.5, if not under .artifacts")
@@ -116,6 +122,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     capture(work, scan, stage, "1440x900", 2.0)
     out = cast("Path", args.out)
     pictures = sorted(stage.glob("*.png"))
+    verified = cast("Path | None", args.verified)
+    if verified is not None:
+        scenes = (
+            "start",
+            "series-review",
+            "overview",
+            "activity-queued",
+            "export",
+            "agent-approval",
+        )
+        pictures.extend(verified / f"{scene}.png" for scene in scenes)
     for png in pictures:
         # Lossy WebP keeps the 2x captures sharp at a fifth of the PNG's size.
         with Image.open(png) as image:

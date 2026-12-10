@@ -44,6 +44,8 @@ bilinearly interpolates the other two coordinates with zero extension, and multi
 physical path length between planes. Supply finite rigid world-from-object matrices `(views, 4, 4)`;
 voxel origins and detector centers retain their physical units.
 
+![A ray crosses voxel-center planes along the fastest-changing index coordinate. Each crossing has four bilinear weights scaled by the physical ray step; backprojection uses the same coefficients.](../../../docs/images/joseph-planes.svg)
+
 The explicit `backend="cuda"` runs on NVIDIA CUDA and supports first-order
 `jax.grad`, `jax.jvp`, `jax.jacfwd`, `jax.jacrev`, `jax.linearize`, transposing
 that linearization, and `jax.vmap`. The input volume and geometry are retained

@@ -1,6 +1,6 @@
 # Studio architecture
 
-![Cargo workspace crates: tomojax-studio and tomojax-worker share studio-core without graphics or HDF5 dependencies, while tomojax-worker builds on tomojax-io and tomojax-jobs and supervises tomojax serve.](../docs/images/studio-crates.svg)
+![Cargo workspace crates: tomojax-studio and tomojax-worker share studio-core without graphics or HDF5 dependencies, tomojax-io uses studio-core, and studio-core uses tomojax-jobs. The worker uses all three and supervises tomojax serve.](../docs/images/studio-crates.svg)
 
 (Crate dependencies also include `studio-core -> tomojax-jobs` and `tomojax-io -> studio-core`; `static-hdf5` is an optional Cargo feature on `tomojax-io`, and only detached `process`/`slurm` launchers survive client disconnects while inline runs share the worker's lifetime.)
 

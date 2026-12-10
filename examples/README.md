@@ -114,6 +114,10 @@ uv run --no-sync python examples/align_walnut_orbits.py ~/data/walnuts/Walnut1 -
 
 [align_walnut_orbits.py](align_walnut_orbits.py) loads all three orbits with their uncorrected scanner geometry via `tj.load`, bins 2 × 2, aligns every 4th view (900 views) with `tj.align`, prints relative orbit heights, and reconstructs 20 iterations of nonnegative least squares. For the full unbinned 3,600-view Walnut 1 benchmark (972 × 768 detector), see [alignment measurements](../docs/measurements.md#known-pose-twins-and-real-scans), where `tj.align` recovered orbit heights of −0.385 and −0.753 mm against the authors' −0.397 and −0.794 mm in 292 s warm / 313 s cold on one V100S GPU.
 
+![Walnut 1, axial and vertical slices from the published reference and three reconstructions using nominal, fitted and authors’ corrected orbit geometries.](../docs/images/walnut_alignment_slices.png)
+
+![Heights of orbits 2 and 3 relative to orbit 1 for the walnut study shown above, with the fitted and authors’ corrections in millimeters.](../docs/images/walnut_alignment_heights.png)
+
 ## Reconstruct raw laminography from nominal geometry
 
 [align_laminography.py](align_laminography.py) attaches nominal tilt (`--tilt`) and pixel pitch (`--pixel`) to raw laminography frames and fits translations, tilt, and roll jointly (override with `--fit`). Diamond/GDA layouts are detected automatically; pass `--data-path`, `--angles-path`, and `--image-key-path` for other HDF5 files. See [automatic NeXus laminography](../docs/real-laminography.md#automatic-nexus-laminography).

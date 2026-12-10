@@ -25,6 +25,8 @@ uv run --no-sync python examples/gallery/geometry_montage.py DATA geometry-monta
 
 Fastest tested configuration per library for TomoJAX 1.0.0rc20 (median of three launches reconstructing Diamond K11 scan 52544: 8,000 views of 2,160 × 2,560 pixels into a 56.62 GB volume, from process startup through final disk flush on Tesla V100S 32 GB and RTX PRO 6000 Blackwell 96 GB nodes with 40 CPU cores; excludes the 96.0 s one-time input rechunking required by the five comparison libraries above). Tomocupy's Parzen window lowers noise while broadening edges to 5.75 px versus 1.25 px for TomoJAX Fourier; see [measurements](measurements.md#full-volume-speed-on-a-synchrotron-scan) for same-job quality-matched ratios, all nine libraries, accuracy, scaling, alignment, and where another library wins.
 
+![Full K11 volume, 16 methods across four GPU configurations. Elapsed time is shown beside phantom error and edge width in pixels.](images/speed-comparison.png)
+
 ## Guides
 
 | Task | Guide |

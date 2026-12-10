@@ -7,8 +7,6 @@
 //! project. Each
 //! picture opens the project afresh with a live worker, sets up its view, waits until every
 //! image on screen has arrived at the size it is drawn, and is captured.
-use std::sync::Arc;
-
 use rune::{Env, Runtime, Tx};
 use studio_core::recipe::{Doing, RUN, RecipeStep, Way};
 
@@ -27,7 +25,6 @@ const OPACITY: [f32; 3] = [0., 0.15, 1.];
 const CAMERA: [f32; 2] = [35., 50.];
 
 struct Gallery {
-    python: PathBuf,
     project: PathBuf,
     out: PathBuf,
     size: String,
@@ -49,10 +46,7 @@ fn watch_gallery() {
     };
     let (scan, project, out, size, scale): (PathBuf, PathBuf, PathBuf, String, String) =
         serde_json::from_str(settings.to_str().unwrap()).unwrap();
-    let python =
-        PathBuf::from(std::env::var_os("TOMOJAX_TEST_PYTHON").expect("set TOMOJAX_TEST_PYTHON"));
     let gallery = Gallery {
-        python,
         project,
         out,
         size,
@@ -118,9 +112,6 @@ impl Gallery {
         state
             .open_project(&self.project, !self.project.exists())
             .unwrap();
-        state.engine = session::Session::local(
-            Engine::spawn_through(&self.python, &[], Arc::new(|| {})).unwrap(),
-        );
         let scale: f32 = self.scale.parse().unwrap();
         let mut runtime = Runtime::new(
             state,

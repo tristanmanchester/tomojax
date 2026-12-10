@@ -10,6 +10,12 @@ the reconstruction and alignment figures); the
 the commands. Other assets are kept as archived illustrations, and large GIFs
 are linked here rather than loaded automatically on the project page.
 
+## Guide figures
+
+The six rc20 plots in the cone-beam, TV and axial-center sections of [measurements](../docs/measurements.md) come from the [Diamond figures at cd941f14](https://github.com/tristanmanchester/tomojax-diamond/tree/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/figures). The 512 × 512 × 128 laminography SIRT plot uses the same `comparisons/scripts/report20.py` curves and target, with elapsed-time labels at 20, 50, 100, 200 and 300 seconds to fit the guide. The [PyTorch chart script](../examples/gallery/torch_bridge.py) reads `comparisons/json/torch/speed.json` from the same revision.
+
+The [MCP pointing example](../docs/mcp.md#point-at-a-feature) uses the published `full_AGD_50` volume from FIPS Walnut 1. On a ticked axial render of plane 250 (960 × 820 px), the worker resolved pixel (493, 156) and returned both marks shown in the 53 × 53 voxel enlargement (rows 74–126, columns 224–276, `snap="peak"`, `within=8`). The indices are on the original 501³ grid.
+
 ## Volume rendering of a reconstruction
 
 ![A simulated mechanical watch movement reconstructed by TomoJAX and drawn by direct volume rendering.](watch-render.png)
