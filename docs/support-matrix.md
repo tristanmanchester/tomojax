@@ -22,13 +22,32 @@ This page lists supported workflows, acquisition formats, and numerical backends
 | Alignment (direct axial center fit; joint fit for center, translations, tilt, roll, per-view rotations; crossing screening and manual view exclusion) | `tomojax align corrected.nxs -o aligned.nxs --fit ...`, `tj.align(scan, fit="center")` (direct on eligible axial parallel scans), `tj.align(scan, fit=..., config=AlignConfig(...))` (joint), or `tomojax.alignment.api.disturbed_views` |
 | [Export a volume, projection stack, sinogram, or feature mask](export.md) | `tomojax export recon.nxs -o slices/`, `tj.export("recon.tif", recon)`, or worker/MCP `export` |
 | Synthetic scan generation | `tomojax simulate -o synthetic.nxs --size 64 --geometry parallel\|lamino\|cone` |
-| Volumes larger than GPU or host memory | On-demand raw-scan correction (`scan.held()` for a full array); automatic host slabs for FBP, FDK, Fourier, CGLS, FISTA-TV, SIRT, and MLEM; direct NeXus output (`-o` on CLI, Studio, or worker/MCP `reconstruct` with `path`); `out=` memmap in Python (direct solvers, single-device CUDA Joseph FISTA, host-slab CGLS, and cone SIRT/MLEM); `slices=` / `--slices` (limits compute on direct solvers, default axial/laminography FISTA, and independent axial slabs; other iterative paths solve the full grid before returning selected planes) ([large scans](large-scans.md)) |
+| Volumes larger than GPU or host memory | On-demand raw-scan correction, host slabs, NeXus output (`-o` on CLI or `path` on worker/MCP), and selected planes. See [reconstruction storage by method](#reconstruction-storage-by-method). |
 | Checkpoint and resume long runs (Python, CLI, Studio, worker, and MCP) | `checkpoint=DIR` on `tj.reconstruct` and `tj.align`; `--checkpoint DIR` on `tomojax reconstruct` and `tomojax align`; automatic on detached `process`/`slurm` jobs in Studio and MCP `submit` (**Resume** in Activity); `checkpoint` on worker and MCP `reconstruct` and `align` (direct axial center fits have no iterative checkpoint boundary) ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)) |
 | Plan, watch, or stream JSON progress for CLI and Python runs | `--dry-run`, `--watch-dir DIR`, `--progress auto\|bar\|json\|none`; `tomojax.progress.watch` |
 | Native desktop workspace (projects, scan recipes, scan series on Slurm, linked volume planes, 3D rendering, comparison, agent panel) | `tomojax studio [PROJECT_OR_INPUT] [--build] [--demo]` ([Studio](../studio/README.md), [remote sessions](remote.md)) |
 | AI agent integration over MCP stdio (local or remote SSH/Slurm) | `tomojax mcp [--connection NAME]` with `tomojax-worker` from `tomojax-studio` ([MCP guide](mcp.md)) |
 | JSON Lines worker and Python numerical executor | `tomojax-worker serve` / `tomojax-worker connect NAME` (Rust worker) and `tomojax serve` (Python executor) ([worker protocol](protocol.md)) |
 | Multi-GPU reconstruction and alignment (single machine; Python, worker, and MCP) | Direct `fbp`, FDK, and `fourier` share output bands across visible GPUs (or `devices=`), while oblique or rolled-detector FBP on host projections can partition views and sum partial slabs; `devices=` splits views for `tj.project`, `tj.backproject`, and iterative `tj.reconstruct` (`cgls`, `fista`) and matching worker/MCP operations; joint alignment shares large image solves across visible GPUs and distributes dense-scan per-view pose updates ([several GPUs](large-scans.md#use-several-gpus)) |
+
+## Reconstruction storage by method
+
+`tj.reconstruct` can stream projection batches while a solver still needs the entire volume on the device. The columns below distinguish GPU volume storage from writing into a caller’s whole-volume `out=` array. With `slices=`, every method accepts a writable float32 `out=` shaped for the selected planes.
+
+| Method and geometry | Projection reads | Host volume slabs | Whole-volume `out=` | Work done for `slices=` |
+| --- | --- | --- | --- | --- |
+| Fourier, axial parallel | Detector rows | Always | Yes | Selected planes |
+| FBP, parallel or laminography | Axial rows or oblique view batches | Automatic, including rolled detectors | Yes | Selected planes. Oblique rays can need all detector rows |
+| FDK, cone | Detector windows for each slab | Automatic | Yes | Selected planes and contributing detector rows |
+| CGLS, cone or parallel-ray | View batches when needed | Cone Joseph, or CUDA linear Joseph parallel/laminography, on one device | On those slab paths | Full grid, then select |
+| FISTA-TV, automatic weight on independent axial planes or default full circular laminography | Axial rows, or all views for the oblique background | Overlapping depth bands | Yes, including on CPU | Refine the bands containing the selected planes. Laminography also solves a coarse full-depth background |
+| FISTA-TV, other configurations | Batches when needed | Single-device CUDA Joseph, unmasked ordinary TV | On the supported CUDA path | Fixed-budget axial updates can restrict the span to the selected planes plus a TV halo. Coupled paths solve the full grid |
+| SIRT or MLEM, independent axial parallel | Detector-row slabs or view batches | Automatic | No | Full grid in slabs when needed, then select |
+| SIRT or MLEM, cone | View batches or slab row windows | Automatic | Yes | Full grid, then select |
+| SIRT or MLEM, other parallel-ray geometry | View batches when needed | No | No | Full grid, then select |
+| SPDHG, parallel, laminography or cone | View blocks | No. Five device volumes with TV, two without | No | Full grid, then select |
+
+FBP and FDK switch to host slabs when the output exceeds 40% of free device memory, when reading raw frames, or when writing `out=`. Independent axial SIRT and MLEM can assemble their output in a temporary file when it exceeds half the available host or job memory. For FISTA slice eligibility, solver options and memory estimates, see [large scans](large-scans.md#stream-raw-frames-directly-into-slabs).
 
 ## Metadata and calibration rules
 

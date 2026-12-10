@@ -38,6 +38,8 @@ benchmark TIGRE adapter represents those same vectors as TIGRE's source,
 detector offsets and intrinsic ZYZ angles. Do not negate stored scan angles
 or mirror a sinogram in addition to this conversion.
 
+![An axial point rotates counterclockwise from +x toward +y in lab coordinates. In object coordinates the beam rotates clockwise. A separate detector sketch shows the rotated cone pixel basis.](../../../docs/images/rotation-frames.svg)
+
 ## Single slices
 
 A two-dimensional image has shape `(ny, nx)` and its sinogram `(view, nu)`.

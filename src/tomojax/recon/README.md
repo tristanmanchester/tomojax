@@ -139,6 +139,8 @@ first half's volume waits in host memory while the second solves.
 counts the updates of both halves, and `info["halves"]` holds each half's record.
 A single-view scan takes the all-view numerical path even with every default.
 
+![Even and odd CGLS training views, the monitored subset of each opposite half, and the final average of the two independently stopped volumes.](../../../docs/images/cgls-halves.svg)
+
 With no iteration budget, full-data SIRT stops when the projection residual RMS
 reaches an estimated discrepancy, capped at 50 sweeps. The discrepancy estimate
 combines detector noise, the mean over detector patches of each patch's MAD

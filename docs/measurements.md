@@ -91,6 +91,10 @@ All rows below used one V100S. FDK times are warm, from host data to a host volu
 
 TIGRE's and ASTRA's SIRT were timed both at their default relaxation of 1 and at 1.75, TomoJAX's default for plain SIRT. LEAP uses fixed relaxation of 0.9. At 512³, the first (cold) FDK call took 3.49 s in TomoJAX and 0.87 s in TIGRE. LEAP had the lowest warm FDK reconstruction error (0.123), compared with 0.143 for TomoJAX and TIGRE.
 
+![Walnut SIRT error against the authors’ AGD reference versus elapsed seconds. At error 0.1238, ASTRA at relaxation 1.75 crosses before TomoJAX.](images/equal-error-sirt-walnut.png)
+
+![On 512 × 512 × 128 laminography, ASTRA at relaxation 1.75 reaches error 0.2542 in 172 s and TomoJAX in 180 s.](images/equal-error-sirt-lamino512.png)
+
 ### TV regularization
 
 The 512³ cone comparison swept the TV weight separately in each library's units. The cone FISTA comparison includes a GPU projector and CPU TV proximal step for CIL, whose packaged GPU regularizer requires a newer glibc than the Diamond nodes provide.
@@ -100,6 +104,12 @@ In the equal-error budget sweep above, TomoJAX's interpolated crossing to 0.0639
 - TomoJAX reached 0.0164 relative error in 116.9 s at 100 iterations.
 - CIL reached 0.0241 relative error in 2086.9 s at 50 iterations.
 - TIGRE reached 0.1784 relative error in 765.6 s at 100 iterations (its lowest sampled error at that weight was 0.0639 at 25 iterations).
+
+![Cone FISTA error versus solve time. TIGRE’s error falls through 25 iterations and rises at the two longer budgets.](images/equal-error-fista-cone512.png)
+
+![TomoJAX FISTA-TV relative error at 100 iterations versus a multiplier of its automatic weight, on parallel, laminography, cone and sparse walnut scans. Both axes are normalized to the automatic-weight run.](images/tv-weight.png)
+
+In the weight plot, 1 on each axis marks TomoJAX’s automatic-weight run for that scan.
 
 ### Held-out projections on a DIAD scan
 
@@ -196,6 +206,10 @@ The held-out set contains 120 synthetic scans with a planted axis and 96 seeded 
 | DIAD cropped | 44 | 0.012, 0.95 | Algotom default 0.250, 19.47 | 44 / 41 |
 
 Widening Algotom's Vo search window improves its accuracy at additional runtime cost: on the 96 held-out real crops, ten-core Algotom with a ±0.30 detector-width search reached 81/96 within 1 px (versus 32/96 at its default search window). TomoJAX's joint center fit (`method="joint"`) was within 1 px on 106/120 synthetic scans and 63/96 real crops; on `analytic-09` it missed the planted center by 54.69 px while the direct fit missed by 0.008 px.
+
+![Estimated versus planted axis offset as a fraction of detector width on the held-out synthetic set, for default fits and wide Vo searches or joint TomoJAX fitting.](images/heldout.png)
+
+![Center stress suite in detector pixels. Direct estimates track the planted offsets with and without defects. Vo estimates scatter under defects, even with a wide search.](images/center.png)
 
 On I13 159815, the full-height direct fit gave +119.20 px from the detector midpoint (27.48 s cold, 24.15 s warm), compared with +120.0 px in the beamline's Savu record.
 

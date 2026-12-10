@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="264" viewBox="0 0 800 264" role="img" aria-labelledby="title desc">
+<title id="title">After the Studio connection closes</title><desc id="desc">Inline work is interrupted. A confirmed detached process or Slurm job continues, and reconnecting reads its progress and receipt.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="264" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<rect x="18" y="12" width="374" height="240" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="34" y="45" text-anchor="start" font-size="21" font-weight="650" fill="#173e50">In the session</text>
+<path d="M42 70 V213" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<circle cx="42" cy="77" r="5" fill="#326578"/>
+<text x="59" y="82" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Run</text>
+<text x="59" y="106" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Interactive executor starts the solve.</text>
+<circle cx="42" cy="142" r="5" fill="#326578"/>
+<text x="59" y="147" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Disconnect</text>
+<text x="59" y="171" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">The session ends and work stops.</text>
+<circle cx="42" cy="207" r="5" fill="#326578"/>
+<text x="59" y="212" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Reconnect</text>
+<text x="59" y="236" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Check Activity for the interrupted run.</text>
+<rect x="408" y="12" width="374" height="240" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="424" y="45" text-anchor="start" font-size="21" font-weight="650" fill="#173e50">In the queue</text>
+<path d="M432 70 V213" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<circle cx="432" cy="77" r="5" fill="#14766a"/>
+<text x="449" y="82" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Run</text>
+<text x="449" y="106" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Wait for Queued or Running in Activity.</text>
+<circle cx="432" cy="142" r="5" fill="#14766a"/>
+<text x="449" y="147" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Disconnect</text>
+<text x="449" y="171" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">The confirmed detached job continues.</text>
+<circle cx="432" cy="207" r="5" fill="#14766a"/>
+<text x="449" y="212" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Reconnect</text>
+<text x="449" y="236" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Studio reads progress and the receipt.</text>
+</g>
+</svg>

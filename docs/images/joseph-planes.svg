@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="372" viewBox="0 0 800 372" role="img" aria-labelledby="title desc">
+<title id="title">Joseph sampling on an anisotropic grid</title><desc id="desc">A ray advances one x plane at a time. Its physical path length multiplies the four bilinear weights at each crossing. Backprojection uses the same four coefficients.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="372" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<rect x="12" y="10" width="376" height="270" rx="7" fill="white" stroke="#c4d2d7"/>
+<rect x="402" y="10" width="385" height="270" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="28" y="38" text-anchor="start" font-size="19" font-weight="650" fill="#173e50">Side view · x and y</text>
+<text x="417" y="38" text-anchor="start" font-size="19" font-weight="650" fill="#173e50">At one crossing · y and z</text>
+<path d="M89 62 V229" fill="none" stroke="#b1c6cc" stroke-width="2"/>
+<text x="89" y="250" text-anchor="middle" font-size="15" font-weight="400" fill="#173e50">0</text>
+<path d="M154 62 V229" fill="none" stroke="#b1c6cc" stroke-width="2"/>
+<text x="154" y="250" text-anchor="middle" font-size="15" font-weight="400" fill="#173e50">1</text>
+<path d="M219 62 V229" fill="none" stroke="#b1c6cc" stroke-width="2"/>
+<text x="219" y="250" text-anchor="middle" font-size="15" font-weight="400" fill="#173e50">2</text>
+<path d="M284 62 V229" fill="none" stroke="#b1c6cc" stroke-width="2"/>
+<text x="284" y="250" text-anchor="middle" font-size="15" font-weight="400" fill="#173e50">3</text>
+<text x="210" y="270" text-anchor="middle" font-size="14" font-weight="400" fill="#506975">x (mm)</text>
+<path d="M66 233L309 70" fill="none" stroke="#14766a" stroke-width="2" marker-end="url(#a1)"/>
+<circle cx="89" cy="218.0" r="5" fill="#14766a"/>
+<circle cx="154" cy="174.4" r="5" fill="#14766a"/>
+<circle cx="219" cy="130.8" r="5" fill="#14766a"/>
+<circle cx="284" cy="87.19999999999999" r="5" fill="#14766a"/>
+<text x="97" y="129" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">Δs = 1.87 mm</text>
+<path d="M54 227V153" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<text x="28" y="144" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">+y</text>
+<text x="419" y="69" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Transverse fractions  ¼ along y, ½ along z</text>
+<path d="M494 110H692" fill="none" stroke="#a7bfc6" stroke-width="2"/>
+<path d="M494 220H692" fill="none" stroke="#a7bfc6" stroke-width="2"/>
+<path d="M494 110V220" fill="none" stroke="#a7bfc6" stroke-width="2"/>
+<path d="M692 110V220" fill="none" stroke="#a7bfc6" stroke-width="2"/>
+<circle cx="494" cy="110" r="5" fill="#326578"/>
+<text x="503" y="103" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">⅜</text>
+<circle cx="692" cy="110" r="5" fill="#326578"/>
+<text x="701" y="103" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">⅛</text>
+<circle cx="494" cy="220" r="5" fill="#326578"/>
+<text x="503" y="213" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">⅜</text>
+<circle cx="692" cy="220" r="5" fill="#326578"/>
+<text x="701" y="213" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">⅛</text>
+<circle cx="543.5" cy="165" r="5" fill="#a45614"/>
+<path d="M494 165H543.5V220" fill="none" stroke="#a45614" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="558" y="171" text-anchor="start" font-size="15" font-weight="650" fill="#a45614">ray</text>
+<path d="M459 220V115" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<text x="435" y="157" text-anchor="start" font-size="14" font-weight="400" fill="#173e50">+z</text>
+<path d="M494 242H685" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<text x="571" y="264" text-anchor="start" font-size="14" font-weight="400" fill="#173e50">+y</text>
+<text x="18" y="307" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">For ray direction (2, 3, 1) and pitches (1, 3, 2) mm, |direction| / pitch is largest in x.</text>
+<text x="18" y="333" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Plane spacing along the ray is Δs = voxel pitch on the chosen axis / |unit ray component|.</text>
+<text x="18" y="357" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Forward sums voxel values × weight × Δs. The transpose sends that same weight × Δs back.</text>
+</g>
+</svg>

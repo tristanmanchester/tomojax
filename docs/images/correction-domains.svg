@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="316" viewBox="0 0 800 316" role="img" aria-labelledby="title desc">
+<title id="title">Correction domains and view selection</title><desc id="desc">Raw counts are calibrated and converted to line integrals. Corrected scans enter at line integrals. Optional steps run in supplied order within their domain, before detector binning.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="316" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<rect x="16" y="18" width="208" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="28" y="41" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Frames · counts</text>
+<text x="28" y="64" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Optional count steps</text>
+<rect x="282" y="18" width="228" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="294" y="41" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Flat / dark calibration</text>
+<text x="294" y="64" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Blend flats; (I − D) / (F − D)</text>
+<rect x="558" y="18" width="225" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="570" y="41" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Transmission</text>
+<text x="570" y="64" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Zingers, Paganin, …</text>
+<path d="M225 47H276" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M511 47H552" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<path d="M670 80 V140" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<text x="685" y="115" text-anchor="start" font-size="17" font-weight="650" fill="#14766a">−log</text>
+<rect x="16" y="148" width="208" height="61" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="28" y="171" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Scan · line integrals</text>
+<text x="28" y="194" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Already log-corrected</text>
+<path d="M225 177H276" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
+<rect x="282" y="148" width="501" height="61" rx="7" fill="#e6f2f2" stroke="#c4d2d7"/>
+<text x="294" y="171" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Line-integral steps · in supplied order</text>
+<text x="294" y="194" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Example: Rings → RejectViews</text>
+<text x="18" y="243" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Rings fits column response across views. RejectViews selects views and their geometry.</text>
+<text x="18" y="270" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">View-weighted flat blending samples projections. Paganin uses the full transmission frame.</text>
+<text x="18" y="297" text-anchor="start" font-size="15" font-weight="400" fill="#506975">When requested, detector binning averages corrected pixels after the last step.</text>
+</g>
+</svg>

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="241" viewBox="0 0 800 241" role="img" aria-labelledby="title desc">
+<title id="title">Three ways an agent can use TomoJAX</title><desc id="desc">The worker runs tomography beside the data. Window MCP operates Studio controls. The project panel uses only those window tools and asks before changing a control.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="241" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<rect x="11" y="10" width="254" height="221" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="25" y="42" text-anchor="start" font-size="20" font-weight="650" fill="#173e50">tomojax mcp</text>
+<text x="25" y="68" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">Tomography worker</text>
+<text x="25" y="98" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Open, reconstruct, save</text>
+<text x="25" y="120" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">or run Python on the data</text>
+<text x="25" y="142" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">host (local or remote).</text>
+<text x="25" y="164" text-anchor="start" font-size="16" font-weight="400" fill="#173e50"></text>
+<text x="25" y="186" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Client permissions govern</text>
+<text x="25" y="208" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">access to these tools.</text>
+<rect x="273" y="10" width="254" height="221" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="287" y="42" text-anchor="start" font-size="20" font-weight="650" fill="#173e50">Studio window MCP</text>
+<text x="287" y="68" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">Running desktop app</text>
+<text x="287" y="98" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Read the visible controls,</text>
+<text x="287" y="120" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">click or type, open results</text>
+<text x="287" y="142" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">and capture the window.</text>
+<text x="287" y="164" text-anchor="start" font-size="16" font-weight="400" fill="#173e50"></text>
+<text x="287" y="186" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">A local client connects</text>
+<text x="287" y="208" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">with a Studio token.</text>
+<rect x="535" y="10" width="254" height="221" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="549" y="42" text-anchor="start" font-size="20" font-weight="650" fill="#173e50">Ask about this</text>
+<text x="549" y="68" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">Agent in the project</text>
+<text x="549" y="98" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Uses the window tools.</text>
+<text x="549" y="120" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Read-only actions run</text>
+<text x="549" y="142" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">immediately.</text>
+<text x="549" y="164" text-anchor="start" font-size="16" font-weight="400" fill="#173e50"></text>
+<text x="549" y="186" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Approve or decline edits,</text>
+<text x="549" y="208" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">or approve for this chat.</text>
+</g>
+</svg>

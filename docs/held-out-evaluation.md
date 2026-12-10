@@ -74,4 +74,6 @@ The same gap appears across other solvers and selection criteria tested on these
 
 Because fixed-budget cross-validation does not transfer reliably across real scans, TomoJAX does not use `Split` scores to choose regularization weights (`tv_weight`, damping) or SIRT/FISTA/SPDHG budgets. Default undamped `cgls` uses a separate split-half stopping rule: with at least two views and no explicit iteration, tolerance, or damping override, it solves even and odd views separately (checking every eighth view of the opposite half, declining a non-improving update, capped at 50 updates per half) and averages the two volumes (`info["halves"]`). Pair held-out `Split` scores with slice inspection or known-truth checks when tuning a workflow.
 
+![Default undamped CGLS fits even and odd views separately, monitors every eighth opposite view, drops a non-improving update and averages the two volumes.](images/cgls-halves.svg)
+
 The [worker protocol](protocol.md) (`run.evaluate`) and [MCP server](mcp.md) (`evaluate`) expose interleaved and angular splits (requiring held-out views to be bracketed by training views in their own trajectory) for scoring candidate reconstruction and alignment settings; detector-block splits are available through Python `Split`.

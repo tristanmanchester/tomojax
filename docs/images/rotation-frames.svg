@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="399" viewBox="0 0 800 399" role="img" aria-labelledby="title desc">
+<title id="title">Object rotation and inverse ray rotation</title><desc id="desc">Two top views show the same axial acquisition at +35 degrees. In lab axes the point rotates counterclockwise. In object axes the beam rotates clockwise. A separate oblique view shows the cone detector basis.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#326578"/></marker><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#14766a"/></marker><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a45614"/></marker><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#506975"/></marker></defs>
+<rect width="800" height="399" rx="9" fill="#f6f9fb"/>
+<g font-family="system-ui, sans-serif">
+<rect x="16" y="12" width="376" height="228" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="30" y="43" text-anchor="start" font-size="19" font-weight="650" fill="#173e50">Lab frame · moving object</text>
+<text x="30" y="68" text-anchor="start" font-size="15" font-weight="400" fill="#506975">View from +z (out of the page)</text>
+<rect x="408" y="12" width="376" height="228" rx="7" fill="white" stroke="#c4d2d7"/>
+<text x="422" y="43" text-anchor="start" font-size="19" font-weight="650" fill="#173e50">Object frame · moving ray</text>
+<text x="422" y="68" text-anchor="start" font-size="15" font-weight="400" fill="#506975">View from +z (out of the page)</text>
+<path d="M66 183H258" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<path d="M141 210V85" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<text x="262" y="188" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">+x</text>
+<text x="116" y="97" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">+y</text>
+<path d="M460 183H652" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<path d="M535 210V85" fill="none" stroke="#506975" stroke-width="2" marker-end="url(#a3)"/>
+<text x="656" y="188" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">+x</text>
+<text x="510" y="97" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">+y</text>
+<path d="M141 183L225 183" fill="none" stroke="#326578" stroke-width="2" stroke-dasharray="5 4"/>
+<circle cx="225" cy="183" r="5" fill="#326578"/>
+<text x="230" y="210" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">P at 0°</text>
+<path d="M141 183L210 135" fill="none" stroke="#14766a" stroke-width="2"/>
+<circle cx="210" cy="135" r="5" fill="#14766a"/>
+<text x="220" y="133" text-anchor="start" font-size="15" font-weight="650" fill="#14766a">P at +35°</text>
+<path d="M177 183 A36 36 0 0 0 170 162" fill="none" stroke="#a45614" stroke-width="2" marker-end="url(#a2)"/>
+<text x="171" y="209" text-anchor="start" font-size="15" font-weight="650" fill="#a45614">+θ</text>
+<path d="M70 196V111" fill="none" stroke="#14766a" stroke-width="2" marker-end="url(#a1)"/>
+<text x="33" y="221" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">beam (+y)</text>
+<path d="M535 183L619 183" fill="none" stroke="#14766a" stroke-width="2"/>
+<circle cx="619" cy="183" r="5" fill="#14766a"/>
+<text x="625" y="205" text-anchor="start" font-size="15" font-weight="650" fill="#14766a">P fixed</text>
+<path d="M535 183L591 103" fill="none" stroke="#14766a" stroke-width="2" marker-end="url(#a1)"/>
+<text x="601" y="112" text-anchor="start" font-size="15" font-weight="650" fill="#14766a">beam (−35°)</text>
+<path d="M535 137 A46 46 0 0 1 561 145" fill="none" stroke="#a45614" stroke-width="2" marker-end="url(#a2)"/>
+<text x="551" y="128" text-anchor="start" font-size="15" font-weight="650" fill="#a45614">−θ</text>
+<rect x="16" y="253" width="768" height="133" rx="7" fill="white" stroke="#c4d2d7"/>
+<polygon points="109.98,379.33 207.00,343.28 170.65,293.08 73.63,329.13" fill="#e1eeef" stroke="#799aa4"/>
+<path d="M134 351L185.61 331.82" fill="none" stroke="#14766a" stroke-width="2" marker-end="url(#a1)"/>
+<text x="191.60655501553248" y="329.82378317037717" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">u′</text>
+<path d="M134 351L109.93 317.75" fill="none" stroke="#14766a" stroke-width="2" marker-end="url(#a1)"/>
+<text x="115.93007665041408" y="315.7529479175879" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">v′</text>
+<text x="32" y="278" text-anchor="start" font-size="17" font-weight="650" fill="#173e50">Cone detector</text>
+<text x="232" y="286" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Nominal detector: u = +x, v = +z. The beam points along +y.</text>
+<text x="232" y="316" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Tilted basis: apply Rz(yaw) Rx(pitch) Ry(−roll) to u and v.</text>
+<text x="232" y="346" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">Object pose: S Rz(θ), with S aligning +z to the rotation axis.</text>
+<text x="232" y="372" text-anchor="start" font-size="16" font-weight="400" fill="#173e50">ASTRA rays use its inverse. Angles here are in degrees.</text>
+</g>
+</svg>

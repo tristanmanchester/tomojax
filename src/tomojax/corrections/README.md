@@ -60,6 +60,10 @@ steps.
 
 ## Public API
 
+![Frames pass from counts through flat/dark calibration, transmission corrections and negative log. Scan enters at line integrals. Rings and view rejection precede optional detector binning in the illustrated order.](../../../docs/images/correction-domains.svg)
+
+![Slices before and after the Rings step, with the removed column artifacts visible as concentric rings in the difference images.](../../../docs/images/ring-removal.png)
+
 Steps, each a frozen dataclass of its settings:
 
 | Step | Acts on | Settings | `tomojax correct` option |
