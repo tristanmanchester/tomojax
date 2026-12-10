@@ -612,19 +612,17 @@ def test_inspect_cli_previews_central_slices_of_xyz_disk_volumes(tmp_path: Path)
         np.testing.assert_array_equal(_previews.saved_plane(path, axis, index), plane)
 
 
-def test_cli_reports_a_missing_input_as_a_usage_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.mark.parametrize("progress", [None, "bar", "none", "json"])
+def test_inspect_reports_a_missing_input_in_every_progress_mode(tmp_path, capsys, progress):
     missing = str(tmp_path / "missing.nxs")
-    with pytest.raises(SystemExit) as exc:
-        main(["inspect", missing])
-    assert exc.value.code == 2
-    assert "input not found" in capsys.readouterr().err
-    assert main(["reconstruct", missing, "-o", str(tmp_path / "r.nxs"), "--progress", "json"]) == 1
-    error = json.loads(capsys.readouterr().out)
-    assert error["event"] == "error"
-    assert error["kind"] == "input"
-    assert missing in error["message"]
+    options = ["--progress", progress] if progress else []
+    assert main(["inspect", missing, *options]) == 1
+    captured = capsys.readouterr()
+    assert f"input not found: {missing}" in captured.err
+    if progress == "json":
+        error = json.loads(captured.out)
+        assert error["event"] == "error" and error["kind"] == "input"
+        assert missing in error["message"]
 
 
 def test_simulate_cli_saves_the_selected_phantom_and_artifacts(tmp_path: Path) -> None:

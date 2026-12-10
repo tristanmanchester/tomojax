@@ -69,6 +69,21 @@ def test_pixel_size_with_a_detector_or_geometry_is_refused(tmp_path: Path) -> No
         tj.load(path, pixel_size=0.5, detector=tj.Detector(16, 4, 0.5, 0.5))
 
 
+def test_supplying_missing_pitches_uses_the_native_files_recorded_length_unit(tmp_path):
+    source = tmp_path / "scan.nxs"
+    save_dataset(
+        source,
+        ProjectionDataset(
+            np.ones((2, 2, 3), np.uint16),
+            np.array([0, 90]),
+            geometry_metadata={"length_unit": "um"},
+        ),
+    )
+    scan = tj.load(source, pixel_size=(2, 3), flats=10, darks=0)
+    assert scan.source.geometry_metadata["length_unit"] == "um"
+    assert (scan.detector.du, scan.detector.dv) == (2, 3)
+
+
 def test_a_cone_file_without_a_pixel_size_asks_for_one(tmp_path: Path) -> None:
     # A cone beam's distances fix its unit, so a pitch cannot default to a pixel.
     import inspect

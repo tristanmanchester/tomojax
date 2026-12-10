@@ -63,12 +63,16 @@ def tiff_frames(
     record = ProjectionDataset(
         projections=np.broadcast_to(np.float32(0), counts.shape),
         angles=angles,
-        detector=detector,
         source_path=str(file),
         source_format="tiff_stack",
     )
     record, resolved = frame_geometry(
-        record, pixel_size=pixel_size, grid=grid, geometry=geometry, declared=declared
+        record,
+        detector=detector,
+        pixel_size=pixel_size,
+        grid=grid,
+        geometry=geometry,
+        declared=declared,
     )
     return Frames(counts, resolved, source=record)
 

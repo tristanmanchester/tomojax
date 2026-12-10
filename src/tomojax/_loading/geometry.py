@@ -26,6 +26,7 @@ from tomojax.geometry import (
     LaminographyGeometry,
     ParallelGeometry,
 )
+from tomojax.geometry.api import is_cone_beam
 from tomojax.io.api import replace_dataset
 from tomojax.progress import warn
 
@@ -199,21 +200,30 @@ def _updated_geometry_metadata(
     *,
     geometry: ScanGeometry | None,
     grid: Grid | None,
-    declares_geom: bool,
+    declared: DeclaredGeometry | None,
     detector: Detector | None,
     pixel_size: float | tuple[float, float] | None,
 ) -> tuple[Detector | None, dict[str, Any]]:
     """Update detector and provenance flags from explicit caller overrides."""
-    meta = dict(record.geometry_metadata)
-    if grid is not None:
-        meta.pop("grid_follows_detector", None)
+    declares_geom = declared is not None and declared.kind is not None
+    original, meta = record.detector_sampling(
+        allow_pixels=not is_cone_beam(geometry) and (declared is None or declared.kind != "cone")
+    )
     if pixel_size is not None:  # the shape from the frames, the center from the file or the middle
         du, dv = np.broadcast_to(np.asarray(pixel_size, np.float64), (2,)).tolist()
         _, nv, nu = cast("np.ndarray", record.projections).shape  # frames: always present
         center = (0.0, 0.0) if record.detector is None else record.detector.center
         detector = Detector(nu, nv, du, dv, center)
+    sampling = geometry.detector if geometry is not None else detector
+    if pixel_size is not None or (sampling is not None and (sampling.du, sampling.dv) != original):
+        # A supplied physical pitch uses the file's length convention, including
+        # when only the nominal panel would have fallen back to pixels.
+        meta = dict(record.geometry_metadata)
         meta["detector_pixel_size_status"] = "provided"
-        meta.pop("length_unit", None)
+        if meta.get("length_unit") == "pixel":
+            del meta["length_unit"]
+    if grid is not None:
+        meta.pop("grid_follows_detector", None)
     explicit_center = (
         geometry is not None or declares_geom or (detector is not None and pixel_size is None)
     )
@@ -223,7 +233,7 @@ def _updated_geometry_metadata(
         meta["axis_status"] = "provided"
         if "acquisition" in meta:
             meta["acquisition"] = {
-                **meta["acquisition"],
+                **object_mapping(meta["acquisition"]),
                 "geometry_status": "provided",
                 "geometry_note": "Geometry supplied explicitly by caller.",
             }
@@ -276,7 +286,7 @@ def frame_geometry(
         record,
         geometry=geometry,
         grid=grid,
-        declares_geom=declares_geom,
+        declared=declared,
         detector=detector,
         pixel_size=pixel_size,
     )

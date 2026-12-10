@@ -27,20 +27,29 @@ if TYPE_CHECKING:
     from tomojax.cli.execution import Feature
 
 
-def contrast_to_noise(volume: np.ndarray, feature: np.ndarray, surround: np.ndarray) -> float:
-    """Difference of the means inside and around the feature over their pooled std."""
-    inside, around = volume[feature], volume[surround]
-    pooled = np.sqrt((inside.var() + around.var()) / 2)
-    return float(abs(inside.mean() - around.mean()) / pooled)
+def contrast_to_noise(
+    volume: np.ndarray, feature: np.ndarray, surround: np.ndarray
+) -> float | None:
+    """Difference of the means over the pooled standard deviation, or None for zero noise."""
+    pooled = np.hypot(noise(volume, feature), noise(volume, surround)) / np.sqrt(2)
+    if pooled == 0:
+        return None
+    return float(abs(volume[feature].mean() - volume[surround].mean()) / pooled)
 
 
 def noise(volume: np.ndarray, feature: np.ndarray) -> float:
     """Standard deviation inside the feature, which should be uniform."""
-    return float(volume[feature].std())
+    values = np.asarray(volume[feature], dtype=np.float64)
+    if not values.size:
+        raise ValueError("the scoring masks must each contain at least one voxel")
+    # Subtract a sample first so identical values have exactly zero spread, even
+    # when summing their common level would round the mean away from that value.
+    values -= values[0]
+    return float(values.std())
 
 
-def edge_width(volume: np.ndarray, feature: np.ndarray, reach: float = 6.0) -> float:
-    """The 10-90% rise distance across the feature boundary, in voxels.
+def edge_width(volume: np.ndarray, feature: np.ndarray, reach: float = 6.0) -> float | None:
+    """The 10-90% rise distance in voxels, or None when the profile has no contrast.
 
     Values within ``reach`` voxels of the boundary are averaged in half-voxel bins
     of signed distance (negative inside), giving the edge profile. A step edge
@@ -56,7 +65,8 @@ def edge_width(volume: np.ndarray, feature: np.ndarray, reach: float = 6.0) -> f
     near = np.abs(distance) <= reach
     edges = np.arange(-reach, reach + 0.5, 0.5)
     which = np.digitize(distance[near], edges)
-    values, distances = volume[near], distance[near]
+    values, distances = np.asarray(volume[near], dtype=np.float64), distance[near]
+    values -= values[0]  # remove the common level before averaging different bin sizes
     centers: list[float] = []
     profile: list[float] = []
     for b in range(1, len(edges)):
@@ -66,6 +76,8 @@ def edge_width(volume: np.ndarray, feature: np.ndarray, reach: float = 6.0) -> f
             profile.append(values[selected].mean())
     x, y = np.asarray(centers), np.asarray(profile)
     hi, lo = y[0], y[-1]
+    if hi == lo:
+        return None
     level = (y - lo) / (hi - lo)  # 1 inside, 0 outside
 
     def crossing(fraction: float) -> float:
@@ -81,7 +93,7 @@ def scores(
     feature: np.ndarray | Feature,
     surround: np.ndarray | Feature,
     margin: int = 2,
-) -> dict[str, float]:
+) -> dict[str, float | None]:
     """All three scores for one candidate.
 
     Contrast and noise use the feature's interior, ``margin`` voxels in from its
@@ -123,4 +135,4 @@ def scores(
 
 if __name__ == "__main__":
     volume, feature, surround = (np.load(path) for path in sys.argv[1:4])
-    sys.stdout.write(json.dumps(scores(volume, feature, surround)) + "\n")
+    sys.stdout.write(json.dumps(scores(volume, feature, surround), allow_nan=False) + "\n")

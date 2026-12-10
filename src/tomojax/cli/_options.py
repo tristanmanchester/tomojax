@@ -252,15 +252,13 @@ def check_paths(
     outputs: Iterable[str | Path | None] = (),
     force: bool = False,
 ) -> None:
-    """Exit with a usage error for missing inputs, colliding destinations, or existing outputs."""
+    """Require existing inputs and check for colliding destinations and existing outputs."""
     resolved_inputs: set[Path] = set()
     for path in inputs:
         if path is not None:
             candidate = Path(path)
             if not candidate.exists():
-                if parser.json_output:
-                    raise FileNotFoundError(f"input not found: {path}")
-                parser.error(f"input not found: {path}")
+                raise FileNotFoundError(f"input not found: {path}")
             resolved_inputs.add(candidate)
     try:
         with reading(*resolved_inputs):

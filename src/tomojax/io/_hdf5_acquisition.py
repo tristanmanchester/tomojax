@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
-from tomojax._data import child_dataset, hdf5_text, locate_frames, native_file, projection_layout
+from tomojax._data import (
+    Hdf5Frames,
+    child_dataset,
+    hdf5_text,
+    locate_frames,
+    native_file,
+    projection_layout,
+)
 from tomojax.errors import InvalidParameter
 
 from ._acquisition import RawAcquisition
@@ -94,7 +101,10 @@ def _contains(file: h5py.File, entry: str, data_path: str) -> bool:
     return False
 
 
-def _layout(file: h5py.File, data_path: str | None) -> tuple[str, str, str, str, str] | None:
+type _Layout = tuple[str, str, str, str, str]
+
+
+def _layout(file: h5py.File, data_path: str | None) -> _Layout | None:
     """Return the format, owning entry and selected stack/key/angle paths."""
     if "exchange/data" in file:
         where = data_path or "/exchange/data"
@@ -111,7 +121,9 @@ def _layout(file: h5py.File, data_path: str | None) -> tuple[str, str, str, str,
     entry = entries[0]
     geometry = file.get(entry + "/geometry")
     if isinstance(geometry, h5py.Group) and "type" in geometry.attrs:
-        return None
+        # The saved projection reader owns this layout. A calibration donor only
+        # needs its detector frames, which follow the ordinary stack discovery.
+        return "stored_geometry", entry, data_path or "", "", ""
     where = data_path or next(
         (
             entry + suffix
@@ -134,6 +146,56 @@ def _layout(file: h5py.File, data_path: str | None) -> tuple[str, str, str, str,
         "",
     )
     return "nxtomo", entry, where, key if key in file else "", angles
+
+
+def _locate(
+    path: Path,
+    layout: _Layout | None,
+    image_key_path: str | None = None,
+    angles_path: str | None = None,
+) -> LocatedFrames:
+    where, key, angles = layout[2:] if layout else (None, None, None)
+    return locate_frames(
+        str(path),
+        data_path=where or None,
+        image_key_path=image_key_path or key or None,
+        angles_path=angles_path or angles or None,
+    )
+
+
+def _calibration(located: LocatedFrames, label: int) -> Hdf5Frames | None:
+    key = located.image_key
+    if key is not None and np.any(key == label):
+        return located.stack.frames_at(key == label)
+    return located.flats if label == 1 else located.darks
+
+
+def hdf5_calibration(path: Path, image_key: int | None) -> Hdf5Frames:
+    """Select a donor scan's marked or separate fields, or read a dedicated detector stack."""
+    if image_key is None:
+        return locate_frames(str(path)).stack
+    if image_key not in (1, 2):
+        raise ValueError("calibration image_key must be 1 (flat) or 2 (dark)")
+    field, dataset = ("flat", "data_white") if image_key == 1 else ("dark", "data_dark")
+    with h5py.File(path, "r") as file:
+        layout = _layout(file, None)
+        if layout is None and ("exchange/data_white" in file or "exchange/data_dark" in file):
+            if f"exchange/{dataset}" not in file:
+                raise ValueError(f"{path} has no {field} frames (missing /exchange/{dataset})")
+            return Hdf5Frames.open(str(path), f"/exchange/{dataset}")
+        is_scan = layout is not None or native_file(file)
+    located = _locate(path, layout)
+    if (frames := _calibration(located, image_key)) is not None:
+        return frames
+    if (
+        is_scan
+        or located.image_key is not None
+        or located.angles_path is not None
+        or located.raw
+        or located.stack.dataset.endswith("/projections")
+    ):
+        raise ValueError(f"{path} has no {field} frames (image_key {image_key} or {dataset})")
+    return located.stack
 
 
 def _metadata(file: h5py.File, layout: str, entry: str, where: str) -> dict[str, object]:
@@ -201,15 +263,10 @@ def read_hdf5_acquisition(
         if native_file(file):
             return None
         layout = _layout(file, data_path)
-        if layout is None:
+        if layout is None or layout[0] == "stored_geometry":
             return None
-        name, entry, where, key, angles = layout
-        located = locate_frames(
-            str(path),
-            data_path=where,
-            image_key_path=image_key_path or key or None,
-            angles_path=angles_path or angles or None,
-        )
+        name, entry, where, _, angles = layout
+        located = _locate(path, layout, image_key_path, angles_path)
         # Recognition describes the layout, not completeness of its calibration.
         # Missing flats/darks still allow explicit caller replacements, even when
         # the acquisition has been renamed to a non-HDF5 suffix.
@@ -253,12 +310,6 @@ def read_hdf5_acquisition(
     if not sample.any():
         raise ValueError(f"{path} holds no sample frames (image_key 0)")
     counts = stack.frames_at(sample)
-    flats = located.flats
-    if np.any(key_values == 1):
-        flats = stack.frames_at(key_values == 1)
-    darks = located.darks
-    if np.any(key_values == 2):
-        darks = stack.frames_at(key_values == 2)
     record = ProjectionDataset(
         np.broadcast_to(np.float32(0), counts.shape),
         np.empty(0, np.float32) if located.angles is None else located.angles[sample],
@@ -275,7 +326,7 @@ def read_hdf5_acquisition(
     return RawAcquisition(
         record,
         counts,
-        flats=flats,
-        darks=darks,
+        flats=_calibration(located, 1),
+        darks=_calibration(located, 2),
         flat_positions=np.cumsum(sample)[key_values == 1] if np.any(key_values == 1) else None,
     )

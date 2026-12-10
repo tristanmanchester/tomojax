@@ -249,6 +249,7 @@ def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
     """
     from tomojax.errors import InvalidParameter
 
+    ordered = ordered_steps(steps)
     for i, step in enumerate(steps):
         if step.domain == "counts" or step.row_reach() is None or step.selects_views:
             raise InvalidParameter(
@@ -256,7 +257,7 @@ def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
                 "streamed corrections require row-local transmission or line-integral steps "
                 "without view selection",
             )
-    return ordered_steps(steps)
+    return ordered
 
 
 @contextmanager

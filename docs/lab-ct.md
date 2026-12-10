@@ -32,7 +32,7 @@ tomojax correct projections/ --flats flats/ --darks darks/ \
   --pixel-size 0.2 --detector-center 0.0 0.0 -o scan.nxs
 ```
 
-`--flats` and `--darks` accept frame directories, another scan's HDF5/NeXus file (`.nxs`, `.h5`, `.hdf`, `.hdf5`—confirm the donor file actually contains flat or dark frames/image keys, otherwise the reader loads its entire stack), or scalar levels (`--flats 60000 --darks 0`). `--pixel-size` accepts one value (square pixels) or `du dv`. For already-corrected line-integral TIFFs, read them with `tomojax.io.api.read_tiff_frames` and construct `tj.Scan(projections, geometry)` in Python.
+`--flats` and `--darks` accept frame directories, HDF5/NeXus files (`.nx`, `.nxs`, `.h5`, `.hdf`, `.hdf5`), or scalar levels (`--flats 60000 --darks 0`). A dedicated calibration stack supplies all its frames. To borrow from another scan, its `image_key` must identify the requested frames (1 for flats, 2 for darks), or the scan must contain the corresponding `data_white` or `data_dark` dataset. `--pixel-size` accepts one value (square pixels) or `du dv`. For already-corrected line-integral TIFFs, read them with `tomojax.io.api.read_tiff_frames` and construct `tj.Scan(projections, geometry)` in Python.
 
 `--axis-offset` shifts the rotation axis laterally in the same physical length unit. Optional detector orientation flags (`--detector-roll`, `--detector-pitch`, `--detector-yaw`) apply right-handed rotations about fixed lab axes (`-y`, `+x`, `+z`, corresponding to the unrotated detector normal pointing toward the source, `u`, and `v`) in roll, pitch, yaw order: positive roll turns `u` toward `v`, positive pitch tilts the `+v` edge toward the source, and positive yaw swings the `+u` edge away from it.
 

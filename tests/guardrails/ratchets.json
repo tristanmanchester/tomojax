@@ -98,7 +98,6 @@
     "src/tomojax/io/_export.py::C901::install_export",
     "src/tomojax/io/_export.py::PLR0912::install_export",
     "src/tomojax/io/_export_formats.py::C901::tiff",
-    "src/tomojax/io/_hdf5_acquisition.py::C901::read_hdf5_acquisition",
     "src/tomojax/recon/_cgls_cuda.py::PLR0915::_iterate",
     "src/tomojax/recon/_cgls_host.py::C901::normal",
     "src/tomojax/recon/_fista_host.py::C901::apply",

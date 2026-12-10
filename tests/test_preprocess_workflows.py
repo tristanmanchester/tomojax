@@ -86,24 +86,73 @@ def test_tiff_frames_with_flats_darks_and_angles(tmp_path: Path) -> None:
     )
 
 
-def test_another_scans_file_supplies_its_flats_and_darks(tmp_path: Path) -> None:
+@pytest.mark.parametrize("suffix", [".nxs", ".nx", ".data"])
+def test_another_scans_file_supplies_its_flats_and_darks(tmp_path: Path, suffix) -> None:
     write_raw_nxtomo(tmp_path / "scan.nxs")  # sample 5, flat 11, sample 9, dark 1
-    write_raw_nxtomo(tmp_path / "other.nxs")
-    with h5py.File(tmp_path / "other.nxs", "r+") as handle:
+    other = tmp_path / f"other{suffix}"
+    write_raw_nxtomo(other)
+    with h5py.File(other, "r+") as handle:
         frames = handle["entry/instrument/detector/data"]
         frames[1], frames[3] = 21.0, 3.0  # the other scan's flat and dark
     expected = -np.log([(5 - 3) / (21 - 3), (9 - 3) / (21 - 3)])
-    borrowed = tj.load_frames(
-        tmp_path / "scan.nxs", flats=tmp_path / "other.nxs", darks=tmp_path / "other.nxs"
-    )
+    borrowed = tj.load_frames(tmp_path / "scan.nxs", flats=other, darks=other)
     assert len(borrowed.flats) == len(borrowed.darks) == 1
     np.testing.assert_allclose(
         np.asarray(borrowed.corrected().held().projections)[:, 0, 0], expected, rtol=1e-6
     )
     out = tmp_path / "corrected.nxs"
-    other = tmp_path / "other.nxs"
     assert _preprocess(tmp_path / "scan.nxs", "-o", out, "--flats", other, "--darks", other) == 0
     np.testing.assert_allclose(load_dataset(out).projections[:, 0, 0], expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize(("role", "missing"), [("flats", "flat"), ("darks", "dark")])
+@pytest.mark.parametrize(
+    "layout", ["key", "angles", "exchange", "projections", "sibling", "nxtomo", "legacy"]
+)
+def test_a_scan_missing_the_requested_calibration_cannot_donate_samples(
+    tmp_path, role, missing, layout
+):
+    source, donor = tmp_path / "scan.nxs", tmp_path / "donor.h5"
+    write_raw_nxtomo(source)
+    paths = {
+        "exchange": "exchange/data",
+        "projections": "entry/data/projections",
+        "nxtomo": "entry0000/instrument/detector/data",
+        "legacy": "entry/instrument/detector/data",
+    }
+    with h5py.File(donor, "w") as file:
+        file[paths.get(layout, "data")] = np.full((2, 2, 2), 5)
+        if layout == "nxtomo":
+            file["entry0000/definition"] = "NXtomo"
+        if layout == "legacy":
+            file["entry"].attrs["definition"] = "NXtomo"
+            file.create_group("entry/geometry").attrs["type"] = "parallel"
+        if layout == "key":
+            file["image_key"] = [0, 2 if role == "flats" else 1]
+        if layout == "angles":
+            file["rotation_angle"] = [0, 90]
+        if layout == "sibling":
+            file["data_dark" if role == "flats" else "data_white"] = np.ones((1, 2, 2))
+    with pytest.raises(ValueError, match=f"donor.h5.*no {missing} frames"):
+        tj.load_frames(source, **{role: donor})
+
+
+@pytest.mark.parametrize("layout", ["bare", "labelled", "exchange", "exchange_fields_only"])
+def test_separate_calibration_stacks_supply_all_their_frames(tmp_path, layout):
+    source = tmp_path / "scan.nxs"
+    write_raw_nxtomo(source)
+    flats, darks = tmp_path / "flat.h5", tmp_path / "dark.h5"
+    for path, name, levels in ((flats, "data_white", [19, 21]), (darks, "data_dark", [1, 3])):
+        with h5py.File(path, "w") as file:
+            if layout == "exchange":
+                file["exchange/data"] = np.zeros((1, 2, 2))  # never a calibration
+            if layout == "labelled":
+                file["image_key"] = [1, 1] if name == "data_white" else [2, 2]
+            file[f"exchange/{name}" if layout.startswith("exchange") else "data"] = np.broadcast_to(
+                np.asarray(levels)[:, None, None], (2, 2, 2)
+            )
+    scan = tj.load(source, flats=flats, darks=darks)
+    np.testing.assert_allclose(scan.held().projections[:, 0, 0], -np.log([3 / 18, 7 / 18]))
 
 
 @pytest.mark.parametrize("omitted", ["--flats", "--angles"])
