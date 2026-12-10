@@ -13,8 +13,8 @@ center, then each view's pose with the volume.
     uv run python examples/gallery/chip_laminography.py DATA images/gallery/chip-laminography.png
 
 Both volumes are FISTA-TV reconstructions. The motion panels compare each
-view's recovered and true shifts, on the scale of the motion, after removing a
-rigid motion of the whole sample, which a reconstruction cannot detect.
+view's recovered shifts with the simulated shifts after fitting one shared
+translation of the reconstructed object into the phantom's frame.
 Slices across the sample plane are not shown: laminography's missing cone of
 directions blurs them for any method.
 """
@@ -30,16 +30,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import tomojax as tj
+from tomojax.geometry import stack_view_poses
 
 # Total variation keeps the metal's streaks down at laminography's limited angles.
 RECONSTRUCTION = {"iterations": 100, "nonnegative": True}
 
 
-def without_rigid_motion(values: np.ndarray, angles: np.ndarray) -> np.ndarray:
-    """Remove the constant and once-per-turn parts that a sample shift produces."""
-    theta = np.deg2rad(angles)
-    basis = np.stack([np.ones_like(theta), np.cos(theta), np.sin(theta)], axis=1)
-    return values - basis @ np.linalg.lstsq(basis, values, rcond=None)[0]
+def matched_shifts(poses: np.ndarray, true_poses: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Match the recovered detector-plane shifts to the simulated object's origin."""
+    # Moving the origin by one object-frame vector moves its image by R_view @ shift.
+    # Lab x and z are the two measured components on this unrolled detector.
+    projection = poses[:, [0, 2], :3].reshape(-1, 3)
+    estimated = poses[:, [0, 2], 3]
+    truth = true_poses[:, [0, 2], 3]
+    shift = np.linalg.lstsq(projection, (truth - estimated).ravel(), rcond=None)[0]
+    return estimated + (projection @ shift).reshape(-1, 2), truth
 
 
 def main() -> None:
@@ -49,7 +54,7 @@ def main() -> None:
     args = parser.parse_args()
     scan = tj.load(args.data / "moving-realistic.nxs")
     with np.load(args.data / "truth.npz") as data:
-        truth, true_params, cor_mm = data["volume"], data["true_params"], float(data["cor_mm"])
+        truth, true_poses, cor_mm = data["volume"], data["true_poses"], float(data["cor_mm"])
     start = time.perf_counter()
     result = tj.align(scan, fit=("center", "translations", "rotations"))
     seconds = time.perf_counter() - start
@@ -80,29 +85,35 @@ def main() -> None:
                 ax.text(
                     -0.03, 0.5, label, transform=ax.transAxes, rotation=90, ha="right", va="center"
                 )
-    poses = np.asarray(result.poses)
-    motion = grid[2, :].subgridspec(1, 3, width_ratios=(1, 1, 2.3), wspace=0.4)
-    limit = 1.5
-    errors = {}
-    for k, (column, name, color) in enumerate(((3, "dx", "tab:blue"), (4, "dz", "tab:orange"))):
-        true = without_rigid_motion(true_params[:, column], angles) / pixel
-        estimate = without_rigid_motion(poses[:, column], angles) / pixel
-        errors[name] = (estimate - true, color)
+    poses = np.asarray(stack_view_poses(result.scan.geometry, len(angles)), dtype=np.float64)
+    estimate_mm, true_mm = matched_shifts(poses, true_poses)
+    pitch = np.array([pixel, scan.geometry.detector.dv])
+    estimated_px, true_px = estimate_mm / pitch, true_mm / pitch
+    motion = grid[2, :].subgridspec(1, 3, width_ratios=(1, 1, 2.3), wspace=0.55)
+    limit = np.ceil(2 * max(np.abs(estimated_px).max(), np.abs(true_px).max())) / 2
+    error_ax = fig.add_subplot(motion[0, 2])
+    for k, (name, color) in enumerate((("dx", "tab:blue"), ("dz", "tab:orange"))):
+        true, estimate = true_px[:, k], estimated_px[:, k]
+        error = estimate - true
+        error_ax.plot(angles, error, ".", ms=1.5, color=color, label=name)
         ax = fig.add_subplot(motion[0, k])
         ax.plot([-limit, limit], [-limit, limit], color="0.6", lw=0.6)
         ax.plot(true, estimate, ".", ms=2, color=color, alpha=0.6)
         ax.set(xlim=(-limit, limit), ylim=(-limit, limit), aspect="equal")
         ax.set_xlabel(f"true {name} (px)")
         ax.set_ylabel("recovered (px)" if k == 0 else "")
-        ax.set_title(f"{name}, {np.sqrt(np.mean((estimate - true) ** 2)):.2f} px RMS")
-    ax = fig.add_subplot(motion[0, 2])
-    for name, (error, color) in errors.items():
-        ax.plot(angles, error, ".", ms=1.5, color=color, label=name)
-    ax.set(xlim=(0, 360), ylim=(-limit, limit), xticks=range(0, 361, 90))
-    ax.set_xlabel("rotation angle (°)")
-    ax.set_ylabel("recovered \N{MINUS SIGN} true (px)")
-    ax.set_title(f"Error per view; center {found:.2f} px, true {cor_mm / pixel:.2f}")
-    ax.legend(frameon=False, fontsize=7, markerscale=4, loc="upper right", ncols=2)
+        ax.set_title(f"{name}, {np.sqrt(np.mean(error**2)):.2f} px RMS")
+    error_ax.set(xlim=(0, 360), xticks=range(0, 361, 90), xlabel="rotation angle (°)")
+    error_ax.set_ylabel("recovered \N{MINUS SIGN} true (px)")
+    error_ax.set_title(f"Center {found:.2f} px (true {cor_mm / pixel:.2f})")
+    error_ax.legend(
+        frameon=False,
+        fontsize=7,
+        markerscale=4,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.3),
+        ncols=2,
+    )
     for ax in fig.axes[-3:]:
         ax.spines[["top", "right"]].set_visible(False)
     fig.suptitle("Laminography of a chip package, 720 views at 30° tilt, 8 µm pixels", y=0.915)

@@ -32,9 +32,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if module not in pages:
             continue
         directive = "autoclass" if inspect.isclass(obj) else "autofunction"
-        pages[module].extend([f".. {directive}:: {name}", ""])
+        pages[module].append(f".. {directive}:: {name}")
         if inspect.isclass(obj):
-            pages[module].extend(["   :members:", "   :undoc-members:", ""])
+            pages[module].extend(["   :members:", "   :undoc-members:"])
+        pages[module].append("")
     for name in public_data():
         module = name.rsplit(".", 1)[0]
         pages[module].extend([f".. py:data:: {name}", "", f"   {PUBLIC_DATA[name]}", ""])

@@ -50,9 +50,19 @@ def relative_error(volume: np.ndarray, truth: np.ndarray, mask: np.ndarray) -> f
 
 def downsample(volume: np.ndarray, n: int) -> np.ndarray:
     """Average ``volume`` onto ``n`` voxels per side (the reconstruction grid)."""
-    from scipy.ndimage import zoom
+    from scipy.sparse import csr_array
 
-    return zoom(np.asarray(volume, np.float32), n / volume.shape[0], order=1, grid_mode=True)
+    result = np.asarray(volume, dtype=np.float32)
+    for axis, side in enumerate(volume.shape):
+        # Both sets of cell edges are integers in units of 1/(side * n) of the field.
+        source = np.arange(side + 1) * n
+        target = np.arange(n + 1)[:, None] * side
+        overlap = np.minimum(target[1:], source[1:]) - np.maximum(target[:-1], source[:-1])
+        weights = csr_array(np.maximum(overlap, 0).astype(np.float32) / side)
+        planes = np.moveaxis(result, axis, 0)
+        averaged = weights @ planes.reshape(side, -1)
+        result = np.moveaxis(averaged.reshape(n, *planes.shape[1:]), 0, axis)
+    return result
 
 
 def style() -> None:

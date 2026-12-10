@@ -6,7 +6,7 @@
 
   ![A sandstone slab in laminography: in-plane slices and vertical sections of the truth, FBP and FISTA-TV. In the FBP section the grains are smeared along the axis and the slab has no top or bottom; FISTA-TV restores the slab's faces but blurs the grains.](images/rock-missing-cone.png)
 
-  A 0.28 mm sandstone slab simulated in 35° laminography (720 views): FBP leaves the missing cone empty (relative error 0.555 inside the slab), while nonnegative FISTA-TV restores the slab faces from bounds and total variation (error 0.210) while slightly smoothing the finest grains:
+  A 0.28 mm sandstone slab simulated in 35° laminography (720 views): FBP leaves the missing cone empty (relative error 0.555 inside the slab), while nonnegative FISTA-TV restores the slab faces from bounds and total variation (error 0.137) while slightly smoothing the finest grains:
 
   ```bash
   uv run python examples/gallery/rock_missing_cone.py rock-missing-cone.png
