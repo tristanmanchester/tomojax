@@ -413,7 +413,9 @@ def reconstruct_arrays(
     method when ``planes`` is given (matching ``(len(planes), ny, nx)``;
     methods without host slabs such as SPDHG copy the selected planes into
     ``out`` after solving). Use a C-ordered memmap of a named file so Linux
-    writes contiguous axial slabs straight to the file.
+    writes contiguous axial slabs straight to the file. Automatic-weight FISTA
+    also accepts whole-volume output on its independent axial and full circular
+    laminography band paths, including on CPU.
 
     Parameters
     ----------
@@ -434,9 +436,9 @@ def reconstruct_arrays(
         Start iterative reconstruction from FBP or FDK. Default is False.
     out : numpy.ndarray or None, optional
         Writable float32 host storage of shape ``(nz, ny, nx)`` for whole-volume
-        FBP/FDK, Fourier, CUDA Joseph FISTA, host-slab CGLS, or cone-beam SIRT
-        and MLEM, or of shape ``(len(planes), ny, nx)`` when selecting iterative
-        ``planes`` (including SPDHG, which copies the selected planes into
+        output on the supported paths described above, or of shape
+        ``(len(planes), ny, nx)`` when selecting iterative ``planes``
+        (including SPDHG, which copies the selected planes into
         ``out`` after solving without forcing host slabs). Use a C-ordered
         memmap of a named file for direct slab writes on Linux. None selects
         storage; other whole-volume methods do not accept out.

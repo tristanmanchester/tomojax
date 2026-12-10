@@ -583,7 +583,9 @@ def reconstruct(
     host-slab projector, and ``sirt`` and ``mlem`` on cone beams (and for any
     method when ``slices`` is given): supported whole-volume paths write host
     slabs straight into ``out``, while non-slab iterative ``slices`` runs such
-    as ``spdhg`` copy the selected planes into ``out`` after solving. Use a
+    as ``spdhg`` copy the selected planes into ``out`` after solving. Automatic-weight
+    FISTA also writes whole volumes into ``out`` on its axial and full circular
+    laminography band paths, including on CPU. Use a
     C-ordered memmap of a named file (for example from
     ``np.lib.format.open_memmap``): on Linux, FBP, FDK, Fourier, and host-slab
     iterative output bands write contiguous axial slabs straight to that file,
@@ -715,9 +717,8 @@ def reconstruct(
         Axial output planes on the resolved grid. Supply a half-open interval, a
         positive stride starting at plane zero, or None for the whole volume.
     out : numpy.ndarray or None, optional
-        Writable float32 output or memmap for fbp/fourier, CUDA Joseph fista,
-        host-slab cgls, and cone sirt/mlem;
-        must not overlap input.
+        Writable float32 output or memmap for the whole-volume paths described
+        above or for selected planes. Its storage must not overlap the input.
     config : reconstruction config or None, optional
         Method-specific settings; explicit keywords replace its fields.
     filter : str or None, optional
