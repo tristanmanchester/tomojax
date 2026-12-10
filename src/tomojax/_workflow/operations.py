@@ -717,8 +717,11 @@ def reconstruct(
         Axial output planes on the resolved grid. Supply a half-open interval, a
         positive stride starting at plane zero, or None for the whole volume.
     out : numpy.ndarray or None, optional
-        Writable float32 output or memmap for the whole-volume paths described
-        above or for selected planes. Its storage must not overlap the input.
+        Writable float32 output array or memmap. Whole-volume writes support
+        FBP/FDK, Fourier, host-slab CGLS, cone SIRT/MLEM, CUDA Joseph FISTA
+        and automatic-weight axial or full circular laminography FISTA bands.
+        All methods accept output storage for selected planes. Its storage
+        must not overlap the input.
     config : reconstruction config or None, optional
         Method-specific settings; explicit keywords replace its fields.
     filter : str or None, optional

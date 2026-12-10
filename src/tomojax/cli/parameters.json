@@ -2996,7 +2996,7 @@
           "slices": "slices",
           "out": {
             "owner": "worker",
-            "description": "Writable float32 output or memmap for fbp/fourier, CUDA Joseph fista, host-slab cgls, and cone sirt/mlem; must not overlap input."
+            "description": "Writable float32 output array or memmap. Whole-volume writes support FBP/FDK, Fourier, host-slab CGLS, cone SIRT/MLEM, CUDA Joseph FISTA and automatic-weight axial or full circular laminography FISTA bands. All methods accept output storage for selected planes. Its storage must not overlap the input."
           },
           "config": "config",
           "filter": "filter",
