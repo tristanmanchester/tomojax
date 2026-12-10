@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from tomojax.core.backend_policy import cupy_available_bytes
 from tomojax.core.joseph_cuda import (
     Sampling,
     coefficients,
@@ -109,6 +110,6 @@ def parallel_problem(
             slabs,
         )
 
-    depth = slab_depth(plans, count, channels, batch, engine)
+    depth = slab_depth(plans, grid, count, channels, batch, 0, cupy_available_bytes())
     sweep = ParallelSweep(plans(depth), engine, coeff, batch)
     return ConeProblem(sweep, data, keep=False, retain=False)

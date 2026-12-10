@@ -665,35 +665,16 @@ def _device_need(plan: SlabPlan, views: int, channels: int, batch: int, *, kept:
 
 def slab_depth(
     plans: Callable[[int], SlabPlan],
-    views: int,
-    channels: int,
-    batch: int,
-    engine: Engine,
-    resident: int = 0,
-) -> int:
-    """Planes per slab: a few slabs on the JAX engine, otherwise the deepest that fits.
-
-    The device holds ``resident`` whole volumes beside one sweep (see
-    :func:`_device_need`). The ring grows with the cone's spread more than
-    with the depth, so deeper slabs cost little ring and save work.
-    """
-    if isinstance(engine, JaxEngine):
-        return max(1, -(-engine.grid.nz // 4))
-    return cuda_slab_depth(
-        plans, engine.grid, views, channels, batch, resident, backend_policy.cupy_available_bytes()
-    )
-
-
-def cuda_slab_depth(
-    plans: Callable[[int], SlabPlan],
     grid: Grid,
     views: int,
     channels: int,
     batch: int,
     resident: int,
-    free: int,
+    free: int | None,
 ) -> int:
-    """Choose the deepest sweep fitting beside the requested resident volume buffers."""
+    """Size a JAX sweep to a few slabs, or fit a CUDA sweep to the sampled pool."""
+    if free is None:
+        return max(1, -(-grid.nz // 4))
     free -= resident * 4 * grid.nx * grid.ny * grid.nz
     for depth in (128, 64, 32, 16, 8, 4, 2, 1):
         if depth >= 2 * grid.nz:
@@ -870,7 +851,7 @@ def resident_sweep_depth(
     """Keep live iterates on the GPU if a 64-plane sweep (or the whole grid) fits beside them."""
     if resident and free is not None:
         try:
-            depth = cuda_slab_depth(plans, grid, views, channels, batch, resident, free)
+            depth = slab_depth(plans, grid, views, channels, batch, resident, free)
         except MemoryError:
             return None
         if depth >= min(64, grid.nz):
@@ -911,26 +892,17 @@ def cone_problem(
         poses=poses,
     )
     sweeps = count if views is None else views
+    free = backend_policy.cupy_available_bytes() if isinstance(engine, CudaEngine) else None
     keep = isinstance(engine, JaxEngine)
-    depth = (
-        resident_sweep_depth(
-            plans,
-            grid,
-            resident=resident,
-            views=sweeps,
-            channels=channels,
-            batch=batch,
-            free=backend_policy.cupy_available_bytes() if resident else None,
-        )
-        if isinstance(engine, CudaEngine)
-        else None
+    depth = resident_sweep_depth(
+        plans, grid, resident=resident, views=sweeps, channels=channels, batch=batch, free=free
     )
     on_device = depth is not None
     if depth is None:
-        depth = slab_depth(plans, sweeps, channels, batch, engine)
-        if isinstance(engine, CudaEngine):
+        depth = slab_depth(plans, grid, sweeps, channels, batch, 0, free)
+        if free is not None:
             plan = plans(depth)
             need = _device_need(plan, sweeps, channels, batch, kept=plan.lag + 1)
-            keep = need <= 0.8 * backend_policy.cupy_available_bytes()
+            keep = need <= 0.8 * free
     sweep = Sweep(plans(depth), engine, coefficients, batch)
     return ConeProblem(sweep, data, on_device, keep)
