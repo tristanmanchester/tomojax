@@ -563,8 +563,10 @@ def sirt(
     config : SIRTConfig or None, optional
         Solver settings. None uses SIRTConfig defaults.
     det_grid : tuple of array-like or None, optional
-        Explicit detector-coordinate arrays ``(u, v)``, each of shape ``(nv, nu)``.
-        None uses the canonical detector grid.
+        Explicit detector-coordinate vectors ``(u, v)``, each of shape
+        ``(nv * nu,)`` with ``u`` varying fastest (as returned by
+        ``detector_grid_from_calibration``). None uses the canonical detector
+        grid.
     out : numpy.ndarray or None, optional
         Writable float32 ``(nz, ny, nx)`` host storage for a cone-beam result,
         including a memmap; it must not overlap the projections.
@@ -582,10 +584,13 @@ def sirt(
         last sweep, including momentum when accelerated; the returned volume
         completes the sweep and respects bounds and support). Independent axial
         slab solves also record per-slab counts and residuals in
-        ``slab_stopping``. Replay an automatic run by passing both
+        ``slab_stopping`` (where top-level ``effective_iterations`` is the
+        maximum slab count). Replay a whole-volume automatic run by passing both
         ``iterations=info["effective_iterations"]`` and
-        ``acceleration=info["acceleration"]``. A small residual or iteration
-        count does not establish reconstruction accuracy.
+        ``acceleration=info["acceleration"]``; on multi-slab solves, passing
+        that single global budget can advance slabs that stopped earlier. A
+        small residual or iteration count does not establish reconstruction
+        accuracy.
 
     Raises
     ------

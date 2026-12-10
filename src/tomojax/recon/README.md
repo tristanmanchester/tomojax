@@ -131,13 +131,13 @@ apart. Each half holds out every eighth view of the other half (a sixteenth of
 the scan) and, before each update, computes how the update would change the
 squared residual of those views; it stops before the first update that would
 increase it, capped at 50 updates. The result is the mean of the two halves.
-The held-out views carry every error the model leaves unexplained, including
-correlated detector noise, motion and scatter, so no noise estimate is needed
-and the stop lands near the update count with the lowest image error. Projecting
+The held-out views carry unmodeled errors such as correlated detector noise,
+motion, and scatter, so no separate noise estimate is needed. Projecting
 the held-out views adds a sixteenth of a forward projection to each update; the
 first half's volume waits in host memory while the second solves.
 `termination="held_out_prediction"` records that stop, `effective_iterations`
 counts the updates of both halves, and `info["halves"]` holds each half's record.
+A single-view scan takes the all-view numerical path even with every default.
 
 With no iteration budget, full-data SIRT stops when the projection residual RMS
 reaches an estimated discrepancy, capped at 50 sweeps. The discrepancy estimate
@@ -171,11 +171,12 @@ hit the cap, and `early_stop` is `True` only when every slab stopped early.
 
 Full-data SIRT uses FISTA momentum by default when `iterations=None`, unless
 `relaxation` is set above 1. Pass `SIRTConfig(acceleration=False)` for plain SIRT with the
-same discrepancy stop. Passing an explicit `iterations` (or any explicit
-`tolerance`, `absolute_tolerance`, `damping`, or `gradient_damping` in CGLS)
-disables automatic stopping: CGLS solves all views together with its numerical
-tests up to that budget, and SIRT runs that many plain sweeps unless
-`acceleration=True` is also set.
+same discrepancy stop. Passing an explicit `iterations` (or in CGLS, an explicit
+relative `tolerance` including `0.0`, or a positive `absolute_tolerance`,
+`damping`, or `gradient_damping`; explicit `0.0` for those last three preserves
+held-out stopping) disables automatic stopping: CGLS solves all views together
+with its numerical tests up to that budget, and SIRT runs that many plain sweeps
+unless `acceleration=True` is also set.
 Ordered-subset SIRT (`subsets > 1`), MLEM/OSEM, and SPDHG run without early stopping
 and report `termination="iteration_limit"` and `early_stop=False`: each subset or
 block updates a different iterate, MLEM accepts nonnegative measurements in
@@ -183,16 +184,21 @@ arbitrary units without count calibration, and SPDHG's sampled block loss does
 not evaluate full-data optimality. SPDHG scales its default budget to
 `ceil(600 × √B)` updates for `B` measured-data blocks (an explicit `iterations`
 fixes the budget), and scales its automatic step sizes with block selection
-probability. To replay an automatic run with a fixed budget, pass both
-`iterations` and `acceleration` from `info` for SIRT, and `resolved_tv_weight`
-and `effective_iterations` from `info` for FISTA.
+probability. To replay a coupled whole-volume automatic run with a fixed budget, pass
+`iterations=info["effective_iterations"]` and `acceleration` from `info` for
+SIRT, or `resolved_tv_weight` and `effective_iterations` from `info` for FISTA
+(on multi-slab SIRT or banded FISTA, `effective_iterations` is the maximum
+across independently stopped bands and oblique FISTA `resolved_tv_weight` is
+the median across bands, so a single global budget/weight does not reproduce
+bands that stopped with different counts or weights; `slab_stopping` records
+each band).
 
 ### Stopping rules across iterative solvers
 
 | Solver | Default when budget is omitted | Fixed-budget or manual control |
 | --- | --- | --- |
-| `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`), cap 200 updates | Pass explicit `tv_weight`, `tolerance=0`, or `iterations=N` |
-| `cgls` | Held-out stop on two halves of the views (unpenalized, `tolerance=None`), cap 50 updates per half; numerical checks also apply | Pass `iterations=N`, explicit tolerance, or `damping` / `gradient_damping` |
+| `fista` | Proximal-gradient noise-score stop (`tv_weight=None`, `tolerance=None`), cap 200 updates | Pass explicit `tv_weight` or `tolerance=0` to disable noise-score stopping (`iterations=N` alone sets a ceiling while keeping noise-score stopping active when `tv_weight` and `tolerance` are `None`) |
+| `cgls` | Held-out stop on two halves of the views (at least 2 views, unpenalized, `tolerance=None`), cap 50 updates per half; numerical checks also apply | Pass `iterations=N`, explicit `tolerance` (including `0.0`), or positive `absolute_tolerance` / `damping` / `gradient_damping` |
 | `sirt` (`subsets=1`) | Projection-discrepancy stop, cap 50 sweeps; momentum on unless `relaxation` is set above 1 | Pass `iterations=N` (plain sweeps; add `acceleration=True` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
 | `sirt` (`subsets > 1`) | Fixed budget of 50 sweeps (no momentum) | Pass `iterations=N` |
 | `mlem` | Fixed budget of 50 sweeps | Pass `iterations=N` |
@@ -441,8 +447,7 @@ quality. Before reporting convergence, the solver recomputes `y - A x` and
 its normal gradient. It restarts the direction if recursive residual drift
 would otherwise indicate premature convergence. `roundoff_limit` indicates
 voxelwise update stagnation or a componentwise FP32 cancellation estimate
-before the requested normal-residual tolerance was met. The last valid volume
-is retained; the solver does not claim convergence in that case. The public
+before the requested normal-residual tolerance was met. The last valid volume is retained and `converged` stays `False`. The public
 CGLS routine is not a differentiable reconstruction layer.
 
 With both penalties disabled, zero-start CGLS converges toward the minimum
@@ -510,8 +515,9 @@ rigid and homogeneous, with finite grid and detector placement. The matching
 public forward API exposes first-order pose differentiation; the solvers return
 host diagnostics and are not differentiable layers.
 
-Set `interpolation="cubic"` to use Keys cubic convolution
-(a=-1/2) and its matched transpose on either backend. The default is `"linear"`.
+Set `interpolation="cubic"` on parallel or laminography scans to use Keys cubic
+convolution (`a=-1/2`) and its matched transpose on either backend (cone-beam
+CGLS rejects `"cubic"` on both backends). The default is `"linear"`.
 Cubic uses a 4-by-4 transverse stencil, including negative weights, and costs
 more than bilinear sampling. It matches `project_joseph(interpolation="cubic")`;
 select the same interpolation in a reconstruction and its pose objective. It

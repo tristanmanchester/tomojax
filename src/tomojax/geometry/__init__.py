@@ -1,7 +1,8 @@
-"""Scan geometry: grids, detectors, beams and field-of-view helpers.
+"""Scan geometry: grids, detectors, beams, and pose-stacking helpers.
 
-The geometry classes import without JAX; the field-of-view helpers load it on
-first use. Expert helpers for calibration state and axis order are in
+The geometry classes, ``beam_of``, and ``grid_volume_origin`` import without
+JAX; ``stack_view_poses`` loads JAX on first use. Expert helpers for
+calibration state, axis poses, and detector grids live in
 ``tomojax.geometry.api``.
 """
 

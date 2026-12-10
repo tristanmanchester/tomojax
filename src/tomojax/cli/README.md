@@ -5,16 +5,21 @@
 ## Conventions
 
 - Commands that produce a file (`correct`, `reconstruct`, `align`, `export`) take
-  `INPUT -o OUTPUT [options]`.
+  `INPUT -o OUTPUT [options]`. `correct`, `align`, and `reconstruct` accept
+  `--dry-run` without `-o`; `export --dry-run` still requires `-o` to select
+  the output format.
 - `inspect INPUT [--json] [--preview-dir DIR [--slice AXIS=INDEX] [--centers SPEC]]`
-  reports on a dataset without `-o`.
+  reports on a dataset without `-o`. `--json` and `--progress json` are
+  mutually exclusive.
 - `simulate -o OUTPUT [options]` generates a synthetic scan without an input.
 - `serve`, `mcp [--connection NAME]`, and `studio [PROJECT_OR_INPUT] [--build] [--demo]` launch the
   Python numerical executor, the MCP stdio server, and the native desktop workspace.
 - `skill [-o SKILLS_DIR]` prints where the Agent Skill is, or copies it into
   `SKILLS_DIR/tomojax`.
 - An existing output is refused unless `--force` is given, and an output may never
-  collide with an input or another output of the same run.
+  collide with an input or another output of the same run (`--watch-dir`
+  rewrites its named preview PNGs in place without requiring `--force`, while
+  still refusing paths that collide with live inputs).
 - `tomojax <command> --help` lists the command's options. Expert settings are
   not on the help page: put them in a TOML file and pass it with
   `--config FILE` (`correct`, `reconstruct`, `align` and `simulate`).
@@ -22,7 +27,10 @@
   defaults (`tomojax reconstruct --method NAME --config-keys` filters to one method);
   explicit command-line options override the file.
 - Exit status is 0 on success, 1 on failure (for `inspect`, also when the
-  dataset is invalid or a preview fails), 2 for a usage error, and 130 when a command is interrupted.
+  dataset is invalid, a preview fails, or a missing input is checked with
+  `--progress json`, which emits `kind="input"`), 2 for a usage error (including
+  a missing input path to `inspect` without `--progress json`), and 130 when a
+  command is interrupted.
 - `tomojax --version` prints the version.
 - A usage error prints the message, a hint where the fix is known (`--force` for an
   existing output, the close match for a mistyped command, choice, option or config
@@ -34,9 +42,9 @@ The options match the Python API's keywords: `tomojax reconstruct --method cgls
 `tomojax align --fit translations roll` is
 `tj.align(scan, fit=("translations", "roll"))`.
 
-Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows. On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term = "absolute"`, default automatic `fista` calibrates TV noise on native detector neighborhoods from a fixed acquisition-wide sample and solves only the overlapping 32-plane bands containing requested slices (matching whole-volume slices, and reusing full-data gradients across rotating angle groups between full-view checks on dense scans); fixed-iteration `fista` with explicit `--tv-weight` and no objective-tolerance stopping also calibrates from a fixed acquisition-wide sample and holds only the selected band and its TV neighbors. On a full-turn laminography scan, default automatic `fista` fits a coarse background through the full depth and refines only the native-resolution bands containing requested slices, extending each band sideways by the distance a ray travels across it so fine structure just outside the output stays out of neighboring slice edges. Direct NeXus output (`-o volume.nxs`) writes FBP, FDK, and Fourier volumes straight to disk without mapping the file first on Linux (faster on cluster filesystems such as GPFS), records the scan's corrections after reconstructing so a `--slices` band calibrates only its own rows, and checks the output against live inputs from its open file descriptor on macOS as on Linux.
+Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows. On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term = "absolute"`, default automatic `fista` calibrates TV noise on native detector neighborhoods from a fixed acquisition-wide sample and solves only the overlapping 32-plane bands containing requested slices (matching whole-volume slices, and reusing full-data gradients across rotating angle groups between full-view checks on dense scans); fixed-iteration `fista` with explicit `--tv-weight` and no objective-tolerance stopping also calibrates from a fixed acquisition-wide sample and holds only the selected band and its TV neighbors. On a full-turn laminography scan, default automatic `fista` fits a coarse background through the full depth and refines only the native-resolution bands containing requested slices, extending each band sideways by the distance a ray travels across it so fine structure just outside the output stays out of neighboring slice edges. Direct NeXus output (`-o volume.nxs`, without `--preview` or `--include-scan`) writes FBP, FDK, and Fourier volumes straight to disk without mapping the file first on Linux (faster on cluster filesystems such as GPFS), records the scan's corrections after reconstructing so a `--slices` band calibrates only its own rows, and checks the output against live inputs from its open file descriptor on macOS as on Linux.
 
-With no `--fit`, alignment estimates per-view translations jointly with a volume. `--fit` takes one or more of `center`, `translations`, `tilt`, `roll`, and `rotations`. On an unposed, unrolled axial parallel scan with a well-sampled half turn or full turn, `--fit center` alone measures the rotation axis directly from the projections with no working image unless `--method joint`, `--grid`, `--region`, `--config`, or a joint solver option is given. Reconstruction without `--method` selects its method from the geometry.
+With no `--fit`, joint alignment estimates per-view translations (while `--method opposite-views` defaults `--fit` to `center`). `--fit` takes one or more of `center`, `translations`, `tilt`, `roll`, and `rotations`. On an unposed, unrolled axial parallel scan with a well-sampled half turn or full turn, `--fit center` alone measures the rotation axis directly from the projections with no working image unless `--method joint`, `--grid`, `--region`, or a joint solver setting (via CLI flag or `--config`) is given. Reconstruction without `--method` selects its method from the geometry.
 
 ## Commands
 
@@ -134,7 +142,7 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   `--fit center` measures the rotation center directly across the detector width from the half-turn
   sinogram or the strip shared by opposing views of a full turn (recording `agreement` and warning
   below 0.5, as when a laminography scan is opened as parallel) without writing a working image; pass `--method joint` (or `--grid`,
-  `--region`, `--config`, or a joint solver option) for a joint image-and-center fit, which starts
+  `--region`, or a joint solver setting via CLI flag or `--config`) for a joint image-and-center fit, which starts
   from the measured center. For cone data, `--fit center` fits detector-u and detector-v jointly;
   `--fit translations tilt roll` adds shared setup angles to per-view shifts, and
   `--fit translations rotations` adds per-view sample rotations. `--motion`, `--iterations`,
@@ -168,7 +176,8 @@ With no `--fit`, alignment estimates per-view translations jointly with a volume
   that use native pixel streaming, file transfers, or durable jobs).
   See the [worker protocol](../../../docs/protocol.md).
 - `mcp`: run the Rust Model Context Protocol server over stdio (`--connection NAME` selects a
-  profile from `~/.config/tomojax/connections.toml`, default `local`) so AI agents such as
+  profile from `$XDG_CONFIG_HOME/tomojax/connections.toml`, falling back to
+  `~/.config/tomojax/connections.toml`, default `local`) so AI agents such as
   Claude Code or Codex can inspect, process, view, submit durable jobs, transfer files, and
   script scans on local or remote machines. Requires `tomojax-worker` from `tomojax-studio`;
   see [use TomoJAX from an AI agent](../../../docs/mcp.md).
@@ -211,11 +220,11 @@ and `--darks 0` suits only counts that are already dark-corrected.
 and `reconstruct` uses them. `previews/` then holds the three central slices, such
 as `slice_z_256.png`. See the [lab cone-beam CT guide](../../../docs/lab-ct.md).
 
-To judge the center by eye instead, sweep it and look at the contact sheet:
+To judge the center by eye on a corrected scan instead, sweep it and look at the contact sheet:
 
 ```bash
-tomojax inspect scan.h5 --preview-dir sweep --centers -20:20:2
-tomojax correct scan.h5 -o centered.nxs --detector-center U V   # U and V as listed
+tomojax inspect scan.nxs --preview-dir sweep --centers -20:20:2
+tomojax correct scan.nxs -o centered.nxs --detector-center U V   # U from the table, V from the printed command
 ```
 
 ## Follow or cancel a command
@@ -246,16 +255,17 @@ tomojax reconstruct scan.nxs -o recon.nxs --method cgls --progress json > progre
 In JSON mode stdout contains one flushed JSON record per line. TomoJAX's log
 messages and warnings are `note` records; other packages' warnings and
 tracebacks go to stderr. Each task has a `started` and a `finished` record.
-Use `task` and `parent` to follow nested operations. The `name` field identifies
-the stage from the progress schema's fixed vocabulary (including correction
-passes, solver setup, compilation, and first computation). Display the lower-case
-`label`, such as `binning 2`
-for a `level` or `refine poses` for a `refine` task. An `advanced` record counts
+Use `task` and `parent` to follow nested operations. Built-in stages use the
+`name` vocabulary from the progress schema (including correction passes, solver
+setup, compilation, and first computation), and custom nonempty stage names are
+also accepted. Display `label` (such as `binning 2` for a `level` or
+`refine poses` for a `refine` task; task labels that carry filenames preserve
+their case). An `advanced` record counts
 completed work in the unit named by `started`. An unknown total is `null`,
 and a later advance can revise the total. Times are seconds since the watch began.
 The [v2 JSON schema](../../../docs/protocol/progress.schema.json) defines the records.
 
-A successful command exits 0 and ends the JSON stream with a `result` record whose `outputs` list each written file and whose `info.summary.corrections` carries the scan's ordered correction history for scan-producing commands (`correct`, `reconstruct`, `align`, and `simulate`). Operational failures emit an `error` with a
+A successful command exits 0 and ends the JSON stream with a `result` record whose `outputs` list each primary written output (excluding `--watch-dir` preview PNGs) and whose `info.summary.corrections` carries the scan's ordered correction history for scan-producing commands (`correct`, `reconstruct`, `align`, and `simulate`). Operational failures emit an `error` with a
 machine-readable kind and exit 1. Cancellation closes active tasks, emits a
 `canceled` error and exits 130. An internal exception emits an `internal` error,
 prints its traceback on stderr with where to report the bug, and exits 1.

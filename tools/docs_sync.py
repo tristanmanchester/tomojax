@@ -166,6 +166,12 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "Measured speed, accuracy, scaling, and memory across tomography libraries.",
             ),
             (
+                "docs/architecture-map.md",
+                "architecture-map",
+                None,
+                "Subsystem ownership, shared vocabulary, and sources of truth.",
+            ),
+            (
                 "CONTRIBUTING.md",
                 "contributing",
                 None,
@@ -270,13 +276,24 @@ def convert(
     """Return one Markdown file as an MDX page with front matter."""
     lines = (ROOT / source).read_text(encoding="utf-8").splitlines()
     body: list[str] = []
-    in_fence, in_picture, heading = False, False, None
+    fence_marker: tuple[str, int] | None = None
+    in_picture, heading = False, None
     for line in lines:
         stripped = line.strip()
-        if line.lstrip().startswith(("```", "~~~")):
-            in_fence = not in_fence
+        fence_match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence_match:
+            token = fence_match.group(1)
+            char, length = token[0], len(token)
+            if fence_marker is None:
+                fence_marker = (char, length)
+            elif (
+                fence_marker[0] == char
+                and length >= fence_marker[1]
+                and not line[fence_match.end() :].strip()
+            ):
+                fence_marker = None
             body.append(line)
-        elif in_fence:
+        elif fence_marker is not None:
             body.append(line)
         elif in_picture:
             if stripped == "</picture>":
@@ -284,6 +301,11 @@ def convert(
         elif stripped == "<picture>":
             # Theme-switched GitHub logo banners are replaced by the site navbar lockup.
             in_picture = True
+        elif not line.startswith(("    ", "\t")) and re.fullmatch(
+            r"<!--(?:(?!-->).)*-->", stripped
+        ):
+            # Strip standalone HTML comment lines (e.g. <!-- formats -->) outside code blocks.
+            continue
         elif heading is None and line.startswith("# "):
             heading = line[2:].strip()
         else:

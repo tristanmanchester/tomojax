@@ -461,12 +461,15 @@ def reconstruct(
 ) -> Reconstruction:
     """Reconstruct ``scan`` with ``method``.
 
-    ``auto`` (default) chooses Fourier inversion for well-sampled axial parallel scans with
-    half-turn or full-turn coverage that are unposed or carry axial rotations about z alone,
-    matched CGLS for segmented cone geometry and cone arcs shorter than 180 degrees plus the
-    fan angle (from the effective source orbit), and FBP/FDK otherwise,
-    laminography and tilted-axis scans included: for those, ``fista`` gives a
-    better image at the cost of its iterations (https://tomojax.dev/measurements/). It
+    ``auto`` (default) chooses Fourier inversion for well-sampled axial parallel
+    scans with half-turn or full-turn coverage that are unposed or carry axial
+    rotations about z alone, matched CGLS for multi-orbit segmented cone
+    geometry, cone arcs shorter than 180 degrees plus the fan angle (from the
+    effective source orbit), or full-turn offset-cone scans failing FDK
+    coverage, and FBP/FDK otherwise (including single-orbit ``ConeSegments``
+    with per-view detector offsets that pass FDK coverage, as well as
+    laminography and tilted-axis scans; for laminography, nonnegative ``fista``
+    estimates unmeasured missing-cone frequencies using bounds and TV). It
     reconstructs with the geometry and poses the scan carries, on its grid or
     the ``grid`` given; it fits no poses (use :func:`align`).
     It estimates nothing: a center comes from the file or from :func:`align`.
@@ -496,14 +499,16 @@ def reconstruct(
         the device); :class:`~tomojax.recon.FourierConfig` selects NumPy or CuPy
         CUDA.
     ``cgls``
-        Least squares by conjugate gradients. With no budget, tolerances, or
-        penalties, solves the even and the odd views apart, stops each half
-        before the update that would predict a held-out eighth of the other
-        half worse, capped at 50 updates, and averages the halves (numerical
-        convergence, roundoff, and breakdown checks also apply). ``info``
-        reports ``termination`` (``"held_out_prediction"``), ``early_stop``,
-        ``effective_iterations`` and each half's record in ``halves``. An
-        explicit ``iterations``, tolerance, or penalty solves all views
+        Least squares by conjugate gradients. With at least two views,
+        ``iterations=None``, ``tolerance=None``, and zero ``absolute_tolerance``,
+        ``damping``, and ``gradient_damping``, solves the even and the odd views
+        apart, stops each half before the update that would predict a held-out
+        eighth of the other half worse, capped at 50 updates, and averages the
+        halves (numerical convergence, roundoff, and breakdown checks also
+        apply). ``info`` reports ``termination`` (``"held_out_prediction"``),
+        ``early_stop``, ``effective_iterations`` and each half's record in
+        ``halves``. A single view, or an explicit ``iterations``, relative
+        ``tolerance``, or positive penalty/absolute tolerance, solves all views
         together with numerical stopping alone.
     ``fista``
         Least squares with physical total variation, ``iterations`` (default
@@ -532,8 +537,11 @@ def reconstruct(
         ``info`` reports ``termination``, ``early_stop``,
         ``effective_iterations``, ``acceleration``, ``measurement_noise_rms``,
         ``projection_error_rms``, ``pre_update_residual_rms``, and
-        ``slab_stopping`` for independent axial slabs. Replay an automatic run
-        with both ``iterations`` and ``acceleration`` from ``info``.
+        ``slab_stopping`` for independent axial slabs. Replay a whole-volume
+        automatic run with both ``iterations`` and ``acceleration`` from
+        ``info`` (on multi-slab solves, ``effective_iterations`` is the maximum
+        across slabs, so one global budget can advance slabs that stopped
+        earlier).
     ``spdhg``
         The same objective as ``fista`` by stochastic primal-dual updates:
         one block of views per update, in an order drawn with ``seed``.
@@ -573,9 +581,10 @@ def reconstruct(
     grid.nx)`` (or the selected output shape when ``slices`` is given) for
     ``fbp``, ``fourier``, CUDA Joseph ``fista``, ``cgls`` with a supported
     host-slab projector, and ``sirt`` and ``mlem`` on cone beams (and for any
-    method when ``slices`` is given): the volume is made in
-    host slabs straight into it and returned
-    as ``volume``. Use a C-ordered memmap of a named file (for example from
+    method when ``slices`` is given): supported whole-volume paths write host
+    slabs straight into ``out``, while non-slab iterative ``slices`` runs such
+    as ``spdhg`` copy the selected planes into ``out`` after solving. Use a
+    C-ordered memmap of a named file (for example from
     ``np.lib.format.open_memmap``): on Linux, FBP, FDK, Fourier, and host-slab
     iterative output bands write contiguous axial slabs straight to that file,
     with several GPUs writing disjoint slabs concurrently. For large FBP, FDK,
@@ -591,7 +600,10 @@ def reconstruct(
     the returned array owns its file until released.
 
     ``config`` is from :mod:`tomojax.recon`; keywords replace its fields.
-    Mismatched config classes or unknown keywords raise ``ValueError``.
+    Method-specific options (such as ``iterations``, ``tv_weight``, ``filter``,
+    or ``config``) require an explicit ``method`` rather than ``method="auto"``.
+    Mismatched config classes or inapplicable method options raise
+    ``ValueError``; unknown keyword arguments raise ``TypeError``.
 
     Fourier, FBP and FDK assign independent volume bands to the visible devices
     (for oblique or rolled-detector FBP on host projections, each GPU filters a

@@ -153,7 +153,7 @@ class Projector:
     >>> scan = tj.load("scan.nxs")  # doctest: +SKIP
     >>> operator = tj.Projector(scan.geometry)  # doctest: +SKIP
     >>> simulated = operator(tj.reconstruct(scan).volume)  # doctest: +SKIP
-    >>> transpose = operator.adjoint(scan.projections)  # doctest: +SKIP
+    >>> transpose = operator.adjoint(scan.held().projections)  # doctest: +SKIP
     """
 
     def __init__(

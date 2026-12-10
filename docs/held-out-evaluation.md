@@ -8,7 +8,7 @@ Choose the split that matches what your model shares across observations:
 - `Split.angular(shape, angles, start=60, width=30, guard=5)` holds out a contiguous angular arc (repeated every 360°), for testing global geometry or smooth motion models across unseen angles.
 - `Split.detector(shape, start=32, width=32, period=128, guard=8, offsets=...)` holds out full-height detector-column blocks in every view (with fixed integer pixel `offsets`, either common or per view). Use this for independent per-view poses, where wholly unseen views have no pose evidence.
 
-`shape` is `(views, rows, columns)` and `angles` are in degrees. `split.train` and `split.test` are read-only boolean masks broadcastable to `shape`, with guard observations excluded from both. `split.specification` (JSON) and `split.fingerprint` (SHA-256 of the specification) identify the split for logging alongside dataset IDs, geometry, corrections, and commands.
+`shape` is `(views, rows, columns)` and `angles` are in degrees. `split.train` and `split.test` are read-only boolean masks broadcastable to `shape`, with guard observations excluded from both. `split.specification` (JSON) and `split.fingerprint` (SHA-256 of the observation shape, canonical specification JSON, and both masks' shapes and packed bits) identify the split for logging alongside dataset IDs, geometry, corrections, and commands.
 
 ![One detector row of K11 scan 54013 drawn three times as a sinogram of view angle against detector column. Held-out observations are orange: every sixth view, a 30° block of angles, and 32-column blocks in every view. Guards are gray.](images/held-out-splits.png)
 
@@ -20,12 +20,12 @@ uv run python examples/gallery/held_out_splits.py k11-54013.nxs held-out-splits.
 
 ## Prevent leakage
 
-Exclude test and guard observations from every fitted step: reconstruction, pose initialization, motion priors, data-derived weights, and nuisance parameters. Independent flat and dark frames may calibrate both partitions, whereas sample-dependent ring removal or angular smoothing must not mix them. Freeze the split in native detector coordinates before preprocessing, and size guard bands to cover any local preprocessing support or motion range (global Fourier filters mix the whole row regardless of guard width).
+Exclude test and guard observations from every fitted step: reconstruction, pose initialization, motion priors, data-derived weights, and nuisance parameters. Independent flat and dark frames may calibrate both partitions, whereas sample-dependent steps—including the default `flat_weights="views"` blend, ring removal, and angular smoothing—must not mix them. For view splits on raw acquisitions, select the training and test views on the raw `Frames` first and run calibration separately on each partition (or fix `flat_weights="position"`). Freeze the split in native detector coordinates before preprocessing, and size guard bands to cover any local preprocessing support or motion range (global Fourier filters mix the whole row regardless of guard width).
 
 `tj.reconstruct` and `tj.align` do not apply `Split` masks automatically:
 
-- For interleaved and angular splits, pass only `scan.selected(split.train_views)` (or the training view indices) into the fit.
-- For detector splits, use a solver whose image and pose objectives accept observation weights, and zero the weights on excluded pixels (zeroing the data alone is not exclusion).
+- For interleaved and angular splits, pass only `scan.selected(split.train[:, 0, 0])` (or the training view indices) into the fit.
+- For detector splits, use a solver whose image and pose objectives accept observation weights and zero the weights on excluded pixels (zeroing the data alone is not exclusion). Public `tj.align` has no observation-weight input for detector-block fits.
 
 Verify isolation by perturbing all excluded observations and confirming the fitted result is unchanged.
 
@@ -56,7 +56,7 @@ Summing `Score` totals preserves exact weighting across uneven batches. Keep a s
 
 ## Stopping-rule limits
 
-Minimizing held-out projection MSE does not reliably select the lowest-error reconstruction. On three real scans with an interleaved every-fifth-view split (`stride=5, offset=2`) and CGLS candidate budgets of `1, 2, 4, 8, 16, 32, 64` iterations (fixed geometry, no intensity rescaling):
+Minimizing fixed-budget held-out projection MSE across candidate iteration counts or regularization weights does not reliably select the lowest-error reconstruction. On three real scans with an interleaved every-fifth-view split (`stride=5, offset=2`) and all-view CGLS candidate budgets of `1, 2, 4, 8, 16, 32, 64` iterations (fixed geometry, no intensity rescaling):
 
 | Scan and image metric | MSE-selected iteration / error | Best tested iteration / error | Error ratio |
 | --- | ---: | ---: | ---: |
@@ -72,6 +72,6 @@ The same gap appears across other solvers and selection criteria tested on these
 - **Ridge regularization on 2DeteCT 00001 (32²):** both projection MSE and an exact discrete image-space risk estimator (`||x||² - 2<x, A_test⁺ y_test>`) picked `λ = 1e-4` instead of `1e-2` (3.27× higher error), even when validated against high-dose mode-2 observations.
 - **Fine-grid FDK/FBP validation proxy (`||x||² - 2<x, z_test>`):** matched the best CGLS iteration on four 2DeteCT slices (1.00–1.02× error ratio), but failed to transfer to Diamond I13 (selecting 8 updates with 4.13× the incremental error of 128 updates and 20% worse projection MSE than 50 updates) and showed 3.6–15.9% proxy bias on analytic sharp-disc and truncated-object controls.
 
-For these reasons, TomoJAX provides `Split` and `Score` as evaluation tools and does not use held-out projection scores for automatic stopping or regularization selection. Pair held-out scores with slice inspection or known-truth checks when tuning a workflow.
+Because fixed-budget cross-validation does not transfer reliably across real scans, TomoJAX does not use `Split` scores to choose regularization weights (`tv_weight`, damping) or SIRT/FISTA/SPDHG budgets. Default undamped `cgls` uses a separate split-half stopping rule: with at least two views and no explicit iteration, tolerance, or damping override, it solves even and odd views separately (checking every eighth view of the opposite half, declining a non-improving update, capped at 50 updates per half) and averages the two volumes (`info["halves"]`). Pair held-out `Split` scores with slice inspection or known-truth checks when tuning a workflow.
 
-The [worker protocol](protocol.md) (`run.evaluate`) and [MCP server](mcp.md) (`evaluate`) expose the same held-out scoring for candidate reconstruction and alignment settings.
+The [worker protocol](protocol.md) (`run.evaluate`) and [MCP server](mcp.md) (`evaluate`) expose interleaved and angular splits (requiring held-out views to be bracketed by training views in their own trajectory) for scoring candidate reconstruction and alignment settings; detector-block splits are available through Python `Split`.

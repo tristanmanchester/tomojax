@@ -2,6 +2,8 @@
 
 ![Cargo workspace crates: tomojax-studio and tomojax-worker share studio-core without graphics or HDF5 dependencies, while tomojax-worker builds on tomojax-io and tomojax-jobs and supervises tomojax serve.](../docs/images/studio-crates.svg)
 
+(Crate dependencies also include `studio-core -> tomojax-jobs` and `tomojax-io -> studio-core`; `static-hdf5` is an optional Cargo feature on `tomojax-io`, and only detached `process`/`slurm` launchers survive client disconnects while inline runs share the worker's lifetime.)
+
 ## Ownership
 
 The Python executor owns tomography operations, numerical arrays, progress,
@@ -35,15 +37,15 @@ cargo test --manifest-path studio/Cargo.toml -p studio-core
 | `operations.rs` | Operation names, groups and method titles shared by projects and forms |
 | `opened.rs` | Scans opened in the worker for a form's checks, and handles and artifacts closed once nothing reads them |
 | `project/script.rs`, `project/receipt.rs` | Capture projection roles, job scripts (with candidate banded raw-slab routes), and receipts, then apply progress and the final receipt to the project |
-| `progress.rs` | Durable task trees, plain-English stage wording for every schema stage, median-part time-left pacing, metric histories, registry units and notes |
+| `progress.rs` | Durable task trees, plain-English stage wording for every schema stage, later-half completed-part time-left pacing, metric histories, registry units and notes |
 | `agents.rs`, `agents/` | Whether the person's Claude Code or Codex is installed and signed in, the terminal agent, and the agent panel's clients: `claude` over its JSON lines and `codex app-server` over JSON-RPC behind one interface (start, send, events, stop, resume), and the conversation a project keeps |
 
 | `tomojax-studio` module | Responsibility |
 | --- | --- |
 | `app/` | Workflow scheduling, recipes, series discovery and review, dialogs, project actions, presentation model and view coordination |
 | `scenes.rs` | Named headless verification states (`--scene NAME`) exercised by `tools/verify_studio.py` |
-| `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client. A token issued to the agent panel makes each action wait for the person's decision in the panel |
-| `ui/topbar.rs`, `ui/activity.rs` | Project menu, location chip and interactive session popover, workspace tabs, **Ask about this**, and **Activity** popover |
+| `agent/` | The window's MCP server on 127.0.0.1 (bearer token per session, connection file in the runtime directory), answered inside each frame by the compositor from the accessibility tree; `--no-window` host and `control` client. A token issued to the agent panel makes mutating actions wait for approval in the panel (focus, scroll-into-view, expand, and collapse run directly, and **Approve every action in this conversation** approves subsequent actions automatically) |
+| `ui/topbar.rs`, `ui/activity.rs`, `ui/overlays.rs` | Project menu, location chip and interactive session popover, workspace tabs, **Ask about this**, **Activity** open/follow/tracked state (`ui/activity.rs`), and rendering of the **Activity** popover and full history page (`ui/overlays.rs`) |
 | `ui/status.rs` | Status bar and transient foreground rows in **Activity** (scans being opened, file tasks, image reads, session startup, and active jobs with counts, ETA, and cancellation) |
 | `ui/scans/`, `app/scans.rs`, `app/scan_facts.rs` | A scan's page: the run sentence and its floating choice menus, what was read from the file with its geometry and pinned centre, and the results table |
 | `ui/recipes/`, `app/recipes.rs` | The recipe list and editor: steps, ways compared as a table, varied settings and combinations |
@@ -84,12 +86,11 @@ the project; routine model refreshes do not copy every metric sample.
 
 ## Requests and jobs
 
-For a local project the bridge starts its sibling `tomojax-worker serve` over pipes. A named SSH connection deploys the same worker by content hash on the last host. The connection owner handles authentication state, transport failures and retries. The laptop's MCP server (`tomojax-worker mcp`) uses the same connection code. The worker starts
-the interpreter selected by `tomojax studio` and forwards numerical requests to it. Requests have unique string IDs. Transport threads read and
+For a local project the bridge starts its sibling `tomojax-worker serve` over pipes using the Python interpreter forwarded by `tomojax studio`. A named SSH connection selects the worker binary for the remote architecture, deploys it by content hash on the last host, and runs the profile's data-host interpreter and session command. The connection owner handles authentication state, transport failures and retries. The laptop's MCP server (`tomojax-worker mcp`) uses the same connection code. The worker forwards numerical requests to the active Python executor. Requests have unique string IDs. Transport threads read and
 write bounded messages without blocking Rune's event loop. Stderr is diagnostic
 output, never a protocol source.
 
-Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. Recipes run their correction, alignment and reconstruction operations in order. The final reconstruction writes its NeXus volume into the job’s result directory. Studio polls each job from its saved byte offset; `tomojax-worker` retries stale file handles when reading job status, `tomojax-jobs` reads recovery checkpoint state only for stopped jobs (failed, canceled, or interrupted), and Studio clears a temporary progress read error on the next successful poll. Receipt adoption updates the asset, job and cursor in one manifest write. A run's results join its scan's results table, and **Activity** lists completed jobs under **Finished**. Inspection and frame calibration also check the source asset's intent number.
+Studio captures the job script, input paths and projection roles and waits for the project writer before submitting. Recipes run their correction, alignment and reconstruction operations in order, writing published volumes to `<results root>/<scan>/<result>_<extent>…` and reusable alignment fits to `<results root>/fits/<scan>/` (while scripts, progress records, checkpoints, and receipts stay under `jobs/`). Studio polls each job from its saved byte offset; `tomojax-worker` retries stale file handles when reading job status, `tomojax-jobs` reads recovery checkpoint state only for stopped jobs (failed, canceled, or interrupted), and Studio clears a temporary progress read error on the next successful poll. Receipt adoption updates the asset, job and cursor in one manifest write. A run's results join its scan's results table, and **Activity** records completed jobs in its history (and shows tracked runs under **Finished** in the popover). Inspection and frame calibration also check the source asset's intent number.
 
 The native `session_startup` command lets Studio cancel a pending interactive session launcher and suspend retries (or re-enable startup later) while keeping file operations and detached jobs available.
 
@@ -103,7 +104,7 @@ Controls name a job directory. Studio reads scheduler state from the worker and 
 
 ### Runs and results
 
-A run names a recipe, the scans, how much of each (`Extent`), how far through the recipe, and where it runs. `recipe/expand.rs` turns it into one script per scan: lines with the same operation, settings and source are written once, so the branches of a recipe share their opened scan and fitted values, and each line that makes a result is published. Before a run, Studio drops the results whose key it already holds, so asking again for a result finds it. Every result carries a `Record` of the steps and ways that made it, how much of the scan, the scan as it was read, the values found, the versions and where it ran. A result's page, **Run the whole scan like this** and **Use these settings as the recipe** read that record, so they stay right after the recipe changes or is deleted. Deleting a result on a remote computer goes through the worker's `project_results` delete, which refuses any file outside the project's marked results folder.
+A run names a recipe, the scans, how much of each (`Extent`), how far through the recipe, and where it runs. `recipe/expand.rs` turns it into one script per scan: lines with the same operation, settings and source are written once, so the branches of a recipe share their opened scan and fitted values, and each line that makes a result is published. Before a run, Studio drops the results whose key it already holds, so asking again for a result finds it. Every result carries a `Record` of the steps and ways that made it, how much of the scan, the scan as it was read, the values found, the versions and where it ran. A result's page and **Use these settings as the recipe** read that record, so they stay right after the recipe changes or is deleted. **Run the whole scan like this** recovers the recorded recipe steps and expands them using the scan's current opening parameters (including its current geometry and pinned center). Deleting a result goes through the worker's `project_results` delete (or local data-root check), which refuses any file outside the project's marked results folder.
 
 A queued run over several scans from **Overview** goes to Slurm as one array through the same staging that series use. Links (`app/links.rs`) name a project and its stable ids: a result by its record's key, a recipe and a run by id, so a renamed result keeps its link and a deleted one says so.
 
@@ -115,8 +116,7 @@ A form under **One operation** is checked by the worker as it is filled in. `ope
 
 Form edits trigger worker `validate` after 350 ms. Supported reconstruction and
 alignment forms then request `plan`; the exact supported wrapper and parameter
-fields come from `describe`, and the plan receives only the described
-reconstruction fields. A plan carries its setting signature and full captured
+fields come from `describe`, selecting reconstruction fields for `reconstruct` plans and **Align** fields for `align` plans. A plan carries its setting signature and full captured
 source identity, so relinking an asset cannot reuse the old grid.
 
 Errors retain the worker's complete `path`. A nested object error highlights its
@@ -213,7 +213,7 @@ front-to-back opacity and supports transfer functions, lighting and clipping.
 Quantitative measurements use the original float plane samples, not rendered
 color or the half-float volume texture.
 
-Display-window text is a draft until **Apply window** succeeds. The renderer uses
+Display-window text is a draft until committed on Enter or when focus leaves the pair of limit fields. The renderer uses
 the committed range; invalid edits remain editable and persist without changing
 the image. An untouched field follows the window on screen, even while the
 other field holds an edit.

@@ -4,11 +4,11 @@ The README's three figures are reproducible simulations of one object, a 29 mm
 mechanical watch movement modeled in Blender
 ([watch_blender.py](../bench/phantoms/watch_blender.py)) and scanned with gVXR
 at 120 keV, so no projection is made by TomoJAX's projector. Each figure has a
-JSON record beside it with its settings, errors, run times and versions; the
+JSON record beside it with its settings, run times, and versions (plus errors for
+the reconstruction and alignment figures); the
 [examples README](../examples/README.md#reproduce-the-readme-figures) gives
-the commands. Other assets are kept as historical illustrations and are not
-presented as current validation. Large GIFs are linked here rather than
-loaded automatically on the project page.
+the commands. Other assets are kept as archived illustrations, and large GIFs
+are linked here rather than loaded automatically on the project page.
 
 ## Volume rendering of a reconstruction
 
@@ -28,10 +28,11 @@ are the reconstruction's.
 [reconstruction-example.png](reconstruction-example.png) comes from
 [reconstruct_watch.py](../examples/reconstruct_watch.py): 200 views with
 10⁴ photons per pixel, a 32-slice slab on 38.5 µm voxels, FBP with a Hann
-filter and FISTA-TV (weight 1e-5). Every panel shares one gray scale, 0 to 0.36 mm⁻¹, so
-steel and brass saturate. Errors are relative L2 over the whole slab against
-the exact voxel average of the meshes, recorded in
-[reconstruction-example.json](reconstruction-example.json).
+filter and FISTA-TV (weight 1e-5). Every panel shares one gray scale, 0 to 0.36 mm⁻¹
+(steel at 0.2102 mm⁻¹ and brass at 0.3323 mm⁻¹ stay within range; gold at 4.0475 mm⁻¹
+saturates). Errors are relative L2 over the whole 32-slice slab against the
+reference voxelized by exact `z` integration across 4 × 4 `x–y` sub-columns per
+voxel, recorded in [reconstruction-example.json](reconstruction-example.json).
 
 ## Joint alignment of a moving scan
 
@@ -46,25 +47,13 @@ The truth, its poses and its center are compared in the least-motion frame
 `tj.align` reports; [alignment-example.json](alignment-example.json) records
 the gauge removed and every error.
 
-## Historical real-data illustrations
+## Archived real-data illustrations
 
-![Historical DIAD laminography slices showing original, COR-only, and full-correction reconstructions of a layer of ruby spheres.](figure_minimal_original_cor_full.png)
+![Archived DIAD laminography slices showing original, COR-only, and full-correction reconstructions of a layer of ruby spheres.](figure_minimal_original_cor_full.png)
 
-The existing project description identifies these as DIAD beamline data of
-100 µm ruby spheres. The raw acquisition and complete processing configuration
-are not bundled. These panels illustrate qualitative reconstruction changes;
-they do not establish current pose accuracy, absolute attenuation accuracy, or
-runtime. Their original display scaling is retained.
+Qualitative DIAD beamline slices of 100 µm ruby spheres (original, COR-only, and full correction) with their accompanying [per-projection pose-adjustment plot](projection_pose_corrections_3d_zoomed.png). The raw acquisition is not bundled.
 
-[Per-projection pose-adjustment plot](projection_pose_corrections_3d_zoomed.png)
-accompanied this illustration. Treat it as historical context with the same
-reproduction limitation.
-
-## Other historical assets
-
-These assets predate the current reproducible example. No complete generation
-recipe or measured source snapshot has been established for them in this
-cleanup. They remain available without being used to support current metrics.
+## Other archived assets
 
 | Group | Files |
 | --- | --- |

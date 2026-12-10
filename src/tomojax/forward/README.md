@@ -7,18 +7,25 @@ residuals, and geometry-parameter reductions.
 
 ## Public API
 
+From `tomojax.forward` (parallel-ray Joseph projection and fused pose derivatives):
+
 - `project_joseph`
 - `joseph_l2_value_and_grad`
 - `joseph_pose_normal_equations`
+
+From `tomojax.forward.api` (expert residual filtering and loss helpers, alongside the three Joseph functions above):
+
 - `apply_residual_filter`
 - `apply_residual_filter_schedule`
 - `ResidualFilterConfig`
 - `ResidualFilterKind`
 - `ResidualFilterResult`
+- `ResidualLossMode`
 - `masked_whitened_residual`
 - `pseudo_huber_loss`
 - `pseudo_huber_weights`
 - `residual_loss`
+- `robust_residual_scale`
 - `ResidualResult`
 
 ## Plane-sampled projection
@@ -70,8 +77,10 @@ The loss is `0.5 * sum((prediction - data)**2)`, without mean normalization,
 masking, or fitted scale. To optimize rigid pose parameters, pull `matrix_grad`
 through the function that builds your pose matrices; matrix entries themselves
 are not unconstrained rigid-pose parameters. Other differentiable losses can
-compose `project_joseph` with ordinary JAX operations. The alignment pipeline
-samples with the same linear Joseph model but does not call these fused functions.
+compose `project_joseph` with ordinary JAX operations. Joint alignment uses the
+same Joseph plane-sampling model (selecting cubic interpolation by default for
+parallel-ray angle fits involving `tilt`, `roll`, or `rotations`, and linear
+otherwise), without calling these fused functions directly.
 
 
 `joseph_pose_normal_equations(volume, poses, pose_directions, data, grid, detector,

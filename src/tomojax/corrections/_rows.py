@@ -232,7 +232,10 @@ class RowReader:
 
 
 def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
-    """Check which corrections can run independently on complete detector rows.
+    """Validate that every step can run independently on complete detector rows.
+
+    Raises ``InvalidParameter`` if any step operates in the counts domain,
+    has unbounded row reach, or selects views.
 
     Parameters
     ----------
@@ -279,9 +282,11 @@ def corrected_row_source(
 
     Each request returns owned projections, independent of later reads and
     context closure. Transmission and line-integral steps with finite row reach
-    read their native halo. View selection and full-frame steps use the scan source.
-    Raw inputs must be NumPy arrays or support lazy detector windows. The source
-    and calibration arrays must remain unchanged until this context closes.
+    read their native halo. Counts-domain steps, steps with unbounded row reach,
+    and view-selecting steps are rejected by :func:`slab_steps` before opening
+    the reader. Raw inputs must be NumPy arrays or support lazy detector
+    windows. The source and calibration arrays must remain unchanged until this
+    context closes.
 
     Parameters
     ----------

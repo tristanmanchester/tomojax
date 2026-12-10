@@ -4,8 +4,11 @@
 
 `tomojax.corrections` turns detector counts into line integrals and corrects
 them. `tomojax.Frames.corrected(*steps)` runs any steps on counts, then
-`(I - D) / (F - D)` with each view's flat blended from the flat sets taken
-around it ([flat fields](#flat-fields)), then steps on transmission, the `-log`,
+flat/dark calibration `(I - D) / (F - D)` (normalizing dark-subtracted count
+rates by exposure duration when flat and sample exposure times are supplied,
+falling back to zero darks with a warning when flats are present without darks,
+and blending each view's flat from surrounding flat sets; see
+[flat fields](#flat-fields)), then steps on transmission, the `-log`,
 and steps on line integrals. `tomojax.Scan.corrected(*steps)` runs line-integral steps on a scan
 that is already corrected. Views are corrected on the device a batch at a time.
 Each step is recorded in `Scan.corrections` and saved with the scan.
@@ -13,8 +16,9 @@ Each step is recorded in `Scan.corrections` and saved with the scan.
 A corrected scan retains the original acquisition. Read a half-open detector
 band with `scan.projections.rows(first, stop)`, or a batch of frames with
 `scan.projections.views(slice(first, stop))`. A band read ahead measures the
-flat and dark fields and the view-weighted flat blend only on the requested rows
-plus the 144 rows (9 cells) on either side that the blend depends on, reading
+flat and dark fields and the view-weighted flat blend on the requested rows
+plus the 144-row (9-cell) dependency radius (including neighboring interpolation
+cells, aligned to 16-row boundaries and clipped at detector edges), reading
 and calibrating the band once; the corrected rows match a whole-detector
 calibration, and the calibration record describes those rows. Later reads inside
 a fitted window reuse that calibration. A whole-detector calibration is measured
@@ -61,11 +65,11 @@ Steps, each a frozen dataclass of its settings:
 | Step | Acts on | Settings | `tomojax correct` option |
 | --- | --- | --- | --- |
 | `Zingers(threshold=0.1, size=3)` | transmission | specks brighter than their neighbors' median by `threshold` (a fraction of the open beam) | `--zingers [THRESHOLD]` |
-| `RadialDistortion(center, coefficients)` | transmission | calibrated backward radial polynomial in zero-based `(column, row)` pixels, as in Algotom; bilinear, on normalized transmission before the log | Python only |
+| `RadialDistortion(center, coefficients)` | transmission | calibrated backward radial polynomial in zero-based `(column, row)` pixels, as in Algotom; bilinear, on normalized transmission before the log | Python / worker schema |
 | `Paganin(delta_beta, distance, energy_kev, pixel_size)` | transmission | single-material phase retrieval; distance and pixel size at the sample in meters, energy in keV | `--paganin DELTA_BETA,DISTANCE,ENERGY_KEV,PIXEL` (expert) |
 | `Rings(geometry=None, *, views=512)` | line integrals | fine and wide column offsets and transmission-dependent responses; binds geometry automatically in `Frames.corrected` and `Scan.corrected` | `--rings` |
 | `RejectViews(z=6.0)` | line integrals | drops the views between an abrupt step in the mean line integral and the step back (a beam loss, a missed frame), and their geometry; smooth changes of the object are kept | `--reject-views [Z]` |
-| `BeamHardening(rates, weights, energy_kev=None)` | line integrals | single-material linearization, see below | Python only |
+| `BeamHardening(rates, weights, energy_kev=None)` | line integrals | single-material linearization, see below | Python / worker schema |
 
 Also exported:
 
@@ -91,7 +95,7 @@ gain by position, and `"position"` interpolates both level and structure
 linearly in each view's position between the sets. Pass `flat_weights` in Python
 on `Frames.corrected`,
 `tomojax.interactive.correction_preview`, `correct_frames`, and
-`corrected_row_source`; on the CLI with `tomojax correct --flat-weights position`
+`tomojax.corrections.api.corrected_row_source`; on the CLI with `tomojax correct --flat-weights position`
 (or `flat_weights = "position"` in `--config`); and in the worker and MCP server
 on `correct` and `correction_preview`. The `flat_dark`
 record's `flat_weights` setting records which mode was used.
@@ -104,7 +108,8 @@ does not, and blending by position prints the shadow into every view with a
 weight that changes with angle, which ring correction cannot remove.
 
 For each pair of neighboring multi-frame sets, TomoJAX reads about one view in
-64 (at least 64) and measures, in 16-pixel cells, how much of the difference
+64 (at least 64 when at least 64 eligible views exist, otherwise all eligible
+views in the interval) and measures, in 16-pixel cells, how much of the difference
 between the two sets each view contains. The fit regresses each high-passed view
 on the high-passed log ratio of the two sets along detector rows, where fine
 structure is unrelated to the sample. A straight line through the interval is
@@ -226,9 +231,12 @@ geometry:
 
 `Rings()` removes stationary column errors only. Artifacts that vary with view
 angle, such as flux drops or angular swirls, are not fixed to detector columns
-and stay in the reconstruction; drop affected frames with `RejectViews`. Flat
-sets that disagree are weighted from the views before the log
-([flat fields](#flat-fields)), which leaves a column-fixed error for `Rings()`.
+and stay in the reconstruction. For abrupt single-view or short-interval flux
+drops (or nonfinite means), `RejectViews()` detects steps in the scalar per-view
+mean line integral, though it keeps sustained level changes, can miss spatial
+artifacts that leave the mean unchanged, and can drop the good minority on an
+alternating beam. Flat sets that disagree are weighted from the views before the
+log ([flat fields](#flat-fields)), which leaves a column-fixed error for `Rings()`.
 `Rings()` does not detect or interpolate dead pixels (flat/dark calibration interpolates bracketed unmeasured pixels;
 other bad pixels need repair beforehand). A circular sample feature centered on
 the rotation axis produces the same parallel-beam projections as a symmetric
@@ -305,22 +313,21 @@ model; one curve cannot correct them. `step.curve(p)` and
 
 For ptychography or holotomography, `unwrap_phase(complex_images)` integrates
 wrapped phase gradients with nonperiodic boundaries on each image. It returns
-zero-mean radians on the last two axes, `(..., rows, columns)`. Then
-`remove_phase_ramp(phase, air_mask=air)` subtracts a plane fitted to known air
-pixels; the boolean mask or nonnegative weights may be shared or per view.
-Crop unreliable probe borders first. Air must exclude the sample, and phase
-residues produce a least-squares integral rather than an exact unwrap. Both
-functions return JAX arrays and compose under `jax.jit`; process large stacks
-in batches of views.
+zero-mean radians on the last two axes, `(..., rows, columns)`. Then `remove_phase_ramp(phase, air_mask=air)` subtracts a plane fitted to known
+air pixels; the boolean mask or nonnegative weights may be shared or per view,
+and each image must include enough noncollinear air pixels to determine a plane
+(a single row of air gives a singular fit). Crop unreliable probe borders first.
+Air must exclude the sample, and phase residues produce a least-squares integral
+rather than an exact unwrap. Both functions return JAX arrays and compose under
+`jax.jit`; process large stacks in batches of views.
 
 On a grid measured in detector pixels, convert the corrected phase to line
 integrals of the refractive-index decrement with
 `-phase * wavelength / (2 * np.pi * pixel_size)`, then build a `tj.Scan`.
 For a grid in physical length units, omit the division by `pixel_size`.
-Wavelength, pixel size and grid lengths must use consistent units. For joint
-alignment, keep `-phase` in radians on a unit-pixel grid and apply the same
-conversion factor to the reconstructed volume afterwards, keeping the solver
-data near unit scale.
+Wavelength, pixel size, and grid lengths must use consistent units. You can also
+align and reconstruct `-phase` directly in radians on a unit-pixel grid and
+apply the conversion factor to the reconstructed volume afterwards.
 
 ## Dependencies
 

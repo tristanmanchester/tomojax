@@ -1,10 +1,12 @@
 # Beam hardening bench
 
-Scores beam hardening corrections on reconstruction error against references
-the correction never sees: simulated truth, a second scan of the same object
-at a harder spectrum, and scans that have no beam hardening. It shares no code
-with the corrections it scores; each method is a function in `methods.py`
-that takes raw `tj.Frames` and the settings a scanner records.
+Scores beam hardening corrections on reconstruction error against independent
+references (`spectrum` receives the scanner settings and dominant sample
+material without using the reference image or spectrum truth; the `oracle` and
+`exact` controls read simulation truth directly): simulated truth, a second scan
+of the same object at a harder spectrum, and scans with no beam hardening. Each
+method is a function in `methods.py` that takes raw `tj.Frames` and the settings
+a scanner records.
 
 One command per family, from the repository root:
 
@@ -43,13 +45,12 @@ magnification 2, 400 × 400 × 28 voxels of 0.1 mm. Scores are in `score.py`.
 in parallel-beam laminography with the rotation axis leaning 30-40° towards
 the beam; 720 views of 200 × 150 pixels and 200 × 200 × 50 voxels of 0.1 mm.
 Filtered backprojection is not quantitative in laminography, so the bench
-reconstructs these with 50 CGLS iterations, and scores the plate's central
-slab clear of its faces. Laminography never measures the frequencies within
-the tilt angle of the axis, which a plate is made of: the `exact` control's
-attenuation is 1-7 % off (3-5 % at 400 iterations). The `exact` control
-therefore always runs there, and every method's mu bias and cupping are
-scored against its image (the values against the truth are kept under
-`vs_truth`); line-integral scores are unaffected.
+reconstructs these with 50 CGLS iterations and scores the plate's central
+slab clear of its faces. Because laminography omits frequencies inside the
+missing cone around the rotation axis, the `exact` control always runs as the
+baseline for each method's attenuation bias and cupping (values against the
+voxel truth are also recorded under `vs_truth`; line-integral scores are
+unaffected).
 
 **2detect**: 2DeteCT slices (`detect2.py`, `detect2_score.py`). The 60 kV
 unfiltered scan (mode 3) is corrected and compared with the 90 kV
@@ -72,9 +73,9 @@ tuned on them, and they are scored once per frozen method.
 
 `none` reconstructs without correction. `oracle` applies the exact
 single-material curve, from the simulated spectrum, of the material carrying
-most attenuation: exact for one material, and what a correctly calibrated
-single-material correction gives for several. `exact` reconstructs the
-noiseless true line integrals: the floor of every metric.
+most attenuation: exact for one material, and a calibrated single-material
+reference for multi-material phantoms. `exact` reconstructs the noiseless true
+line integrals directly as the polychromatic-free baseline.
 
 The method under test, `spectrum`, applies
 `tomojax.corrections.BeamHardening.from_spectrum` for the recorded tube

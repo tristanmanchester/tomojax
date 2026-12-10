@@ -1,6 +1,6 @@
 # Runnable examples
 
-These scripts run from the repository root using public TomoJAX APIs and write no files unless an output path is given.
+These scripts run from the repository root using public TomoJAX APIs. Most write no files unless an output path is given; the watch-figure scripts below default to writing into `images/` (pass `--out` to write elsewhere) and cache intermediate meshes and projections under `.artifacts/figures/watch`.
 
 ## Project and reconstruct a volume
 
@@ -12,7 +12,7 @@ uv run --no-sync python examples/simulate_and_reconstruct.py
 
 ## Reproduce the README figures
 
-All three README figures image a 29 mm skeletonized mechanical watch movement (mainspring barrel, going train, club-tooth escapement, screwed balance with hairspring) modeled in Blender as closed per-material meshes ([watch_blender.py](../bench/phantoms/watch_blender.py)). gVXR traces exact ray path lengths through the meshes at 120 keV (with `xraylib` attenuations), averaging 2 × 2 sub-pixel transmissions before Poisson noise and `-log`; the voxel truth is the exact mesh average ([mesh_voxels.py](../bench/phantoms/mesh_voxels.py)).
+All three README figures image a 29 mm skeletonized mechanical watch movement (mainspring barrel, going train, club-tooth escapement, screwed balance with hairspring) modeled in Blender as closed per-material meshes ([watch_blender.py](../bench/phantoms/watch_blender.py)). gVXR traces exact ray path lengths through the meshes at 120 keV (with `xraylib` attenuations), averaging 2 × 2 sub-pixel transmissions before Poisson noise and `-log`; the voxel reference integrates mesh occupancy exactly along `z` across 4 × 4 sub-columns per voxel in `x` and `y` ([mesh_voxels.py](../bench/phantoms/mesh_voxels.py)).
 
 Running these requires a CUDA GPU, Blender 4.5, and the gVXR environment described in [bench/README.md](../bench/README.md#watch-movement-phantom) (located under `.artifacts` or passed via `--blender` and `--gvxr-python`):
 
@@ -23,7 +23,7 @@ uv run --no-sync python examples/align_watch.py
 uv run --no-sync python examples/render_watch.py
 ```
 
-Each script writes its figure to `images/` (or `--out`) alongside a JSON record of settings, errors, and runtimes, caching meshes and projections under `.artifacts/figures/watch` (first run builds the meshes in ~40 s). Timings below are on an RTX 4070 Laptop GPU.
+By default, each script writes its figure to `images/` (overwriting the tracked figure unless `--out` is given) alongside a JSON record of settings and timings (plus reconstruction/pose errors for `reconstruct_watch.py` and `align_watch.py`; `align_watch.py` also saves `alignment-slices.npz` in its cache), caching meshes and projections under `.artifacts/figures/watch` (first run builds the meshes in ~40 s). Timings below are on an RTX 4070 Laptop GPU.
 
 ### Reconstruct a few-view, noisy scan
 
@@ -112,7 +112,7 @@ Download and unzip a walnut from the FIPS collection (Der Sarkissian et al., Sci
 uv run --no-sync python examples/align_walnut_orbits.py ~/data/walnuts/Walnut1 -o walnut.nxs
 ```
 
-[align_walnut_orbits.py](align_walnut_orbits.py) loads all three orbits with their uncorrected scanner geometry with `tj.load`, bins 2 × 2, aligns every 4th view (900 views) with `tj.align`, prints relative orbit heights, and reconstructs 20 iterations of nonnegative least squares. On Walnut 1, `tj.align` recovers orbit heights of −0.385 and −0.753 mm (against the authors' −0.397 and −0.794 mm) in ~100 s on an 8 GB laptop GPU ([alignment measurements](../docs/measurements.md#known-pose-twins-and-real-scans)).
+[align_walnut_orbits.py](align_walnut_orbits.py) loads all three orbits with their uncorrected scanner geometry via `tj.load`, bins 2 × 2, aligns every 4th view (900 views) with `tj.align`, prints relative orbit heights, and reconstructs 20 iterations of nonnegative least squares. For the full unbinned 3,600-view Walnut 1 benchmark (972 × 768 detector), see [alignment measurements](../docs/measurements.md#known-pose-twins-and-real-scans), where `tj.align` recovered orbit heights of −0.385 and −0.753 mm against the authors' −0.397 and −0.794 mm in 292 s warm / 313 s cold on one V100S GPU.
 
 ## Reconstruct raw laminography from nominal geometry
 
@@ -120,7 +120,7 @@ uv run --no-sync python examples/align_walnut_orbits.py ~/data/walnuts/Walnut1 -
 
 ## Gallery figures
 
-The scripts in [gallery/](gallery) generate the figures shown in [docs/gallery.md](../docs/gallery.md). Each takes an output PNG path and caches generated phantoms under `.artifacts/figures`.
+The scripts in [gallery/](gallery) generate the figures shown in [docs/gallery.md](../docs/gallery.md) and the topic guides. Most take an output PNG path (`alignment_ladder.py` takes an output directory and writes six figures); synthetic-phantom scripts cache generated phantoms under `.artifacts/figures`. Install Matplotlib with `uv sync --locked --extra cuda12 --group examples --no-dev` (or `--extra cpu`).
 
 ## Train a denoiser through the PyTorch projector
 

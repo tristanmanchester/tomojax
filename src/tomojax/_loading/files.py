@@ -459,6 +459,11 @@ def export(
 ) -> dict[str, object]:
     """Write a registered volume for other software.
 
+    In Python, existing files at ``path`` (and existing directory exports that
+    contain a readable TomoJAX export record) are replaced automatically;
+    ordinary directories or directory symlinks raise ``ValueError``, and the
+    CLI and worker require ``--force`` / ``force=True``.
+
     Parameters
     ----------
     path : str or path-like
@@ -469,10 +474,14 @@ def export(
         dot). For HDF5, append ``::/entry/group/signal`` to choose the dataset.
         Files and directories are checked against live inputs, including physical aliases.
     item : Reconstruction, Alignment, Simulation or Scan
-        Reconstruction volume, alignment working image, simulation phantom or scan projections.
-        An integer or boolean volume supplies mask labels.
+        Reconstruction volume, alignment working image, simulation phantom,
+        scan projections, or (in the worker/MCP) a registered feature mask.
+        An integer or boolean volume supplies mask labels (values must lie in
+        ``0``-``255``).
     dtype : {"float32", "uint16", "uint8"} or None, optional
-        Output type. Defaults to float32, or uint8 for a mask.
+        Output type. Defaults to float32 for continuous volumes; masks always
+        write uint8 and reject an explicit ``dtype`` (as well as ``range`` or
+        ``binning > 1``).
     range : pair of float or None, optional
         Physical values mapped to zero and the integer maximum. The default uses
         finite 0.1 and 99.9 percentiles of up to 16 evenly spaced planes.

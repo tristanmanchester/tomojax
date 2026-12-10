@@ -17,14 +17,16 @@ Use the same names across interfaces, including `method`, `iterations`, `tv_weig
 
 ## Library packages
 
-`src/tomojax/__init__.py` resolves each `tj.*` name lazily from one of three private packages. Each package may import those below it in this table, never those above. [Import contracts](../.importlinter)
+`src/tomojax/__init__.py` resolves `tj.*` names lazily from the private workflow, loading, and scan packages as well as `tomojax.geometry`, `tomojax.errors`, and `tomojax.recon.api`. Each package may import those below it in this table, never those above. [Import contracts](../.importlinter)
 
 | Package | Contents |
 | --- | --- |
 | [`_workflow/`](../src/tomojax/_workflow/) | `tj.reconstruct`, `tj.align`, `tj.project`, `tj.save` and the `tj.load_*` readers in `operations.py`, with the steps they call: settings planning, field of view and region selection, memory estimates, the joint alignment workflow and held-out evaluation. |
 | [`_loading/`](../src/tomojax/_loading/) | `tj.load` and `Frames` in `loader.py`, record geometry, frame sources, and `tj.inspect` and `tj.export` in `files.py`. |
 | [`_scan/`](../src/tomojax/_scan/) | `Scan`, `Alignment` and `Reconstruction` in `model.py`, `tj.simulate` in `simulation.py`, and ASTRA geometry conversion. |
-| Domain packages | `alignment`, `datasets`, `io`, `corrections`, `recon`, `forward`, `backends`, `nuisance`, `motion`, `geometry` and `core`, which the private packages build on. |
+| High-level domain packages | `alignment`, `datasets`, `io`, and `corrections`, which build on `_data` and the numerical core below. |
+| [`_data/`](../src/tomojax/_data/) | Shared NeXus/HDF5 storage, acquisition record serialization, and frame primitives between `corrections` and `recon`. |
+| Numerical and core packages | `recon`, `forward`, `backends`, `nuisance`, `motion`, `geometry`, and `core`. |
 
 Three private modules stay at the root: `_parameters.py` holds the parameter vocabulary every layer shares, `_typed_arrays.py` the array types that public signatures name, and `_version.py` the version.
 

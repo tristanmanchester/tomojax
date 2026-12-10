@@ -212,10 +212,10 @@ and preserve correction order when the user switches editing modes.
 
 ### Inspector
 
-Every inspector is 304 points wide and has the same frame
+Every inspector is 304 points wide and shares the heading frame
 ([heading.rs](crates/tomojax-studio/src/ui/inspector/heading.rs)): a title naming
-what the panel sets, one or two sentences on what it does, and a "How … works"
-link to the matching documentation page. The settings scroll under it; the
+what the panel sets, optional explanatory sentences, and an optional "How … works"
+link to the matching documentation page (the generic workspace/result heading uses the title alone). The settings scroll under it; the
 footer, with the run summary and the primary action, stays in place.
 
 A choice between a few options that each need a sentence, such as the Align
@@ -229,7 +229,7 @@ segments. Options change values, never add or remove sections.
 The top bar carries the TomoJAX mark and wordmark, the sidebar toggle, the
 **Project** menu, the location chip (showing **This computer** or the active
 connection and opening the connection and **Interactive session** panel), three
-workspaces (**Scans**, **Recipes**, and **Overview**), **Search
+workspaces (**Scans**, **Recipes**, and **Overview**), **Ask about this**, **Search
 commands**, **Keyboard shortcuts**, **Activity**, and the inspector toggle. The
 active workspace has forest text and a short underline.
 

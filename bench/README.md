@@ -2,21 +2,19 @@
 
 These development scripts compare TomoJAX with ASTRA and TIGRE and check
 physical accuracy as well as speed. They are not installed with the `tomojax`
-package. The results and their protocols are in the
-[measurements](../docs/measurements.md); this page says how to rerun them.
-Raw records, failed attempts included, are kept in [`reference/`](reference).
+package. Published rc20 results and reproduction commands live in
+[measurements](../docs/measurements.md) and the
+[tomojax-diamond rc20 report](https://github.com/tristanmanchester/tomojax-diamond/blob/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/report.md);
+this page documents the local development drivers under `bench/`.
 
 The complete reconstruction comparison loads fixtures through the lightweight
 `physical_case` container, so external workers do not import JAX or CUDA
-merely to read scan metadata or build ASTRA geometry. Each worker records its
-loaded solver modules so this can be audited. Earlier cold measurements that
-imported `compare_projectors` in every worker included unrelated solver
-start-up in the external workflows; use the isolated runs for fresh-process
-comparisons.
+to read scan metadata or build ASTRA geometry. Each worker records its
+loaded solver modules for auditing.
 
 Methods that miss the fixed quality gate retain seven warm attempts at their
-last tested budget. These report attempted latency and quality; their time to
-an accepted result remains undefined and they cannot count as speed wins.
+last tested budget, reporting attempted latency and quality with undefined
+time-to-quality.
 
 ## Pipeline speed on synthetic raw scans
 
@@ -147,13 +145,10 @@ record and refuses an existing path.
 The record reports the cold public-call time, detector-space RMS and worst-view landmark error
 after one common rigid gauge, fitted calibration, and image relative error against the analytic
 phantom. The detector-space score includes center offsets and roll; subtracting pose tables alone
-would miss them. Image comparison evaluates the continuous density in the fitted rigid gauge,
-without rescaling its amplitude. The analytic object is smooth, so this is a focused model check,
-not qualification on sharp objects, Poisson data, periodic structure or truncated real scans.
-
-The watch cases, spark-plug figures, K11 and PSI, equal-accuracy default runtime, and full CPU/GPU
-suites remain separate qualification gates. Do not infer those outcomes from a small analytic fit
-or from forward/transpose component timing.
+would miss them. Image comparison evaluates the continuous density in the fitted rigid gauge
+without rescaling its amplitude. Because the analytic phantom is smooth, pair
+this model check with sharp-object, Poisson, and real-scan benchmarks when
+evaluating full alignment accuracy.
 
 ### Qualification matrix
 
@@ -184,26 +179,22 @@ XLA_PYTHON_CLIENT_PREALLOCATE=false .venv/bin/python bench/joseph_derivatives.py
   --output bench/results/joseph-derivatives.json
 ```
 
-The fixed `joseph-derivatives-v2` suite measures resident-input components:
+The fixed `joseph-derivatives-v3` suite measures resident-input components:
 projection, ordinary CUDA reverse AD, and fused raw least squares with both
 volume and matrix-pose gradients. Geometry preparation and output
 synchronization are included; imports, host transfers, reconstruction and
-alignment are excluded. Each case reports compilation, first execution, at
-least 200 ms of synchronized warmup for every method, and all seven warm
-samples. Version 1 had no duration-based warmup and is retained separately;
-its sub-millisecond timings could span different GPU clock states after
-compilation. Compiler argument/output/temporary bytes are estimates,
-not peak process VRAM. CUDA outputs are compared with full JAX reverse AD at
-sizes 32 and 64, and a JAX directional derivative at every size. Directions
-include a signed volume perturbation and tangent vectors to rigid poses. Gates
-are finite outputs, relative L2 errors below `2e-4` for loss/gradient comparisons
-and norm-scaled directional error below `2e-5`. These checks complement the
-small independent physical matrices and finite differences in the tests.
+alignment are excluded. Each case reports compilation, first execution, at least 200 ms of synchronized
+warmup for every method, and all seven warm samples. Compiler argument, output,
+and temporary byte counts are compiler estimates rather than process peak VRAM.
+CUDA outputs are compared with full JAX reverse AD at sizes 32 and 64, and with
+a JAX directional derivative at every size. Directions include a signed volume
+perturbation and tangent vectors to rigid poses. Gates require finite outputs,
+relative L2 errors below `2e-4` for loss/gradient comparisons, and norm-scaled
+directional error below `2e-5`.
 
 Each completed case is written atomically; failed checks stay in the record,
-and an existing output file is never replaced implicitly. Timings should run
-without simultaneous GPU work. Do not interpret these component timings as a
-joint alignment recovery result.
+and an existing output file is never replaced implicitly. Run timings without
+simultaneous GPU work.
 
 `bench/joseph_gradient_memory.py` separately samples whole-process GPU memory
 with fresh serial workers and per-PID `nvidia-smi` accounting requested every
@@ -254,20 +245,17 @@ boundaries. Finite support and interpolation contribute to the reported error.
 
 The cases cover isotropic parallel scans, 30-degree laminography, and non-cubic
 anisotropic volumes with detector offsets and odd detector dimensions. All use
-60 uniformly spaced views over a half turn by default. TomoJAX projects with its
-Joseph plane-sampling model, the one every solver uses, on the JAX and CUDA
-backends. These are kernel measurements; they are not timings of a complete
-alignment or iterative reconstruction.
+60 uniformly spaced views over a half turn by default. TomoJAX projects with its Joseph plane-sampling model on the JAX and CUDA
+backends; this script times forward projection kernels directly (`project_joseph`,
+ASTRA `direct_FP`, and TIGRE `Ax`).
 
 ASTRA uses `parallel3d_vec`: ray, detector origin, and detector basis vectors are
 transformed from each TomoJAX pose. Volume bounds describe the same physical voxel
 centers. Its native array orders are handled explicitly. TIGRE uses parallel
 geometry, interpolated integration with `accuracy=1`, and Siddon integration.
-The TIGRE adapter currently validates only centered isotropic parallel scans;
-other cases are recorded as `unsupported_comparison`. This is an adapter limit,
-not a statement about TIGRE's capabilities. The projectors use different
-discretizations, so agreement with the analytic reference matters more than
-elementwise agreement across libraries.
+The TIGRE adapter validates centered isotropic parallel scans and records other
+cases as `unsupported_comparison`. Because each library uses a different
+discretization, accuracy is scored against the analytic reference.
 
 Timing records distinguish:
 
@@ -326,16 +314,11 @@ preparation, automatic norm estimation when enabled, compilation, reconstruction
 alignment, and diagnostic conversion. It records the cold call separately from
 repeated calls, all configurations, per-outer alignment statistics, finite output,
 and analytic volume NRMSE. `--auto-norm` enables automatic FISTA norm estimation;
-SPDHG always uses it here. `--batch`, `--views`, iteration budgets, and size lists
-allow larger and irregular workloads. The default 0.6 NRMSE limit catches failed
-or empty reconstructions; it is a smoke threshold, not a scientific quality target.
-Use more iterations and a suitable `--max-nrmse` for a time-to-quality study.
-
-Alignment starts with small sinusoidal pose errors against analytically generated
-data. Discretization mismatch means exactly zero recovered poses are not an
-accuracy requirement. These runs measure TomoJAX workflows, without claiming
-algorithm-matched comparisons against ASTRA or TIGRE. The retained before/after
-record includes the old anisotropic-volume failure and excludes it from speedups.
+SPDHG always uses it here. `--batch`, `--views`, iteration budgets, and size lists allow larger and
+irregular workloads. The default 0.6 NRMSE smoke limit catches failed or empty
+reconstructions; raise iterations and pass a tighter `--max-nrmse` for
+time-to-quality studies. Alignment starts with small sinusoidal pose errors
+against analytically generated data.
 
 ## Fixed-quality complete reconstruction comparison
 
@@ -372,18 +355,15 @@ budget of 1, 2, 4, 8, 16, 32, 64, 128, or 256 iterations. This matters because
 The first accepted budget is repeated seven times. `cold_search_verified_ms`
 includes process startup, fixture loading, and all smaller failed candidates.
 `selected_budget_warm_verified_median_ms` measures repeated full solves at the
-selected budget; it excludes offline budget selection and is not itself a cold
-time-to-quality claim. The individual samples and all rejected candidates are
-retained. Reaching an image-quality gate is independent of a solver's internal
-stationarity test.
+selected budget (excluding offline budget selection). Individual samples and all
+rejected candidates are retained.
 
-Peak process GPU memory is sampled by `nvidia-smi` at a requested 10 ms interval,
-filtering by worker PID. It covers imports, the budget search and repeated solves,
-including allocator/context overhead. Sampling may miss brief peaks; `null` means
-no measurement, never zero memory. It is not a claim about the selected solve's
-minimum memory requirement. Failed execution, timeouts, quality failures, and
-unsupported adapter comparisons remain explicit records and give a nonzero exit.
-The TIGRE adapter currently supports only the validated centered parallel scan.
+Peak process GPU memory is sampled by `nvidia-smi` at a 10 ms interval,
+filtering by worker PID. It covers imports, budget search, and repeated solves,
+including allocator and context overhead (`null` means no sample was captured,
+never zero memory). Failed execution, timeouts, quality failures, and
+unsupported adapter comparisons are recorded explicitly and return a nonzero
+exit. The TIGRE adapter supports centered parallel scans.
 
 The optional `tomojax_multires_cgls_cuda` method uses the fixed two-level
 policy in the goal document, counts both levels within the same total iteration
@@ -404,13 +384,9 @@ uv run --no-sync python bench/compare_reconstructions.py \
 
 These suites use analytic chord lengths through five fixed ellipsoids. The noisy
 version adds reproducible 1%-RMS Gaussian measurement noise. Quality is measured
-against voxel-center density, with thresholds frozen in the goal document.
-Budget selection still consults the truth: it is an offline time-to-quality
-experiment, not a deployable stopping rule. The doubling grid also quantizes the
-crossing iteration; results cannot establish an exact first-crossing speedup.
-The current serial worker ordering does not control laptop thermal drift.
-Independent noise seeds, dose-dependent noise, real data, direct external FBP
-baselines and interleaved comparisons remain required for broad claims.
+against voxel-center density. Budget selection consults truth offline across a
+doubling grid, quantizing the crossing iteration. Serial worker ordering runs
+cases sequentially on the host.
 
 ## References
 
@@ -476,22 +452,17 @@ count; zero observed counts receive an explicit 0.5-photon floor before logging.
 Noise is added by NumPy, not gVXR's internal noise generator.
 
 Every generated projection stack must agree with independent analytic box-ray
-lengths and the supplied material coefficients within `1e-4` relative L2.
-This verifies units, ray geometry, orientation and spectral summation; it does
-not independently verify the attenuation database. Native-resolution raster
-interpolation failed this check at small tilted sizes. Rendering at five times
-the detector resolution and selecting the original pixel centers reduced that
-error without changing the measurement model or loosening the check. This is
-center selection, not detector-area averaging.
+lengths and the supplied material coefficients within `1e-4` relative L2,
+verifying units, ray geometry, orientation, and spectral summation. Rendering
+at 5× detector resolution and selecting pixel centers satisfies this check at
+small tilted sizes.
 
-The reconstruction script uses the exact saved poses and runs both TomoJAX
-models and ASTRA CGLS for a fixed budget. It reports physical-scale volume error
-and material biases, and rejects non-finite results or solver breakdown. It has
-no image-quality acceptance threshold and makes no speed claim. Poly data do
-not satisfy a single-energy linear model; error against 80 keV truth is a model
-mismatch diagnostic. These fixtures supplement the frozen benchmark suites and
-do not replace their thresholds. Run simulation separately from timed solvers
-to avoid GPU contention.
+The reconstruction script uses the exact saved poses and runs TomoJAX CUDA CGLS
+and ASTRA CGLS for a fixed budget, reporting physical-scale volume error and
+material biases and rejecting non-finite results or solver breakdown. On
+polychromatic data, error against 80 keV truth combines beam-hardening mismatch
+with finite-iteration error (and measurement noise on the noisy channel). Run
+simulation separately from timed solvers to avoid GPU contention.
 
 ## Beam hardening validation
 
@@ -554,9 +525,9 @@ Vary iterations, subsets and starts on both sides; compare the fastest points
 that meet the same quality target, not equal iteration counts. Walnut targets
 must pass both full-volume and reference-support errors against the authors'
 reconstruction. Nikon, Zeiss and CuO use one calibrated ASTRA forward projector
-for data residuals. `--save-volume temporary.npy` and `--compare-to temporary.npy`
-add a full-volume image difference; delete the temporary volume after the pair.
-Those differences and residuals are diagnostics, not physical accuracy claims.
+for data residuals. `--save-volume temporary.npy` and `--compare-to temporary.npy` add a
+full-volume image difference between runs; delete the temporary volume after
+the pair.
 
 ASTRA `--storage native` uses its named CGLS/SIRT algorithms; `--storage host`
 CGLS uses an explicit FP32 recurrence with residuals and search projections on
@@ -647,7 +618,7 @@ heights from the recorded geometry:
 | Size of TomoJAX minus authors, median (largest) | 0.014 (0.067) mm | 0.022 (0.095) mm |
 | TomoJAX minus authors, mean | +0.011 mm | +0.020 mm |
 
-The voxel is 0.1 mm, so the median disagreement is under a fifth of a voxel;
+On the 0.1 mm grid, those per-orbit median disagreements are 0.14 and 0.22 voxels;
 TomoJAX's heights vary about half as much between walnuts as the authors' do.
 Against each walnut's published reference the median relative error inside
 the walnut is 0.276 with the recorded geometry, 0.159 with the aligned one and
@@ -703,18 +674,8 @@ drift and partial coherence are not modeled. The laminography missing cone
 removes structure such as the thin ground plane parallel to the plate, so even
 an inverse-crime reconstruction stays about 0.5 relative L2 from the truth;
 score alignment against a reconstruction of the same data with the true
-geometry instead. On the moving realistic scan, the earlier center-then-pose route
-recovered the offset to 3.18 px (3.178 px is identifiable from
-the motion), rotations to 0.073° and shifts to 0.087 px RMS in 127 s; its
-volume differs from the true-geometry reconstruction by 0.048 relative L2,
-against 0.82 without alignment. These are measurements of the retired engine,
-not qualification of the consolidated `fit=` solver.
-
-On the exact line integrals of the same moving scan, pose alignment recovers
-rotations to 0.015° and shifts to 0.010 px (volume error 0.0084) in 143 s.
-Noiseless data with phase contrast, blur and pixel integration give 0.073°,
-the same as the noisy measurements: what limits alignment on these data is the
-phase and blur that the projector does not model, not photon noise.
+geometry instead. For current alignment accuracy on this phantom, see the
+[chip laminography gallery entry](../docs/gallery.md#laminography-alignment-of-a-chip-package).
 
 ## Watch-movement phantom
 
@@ -856,15 +817,11 @@ repeated at larger iteration budgets. Unsupported comparisons and failed
 quality gates remain failures. Native/library filter differences can affect
 errors, so always inspect physical-scale quality alongside time.
 
-The current direct adapters zero-extend raw rows to cover projected volume
-corners before filtering. This retains nonzero filtered tails outside the
-acquired row, matching the corrected built-in TomoJAX parallel FBP. The external
-helper computes support independently from physical volume corners and saved
-poses; padding work is included in every call, including native ASTRA/TIGRE FBP.
-It uses no phantom truth or additional measured rays. Raw zero extension assumes
-the object is not truncated; it cannot supply missing attenuation in a truncated
-acquisition. Earlier `direct-*` records predate this correction and remain as
-historical measurements.
+The direct adapters zero-extend raw rows to cover projected volume corners
+before filtering, matching TomoJAX parallel FBP. The external helper computes
+support from physical volume corners and saved poses, and padding is included
+in every timed call, including native ASTRA and TIGRE FBP. Raw zero extension
+assumes the object fits inside the detector.
 
 
 `tomojax_fbp_joseph_cgls_cuda` and `astra_fbp_cgls` also compose FBP with a
@@ -886,9 +843,6 @@ uv run --no-sync python bench/cgls_stability.py \
 The fixed 120-case experiment uses 20 signed datasets, three damping values,
 two backends, and amplitudes from `1e-3` to `1e3`. A separately assembled forward
 matrix and FP64 dense least-squares solve check the volume and stationarity.
-It tests solver arithmetic on small systems, not the physical accuracy of the
-projection model or conditioning of large scans. The retained record is
-[`reference/cgls-stability-rtx4070-laptop.json`](reference/cgls-stability-rtx4070-laptop.json.gz).
 
 ## Large reconstruction check
 
@@ -899,23 +853,19 @@ uv run --no-sync python bench/compare_reconstructions.py \
   --output bench/results/large-fbp.json
 ```
 
-The full-volume error threshold remains 0.03. The changed view count is recorded
-and does not count as the original 180-view standard suite. Large phantom truth
-and analytic projections are generated in bounded FP64 chunks, preserving the
-original component order and casting each output element once to FP32. The
-[bitwise parity record](reference/fixture-chunking-parity.json.gz) checks 18 cases
-against the previous generator. This check covers the reconstruction part of
-the showcase only, not motion recovery or generalization to real scans.
+The full-volume error threshold is 0.03. Large phantom truth and analytic
+projections are generated in bounded FP64 chunks, preserving component order
+and casting each output element once to FP32.
 
 
 ## Known-volume pose recovery
 
-`pose_recovery.py` fits independent analytic Gaussian measurements with the public
-Joseph projector. It records truth, initial and estimated per-view parameters,
-subpixel/angle errors, every iteration, cold workflow time and repeated workflow
-times. Timings include transfers, integer FFT correlation and output transfer;
-fixture generation and error diagnostics are outside the timer. The object is
-known. This is not a joint reconstruction/alignment speed benchmark.
+`pose_recovery.py` fits independent analytic Gaussian measurements with the
+public Joseph projector for a known object volume. It records truth, initial
+and estimated per-view parameters, subpixel/angle errors, every iteration, cold
+workflow time, and repeated workflow times (including transfers, integer FFT
+correlation, and output transfer; fixture generation and error diagnostics are
+outside the timer).
 
 ```bash
 XLA_PYTHON_CLIENT_PREALLOCATE=false .venv/bin/python bench/pose_recovery.py \
@@ -926,66 +876,45 @@ XLA_PYTHON_CLIENT_PREALLOCATE=false .venv/bin/python bench/pose_recovery.py \
 The default case has three independent initial rotation errors within +/-3
 degrees and two translation errors within +/-10 native detector pixels.
 Rotations are right-composed with nominal poses; translations are in detector/
-world x,z coordinates. These are explicitly different from the legacy alignment
-API's object-frame translation parameters. The physical volume margin samples
-the same continuous object beyond the detector-sized grid to bound omitted
-Gaussian tails. It does not alter measured rays, phantom scale, or perturbations.
+world x,z coordinates. The physical volume margin samples the same continuous
+object beyond the detector-sized grid to bound omitted Gaussian tails.
 Noise is independent Gaussian with sigma 0.005 times clean-data RMS by default.
-The gate counts a view only if its rotation-vector norm is <=0.01 degrees and
-its two-dimensional translation norm is <=0.05 pixels, with >=99% accepted views
-in every recorded run. Weakly observable noisy cases remain in the output even
-when they fail. The script exits 1 when any case misses that gate.
+The gate counts a view when its rotation-vector norm is <=0.01 degrees and its
+two-dimensional translation norm is <=0.05 pixels, requiring >=99% accepted views.
+Weakly observable noisy cases stay in the output, and the script exits 1 when
+any case misses the gate.
 
 `joseph_derivatives.py --interpolation cubic` benchmarks the cubic component.
-Its version-3 records explicitly store interpolation. Ordinary JAX reverse AD
-is limited to size 32 for cubic (64 for linear) to bound its sample tape; all
-larger cases still compare against independent ordinary-JAX JVPs. The warmup
-and timing policy is unchanged.
+Ordinary JAX reverse AD is limited to size 32 for cubic (64 for linear) to bound
+its sample tape; larger cases compare against independent ordinary-JAX JVPs.
 
 
 `joseph_pose_normals.py` compares the public fused pose-normal-equation operation
 with an explicit Jacobian using the same CUDA projector, and checks a separate
 ordinary-JAX directional gradient and quadratic form at every size. Both methods
-return residuals and include geometry preparation. It reports compiler storage
+return residuals and include geometry preparation, reporting compiler storage
 estimates separately from process peak memory.
 
-Version 2 of `pose_recovery.py` accepts `--normal-method explicit|fused` (default
-`fused`). Both paths retain the current residual for line search and evaluate
-four nonzero candidates plus a zero step. The explicit control uses a shared
-parameter probe to obtain each view's local Jacobian columns without forming
-zero derivatives between different views. The two paths use the same damping,
-clipping, line-search candidates, initialization and error gates. Version-1
-records remain available and used five projected candidates per iteration.
-
-Version 3 adds `--line-search streamed|stacked` (default `streamed`). Streaming
-retains only the current candidate image and selected per-view parameters/loss;
-it preserves the same candidate order and tie behavior. `stacked` retains the
-prior implementation for comparison. The fixture defaults remain unchanged.
-An additional `--phantom nine-gaussian --initialization nominal --margin 0`
-case uses nine fixed asymmetric, noncoplanar smooth blobs and true perturbations
-within +/-3 degrees and +/-10 native pixels, starting at nominal poses. Its
-complete object specification is stored in the output. This additional
-informative case does not replace the weak two-Gaussian fixture or its failures.
-Use `--seeds 9345 128904 61937 --repeats 7` for the retained richer-object sweep.
-The acceptance gates and noise definition are unchanged.
+`pose_recovery.py` accepts `--normal-method explicit|fused` (default `fused`)
+and `--line-search streamed|stacked` (default `streamed`). Both normal-equation
+paths retain the current residual for line search and evaluate four nonzero
+candidates plus a zero step, using the same damping, clipping, initialization,
+and error gates. Streaming retains only the current candidate image and selected
+per-view parameters/loss while preserving candidate order and tie behavior.
+`--phantom nine-gaussian --initialization nominal --margin 0` tests nine fixed
+asymmetric, noncoplanar smooth blobs with true perturbations within +/-3 degrees
+and +/-10 native pixels starting from nominal poses (`--seeds 9345 128904 61937 --repeats 7`).
 
 ## Quality-verification buffers
 
 Complete reconstruction timings include the same full-volume physical relative
-L2 check for every method. Verification now converts and reduces bounded chunks
-in FP64 instead of allocating several full FP64 volumes. Shape mismatches are
-rejected, and nonfinite values are checked in every chunk. The metric and fixed
-acceptance thresholds are unchanged; earlier retained records still include
-their original verification implementation and source hash. Compare new solver
-timings against competitors rerun with the same verification code.
+L2 check for every method, converting and reducing bounded chunks in FP64
+instead of allocating multiple full FP64 volumes, rejecting shape mismatches
+and checking every chunk for nonfinite values.
 
 Pose-fixture generation constructs the scan geometry directly and evaluates
-analytic Gaussian integrals and noise in bounded view batches. It preserves
-the original FP64 arithmetic, FP32 conversion, random-number order and measured
-values. Fourteen saved fixtures, including anisotropic and tilted scans, both
-phantoms and both initialization modes, match bit for bit after this change.
-Independent numerical line quadrature checks cover batch boundaries. Fixture
-generation remains outside the timed reconstruction/recovery interval.
+analytic Gaussian integrals and noise in bounded view batches in FP64 before
+casting to FP32; fixture generation runs outside the timed interval.
 
 ### Independent mesh corpus
 
@@ -1017,9 +946,8 @@ an explicit physical box into closed interior/exterior STLs. Its docstring
 gives the Blender command. The partition box must equal the reconstruction
 grid's cell boundaries. Exterior-only logs are stored separately: subtracting
 pixel-averaged or polychromatic logs does not recover an exterior line integral.
-Known motion combines a fixed axis error, detector offset, smooth drift and
-jumps; pose comparisons must first match rigid gauges. These are benchmark
-builders, not a claim that arbitrary synthetic cases reproduce a real scan.
+Known motion combines a fixed axis error, detector offset, smooth drift, and
+jumps; pose comparisons must first match rigid gauges.
 
 For bounded native-size output batches, `corpus.py pack CASE_DIR --scenarios clean`
 packages only the selected scenario; omitting the option packages all four.

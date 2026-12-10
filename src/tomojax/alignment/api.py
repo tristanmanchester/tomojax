@@ -41,7 +41,9 @@ def disturbed_views(
         Acquisition-time positions of the views, as on the scan. Decreases
         mark trajectory boundaries. None uses successive indices.
     resolution : int, optional
-        Working detector width of the intended fit. Default is 320.
+        Target longest working detector side (``max(detector.nu, detector.nv)``)
+        of the intended fit; the diagnostic runs on the resulting coarsest
+        working level. Default is 320.
 
     Returns
     -------

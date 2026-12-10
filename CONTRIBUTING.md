@@ -25,9 +25,9 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | Command | Purpose |
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
-| `just merge-gate` | Local CPU merge gate, including the lockfile sync, ratchets, wire drift, docs, CPU suite and software-rendered Studio screenshots |
+| `just merge-gate` | Local CPU merge gate: lockfile sync, ratchets, wire drift, docs, `ci-tests` (`not gpu and not slow`), and software-rendered Studio screenshots |
 | `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
-| `just surface-check` | Read-only format, lint, and import checks, CLI and accelerator smoke checks, and surface tests (excluding numerical and GPU markers) |
+| `just surface-check` | Read-only format, lint, and public-import checks, CLI and accelerator smoke checks, and surface tests excluding `numerical` and `gpu` (omits `ty`, `lint-imports`, and unconditional architecture tests) |
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
 | `just test-cov` | The same tests with branch coverage |
 | `just docstrings` | Validate NumPy-style public API docstrings |
@@ -47,11 +47,11 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 
 On Linux, the local gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
 
-`tools/smoke_installed_wheel.py` creates a disposable environment outside the repository, installs the built wheel without a package cache (requiring a real GPU under `--extra cuda12`), and runs simulation, automatic reconstruction, and slice export.
+`tools/smoke_installed_wheel.py` creates a disposable environment outside the repository, installs the built wheel without a package cache (requiring a real GPU under `--extra cuda12`), and runs `simulate`, `reconstruct`, and `inspect --preview-dir` (checking the three central PNG previews).
 
 ## Make a release
 
-1. Update the version in `pyproject.toml` and add a `## <version> (<date>)` heading to `CHANGELOG.md`.
+1. Update the version in `pyproject.toml` and `src/tomojax/_version.py`, refresh `uv.lock`, and add a `## <version> (<date>)` heading to `CHANGELOG.md`.
 2. Run `just merge-gate` and `just test-cuda HEAD` on that commit, then push to `main`.
 3. The push starts CI. Optionally run `gh workflow run Release --ref main` for TestPyPI. Release waits for CI on that commit and stages its tested distributions. If the artifacts have expired, rerun CI on that commit first.
 4. Tag the same commit with `git tag v<version> <commit> && git push origin v<version>`. Release checks the package version and requires a successful full CI run on that commit on `main`. It publishes the tested wheel and sdist and the Linux x86-64, Linux Arm64 and macOS Arm64 Studio wheels through the tag-restricted `pypi` environment. The GitHub release includes the Studio tarballs and the version's changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
@@ -76,14 +76,14 @@ TomoJAX should feel like one small, consistent tool. Check API changes against t
 - **Small interfaces, deep modules.** Hide implementation detail behind small entry points. Compute settings from the data rather than adding options; add a config field only with a clear reason. Export user-facing calls from package roots and expert helpers from `.api`.
 - **Keyword-only options.** Accept at most one or two positional arguments for the main subject (`tj.reconstruct(scan, "cgls", iterations=50)`); make all other options keyword-only.
 - **Results carry their context.** Return objects that bundle their geometry and settings rather than bare arrays plus separate metadata.
-- **Fix the method, don't wrap it.** When a method gets a case wrong, fix its model or statistics instead of detecting the case and bypassing it. For example, an earlier aligner reported ~0.1 px of motion on already aligned scans. A "consistency guard" was added that split the data in two, compared resolutions, and discarded alignment below a threshold. That hid the bias, flipped discontinuously between aligned and unaligned, and still let bad results through on drifted data. The right fix lives in the estimator: noise-weighted residuals, regularization scaled by data observability, and reported uncertainties.
+- **Fix the method, don't wrap it.** When a method gets a case wrong, fix its model or statistics instead of detecting the case and bypassing it. For example, do not paper over pose bias on aligned scans with a thresholded "consistency guard" that discards small updates discontinuously; fix the estimator itself with noise-weighted residuals, observability-scaled regularization, and reported uncertainties.
 - **A helper earns its name** by having two or more callers, being tested on its own, or naming a concept its caller should not need to know. Keep single-use helpers inline.
 - **Fixed CLI shape.** File-producing commands take `tomojax <command> INPUT -o OUTPUT`, refuse to overwrite existing outputs without `--force`, and use exit codes 0 (success), 1 (failure), 2 (usage error), and 130 (interrupted). Keep `--help` short and put expert settings in `--config` TOML files. Interactive and server entry points (`inspect`, `simulate`, `serve`, `mcp`, `studio`) omit `-o` or `INPUT` where not applicable.
 
 `tests/test_architecture.py` enforces the mechanical checks:
 
 - The public API matches `tests/guardrails/api_surface.txt`, so API changes appear in diff review.
-- The ratchets in `tests/guardrails/ratchets.json` may decrease but never rise: `*Config` fields, exported names, CLI flags, files over 800 lines, functions over 100 lines (excluding docstrings), explicit `Any`, `cast()` calls, broad `except` handlers, CUDA kernels and compile-time switches, environment-variable reads, lint suppressions, complexity counts, single-use private helpers, untyped module errors, positional options on public APIs, first-device assumptions, private imports in tests, and in Studio's Rust sources, lint `allow` attributes, files over 800 lines and functions over 100 lines. `python tools/guardrails.py` also prints lines per package, for information.
+- The ratchets in `tests/guardrails/ratchets.json` may decrease but never rise: `*Config` fields, exported names, CLI flags, files over 800 lines, functions over 100 lines (excluding docstrings), explicit `Any`, `cast()` calls, broad `except` handlers, CUDA kernels and compile-time switches, environment-variable reads, lint suppressions, complexity counts, single-use private helpers, `params5_mentions`, `string_normalizers`, `jaxlib_private_imports`, positional options on public APIs, first-device assumptions, private imports in tests, and in Studio's Rust sources, lint `allow` attributes, files over 800 lines, and functions over 100 lines. `python tools/guardrails.py` also prints lines per package, for information.
 - CLI flags map cleanly to Python keywords, and `--help` stays concise.
 
 After an intentional change (or when a ratchet drops), run `just guardrails` and commit the updated records. Do not raise a ratchet to make a change pass; fix the code instead, or explain why the debt is justified in the commit message.
@@ -94,7 +94,7 @@ Write public API docstrings in NumPy style with `Parameters`, `Returns` (or `Yie
 
 Keep user guides in `docs/` (using US English consistently across code, CLI, schemas, and prose) and module-level interfaces in each package's `README.md`. Check commands against the actual CLI and public API.
 
-The README watch figures come from [examples/reconstruct_watch.py](examples/reconstruct_watch.py), [examples/align_watch.py](examples/align_watch.py), and [examples/render_watch.py](examples/render_watch.py). Keep image scales explicit with their JSON records, and note provenance for historical assets in [images/README.md](images/README.md).
+The README watch figures come from [examples/reconstruct_watch.py](examples/reconstruct_watch.py), [examples/align_watch.py](examples/align_watch.py), and [examples/render_watch.py](examples/render_watch.py). Keep image scales explicit with their JSON records, and note provenance for archived assets in [images/README.md](images/README.md).
 
 ## Repository layout and benchmark records
 

@@ -84,11 +84,15 @@ def method_config(
 ) -> MethodConfig:
     """Build a method configuration from defaults or named replacements.
 
-    ``fbp`` (FDK for cone beams) takes an :class:`FBPConfig`, ``cgls`` a
-    :class:`CGLSConfig`, ``fista`` a :class:`FISTAConfig` and ``spdhg`` an
-    :class:`SPDHGConfig`; ``sirt`` takes :class:`SIRTConfig`, ``mlem``
-    :class:`MLEMConfig` and ``fourier`` :class:`FourierConfig`. Each setting
-    replaces the field of its name, as :func:`dataclasses.replace` does. A config
+    ``fbp`` (FDK for cone beams) takes an :class:`tomojax.recon.FBPConfig`,
+    ``cgls`` a :class:`tomojax.recon.CGLSConfig`, ``fista`` a
+    :class:`tomojax.recon.FISTAConfig` and ``spdhg`` an
+    :class:`tomojax.recon.SPDHGConfig`; ``sirt`` takes
+    :class:`tomojax.recon.SIRTConfig`, ``mlem``
+    :class:`tomojax.recon.MLEMConfig` and ``fourier``
+    :class:`tomojax.recon.FourierConfig`. Each setting
+    replaces the field of its name, as :func:`dataclasses.replace` does (plus
+    ``nonnegative`` on ``fista``, which translates to ``lower_bound``). A config
     of another class, or a setting its class has no field for, raises
     :class:`ValueError` naming the valid ones; so does ``warm_start`` for the
     direct methods (fbp, fourier), which start from nothing.
@@ -403,12 +407,13 @@ def reconstruct_arrays(
     requested field, keeping fine structure just outside the output out of
     neighboring slice edges. It reads all detector rows for the coarse
     background.
-    ``out`` supplies writable float32 host storage for FBP/FDK, Fourier, CUDA
-    Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM (or for any
-    method when ``planes`` is given, matching the selected output shape), and
-    forces host slabs; it is returned without allocating another full volume.
-    Use a C-ordered memmap of a named file so Linux writes contiguous axial
-    slabs straight to the file.
+    ``out`` supplies writable float32 host storage for whole-volume FBP/FDK,
+    Fourier, CUDA Joseph FISTA, host-slab CGLS, and cone-beam SIRT and MLEM
+    (forcing host slabs on those whole-volume paths), or for any iterative
+    method when ``planes`` is given (matching ``(len(planes), ny, nx)``;
+    methods without host slabs such as SPDHG copy the selected planes into
+    ``out`` after solving). Use a C-ordered memmap of a named file so Linux
+    writes contiguous axial slabs straight to the file.
 
     Parameters
     ----------
@@ -428,20 +433,27 @@ def reconstruct_arrays(
     warm_start : bool, optional
         Start iterative reconstruction from FBP or FDK. Default is False.
     out : numpy.ndarray or None, optional
-        Writable float32 ``(nz, ny, nx)`` host storage for FBP/FDK, Fourier,
-        CUDA Joseph FISTA, host-slab CGLS, or cone-beam SIRT and MLEM. Use a
-        C-ordered memmap of a named file for direct slab writes on Linux. None
-        selects storage; other methods do not accept out.
+        Writable float32 host storage of shape ``(nz, ny, nx)`` for whole-volume
+        FBP/FDK, Fourier, CUDA Joseph FISTA, host-slab CGLS, or cone-beam SIRT
+        and MLEM, or of shape ``(len(planes), ny, nx)`` when selecting iterative
+        ``planes`` (including SPDHG, which copies the selected planes into
+        ``out`` after solving without forcing host slabs). Use a C-ordered
+        memmap of a named file for direct slab writes on Linux. None selects
+        storage; other whole-volume methods do not accept out.
 
     planes : range or None, optional
-        Original output indices when the supplied grid describes selected direct planes.
+        Original output indices when selecting axial planes (direct ``fbp`` and
+        ``fourier`` expect ``grid`` to already be sliced to those planes;
+        iterative methods select ``planes`` from the full ``grid``).
     devices : tuple of devices or None, optional
         Devices assigned to independent direct reconstruction bands.
 
     Returns
     -------
     volume : jax.Array or numpy.ndarray
-        Reconstruction of shape ``(nz, ny, nx)``; uses out itself if supplied.
+        Reconstruction of shape ``(nz, ny, nx)`` (or ``(len(planes), ny, nx)``
+        for iterative methods when ``planes`` is given); uses out itself if
+        supplied.
     record : dict
         Configuration used, solver diagnostics and any host-slab or warm-start flags.
 

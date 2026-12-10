@@ -325,8 +325,10 @@ def load_nxtomo(path: str, *, lazy: bool = False) -> LoadedNXTomo:
     Returns a ``LoadedNXTomo`` payload with typed accessors for projections and
     persisted metadata. ``grid`` is present only when the file stores grid
     metadata; a saved volume does not establish physical voxels. Volumes are returned in
-    ``(z, y, x)`` order. With ``lazy`` the projections are an
-    :class:`~tomojax._data._io_frames.Hdf5Frames`, read only as indexed. When
+    ``(z, y, x)`` order. With ``lazy`` the projections are kept lazy
+    (``Hdf5Frames`` for external NXtomo files, or ``PinnedFrames`` for native
+    format-2 files), read only as indexed; volume-only files return
+    ``projections=None``. When
     ``image_key`` or angles have a different length from the frame stack (for
     example when a scan stopped early), the common prefix from frame 0 is read
     with a warning and the original counts are recorded in

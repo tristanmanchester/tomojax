@@ -39,9 +39,10 @@ class ConeBeam:
     units. ``source_height`` is the calibrated lab-frame z position of the source
     and unshifted detector center, not an editable per-view object correction.
     ``Detector.center`` offsets the detector relative to that center. Roll,
-    pitch and yaw rotate the detector about its center, right-handed about its
-    own axes: the normal n = u x v (pointing back towards the source), u and v,
-    applied in that order. Positive roll turns u towards v: a point above the
+    pitch and yaw rotate the detector about its center via
+    ``Rz(yaw) @ Rx(pitch) @ Ry(-roll)``, applying roll about the detector normal
+    ``-y``, pitch about ``+x``, and yaw about ``+z`` in fixed lab axes in that
+    order. Positive roll turns u towards v: a point above the
     detector center projects towards +u, so the rotation axis leans towards +u
     at the top of the image. Positive pitch tilts the +v edge towards the
     source; positive yaw swings the +u edge away from it. Roll is the same
@@ -54,11 +55,14 @@ class ConeBeam:
     source_to_detector : float
         Source-to-detector distance, greater than source_to_axis.
     detector_roll : float, optional
-        Roll about the detector normal, in degrees; positive turns u towards v.
+        Roll about the fixed lab ``-y`` axis (detector normal), in degrees;
+        positive turns u towards v.
     detector_pitch : float, optional
-        Pitch about detector u, in degrees; positive tilts the +v edge towards the source.
+        Pitch about the fixed lab ``+x`` axis, in degrees; positive tilts the
+        +v edge towards the source.
     detector_yaw : float, optional
-        Yaw about detector v, in degrees; positive swings the +u edge away from the source.
+        Yaw about the fixed lab ``+z`` axis, in degrees; positive swings the
+        +u edge away from the source.
     axis_offset : float, optional
         Lateral x displacement of the rotation axis, in physical units.
     source_height : float, optional
@@ -608,7 +612,7 @@ def view_frames(geometry: ScanGeometry) -> np.ndarray:
 
     Rows are ``[source, center, u * du, v * dv]`` (ASTRA's ``cone_vec`` order):
     pixel ``(row r, column c)`` of view i lies at ``center + (c - nu / 2 + 1/2) u
-    + (r - nv / 2 + 1/2) v``. Every segment of a :class:`ConeSegments`, in order,
+    + (r - nv / 2 + 1/2) v``. Every segment of a :class:`tomojax.geometry.ConeSegments`, in order,
     with the corrections of any pose wrapper around it.
 
     Parameters

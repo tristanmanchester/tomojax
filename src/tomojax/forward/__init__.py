@@ -1,4 +1,7 @@
-"""High-frequency forward-model entry points."""
+"""Differentiable parallel-ray Joseph projection and fused pose derivatives.
+
+Expert residual filters and loss helpers live in ``tomojax.forward.api``.
+"""
 
 from __future__ import annotations
 

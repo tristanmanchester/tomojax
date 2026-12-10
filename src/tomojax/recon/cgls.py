@@ -26,17 +26,20 @@ class CGLSConfig:
     Minimize ``||C (A x - y)||² + damping² ||x||² + gradient_damping² ||D x||²``
     using the discrete matched adjoint. ``C`` is the identity for absolute data
     and subtracts each full detector view's mean for per-view contrast.
-    With ``iterations=None``, ``tolerance=None``, and zero ``absolute_tolerance``,
-    ``damping``, and ``gradient_damping``, CGLS solves the even and the odd
-    views apart and returns the mean of the two halves. Each half holds out
-    every eighth view of the other half and stops before the first update that
-    would bring its projection of those views further from their data, capped at
-    50 updates (``termination="held_out_prediction"``). The held-out views carry
-    every error the model leaves unexplained, correlated detector noise and
-    motion included, so the stop needs no noise estimate. Numerical convergence,
-    roundoff, and breakdown checks still apply. Passing an explicit budget,
-    tolerance, or penalty solves all views together and uses numerical stopping
-    alone: stop when the normal-residual norm falls below
+    With at least two views, ``iterations=None``, ``tolerance=None``, and zero
+    ``absolute_tolerance``, ``damping``, and ``gradient_damping``, CGLS solves
+    the even and the odd views apart and returns the mean of the two halves.
+    Each half holds out every eighth view of the other half and stops before
+    the first update that would bring its projection of those views further
+    from their data, capped at 50 updates
+    (``termination="held_out_prediction"``). The held-out views carry every
+    error the model leaves unexplained, correlated detector noise and motion
+    included, so the stop needs no noise estimate. Numerical convergence,
+    roundoff, and breakdown checks still apply. On a single view, or with an
+    explicit ``iterations``, relative ``tolerance``, or positive
+    ``absolute_tolerance`` / ``damping`` / ``gradient_damping``, CGLS solves
+    all views together and uses numerical stopping alone: stop when the
+    normal-residual norm falls below
     ``absolute_tolerance + tolerance * initial_normal_residual_norm`` or after
     ``iterations`` updates.
     ``roundoff_limit`` indicates voxelwise update stagnation or a normal gradient
@@ -115,8 +118,9 @@ class CGLSConfig:
         Execution backend: "auto", "jax" or "cuda". An explicit accelerator
         request never silently falls back. Default is 'auto'.
     interpolation : Literal['linear', 'cubic'], optional
-        Plane interpolation: "linear" or Keys "cubic" with a=-1/2. Default is
-        'linear'.
+        Plane interpolation: "linear" or Keys "cubic" with a=-1/2 (parallel and
+        laminography geometries only; cone-beam CGLS rejects "cubic" on either
+        backend). Default is 'linear'.
     gradient_damping : float, optional
         Nonnegative weight of the physical finite-difference penalty; squared in the
         objective. Default is 0.0.
@@ -249,8 +253,10 @@ def cgls(
     config : CGLSConfig or None, optional
         Solver settings. None uses CGLSConfig defaults.
     det_grid : tuple of array-like or None, optional
-        Explicit detector-coordinate arrays ``(u, v)``, each of shape ``(nv, nu)``.
-        None uses the canonical detector grid.
+        Explicit detector-coordinate vectors ``(u, v)``, each of shape
+        ``(nv * nu,)`` with ``u`` varying fastest (as returned by
+        ``detector_grid_from_calibration``). None uses the canonical detector
+        grid.
     out : numpy.ndarray or None, optional
         Writable float32 ``(nz, ny, nx)`` host storage for a supported host-slab result,
         including a memmap; it must not overlap the projections.

@@ -287,12 +287,13 @@ class CorrectionBand:
     Parameters
     ----------
     before : numpy.ndarray
-        The input across the requested complete blocks: counts of raw frames, or the
-        line integrals of a scan.
+        All input views across the requested complete native-detector blocks:
+        counts of raw frames, or the line integrals of a scan.
     after : numpy.ndarray
-        Line integrals on the selected binned rows.
+        Corrected line integrals for the retained views on the selected binned
+        rows (index ``j`` corresponds to ``before[views[j]]``).
     views : numpy.ndarray
-        Indices of retained views in the input acquisition.
+        Indices in ``before`` of the views retained in ``after``.
     detector : Detector
         Full binned detector used to register the output rows.
     domain : {"counts", "line_integrals"}, optional

@@ -1,9 +1,10 @@
 # Export a reconstruction
 
 To open a saved TomoJAX reconstruction in Fiji, write a TIFF stack. The first
-command previews the dimensions, file names, value range and disk space. The
-second writes the stack. Open `recon.tif` in Fiji and use the slice slider to
-move through the volume.
+command previews the dimensions, file names, uncompressed size, and available
+disk space (integer exports also sample the value range unless `--range` is
+given). The second writes the stack. Open `recon.tif` in Fiji and use the slice
+slider to move through the volume.
 
 ```bash
 tomojax export recon.nxs -o recon.tif --dry-run
@@ -22,17 +23,21 @@ receipt = tj.export("detail.ome.tif", recon, crop=(slice(100, 300), None, None))
 axes = tj.inspect("detail.ome.tif")["contents"]["volume"]["axes"]
 ```
 
-In Studio, open the result, choose a format under **Output**,
-and select **Choose destination…** to pick a folder in Studio's file browser
-(**Use this folder**). Review the file count, size and calibration under **Writes**
-before selecting **Queue export**. For a native save, choose **TomoJAX result (.nxs)**.
+In Studio, open the result, choose a format under **Save as**, and for
+interchange formats select **Choose destination…** to pick a folder in Studio's
+file browser (**Use this folder**). Review the file count, size, and
+calibration under **Writes** before selecting **Queue export**. For a native
+save, choose **TomoJAX result (.nxs)** and click **Save TomoJAX result**.
 
 ## Choose a format
 
 Use the file ending for the application that will read the data. An unrecognized
 file ending (such as `slice.png`) is refused with the list of supported endings.
-Give a path with no suffix or ending in `/` (such as `slices/`) to write one
-numbered TIFF per plane, even when the folder name contains a dot.
+Give a path with no suffix (or ending in `/` when it has no recognized format
+suffix, such as `slices/` or `experiment.v1/`) to write one numbered TIFF per
+plane. A trailing slash does not override a recognized format suffix (for
+example, `demo.zarr/` still selects OME-Zarr and `experiment.tif/` still
+selects ImageJ TIFF).
 
 <!-- formats -->
 | Destination | Format | What the reader receives |
@@ -79,9 +84,11 @@ the array explicitly, use `--member mask` or its recorded feature name.
 
 ### Read a calibrated TIFF in Fiji
 
-ImageJ reads the voxel size, origin and value calibration from a classic ImageJ
-TIFF. TomoJAX writes physical lengths in micrometers. For a scan in pixel units,
-the export record gives the spacing. TomoJAX switches to BigTIFF when the
+ImageJ reads the voxel size, physical origin (for physically calibrated volumes
+in native `(z, y, x)` axis order; reoriented exports such as `--axis x` omit
+the ImageJ origin fields), and value calibration from a classic ImageJ TIFF.
+TomoJAX writes physical lengths in micrometers. For a scan in pixel units, the
+export record gives the spacing. TomoJAX switches to BigTIFF when the
 uncompressed pixels reach 4 GiB minus 64 MiB, including when you request
 compression. Fiji opens BigTIFF through Bio-Formats, which reads the voxel size,
 resets the origin to zero and displays stored integers. Choose float32 to read
@@ -151,23 +158,28 @@ named after the folder. Raw, MetaImage and AmiraMesh exports have a record
 named after the primary file, such as `detail.mhd.json`. For MetaImage,
 keep the header, raw pixels and JSON together when moving the export.
 
-The CLI and worker require `force` to replace an existing output. Use
-`--force` on the CLI. Replacing a TomoJAX export directory replaces everything
-in it. For other directories, choose a new destination. If an output would
-overwrite a file still in use as an input, choose another path. This check
-also covers linked files, including a link inside an export directory. It
-lasts while a running operation, open handle, unreleased artifact or reachable
-Python result depends on the input.
+The CLI and worker require `force` to replace an existing output (`--force` on
+the CLI). In Python, `tj.export` has no `force` parameter and replaces an
+existing destination automatically, subject to the same ownership and collision
+checks. Replacing a TomoJAX export directory replaces everything in it. For
+other directories, choose a new destination. If an output would overwrite a file
+still in use as an input, choose another path. This check also covers linked
+files, including a link inside an export directory. It lasts while a running
+operation, open handle, unreleased artifact, or reachable Python result depends
+on the input.
 
 ## Continue an interrupted export
 
-For TIFF slice folders, raw files and MetaImage exports, keep the hidden
-`.<destination>.partial` directory beside the output. Reconnect the drive if
-necessary, then repeat the original request. With the same source file and
-options, TomoJAX reuses the completed slabs, integer range and clipping
-counts. Only one writer can resume that partial export at a time.
+For TIFF slice folders, raw files, and MetaImage exports from a file with a
+stable source identity (virtual or externally backed HDF5 datasets can lack
+one), a cancellation or hard kill leaves the hidden `.<destination>.partial`
+directory beside the output. Repeat the original request with the same source
+file and options to reuse completed slabs, integer range, and clipping counts.
+Only one writer can resume that partial export at a time.
 
-Replacing or editing the input file or changing the crop or encoding starts
-a fresh export. In-memory inputs, single-file TIFF stacks, AmiraMesh, NeXus
-and OME-Zarr also start from the beginning. A dry run reports whether the
-source and format support resuming.
+A handled write failure (such as a full disk) removes the `.partial` directory
+while leaving any previously published output intact, so retrying after fixing
+storage starts a fresh export. Replacing or editing the input file, changing the
+crop or encoding, or exporting in-memory inputs, single-file TIFF stacks,
+AmiraMesh, NeXus, or OME-Zarr also starts from the beginning. A dry run reports
+whether the source and format support resuming.

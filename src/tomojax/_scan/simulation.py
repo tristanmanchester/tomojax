@@ -242,8 +242,9 @@ def simulate(
     phantom : {"shepp", "cube", "sphere", "blobs", "random_shapes", "lamino_disk"}, optional
         The object. Default is "shepp".
     size : int, optional
-        Volume edge in voxels, and the detector size, unless ``grid`` or
-        ``detector`` say otherwise. Default is 64.
+        Volume edge in voxels (and the parallel/laminography detector size;
+        cone beam sizes the default detector to cover the magnified volume),
+        unless ``grid`` or ``detector`` say otherwise. Default is 64.
     n_views : int or None, optional
         Number of views; None uses twice the longest grid edge.
     geometry : {"parallel", "lamino", "cone"}, optional

@@ -1,6 +1,6 @@
 # Reconstruct a scan on another machine
 
-Run Studio on your laptop and keep the scan and reconstruction on the machine that holds your data. A project folder on the laptop remembers the scan paths, settings, views and jobs. You can close Studio during a reconstruction on a workstation or Slurm cluster and reopen the project to see the result.
+Run Studio on your laptop and keep the scan and reconstruction on the machine that holds your data. A project folder on the laptop remembers the scan paths, settings, views, and jobs. Once a job is queued or running on a workstation (`process`) or Slurm cluster (`slurm`), you can close Studio and reopen the project later to inspect the result (work run in the interactive session stops when you disconnect).
 
 ![A laptop running Studio or the MCP server connects over SSH to the file worker on the data host. Interactive work and durable jobs have separate Python executors there.](images/remote-session.svg)
 
@@ -24,7 +24,7 @@ python3 -m venv .venv
 python -m pip install --pre tomojax tomojax-studio
 ```
 
-Studio and the command-line tools share `~/.config/tomojax/connections.toml`. If that file or a connection's scheduler options cannot be read or parsed, Studio reports the error and where to fix it instead of opening with empty defaults. To configure a connection by hand, add an entry on the laptop. The example names the connection `cluster`. Replace the SSH destinations, partition and writable results path with yours. Use the SSH destinations in the order you normally reach them. With direct access to the submit host, give just that host.
+Studio and the command-line tools share `$XDG_CONFIG_HOME/tomojax/connections.toml` (falling back to `~/.config/tomojax/connections.toml`). If that file or a connection's scheduler options cannot be read or parsed, Studio reports the error and where to fix it instead of opening with empty defaults. To configure a connection by hand, add an entry on the laptop. The example names the connection `cluster`. Replace the SSH destinations, partition, and writable results path with yours. List at most two SSH destinations in the order you reach them (gateway then submit host); with direct access to the submit host, give just that host.
 
 ```toml
 [cluster]

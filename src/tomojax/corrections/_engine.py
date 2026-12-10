@@ -344,7 +344,7 @@ def correct_projections(
     --------
     >>> import numpy as np
     >>> from tomojax.corrections import BeamHardening, correct_projections
-    >>> result = correct_projections(np.ones((2, 3, 4)), [BeamHardening((1, 0.05))])
+    >>> result = correct_projections(np.ones((2, 3, 4)), [BeamHardening((1.0, 0.5), (0.7, 0.3))])
     >>> result.projections.shape
     (2, 3, 4)
     """

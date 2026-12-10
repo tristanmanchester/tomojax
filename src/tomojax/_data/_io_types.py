@@ -104,7 +104,9 @@ class NXTomoMetadata:
     volume : numpy.ndarray, jax.Array or None, optional
         Reconstructed volume in (z, y, x) order.
     align_params : numpy.ndarray or None, optional
-        Saved per-view alignment parameters.
+        Saved per-view alignment parameters of shape ``(views, 6)`` with
+        rotations in the first three columns in radians and translations in the
+        recorded frame.
     align_gauge : dict or None, optional
         Gauge and frame conventions for alignment parameters.
     geometry_calibration : dict or None, optional
@@ -224,8 +226,9 @@ class LoadedNXTomo:
 
     Parameters
     ----------
-    projections : numpy.ndarray or lazy HDF5 stack
-        Projection or detector-frame stack in (view, v, u) order.
+    projections : numpy.ndarray, Hdf5Frames, PinnedFrames, or None
+        Projection or detector-frame stack in ``(view, v, u)`` order, or
+        ``None`` for volume-only files.
     metadata : NXTomoMetadata
         Persisted acquisition and reconstruction metadata.
     source : dict or None, optional
@@ -251,12 +254,8 @@ class LoadedNXTomo:
         Returns
         -------
         LoadedNXTomo
-            Typed dataset metadata or payload with copied array metadata.
-
-        Raises
-        ------
-        KeyError
-            If projections are absent.
+            Typed dataset metadata or payload with copied array metadata
+            (``projections`` is ``None`` when absent from ``data``).
         """
         return cls(
             projections=None

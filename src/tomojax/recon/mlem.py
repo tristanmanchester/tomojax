@@ -451,8 +451,10 @@ def mlem(
     config : MLEMConfig or None, optional
         Solver settings. None uses MLEMConfig defaults.
     det_grid : tuple of array-like or None, optional
-        Explicit detector-coordinate arrays ``(u, v)``, each of shape ``(nv, nu)``.
-        None uses the canonical detector grid.
+        Explicit detector-coordinate vectors ``(u, v)``, each of shape
+        ``(nv * nu,)`` with ``u`` varying fastest (as returned by
+        ``detector_grid_from_calibration``). None uses the canonical detector
+        grid.
     out : numpy.ndarray or None, optional
         Writable float32 ``(nz, ny, nx)`` host storage for a cone-beam result,
         including a memmap; it must not overlap the projections.

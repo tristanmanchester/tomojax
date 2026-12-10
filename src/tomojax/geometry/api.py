@@ -1,8 +1,8 @@
-"""Expert geometry helpers: calibration state and detector grids.
+"""Expert geometry helpers: calibration state, axis poses, and detector grids.
 
-The geometry classes and field-of-view helpers users call are exported by
-:mod:`tomojax.geometry`; this module holds what alignment, IO and the solvers
-build on.
+The geometry classes, ``beam_of``, ``grid_volume_origin``, and
+``stack_view_poses`` are exported by :mod:`tomojax.geometry`; this module holds
+what alignment, IO and the solvers build on.
 """
 
 from __future__ import annotations

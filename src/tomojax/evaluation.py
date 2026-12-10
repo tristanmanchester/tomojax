@@ -107,9 +107,9 @@ class Split:
     shape : tuple of int
         Full projection shape, (views, rows, columns).
     train : numpy.ndarray
-        Boolean training mask, broadcastable to shape.
+        Three-dimensional boolean training mask, broadcastable to shape.
     test : numpy.ndarray
-        Disjoint boolean held-out mask, broadcastable to shape.
+        Three-dimensional disjoint boolean held-out mask, broadcastable to shape.
     specification : str
         JSON description of how the split was frozen, without fitted values.
 
@@ -261,7 +261,8 @@ class Split:
             Columns excluded on each side of a test block. Choose this from the
             support of preprocessing and permitted motion, before fitting.
         offsets : numpy.ndarray or float, optional
-            Frozen offset per view or a common offset, in detector pixels.
+            Finite integer-valued frozen offset per view or a common offset,
+            in detector pixels.
 
         Returns
         -------

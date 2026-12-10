@@ -2,13 +2,11 @@
 
 ## Purpose
 
-`tomojax.nuisance` handles acquisition-state effects that alter projections
-without being geometry or motion: gain/offset, backgrounds, masks, noise
-scales, stripe bias, and bad frames.
-
-Current primitives are per-view gain/offset fitting and a low-frequency
-background offset model. These model acquisition drift so geometry does not
-need to absorb flat-field-like changes.
+`tomojax.nuisance` models per-view gain/offset drift and low-frequency
+background offsets (with optional pixel masks), separating acquisition-level
+drift from geometry and sample motion. (Ring/stripe correction lives in
+`tomojax.corrections.Rings`, and bad-frame rejection in
+`tomojax.corrections.RejectViews`.)
 
 ## Public API
 

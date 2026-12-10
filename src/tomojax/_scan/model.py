@@ -65,8 +65,9 @@ GEOMETRY_KEYS = frozenset(
 class Scan:
     """Projections and the geometry that produced them.
 
-    ``projections`` are ``(views, rows, columns)`` line integrals (absorption,
-    not intensities); ``geometry`` describes every view, and carries the
+    ``projections`` are ``(views, rows, columns)`` line integrals (typically
+    absorption, or phase line integrals for phase scans such as PSI cSAXS where
+    ``quantity="phase"``; not raw intensities); ``geometry`` describes every view, and carries the
     reconstruction ``grid`` and the ``detector``. A scan loaded from a file or
     returned by :func:`align` may carry per-view pose corrections, which every
     operation applies (see :attr:`poses`). ``corrections`` records how its
@@ -1024,9 +1025,11 @@ class Reconstruction:
     """A reconstructed volume, its geometry, how it was made and the scan it came from.
 
     ``volume`` is ``(nz, ny, nx)`` on :attr:`grid`, in the reciprocal of the
-    geometry's length unit: attenuation per pixel when the scan's record says
-    ``length_unit`` "pixel" (a file without a pixel size), and then poses, the center
-    and the grid are in pixels too (a NumPy or JAX array; ``np.asarray`` gives NumPy).
+    geometry's length unit (attenuation per unit length, or phase per unit
+    length for phase scans; per pixel when the scan's record says
+    ``length_unit`` "pixel", in which case pose translations, the center,
+    and the grid are in pixels too while pose rotations stay in degrees;
+    ``volume`` is a NumPy or JAX array, and ``np.asarray`` gives NumPy).
     ``info`` records the method's settings. ``scan`` is None for a reconstruction
     loaded from a file saved without it; ``info["source"]`` then names the
     projections it came from.

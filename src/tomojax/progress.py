@@ -379,12 +379,19 @@ def to_json(event: Event, *, directory: str | Path | None = None) -> dict[str, o
     event : Event
         Progress event to encode.
     directory : str or pathlib.Path or None, optional
-        Consumer-owned directory for the NumPy arrays in a preview.
+        Existing consumer-owned directory where ``.npy`` files are written for
+        a :class:`Preview` event (required when encoding a ``Preview``;
+        omitting it raises ``ValueError``).
 
     Returns
     -------
     dict
         Versioned record suitable for strict JSON encoding.
+
+    Raises
+    ------
+    ValueError
+        If ``event`` is a :class:`Preview` and ``directory`` is None.
     """
     if isinstance(event, Preview):
         if directory is None:

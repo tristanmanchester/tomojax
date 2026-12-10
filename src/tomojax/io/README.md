@@ -15,8 +15,10 @@ for the calibration available from each type of input.
 
 Zeiss Xradia acquisitions are recognized by OLE content, with lazy raw counts,
 embedded or explicitly selected XRM reference images and physical calibration;
-fractional image shifts stay in the geometry rather than resampling the data. Per-view cone arrangements use
-matched CGLS under automatic reconstruction, not single-arrangement FDK.
+fractional image shifts stay in the geometry rather than resampling the data. A well-sampled single source orbit with per-view detector offsets that satisfies
+FDK fan coverage selects FDK (`method="fbp"`) under automatic reconstruction,
+whereas multi-orbit segmented cone scans (or offset full turns failing FDK
+coverage) select matched CGLS.
 Use `tomojax correct scan.txrm --darks 0 -o scan.nxs`, or
 `tj.load_frames("scan.txrm", darks=0).corrected(...)`; the
 [lab-CT guide](../../../docs/lab-ct.md#zeiss-xradia-preview) gives a binned CPU preview.
@@ -195,10 +197,10 @@ same size; RGB/RGBA pages are not interpreted as extra detector views.
 
 `tomojax.io.api.load_angles` reads a one-dimensional NPY vector or a
 single-column text/CSV file in degrees, preserving acquisition order. Ingestion
-and TIFF preprocessing use this same parser. It accepts leading headers, blank
-lines, and comments; rows with more than one value (such as an index before the
-angle), empty or nonfinite data, and malformed rows after numeric data starts
-raise `ValueError` with the line number. The caller checks that angle count
+and TIFF preprocessing use this same parser. It accepts leading headers, blank lines, and comments; rows with more than one
+value (such as an index before the angle) and malformed rows after numeric data
+starts raise `ValueError` with the line number, while empty or nonfinite angle
+arrays raise `ValueError` after parsing. The caller checks that angle count
 matches projection count.
 
 `tomojax correct` takes what a file lacks as flags under
@@ -242,8 +244,8 @@ pixel size or binning needs `detector=` (or a complete `geometry=`). Keep the
 log beside its numbered TIFFs. Supply measured flats/white level and
 darks explicitly: storage bit depth does not establish calibration. The example
 below chooses white 65536 and dark 0; use the actual levels for your export.
-For a modest preview, bin detector counts and independently choose a smaller
-reconstruction grid, preserving the metadata's physical extent:
+For a modest preview, bin the corrected line integrals and independently choose
+a smaller reconstruction grid, preserving the metadata's physical extent:
 
 ```python
 import tomojax as tj

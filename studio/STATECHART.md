@@ -36,13 +36,13 @@ each recorded directory, including completed jobs. After reopening a project, an
 and the worker reads recovery checkpoint state only for stopped jobs (failed, cancelled, or
 interrupted). A poll supplies the scheduler state,
 progress since the saved offset, and the latest preview generation. A new attempt starts a
-new task tree. A result asset takes its ID from the job. Re-reading the same receipt keeps
-one asset even if Studio stopped during adoption. When a run finishes, its results join the scan's results table and **Activity** lists completed runs under **Finished**.
+new task tree. Each published product in a receipt takes a job-derived (and indexed, for multi-output recipes) asset ID, so re-reading the same receipt keeps
+one asset per published product even if Studio stopped during adoption. When a run finishes, its results join the scan's results table and **Activity** records it in the full history (and shows tracked runs under **Finished** in the popover).
 
 An inline job holds the session executor until it finishes, including while paused.
 Cancel and Abandon name the job directory. An unknown scheduler state stays visible until
 the worker locates the job or the user abandons it. Resuming an interrupted or canceled
-solve reads the current checkpoint, then starts a new job whose solver line uses that path. Studio keeps checking interrupted detached jobs because a receipt can become visible after the scheduler reports the exit. Its original record stays in Activity.
+solve reads the current checkpoint, then starts a new job whose solver line uses that path. Once the reply log drains, Studio continues polling an interrupted detached job if it has a usable checkpoint (and stops polling an interrupted job without one). Its original record stays in Activity.
 
 The bounded model interleaves capture, manifest writes, submission, launch, worker
 completion, polling, adoption, disconnection and restart. Separate mutations replay a

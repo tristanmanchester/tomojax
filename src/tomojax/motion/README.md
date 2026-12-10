@@ -7,14 +7,16 @@ initialization and regularization, plus typed object-frame motion traces.
 
 ## Public API
 
-- `phase_corr_shift(ref, tgt)`
+- `phase_corr_shift(ref, tgt)`: returns `(du, dv)` in pixels to shift `tgt` into
+  alignment with `ref`
 - `ObjectMotionTrace`
 - `read_object_motion_csv(path)`
 - `write_object_motion_csv(path, trace)`
 
 ## Dependencies
 
-JAX only. Must not depend on alignment, reconstruction, datasets, or CLI.
+JAX, NumPy, and `tomojax.core.files`. Must not depend on alignment,
+reconstruction, datasets, or CLI.
 
 ## Invariants
 
@@ -26,4 +28,6 @@ JAX only. Must not depend on alignment, reconstruction, datasets, or CLI.
 
 ## Tests
 
-Exercised indirectly through simulation and alignment workflow tests.
+- `tests/test_object_motion.py` tests CSV ordering, round-tripping, and invalid
+  view indices.
+- Also exercised through simulation and alignment workflow tests.

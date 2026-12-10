@@ -1554,7 +1554,7 @@
             "linear"
           ],
           "default": "linear",
-          "description": "Plane interpolation: \"linear\" or Keys \"cubic\" with a=-1/2. Default is 'linear'.",
+          "description": "Plane interpolation: \"linear\" or Keys \"cubic\" with a=-1/2 (parallel and laminography geometries only; cone-beam CGLS rejects \"cubic\" on either backend). Default is 'linear'.",
           "x-choices": [
             "linear",
             "cubic"
@@ -3515,7 +3515,7 @@
         "size": {
           "type": "integer",
           "default": 64,
-          "description": "Volume edge in voxels, and the detector size, unless grid or detector say otherwise. Default is 64.",
+          "description": "Volume edge in voxels (and the parallel/laminography detector size; cone beam sizes the default detector to cover the magnified volume), unless grid or detector say otherwise. Default is 64.",
           "x-unit": "voxel"
         },
         "n_views": {
@@ -4123,7 +4123,7 @@
         },
         "source": {
           "$ref": "#/$defs/Member",
-          "description": "Reconstruction volume, alignment working image, simulation phantom or scan projections. An integer or boolean volume supplies mask labels."
+          "description": "Reconstruction volume, alignment working image, simulation phantom, scan projections, or (in the worker/MCP) a registered feature mask. An integer or boolean volume supplies mask labels (values must lie in 0-255)."
         },
         "path": {
           "type": "string",
@@ -4296,7 +4296,7 @@
             }
           ],
           "default": null,
-          "description": "Output type. Defaults to float32, or uint8 for a mask.",
+          "description": "Output type. Defaults to float32 for continuous volumes; masks always write uint8 and reject an explicit dtype (as well as range or binning > 1).",
           "x-choices": [
             "float32",
             "uint16",

@@ -16,7 +16,9 @@ See [contributor checks](../CONTRIBUTING.md#run-checks).
   sidecar, and alignment-fit contract modules. It is not applied to the whole suite.
   `just surface-check` runs this set excluding numerical and GPU-marked cases.
 - `numerical` identifies reconstruction/alignment checks that may compile JAX
-  kernels. These remain part of the full CPU gate.
+  kernels. `just test` runs every CPU test (`not gpu`), including cases marked
+  both `numerical` and `slow`; `just merge-gate` runs `ci-tests`
+  (`not gpu and not slow`).
 - `gpu` requires real accelerator execution; ordinary CPU runs cannot validate it.
 - `fresh_gpu` marks GPU tests that need an exclusive card and a clean allocator
   state; `just test-cuda` runs them before the shared multi-GPU pass.
@@ -34,9 +36,9 @@ consistency, physical geometry, interpolation boundaries, gradients, iterative
 convergence, active alignment parameters, bordered solves, and geometry replay. GPU tests compare
 real CUDA implementations with their references. `test_properties.py` checks the exact transpose,
 file round trips and the automatic method choice on geometries Hypothesis draws, and
-`test_surface_parity.py` runs one scenario table through `tj.*`, the CLI, `tomojax serve` and MCP. Benchmarks and their retained
-failures are described separately in [bench/README.md](../bench/README.md).
+`test_surface_parity.py` runs one scenario table through `tj.*`, the CLI, `tomojax serve` and MCP. Benchmarks are described separately in [bench/README.md](../bench/README.md).
 
-The source and installed-wheel smoke checks exercise the same useful CLI path:
-simulate, inspect, validate, reconstruct, validate, and export slices. The wheel
-check runs in a fresh environment outside the checkout.
+The source and installed-wheel smoke checks exercise the same CLI path:
+`simulate`, `reconstruct`, and `inspect --preview-dir` (verifying the three
+central PNG previews). The wheel check runs in a fresh environment outside the
+checkout.

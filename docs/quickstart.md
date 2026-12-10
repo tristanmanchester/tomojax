@@ -1,16 +1,18 @@
 # Reconstruct your first scan
 
-This guide walks through inspecting, correcting, reconstructing, and exporting a real scan with the CLI and Python API. If you do not have scan data yet, try the [synthetic example](../README.md#first-reconstruction).
+This guide walks through inspecting, correcting, reconstructing, and exporting a real scan with the CLI and Python API. If you have not activated your virtual environment (`source .venv/bin/activate`), prefix `tomojax` commands with `.venv/bin/`. If you do not have scan data yet, start with the [synthetic example](../README.md#first-reconstruction).
 
 ## Inspect the data and geometry
 
 ```bash
-tomojax inspect scan.nxs
+tomojax inspect raw.nxs
 ```
 
-`inspect` prints a `Loading` section (whether the file loads with no further arguments or needs the arguments listed under `Issues`, full-turn parallel orbit dimensions when applicable, cone-vector geometry tables and omitted closing views for CWI FleX-ray scans, pixel units when no pixel size is recorded, an unrecorded rotation center or rotation axis, and the frame counts a stopped scan was cut to), followed by the projection count and shape, angles, detector and voxel pitches (showing recorded pixel sizes even without a whole detector), geometry type, calibration frame counts, and any recorded corrections. It exits 0 with `Valid: yes`, or lists problems and exits 1. Pass `--json` for machine-readable output (the same structure `tj.inspect(path)` returns, with `loading.length_unit` reporting the unit loaded in, such as `"mm"` when a raw acquisition records its pixel size or `"pixel"` when none is recorded). Given a checkpoint directory from `--checkpoint DIR`, `tomojax inspect DIR` reports the saved run, the command or operation that started it, its save time, and whether a live process holds it. It recognizes NXtomo, NeXus scan files (including Diamond/GDA), APS Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray orbit folders, and ESRF acquisitions and inspects raw frames without applying corrections.
+`inspect` prints a `Loading` section showing whether the file loads as-is or needs arguments listed under `Issues`. It reports full-turn parallel orbit dimensions when applicable, cone-vector geometry tables and omitted closing views for CWI FleX-ray scans, pixel units when no pixel size is recorded, an unrecorded rotation center or rotation axis, and the common frame prefix used when a scan stopped early.
 
-Reconstruction expects line integrals (log attenuation), not raw counts or normalized transmission. TomoJAX applies flat/dark correction and `-log` automatically when the file marks raw frames (NXtomo `image_key`, Data Exchange `data_white`/`data_dark`, Nikon, Zeiss, CWI FleX-ray, or ESRF). If flats or darks are absent, supply `flats=` (frames or a single white level) and `darks=` to `tj.load_frames` (pass `darks=0` only when counts are already dark-subtracted).
+Below `Loading`, `inspect` prints the projection count and shape, angle range and coverage, detector pitch, geometry family, calibration frame counts, and recorded corrections. Pass `--json` (matching `tj.inspect(path)`) for voxel pitches and laminography tilt, or load the scan in Python to inspect `scan.geometry` and the full `scan.angles` sequence. `inspect` exits 0 with `Valid: yes`, or lists problems and exits 1. Given a checkpoint directory from `--checkpoint DIR`, `tomojax inspect DIR` reports the saved run, starting command, last save time, and lock status. It recognizes NXtomo, NeXus scan files (including Diamond/GDA), APS Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray orbit folders, and ESRF acquisitions without applying corrections.
+
+Reconstruction expects line integrals (log attenuation), not raw counts or normalized transmission. TomoJAX applies flat/dark correction and `-log` automatically when the file marks raw frames (NXtomo `image_key`, Data Exchange `data_white`/`data_dark`, Nikon, Zeiss, CWI FleX-ray, or ESRF). If flats or darks are absent, supply `flats=` (frames or a single white level) and `darks=` to `tj.load_frames` (pass `darks=0` only when counts are already dark-subtracted). If your file already holds corrected line integrals, skip `tomojax correct` and pass your file directly to `tomojax reconstruct`.
 
 ## Beamline exports
 
@@ -35,7 +37,9 @@ tomojax correct raw.nxs -o corrected.nxs
 tomojax inspect corrected.nxs
 ```
 
-`correct` computes `-log((I - D) / (F - D))`, blending bracketing flat sets with weights measured from a sample of the views while interpolating common row gain by position (`flat_weights="views"`, the default; see [flat fields](../src/tomojax/corrections/README.md#flat-fields)), and records the processing history in `corrected.nxs`. When the views move the flat by more than 1% over more than 1% of the detector, `correct` warns that the views do not follow the flat sets' positions, notes that a shadow covering both flat sets with no open-beam views leaves the incident intensity uncertain, and names both remedies: inspect the reconstruction and either pass a matching scan's file with `--flats other_scan.nxs` to use its clean flat frames, or pass `--flat-weights position` (`flat_weights = "position"` in `--config`) to blend the scan's own sets by position alone. Dataset paths are discovered automatically for NXtomo (including GDA files that record commanded SmarAct rotation angles outside the `NXtomo` group; see [acquisition formats](support-matrix.md#acquisition-formats)), Data Exchange, and NeXus scan files (following the default plot, its `NXdetector` `image_key`, and its plotted angular coordinate). If a scan stopped early and its key or angles have a different length from the frame stack, TomoJAX reads the frames covered by all records from the start and logs a warning with the counts. Add `--zingers`, `--rings`, or `--reject-views` for artifact removal, and `--views` or `--crop` to subset the scan. Skip `correct` if your data are already line integrals.
+`correct` computes `-log((I - D) / (F - D))` (using dark-subtracted count rates when unequal flat and sample exposures are recorded) and stores the processing history in `corrected.nxs`. For bracketing multi-frame flat sets, it defaults to `flat_weights="views"`, blending local flat texture from a sample of views while interpolating common row gain by position ([flat fields](../src/tomojax/corrections/README.md#flat-fields)). When views move the flat by more than 1% over more than 1% of the detector, `correct` warns that a shadow covering both flat sets with no open-beam views leaves the incident intensity uncertain, and offers two remedies: borrow clean flats from a matching scan with `--flats other_scan.nxs`, or blend by position alone with `--flat-weights position` (`flat_weights = "position"` in `--config`).
+
+Dataset paths are discovered automatically for NXtomo (including GDA files storing SmarAct rotation commands outside `NXtomo`; see [acquisition formats](support-matrix.md#acquisition-formats)), Data Exchange, and NeXus scan files. If a scan stopped early and its key or angles have a different length from the frame stack, TomoJAX reads the common prefix from the start and logs a warning. Add `--zingers`, `--rings`, or `--reject-views` for artifact removal, and `--views` or `--crop` to subset the scan. Skip `correct` if your file already holds line integrals.
 
 Use `data_path`, `image_key_path`, and `angles_path` on `tj.load` or `tj.load_frames` (`--data-path`, `--image-key-path`, and `--angles-path` on the CLI, or the matching fields on worker and MCP `open`) to select datasets in a saved HDF5 scan as well as in a raw acquisition, for both eager and lazy loads. A Bliss acquisition accepts `data_path` to select its sequence. TIFF, MATLAB phase, Nikon, SkyScan, Zeiss, FleX-ray, and EDF inputs have fixed storage and reject these paths.
 
@@ -44,7 +48,7 @@ For an unlabeled projection stack, supplying `flats` or `darks` identifies the v
 When an external file omits metadata:
 
 - **Missing pixel pitch (parallel beam):** loads in pixel units (`length_unit: "pixel"`); override with `pixel_size=`, `detector=`, or `--pixel-size`. Cone-beam files require a physical pixel size.
-- **Missing rotation center:** defaults to the detector middle (`detector_center_status="not_recorded"`). Supply `detector=` / `--detector-center U V`, or fit it afterwards with `tj.align(scan, fit="center")`, which measures the axis directly across the full detector on axial parallel scans without fitting a volume (pass `method="opposite-views"` for a pair-only check).
+- **Missing rotation center:** defaults to the detector middle (`detector_center_status="not_recorded"`). Supply `detector=` / `--detector-center U V`, or fit it afterwards with `tj.align(scan, fit="center")`. On unposed, unrolled, well-sampled axial parallel scans, `fit="center"` measures the axis directly across the full detector without fitting a working volume unless `grid=`, `region=`, `config=`, or joint solver options are also passed (pass `method="opposite-views"` for a pair-only check).
 - **Missing rotation axis:** a raw HDF5 file whose selected frames are outside the recognized projection layouts (`data/projections`, `projections`, and `instrument/detector/data`, including links to the same dataset) logs a warning on load (`loading["geometry"] == "not_recorded"` in `inspect`), even when the file contains angles or pixel sizes. You can open and correct the frames, and reconstruction and alignment refuse them until geometry is declared when loading: pass `geometry="parallel"` (or `tj.DeclaredGeometry("lamino", tilt=...)`) to `tj.load`, `--geometry parallel` (or `lamino` / `cone`) to `tomojax correct`, or `geometry: {"kind": "parallel"}` to worker or MCP `open`.
 - **Missing angles or laminography tilt:** supply `angles=`, or declare the tilt with `geometry=tj.DeclaredGeometry("lamino", tilt=...)`. Explicit `detector=` or `geometry=` overrides are always used as given.
 
@@ -62,17 +66,18 @@ print(scan)
 tj.save("corrected.nxs", scan)
 ```
 
-HDF5 and TIFF sample, flat, and dark stacks are read lazily, and `tj.load` on raw files and `frames.corrected(...)` return a `Scan` that corrects rows or view batches on demand. `tj.reconstruct`, `tj.align`, `tj.backproject`, and `tj.save` read that scan directly without holding the full corrected stack in memory. Call `scan.held().projections` when NumPy or JAX code needs the whole corrected array (or index a subset such as `scan.projections[:, row]`). Call `.cropped(...)` or `.selected(...)` before `.corrected(...)` to restrict the input window (`np.asarray(frames.counts)` materializes the raw frames). Selection accepts a forward slice, increasing integer indices, or a boolean mask, preserving each view's geometry and its position between flat sets. Call `scan.corrected(...)` to apply line-integral steps (`Rings`, `BeamHardening`, `RejectViews`) to an already-corrected `Scan`.
+HDF5 and TIFF sample, flat, and dark stacks are read lazily. Both `tj.load` on raw files and `frames.corrected(...)` return a `Scan` that corrects rows or view batches on demand, so direct solvers (`fourier`, `fbp`, FDK), `tj.align`, `tj.backproject`, and `tj.save` do not hold the full corrected stack in memory (multi-pass iterative solvers materialize or spill the corrected stack when needed).
+
+- Call `scan.held().projections` when NumPy or JAX code needs the full corrected array, or index a subset directly (such as `scan.projections[:, row]`).
+- Call `.cropped(...)` or `.selected(...)` before `.corrected(...)` to narrow the raw input window (`np.asarray(frames.counts)` materializes raw counts). `.selected(...)` accepts a forward slice, increasing integer indices, or a boolean mask while preserving each view's geometry and its position between flat sets.
+- Call `scan.corrected(...)` to apply line-integral steps (`Rings`, `BeamHardening`, `RejectViews`) to an already-corrected `Scan`.
 
 ### Ring removal
 
-Use `Rings()` in Python or `--rings` on the CLI to remove fine and wide detector
-rings. The step needs no width or tuning parameters; `frames.corrected`,
-`scan.corrected`, and `tomojax correct --rings` bind the
-scan geometry automatically.
+Use `Rings()` in Python or `--rings` on the CLI to remove fine and wide detector rings. The step needs no width or tuning parameters; `frames.corrected`, `scan.corrected`, and `tomojax correct --rings` bind the scan geometry automatically.
 
 ```bash
-tomojax correct raw.nxs -o corrected.nxs --rings
+tomojax correct raw.nxs -o corrected-rings.nxs --rings
 ```
 
 ```python
@@ -106,7 +111,8 @@ uncorrected slices near the axis.
 One detector row of three real scans, each with its rotation center measured by `tj.align(scan, fit="center")` and reconstructed by the default `tj.reconstruct` without and with `Rings()`. Diamond K11 (DIAD) scan 52567 and setup scan 52510 are half turns of 8000 views on 2560 pixels of 0.54 µm; Diamond I13 scan 159950 is a full turn of 3001 views. Each panel shows 380 pixels around the axis, and the two slices in a row share one gray range.
 
 ```bash
-uv run python examples/gallery/ring_removal.py k11-52567-row1080.nxs \
+# Run from a source checkout with `uv sync --group examples` (Matplotlib) and local scan files
+uv run --no-sync python examples/gallery/ring_removal.py k11-52567-row1080.nxs \
   k11-52510-row1080.nxs 159950-row1035.nxs ring-removal.png
 ```
 
@@ -121,7 +127,8 @@ volume on one V100S, with ~15 MiB extra GPU memory. See
 Diamond I12 sandstone (Vo et al., Zenodo 3339629; 1801 views of 2560-pixel rows): raw frame with 16 cropped rows marked, middle-row sinogram after ring correction, and FBP slice at axis column 1417.5:
 
 ```bash
-uv run python examples/gallery/first_slice.py full_rows1048-1111.nxs i12-first-slice.png \
+# Run from a source checkout with `uv sync --group examples` (Matplotlib) and the I12 row cut
+uv run --no-sync python examples/gallery/first_slice.py full_rows1048-1111.nxs i12-first-slice.png \
   --rows 24 40 --center -138 --crop 1500 1100 --title "Diamond I12, Vo et al."
 ```
 
@@ -175,10 +182,10 @@ The default `--method auto` chooses a solver from the geometry:
 
 - Well-sampled axial `ParallelGeometry`, unposed or carrying per-view rotations about `z` alone -> `fourier` (otherwise `fbp`)
 - `LaminographyGeometry`, or `ParallelGeometry` with per-view translations or out-of-plane rotations -> `fbp`
-- Single-arrangement `ConeGeometry` -> `fbp` (dispatched to FDK), or `cgls` for an effective source arc shorter than 180° plus the fan angle
+- Single circular cone-beam orbit (`ConeGeometry`, or `ConeSegments` with per-view detector offsets on one orbit) with at least 180° plus fan-angle coverage (and on full turns, the rotation axis projecting onto the detector) -> `fbp` (dispatched to FDK); otherwise `cgls`
 - Multi-orbit `ConeSegments` -> `cgls`
 
-Pass `--method` explicitly to fix a solver (`fourier`, `fbp`, `cgls`, `fista`, `spdhg`, `sirt`, `mlem`). Add `--dry-run` to inspect the resolved method, grid, and memory estimate before running, `--watch-dir DIR` to rewrite central-slice PNGs as an iterative solve progresses, or `--checkpoint DIR` to save state on disk so a canceled or killed run resumes when repeated ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)). For iterative solvers, `tomojax reconstruct` ends by printing how many updates ran, why the solve stopped, and any automatic TV weight. `recon.nxs` stores the volume, geometry, and record (add `--include-scan` to keep projections too), `tomojax inspect recon.nxs --json` shows the resolved method and settings in the record, and `inspect --preview-dir` writes display-scaled PNGs of the central slices (such as `slice_z_64.png`, plus `projection.png` when present). Use the floating-point volume in `recon.nxs` for quantitative analysis.
+Pass `--method` explicitly to fix a solver (`fourier`, `fbp`, `cgls`, `fista`, `spdhg`, `sirt`, `mlem`); method-specific options such as `--filter` or `--iterations` require an explicit `--method`. Add `--dry-run` to inspect the resolved method, grid, and memory estimate before running, `--watch-dir DIR` to rewrite central-slice PNGs as a supported iterative solve progresses, or `--checkpoint DIR` to save state on disk so a canceled or killed run resumes when repeated ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)). For iterative solvers, `tomojax reconstruct` ends by printing how many updates ran, why the solve stopped, and any automatic TV weight. `recon.nxs` stores the volume, geometry, and record (add `--include-scan` to keep projections too), `tomojax inspect recon.nxs --json` shows the resolved method and settings in the record, and `inspect --preview-dir` writes display-scaled PNGs of the central slices (such as `slice_z_64.png`, plus `projection.png` when the file holds projections). Use the floating-point volume in `recon.nxs` for quantitative analysis.
 
 ### Region, grid, and slice options
 
@@ -188,7 +195,7 @@ To reconstruct only selected axial planes on that grid, pass `--slices` on the C
 
 ### Fourier-slice inverse
 
-`--method fourier` (or `tj.reconstruct(scan, "fourier")`) runs a fast Fourier-slice inverse in host slabs for axial parallel scans (half turns and full turns), including offset-detector full-turn overlap weighting, rolled detectors (exact axis permutation at 90° multiples, cubic resampling onto horizontal lines otherwise), per-view rotations about `z`, and per-view translations. It uses CuPy on CUDA when available (`tomojax[cuda12]` or `tomojax[fourier-cuda12]`) and NumPy otherwise; force a backend with `FourierConfig(backend="cupy")` or `"numpy"`. On CUDA, each GPU keeps its forward and inverse FFT plans across slabs and reconstructions, compiles kernels while the first rows are read on first use, reads corrected rows from a raw scan onto the GPU on demand, and keeps a device-resident JAX array on the GPU (for an unrolled detector) without copying it to the host.
+`--method fourier` (or `tj.reconstruct(scan, "fourier")`) runs a fast Fourier-slice inverse in host slabs for axial parallel scans (half turns and full turns), including offset-detector full-turn overlap weighting, rolled detectors (exact axis permutation at 90° multiples, cubic resampling onto horizontal lines otherwise), per-view rotations about `z`, and per-view translations. When JAX is running on CUDA (`tomojax[cuda12]`), Fourier selects CuPy automatically; when JAX is on CPU (including with `tomojax[cpu,fourier-cuda12]`), automatic selection uses NumPy unless you pass `FourierConfig(backend="cupy")` with a working NVIDIA driver and CUDA runtime. On CUDA, each GPU keeps its forward and inverse FFT plans across slabs and reconstructions, compiles kernels while the first rows are read on first use, reads corrected rows from a raw scan onto the GPU on demand, and keeps a device-resident JAX array on the GPU (for an unrolled detector) without copying it to the host.
 
 By default (`filter=None`), Fourier uses its native response with a detector-Nyquist disk cutoff: edges stay sharper than in FBP, while high-frequency noise is higher. Pass `filter="ramp"` (`tj.reconstruct(scan, "fourier", filter="ramp")`, `--method fourier --filter ramp`, or `config=FourierConfig(filter="ramp")` in `tj.reconstruct`) for resolution and noise close to default FBP at Fourier's speed and GPU memory. On a scan with fewer views than detector columns the match is close near the rotation axis and weakens towards the edge of the field of view, as the figure below shows. The same option accepts `"hann"` and `"shepp-logan"` for stronger high-frequency smoothing.
 
@@ -197,7 +204,8 @@ By default (`filter=None`), Fourier uses its native response with a detector-Nyq
 Detector row 1080 of the Diamond I12 scan of Vo et al. (Zenodo 3339629; 1801 views of 2560 pixels), ring-corrected and reconstructed three ways on one grid. In the enlarged region, about 280 pixels from the rotation axis, the RMS difference from FBP is 0.32 of FBP's standard deviation with the default response and 0.15 with `filter="ramp"`. More than about 700 pixels from the axis, both Fourier slices differ from FBP by similar amounts.
 
 ```bash
-uv run python examples/gallery/fourier_response.py full_rows1048-1111.nxs fourier-response.png
+# Run from a source checkout with `uv sync --group examples` (Matplotlib) and the I12 row cut
+uv run --no-sync python examples/gallery/fourier_response.py full_rows1048-1111.nxs fourier-response.png
 ```
 
 ### Truncated and region-of-interest scans
@@ -207,7 +215,9 @@ When an object extends past the detector edges, detector rows end on nonzero lin
 All seven reconstruction methods model material beyond the detector by default (`exterior="cylinder"`):
 
 - **Analytic methods (`fourier`, `fbp`, and cone-beam FDK):** continue each detector row past its outer edges before filtering as the projection of a uniform cylinder about the rotation axis fitted to the row's edge values. Rows ending at zero continue as zero, so contained objects reconstruct unchanged.
-- **Iterative methods (`cgls`, `sirt`, `fista`, `spdhg`, and `mlem`):** run one coarse 20-iteration fit on the cylinder-continued rows to estimate how much of each measured ray comes from outside the reconstruction grid. One gain per fitted volume matches that estimate to the attenuation measured on the continued rays: one for a coupled cone-beam fit, and one per plane where axial planes are fitted independently, so a trial on a few planes matches the whole volume. Before projecting that exterior estimate onto the measured rays, TomoJAX averages the exterior attenuation in-plane at the angular resolution set by the fitted view spacing (moving attenuation only between exterior cells in the same plane), so few-view scans do not carry coarse-fit lattice oscillations into the fine reconstruction. CGLS, SIRT, FISTA, and SPDHG subtract only that calibrated exterior estimate once before the fine solve, leaving interior material to the fine solver. MLEM adds its nonnegative estimate to the predicted counts at every update. The scan keeps its original measurements, and an FBP or FDK warm start uses the same `exterior` setting. When the detector edges are zero (a contained scan) or every extended ray intersects the grid, iterative solvers skip the coarse fit and fit the measured rays directly.
+- **Iterative methods (`cgls`, `sirt`, `fista`, `spdhg`, and `mlem`):** run one coarse 20-iteration fit on the cylinder-continued rows to estimate how much of each measured ray comes from outside the reconstruction grid (full circular oblique `fista` fits a coarse reference on measured projections with its own automatic budget). One gain matches that estimate to the continued-ray attenuation (one per volume for coupled cone fits, one per plane for independent axial planes so slice trials match the whole volume). Before projecting the exterior estimate onto measured rays, TomoJAX averages it in-plane at the angular resolution of the fitted views so few-view scans avoid coarse-grid lattice oscillations.
+  - CGLS, SIRT, FISTA, and SPDHG subtract that calibrated exterior once before the fine solve; MLEM adds its nonnegative estimate to predicted counts at every update.
+  - The scan keeps its original measurements, and an FBP/FDK warm start uses the same `exterior` setting. Contained scans whose detector edges are zero (or grids covering every extended ray) skip the cylinder-exterior fit (default full-orbit oblique `fista` still runs its coarse depth reference).
 
 Direct solver functions in `tomojax.recon` (`cgls`, `sirt`, `fista`, `spdhg`, `mlem`) fit the arrays they receive without running the exterior estimate; use `tj.reconstruct` for automatic exterior handling.
 
@@ -262,7 +272,8 @@ How to read the reconstruction and its cost:
 
 - **Analytic reconstructions:** edges, contrast between neighboring regions, and fine detail inside the field of view do not depend on the continuation. The absolute attenuation level depends on how closely the exterior matches a uniform cylinder about the rotation axis; compare `interior_shift` with the contrast you measure to judge how much of the level comes from the model. Non-cylindrical exteriors that leave the field of view only in some views (such as a square bar) retain partial cupping and rim error. Voxels outside the inscribed detector field hold the reconstruction of the continued rows; pass `region="cyl"` (`--region cyl`) to zero them.
 - **Iterative reconstructions:** the exterior fit removes the bright rim and bowl when the object extends past the detector, while different exteriors can still produce identical measured rays. The absolute level depends on the assumed exterior, and a shorter discrepancy-stopped fit can recover less weak fine detail.
-- **Runtime and memory cost:** on full synchrotron volumes (DIAD `k11-52567`, 8,000 views of 2,160 × 2,560 into `2,160 × 2,560²`, medians of three runs), analytic cylinder continuation adds no measurable time on a Tesla V100S 32 GB GPU (Fourier 31.60 s vs 33.10 s; FBP 324.40 s vs 338.40 s) and up to 5% on an RTX PRO 6000 Blackwell 96 GB GPU (Fourier 12.60 s vs 12.00 s; FBP 55.80 s vs 56.00 s), and 0.17 to 0.76 s on smaller volumes in a fresh process. For iterative methods, the coarse exterior fit runs on a downsampled lattice capped at 128 detector columns and rows (binned further if needed to fit free GPU memory) and allocates one private copy of the projections; auxiliary CuPy scratch is freed before the fine solve begins. TomoJAX keeps that coarse fit in memory for the session and reuses it on later solves of the same pixels and geometry, refitting automatically if the pixels or geometry change. After preparation, each CGLS, SIRT, FISTA, or SPDHG iteration runs at the same speed as `exterior="zero"`, while MLEM includes the additive estimate in each Poisson update. See [truncated-scan measurements](measurements.md#automatic-corrections) and [known limitations](known-limitations.md#reconstruction-and-regularization).
+- **Runtime and memory cost:** on full-volume DIAD `k11-52567` (8,000 views of 2,160 × 2,560 into `2,160 × 2,560²`), analytic continuation adds no measurable time on a V100S (Fourier 31.60 s vs 33.10 s; FBP 324.40 s vs 338.40 s) and up to 5% on a Blackwell GPU (Fourier 12.60 s vs 12.00 s; FBP 55.80 s vs 56.00 s). On smaller truncated cone FDK volumes, continuation adds 0.17–0.76 s (about 32–37% of a sub-2 s solve).
+  - For iterative methods, the coarse exterior fit runs on a downsampled lattice capped at 128 detector columns and rows (binned further if needed to fit free GPU memory) and allocates one private copy of the projections; auxiliary CuPy scratch is freed before the fine solve begins. TomoJAX caches the coarse fit in memory for the session and reuses it on later solves of the same pixels and geometry. After preparation, CGLS, SIRT, FISTA, and SPDHG iterations run at the same speed as `exterior="zero"`, while MLEM includes the additive estimate in each Poisson update. See [truncated-scan measurements](measurements.md#automatic-corrections) and [known limitations](known-limitations.md#reconstruction-and-regularization).
 
 ### Expert settings
 
@@ -284,14 +295,18 @@ recon = tj.reconstruct(scan, "fista", config=FISTAConfig(regularizer="huber_tv",
 Direct keywords (such as `iterations=100`) override fields of the same name in `config`.
 
 - **Per-view contrast in iterative solvers:** in `CGLSConfig`, `FISTAConfig`, or `SPDHGConfig`, `data_term="per_view_contrast"` profiles out one constant offset per detector view (leaving the absolute background level undetermined).
-- **FISTA and SPDHG TV weight and stopping:** With `tv_weight=None` and `tolerance=None` (the defaults), FISTA estimates detector noise and linear interpolation error from the projections, propagates that scale through the backprojector to set the TV weight, and stops once the proximal gradient reaches the estimated noise level or at `iterations=200`. Check `recon.info` (or the saved record, or the closing line of `tomojax reconstruct`) for `resolved_tv_weight` (dimensionless), `effective_tv_weight` (dimensional), `noise_score_rms`, `effective_iterations`, `early_stop`, and `termination` (`"noise_score"`, `"objective_tolerance"`, or `"iteration_limit"`). Pass `tv_weight` explicitly (positive to fix the weight, `0` to disable TV) to bypass automatic noise-score calibration and run to `iterations`; pass `FISTAConfig(tolerance=0)` to run an automatic weight for the full budget, or set `iterations` to change the cap. On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term="absolute"`, default automatic FISTA calibrates noise on native detector neighborhoods from a fixed sample across the acquisition and solves shared overlapping 32-plane bands so `slices=` trials match the whole volume (on dense scans, resident bands reuse full-data gradients across rotating angle groups between full-view checks, reported in `loss_full_view_interval`, and record each band in `slab_stopping`); an explicit `tv_weight` with fixed iterations (`tolerance` omitted or `0`, or `patience=0`) also calibrates from a fixed acquisition-wide sample and solves only the selected span plus its TV neighbors ([stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs)). SPDHG uses the same isolated-voxel noise calibration when `tv_weight=None` (reporting `resolved_tv_weight` and `effective_tv_weight`), with its default update count scaling as `ceil(600 × √B)` for `B` view blocks (`views_per_block=16`). Remove rings before running automatic FISTA or SPDHG, because coherent detector errors survive scalar TV calibration.
+- **FISTA and SPDHG TV weight and stopping:** With `tv_weight=None` and `tolerance=None` (the defaults), FISTA estimates detector noise and linear interpolation error from the projections, propagates that scale through the backprojector to set the TV weight, and stops once the proximal gradient reaches the estimated noise level or at `iterations=200`. The CLI closing line prints the update count, stopping reason, and automatic TV weight; `recon.info` and the saved record also include `resolved_tv_weight` (dimensionless), `effective_tv_weight` (dimensional), `noise_score_rms`, `effective_iterations`, `early_stop`, and `termination` (`"noise_score"`, `"objective_tolerance"`, or `"iteration_limit"`).
+  - Setting `iterations=N` alone changes the update ceiling while leaving automatic noise-score stopping active when `tv_weight` and `tolerance` are `None`. Pass any explicit `tolerance` (`FISTAConfig(tolerance=0)` for a fixed budget, or positive `tolerance` with positive `patience` for objective-change stopping) to disable noise-score stopping, or pass `tv_weight` explicitly (positive to fix the weight, `0` to disable TV) to bypass automatic calibration.
+  - On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term="absolute"`, default automatic FISTA calibrates noise on native detector neighborhoods from a fixed sample across the acquisition and solves shared overlapping 32-plane bands so `slices=` trials match the whole volume (on dense scans, resident bands reuse full-data gradients across rotating angle groups between full-view checks, reported in `loss_full_view_interval`, and record each band in `slab_stopping`); see [stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs).
+  - SPDHG uses the same isolated-voxel noise calibration when `tv_weight=None`, with its default update count scaling as `ceil(600 × √B)` for `B` view blocks (`views_per_block=16`). Remove rings before running automatic FISTA or SPDHG, because coherent detector errors survive scalar TV calibration.
 
 ![One region of a cathode slice from Diamond K11, reconstructed by FBP and by FISTA with its automatic TV weight, each above an enlarged part. The FBP slice is grainy; the FISTA slice keeps the particles and their edges without the grain.](images/fista-tv-weight.png)
 
 Detector row 1080 of Diamond K11 (DIAD) scan 52567: 8000 views over a half turn on 2560 pixels of 0.54 µm, corrected with `Rings()` and reconstructed by `tj.reconstruct(scan, "fbp")` and `tj.reconstruct(scan, "fista")`. FISTA chose `resolved_tv_weight` 8.2e-6 and ran to the 200-update cap. All four panels share one gray range.
 
 ```bash
-uv run python examples/gallery/fista_tv_weight.py k11-52567-row1080.nxs fista-tv-weight.png
+# Run from a source checkout with `uv sync --group examples` (Matplotlib) and the K11 row cut
+uv run --no-sync python examples/gallery/fista_tv_weight.py k11-52567-row1080.nxs fista-tv-weight.png
 ```
 
 ### Iterative solver defaults and stopping
@@ -300,8 +315,8 @@ Unregularized iterative solvers (CGLS and SIRT) fit noise and discretization err
 
 | Solver | Default stopping rule | Work cap / budget | Override for a fixed budget or plain path |
 | --- | --- | --- | --- |
-| `fista` | Proximal gradient falls below one estimated noise-score SD (`tv_weight=None`, `tolerance=None`) | Up to 200 updates | Pass `tv_weight=...`, `FISTAConfig(tolerance=0)`, or `iterations=N` |
-| `cgls` | Even and odd views solved apart, each half stopped before an update that would predict views held out from the other half worse, then averaged (when unpenalized and `tolerance=None`) | Up to 50 updates per half | Pass `iterations=N`, explicit tolerance, or `damping` / `gradient_damping` |
+| `fista` | Proximal gradient falls below one estimated noise-score SD (`tv_weight=None`, `tolerance=None`) | Up to 200 updates | Pass `FISTAConfig(tolerance=0)` (fixed budget with auto weight) or explicit `tv_weight=...`; `iterations=N` sets the cap |
+| `cgls` | Even and odd views solved apart, each half stopped before an update that would predict views held out from the other half worse, then averaged (when unpenalized, ≥ 2 views, and `tolerance=None`) | Up to 50 updates per half | Pass `iterations=N`, explicit `tolerance`, or nonzero `damping` / `gradient_damping` |
 | `sirt` (full data, `subsets=1`) | Projection residual RMS falls below estimated detector noise plus sampling error, with FISTA momentum enabled unless `relaxation` is set above 1 | Up to 50 sweeps | Pass `iterations=N` (plain sweeps; add `SIRTConfig(acceleration=True)` for momentum) or `SIRTConfig(acceleration=False)` for plain automatic SIRT |
 | `sirt` (`subsets > 1`), `mlem` | Fixed sweep budget (no momentum) | 50 sweeps | Pass `iterations=N` |
 | `spdhg` | Block budget scales with view count | ceil(600 × √B) updates for B blocks | Pass `iterations=N` |
@@ -314,7 +329,10 @@ Check `recon.info`, the saved record, or the closing line of `tomojax reconstruc
 
 SIRT's discrepancy test measures RMS over detector samples. Different spatial frequencies converge at different updates, so reaching this RMS does not imply that every feature has recovered its full contrast.
 
-On real scans, motion, scatter, calibration bias, and correlated detector errors often keep the projection residual above the local noise-and-sampling estimate past 50 updates, so `termination="iteration_limit"` is common. That result means the cap ended the solve without detecting the scan's noise floor. Inspect the slices, pass an explicit `iterations=` if structure is still under-resolved, or switch to `fista` when noise needs explicit TV regularization. To replay an automatic run identically, pass `iterations=recon.info["effective_iterations"]` for CGLS, and pass both `iterations` and `acceleration` from `recon.info` for SIRT.
+On real scans, motion, scatter, calibration bias, and correlated detector errors often keep the projection residual above the local noise-and-sampling estimate past 50 updates, so `termination="iteration_limit"` is common for SIRT. Inspect the slices, pass an explicit `iterations=` if structure is still under-resolved, or switch to `fista` when noise needs explicit TV regularization. Note two replay caveats:
+
+- For **CGLS**, automatic stopping averages two separate even/odd half-view solves, whereas passing `iterations=N` runs a single all-view solve and produces a different volume; omit `iterations` to repeat automatic split-half stopping.
+- For **SIRT**, passing `config=SIRTConfig(iterations=recon.info["effective_iterations"], acceleration=recon.info["acceleration"])` replays a coupled solve identically; on independent axial slabs, `effective_iterations` is the maximum across slabs, so a single global budget advances slabs that stopped earlier (`slab_stopping` records each slab's count).
 
 ### Export
 
@@ -338,7 +356,7 @@ tomojax inspect corrected.nxs --preview-dir sweep --centers -20:20:2
 tomojax correct corrected.nxs -o centered.nxs --detector-center U V
 ```
 
-`sweep/center_sweep.png` shows every candidate side by side with the recorded center outlined, and `inspect` prints the `U` value to pass to `--detector-center` for each candidate. In Python, `tomojax.interactive.center_sweep(scan, "z", scan.grid.nz // 2, (-4, -2, 0, 2, 4))` returns the same stack of planes directly without writing intermediate volumes.
+`sweep/center_sweep.png` shows every candidate side by side (outlining the recorded center when it appears in the swept values, and labeling `not swept` otherwise), and `inspect` prints a table of candidate `U` values alongside the `tomojax correct --detector-center U V` command template carrying the recorded `V`. The CLI sweep always reconstructs with FBP, whereas Python's `tomojax.interactive.center_sweep(scan, "z", scan.grid.nz // 2, (-4, -2, 0, 2, 4))` defaults to `method="auto"` (pass `method="fbp"` to match the CLI) and returns the stack of planes directly without writing intermediate volumes.
 
 ### Next steps
 

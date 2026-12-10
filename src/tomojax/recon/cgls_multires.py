@@ -112,8 +112,10 @@ def cgls_multires(
     config : CGLSConfig or None, optional
         Solver settings. None uses CGLSConfig defaults.
     det_grid : tuple of array-like or None, optional
-        Explicit detector-coordinate arrays ``(u, v)``, each of shape ``(nv, nu)``.
-        None uses the canonical detector grid.
+        Explicit detector-coordinate vectors ``(u, v)``, each of shape
+        ``(nv * nu,)`` with ``u`` varying fastest (as returned by
+        ``detector_grid_from_calibration``). None uses the canonical detector
+        grid.
 
     Returns
     -------

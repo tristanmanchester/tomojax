@@ -76,8 +76,6 @@ Core contracts are covered through focused subsystem tests rather than a single
 core-only suite:
 
 - `tests/test_geometry_math.py` covers geometry math helpers.
-- `tests/test_cuda_kernel_sources.py` covers optional CUDA kernel contracts
-  and resolver import behavior.
 - `tests/test_numerical_engines.py` and `tests/test_recon_workflows.py` cover
   projector behavior through forward and reconstruction workflows.
 - `tests/test_product_surface.py` checks the public root import surface.

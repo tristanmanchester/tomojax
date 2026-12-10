@@ -231,13 +231,23 @@ class Inspection(InspectionReport):
 
     Attributes
     ----------
+    angles : dict
+        Rotation-angle summary (count, range, units, and source path).
+    projection : dict
+        Projection-stack shape, dtype, dataset path, and sampling summary
+        (detector pitch and center live under ``detector_metadata``).
+    flats_darks : dict
+        Flat-field and dark-field frame counts and ``image_key`` source path.
+    memory_estimates : dict
+        Aggregate working-set memory estimates per reconstruction mode.
     record : dict or None
         Embedded metadata for a saved object or interchange export.
     contents : dict
         Registered members keyed by name, with their sample shape, type and axes.
     loading : dict or None
-        What loading the file as a scan reads (:class:`LoadingReport`); None when
-        the file holds no projections.
+        What loading the file as a scan reads (including ``length_unit``,
+        ``center``, ``geometry``, ``frame_records``, and full-turn/FleX-ray
+        metadata); None when the file holds no projections.
     checkpoint : dict or None
         For a checkpoint directory (``checkpoint=`` of a stopped run), what it
         holds: the run (operation, method, settings, input file, version), how it

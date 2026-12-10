@@ -7,7 +7,7 @@ TomoJAX corrects raw scans on demand as detector rows or view batches are read, 
 - Run `reconstruct` or `align` with `dry_run=true`. The plan reports the method, grid and memory placement, so you can see whether the volume will stay on the GPU or go to host slabs.
 - `status` shows device memory, live handles and their sizes. Close handles you no longer need with `control` and `action="close"`.
 - Large host arrays spill to `TMPDIR`. On Linux machines where `/tmp` is RAM-backed, a full synchrotron scan can fill it; ask the user for a fast local disk and start the server with `TMPDIR` pointing there.
-- Reduce the work when the question allows: `binning` in `correct`, `edit_scan` to select views or crop rows, or a `preview` slice instead of a full volume.
+- Reduce the work when the question allows: `binning` in `correct` (raw frames only; on a scan of line integrals, use `edit_scan` with `bin`), `edit_scan` to select views or crop rows, or a `preview` slice instead of a full volume.
 
 ## Volumes larger than memory
 
@@ -25,7 +25,7 @@ In a view-shared iterative solve, each GPU holds a full copy of the volume and i
 
 ## Clusters and checkpointing
 
-On a cluster managed by Slurm, either connect Studio or `tomojax mcp --connection NAME` using a `jobs = "slurm"` profile in `~/.config/tomojax/connections.toml` (submitting detached runs via `submit` and polling them with `jobs`), or run the CLI or Python inside a batch allocation requesting the GPUs and memory the dry-run plan reports.
+On a cluster managed by Slurm, either connect Studio or `tomojax mcp --connection NAME` using a `jobs = "slurm"` profile in `$XDG_CONFIG_HOME/tomojax/connections.toml` (falling back to `~/.config/tomojax/connections.toml`), submitting detached runs via `submit` and polling them with `jobs`, or run the CLI or Python inside a batch allocation requesting the GPUs and memory the dry-run plan reports.
 
 To survive time limits, preemption, node failures or a cancel, give `reconstruct` or `align` a `checkpoint` directory (`checkpoint=DIR` in Python, `--checkpoint DIR` on `tomojax reconstruct` and `tomojax align`). Checking a checkpoint on a raw scan fingerprints its input acquisition and correction recipe without fitting every detector row first. Detached `process` and `slurm` jobs started via `submit` or Studio assign a checkpoint directory inside the job folder automatically. The run saves at loop boundaries once 10 minutes and 20 save durations have passed (at most 5% overhead), after each finished slab, and whenever it is stopped at a boundary by a `control` cancel, Ctrl-C, or `SIGTERM` on a direct Python/CLI run. A stopped run ends with a `canceled` error whose `checkpoint` field names the directory. Calling the same tool or command again with the same arguments, on the same input, resumes from the saved state and deletes the directory on completion; a different input or setting is refused, naming what differs.
 
