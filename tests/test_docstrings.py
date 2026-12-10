@@ -80,3 +80,17 @@ def test_optional_torch_sections_without_importing_pytorch():
         assert expected == {param.name for param in doc["Parameters"]}
         if name != "__init__":
             assert doc["Returns"] and doc["Raises"]
+
+
+def test_syncing_guides_preserves_generated_api_pages(tmp_path, monkeypatch):
+    from tools import docs_sync
+
+    monkeypatch.setattr(docs_sync, "SITE", tmp_path)
+    api = tmp_path / "content" / "docs" / "api" / "tomojax.mdx"
+    api.parent.mkdir(parents=True)
+    api.write_text("# Python reference")
+    obsolete = api.parent.parent / "removed-guide.mdx"
+    obsolete.write_text("# Old guide")
+    docs_sync.main()
+    assert api.read_text() == "# Python reference"
+    assert not obsolete.exists()

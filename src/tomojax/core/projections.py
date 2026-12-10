@@ -39,6 +39,13 @@ def read_batches(
     return result
 
 
+def _axis_indices(size: int, index: AxisIndex) -> np.ndarray:
+    """Materialize only the requested interval for ordinary batch and row reads."""
+    if isinstance(index, slice):
+        return np.arange(*index.indices(size), dtype=np.intp)
+    return np.asarray(np.arange(size)[index])
+
+
 class ProjectionSource:
     """A view and row reader over float32 line integrals."""
 
@@ -86,7 +93,7 @@ class ProjectionSource:
         stop = self.shape[1] if stop is None else stop
         if not 0 <= first <= stop <= self.shape[1]:
             raise IndexError("detector rows outside the source")
-        return self.read(np.arange(len(self))[batch], first, stop)
+        return self.read(_axis_indices(len(self), batch), first, stop)
 
     def batches(
         self, size: int, *, views: slice | None = None
@@ -192,7 +199,7 @@ class ProjectionSource:
 
     def subset(self, indices: np.ndarray | slice, rows: slice, cols: slice) -> ProjectionSource:
         """A logical selection that retains its upstream fits and reads only its window."""
-        ids = np.arange(len(self))[indices]
+        ids = _axis_indices(len(self), indices)
         window = range(self.shape[1])[rows]
         width = len(range(self.shape[2])[cols])
 
@@ -200,14 +207,14 @@ class ProjectionSource:
             section = window[lower:upper]
             if section.step == 1:
                 return self.read(ids[selected], section.start, section.stop)[:, :, cols]
-            return self[ids[selected], slice(section.start, section.stop, section.step), cols]
+            return self._row_window(ids[selected], section, cols)
 
         result = self.transformed((len(ids), len(window), width), read)
         result.checkpoint_input = ("subset", self, ids, rows, cols)
         result.sampled = lambda rs, vs, gather: self.sampled(
             window.start + rs * window.step, np.unique(ids[vs]), gather
         )
-        if window.step == 1 and np.array_equal(ids, np.arange(len(self))):
+        if window.step == 1 and len(ids) == len(self) and np.array_equal(ids, np.arange(len(self))):
             result.prefetch = lambda lo, hi: self.prefetch(window.start + lo, window.start + hi)
             if device_rows := self.device_rows:
                 result.device_rows = lambda lo, hi: device_rows(
@@ -223,29 +230,38 @@ class ProjectionSource:
     def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:
         raise TypeError("corrected projections are read on demand; call scan.held() for an array")
 
+    def _row_window(self, views: AxisIndex, rows: range, cols: AxisIndex) -> np.ndarray:
+        ids = _axis_indices(len(self), views)
+        flat = ids.ravel()
+        if not rows:
+            block = np.empty((len(flat), 0, self.shape[2]), self.dtype)
+        elif abs(rows.step) == 1:
+            lo, hi = min(rows[0], rows[-1]), max(rows[0], rows[-1]) + 1
+            block = self.read(flat, lo, hi)[:, :: rows.step]
+        else:
+            block = np.concatenate([self.read(flat, row, row + 1) for row in rows], axis=1)
+        if isinstance(cols, slice):
+            return block.reshape((*ids.shape, len(rows), self.shape[2]))[..., cols]
+        # Keep the original kind of view index. NumPy pairs array indices across
+        # the intervening row slice, and a scalar view removes the view axis.
+        local: AxisIndex = slice(None)
+        if not isinstance(views, slice):
+            local = np.arange(ids.size).reshape(ids.shape) if ids.ndim else 0
+        return block[local, :, cols]
+
     def __getitem__(self, key: AxisIndex | tuple[AxisIndex, ...]) -> np.ndarray:
         """Read a batch, row window or broadcast view/row sample without coercing the stack."""
         parts = key if isinstance(key, tuple) else (key,)
-        views, rows, cols = (*parts, slice(None), slice(None))[:3]
+        if len(parts) > self.ndim:
+            raise IndexError("too many indices for a 3-dimensional projection source")
+        views, rows, cols = parts + (slice(None),) * (self.ndim - len(parts))
         if isinstance(rows, slice):
-            indices = np.arange(len(self))[views]
-            interval = range(self.shape[1])[rows]
-            if abs(interval.step) != 1 and len(interval):
-                return np.stack([self[views, row, :] for row in interval], axis=-2)[..., cols]
-            if not len(interval):
-                data = np.empty((*np.shape(indices), 0, self.shape[2]), self.dtype)
-            else:
-                lo, hi = min(interval[0], interval[-1]), max(interval[0], interval[-1]) + 1
-                block = self.read(np.asarray(indices).ravel(), lo, hi)
-                data = block.reshape((*np.shape(indices), hi - lo, self.shape[2]))
-                if interval.step != 1:
-                    data = data[..., np.asarray(interval) - lo, :]
-            return data[..., cols]
+            return self._row_window(views, range(self.shape[1])[rows], cols)
 
         # Advanced indices occur in focus/turn estimators, Fourier interpolation and
         # joint noise samples. Group by native row to avoid reading the gaps between them.
-        vi: NDArray[np.int64] = np.asarray(np.arange(len(self))[views], dtype=np.int64)
-        ri: NDArray[np.int64] = np.asarray(np.arange(self.shape[1])[rows], dtype=np.int64)
+        vi: NDArray[np.int64] = _axis_indices(len(self), views)
+        ri: NDArray[np.int64] = _axis_indices(self.shape[1], rows)
         if isinstance(views, slice):
             vi = vi.reshape(
                 (-1,) + (1,) * max(ri.ndim, 0 if isinstance(cols, slice) else np.ndim(cols))

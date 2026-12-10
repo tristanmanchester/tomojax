@@ -15,7 +15,7 @@ from dataclasses import fields
 from functools import partial
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict, cast, get_args
+from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
@@ -231,14 +231,6 @@ def _settings(*, method: str | None = None) -> dict[str, object]:
     return out
 
 
-class _MethodOptions(TypedDict, total=False):
-    filter: Filter | None
-    iterations: int | None
-    tv_weight: float | None
-    nonnegative: bool | None
-    seed: int | None
-
-
 class _Args(argparse.Namespace):
     """The command's arguments."""
 
@@ -264,16 +256,6 @@ class _Args(argparse.Namespace):
     dry_run: bool
     progress: str
     watch_dir: str | None
-
-    def settings(self) -> _MethodOptions:
-        """The CLI's method-specific arguments, with None for unset options."""
-        return {
-            "filter": self.filter,
-            "iterations": self.iterations,
-            "tv_weight": self.tv_weight,
-            "nonnegative": self.nonnegative,
-            "seed": self.seed,
-        }
 
     def validate(
         self,
@@ -301,21 +283,25 @@ class _Args(argparse.Namespace):
         """
         from tomojax.recon.api import method_config
 
-        options = {name: value for name, value in self.settings().items() if value is not None}
+        options: dict[str, object] = {}
+        for key in ("filter", "iterations", "tv_weight", "nonnegative", "seed"):
+            if (value := getattr(self, key)) is not None:
+                options[key] = value
         if self.method == "auto":
             warm_start_key = [] if self.warm_start is None else ["warm_start"]
-            method_specific = sorted([*settings, *options, *warm_start_key])
+            method_specific = sorted({*settings, *options, *warm_start_key})
             if method_specific:
                 raise ValueError(
                     f"method 'auto' does not take method-specific options "
                     f"({', '.join(method_specific)}); pass an explicit --method"
                 )
             return None
-        # The parser checks these dynamic keys against the solver fields before this call.
-        expert = cast("Mapping[str, Any]", settings)
-        config = method_config(self.method, config=None, warm_start=self.warm_start, **expert)
-        _ = method_config(self.method, config=config, **cast("_MethodOptions", options))
-        return config
+        base = (
+            method_config(self.method, config=None, warm_start=self.warm_start, **settings)
+            if settings
+            else None
+        )
+        return method_config(self.method, config=base, warm_start=self.warm_start, **options)
 
 
 def _resolved_settings(
@@ -409,8 +395,8 @@ def _run(
     progress.check_canceled()
     if not args.dry_run:
         check_paths(parser, outputs=[args.out, args.preview], force=args.force)
-    if watch is not None:
-        watch.check_destinations()
+        if watch is not None:
+            watch.check_destinations(args.out, args.preview)
     work = partial(_solve, args, metadata, config, watch, scan, planes)
     return checkpointed(None if args.dry_run else args.checkpoint, work)
 
@@ -440,7 +426,6 @@ def _solve(
         config=config,
         metadata_only=bool(args.dry_run),
         warm_start=args.warm_start,
-        **args.settings(),
     )
     if args.dry_run:
         return dry_run(args.progress, args.data, plan_product(scan, work), scan, work)

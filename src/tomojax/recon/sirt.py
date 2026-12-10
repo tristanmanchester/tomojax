@@ -181,6 +181,10 @@ class SIRTConfig:
             )
         lower = -np.inf if self.lower_bound is None else float(self.lower_bound)
         upper = np.inf if self.upper_bound is None else float(self.upper_bound)
+        if math.isnan(lower) or lower == math.inf:
+            raise InvalidParameter("lower_bound", "sirt: lower_bound excludes finite voxel values")
+        if math.isnan(upper) or upper == -math.inf:
+            raise InvalidParameter("upper_bound", "sirt: upper_bound excludes finite voxel values")
         if lower > upper:
             raise InvalidParameter("lower_bound", "sirt: lower_bound must not exceed upper_bound")
 

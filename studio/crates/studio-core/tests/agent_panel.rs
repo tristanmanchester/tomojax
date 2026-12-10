@@ -76,6 +76,7 @@ while True:
         if text == "wait":
             stop = read()
             assert stop["method"] == "turn/interrupt" and stop["params"]["turnId"] == "turn-1", stop
+            open(log + ".interrupted", "w").close()
             say({"id": stop["id"], "result": {}})
             say({"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "interrupted", "error": {"message": "Stopped."}}}})
             continue
@@ -268,22 +269,24 @@ fn codex_declines_commands_in_a_read_only_sandbox_and_reports_a_turn_whole() {
     assert_eq!(thread["method"], "thread/resume");
 
     let mut stopped = panel::start(Agent::Codex, &launch(home.path(), program, None)).unwrap();
-    stopped.send("wait").unwrap();
+    // Wait until the thread exists, then stop after sending turn/start but before
+    // polling its reply. The live process must receive an interrupt for this turn.
     let until = Instant::now() + Duration::from_secs(10);
-    let mut seen = vec![];
-    // Stop needs the turn's id, which arrives with its start.
-    while !seen.iter().any(|e| matches!(e, Event::Session(_))) {
+    while !stopped
+        .events()
+        .iter()
+        .any(|e| matches!(e, Event::Session(_)))
+    {
         assert!(Instant::now() < until);
-        seen.extend(stopped.events());
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::yield_now();
     }
-    std::thread::sleep(Duration::from_millis(100));
-    stopped.events();
+    stopped.send("wait").unwrap();
     stopped.interrupt().unwrap();
     assert!(matches!(
         turn(&mut stopped).last(),
         Some(Event::TurnEnd { error: Some(_), .. })
     ));
+    assert!(home.path().join("codex-thread.json.interrupted").exists());
 }
 
 #[test]
@@ -319,4 +322,57 @@ fn a_conversation_that_cannot_be_moved_aside_is_left_as_it_is() {
     assert!(error.contains("reopen the project"), "{error}");
     assert!(saved.is_err());
     assert_eq!(std::fs::read(&file).unwrap(), b"not json");
+}
+
+#[test]
+fn a_tool_cannot_still_be_running_after_its_client_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conversation = Conversation::default();
+    conversation.take(
+        Event::ToolCall {
+            id: "read".into(),
+            name: "inspect".into(),
+            input: Value::Null,
+        },
+        dir.path(),
+    );
+    conversation.save(dir.path()).unwrap();
+    let reopened = Conversation::load(dir.path()).unwrap();
+    conversation.take(Event::Failed("Agent stopped".into()), dir.path());
+    for record in [reopened, conversation] {
+        assert!(matches!(
+            record.items[0],
+            Item::Tool {
+                status: ToolStatus::Failed,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn a_tool_picture_write_failure_is_kept_with_the_result() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("pictures"), "occupied").unwrap();
+    let mut record = Conversation::default();
+    record.take(
+        Event::ToolCall {
+            id: "id".into(),
+            name: "picture".into(),
+            input: Value::Null,
+        },
+        dir.path(),
+    );
+    record.take(
+        Event::ToolResult {
+            id: "id".into(),
+            text: "slice".into(),
+            images: vec![vec![42]],
+            error: false,
+        },
+        dir.path(),
+    );
+    record.save(dir.path()).unwrap();
+    assert!(matches!(&Conversation::load(dir.path()).unwrap().items[..],
+        [Item::Tool {status: ToolStatus::Done, result, images, ..}, Item::Note { text }] if result == "slice" && images.is_empty() && text.contains("picture")));
 }

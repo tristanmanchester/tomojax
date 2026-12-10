@@ -16,6 +16,7 @@ on:
       - "src/tomojax/**"
       - "tools/docs_sync.py"
       - "tools/docs_api.py"
+      - "tools/check_docstrings.py"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 

@@ -148,3 +148,36 @@ def test_json_with_a_watch_directory_writes_images_and_the_same_stream(tmp_path,
     assert not any(kind == "preview" for kind, _, _ in streams[1])
     assert list((tmp_path / "watch").glob("slice_*.png"))
     assert h5py.is_hdf5(tmp_path / "watched" / "r.nxs")
+
+
+def test_unwritable_watch_reports_only_failure(tmp_path, scan, capsys):
+    watch = tmp_path / "watch"
+    (watch / "slice_z.png").mkdir(parents=True)
+    args = ["reconstruct", str(scan), "-o", str(tmp_path / "r.nxs"), "--method", "cgls"]
+    assert main([*args, "--iterations", "3", "--watch-dir", str(watch), "--progress", "json"]) == 1
+    events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
+    assert [event for event in events if event in {"result", "error"}] == ["error"]
+
+
+def test_named_preview_and_watch_cannot_write_the_same_image(tmp_path, scan, capsys):
+    watch = tmp_path / "watch"
+    output = tmp_path / "recon.nxs"
+    args = [
+        "reconstruct",
+        str(scan),
+        "-o",
+        str(output),
+        "--preview",
+        str(watch / "slice_z.png"),
+        "--watch-dir",
+        str(watch),
+        "--method",
+        "cgls",
+        "--iterations",
+        "3",
+        "--progress",
+        "json",
+    ]
+    assert main(args) != 0
+    assert "duplicate output" in capsys.readouterr().out
+    assert not output.exists()

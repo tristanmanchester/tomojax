@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Indexing on-demand projections pairs detector columns with the requested views just as it does on a held scan, including reversed row selections.
+- SIRT rejects bounds that exclude finite voxel values. Enabling `nonnegative` preserves a stricter lower bound on SIRT, FISTA and SPDHG.
+- A CLI preview-write failure produces one terminal JSON error. A named preview and a watch image must have separate destinations.
+- Studio delivers Stop even while Codex is starting a turn. It marks unfinished tool calls as failed when their agent stops or the project reopens. It records picture-write errors in the conversation.
+
 - Independent axial SIRT and MLEM now spill host-slab output to a temporary file above half of available host RAM. Parallel and laminography FBP now use host slabs for rolled detectors when the output exceeds 40% of free device memory. Cone MLEM reports host-slab placement under `info["host_slabs"]`, replacing `info["host_volume"]`.
 
 ## 1.0.0rc20 (2026-12-08)

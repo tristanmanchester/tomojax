@@ -175,12 +175,10 @@ pub(super) fn private_file(path: &Path, text: &str) -> Result<(), String> {
 pub(super) fn content(items: &Value) -> (String, Vec<Vec<u8>>) {
     let mut text = vec![];
     let mut images = vec![];
-    let list = match items {
-        Value::Array(list) => list.clone(),
-        Value::String(s) => vec![serde_json::json!({"type": "text", "text": s})],
-        _ => vec![],
-    };
-    for item in list {
+    if let Some(text) = items.as_str() {
+        return (text.to_owned(), images);
+    }
+    for item in items.as_array().into_iter().flatten() {
         match item["type"].as_str() {
             Some("text") => text.push(item["text"].as_str().unwrap_or_default().to_owned()),
             Some("image") => {
@@ -255,8 +253,11 @@ impl Conversation {
         let cause = match std::fs::read(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => e.to_string(),
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(conversation) => return Ok(conversation),
+            Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
+                Ok(mut conversation) => {
+                    conversation.finish_pending_tools();
+                    return Ok(conversation);
+                }
                 Err(e) => e.to_string(),
             },
         };
@@ -294,15 +295,23 @@ impl Conversation {
         crate::write_atomically(&dir.join(FILE), &bytes).map_err(|e| e.to_string())
     }
 
-    /// Take in an event: a new entry, or a tool row brought up to date. Pictures are
-    /// written beside the conversation, named by the tool call. Returns the new session id
-    /// when the event carried one.
-    pub fn take(&mut self, event: Event, dir: &Path) -> Option<String> {
-        match event {
-            Event::Session(id) => {
-                self.session = Some(id.clone());
-                return Some(id);
+    fn finish_pending_tools(&mut self) {
+        for item in &mut self.items {
+            if let Item::Tool {
+                status: status @ ToolStatus::Running,
+                ..
+            } = item
+            {
+                *status = ToolStatus::Failed;
             }
+        }
+    }
+
+    /// Take in an event: a new entry, or a tool row brought up to date. Pictures are
+    /// written beside the conversation and referenced by its tool row.
+    pub fn take(&mut self, event: Event, dir: &Path) {
+        match event {
+            Event::Session(id) => self.session = Some(id),
             Event::Message(text) => self.items.push(Item::Agent { text }),
             Event::ToolCall { id, name, input } => self.items.push(Item::Tool {
                 id,
@@ -315,19 +324,9 @@ impl Conversation {
             Event::ToolResult {
                 id,
                 text,
-                images,
+                images: pictures,
                 error,
             } => {
-                let files: Vec<String> = images
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(n, bytes)| {
-                        let name = format!("{}-{n}.png", file_safe(&id));
-                        std::fs::create_dir_all(dir.join("pictures")).ok()?;
-                        std::fs::write(dir.join("pictures").join(&name), bytes).ok()?;
-                        Some(name)
-                    })
-                    .collect();
                 let declined = text.contains(DECLINED);
                 if let Some(Item::Tool {
                     status,
@@ -346,7 +345,20 @@ impl Conversation {
                         (false, false) => ToolStatus::Done,
                     };
                     *result = text;
-                    *images = files;
+                    images.clear();
+                    let folder = dir.join("pictures");
+                    for bytes in pictures {
+                        let name = format!("{}.png", uuid());
+                        if let Err(error) = std::fs::create_dir_all(&folder)
+                            .and_then(|()| crate::write_atomically(&folder.join(&name), &bytes))
+                        {
+                            self.items.push(Item::Note {
+                                text: format!("Studio could not save the tool's picture: {error}"),
+                            });
+                            break;
+                        }
+                        images.push(name);
+                    }
                 }
             }
             Event::Refused(what) => self.items.push(Item::Note {
@@ -359,21 +371,16 @@ impl Conversation {
             } => {
                 self.cost_usd += cost_usd.unwrap_or(0.);
                 self.tokens += tokens.unwrap_or(0);
-                // Tool rows still running when a turn ends were stopped with it.
-                for item in &mut self.items {
-                    if let Item::Tool { status, .. } = item
-                        && *status == ToolStatus::Running
-                    {
-                        *status = ToolStatus::Failed;
-                    }
-                }
+                self.finish_pending_tools();
                 if let Some(error) = error {
                     self.items.push(Item::Note { text: error });
                 }
             }
-            Event::Failed(error) => self.items.push(Item::Note { text: error }),
+            Event::Failed(error) => {
+                self.finish_pending_tools();
+                self.items.push(Item::Note { text: error });
+            }
         }
-        None
     }
 }
 
@@ -381,12 +388,6 @@ impl Conversation {
 pub const DECLINED: &str = "The person declined this action.";
 
 const FILE: &str = "conversation.json";
-
-fn file_safe(id: &str) -> String {
-    id.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
 
 /// A random version 4 UUID, for a conversation id Studio chooses.
 pub(super) fn uuid() -> String {

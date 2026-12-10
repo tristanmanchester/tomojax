@@ -279,3 +279,22 @@ def test_iterative_axial_slabs_bound_the_warm_initializer(monkeypatch, method):
     assert actual.info["host_slabs"]
     assert isinstance(actual.volume, np.ndarray)
     np.testing.assert_allclose(actual.volume, expected, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("method", ["fista", "sirt", "spdhg"])
+def test_nonnegative_preserves_an_explicit_stricter_bound(method):
+    assert api.method_config(method, nonnegative=True, lower_bound=1.5).lower_bound == 1.5
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("lower_bound", np.nan),
+        ("upper_bound", np.nan),
+        ("lower_bound", np.inf),
+        ("upper_bound", -np.inf),
+    ],
+)
+def test_sirt_rejects_bounds_that_cannot_produce_finite_voxels(field, value):
+    with pytest.raises(ValueError, match=field):
+        api.method_config("sirt", **{field: value})

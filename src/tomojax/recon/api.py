@@ -92,7 +92,8 @@ def method_config(
     :class:`tomojax.recon.MLEMConfig` and ``fourier``
     :class:`tomojax.recon.FourierConfig`. Each setting
     replaces the field of its name, as :func:`dataclasses.replace` does (plus
-    ``nonnegative`` on ``fista``, which translates to ``lower_bound``). A config
+    ``nonnegative`` on FISTA, SPDHG and SIRT, which raises the lower bound to
+    at least zero when enabled). A config
     of another class, or a setting its class has no field for, raises
     :class:`ValueError` naming the valid ones; so does ``warm_start`` for the
     direct methods (fbp, fourier), which start from nothing.
@@ -152,13 +153,11 @@ def method_config(
                 "nonnegative", f"method {method!r} does not take nonnegative ({detail})"
             )
         if nonnegative is not None:
-            current = (
-                None
-                if config is None
-                else cast("float | None", getattr(config, "lower_bound", None))
-            )
+            current = resolved_settings.get("lower_bound", getattr(config, "lower_bound", None))
             if nonnegative:
-                resolved_settings["lower_bound"] = 0.0 if current is None else max(0.0, current)
+                resolved_settings["lower_bound"] = (
+                    0.0 if current is None else max(cast("float", current), 0.0)
+                )
             elif "lower_bound" not in resolved_settings and current == 0.0:
                 resolved_settings["lower_bound"] = None
     names = sorted(item.name for item in fields(kind) if item.init)

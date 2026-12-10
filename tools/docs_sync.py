@@ -230,7 +230,7 @@ def _routes() -> dict[str, str]:
     }
 
 
-def _escape(text: str) -> str:
+def escape_mdx(text: str) -> str:
     """Escape the characters MDX would read as JSX, outside code spans."""
     out: list[str] = []
     last = 0
@@ -309,7 +309,7 @@ def convert(
         elif heading is None and line.startswith("# "):
             heading = line[2:].strip()
         else:
-            body.append(_escape(_rewrite(line, source, routes, images)))
+            body.append(escape_mdx(_rewrite(line, source, routes, images)))
     front = {
         "title": title or heading or Path(source).stem,
         "description": description,
@@ -343,9 +343,11 @@ def main() -> None:
     """Write the guides, the sidebar and the images into the site."""
     content = SITE / "content" / "docs"
     public_images = SITE / "public" / "images"
-    for generated in (content, public_images):
-        shutil.rmtree(generated, ignore_errors=True)
-        generated.mkdir(parents=True)
+    content.mkdir(parents=True, exist_ok=True)
+    for guide in content.glob("*.mdx"):
+        guide.unlink()
+    shutil.rmtree(public_images, ignore_errors=True)
+    public_images.mkdir(parents=True)
 
     routes, images, sidebar = _routes(), set[str](), list[str]()
     for section, pages in SECTIONS:

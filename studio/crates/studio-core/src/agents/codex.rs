@@ -27,7 +27,7 @@ pub(super) fn start(launch: &Launch) -> Result<Box<dyn Client>, String> {
         next: 0,
         asked: HashMap::new(),
         thread: None,
-        turn: None,
+        turn: Turn::Idle,
         waiting: vec![],
         pending: vec![],
         tokens: None,
@@ -65,12 +65,19 @@ fn thread_params(launch: &Launch) -> Value {
     })
 }
 
+enum Turn {
+    Idle,
+    Starting { request: u64, stop_requested: bool },
+    Running(String),
+    Stopping,
+}
+
 struct Codex {
     lines: Lines,
     next: u64,
     asked: HashMap<u64, Asked>,
     thread: Option<String>,
-    turn: Option<String>,
+    turn: Turn,
     /// Messages sent before the thread was ready.
     waiting: Vec<String>,
     /// Events Studio itself has to report, such as a stop before the turn began.
@@ -86,11 +93,18 @@ struct Codex {
 impl Client for Codex {
     fn send(&mut self, text: &str) -> Result<(), String> {
         match self.thread.clone() {
-            Some(thread) => self.request(
-                "turn/start",
-                json!({"threadId": thread, "input": [{"type": "text", "text": text}]}),
-                Asked::Turn,
-            ),
+            Some(thread) => {
+                self.request(
+                    "turn/start",
+                    json!({"threadId": thread, "input": [{"type": "text", "text": text}]}),
+                    Asked::Turn,
+                )?;
+                self.turn = Turn::Starting {
+                    request: self.next,
+                    stop_requested: false,
+                };
+                Ok(())
+            }
             None => {
                 self.waiting.push(text.to_owned());
                 Ok(())
@@ -99,14 +113,19 @@ impl Client for Codex {
     }
 
     fn interrupt(&mut self) -> Result<(), String> {
-        match (self.thread.clone(), self.turn.clone()) {
-            (Some(thread), Some(turn)) => self.request(
-                "turn/interrupt",
-                json!({"threadId": thread, "turnId": turn}),
-                Asked::Other,
-            ),
-            // Not started yet: what was waiting is dropped, and the turn ends here.
-            _ => {
+        match &mut self.turn {
+            Turn::Starting { stop_requested, .. } => {
+                *stop_requested = true;
+                Ok(())
+            }
+            Turn::Running(id) => {
+                let params = json!({"threadId": self.thread, "turnId": id});
+                self.request("turn/interrupt", params, Asked::Other)?;
+                self.turn = Turn::Stopping;
+                Ok(())
+            }
+            Turn::Stopping => Ok(()),
+            Turn::Idle => {
                 self.waiting.clear();
                 self.pending.push(Event::TurnEnd {
                     cost_usd: None,
@@ -150,10 +169,7 @@ impl Codex {
             (_, Some(method)) if message.get("id").is_some() => {
                 self.refuse(method, message, events)
             }
-            (None, Some(method)) => {
-                self.notified(method, &message["params"], events);
-                Ok(())
-            }
+            (None, Some(method)) => self.notified(method, &message["params"], events),
             _ => Ok(()),
         }
     }
@@ -196,7 +212,9 @@ impl Codex {
                 Ok(())
             }
             Some(Asked::Turn) => {
-                self.turn = result["turn"]["id"].as_str().map(str::to_owned);
+                if matches!(self.turn, Turn::Starting {request, ..} if request == id) {
+                    self.turn_started(&result["turn"])?;
+                }
                 Ok(())
             }
             Some(Asked::Other) | None => Ok(()),
@@ -246,11 +264,27 @@ impl Codex {
             .write(&json!({"id": message["id"], "result": answer}))
     }
 
-    fn notified(&mut self, method: &str, params: &Value, events: &mut Vec<Event>) {
+    fn turn_started(&mut self, turn: &Value) -> Result<(), String> {
+        if let Turn::Starting { stop_requested, .. } = self.turn {
+            let id = turn["id"].as_str().ok_or("Codex started no turn")?;
+            self.turn = Turn::Running(id.to_owned());
+            if stop_requested {
+                self.interrupt()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn notified(
+        &mut self,
+        method: &str,
+        params: &Value,
+        events: &mut Vec<Event>,
+    ) -> Result<(), String> {
         let item = &params["item"];
         match (method, item["type"].as_str()) {
             ("turn/started", _) => {
-                self.turn = params["turn"]["id"].as_str().map(str::to_owned);
+                self.turn_started(&params["turn"])?;
                 self.tokens = None;
             }
             ("item/started", Some("mcpToolCall")) => events.push(Event::ToolCall {
@@ -298,7 +332,7 @@ impl Codex {
             }
             ("turn/completed", _) => {
                 let turn = &params["turn"];
-                self.turn = None;
+                self.turn = Turn::Idle;
                 events.push(Event::TurnEnd {
                     cost_usd: None,
                     tokens: self.tokens.take(),
@@ -307,5 +341,6 @@ impl Codex {
             }
             _ => {}
         }
+        Ok(())
     }
 }

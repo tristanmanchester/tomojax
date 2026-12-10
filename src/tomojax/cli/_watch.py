@@ -15,7 +15,6 @@ import numpy as np
 
 from tomojax import progress
 from tomojax.cli import _images
-from tomojax.core.input_files import check_output
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -45,11 +44,15 @@ class WatchDirectory:
         self._error: Exception | None = None
         self._thread = Thread(target=self._write_until_stopped, name="tomojax-watch", daemon=True)
 
-    def check_destinations(self) -> None:
-        """Check all preview files before the first image or solver output is written."""
-        for kind, name in IMAGES.items():
-            if kind != "poses" or self._working:
-                check_output(self.path / name)
+    def check_destinations(self, *outputs: str | None) -> None:
+        """Reserve distinct names for the final outputs and the repeatedly rewritten previews."""
+        from tomojax.cli._options import check_destinations
+
+        paths = [Path(path) for path in outputs if path is not None]
+        paths.extend(
+            self.path / name for kind, name in IMAGES.items() if kind != "poses" or self._working
+        )
+        check_destinations(paths, force=True)
 
     def observe(self, event: progress.Event) -> None:
         """Track task labels and keep the newest preview; never blocks on writing."""

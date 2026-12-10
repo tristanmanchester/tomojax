@@ -26,33 +26,16 @@ from typing import Any
 import griffe
 
 if __package__:
-    from .check_docstrings import PUBLIC_DATA
+    from .check_docstrings import PUBLIC_DATA, PUBLIC_MODULES
+    from .docs_sync import escape_mdx
 else:  # python tools/docs_api.py
-    from check_docstrings import PUBLIC_DATA
+    from check_docstrings import PUBLIC_DATA, PUBLIC_MODULES
+    from docs_sync import escape_mdx
 
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB = "https://github.com/tristanmanchester/tomojax/blob/main"
 # (module, page slug); a name is documented on the first page that exports it.
-MODULES = [
-    ("tomojax", "tomojax"),
-    ("tomojax.io", "io"),
-    ("tomojax.corrections", "corrections"),
-    ("tomojax.recon", "recon"),
-    ("tomojax.alignment", "alignment"),
-    ("tomojax.geometry", "geometry"),
-    ("tomojax.forward", "forward"),
-    ("tomojax.datasets", "datasets"),
-    ("tomojax.evaluation", "evaluation"),
-    ("tomojax.progress", "progress"),
-    ("tomojax.interactive", "interactive"),
-    ("tomojax.torch", "torch"),
-    ("tomojax.recon.api", "recon-api"),
-    ("tomojax.io.api", "io-api"),
-    ("tomojax.alignment.api", "alignment-api"),
-    ("tomojax.geometry.api", "geometry-api"),
-    ("tomojax.forward.api", "forward-api"),
-    ("tomojax.corrections.api", "corrections-api"),
-]
+MODULES = [(name, name.removeprefix("tomojax.").replace(".", "-")) for name in PUBLIC_MODULES]
 # The workflow names in reading order; the rest of a module follows its __all__.
 FIRST = [
     "load",
@@ -87,21 +70,11 @@ SECTIONS = ENTRIES | {"Notes", "Warnings", "References", "See Also", "Examples",
 UNDERLINE = re.compile(r"-{3,}$")
 DOCTEST = re.compile(r"\s*#\s*doctest:.*$")
 ROLE = re.compile(r":(\w+):`(~?)([^`]+)`")
-CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 
 
 def slug(text: str) -> str:
     """Return the anchor github-slugger gives a heading."""
     return re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
-
-
-def _escape(text: str) -> str:
-    """Escape what MDX would read as JSX or expressions, outside code spans."""
-    parts, last = [], 0
-    for match in CODE_SPAN.finditer(text):
-        parts += [re.sub(r"([{}<])", r"\\\1", text[last : match.start()]), match.group(0)]
-        last = match.end()
-    return "".join([*parts, re.sub(r"([{}<])", r"\\\1", text[last:])])
 
 
 class Pages:
@@ -178,7 +151,7 @@ class Pages:
         """Convert reST inline markup to Markdown and escape it for MDX."""
         text = ROLE.sub(lambda m: self.link(m[1], m[3], context, short=bool(m[2])), text)
         text = re.sub(r"``(.+?)``", r"`\1`", text, flags=re.DOTALL)
-        return _escape(text)
+        return escape_mdx(text)
 
     def docstring(self, text: str, context: list[str]) -> str:
         """Convert a prose docstring to Markdown."""

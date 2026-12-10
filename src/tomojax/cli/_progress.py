@@ -268,10 +268,10 @@ def run_command(
             progress.watch(handler, control=token),
         ):
             result = operation()
-            if mode == "json":
-                _write_result(result, command)
-            elif isinstance(result, int):
-                return result
+        if mode == "json":
+            _write_result(result, command)
+        elif isinstance(result, int):
+            return result
     except Exception as exc:
         return _failed(exc, mode, prog)
     finally:

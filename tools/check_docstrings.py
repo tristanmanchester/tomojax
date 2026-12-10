@@ -12,25 +12,26 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
     from types import ModuleType
 
+# An export belongs to the first module in this order that exposes it.
 PUBLIC_MODULES = (
     "tomojax",
-    "tomojax.recon",
-    "tomojax.corrections",
     "tomojax.io",
+    "tomojax.corrections",
+    "tomojax.recon",
     "tomojax.alignment",
     "tomojax.geometry",
+    "tomojax.forward",
+    "tomojax.datasets",
     "tomojax.evaluation",
     "tomojax.progress",
     "tomojax.interactive",
-    "tomojax.datasets",
-    "tomojax.forward",
     "tomojax.torch",
-    "tomojax.forward.api",
-    "tomojax.corrections.api",
     "tomojax.recon.api",
     "tomojax.io.api",
     "tomojax.alignment.api",
     "tomojax.geometry.api",
+    "tomojax.forward.api",
+    "tomojax.corrections.api",
 )
 # Immutable values and typing aliases cannot own docstrings. Their reference
 # entries live here so every export is covered by either numpydoc or this prose.

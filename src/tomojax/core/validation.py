@@ -21,7 +21,7 @@ def view_indices(views: slice | Sequence[int] | np.ndarray, count: int) -> np.nd
     if isinstance(views, slice):
         if views.step is not None and views.step <= 0:
             raise ValueError("views must follow a forward slice with a positive step")
-        chosen = np.arange(count)[views]
+        chosen = np.arange(*views.indices(count), dtype=np.int64)
     else:
         chosen = np.asarray(views)
     if chosen.dtype == bool:
@@ -74,20 +74,6 @@ def _raise_shape_error(
     raise ValueError(
         f"{context}: {name} has {kind} shape; expected {expected}, "
         f"actual {_shape_text(actual)}. Likely fix: {fix}"
-    )
-
-
-def _raise_value_error(
-    context: str,
-    name: str,
-    *,
-    expected: str,
-    actual: object,
-    fix: str,
-) -> None:
-    raise ValueError(
-        f"{context}: {name} has invalid values; expected {expected}, "
-        f"actual {actual}. Likely fix: {fix}"
     )
 
 

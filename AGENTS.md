@@ -27,7 +27,7 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
 
 - Start with `just fast-check`: Ruff, ty, import contracts and
   `tests/test_architecture.py`, read-only and in parallel. `just surface-check`
-  adds the CLI and accelerator smoke checks and the surface tests.
+  exercises the CLI, accelerator smoke checks and public surface tests.
 - Run `just guardrails` after intentional API changes or ratchet decreases.
   Regenerate wire files in order with `uv run python tools/build_wire_options.py`
   then `uv run python tools/build_wire_schemas.py`; `--check` on either reports

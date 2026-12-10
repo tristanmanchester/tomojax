@@ -28,7 +28,7 @@ docs:
     uv run --no-project --with "griffe>=1.14" python tools/docs_api.py
 
 typecheck:
-    uv run --no-sync ty check
+    uv run --no-sync ty check --output-format concise
 
 lock-check:
     uv lock --check
@@ -129,15 +129,11 @@ fast-check:
 
 [private]
 [parallel]
-fast-check-cpu: format-check lint fast-typecheck imports architecture-check
+fast-check-cpu: format-check lint typecheck imports architecture-check
 
 [private]
 format-check:
     uv run --no-sync ruff format --check src tests tools examples {{benchmark_scripts}}
-
-[private]
-fast-typecheck:
-    uv run --no-sync ty check --output-format concise
 
 [private]
 architecture-check:

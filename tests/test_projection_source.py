@@ -273,3 +273,25 @@ def test_checkpoint_binds_raw_samples_and_recipe_without_fitting_detector_rows(m
     assert first != fingerprint(1000, 8, slice(2, 10))
     counts[10, 3, 7] += 1
     assert first != fingerprint(1000, 8, slice(1, 9))
+
+
+@pytest.mark.parametrize(
+    "views", [0, slice(None, None, -1), np.array([3, 0]), np.array([[3], [0]])]
+)
+@pytest.mark.parametrize("rows", [1, slice(1, 1), slice(None, None, -2), np.array([2, 0])])
+@pytest.mark.parametrize("cols", [1, slice(None, None, 2), np.array([4, 1])])
+def test_lazy_detector_indexing_matches_stored_pixels(views, rows, cols):
+    pixels = np.arange(60, dtype=np.float32).reshape(4, 3, 5)
+    source = ProjectionSource(pixels.shape, lambda ids, first, stop: pixels[ids, first:stop])
+    np.testing.assert_array_equal(source[views, rows, cols], pixels[views, rows, cols])
+
+
+def test_projection_source_rejects_an_extra_axis_and_keeps_reversed_subset():
+    pixels = np.arange(60, dtype=np.float32).reshape(4, 3, 5)
+    source = ProjectionSource(pixels.shape, lambda ids, first, stop: pixels[ids, first:stop])
+    with pytest.raises(IndexError):
+        source[:, :, :, 0]
+    reversed_rows = slice(None, None, -1)
+    np.testing.assert_array_equal(
+        source.subset(slice(None), reversed_rows, slice(None)).rows(0, 3), pixels[:, ::-1]
+    )
