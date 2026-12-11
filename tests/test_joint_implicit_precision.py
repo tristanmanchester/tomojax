@@ -37,8 +37,7 @@ def test_implicit_precision_matches_explicit_ones_in_joint_and_edge_objectives(c
             frames=frames if cone else None,
             interpolation="linear" if cone else "cubic",
         )
-        assert ops.pad_precision(None) is None
-        explicit = ops.pad_precision(np.ones((3, detector.nv, detector.nu), np.float32))
+        explicit = ops.pad_images(np.ones((3, detector.nv, detector.nu), np.float32))
         q = ops.pad_poses(rng.normal(0, 0.02, (3, ops.dofs)))
         x = jnp.asarray(rng.uniform(0.1, 1, ops.shape), jnp.float32)
         y = ops.pad_images(rng.normal(size=(3, detector.nv, detector.nu)))

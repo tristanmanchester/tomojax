@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     import jax
     import numpy.typing as npt
 
-    from tomojax.geometry import Detector, Geometry, ScanGeometry
+    from tomojax.geometry import Detector, Geometry
 
     from ._continuation import Host
 
@@ -232,46 +232,6 @@ class ChordSample:
                 lo, hi = chord.native
                 self.add(lo, read(lo, hi))
         return record_values(self.values())
-
-
-class ScanSample:
-    """Collect each globally sampled detector row once, including overlapping slab footprints."""
-
-    def __init__(self, geometry: ScanGeometry, detector: Detector) -> None:
-        distance = axis_distance(geometry, detector, continued_columns(detector.nu))
-        self.coordinates = distance.tobytes()
-        self.edge = scan_outer_edge(geometry, detector)
-        self.views, self.rows = _record_indices(len(geometry.angles), detector.nv)
-        self.statistics = np.empty((len(self.rows), 7), np.float64)
-        self.present = np.zeros(len(self.rows), bool)
-
-    def add(self, first: int, data: np.ndarray | jax.Array | ProjectionSource) -> None:
-        indices = np.flatnonzero(
-            ~self.present & (self.rows >= first) & (self.rows < first + data.shape[1])
-        )
-        if indices.size:
-            selected = self.rows[indices] - first
-            if isinstance(data, np.ndarray | ProjectionSource):
-                self.statistics[indices] = _measure(
-                    self.coordinates, edge=self.edge, host=True, by_row=True
-                )(data[self.views[:, None], selected])
-            else:
-                import jax
-
-                with jax.enable_x64(True):
-                    self.statistics[indices] = np.asarray(
-                        _measure(self.coordinates, edge=self.edge, host=False, by_row=True)(
-                            data[self.views[:, None], selected]
-                        )
-                    )
-            self.present[indices] = True
-
-    def record(self, read: Callable[[int, int], np.ndarray | jax.Array]) -> dict[str, float]:
-        """Read missing rows for a restricted grid or resumed run and reduce the complete sample."""
-        for row in self.rows[~self.present]:
-            self.add(int(row), read(int(row), int(row + 1)))
-        with np.errstate(invalid="ignore", divide="ignore"):
-            return record_values(_combine(self.statistics))
 
 
 def truncation_record(

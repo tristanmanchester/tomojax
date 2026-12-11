@@ -144,7 +144,6 @@ def test_stopping_requires_two_small_proposals_at_the_initial_damping(
     ops = SimpleNamespace(
         n=60,
         pad_images=lambda value: value,
-        pad_precision=lambda value: value,
         pad_poses=lambda value: value,
         parameters=SimpleNamespace(
             local=(), translation_columns=()

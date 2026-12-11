@@ -283,10 +283,6 @@ class Operators:
             return y
         return np.pad(y, ((0, self.padded_n - self.n), (0, 0), (0, 0)))
 
-    def pad_precision(self, precision: np.ndarray | jax.Array | None) -> np.ndarray | None:
-        """Keep uniform precision implicit; pad explicitly supplied weights."""
-        return None if precision is None else self.pad_images(precision)
-
     def batch_precision(self, precision: jax.Array | None, valid: jax.Array) -> jax.Array:
         """One batch's weights, with zero precision for padded views."""
         if precision is not None:

@@ -150,7 +150,7 @@ def _linearized(half):
     q = ops.pad_poses(c)
     y = np.asarray(ops.project(ops.coefficients(ops.nominal, q, ops.valid), x))[:10]
     y = y + rng.normal(0, 0.01, y.shape) + 0.3 * (rng.uniform(size=y.shape) < 0.1)
-    precision = ops.pad_precision(jnp.asarray(rng.uniform(0.5, 1.5, y.shape), jnp.float32))
+    precision = ops.pad_images(jnp.asarray(rng.uniform(0.5, 1.5, y.shape), jnp.float32))
     y, delta = ops.pad_images(y), 0.05
     out = js.linearize(ops, q, x, y, precision, delta)
     return ops, x, c, y, precision, delta, out, rng
@@ -323,7 +323,7 @@ def test_held_pose_trial_equals_the_projected_objective(masked):
         precision = None
         if masked:
             weights = rng.uniform(0, 2, (6, 3, 7)) * (rng.uniform(size=(6, 3, 7)) > 0.3)
-            precision = ops.pad_precision(jnp.asarray(weights, jnp.float32))
+            precision = ops.pad_images(jnp.asarray(weights, jnp.float32))
         level = js.placed_level(
             ops, prior, y, precision, lam=0.0, eps=0.0, scales=None, delta=0.05, inner=1
         )

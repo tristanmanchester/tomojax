@@ -234,11 +234,11 @@ def _memory_rows(memory: MemoryEstimatesReport) -> list[tuple[str, str]]:
 
 def _size(count: int) -> str:
     value = float(count)
-    for unit in ("B", "KiB", "MiB", "GiB"):
-        if value < 1024 or unit == "GiB":
+    for unit in ("B", "KiB", "MiB"):
+        if value < 1024:
             return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
         value /= 1024
-    return f"{value:.1f} TiB"  # pragma: no cover - the loop always returns
+    return f"{value:.1f} GiB"
 
 
 def _volume_text(volume: VolumeReport) -> str:

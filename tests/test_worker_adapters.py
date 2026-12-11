@@ -68,6 +68,24 @@ def output(reply):
     return reply["result"]
 
 
+def assert_rejected(
+    worker,
+    operation,
+    path,
+    *,
+    kind="invalid_parameter",
+    commands=("validate", "plan", "run"),
+    message=None,
+):
+    for command in commands:
+        reply = worker(command, operation=operation)
+        assert reply["type"] == "error", (command, reply)
+        error = reply["error"]
+        assert (error["kind"], error["path"]) == (kind, path), (command, reply)
+        if message is not None:
+            assert message in error["message"]
+
+
 @pytest.fixture(scope="module")
 def simulation(worker):
     return output(
@@ -149,9 +167,7 @@ def test_save_reopen_plan_edit_and_export(worker, simulation, tmp_path):
     ]:
         path = tmp_path / name
         recipe = dict(type="save", source=reopened_root, path=str(path), **options)
-        for cmd in ("validate", "run"):
-            error = worker(cmd, operation=recipe)["error"]
-            assert (error["kind"], error["path"]) == ("invalid_parameter", field)
+        assert_rejected(worker, recipe, field, commands=("validate", "run"))
         assert not path.exists() and not path.with_name(path.name + ".manifest.json").exists()
     ref = dict(type="member", handle=reopened["handle"], member="volume")
     sliced = output(worker("plane", source=ref, axis="y", index=1))["value"]["plane"]
@@ -202,10 +218,7 @@ def test_save_reopen_plan_edit_and_export(worker, simulation, tmp_path):
 )
 def test_validate_and_run_return_same_field(worker, simulation, operation, path):
     operation = dict(operation, source=simulation["value"]["scan"])
-    for command in ("validate", "run"):
-        reply = worker(command, operation=operation)
-        assert reply["type"] == "error", reply
-        assert (reply["error"]["kind"], reply["error"]["path"]) == ("invalid_parameter", path)
+    assert_rejected(worker, operation, path, commands=("validate", "run"))
 
 
 @pytest.mark.parametrize("method", ["fbp", "sirt"])
@@ -402,9 +415,7 @@ def test_flat_field_settings_are_refused_on_line_integrals(worker, simulation):
         (dict(epsilon=1e-3), "epsilon"),
     ]:
         recipe = dict(type="correct", source=source, **settings)
-        for command in ("validate", "run"):
-            failure = worker(command, operation=recipe)["error"]
-            assert (failure["kind"], failure["path"]) == ("invalid_parameter", field)
+        assert_rejected(worker, recipe, field, commands=("validate", "run"))
 
 
 def test_mask_shape_and_subsets_depend_on_the_selected_scan(worker, simulation, tmp_path):
@@ -416,9 +427,7 @@ def test_mask_shape_and_subsets_depend_on_the_selected_scan(worker, simulation, 
         (dict(type="SIRTConfig", support=dict(type="npy", path=str(path))), "config.support"),
     ]:
         recipe = dict(type="reconstruct", source=source, method="sirt", config=config)
-        for command in ("validate", "run"):
-            failure = worker(command, operation=recipe)["error"]
-            assert (failure["kind"], failure["path"]) == ("invalid_parameter", field)
+        assert_rejected(worker, recipe, field, commands=("validate", "run"))
     recipe = dict(
         type="reconstruct",
         source=source,
@@ -443,9 +452,7 @@ def test_short_cone_and_single_direction_fourier_fail_during_preflight(worker, s
         (dict(type="member", handle=selected["value"]["handle"], member="self"), "fourier"),
     ]:
         recipe = dict(type="reconstruct", method=method, source=ref)
-        for command in ("validate", "plan", "run"):
-            error = worker(command, operation=recipe)["error"]
-            assert (error["kind"], error["path"]) == ("invalid_parameter", "method")
+        assert_rejected(worker, recipe, "method")
 
 
 def test_force_preserves_an_open_source_and_its_ancestor_directory(worker, simulation, tmp_path):
@@ -658,13 +665,17 @@ def test_forced_stack_export_refuses_an_unowned_directory(worker, simulation, tm
     assert sentinel.read_text() == "original"
 
 
-def test_cone_cgls_interpolation_preflight(worker, simulation):
-    cone = output(
+@pytest.fixture(scope="module")
+def cone(worker):
+    return output(
         worker(
             "run",
             operation=dict(type="simulate", geometry="cone", size=6, n_views=12, rotation=360),
         )
     )
+
+
+def test_cone_cgls_interpolation_preflight(worker, simulation, cone):
     for scan, interpolation, accepted in (
         (cone, "cubic", False),
         (cone, "linear", True),
@@ -678,16 +689,11 @@ def test_cone_cgls_interpolation_preflight(worker, simulation):
                 type="CGLSConfig", backend="jax", interpolation=interpolation, iterations=0
             ),
         )
-        for command in ("validate", "plan", "run"):
-            reply = worker(command, operation=recipe)
-            if accepted:
-                assert reply["type"] == "result", reply
-            else:
-                assert reply["type"] == "error", reply
-                assert (reply["error"]["kind"], reply["error"]["path"]) == (
-                    "invalid_parameter",
-                    "config.interpolation",
-                )
+        if accepted:
+            for command in ("validate", "plan", "run"):
+                output(worker(command, operation=recipe))
+        else:
+            assert_rejected(worker, recipe, "config.interpolation")
 
 
 @pytest.mark.parametrize(("method", "kind"), [("cgls", "CGLSConfig"), ("fista", "FISTAConfig")])
@@ -701,60 +707,41 @@ def test_stream_device_conflict_has_the_same_field_in_preflight_and_run(
         type="reconstruct", source=simulation["value"]["scan"], method=method, config=config
     )
     (config if nested_devices else recipe)["devices"] = [device]
-    for command in ("validate", "plan", "run"):
-        reply = worker(command, operation=recipe)
-        assert reply["type"] == "error", reply
-        assert (reply["error"]["kind"], reply["error"]["path"]) == (
-            "invalid_parameter",
-            "config.stream",
-        )
+    assert_rejected(worker, recipe, "config.stream")
 
 
 @pytest.mark.parametrize(("method", "kind"), [("fbp", "FBPConfig"), ("sirt", "SIRTConfig")])
 @pytest.mark.parametrize("geometry", ["parallel", "cone"])
 def test_unavailable_cuda_backend_is_rejected_in_preflight(
-    worker, simulation, method, kind, geometry
+    worker, simulation, cone, method, kind, geometry
 ):
     if any(device["platform"] == "gpu" for device in output(worker("devices"))["devices"]):
         pytest.skip("requires CPU placement")
-    scan = (
-        simulation
-        if geometry == "parallel"
-        else output(
-            worker(
-                "run",
-                operation=dict(type="simulate", geometry="cone", size=6, n_views=12, rotation=360),
-            )
-        )
-    )
+    scan = simulation if geometry == "parallel" else cone
     recipe = dict(
         type="reconstruct",
         source=scan["value"]["scan"],
         method=method,
         config=dict(type=kind, backend="cuda"),
     )
-    for command in ("validate", "plan", "run"):
-        reply = worker(command, operation=recipe)
-        assert reply["type"] == "error", reply
-        assert (reply["error"]["kind"], reply["error"]["path"]) == (
-            "unavailable",
-            "config.backend",
-        )
+    assert_rejected(worker, recipe, "config.backend", kind="unavailable")
 
 
-def test_mlem_execution_checks_the_measurement_domain(worker, tmp_path):
-    path = tmp_path / "negative.nxs"
-    grid = tj.Grid(3, 3, 2, 1, 1, 1)
+@pytest.mark.parametrize(
+    ("method", "bad_value"),
+    [("mlem", -0.125), *[(method, np.inf) for method in ("cgls", "fista", "spdhg", "sirt")]],
+)
+def test_invalid_measurements_fail_only_at_execution(worker, tmp_path, method, bad_value):
+    path = tmp_path / "invalid.nxs"
+    grid = tj.Grid(4, 4, 2, 1, 1, 1)
     geometry = tj.ParallelGeometry(grid, tj.Detector(4, 2, 1, 1), [0, 43, 91, 137])
     measured = np.ones((4, 2, 4), np.float32)
-    measured[-1, -1, -1] = -0.125
+    measured[-1, -1, -1] = bad_value
     tj.save(path, tj.Scan(measured, geometry))
-    recipe = dict(type="reconstruct", method="mlem", source=dict(type="path", path=str(path)))
+    recipe = dict(type="reconstruct", method=method, source=dict(type="path", path=str(path)))
     for command in ("validate", "plan"):
-        assert worker(command, operation=recipe)["type"] == "result"
-    reply = worker("run", operation=recipe)
-    assert reply["type"] == "error", reply
-    assert (reply["error"]["kind"], reply["error"]["path"]) == ("invalid_parameter", "source")
+        output(worker(command, operation=recipe))
+    assert_rejected(worker, recipe, "source", commands=("run",))
 
 
 def test_spdhg_seed_is_nonnegative_in_all_commands(worker, simulation):
@@ -764,13 +751,7 @@ def test_spdhg_seed_is_nonnegative_in_all_commands(worker, simulation):
         source=simulation["value"]["scan"],
         config=dict(type="SPDHGConfig", seed=-1, iterations=1),
     )
-    for command in ("validate", "plan", "run"):
-        reply = worker(command, operation=recipe)
-        assert reply["type"] == "error", reply
-        assert (reply["error"]["kind"], reply["error"]["path"]) == (
-            "invalid_parameter",
-            "config.seed",
-        )
+    assert_rejected(worker, recipe, "config.seed")
 
 
 @pytest.mark.parametrize("bad_row", [2, 0])
@@ -802,26 +783,7 @@ def test_fourier_dry_run_rejects_complex_projection_layout(worker, tmp_path):
     path = tmp_path / "complex.nxs"
     tj.save(path, tj.Scan(np.ones((4, 2, 4), np.complex64), geometry))
     operation = dict(type="reconstruct", method="fourier", source=dict(type="path", path=str(path)))
-    for command in ("validate", "plan", "run"):
-        error = worker(command, operation=operation)["error"]
-        assert (error["kind"], error["path"]) == ("invalid_parameter", "source")
-        assert "real NumPy array" in error["message"]
-
-
-@pytest.mark.parametrize("method", ["cgls", "fista", "spdhg", "sirt"])
-def test_iterative_execution_requires_finite_measurements(worker, tmp_path, method):
-    grid = tj.Grid(4, 4, 2, 1, 1, 1)
-    geometry = tj.ParallelGeometry(grid, tj.Detector(4, 2, 1, 1), [0, 45, 90, 135])
-    measured = np.zeros((4, 2, 4), np.float32)
-    measured[2, 0, 1] = np.inf
-    path = tmp_path / "nonfinite.nxs"
-    tj.save(path, tj.Scan(measured, geometry))
-    recipe = dict(type="reconstruct", method=method, source=dict(type="path", path=str(path)))
-    for command in ("validate", "plan"):
-        assert worker(command, operation=recipe)["type"] == "result"
-    reply = worker("run", operation=recipe)
-    assert reply["type"] == "error", reply
-    assert (reply["error"]["kind"], reply["error"]["path"]) == ("invalid_parameter", "source")
+    assert_rejected(worker, operation, "source", message="real NumPy array")
 
 
 @pytest.mark.parametrize(("method", "field"), [("fbp", "method"), ("cgls", "warm_start")])
@@ -835,10 +797,7 @@ def test_full_turn_fdk_requires_axis_on_detector(worker, tmp_path, method, field
     recipe = dict(type="reconstruct", method=method, source=dict(type="path", path=str(path)))
     if method == "cgls":
         recipe["warm_start"] = True
-    for command in ("validate", "plan", "run"):
-        reply = worker(command, operation=recipe)
-        assert reply["type"] == "error", reply
-        assert (reply["error"]["kind"], reply["error"]["path"]) == ("invalid_parameter", field)
+    assert_rejected(worker, recipe, field)
 
 
 @pytest.mark.parametrize(("original", "centers", "invalid"), [(0, [0, 20], 1), (20, [0], None)])

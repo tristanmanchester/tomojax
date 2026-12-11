@@ -2,10 +2,9 @@
 
 A mark's coordinates are array indices in the source's storage order: (z, y, x) for
 volumes and (view, v, u) for projections, so the same mark lands on the same voxel in
-every plane, ROI, stride and zoom. A position may instead be a pixel in an image an
-earlier view returned, which that render's placements convert to array indices. A
-plane shows a mark when the mark reaches within ``TOLERANCE`` index units of it along
-the plane normal.
+every plane, ROI, stride and zoom. The worker converts pixels from earlier renders to
+array indices using the recorded plane placements. A plane shows a mark when the mark
+reaches within ``TOLERANCE`` index units of it along the plane normal.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from tomojax.cli.images import Panel, compose, png
 from tomojax.wire.arrays import Record
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
 TOLERANCE = 2.0
 PALETTE = {
@@ -157,45 +156,6 @@ class Placement:
     frame: Frame
     cell: Cell
     size: tuple[int, int]  # sample rows and columns
-
-    def contains(self, x: float, y: float) -> bool:
-        """Whether an image pixel falls on this plane."""
-        c = self.cell
-        return c.x <= x < c.x + self.size[1] * c.sx and c.y <= y < c.y + self.size[0] * c.sy
-
-    def located(self, x: float, y: float) -> tuple[float, ...]:
-        """Array indices of an image pixel on this plane."""
-        c = self.cell
-        return self.frame.index((y - c.y) / c.sy - 0.5, (x - c.x) / c.sx - 0.5)
-
-
-def locate(
-    marks: Sequence[AnyMark], renders: Callable[[str], Sequence[Placement]]
-) -> tuple[AnyMark, ...]:
-    """Convert pixel positions to array indices through the renders they refer to."""
-
-    def index(position: Position, field: str) -> tuple[float, ...]:
-        if not isinstance(position, PixelPosition):
-            return position
-        x, y = position.pixel
-        plane = next((p for p in renders(position.image) if p.contains(x, y)), None)
-        if plane is None:
-            raise ValueError(f"{field}: pixel ({x:g}, {y:g}) is not on a plane of {position.image}")
-        return tuple(round(v, 2) for v in plane.located(x, y))
-
-    def one(mark: AnyMark, field: str) -> AnyMark:
-        if isinstance(mark, ArrowMark):
-            return msgspec.structs.replace(
-                mark, tail=index(mark.tail, field), to=index(mark.to, field)
-            )
-        if isinstance(mark, BoxMark):
-            corners = (index(mark.corners[0], field), index(mark.corners[1], field))
-            return msgspec.structs.replace(mark, corners=corners)
-        if isinstance(mark, PolylineMark | PolygonMark):
-            return msgspec.structs.replace(mark, points=tuple(index(q, field) for q in mark.points))
-        return msgspec.structs.replace(mark, at=index(mark.at, field))
-
-    return tuple(one(mark, f"marks[{i}]") for i, mark in enumerate(marks))
 
 
 def parse(marks: Sequence[object]) -> tuple[AnyMark, ...]:

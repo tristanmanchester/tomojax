@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from .validation import option_name
-
 type ProjectorBackend = Literal["jax", "cuda"]
-type ProjectorBackendInput = ProjectorBackend | str
 
 
 def cuda_backend(platform: str | None = None) -> bool:
@@ -36,13 +33,3 @@ def cupy_available_bytes() -> int:
     free, _ = cp.cuda.runtime.memGetInfo()
     pool = cp.get_default_memory_pool()
     return int(free + (pool.free_bytes() if cp.cuda.get_allocator() == pool.malloc else 0))
-
-
-def normalize_projector_backend(value: ProjectorBackendInput) -> ProjectorBackend:
-    """Normalize a public projector backend value."""
-    backend = option_name(value)
-    if backend == "jax":
-        return "jax"
-    if backend == "cuda":
-        return "cuda"
-    raise ValueError("backend must be one of 'jax' or 'cuda'")

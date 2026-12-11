@@ -39,15 +39,6 @@ def view_indices(views: slice | Sequence[int] | np.ndarray, count: int) -> np.nd
     return chosen.astype(np.int64)
 
 
-def option_name(value: object, *, separator: str = "_") -> str:
-    """Canonical spelling of a named option: trimmed, lower case, words joined by ``separator``.
-
-    ``"Per-View"``, ``"per_view"`` and ``" per-view "`` all name the same option.
-    """
-    other = "-" if separator == "_" else "_"
-    return str(value).strip().lower().replace(other, separator)
-
-
 def _shape_of(value: Any) -> tuple[int, ...]:
     shape = getattr(value, "shape", None)
     if shape is None:
@@ -205,42 +196,6 @@ def validate_volume(
             fix="use a volume/init_x/support array generated for the same reconstruction grid.",
         )
     return grid.nx, grid.ny, grid.nz
-
-
-def validate_detector_image(
-    image: object,
-    detector: Detector,
-    *,
-    context: str,
-    name: str = "image",
-) -> tuple[int, int]:
-    """Validate one detector image against detector dimensions."""
-    expected_shape = (detector.nv, detector.nu)
-    actual_shape = _shape_of(image)
-    if actual_shape != expected_shape:
-        _raise_shape_error(
-            context,
-            name,
-            expected=f"(nv, nu)={expected_shape} from detector",
-            actual=actual_shape,
-            fix="use an image generated with the same detector metadata.",
-        )
-    return expected_shape
-
-
-def validate_pose_matrix(T: object, *, context: str, name: str = "pose") -> tuple[int, int]:
-    """Validate one homogeneous 4x4 pose matrix."""
-    actual_shape = _shape_of(T)
-    expected_shape = (4, 4)
-    if actual_shape != expected_shape:
-        _raise_shape_error(
-            context,
-            name,
-            expected="(4, 4) homogeneous world_from_object transform",
-            actual=actual_shape,
-            fix="return or pass one 4x4 pose matrix for each view.",
-        )
-    return expected_shape
 
 
 def validate_pose_stack(

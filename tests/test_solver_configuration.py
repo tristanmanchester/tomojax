@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tomojax import InvalidParameter, recon
 from tomojax.geometry import Detector, Grid, LaminographyGeometry, ParallelGeometry
 from tomojax.recon import FISTAConfig, SPDHGConfig, fista, spdhg
 
@@ -32,91 +33,35 @@ def test_spdhg_default_budget_includes_a_partial_view_block():
 
 
 @pytest.mark.parametrize(
-    ("solver", "field"),
+    ("config", "field", "value"),
     [
-        ("fista", "iterations"),
-        ("spdhg", "iterations"),
-        ("fista", "views_per_batch"),
-        ("spdhg", "views_per_block"),
+        (config, field, value)
+        for config, fields, values in [
+            (FISTAConfig, ("iterations", "views_per_batch"), (-1, 1.5, True)),
+            (SPDHGConfig, ("iterations", "views_per_block"), (-1, 1.5, True)),
+            (FISTAConfig, ("tv_weight", "lipschitz", "tolerance"), (-1.0, np.inf, np.nan)),
+            (
+                SPDHGConfig,
+                ("tv_weight", "theta", "tau", "sigma_data", "sigma_tv"),
+                (-1.0, np.inf, np.nan),
+            ),
+            (
+                FISTAConfig,
+                ("views_per_batch", "lipschitz", "tv_prox_iterations", "power_iterations"),
+                (0,),
+            ),
+            (SPDHGConfig, ("views_per_block", "tau", "sigma_data", "sigma_tv"), (0,)),
+            (FISTAConfig, ("tv_prox_iterations", "power_iterations", "patience"), (-1, 1.5)),
+            (SPDHGConfig, ("log_every",), (-1, 1.5)),
+        ]
+        for field in fields
+        for value in values
     ],
 )
-@pytest.mark.parametrize("value", [-1, 1.5, True])
-def test_solvers_reject_invalid_counts(solver, field, value):
-    grid, detector, geometry, data = _problem()
-    with pytest.raises(ValueError, match=field):
-        (fista if solver == "fista" else spdhg)(
-            geometry,
-            grid,
-            detector,
-            data,
-            config=(FISTAConfig if solver == "fista" else SPDHGConfig)(**{field: value}),
-        )
-
-
-@pytest.mark.parametrize("value", [-1.0, np.inf, np.nan])
-@pytest.mark.parametrize(
-    ("solver", "field"),
-    [
-        ("fista", "tv_weight"),
-        ("fista", "lipschitz"),
-        ("fista", "tolerance"),
-        ("spdhg", "tv_weight"),
-        ("spdhg", "theta"),
-        ("spdhg", "tau"),
-        ("spdhg", "sigma_data"),
-        ("spdhg", "sigma_tv"),
-    ],
-)
-def test_solvers_reject_invalid_scalars(solver, field, value):
-    grid, detector, geometry, data = _problem()
-    with pytest.raises(ValueError, match=field):
-        (fista if solver == "fista" else spdhg)(
-            geometry,
-            grid,
-            detector,
-            data,
-            config=(FISTAConfig if solver == "fista" else SPDHGConfig)(**{field: value}),
-        )
-
-
-@pytest.mark.parametrize(
-    ("solver", "field"),
-    [
-        ("fista", "views_per_batch"),
-        ("fista", "lipschitz"),
-        ("fista", "tv_prox_iterations"),
-        ("fista", "power_iterations"),
-        ("spdhg", "views_per_block"),
-        ("spdhg", "tau"),
-        ("spdhg", "sigma_data"),
-        ("spdhg", "sigma_tv"),
-    ],
-)
-def test_solvers_reject_zero_sizes_and_steps(solver, field):
-    grid, detector, geometry, data = _problem()
-    with pytest.raises(ValueError, match=field):
-        (fista if solver == "fista" else spdhg)(
-            geometry,
-            grid,
-            detector,
-            data,
-            config=(FISTAConfig if solver == "fista" else SPDHGConfig)(**{field: 0}),
-        )
-
-
-@pytest.mark.parametrize("field", ["tv_prox_iterations", "power_iterations", "patience"])
-@pytest.mark.parametrize("value", [-1, 1.5])
-def test_fista_rejects_invalid_internal_iteration_counts(field, value):
-    grid, detector, geometry, data = _problem()
-    with pytest.raises(ValueError, match=field):
-        fista(geometry, grid, detector, data, config=FISTAConfig(**{field: value}))
-
-
-@pytest.mark.parametrize("value", [-1, 1.5])
-def test_spdhg_rejects_invalid_logging_interval(value):
-    grid, detector, geometry, data = _problem()
-    with pytest.raises(ValueError, match="log_every"):
-        spdhg(geometry, grid, detector, data, config=SPDHGConfig(log_every=value))
+def test_configs_reject_invalid_controls(config, field, value):
+    with pytest.raises(InvalidParameter, match=field) as error:
+        config(**{field: value})
+    assert error.value.path == field
 
 
 @pytest.mark.parametrize("value", [-1.0, -1e-40, np.nan, np.inf, 1j])
@@ -243,6 +188,7 @@ def test_fista_auto_step_is_finite_for_zero_operator(warm_start):
 @pytest.mark.parametrize(
     ("name", "valid", "invalid", "field"),
     [
+        ("FISTAConfig", {"backend": "jax"}, {"backend": "pallas"}, "backend"),
         ("FBPConfig", {"filter": " HANN "}, {"filter": "banana"}, "filter"),
         ("CGLSConfig", {"damping": 0}, {"damping": -0.01}, "damping"),
         (
@@ -258,8 +204,6 @@ def test_fista_auto_step_is_finite_for_zero_operator(warm_start):
     ],
 )
 def test_configs_reject_domain_errors_at_construction(name, valid, invalid, field):
-    from tomojax import InvalidParameter, recon
-
     constructor = getattr(recon, name)
     constructor(**valid)
     with pytest.raises(InvalidParameter) as error:

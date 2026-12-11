@@ -9,10 +9,7 @@ import pytest
 from tomojax.cli._runtime import transfer_guard_context
 
 # check-public-imports: allow-private
-from tomojax.core.backend_policy import (
-    cuda_backend,
-    normalize_projector_backend,
-)
+from tomojax.core.backend_policy import cuda_backend
 
 # check-public-imports: allow-private
 from tomojax.core.validation import (
@@ -21,13 +18,6 @@ from tomojax.core.validation import (
     validate_volume,
 )
 from tomojax.geometry import Detector, Grid, ParallelGeometry
-
-
-def test_backend_policy_normalizes_spelling_and_rejects_unknown_backends() -> None:
-    assert normalize_projector_backend(" JAX ") == "jax"
-    assert normalize_projector_backend("CUDA") == "cuda"
-    with pytest.raises(ValueError, match="backend must be one of"):
-        normalize_projector_backend("pallas")
 
 
 @pytest.mark.parametrize("device", ["cpu", jax.devices("cpu")[0]])

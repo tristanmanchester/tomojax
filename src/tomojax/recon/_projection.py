@@ -18,7 +18,6 @@ from tomojax.core.cone import ConeModel, cone_model
 from tomojax.core.devices import VIEWS, ViewSplit, pad_views
 from tomojax.core.geometry.cone import is_cone_beam
 from tomojax.core.joseph import affine_grid
-from tomojax.core.operator_norm import unit
 from tomojax.recon._backend import reconstruction_backend
 from tomojax.recon._cgls_stopping import cancellation_magnitude
 from tomojax.recon._data_term import project_residual
@@ -496,33 +495,6 @@ def least_squares_operators(
         )
 
     return value_and_gradient
-
-
-def positive_normal_bound(
-    forward: Callable[[jax.Array], jax.Array],
-    adjoint: Callable[[jax.Array], jax.Array],
-    shape: tuple[int, int, int],
-    *,
-    iterations: int,
-) -> jax.Array:
-    """Bound a nonnegative projector's squared norm, starting from a constant volume.
-
-    For a nonnegative normal matrix N and positive q, the Collatz bound
-    ``max((N q) / q)`` dominates its spectral radius even when q barely overlaps
-    the leading mode; power passes tighten it. Zero coordinates after a pass
-    belong to zero rows of N and do not enter the ratio. A small FP32 margin
-    covers rounding in the passes.
-    """
-
-    def step(_: jax.Array, state: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
-        vector, _ = state
-        normal = adjoint(forward(vector))
-        ratio = normal / jnp.where(vector == 0, 1.0, vector)
-        return unit(normal)[0], jnp.max(jnp.where(vector == 0, 0.0, ratio))
-
-    vector = unit(jnp.ones(shape, jnp.float32))[0]
-    _, upper = jax.lax.fori_loop(0, max(1, iterations), step, (vector, jnp.float32(0)))
-    return upper * (1.0 + 8 * jnp.finfo(jnp.float32).eps)
 
 
 def curvature_operator(

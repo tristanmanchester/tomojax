@@ -68,10 +68,6 @@ def ensure_group(root: h5py.Group, name: str, nx_class: str | None = None) -> h5
     return g
 
 
-def write_string_attr(obj: h5py.Group | h5py.Dataset, key: str, value: str) -> None:
-    obj.attrs[key] = np.array(value, dtype=h5py.string_dtype(encoding="utf-8"))
-
-
 def native_file(file: h5py.File) -> bool:
     """Recognize a native container before interpreting acquisition conventions."""
     if "tomojax_format" in file.attrs:

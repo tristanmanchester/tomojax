@@ -92,16 +92,6 @@ def write_image(path: str | os.PathLike[str], image: np.ndarray) -> None:
         iio.imwrite(temporary, image, extension=target.suffix or ".png")
 
 
-def true_count(mask: object) -> int:
-    """Count true values in a mask."""
-    return int(np.asarray(mask).sum())
-
-
-def any_true(mask: object) -> bool:
-    """Return whether any mask value is true."""
-    return bool(np.asarray(mask).any())
-
-
 def finite_values_float64(values: object, mask: object) -> Float64Array:
     """Return finite values as float64 through NumPy's dynamic indexing boundary."""
     return numpy_float64_array(np.asarray(values)[np.asarray(mask)]).astype(np.float64, copy=False)
