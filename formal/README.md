@@ -7,7 +7,7 @@ The inverse estimate starts at row 10. TomoJAX rechecks the boundary with the fo
 
 Lean 4 proves exact algebraic and geometric identities over the real numbers.
 Z3 checks floating-point instructions, loop bounds, rounding budgets, and integer schedules by searching for counterexamples.
-Each proof and symbolic check pairs with a deliberately faulty variant that the suite must reject, and with CPU comparisons against production JAX and C++/CUDA code.
+The suite also tests deliberately faulty variants and compares production code with independent calculations.
 
 The checks fall into three levels of assurance:
 
@@ -169,7 +169,8 @@ For exactly represented pixel indices under the rounding model above, take `S` t
 At most five rounded operations per component bound the gap error by `2 g₅ S`.
 The check allows a stored size as low as `(1 − ε)¹⁴ S` plus rounding in the gap subtraction, so a measured minimum above `2⁻¹⁵` times that stored size leaves enough margin for both corners and interior rays.
 The same margin governs the [separable-view check](../src/tomojax/core/_cone_coefficients.py), where each column has fixed lateral components and affine height.
-Without that margin, subtracting the source before adding the last row could evaluate `31.999998 < 32` while CUDA's fused multiply-add evaluated `32.000004 > 32`, sending a view near a 45° axis tie into the separable path where the backprojector skipped that ray.
+Without that margin, subtracting the source before adding the last row could give `31.999998 < 32` where CUDA's fused multiply-add followed by subtraction gave `32.000004 > 32`.
+The shortcut then selected the separable path even though the last ray needed a different marching axis.
 [The regression](../tests/test_formal_pose.py) keeps borderline views on per-ray axis selection.
 
 **Footprint.** For a fixed-sign denominator, orient depth positively and apply the affine box theorem to the tile expanded by one tap ([`Coverage.footprint`](TomoJAX/Coverage.lean)).
@@ -277,8 +278,9 @@ Lean rejects reversing the residual update from `r i - α * q i` to `r i + α * 
 For a stationary unrolled parallel scan, reflecting about `mid − offset / pitch` negates `u`; advancing 180° and reversing the beam parameter traces the same object-space line at the same height.
 [`Mirror.cone`](TomoJAX/Mirror.lean) gives an off-midplane cone counterexample: for opposite sources at `y = ±2` and a central detector column at height 1 (source-to-detector distance 4), the two rays sit at heights `3/4` and `1/4` at `y = 1`, and only height 0 produces identical lines.
 
-**Assumptions and limits.** The identity applies to exact opposing rays on an unrolled parallel detector; fractional-column interpolation, angular resampling, detector response estimation, and motion stay outside it.
-On a rolled parallel detector, mirrored columns in the same row sample different heights, so [`Rings`](../src/tomojax/corrections/_rings.py) restricts same-row mirror comparisons to unrolled full-turn parallel scans (`detector_roll == 0`) and uses the single-side path on rolled and partial scans.
+**Assumptions and limits.** The identity applies to exact opposing rays on an unrolled parallel detector. The proof excludes fractional-column interpolation, angular resampling, detector response estimation, and motion.
+On an evenly sampled full turn, [`Rings`](../src/tomojax/corrections/_rings.py) compares opposite angular arcs. On a partial turn it can still use measured pairs, such as the two endpoints of an inclusive 0°–180° scan.
+Both comparisons require a stationary parallel scan with `detector_roll == 0`. On a rolled detector, reflected columns in the same row can sample different heights.
 
 **CPU comparison and deliberate mutation.** [The ray test](../tests/test_formal_operators.py) checks these coordinates, the sign of a nonzero center offset, and a rolled parallel counterexample.
 Lean rejects flipping the reflection axis sign from `mid - offset / pitch` to `mid + offset / pitch`.
@@ -309,7 +311,8 @@ It checks both the scalar bound and the largest eigenvalue of the combined matri
 ### Rounded SPDHG steps
 
 [`RoundedSteps.stable`](TomoJAX/RoundedSteps.lean) applies the nominal step formulas (`RoundedSteps.nominal`) to measured row and column maxima `R, B`.
-For a nonnegative block, if the exact row and column maxima are at most `f R` and `f B` with `f = 201 / 200 = 1.005`, the stored nonnegative primal and dual steps each grow by at most `f`, and the squared TV-difference bound grows by at most `f²`, then the combined operator factor stays at `f⁴ × 0.99² < 1`.
+For a nonnegative block, take `f = 201 / 200 = 1.005`. The exact row and column maxima must be at most `f R` and `f B`.
+If the stored nonnegative primal and dual steps each grow by at most a factor of `f` and the squared TV-difference bound grows by at most `f²`, the combined operator factor is at most `f⁴ × 0.99² < 1`.
 
 `sensitivity` gives one sufficient condition for a nonnegative sum: each term retains at least `(1 − 2⁻²⁴)ᵏ` of its contribution for rounding depth `k ≤ 83,000`, independent of how many terms the matrix contains.
 
@@ -328,8 +331,9 @@ It proves exact equality over `ℝ` of the weighted least-squares objective and 
 Taking a mean of local shard means can change the objective and gradient when shard sizes or weights differ.
 Floating-point reduction order across devices can still change low bits.
 
-**Z3, multi-device comparison, and deliberate mutation.** [Z3](../tests/test_formal_rounding.py) checks unique ownership and zero-padded trailing slots under ceiling division (rounding down can lose the last view).
-[The multi-device test](../tests/test_solver_runtime.py) distributes five views over two devices (running on virtual CPU devices via `XLA_FLAGS=--xla_force_host_platform_device_count=2` or multiple GPUs) and compares both the production objective/gradient and a weighted sharded objective against a single dense matrix.
+**Z3, multi-device comparison, and deliberate mutation.** [Z3](../tests/test_formal_rounding.py) checks that ceiling division assigns every real view to exactly one shard and local slot. Rounding down can lose the last view.
+[The multi-device test](../tests/test_solver_runtime.py) distributes five views across two devices and compares weighted and unweighted objectives and gradients against a single dense matrix.
+The test uses two GPUs when available. For `just formal-check`, [pytest](../tests/conftest.py) defaults to four virtual CPU devices and the test uses the first two.
 Lean rejects dropping `weight i *` from the per-sample reduction.
 
 ## Z3 checks

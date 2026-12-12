@@ -602,10 +602,12 @@ rays can reach, with one set of per-view coefficients, so the slabs sum to the
 exact matched projector pair and the results match the device-resident solvers
 to FP32 rounding ([slab geometry](../../../formal/README.md#cone-beam-slab-geometry),
 [assembly](../../../formal/README.md#slab-assembly), and
-[ring-buffer scheduling](../../../formal/README.md#cone-beam-slab-ring-buffer);
-views near a 45° dominant-axis tie stay on per-ray axis selection so CUDA
-forward and transpose agree on boundary rows, see
-[cone axis and footprint](../../../formal/README.md#cone-axis-and-footprint)). A sweep projects the slabs in order into a ring of those rows
+[ring-buffer scheduling](../../../formal/README.md#cone-beam-slab-ring-buffer)).
+When rounding could change whether the z component dominates in voxel units,
+CUDA [selects the axis per ray](../../../formal/README.md#cone-axis-and-footprint)
+so the forward and transpose kernels agree on the last detector row.
+
+A sweep projects the slabs in order into a ring of those rows
 on the device and transposes each slab as soon as every slab reaching its rows
 has been projected; no projection-sized array is stored. CGLS then solves the
 normal equations with four host volumes (iterate, normal residual, direction
