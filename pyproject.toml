@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "tomojax"
 version = "1.0.0rc21"
-description = "TomoJAX — CT projector, reconstruction, and alignment"
+description = "Fast, exact-transpose X-ray tomography in JAX and CUDA: parallel-beam, laminography, and cone-beam CT reconstruction, alignment, Studio, and MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "GPL-3.0-only"

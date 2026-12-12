@@ -1,13 +1,13 @@
 # TomoJAX documentation
 
-TomoJAX reconstructs and aligns parallel-beam tomography, laminography, and lab cone-beam CT in JAX with CUDA kernels.
+TomoJAX loads, calibrates, aligns, and reconstructs parallel-beam tomography, laminography, and lab cone-beam CT in JAX with exact-transpose CUDA kernels — from Python, the CLI, the PyTorch bridge, the native Studio desktop workspace, or an AI agent over MCP.
 
 ## Guides
 
 | Task | Guide |
 | --- | --- |
 | Install CPU, CUDA 12, Studio, or worker dependencies | [Installation](installation.md) |
-| Manage persistent projects, queue work, and explore 3D results in the native GUI | [TomoJAX Studio](../studio/README.md) |
+| Manage persistent projects, multi-way recipes, Slurm arrays, and 3D viewing in the native GUI | [TomoJAX Studio](../studio/README.md) |
 | Load, correct, and reconstruct NXtomo, Data Exchange, Nikon, or TIFF scans | [Quickstart](quickstart.md) |
 | Run first-slice recipes for ESRF, TOMCAT, SYRMEP, cSAXS, Diamond I13, and offset-detector half-acquisition | [Beamline exports](beamline-exports.md) |
 | Simulate data or script the Python API | [Synthetic tomography](synthetic-tomography.md), [examples](../examples/README.md) |
@@ -16,14 +16,14 @@ TomoJAX reconstructs and aligns parallel-beam tomography, laminography, and lab 
 | Correct per-view motion, setup angles, or the center of rotation | [Align a scan](align-a-scan.md) |
 | Reconstruct volumes larger than GPU memory, use several GPUs, or resume killed cluster jobs | [Large scans and several GPUs](large-scans.md) |
 | Reconstruct on a cluster and view the result on a laptop | [Remote sessions](remote.md) |
-| Export calibrated volumes for ImageJ, Fiji, ITK, VTK, or Amira | [Export a reconstruction](export.md) |
-| Differentiate through projection in PyTorch | [PyTorch bridge](pytorch.md) |
-| Let an AI agent such as Claude Code drive TomoJAX through MCP | [Use TomoJAX from an AI agent](mcp.md) |
+| Export calibrated volumes for ImageJ, Fiji, ITK, VTK, Amira, or OME-Zarr | [Export a reconstruction](export.md) |
+| Differentiate through exact-transpose CUDA projectors in PyTorch | [PyTorch bridge](pytorch.md) |
+| Let an AI agent such as Claude Code or Codex drive TomoJAX through MCP | [Use TomoJAX from an AI agent](mcp.md) |
 | Split observations for held-out validation | [Held-out evaluation](held-out-evaluation.md) |
 | Browse reconstructed examples | [Gallery](gallery.md) |
-| Check supported formats, models, and limitations | [Support matrix](support-matrix.md), [known limitations](known-limitations.md) |
-| Review speed, accuracy, and memory benchmarks | [Measurements](measurements.md) |
-| Check proved invariants, conditional rounding bounds, and CPU comparisons | [Formal verification](../formal/README.md) |
+| Review speed, accuracy, scaling, and memory benchmarks across 9 libraries | [Measurements](measurements.md) |
+| Check Lean 4 proofs, Z3 floating-point checks, and mutation-tested invariants | [Formal verification](../formal/README.md) |
+| Check supported formats, models, and scope | [Support matrix](support-matrix.md), [known limitations](known-limitations.md) |
 
 ## Example reconstructions
 

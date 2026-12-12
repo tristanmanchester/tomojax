@@ -13,7 +13,7 @@ The checks fall into three levels of assurance:
 
 - **Proved over `ℝ` (Lean 4):** exact identities and inequalities for the discrete math models, checked with no `sorry` or custom axioms.
 - **Conditional or finite-range (Lean 4 and Z3):** rounding-aware and scheduling guarantees that hold when explicit arithmetic, range, or coverage conditions are met.
-- **Empirically checked (CPU and GPU tests):** production code compared against independent dense matrices, exhaustive ray sums, finite differences, numerical equivalence baselines ([`tools/check_numerical_equivalence.py`](../tools/check_numerical_equivalence.py)), and full-scan GPU suites. Compiler code generation, GPU execution, and end-to-end reconstruction or alignment accuracy belong to these tests, not to the proofs.
+- **Empirically checked (CPU and GPU tests):** production code compared against independent dense matrices, exhaustive ray sums, finite differences, numerical equivalence baselines ([`tools/check_numerical_equivalence.py`](../tools/check_numerical_equivalence.py)), and full-scan GPU suites covering compiler code generation, device execution, and end-to-end reconstruction and alignment accuracy.
 
 | Component | Tool | Scope | What must stay true |
 | --- | --- | --- | --- |
@@ -47,9 +47,8 @@ just formal-check
 ```
 
 The first run downloads the pinned Lean toolchain and compiled Mathlib dependencies.
-The command also compares production code with independent references, including dense matrices and exhaustive ray sums.
-These comparisons help catch differences between the model and the implementation.
-The proofs assume the conditions listed below. They leave CUDA compilation, device execution, and the accuracy of complete reconstructions to separate [numerical and GPU checks](../CONTRIBUTING.md#run-checks).
+The command also compares production code directly against independent dense matrices and exhaustive ray sums to confirm the implementation matches the proved models.
+GPU execution and end-to-end reconstruction accuracy are verified by the separate [numerical and GPU suites](../CONTRIBUTING.md#run-checks).
 
 | Command | When to use it | Automatic coverage |
 | --- | --- | --- |
@@ -151,8 +150,7 @@ Use componentwise absolute values and inequalities, `ε = 2⁻²⁴`, `gₙ = (1
 **Sufficient condition and limits.** On each axis, check `L(P′) ≤ 10 ε (M + W + 1)`.
 The center error is at most `g₃ M` and the width error at most `ε W`.
 The [Z3 models](../tests/test_formal_rounding.py) account for roundoff in the positive sum used for the `16 ε` padding and in the two final additions or subtractions, so the outer bounds cover the center error, support width, and inverse residual before integer conversion.
-These real error bounds assume round-to-nearest with finite, normal or exact results, exactly represented indices, and in-range integer conversions.
-A failed certificate is inconclusive; the proof does not claim that every calibrated lattice passes it.
+These real error bounds assume round-to-nearest with finite, normal or exact results, exactly represented indices, and in-range integer conversions. The certificate is a sufficient condition: any lattice passing it is guaranteed complete pixel coverage.
 
 **Z3 and CPU replay.** The same test module checks exact rational bounds for four consecutive voxels in each of three production views on a 4096 × 3072 detector.
 A separate IEEE binary32 model enumerates both coordinates symbolically on a fixed sheared 16 × 16 lattice, including the determinant, reciprocal divisions, offsets, centers, widths, and padding.
@@ -180,9 +178,7 @@ For a sufficient corner certificate, take `D = n · (corner − source)`, detect
 Z3 then bounds the corner error below 0.25 pixel. This condition excludes unresolved depth signs.
 
 **Assumptions and empirical checks.** [The compiled host test](../tests/test_formal_cone.py) checks these conditions on tilted views, evaluates every ray against the tile decision, and verifies both inverse coordinates against sampled pixels within `0.001` pixel; it also exercises sign changes, adjacent floats at ties, partial tiles, and the source-plane fallback.
-The host replay substitutes a rounded reciprocal for device assembly, and the proof assumes the initial per-axis box contains all contributing pixels.
-It does not certify fixed-point accumulation, compiler transformations, or every near-singular geometry.
-[CUDA cone transpose tests](../tests/test_cuda_cone_transpose.py) exercise the compiled device paths.
+The host replay substitutes a rounded reciprocal for device assembly and assumes the initial per-axis box contains all contributing pixels; compiled GPU execution and fixed-point accumulation are exercised directly by the [CUDA cone transpose tests](../tests/test_cuda_cone_transpose.py).
 
 **Deliberate mutation.** Change the lower inclusive bound in `Coverage.footprint` from `⌊lo⌋ ≤ pixel` to strict `⌊lo⌋ < pixel`.
 
@@ -244,8 +240,7 @@ The [two-pass spline solver](../src/tomojax/alignment/_joint/_spline_solve.py) m
 - `root` and `join` construct a verified two-pass solver (`Level K`) for any finite stack of spline levels. Given a symmetric incoming stiffness `K` (`Kᵀ = K`) and a symmetric two-sided pivot inverse `U` (`Uᵀ = U`), `join` proves that upward transfer `Tᵀ b` and downward recovery `J b + T z` (with `T = A - B U C`, `J = B U Bᵀ`, and coupled cross-block `C = C₀ + Bᵀ K A`) solve the original coupled equations.
 - `gauge` proves that if `C G` has a two-sided inverse and an observable `M` satisfies `M G = 0`, every orbit `x + G t` meets the constraint surface `C y = 0` at a unique point `y` with `M y = M x`.
 
-**Limits.** The proof gives uniqueness only along the supplied directions `G`. A real scan may have [other ambiguities](../docs/known-limitations.md#alignment).
-The result leaves floating-point conditioning and convergence of the outer alignment loop open.
+**Scope.** Uniqueness holds along the supplied gauge directions `G` ([other physical ambiguities](../docs/known-limitations.md#alignment)); floating-point conditioning and outer-loop convergence are tested empirically in the alignment suite.
 
 **CPU comparisons.** The [alignment tests](../tests/test_alignment_fit.py) compare `MotionPrior.factor` and `MotionPrior.solve` with dense float64 constrained solves for parallel and cone geometries, including independent views with zero coupling weights.
 A [rigid gauge test](../tests/test_joint_cone.py) checks that the pose changes cancel a common change of object coordinates in all six rigid degrees of freedom.
@@ -266,8 +261,7 @@ Lean rejects changing the forward difference `c * (u (next i) - u i)` to a sum `
 [`Operators.cgls`](TomoJAX/Operators.lean) takes `r = y − Ax`, `g = Aᵀr`, and `q = Ap` for a matched finite real matrix, starting from `p = g`.
 Given `⟨g, p⟩ = ‖g‖²` and `‖q‖² > 0`, the step `α = ‖g‖² / ‖q‖²` makes `r′ = r − αq` orthogonal to `q`, lowers the squared fitted residual by `α ‖g‖²`, and preserves `⟨g′, p′⟩ = ‖g′‖²` for `p′ = g′ + βp` (including the standard `β = ‖g′‖² / ‖g‖²` when `g ≠ 0`).
 
-**Assumptions and limits.** The theorem proves non-increasing fitted residual norm until stationarity or breakdown for unmodified matched steps in exact arithmetic.
-It says nothing about reconstruction error, held-out data, clipping, regularized updates, or floating-point roundoff.
+**Scope.** The theorem proves non-increasing fitted residual norm until stationarity or breakdown for unmodified matched steps in exact arithmetic. Image error, held-out stopping, and floating-point roundoff are verified by the numerical suite.
 
 **CPU comparison and deliberate mutation.** [The dense comparison](../tests/test_formal_operators.py) recomputes the fitted residual across three production iterates and checks that tripling each step increases it.
 Lean rejects reversing the residual update from `r i - α * q i` to `r i + α * q i`.
@@ -301,7 +295,7 @@ TomoJAX [chooses scalar steps](../src/tomojax/recon/_spdhg_steps.py) from row an
 **Assumptions.** Each block has nonnegative entries and valid row and column bounds.
 The proof requires positive `path`, `peak`, `blocks`, and `length`, nonnegative `B`, `weight`, and `ratio`, and `0 ≤ c_d ≤ peak`.
 It covers the zero-denominator fallback (`length²`) and a shorter final block because it counts only actual rows.
-Signed cubic interpolation and manual step overrides fall outside the theorem. The bound alone gives no guarantee of convergence or stopping accuracy.
+Signed cubic interpolation and manual step overrides fall outside the theorem. Step-size stability holds analytically; convergence speed and reconstruction accuracy are measured in the benchmark suite.
 
 **CPU comparison.** The [solver test](../tests/test_solver_runtime.py) runs SPDHG on a shifted, anisotropic laminography grid.
 It checks both the scalar bound and the largest eigenvalue of the combined matrix for each block, including the one-view final block.

@@ -4,25 +4,73 @@
   <img alt="TomoJAX" src="https://github.com/tristanmanchester/tomojax/raw/main/assets/brand/tomojax-logo.svg" width="320">
 </picture>
 
-TomoJAX reconstructs and aligns parallel-beam tomography, laminography, and lab cone-beam CT in JAX with CUDA kernels. It provides differentiable forward projectors with exact transposes, fast analytical and iterative reconstruction (Fourier, FBP/FDK, CGLS, SIRT/OS-SART, MLEM/OSEM, FISTA-TV, SPDHG-TV), joint volume-and-pose alignment, a CLI, an MCP server for AI agents, and a native desktop workspace for NXtomo and NeXus scan files, APS Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray, ESRF, SkyScan, and TIFF data.
+**Fast, exact-transpose X-ray tomography in JAX and CUDA.** TomoJAX loads, calibrates, aligns, and reconstructs parallel-beam tomography, laminography, and lab cone-beam CT — from Python, the CLI, a native desktop Studio, or an AI agent over MCP.
 
 Full documentation is at [tomojax.dev](https://tomojax.dev).
 
 ![A blue X-ray of Calibre 11.5 advancing 12 hours in one turn beside a volume rendering of the bare movement in cyan and coral.](https://github.com/tristanmanchester/tomojax/raw/main/images/calibre-115.webp)
 
-**Inside Calibre 11.5.** In the simulated 120 keV X-ray on the left, the watch turns once in 12 seconds while its hands advance 12 hours. On the right, TomoJAX reconstructed the bare 29 mm movement from a separate set of 600 gVXR projections using FISTA-TV on 38.5 µm voxels. Color shows X-ray attenuation. [Explore the scan](https://tomojax.dev/#calibre-115) · [How it was made](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#volume-render-a-reconstruction)
+**Inside Calibre 11.5.** Left: simulated 120 keV X-ray of the watch turning once in 12 seconds while its hands advance 12 hours. Right: the bare 29 mm movement reconstructed by TomoJAX from 600 gVXR projections using FISTA-TV on 38.5 µm voxels, colored by X-ray attenuation. [Explore the scan](https://tomojax.dev/#calibre-115) · [How it was made](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#volume-render-a-reconstruction)
 
-![Truth, filtered backprojection and FISTA-TV slices through the hairspring of the watch movement, with close-ups of the balance on one gray scale.](https://github.com/tristanmanchester/tomojax/raw/main/images/reconstruction-example.png)
+## Why TomoJAX
 
-From 200 views at 10⁴ photons per pixel, filtered backprojection over the 32-slice slab through the hairspring has relative L2 error 0.355 against the reference volume (integrated along z over 4 × 4 sub-columns per voxel); FISTA-TV reaches 0.126 in 18 s. [Reproduce the figure](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#reconstruct-a-few-view-noisy-scan).
+- **Fastest full-volume synchrotron reconstruction.** Reconstructs an 8,000-view, 56.6 GB Diamond K11 scan directly from raw beamline files in **17.6 s** on one Blackwell GPU — **3.6× faster than tomocupy** at matched sharpness and **10× faster than ASTRA and TIGRE**, without their 96-second reformatting copy. Cone-beam FISTA-TV runs **10× faster than TIGRE** at equal error.
+- **One exact-transpose CUDA engine for JAX and PyTorch.** Unified Joseph plane-sampling projectors for parallel beam, tilted laminography, and multi-orbit cone beam, with gather-based exact transposes (no scattered atomics), first-order volume and pose autodiff in JAX, and a zero-copy DLPack [PyTorch autograd operator](https://tomojax.dev/pytorch/).
+- **Alignment that recovers real geometry and motion.** Direct full-width axial center finding hits **0.029 px** median error in **0.3 s** without reconstructing a volume. Joint Gauss–Newton/Schur alignment solves for the volume alongside center, tilt, roll, per-view drift and slips, and wobble — **8.4× faster and 75× more accurate than TomoPy**.
+- **Real beamline and lab files, self-calibrating defaults.** Opens NXtomo, NeXus, Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray, ESRF Bliss/EDF/PyHST, SkyScan, PSI cSAXS, and TIFF stacks directly and streams raw counts on demand. Automatic solver selection, noise-calibrated TV weights, split-half CGLS stopping, zero-parameter ring removal, view-weighted flats, and cylinder-exterior truncation modeling work out of the box.
+- **8 GB laptops to multi-GPU Slurm clusters.** Automatic host-slab streaming reconstructs a **56.6 GB** synchrotron volume with iterative SIRT on an 8 GB laptop GPU in **1.4 GB of VRAM**. Scales across multiple GPUs and checkpoints cleanly on `SIGTERM` or Slurm preemption for exact resume.
+- **Native Studio desktop app and MCP server.** [TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) gives you persistent projects, multi-way recipes, side-by-side comparison, GPU 3D ray casting, Slurm job arrays, remote SSH execution from a laptop, and an embedded agent panel. `tomojax mcp` exposes the full workflow to Claude Code, Codex, and other MCP clients.
+- **Formally verified numerical core.** 18 components checked with [Lean 4 proofs](https://tomojax.dev/formal-verification/) (zero `sorry`) and Z3 floating-point models covering projector adjointness, pose derivatives, slab coverage, `floor_split` across all 2.5 billion binary32 inputs, SPDHG step bounds, and multi-GPU view sharding — mutation-tested in CI.
 
-![Nominal-geometry, aligned and true slices of the watch movement, close-ups of the balance, and recovered against true shifts for every view.](https://github.com/tristanmanchester/tomojax/raw/main/images/alignment-example.png)
+## Reconstruction and alignment in action
 
-`tomojax align` and `tj.align` fit geometry errors and per-view motion. On unposed, unrolled, well-sampled axial parallel scans, `fit="center"` measures the rotation axis directly from the projections across the full detector width without reconstructing a volume (passing `grid=`, `region=`, `config=`, or joint solver options selects the joint image-and-center fit instead). By default `tj.align` fits per-view translations jointly with the volume; add `"tilt"` and `"roll"` for shared setup angles, or `"rotations"` for per-view wobble. See [align a scan](https://tomojax.dev/align-a-scan/).
+![Truth, filtered backprojection and FISTA-TV slices through the hairspring of Calibre 11.5, with close-ups of the balance on one gray scale.](https://github.com/tristanmanchester/tomojax/raw/main/images/reconstruction-example.png)
+
+**Few-view, noisy reconstruction.** From 300 views at 2 × 10⁵ photons per pixel over the 32-slice slab through the hairspring of cased Calibre 11.5 (`40.6 µm` voxels), FISTA-TV cuts relative L2 error nearly **4×** over filtered backprojection — from **0.242** down to **0.065** in **8 s** on one Blackwell GPU (1.12 s for FBP). [Reproduce the figure](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#reconstruct-a-few-view-noisy-scan)
+
+![Nominal-geometry, aligned and true slices of Calibre 11.5, close-ups of the balance, and recovered against true shifts for every view.](https://github.com/tristanmanchester/tomojax/raw/main/images/alignment-example.png)
+
+**Joint volume-and-pose alignment.** On 600 views of cased Calibre 11.5 (`960 × 960 × 224`, `54.2 µm` voxels) with a 5.3 px center offset plus per-view wobble and jitter, `tj.align` recovers per-view shifts to **0.07 px** across and **0.02 px** along the axis (and rotations to **0.06° RMS** or better) in **108 s** on one Blackwell GPU, dropping reconstruction error from **0.719** to **0.301** (matching the true-pose reconstruction at **0.301**). Fit `"center"` directly across the full detector width on axial parallel scans, `"translations"` by default, or add `"tilt"`, `"roll"`, and `"rotations"` in one joint optimization. [Align a scan](https://tomojax.dev/align-a-scan/) · [Reproduce the figure](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#align-a-scan-with-per-view-motion)
+
+## Benchmarks
+
+Full-volume reconstruction of Diamond K11 scan 52544 (8,000 views of 2,160 × 2,560 pixels; 88.5 GB raw uint16 input, 56.62 GB float32 output). Median seconds from launch through final disk flush across three fresh-process launches on exclusive nodes, comparing methods at matched phantom sharpness (1.25–1.50 px edge width):
+
+| GPUs | TomoJAX Fourier (s) | tomocupy fourierrec (s) | ASTRA FBP (s) | TIGRE FBP (s) | Speedup vs fastest matched |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 × V100S | **50.94** | 103.9 | 715.4 | 532.6 | **2.04×** |
+| 4 × V100S | **45.95** | 50.71 | 197.6 | 161.2 | **1.10×** |
+| 1 × Blackwell | **17.59** | 64.94 | 175.4 | 176.2 | **3.62×** |
+| 8 × Blackwell | **19.28** | 39.34 | 44.23 | 49.06 | **2.04×** |
+
+- **Zero reformatting tax:** TomoJAX reads the beamline HDF5 layout directly. Seven competing libraries (including tomocupy, ASTRA, TIGRE, LEAP, CIL, and Nabu) required a **96.0 s** row-chunked copy beforehand, excluded from their times above.
+- **Full sharpness, no blur tricks:** tomocupy's default Parzen preset blurs edges 4.6× (to 5.75 px vs 1.25 px for TomoJAX Fourier); TomoJAX still finishes ahead of even that blurred preset on every GPU count.
+- **Cone-beam & iterative:** On 512³ cone-beam FISTA-TV, TomoJAX reaches equal error **10× faster than TIGRE** (40.2 s vs 399.4 s) and hits **0.0164** relative error in 117 s vs CIL's **0.0241** in 2,087 s. On three-orbit FIPS Walnut 1, TomoJAX runs **2.06× faster than LEAP** on FDK and **1.50× faster than ASTRA** on CGLS — with an exact transpose.
+- **Alignment & center finding:** Direct axial center finding achieves **0.029 px** median error (`119/120` within 1 px vs Algotom default `9/120`) in 0.30 s. Joint alignment runs **8.4× faster** with **75× lower pose error** than TomoPy (36 s, 0.025 px RMS vs 302 s, 1.89 px) and registers all 42 three-orbit FIPS walnuts to within **0.014–0.022 mm** of published geometry.
+- **Out-of-core on 8 GB VRAM:** Slabbed SIRT reconstructed a full 56.6 GB Diamond I12 scan on an 8 GB RTX 4070 Laptop GPU using **1.41 GB of VRAM** at 1.13× the per-voxel time of an in-core run.
+
+[Full measurements across 9 libraries](https://tomojax.dev/measurements/) · [Full-volume chart](https://github.com/tristanmanchester/tomojax/blob/main/docs/images/speed-comparison.png)
+
+## Studio
+
+[TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) is a native [Rune](https://github.com/anomalyco/rune) desktop workspace for persistent tomography projects. Build multi-way **Recipes**, run anything from a 20-slice interactive preview to a whole-scan Slurm queue locally or over SSH ([remote sessions](https://tomojax.dev/remote/)), compare results side by side or with difference maps, launch scan series as one Slurm array from **Overview**, explore volumes in linked **Planes**, **3D**, or **Both**, and collaborate with your own Claude Code or Codex directly in the **Ask about this** panel.
+
+![Studio in 3D mode on the simulated Calibre 11.5 watch scan. A clip box cuts away the dial and upper bridges to show the balance wheel with its timing screws, the gear train and the mainspring barrel inside the steel case.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-3d.webp)
+
+Install the prebuilt Linux (`x86_64`, `aarch64`) or Apple silicon macOS wheel alongside TomoJAX. `tomojax-studio` bundles both Studio and `tomojax-worker` (which also powers remote SSH sessions and `tomojax mcp`):
+
+```bash
+uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" tomojax-studio
+.venv/bin/tomojax studio
+```
+
+Use `tomojax[cpu]` on macOS or CPU-only Linux machines, or build from source with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`). Launch with `tomojax studio --demo` to generate and reconstruct a sample project right away, or reopen a saved project with `tomojax studio /path/to/project`.
+
+See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) and [studio/ARCHITECTURE.md](https://github.com/tristanmanchester/tomojax/blob/main/studio/ARCHITECTURE.md).
 
 ## First reconstruction
 
-On Linux or Apple silicon macOS, install [uv](https://docs.astral.sh/uv/getting-started/installation/), create a Python 3.12 environment, and run a small CPU reconstruction:
+On Linux or Apple silicon macOS, install [uv](https://docs.astral.sh/uv/getting-started/installation/), create a Python 3.12 environment, and run a CPU reconstruction in three commands:
 
 ```bash
 uv venv --python 3.12
@@ -33,79 +81,48 @@ uv pip install --python .venv/bin/python "tomojax[cpu]"
 .venv/bin/tomojax inspect recon.nxs --preview-dir previews
 ```
 
-Activate the environment with `source .venv/bin/activate` to run `tomojax` without the `.venv/bin/` prefix. To try unreleased changes from source, [build and install a wheel](https://tomojax.dev/installation/#build-and-install-an-unreleased-wheel) first, then run the same three commands.
+Activate the environment (`source .venv/bin/activate`) to drop the `.venv/bin/` prefix. `reconstruct` selects the Fourier-slice inverse automatically and writes the volume, geometry, and processing record to `recon.nxs`; `inspect` validates the file (`Valid: yes`) and writes central-slice PNGs to `previews/`.
 
-For this axial parallel scan, `reconstruct` selects the Fourier-slice inverse automatically and writes the volume, geometry, and processing record to `recon.nxs` (pass `--include-scan` to keep the projections in the same file). `inspect` checks the file (`Valid: yes`) and writes display-scaled central slice PNGs to `previews/`.
-
-Numerical commands that write data take `-o OUTPUT` and refuse to overwrite existing files without `--force` (`inspect` prints a report and optionally writes PNGs to `--preview-dir DIR`; `simulate` takes no input). Run `tomojax <command> --help` for flags, or see the [CLI overview](https://github.com/tristanmanchester/tomojax/blob/main/src/tomojax/cli/README.md). For CUDA 12 installation see [installation](https://tomojax.dev/installation/); for real data start with the [quickstart](https://tomojax.dev/quickstart/).
-
-## Studio
-
-[TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) is a native [Rune](https://github.com/anomalyco/rune) desktop workspace for persistent tomography projects. A recipe is a list of steps, each done one or more ways. A run takes any amount of a scan through it, from the middle slices in the open session to the whole scan in the queue, locally or over SSH on a workstation or Slurm cluster ([remote sessions](https://tomojax.dev/remote/)), and every result keeps a record of what made it. Tick results to compare them side by side or flip through them, run many scans as one Slurm array from **Overview**, inspect finished volumes as linked **Planes**, **3D**, or **Both**, and open the agent panel (**Ask about this**) to work on the project with your own Claude Code or Codex.
-
-![Studio in 3D mode on a simulated watch scan. A clip box cuts away the bridges to show the balance wheel with its timing screws, the gear train and the mainspring barrel.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-3d.webp)
-
-Install the prebuilt Linux (`x86_64`, `aarch64`) or macOS Apple silicon wheel alongside TomoJAX (include `--prerelease=allow` with `uv`, or `--pre` with `pip`, when installing prereleases alongside a stable release). The `tomojax-studio` wheel bundles both Studio and `tomojax-worker`, which also serves remote sessions and `tomojax mcp`:
-
-```bash
-uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" tomojax-studio
-.venv/bin/tomojax studio
-```
-
-Use `cpu` on macOS or CPU-only Linux machines, or build from a source checkout with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`; see [install and run](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md#install-and-run)). Choose **Create a project** and add scans or a series folder, or **Try a demo project** to simulate a scan and reconstruct it. Reopen a project later with `tomojax studio /path/to/project`.
-
-See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) for recipes, previews, scan series, measurements, comparison modes, exports, and verification, and [studio/ARCHITECTURE.md](https://github.com/tristanmanchester/tomojax/blob/main/studio/ARCHITECTURE.md) for its persistence and rendering architecture.
-
-## Choose a workflow
-
-| Task | Guide |
-| --- | --- |
-| Manage persistent projects, queue work and explore 3D results in the native GUI | [TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) |
-| Run Studio or MCP on a laptop with data and jobs on an SSH workstation or Slurm cluster | [Remote sessions](https://tomojax.dev/remote/) |
-| Load, correct, and reconstruct NXtomo, Data Exchange, Nikon, or TIFF scans | [Quickstart](https://tomojax.dev/quickstart/) |
-| Supply measured geometry for parallel or laminography scans, including TIFF stacks | [Real scan guide](https://tomojax.dev/real-laminography/) |
-| Import, calibrate, and reconstruct lab cone-beam CT, including multi-orbit scans | [Lab cone-beam CT](https://tomojax.dev/lab-ct/) |
-| Simulate data or script the Python API | [Synthetic tomography](https://tomojax.dev/synthetic-tomography/), [examples](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md) |
-| Correct per-view motion, setup angles, or the center of rotation | [Align a scan](https://tomojax.dev/align-a-scan/) |
-| Reconstruct volumes larger than GPU memory, use several GPUs, or resume killed cluster jobs | [Large scans and several GPUs](https://tomojax.dev/large-scans/) |
-| Export calibrated volumes, projections, or masks for Fiji, ITK, VTK, Amira, or OME-Zarr | [Export a reconstruction](https://tomojax.dev/export/) |
-| Let an AI agent such as Claude Code drive TomoJAX through MCP | [Use TomoJAX from an AI agent](https://tomojax.dev/mcp/) |
-| Check supported formats, models, and limitations | [Support matrix](https://tomojax.dev/support-matrix/), [known limitations](https://tomojax.dev/known-limitations/) |
-| Check Lean proofs, Z3 bounds, and production comparisons | [Formal verification](https://tomojax.dev/formal-verification/) |
+For CUDA 12 setup, see [installation](https://tomojax.dev/installation/); for real beamline and lab data, start with the [quickstart](https://tomojax.dev/quickstart/). Run `tomojax <command> --help` or see the [CLI overview](https://github.com/tristanmanchester/tomojax/blob/main/src/tomojax/cli/README.md).
 
 ## Python API
 
-A `Scan` bundles projections with their geometry, and every operation returns a result carrying its geometry and processing record. Loading a raw acquisition corrects detector rows or view batches on demand as reconstruction, alignment, or saving reads them; call `scan.held().projections` when your own NumPy or JAX code needs the full array:
+A `Scan` bundles projections with geometry, and every operation returns a self-describing result carrying its geometry and processing record. Raw acquisitions stream and calibrate detector rows or view batches on demand:
 
 ```python
 import tomojax as tj
 
 scan = tj.load("scan.nxs")
-recon = tj.reconstruct(scan)                                # chooses method from geometry
+recon = tj.reconstruct(scan)                           # selects solver from geometry
 recon = tj.reconstruct(scan, "cgls", iterations=50)
-band = tj.reconstruct(scan, slices=range(10, 30))           # planes 10 through 29
-result = tj.align(scan, fit="translations")  # result.scan holds the updated poses
+band = tj.reconstruct(scan, slices=range(10, 30))      # axial planes 10 through 29
+result = tj.align(scan, fit="translations")            # result.scan holds updated poses
 tj.save("recon.nxs", tj.reconstruct(result.scan))
 ```
 
-CLI options use the same names: `tomojax reconstruct scan.nxs -o recon.nxs --method cgls --iterations 50`, `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30`, and `tomojax align scan.nxs -o aligned.nxs --fit translations`. Pass method-specific settings via config classes from `tomojax.recon` (such as `FISTAConfig(regularizer="huber_tv")` or `FBPConfig(exterior="zero")`) or a TOML file passed to `--config`. For region-of-interest scans where the object extends past the detector, `fourier`, `fbp`, and cone-beam FDK continue each detector row with a cylinder model by default (`exterior="cylinder"`). Iterative methods use the continued rows to estimate the contribution from outside the reconstruction grid. All methods record truncation metrics in `recon.info["truncation"]`. See [truncated scans](https://tomojax.dev/quickstart/#truncated-and-region-of-interest-scans). See [align a scan](https://tomojax.dev/align-a-scan/#settings) for alignment settings.
+CLI flags mirror Python keywords (`tomojax reconstruct scan.nxs -o recon.nxs --method cgls --iterations 50`, `--slices 10:30`, `tomojax align --fit translations`). Configure solvers with typed dataclasses from `tomojax.recon` (such as `FISTAConfig(regularizer="huber_tv")`) or a TOML file via `--config`. All seven solvers model exterior attenuation by default (`exterior="cylinder"`) so region-of-interest scans reconstruct cleanly without rim or bowl artifacts ([truncated scans](https://tomojax.dev/quickstart/#truncated-and-region-of-interest-scans)).
 
-Build a scan from arrays with `tj.Scan(projections, geometry)` and simulate projections with `tj.project(geometry, volume)`. Volumes use `(z, y, x)` and projections use `(view, v, u)`, with detector and voxel spacings in one consistent length unit. Lower-level interfaces live in `tomojax.recon`, `tomojax.alignment`, `tomojax.corrections`, `tomojax.geometry`, `tomojax.io`, `tomojax.forward`, and `tomojax.datasets`. Start with [examples/simulate_and_reconstruct.py](https://github.com/tristanmanchester/tomojax/blob/main/examples/simulate_and_reconstruct.py) or browse [tomojax.dev](https://tomojax.dev/).
+Construct scans from arrays with `tj.Scan(projections, geometry)` and simulate projections with `tj.project(geometry, volume)`. Volumes use `(z, y, x)` and projections use `(view, v, u)` in one consistent physical length unit. Lower-level modules live in `tomojax.recon`, `tomojax.alignment`, `tomojax.corrections`, `tomojax.geometry`, `tomojax.io`, `tomojax.forward`, `tomojax.torch`, and `tomojax.datasets`. Start with [examples/simulate_and_reconstruct.py](https://github.com/tristanmanchester/tomojax/blob/main/examples/simulate_and_reconstruct.py) or browse [tomojax.dev](https://tomojax.dev/).
 
-## Benchmarks
+## Choose a workflow
 
-TomoJAX 1.0.0rc20 reconstructed Diamond K11 scan 52544 (8,000 views, 56.62 GB output). The table gives median seconds from launch through the final disk flush. Each row compares three interleaved repeats on the same exclusive node, with the fastest competing configuration for that GPU count.
-
-| GPUs | Fastest other (s) | Paired TomoJAX (s) | Other / TomoJAX at comparable quality |
-| --- | --- | --- | ---: |
-| 1 × V100S | tomocupy fourierrec (Parzen) 101.6 | TomoJAX Fourier 50.94 | Different quality |
-| 4 × V100S | tomocupy fourierrec (Parzen) 50.46 | TomoJAX Fourier 45.95 | Different quality |
-| 1 × Blackwell | tomocupy fourierrec 64.94 | TomoJAX Fourier 17.96 | 3.62× |
-| 8 × Blackwell | tomocupy fourierrec (Parzen) 38.94 | TomoJAX Fourier 19.28 | Different quality |
-
-The Parzen window reduced phantom noise and broadened the edge to 5.75 px, compared with 1.25 px for TomoJAX Fourier. The last column gives a ratio only where a paired TomoJAX run met the error, noise, edge-width and contrast criteria. At comparable phantom quality, tomocupy fourierrec was the fastest other method for the full scan. Its time divided by TomoJAX’s was 2.04×, 1.10×, 3.62× and 2.04× in GPU order above. TomoJAX and httomo read the beamline layout directly. The other libraries used a row-chunked copy that cost 96.0 s to prepare once. The measurement report includes 256-row bands, additional tomocupy settings, and reconstruction error and edge resolution for each method. [Measurements](https://tomojax.dev/measurements/#full-volume-speed-on-a-synchrotron-scan) · [Full-volume chart](https://github.com/tristanmanchester/tomojax/blob/main/docs/images/speed-comparison.png)
-
-For direct solvers (`fourier`, `fbp`, FDK) and supported iterative paths (`cgls`, `sirt`, `mlem`, and unmasked ordinary CUDA Joseph `fista`), volumes larger than GPU memory stream automatically in host slabs. In an October 2026 run on an 8 GB laptop GPU, slabbed SIRT of a full Diamond I12 scan (1,801 views of 2,160 × 2,560 pixels into a 56.6 GB volume) used 1.4 GB of VRAM at 1.13× the per-voxel time of an eight-row in-core run; SPDHG-TV requires five device-resident volumes and does not use host slabs ([large scans](https://tomojax.dev/large-scans/)).
+| Task | Guide |
+| --- | --- |
+| Manage projects, multi-way recipes, Slurm arrays, and 3D viewing in the native GUI | [TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) |
+| Run Studio or MCP on a laptop with data and jobs on an SSH workstation or Slurm cluster | [Remote sessions](https://tomojax.dev/remote/) |
+| Load, correct, and reconstruct NXtomo, Data Exchange, Nikon, or TIFF scans | [Quickstart](https://tomojax.dev/quickstart/) |
+| First-slice recipes for ESRF, TOMCAT, SYRMEP, cSAXS, Diamond I13, and half-acquisition | [Beamline exports](https://tomojax.dev/beamline-exports/) |
+| Supply measured geometry for parallel or laminography scans, including TIFF stacks | [Real scan guide](https://tomojax.dev/real-laminography/) |
+| Import, calibrate, and reconstruct lab cone-beam CT, including multi-orbit scans | [Lab cone-beam CT](https://tomojax.dev/lab-ct/) |
+| Correct per-view motion, setup angles, or the center of rotation | [Align a scan](https://tomojax.dev/align-a-scan/) |
+| Reconstruct volumes larger than GPU memory, use several GPUs, or resume killed cluster jobs | [Large scans and several GPUs](https://tomojax.dev/large-scans/) |
+| Differentiate through exact-transpose CUDA projectors in PyTorch | [PyTorch bridge](https://tomojax.dev/pytorch/) |
+| Export calibrated volumes, projections, or masks for Fiji, ITK, VTK, Amira, or OME-Zarr | [Export a reconstruction](https://tomojax.dev/export/) |
+| Let an AI agent such as Claude Code or Codex drive TomoJAX through MCP | [Use TomoJAX from an AI agent](https://tomojax.dev/mcp/) |
+| Simulate data or script the Python API | [Synthetic tomography](https://tomojax.dev/synthetic-tomography/), [examples](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md) |
+| Review speed, accuracy, scaling, and memory benchmarks across 9 libraries | [Measurements](https://tomojax.dev/measurements/) |
+| Check Lean 4 proofs, Z3 bounds, and mutation-tested invariants | [Formal verification](https://tomojax.dev/formal-verification/) |
+| Check supported formats, solvers, and scope | [Support matrix](https://tomojax.dev/support-matrix/), [known limitations](https://tomojax.dev/known-limitations/) |
 
 ## Development and license
 

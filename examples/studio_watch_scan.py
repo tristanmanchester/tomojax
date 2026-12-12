@@ -1,14 +1,14 @@
-"""Write the raw watch-movement scan behind the Studio pictures in the README and docs.
+"""Write the raw Calibre 11.5 watch scan behind the Studio pictures in the README and docs.
 
-The 29 mm movement of ``_watch.py`` is traced by gVXR at 120 keV, 600 views over a
-half turn on 800 x 180 pixels of 38.5 µm, as uint16 detector counts with 20 flat
-and 10 dark fields in one NXtomo stack. It has something for each recipe step to
-fix: the rotation axis projects 10.6 pixels off the detector centre; the sample
-wobbles by up to 0.2° about two axes and shifts by up to 5.6 pixels across the
-rotation axis and 3.6 along it, smoothly from view to view; 40 detector columns
-have drifted 8-25% since the flat fields were taken, so they ring; and every view
-carries 150 zingers. A JSON file beside the scan records the axis offset and the
-drifted columns.
+The 36.4 mm cased Calibre 11.5 watch of ``_watch.py`` is traced by gVXR at
+120 keV, 600 views over a half turn on 928 x 224 pixels of 58.0 µm, as uint16
+detector counts with 20 flat and 10 dark fields in one NXtomo stack. It has
+something for each recipe step to fix: the rotation axis projects 10.6 pixels
+off the detector center; the sample wobbles by up to 0.2° about two axes and
+shifts by up to 5.6 pixels across the rotation axis and 3.6 along it, smoothly
+from view to view; 40 detector columns have drifted 8-25% since the flat fields
+were taken, so they ring; and every view carries 150 zingers. A JSON file
+beside the scan records the axis offset and the drifted columns.
 
     uv run --no-sync python examples/studio_watch_scan.py "Watch movement.nxs"
 
@@ -29,9 +29,9 @@ import _watch
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
 
-# The scan: 38.5 µm pixels across the 29.6 mm field of the README's volume render.
-WIDTH, HEIGHT, FIELD, MIDDLE = 800, 180, 29.6, 3.0
-VIEWS, PHOTONS, DARK = 600, 3e4, 100.0
+# The scan: 58.0 µm pixels across the 52.0 mm field of the cased Calibre 11.5 watch.
+WIDTH, HEIGHT, FIELD, MIDDLE = 928, 224, 52.0, 1.85
+VIEWS, PHOTONS, DARK = 600, 4.5e4, 100.0
 FLATS, DARKS = 20, 10
 CENTER_PX, ROTATION_DEG = 10.6, 0.25  # the axis offset and the largest wobble, as in align_watch
 DRIFTED_COLUMNS, ZINGERS_PER_VIEW = 40, 150
@@ -71,7 +71,7 @@ def write_scan(path: Path, blender: Path, gvxr_python: Path) -> None:
     )
     poses[:, :3, 3] += params[:, [3, 5, 4]]
     light = _watch.transmission(
-        _watch.meshes(blender),
+        _watch.case_meshes(blender),
         poses,
         (HEIGHT, WIDTH),
         pixel,
@@ -126,7 +126,7 @@ def write_nxtomo(path: Path, frames: np.ndarray, angles: np.ndarray, pixel: floa
         entry = file.create_group("entry")
         entry.attrs["NX_class"] = "NXentry"
         entry["definition"] = "NXtomo"
-        entry["title"] = "29 mm watch movement, gVXR at 120 keV"
+        entry["title"] = "Calibre 11.5 cased watch, gVXR at 120 keV"
         group = entry.create_group("instrument/detector")
         group.attrs["NX_class"] = "NXdetector"
         group.create_dataset("data", data=frames, chunks=(1, HEIGHT, WIDTH))
@@ -135,7 +135,7 @@ def write_nxtomo(path: Path, frames: np.ndarray, angles: np.ndarray, pixel: floa
             group[name] = pixel
             group[name].attrs["units"] = "mm"
         sample = entry.create_group("sample")
-        sample["name"] = "watch movement"
+        sample["name"] = "Calibre 11.5"
         angle = sample.create_dataset("transformations/rotation_angle", data=angles)
         angle.attrs["units"] = "degree"
     partial.replace(path)

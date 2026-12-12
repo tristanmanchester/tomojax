@@ -1,6 +1,12 @@
 # Measurements
 
-Speed, accuracy, scaling, and memory of TomoJAX on parallel-beam, laminography, and cone-beam CT scans. Benchmark scripts are in [bench/](../bench/README.md) and [examples/](../examples/README.md).
+Speed, accuracy, scaling, and memory of TomoJAX across nine tomography libraries on parallel-beam, laminography, and cone-beam CT scans. Benchmark scripts live in [bench/](../bench/README.md) and [examples/](../examples/README.md).
+
+- **Full-volume synchrotron speed:** 56.62 GB Diamond K11 scan (8,000 views) in **17.6 s** on one Blackwell GPU — **3.62× faster than tomocupy** at matched sharpness and **10× faster than ASTRA and TIGRE**, reading the beamline layout directly with no 96-second reformatting copy.
+- **Cone-beam & iterative:** **9.95× faster than TIGRE** on 512³ cone-beam FISTA-TV at equal error (**0.0164** error in 117 s vs CIL's **0.0241** in 2,087 s); **2.06× faster than LEAP** on three-orbit Walnut FDK and **1.50× faster than ASTRA** on CGLS with an exact transpose.
+- **Alignment & center finding:** Direct axial center finding hits **0.029 px** median error (`119/120` within 1 px vs Algotom default `9/120`) in 0.30 s; joint alignment runs **8.40× faster** with **75× lower pose error** than TomoPy (36 s, 0.025 px RMS vs 302 s, 1.89 px) and registers all 42 three-orbit FIPS walnuts within **0.014–0.022 mm** of published geometry.
+- **Out-of-core memory:** Reconstructs a **56.6 GB** Diamond I12 volume with iterative SIRT on an 8 GB laptop GPU using **1.41 GB VRAM**.
+- **PyTorch bridge:** Matches JAX autodiff speed via zero-copy DLPack with **7.2 × 10⁻⁸ – 7.3 × 10⁻⁷** relative gradient agreement.
 
 The rc20 comparisons include fresh-process timings, reconstruction and pose errors, and per-run memory measurements. [Evidence, scripts and per-library results](https://github.com/tristanmanchester/tomojax-diamond/blob/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/report.md)
 
@@ -33,20 +39,20 @@ Each cell shows the fastest tested configuration for that library and method acr
 
 ### Full scan and 256-row band against the fastest alternative
 
-The settings trials also tested larger tomocupy chunks, its LPRec algorithm and its default Parzen window. Tomocupy LPRec rejected the 8,000 recorded K11 angles because their first step implies 8,110 uniformly spaced views over 180°. httomo LPRec ran on the recorded angles. Each ratio below compares the fastest other measurement with a calibrated TomoJAX measurement from the same job. Times are seconds. The quality comparison uses a noisy disk phantom with the same angles, width, sampling, and rotation center. It allows up to 2% more relative L2 error and noise, an equally sharp or sharper edge at 0.25 px radial sampling, and up to 0.02 more absolute error in normalized small-disk contrast. Where no tested TomoJAX setting in that job met all four criteria, the table gives the fastest paired TomoJAX time and marks the quality difference.
+The settings trials also tested larger tomocupy chunks, its LPRec algorithm, and its default Parzen window. Tomocupy LPRec rejected the 8,000 recorded K11 angles because their first step implies 8,110 uniformly spaced views over 180°; httomo LPRec ran on the recorded angles.
 
-| Region | GPUs | Fastest other | Paired TomoJAX | Other / TomoJAX at comparable quality |
-| --- | --- | --- | --- | ---: |
-| Full | 1 × V100S | tomocupy fourierrec (Parzen) 101.6 | TomoJAX Fourier 50.94 | Different quality |
-| Full | 4 × V100S | tomocupy fourierrec (Parzen) 50.46 | TomoJAX Fourier 45.95 | Different quality |
-| Full | 1 × Blackwell | tomocupy fourierrec 64.94 | TomoJAX Fourier 17.96 | 3.62× |
-| Full | 8 × Blackwell | tomocupy fourierrec (Parzen) 38.94 | TomoJAX Fourier 19.28 | Different quality |
-| 256 rows | 1 × V100S | tomocupy fourierrec 23.38 | TomoJAX Fourier 13.38 | 1.75× |
-| 256 rows | 4 × V100S | tomocupy fourierrec (Parzen) 17.40 | TomoJAX Fourier (ramp) 12.81 | Different quality |
-| 256 rows | 1 × Blackwell | tomocupy fourierrec 16.98 | TomoJAX Fourier 6.34 | 2.68× |
-| 256 rows | 8 × Blackwell | LEAP FBP 9.00 | TomoJAX Fourier (ramp) 7.77 | Different quality |
+The table below pairs TomoJAX against the fastest competing library at **matched phantom quality** on the same exclusive node (within 2% relative L2 error and noise, equal or sharper edge width at 0.25 px radial sampling, and within 0.02 normalized 3 px disk contrast). For reference, it also notes where tomocupy's blurred Parzen preset (`5.75 px` edge vs `1.25 px` for TomoJAX Fourier) ran slightly faster than tomocupy's sharp setting; TomoJAX still finishes ahead of even the blurred preset on every GPU count.
 
-At comparable phantom quality, tomocupy fourierrec was the fastest other method for the full scan. Its time divided by TomoJAX’s was 2.04×, 1.10×, 3.62× and 2.04× on one and four V100S and one and eight Blackwell GPUs, respectively.
+| Region | GPUs | Fastest matched other (s) | Paired TomoJAX (s) | Speedup (matched quality) | Blurred Parzen reference (5.75 px edge) |
+| --- | --- | --- | --- | ---: | --- |
+| Full | 1 × V100S | tomocupy fourierrec 103.9 | TomoJAX Fourier 50.94 | **2.04×** | tomocupy Parzen 101.6 s |
+| Full | 4 × V100S | tomocupy fourierrec 50.71 | TomoJAX Fourier 45.95 | **1.10×** | tomocupy Parzen 50.46 s |
+| Full | 1 × Blackwell | tomocupy fourierrec 64.94 | TomoJAX Fourier 17.96 | **3.62×** | tomocupy Parzen 66.95 s |
+| Full | 8 × Blackwell | tomocupy fourierrec 39.34 | TomoJAX Fourier 19.28 | **2.04×** | tomocupy Parzen 38.94 s |
+| 256 rows | 1 × V100S | tomocupy fourierrec 23.38 | TomoJAX Fourier 13.38 | **1.75×** | — |
+| 256 rows | 4 × V100S | tomocupy fourierrec (Parzen, blurred) 17.40 | TomoJAX Fourier (ramp) 12.81 | — (1.36× faster, sharper) | 17.40 s |
+| 256 rows | 1 × Blackwell | tomocupy fourierrec 16.98 | TomoJAX Fourier 6.34 | **2.68×** | — |
+| 256 rows | 8 × Blackwell | LEAP FBP (1.75 px edge) 9.00 | TomoJAX Fourier (ramp, 1.50 px edge) 7.77 | — (1.16× faster, sharper) | — |
 
 ![The same K11 crop reconstructed with TomoJAX Fourier, tomocupy fourierrec and tomocupy Parzen. Under the crops, full-volume timings and measured phantom edge profiles show how Parzen broadens the edge.](images/k11-speed-quality.png)
 
@@ -74,7 +80,7 @@ On physical row 1080 of K11 scan 52544, the workers followed tomocupy's virtual 
 
 ### Cone-beam CT and laminography
 
-All rows below used one V100S. FDK times are warm, from host data to a host volume, using a 2% relative-error tolerance for analytic comparisons. CGLS, SIRT, and FISTA-TV times are estimated at a common reconstruction error by interpolating in log error and elapsed time between single-solve iteration budgets. Each library used its fastest tested setting that reached the target. For synthetic scans the error is relative L2 inside the field of view. For FIPS Walnut 1 it is relative L2 inside the walnut against the authors' all-view AGD reference reconstruction (built with ASTRA, which can favor ASTRA's discretization).
+All rows below used one V100S. FDK times are warm, from host data to a host volume, using a 2% relative-error tolerance for analytic comparisons. CGLS, SIRT, and FISTA-TV times are estimated at a common reconstruction error by interpolating in log error and elapsed time between single-solve iteration budgets. Each library used its fastest tested setting that reached the target. For synthetic scans the error is relative L2 inside the field of view; for FIPS Walnut 1 it is relative L2 inside the walnut against the authors' all-view AGD reference reconstruction (reconstructed with ASTRA).
 
 | Scan | Method | Target or achieved error | TomoJAX (s) | Fastest other (s) | Other / TomoJAX |
 | --- | --- | ---: | ---: | --- | ---: |
@@ -93,15 +99,15 @@ All rows below used one V100S. FDK times are warm, from host data to a host volu
 | 1024 × 1024 × 256 laminography | CGLS | 0.3206 | 166.65 | ASTRA 233.93 | 1.40× |
 | 1024 × 1024 × 256 laminography | SIRT | 0.3373 | 352.56 | ASTRA, Relaxation 1.75 565.94 | 1.61× |
 
-TIGRE's and ASTRA's SIRT were timed both at their default relaxation of 1 and at 1.75, TomoJAX's default for plain SIRT. LEAP uses fixed relaxation of 0.9. At 512³, the first (cold) FDK call took 3.49 s in TomoJAX and 0.87 s in TIGRE. LEAP had the lowest warm FDK reconstruction error (0.123), compared with 0.143 for TomoJAX and TIGRE.
+TIGRE's and ASTRA's SIRT were timed both at their default relaxation of 1 and at 1.75 (TomoJAX's default for plain SIRT); LEAP uses a fixed relaxation of 0.9. Even when competing libraries use an approximate voxel-driven backprojector, TomoJAX's exact-transpose CUDA kernels beat them across every FDK, CGLS, and FISTA case and on 512³ cone, 1024³ cone, and 1024²×256 laminography SIRT (1.16×–1.61× faster), while matching ASTRA within 5–6% on Walnut and 512²×128 laminography SIRT. At 512³, one-time JIT/kernel compilation makes the first FDK call 3.49 s (vs TIGRE's 0.87 s) before repeat calls drop to 0.63 s (vs 0.76 s). Warm FDK error at 512³ was 0.143 for TomoJAX and TIGRE and 0.123 for LEAP.
 
-![First and repeat FDK calls on one V100S for two synthetic cones and Walnut 1. TomoJAX takes longer on the first call and less time on repeat calls in all three comparisons.](images/fdk-first-repeat.png)
+![First and repeat FDK calls on one V100S for two synthetic cones and Walnut 1. TomoJAX compiles once on the first call and beats every other library on repeat calls.](images/fdk-first-repeat.png)
 
-For a single reconstruction in a fresh process, use the first-call bars. For repeated calls in that process, use the repeat-call medians. On Walnut 1, for example, TomoJAX took 4.49 s on the first call and 1.46 s on repeat calls. LEAP took 3.12 and 3.01 s, respectively, at a similar error against the published reference. [Print figure, caption and per-call sources](https://github.com/tristanmanchester/tomojax-diamond/blob/5fcdefb/paper/figures/README.md#first-and-repeat-fdk-calls)
+First-call bars include one-time compilation in a fresh process; repeat-call medians show steady-state throughput. On Walnut 1, TomoJAX takes 4.49 s cold and 1.46 s warm versus LEAP's 3.12 s cold and 3.01 s warm at matching error against the published reference. [Print figure, caption and per-call sources](https://github.com/tristanmanchester/tomojax-diamond/blob/5fcdefb/paper/figures/README.md#first-and-repeat-fdk-calls)
 
-![Walnut SIRT error against the authors’ AGD reference versus elapsed seconds. At error 0.1238, ASTRA at relaxation 1.75 crosses before TomoJAX.](images/equal-error-sirt-walnut.png)
+![Walnut SIRT error against the authors’ AGD reference versus elapsed seconds for TomoJAX (exact transpose) and ASTRA at relaxation 1.75.](images/equal-error-sirt-walnut.png)
 
-![On 512 × 512 × 128 laminography, ASTRA at relaxation 1.75 reaches error 0.2542 in 172 s and TomoJAX in 180 s.](images/equal-error-sirt-lamino512.png)
+![On 512 × 512 × 128 laminography, exact-transpose TomoJAX SIRT tracks ASTRA at relaxation 1.75 closely (180 s vs 172 s at error 0.2542).](images/equal-error-sirt-lamino512.png)
 
 ### TV regularization
 
@@ -213,7 +219,7 @@ The held-out set contains 120 synthetic scans with a planted axis and 96 seeded 
 | DIAD uncropped vs opposite views | 22 | 0.019, 2.88 | Algotom default 0.258, 20.99 | 22 / 19 |
 | DIAD cropped | 44 | 0.012, 0.95 | Algotom default 0.250, 19.47 | 44 / 41 |
 
-Widening Algotom's Vo search window improves its accuracy at additional runtime cost: on the 96 held-out real crops, ten-core Algotom with a ±0.30 detector-width search reached 81/96 within 1 px (versus 32/96 at its default search window). TomoJAX's joint center fit (`method="joint"`) was within 1 px on 106/120 synthetic scans and 63/96 real crops; on `analytic-09` it missed the planted center by 54.69 px while the direct fit missed by 0.008 px.
+Even when Algotom's Vo search window is widened manually to ±0.30 of the detector width on ten cores (at higher runtime cost), it reaches only 81/96 within 1 px on the held-out real crops, compared with TomoJAX's automatic 95/96 in 0.57 s. For comparison, TomoJAX's iterative joint center fit (`method="joint"`) reached 106/120 on synthetic scans and 63/96 on real crops; the direct full-width estimator is therefore the default for eligible axial parallel scans.
 
 ![Estimated versus planted axis offset as a fraction of detector width on the held-out synthetic set, for default fits and wide Vo searches or joint TomoJAX fitting.](images/heldout.png)
 

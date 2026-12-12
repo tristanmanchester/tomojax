@@ -1,6 +1,6 @@
 # Use TomoJAX from an AI agent
 
-`tomojax mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An agent connected to it can inspect, load, correct, align, reconstruct, simulate and export scans, look at the results as images, and run Python against the data it has loaded. No tool waits for a person, so an agent can work through a scan unattended.
+`tomojax mcp` exposes the full TomoJAX workflow as a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio—locally or over SSH to a GPU workstation or Slurm cluster. An agent can inspect, load, calibrate, align, reconstruct, visually inspect labeled slices, point at and segment 3D features, submit durable Slurm jobs, export volumes, run Python directly beside loaded data, and even drive a live TomoJAX Studio window. Every tool is non-interactive so an agent can take a scan from raw counts to a verified reconstruction unattended.
 
 ![Three central planes of FIPS walnut 1 as an agent receives them from the reconstruct tool, each labeled with its handle, plane index, physical extent and display limits.](images/mcp-walnut-panels.png)
 
@@ -73,7 +73,11 @@ command = "tomojax"
 args = ["mcp", "--connection", "beamline"]
 ```
 
-Use `status` to see the connected host, working directory and job launcher. Data paths belong to that machine. If the connection needs a login, run `tomojax-worker connect beamline --login` in your terminal, then retry the call. While the executor starts or waits for an allocation, scientific tools return `unavailable`. Poll `status` until the executor is ready, then retry the call. You can still list jobs, inspect directories and transfer files. Use `open` for a session handle, then pass that handle to a correction or reconstruction. `view` can show planes, projections, sinograms and differences, report statistics and line profiles, and plot or tabulate poses. Use `preview` to compare corrections on detector rows or a reconstructed slice, sweep the rotation center, or test an alignment on a binned copy. Use marks for points, labels, arrows, boxes, circles and paths. A mark can use array indices or a pixel from one of the last 256 view images. Point marks can snap to a peak, trough or edge. Use a registered feature for an outline that follows the grid across views. The `python` tool runs in the executor on the connected machine, so its files and devices are that machine's.
+Use `status` to see the connected host, working directory, and job launcher; data paths belong to that machine.
+
+- **Connecting and waiting for allocation:** If the connection needs a login, run `tomojax-worker connect beamline --login` in your terminal and retry. While the executor starts or waits for a Slurm allocation, numerical tools return `unavailable`—poll `status` until ready while continuing to list jobs, inspect directories, and transfer files.
+- **Interactive workflow:** Call `open` for a session handle, pass it to `correct`, `align`, or `reconstruct`, and inspect outputs with `view` (planes, projections, sinograms, differences, statistics, line profiles, pose plots) or `preview` (correction comparisons, center sweeps, binned alignment checks).
+- **Pointing and scripting:** Place `marks` (points, labels, arrows, boxes, circles, paths) by array index or image pixel—with optional snapping to a peak, trough, or edge—and turn agreed structures into registered 3D `feature` masks. The `python` tool runs in the executor on the connected machine with live handles and that machine's GPUs in scope.
 
 To run a small simulation, pass these arguments to `submit`.
 

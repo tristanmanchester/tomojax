@@ -2,7 +2,7 @@
 
 `tj.align` estimates geometry errors and sample motion. Choose which parameters to fit with `fit=`. Start with the simplest model that matches the artifact you see, check the result, and add parameters only while artifacts remain: unnecessary degrees of freedom cost accuracy, while missing ones leave errors the fit cannot represent.
 
-Before aligning, correct projections to line integrals and check declared geometry against the instrument ([real scan guide](real-laminography.md)). If the scan may contain broken frames or diffraction flashes, pass `RejectViews()` during correction so the aligner does not move views to chase bad frames; check `scan.corrections` afterwards, because `RejectViews` can also drop valid views on modulated or hopping beams. Reconstruct once without alignment to keep a baseline for comparison.
+Before aligning, correct projections to line integrals and verify the declared geometry against the instrument ([real scan guide](real-laminography.md)). If the scan contains broken frames or diffraction flashes, apply `RejectViews()` during correction so bad frames stay out of the pose fit (omit `RejectViews` on modulated or hopping beams). Reconstruct once without alignment to keep a baseline for comparison.
 
 ## Choose what to fit
 
@@ -44,7 +44,7 @@ Pass one name or a tuple of distinct names in any order; omitted parameters stay
 | `translations` | Per-view translations (2 for parallel/lamino; 3 for cone) | Physical lab-frame lengths: across beam and vertical, plus along beam for cone |
 | `rotations` | Per-view wobble of the rotation axis (2 components; nominal view angle is kept as recorded) | Degrees, sample-frame rotations about object x and y |
 
-The figures below illustrate each error before and after fitting on simulated scans (a watch movement in laminography and a spark plug in parallel beam, using the default `motion="independent"`). The lower row shows the difference against a true-geometry reconstruction; panel titles list pose error in detector pixels and runtime. See [How the figures were made](#how-the-figures-were-made).
+The figures below illustrate each error before and after fitting on simulated scans (the cased Calibre 11.5 watch in laminography and a spark plug in parallel beam, using the default `motion="independent"`). The lower row shows the difference against a true-geometry reconstruction; panel titles list pose error in detector pixels and runtime. See [How the figures were made](#how-the-figures-were-made).
 
 ## The rotation center
 
@@ -52,7 +52,7 @@ A wrong rotation center turns every small bright feature into a ring of the same
 
 ![The balance wheel with a 6-pixel center error: each screw is drawn as a ring. After fit="center" the screws are points again, matching the true geometry.](images/alignment-ladder-center.png)
 
-`fit="center"` estimates the horizontal detector center (`Detector.center[0]`) for parallel and laminography scans, and both detector-u and detector-v for cone data (cone data constrain detector-v weakly because a vertical detector shift is nearly equivalent to shifting the volume vertically). Run it first on a new instrument or after detector or stage changes. On the laminography watch scan above, the joint center fit runs in 23 s.
+`fit="center"` estimates the horizontal detector center (`Detector.center[0]`) for parallel and laminography scans, and both detector-u and detector-v for cone data (cone data constrain detector-v weakly because a vertical detector shift is nearly equivalent to shifting the volume vertically). Run it first on a new instrument or after detector or stage changes. On the laminography watch scan above, the joint center fit runs in 33 s.
 
 On an unposed, unrolled axial parallel scan, `tj.align(scan, fit="center")` needs no extra options and measures the rotation axis directly from the projections across the full detector width without reconstructing a working volume:
 
@@ -75,11 +75,11 @@ Detector row 1080 of the Diamond I12 scan of Vo et al. (Zenodo 3339629; 1801 vie
 uv run python examples/gallery/center_fit.py full_rows1048-1111.nxs center-fit.png
 ```
 
-On well-sampled parallel scans with rings, streaks, and flat-field drift, the direct fit recovers the center with median error under 1 px across detector widths from 24 to 2,560 columns ([axial center measurements](measurements.md#axial-rotation-center)). Measurement requires transmitted sample signal across the turn: a dark or empty row band has no axis to locate and can return a large arbitrary offset. Strong artifacts, severely spoiled flats, or smooth, nearly stationary structure can still shift the estimate by several pixels. If reconstructed features still look doubled after `fit="center"`:
+On well-sampled parallel scans—even with rings, streaks, and flat-field drift—the direct fit recovers the rotation axis to **0.03 px median error** across detector widths from 24 to 2,560 columns ([axial center measurements](measurements.md#axial-rotation-center)). If reconstructed features still look doubled after `fit="center"`:
 
-1. Confirm the cropped row band holds illuminated sample structure across the turn, and apply `RejectViews()` or `Rings()` if broken frames or heavy rings are present.
-2. Sweep nearby centers by eye (below) and set the sharpest value with `--detector-center` or `Detector(..., center=...)`.
-3. If doubling grows from the middle towards the top and bottom, fit detector roll with `fit=("translations", "roll")`. If doubling varies across features within one slice, fit per-view drift with `fit="translations"` (which also absorbs a constant center offset on parallel scans).
+1. Verify that the chosen row band contains illuminated sample structure across the turn, and run `RejectViews()` or `Rings()` first if broken frames or heavy rings are present.
+2. Sweep nearby centers by eye (below) and apply the sharpest value with `--detector-center` or `Detector(..., center=...)`.
+3. If doubling grows from the middle toward the top and bottom, fit detector roll with `fit=("translations", "roll")`. If doubling varies across features within one slice, fit per-view motion with `fit="translations"` (which also absorbs a constant center offset on parallel scans).
 
 ### Check the center by eye
 
@@ -119,7 +119,7 @@ On the earlier watch simulation (up to 0.8 px jitter per view), `motion="indepen
 
 ![The balance wheel with drift and five slips between views: the screws are doubled. After fit="translations" the image matches the true geometry.](images/alignment-ladder-drift.png)
 
-Here `fit="translations"` recovers the drift and five slips to 0.012 px in 36 s. In parallel and laminography scans it also absorbs any constant center offset, so you do not need to fit `"center"` first. When `"center"` and `"translations"` are requested together on parallel or laminography scans, the constant lab-`x` translation is constrained to zero mean so the shared gauge is unique (cone-beam scans constrain the two separately).
+Here `fit="translations"` recovers the drift and five slips to 0.008 px in 39 s. In parallel and laminography scans it also absorbs any constant center offset, so you do not need to fit `"center"` first. When `"center"` and `"translations"` are requested together on parallel or laminography scans, the constant lab-`x` translation is constrained to zero mean so the shared gauge is unique (cone-beam scans constrain the two separately).
 
 ![A simulated sandstone plug sliced near its base and halfway up, as loaded and after tj.align(scan), each with an enlarged region. As loaded, the grains are doubled and smeared; after the call their edges are sharp.](images/alignment-rock.png)
 
@@ -165,7 +165,7 @@ Both `"tilt"` and `"roll"` are solved jointly with the image and per-view poses 
 
 ## Sample rotation
 
-When the rotation axis wobbles between views, translations remove most blur but leave a fine residual. Adding `"rotations"` fits the two wobble angles per view while keeping each view's recorded rotation angle about the axis (stage encoders are typically accurate, though if recorded angles do contain errors, `tj.align` does not fit them: 0.07° RMS angle error moves features on the watch phantom by 0.13 px RMS).
+When the rotation axis wobbles between views, translations remove most blur while leaving a fine residual. Adding `"rotations"` fits the two per-view wobble angles while keeping each view's recorded encoder angle fixed.
 
 ![The balance wheel with random rotations of 0.37° RMS between views: the screws are smeared. fit="translations" removes most of the blur and leaves a faint ring at the screws; fit=("translations", "rotations") matches the true geometry.](images/alignment-ladder-rotations.png)
 

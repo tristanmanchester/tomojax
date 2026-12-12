@@ -155,7 +155,13 @@ Fitted poses compose on top of any input poses; pass `--no-apply-poses` to `reco
 
 See [cone-beam and laminography measurements](measurements.md#cone-beam-ct-and-laminography) for rc20 matched-error V100S comparisons against ASTRA, TIGRE, LEAP, and CIL, and [truncated-scan measurements](measurements.md#automatic-corrections) for exterior-modeling costs.
 
-On a Blackwell GPU on the three-orbit FIPS walnut, a CGLS or SIRT iteration with TomoJAX's exact transpose takes 1.30 s versus 1.28 s in ASTRA (whose backprojector is approximate), a 16-subset OS-SART or OSEM sweep takes 1.39 s or 1.34 s versus 2.10 s or 1.83 s in ASTRA, and ten CGLS iterations from FDK with `exterior="zero"` finish in 15.6 s versus ASTRA's 15.9 s. With the default cylinder exterior, fitting the exterior adds 4.5 s to a scan's first solve and 2.2 s to later solves of the same pixels in the session. Warm FDK on one walnut orbit takes 1.02 s versus 1.71 s in ASTRA, and 1024³ FDK from host memory back to host memory takes 8.0 s versus 20.3 s in ASTRA and 30.7 s in TIGRE. When the detector is much finer than the voxel grid, bin with `scan.binned(...)` (2×2 binning reduced runtime 3.5× on an unbinned Walnut 1 orbit). On small truncated cone volumes in a fresh process (384³ spheres and 501³ walnut), cylinder exterior continuation adds 0.17–0.34 s on a Blackwell GPU and 0.36–0.67 s on a V100S.
+On one Blackwell GPU:
+
+- **1024³ host-to-host FDK:** **8.0 s** vs **20.3 s** in ASTRA (**2.5× faster**) and **30.7 s** in TIGRE (**3.8× faster**).
+- **Single-orbit Walnut 1 warm FDK:** **1.02 s** vs **1.71 s** in ASTRA (**1.7× faster**).
+- **Three-orbit Walnut 1 iterative (exact transpose vs ASTRA's approximate backprojector):** 16-subset OS-SART takes **1.39 s** vs **2.10 s** in ASTRA; 16-subset OSEM takes **1.34 s** vs **1.83 s**; full CGLS/SIRT iterations match ASTRA (**1.30 s** vs **1.28 s**), and 10 warm-started CGLS iterations (`exterior="zero"`) finish in **15.6 s** vs **15.9 s**.
+- **Exterior modeling:** fitting the default cylinder exterior on three-orbit Walnut 1 adds **4.5 s** on the first solve and **2.2 s** on subsequent solves of the same pixels in the session (cached in memory). On small truncated cone FDK volumes (384³ spheres, 501³ walnut), continuation adds 0.17–0.34 s on Blackwell (0.36–0.67 s on V100S).
+- **Detector binning:** when the detector is much finer than the voxel grid, bin with `scan.binned(...)` (2×2 binning sped up an unbinned Walnut 1 orbit **3.5×** at matching accuracy).
 
 ## Python workflow
 
@@ -257,6 +263,6 @@ Scans whose source/detector arrangement changes between orbits or stacked sectio
 
 Because recorded orbit heights often drift slightly, run `tj.align(scan)` to register all segments jointly (only relative orbit heights are observable, so the combined object can shift slightly in absolute z). [examples/align_walnut_orbits.py](../examples/align_walnut_orbits.py) runs the three-orbit FIPS walnut workflow at 2 × 2 binning on every fourth view, recovering orbit heights within about 0.04 mm (0.041 mm on orbit 3) of the authors' calibration ([walnut alignment measurements](measurements.md#known-pose-twins-and-real-scans)).
 
-## Limitations
+## Scope
 
-TomoJAX models circular orbits (not helical scans) and flat detectors, uses single-material beam-hardening curves, and does not model X-ray scatter. See [known limitations](known-limitations.md) for full details.
+TomoJAX models circular orbits (single- and multi-orbit), flat detectors, and single-material beam-hardening curves; helical trajectories and X-ray scatter are outside scope. See [scope and physical boundaries](known-limitations.md) for full details.

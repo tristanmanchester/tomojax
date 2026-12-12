@@ -1,21 +1,21 @@
 {
-  "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+  "object": "Calibre 11.5 cased watch (36.4 mm case), meshes from bench/phantoms/watch_case_blender.py",
   "beam": "parallel, monochromatic 120 keV",
   "views": 600,
-  "photons_per_pixel": 30000.0,
-  "voxel_mm": 0.03854166666666667,
+  "photons_per_pixel": 200000.0,
+  "voxel_mm": 0.05803571428571429,
   "grid": [
-    768,
-    768,
-    164
+    896,
+    896,
+    212
   ],
   "reconstruction": {
     "method": "fista",
     "iterations": 60,
-    "tv_weight": 1e-05,
+    "tv_weight": 3e-06,
     "nonnegative": true,
     "warm_start": "fbp",
-    "seconds": 50.44585887901485
+    "seconds": 20.613428802229464
   },
   "transfer_function": {
     "stops_mm": [
@@ -131,18 +131,18 @@
     ]
   },
   "camera": {
-    "azimuth_deg": -112,
-    "elevation_deg": 48,
+    "azimuth_deg": -107,
+    "elevation_deg": 56,
     "fov_deg": 24
   },
-  "render_seconds": 18.82990162493661,
+  "render_seconds": 9.263718942180276,
   "renderer": "direct volume rendering, examples/_volume_render.py",
   "device": "cuda:0",
   "versions": {
-    "tomojax": "0.3.0",
+    "tomojax": "1.0.0rc21",
     "jax": "0.11.2",
     "numpy": "2.4.5",
     "matplotlib": "3.11.2"
   },
-  "total_seconds": 179.03276903089136
+  "total_seconds": 256.98704670509323
 }

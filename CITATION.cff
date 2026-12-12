@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use TomoJAX, please cite it as below."
 title: "TomoJAX"
-abstract: "Tomography in JAX: parallel-beam, cone-beam and laminography projection, reconstruction and alignment."
+abstract: "Fast, exact-transpose X-ray tomography in JAX and CUDA: parallel-beam, laminography, and cone-beam CT reconstruction, joint alignment, Studio workspace, and MCP server."
 type: software
 authors:
   - family-names: "Manchester"

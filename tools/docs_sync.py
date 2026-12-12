@@ -29,7 +29,8 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "README.md",
                 "index",
                 "TomoJAX",
-                "Parallel-beam, laminography and cone-beam CT reconstruction and alignment in JAX.",
+                "Fast, exact-transpose X-ray tomography in JAX and CUDA: parallel-beam, "
+                "laminography, and cone-beam CT reconstruction, joint alignment, Studio, and MCP.",
             ),
             ("docs/installation.md", "installation", None, "CPU or CUDA dependencies."),
             ("docs/quickstart.md", "quickstart", None, "From a scan file to inspected slices."),
@@ -157,7 +158,7 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "docs/known-limitations.md",
                 "known-limitations",
                 None,
-                "What does not work yet, or needs checking.",
+                "Physical assumptions, solver scope, and hardware boundaries.",
             ),
             (
                 "docs/measurements.md",
@@ -169,7 +170,7 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "formal/README.md",
                 "formal-verification",
                 None,
-                "What Lean and Z3 prove, how to run the checks, and what still needs testing.",
+                "Lean 4 proofs, Z3 floating-point checks, and mutation-tested invariants.",
             ),
             (
                 "docs/architecture-map.md",

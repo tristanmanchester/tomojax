@@ -56,7 +56,7 @@ Summing `Score` totals preserves exact weighting across uneven batches. Keep a s
 
 ## Stopping-rule limits
 
-Minimizing fixed-budget held-out projection MSE across candidate iteration counts or regularization weights does not reliably select the lowest-error reconstruction. On three real scans with an interleaved every-fifth-view split (`stride=5, offset=2`) and all-view CGLS candidate budgets of `1, 2, 4, 8, 16, 32, 64` iterations (fixed geometry, no intensity rescaling):
+Naive fixed-budget held-out projection MSE is a poor selector for iteration counts and regularization weights on real scans. Across three real datasets with an interleaved every-fifth-view split (`stride=5, offset=2`) and all-view CGLS budgets from `1` to `64` iterations (fixed geometry, no rescaling), minimizing held-out projection MSE missed the best image error by **1.39×–2.16×**:
 
 | Scan and image metric | MSE-selected iteration / error | Best tested iteration / error | Error ratio |
 | --- | ---: | ---: | ---: |
@@ -64,15 +64,15 @@ Minimizing fixed-budget held-out projection MSE across candidate iteration count
 | FIPS Walnut 1, 3 orbits, binned 8×8 (64³), against authors' reference | 64 / 0.2825 | 8 / 0.2027 | 1.39× |
 | Diamond I13 159815, row 1080, every 8th view (256²), injected Gaussian increment | 16 / 0.5607 | 32 / 0.2599 | 2.16× |
 
-Errors are relative image L2 norms. Shared calibration noise, detector truncation, and forward-model mismatch violate the independent-noise assumption behind view cross-validation, so projection MSE systematically over- or under-iterates relative to image quality.
+Errors are relative image L2 norms. Shared calibration noise, detector truncation, and forward-model mismatch violate the independent-noise assumption behind view cross-validation, causing projection MSE to systematically over- or under-iterate relative to image quality.
 
-The same gap appears across other solvers and selection criteria tested on these scans:
+The same gap appeared across every alternative cross-validation criterion we tested:
 
-- **SIRT on 2DeteCT 00001 (128²):** projection MSE picked 256 updates instead of the best tested 128 for both unconstrained (1.26× higher error) and nonnegative SIRT (1.24×).
-- **Ridge regularization on 2DeteCT 00001 (32²):** both projection MSE and an exact discrete image-space risk estimator (`||x||² - 2<x, A_test⁺ y_test>`) picked `λ = 1e-4` instead of `1e-2` (3.27× higher error), even when validated against high-dose mode-2 observations.
-- **Fine-grid FDK/FBP validation proxy (`||x||² - 2<x, z_test>`):** matched the best CGLS iteration on four 2DeteCT slices (1.00–1.02× error ratio), but failed to transfer to Diamond I13 (selecting 8 updates with 4.13× the incremental error of 128 updates and 20% worse projection MSE than 50 updates) and showed 3.6–15.9% proxy bias on analytic sharp-disc and truncated-object controls.
+- **SIRT on 2DeteCT 00001 (128²):** projection MSE picked 256 updates instead of 128 for both unconstrained (1.26× higher error) and nonnegative SIRT (1.24×).
+- **Ridge regularization on 2DeteCT 00001 (32²):** both projection MSE and an exact discrete image-space risk estimator (`||x||² - 2<x, A_test⁺ y_test>`) picked `λ = 1e-4` instead of `1e-2` (3.27× higher error), even against high-dose mode-2 observations.
+- **Fine-grid FDK/FBP validation proxy (`||x||² - 2<x, z_test>`):** matched best CGLS on 2DeteCT (1.00–1.02×), but failed to transfer to Diamond I13 (4.13× higher incremental error) and showed 3.6–15.9% proxy bias on analytic controls.
 
-Because fixed-budget cross-validation does not transfer reliably across real scans, TomoJAX does not use `Split` scores to choose regularization weights (`tv_weight`, damping) or SIRT/FISTA/SPDHG budgets. Default undamped `cgls` uses a separate split-half stopping rule: with at least two views and no explicit iteration, tolerance, or damping override, it solves even and odd views separately (checking every eighth view of the opposite half, declining a non-improving update, capped at 50 updates per half) and averages the two volumes (`info["halves"]`). Pair held-out `Split` scores with slice inspection or known-truth checks when tuning a workflow.
+That evidence is why TomoJAX does **not** drive regularization weights or fixed-budget sweeps with naive projection-MSE cross-validation. Instead, default unpenalized `cgls` uses split-half held-out stopping (solving even and odd views separately, monitoring every eighth opposite view, declining non-improving updates up to 50 per half, and averaging both volumes in `info["halves"]`), while `fista` and `sirt` use noise-calibrated stopping. Pair held-out `Split` scores with slice inspection or known-truth checks when evaluating custom workflows.
 
 ![Default undamped CGLS fits even and odd views separately, monitors every eighth opposite view, drops a non-improving update and averages the two volumes.](images/cgls-halves.svg)
 

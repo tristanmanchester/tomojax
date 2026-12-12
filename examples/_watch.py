@@ -75,6 +75,26 @@ def meshes(blender: Path = BLENDER) -> Path:
     return out
 
 
+def case_meshes(blender: Path = BLENDER) -> Path:
+    """Directory of the cased Calibre 11.5 watch STLs, built with Blender on first use."""
+    script = PHANTOMS / "watch_case_blender.py"
+    out = CACHE / (
+        "head-"
+        + hashlib.sha256(
+            script.read_bytes()
+            + (PHANTOMS / "watch_blender.py").read_bytes()
+            + (PHANTOMS / "watch_mechanics.py").read_bytes()
+        ).hexdigest()[:12]
+    )
+    if not (out / "watch.json").exists():
+        subprocess.run(
+            [str(blender), "-b", "--factory-startup", "-P", str(script), "--", str(out)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+    return out
+
+
 def transmission(
     mesh_dir: Path,
     poses: np.ndarray,

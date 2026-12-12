@@ -15,14 +15,14 @@ use crate::ui::model::{CompareMode, InspectTool, PlaneKind, UiAction, VolumeMode
 
 const EVERYTHING: [&str; 5] = ["center", "tilt", "roll", "translations", "rotations"];
 /// Slice indices (z, y, x) through the balance wheel's hairspring and staff.
-const BALANCE: [usize; 3] = [88, 225, 270];
+const BALANCE: [usize; 3] = [131, 344, 378];
 /// The clip box's corners on the coronal plane, as fractions of the image: every column, and
-/// the lower three fifths of the layers, which leaves out the bridges over the train.
-const CLIP: [[f32; 2]; 2] = [[0., 0.4], [1., 1.]];
+/// z from ~0.03 mm to ~3.95 mm, clipping off the dial and upper bridges to show the movement inside.
+const CLIP: [[f32; 2]; 2] = [[0., 0.36], [1., 0.66]];
 /// Opacity at the low, middle and high ends of the display window.
 const OPACITY: [f32; 3] = [0., 0.15, 1.];
 /// The 3D view's azimuth and elevation in degrees.
-const CAMERA: [f32; 2] = [35., 50.];
+const CAMERA: [f32; 2] = [35., 54.];
 
 struct Gallery {
     project: PathBuf,
@@ -185,13 +185,12 @@ impl Gallery {
                             Way::new("Aligned", Doing::Settings(json!({"fit": EVERYTHING}))),
                         ]
                     }
-                    // FISTA-TV as in examples/render_watch.py: a light TV weight keeps the
-                    // hairspring.
+                    // FISTA-TV with light TV weight keeps the hairspring sharp inside the case.
                     "reconstruct" => {
                         step.ways = vec![Way::new(
                             "FISTA-TV",
-                            Doing::Settings(json!({"method": "fista", "iterations": 60,
-                                "tv_weight": 1e-5, "nonnegative": true, "warm_start": true})),
+                            Doing::Settings(json!({"method": "fista", "iterations": 100,
+                                "tv_weight": 3e-6, "nonnegative": true, "warm_start": true})),
                         )]
                     }
                     _ => {}
@@ -370,14 +369,14 @@ fn explore(rt: &mut Runtime<AppState>, made: &Made, mode: VolumeMode) {
         VolumeMode::ThreeD => act(
             rt,
             UiAction::Zoom {
-                factor: 2.4,
+                factor: 1.85,
                 at: [0.5, 0.5],
             },
         ),
         VolumeMode::Both => act(
             rt,
             UiAction::Zoom {
-                factor: 1.6,
+                factor: 1.45,
                 at: [0.5, 0.5],
             },
         ),

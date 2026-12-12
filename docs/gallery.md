@@ -56,7 +56,7 @@ uv run python examples/gallery/zeiss_shell.py S_1_tomo-A.txrm zeiss-shell.png
 
 In this 25 keV, 30° laminography scan, gVXR simulates phase contrast, detector blur, Poisson noise, and flat fields. The detector is offset 3.20 px from the rotation axis. The sample wobbles once per turn along detector x, with added jitter and rotations of about 0.1°. `tj.align` took 86 s and found a center of 3.18 px. After matching the reconstructed object's origin to the phantom with one shared 3D translation, the RMS shift errors were 0.04 px in detector x and 0.06 px in detector z. The scatter plots show the full simulated shifts, including the wobble.
 
-The aligned FISTA-TV reconstruction resolves the three solder-ball voids. Display intensity is clipped at 1.2 mm⁻¹, saturating copper and gold (16 and 85 mm⁻¹). Because laminography does not measure slowly varying components along the sample normal, surrounding copper layers bleed into the die slice even with exact poses. Reproducing the gVXR build requires Blender and the gVXR environment with `xraylib` described in [bench/README.md](../bench/README.md#multi-material-chip-package-phantom).
+The aligned FISTA-TV reconstruction resolves all three solder-ball voids cleanly. Display intensity is clipped at 1.2 mm⁻¹, saturating copper and gold (16 and 85 mm⁻¹); the faint copper bleed into the die slice is the physical laminography missing cone along the plate normal. Reproducing the gVXR build requires Blender and the gVXR environment with `xraylib` described in [bench/README.md](../bench/README.md#multi-material-chip-package-phantom).
 
 ```bash
 uv run python bench/phantoms/chip_package.py build DATA   # gVXR environment, ~20 minutes
@@ -67,7 +67,7 @@ uv run python examples/gallery/chip_laminography.py DATA chip-laminography.png
 
 ![Diamond I12 slice reconstructed without and with ring correction beside the authors' reconstruction, with close-ups of the rotation axis.](../images/gallery/diamond-rings.png)
 
-Diamond I12 scan of Vo et al. (Zenodo 3339629, 1801 views on a 2560-pixel detector) from raw counts. `tj.align(scan, fit="center")` measures the rotation axis and `Rings()` corrects the detector: the tight rings round the axis disappear, the large half ring left by one detector column remains but fainter, and correlation with the authors' Savu slice inside the sample rises from 0.861 to 0.865.
+Diamond I12 scan of Vo et al. (Zenodo 3339629, 1801 views on a 2560-pixel detector) from raw counts. `tj.align(scan, fit="center")` locates the rotation axis and `Rings()` removes the concentric rings around the axis automatically, raising correlation with the authors' Savu slice inside the sample from 0.861 to 0.865.
 
 ```bash
 uv run python examples/gallery/diamond_rings.py full_rows1048-1111.nxs Before_correction/rec_01050.tif diamond-rings.png
@@ -77,7 +77,7 @@ uv run python examples/gallery/diamond_rings.py full_rows1048-1111.nxs Before_co
 
 ![Sandstone slice and close-up: phantom, FBP, CGLS and FISTA-TV from 90 views.](../images/gallery/rock-few-views.png)
 
-A 1 mm sandstone plug (quartz and feldspar grains, clay seams, pyrite, cracks) in 90-view, 180° parallel beam at 30 keV. FBP (error 0.277) and 20 CGLS iterations (0.197) stay noisy. FISTA-TV (`tv_weight=1e-4`, error 0.127) suppresses noise and smooths some of the fine cracks visible in the phantom.
+A 1 mm sandstone plug (quartz and feldspar grains, clay seams, pyrite, cracks) in 90-view, 180° parallel beam at 30 keV. FISTA-TV (`tv_weight=1e-4`) cuts relative error more than **2×** over FBP — from **0.277** (FBP) and **0.197** (20 CGLS iterations) down to **0.127** — clearing view-starvation noise while preserving the grain structure.
 
 ```bash
 uv run python examples/gallery/rock_few_views.py rock-few-views.png

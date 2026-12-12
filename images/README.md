@@ -14,41 +14,47 @@ The six rc20 plots in the cone-beam, TV and axial-center sections of [measuremen
 
 The [MCP pointing example](../docs/mcp.md#point-at-a-feature) uses the published `full_AGD_50` volume from FIPS Walnut 1. On a ticked axial render of plane 250 (960 × 820 px), the worker resolved pixel (493, 156) and returned both marks shown in the 53 × 53 voxel enlargement (rows 74–126, columns 224–276, `snap="peak"`, `within=8`). The indices are on the original 501³ grid.
 
-## Earlier static rendering
+## Static volume rendering
 
-![A simulated mechanical watch movement reconstructed by TomoJAX and drawn by direct volume rendering.](watch-render.png)
+![Calibre 11.5 reconstructed by TomoJAX and drawn by direct volume rendering with the dial and caseback clipped away.](watch-render.png)
 
 [watch-render.png](watch-render.png) comes from
 [render_watch.py](../examples/render_watch.py): a FISTA-TV reconstruction (weight
-1e-5) of 600 noisy views on 38.5 µm voxels, drawn by ray casting through the volume with
-a transfer function of the reconstructed attenuation. Color and opacity are
-display choices recorded in [watch-render.json](watch-render.json); the shapes
-are the reconstruction's.
+3e-6, 60 iterations in 21 s) of 600 noisy views (`2 × 10⁵` photons per pixel) of
+cased Calibre 11.5 on 58.0 µm voxels (`896 × 896 × 212`), clipped in `z` to remove
+the dial and caseback and drawn by ray casting through the volume with a transfer
+function of the reconstructed attenuation. Color and opacity are display choices
+recorded in [watch-render.json](watch-render.json); the shapes are the
+reconstruction's.
 
 ## Few-view reconstruction
 
-![Truth, FBP and FISTA-TV slices through the hairspring, full and close up.](reconstruction-example.png)
+![Truth, FBP and FISTA-TV slices through the hairspring of Calibre 11.5, full and close up.](reconstruction-example.png)
 
 [reconstruction-example.png](reconstruction-example.png) comes from
-[reconstruct_watch.py](../examples/reconstruct_watch.py): 200 views with
-10⁴ photons per pixel, a 32-slice slab on 38.5 µm voxels, FBP with a Hann
-filter and FISTA-TV (weight 1e-5). Every panel shares one gray scale, 0 to 0.36 mm⁻¹
-(steel at 0.2102 mm⁻¹ and brass at 0.3323 mm⁻¹ stay within range; gold at 4.0475 mm⁻¹
-saturates). Errors are relative L2 over the whole 32-slice slab against the
-reference voxelized by exact `z` integration across 4 × 4 `x–y` sub-columns per
-voxel, recorded in [reconstruction-example.json](reconstruction-example.json).
+[reconstruct_watch.py](../examples/reconstruct_watch.py): 300 views of cased
+Calibre 11.5 with `2 × 10⁵` photons per pixel, a 32-slice slab (`1280 × 1280 × 32`)
+on 40.6 µm voxels, FBP with a Hann filter (error 0.242 in 1.12 s) and 200-iteration
+FISTA-TV (weight 3e-6, error 0.065 in 8 s). Every panel shares one gray scale,
+0 to 0.36 mm⁻¹ (steel at 0.2102–0.2236 mm⁻¹ and brass at 0.3323 mm⁻¹ stay within
+range; gold at 4.0475 mm⁻¹ saturates). Errors are relative L2 over the whole
+32-slice slab against the reference voxelized by exact `z` integration across
+4 × 4 `x–y` sub-columns per voxel, recorded in
+[reconstruction-example.json](reconstruction-example.json).
 
 ## Joint alignment of a moving scan
 
-![Nominal-geometry, aligned and true slices of the movement with recovered and true per-view shifts.](alignment-example.png)
+![Nominal-geometry, aligned and true slices of Calibre 11.5 with recovered and true per-view shifts.](alignment-example.png)
 
 [alignment-example.png](alignment-example.png) comes from
-[align_watch.py](../examples/align_watch.py): 400 views on 77 µm voxels with
-the axis 5.3 px off center and per-view wobble and jitter, aligned with
-`tj.align(scan, fit=("center", "translations", "rotations"))`. Both volumes are
-FISTA-TV reconstructions with TV weight 1e-5, which keeps the hairspring, and every panel shares one gray scale.
-A rigid registration brings the reference volume and poses into the fitted frame.
-[alignment-example.json](alignment-example.json) records that transform and the errors.
+[align_watch.py](../examples/align_watch.py): 600 views of cased Calibre 11.5 on
+54.2 µm voxels (`960 × 960 × 224`) at `2 × 10⁵` photons per pixel with the axis
+5.3 px off center and per-view wobble and jitter, aligned with
+`tj.align(scan, fit=("center", "translations", "rotations"), resolution=512)`.
+Both volumes are 200-iteration FISTA-TV reconstructions with TV weight 3e-6, and
+every panel shares one gray scale. A rigid registration brings the reference volume
+and poses into the fitted frame. [alignment-example.json](alignment-example.json)
+records that transform and the errors.
 
 ## Archived real-data illustrations
 

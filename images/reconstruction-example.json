@@ -1,31 +1,31 @@
 {
-  "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+  "object": "Calibre 11.5 cased watch (36.4 mm case), meshes from bench/phantoms/watch_case_blender.py",
   "beam": "parallel, monochromatic 120 keV",
-  "views": 200,
+  "views": 300,
   "angles_deg": [
     0,
     180
   ],
-  "photons_per_pixel": 10000.0,
-  "voxel_mm": 0.03854166666666667,
+  "photons_per_pixel": 200000.0,
+  "voxel_mm": 0.040625,
   "grid": [
-    768,
-    768,
+    1280,
+    1280,
     32
   ],
   "slice_z_mm": 2.965,
   "fbp": {
     "filter": "hann",
-    "relative_l2": 0.35531601309776306,
-    "seconds": 0.5981091861613095
+    "relative_l2": 0.242385596036911,
+    "seconds": 1.1173545932397246
   },
   "fista_tv": {
-    "tv_weight": 1e-05,
+    "tv_weight": 3e-06,
     "iterations": 200,
     "nonnegative": true,
     "warm_start": "fbp",
-    "relative_l2": 0.12640729546546936,
-    "seconds": 17.583760022185743
+    "relative_l2": 0.06521723419427872,
+    "seconds": 8.016379220876843
   },
   "error_region": "the whole reconstructed slab",
   "attenuation_mm": {
@@ -50,5 +50,6 @@
     "jax": "0.11.2",
     "numpy": "2.4.5",
     "matplotlib": "3.11.2"
-  }
+  },
+  "total_seconds": 145.47673897864297
 }

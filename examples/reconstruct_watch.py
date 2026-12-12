@@ -1,15 +1,15 @@
-"""Reconstruct a watch movement from few, noisy views with FBP and with FISTA-TV.
+"""Reconstruct Calibre 11.5 from few, noisy views with FBP and with FISTA-TV.
 
-A 29 mm skeletonized mechanical watch movement (see ``_watch.py``) is scanned
-in a 120 keV parallel beam with 200 views over a half turn and 10^4 photons
-per detector pixel. gVXR traces the projections through the movement's
-meshes, so they share nothing with TomoJAX's projector, and every pixel
-averages the transmission of 2 x 2 rays before Poisson noise and the
-logarithm. A 32-slice slab through the plane of the hairspring is
-reconstructed on 38.5 µm voxels with filtered backprojection (Hann filter)
-and with FISTA-TV (non-negative, warm-started from FBP), and compared with the
-exact voxel truth. Writes the README's ``images/reconstruction-example.png``
-and a JSON record of settings, errors and run times beside it.
+The 36.4 mm cased Calibre 11.5 watch (see ``_watch.py``) is scanned in a
+120 keV parallel beam with 300 views over a half turn and 2 x 10^5 photons
+per detector pixel. gVXR traces the projections through the watch's meshes,
+so they share nothing with TomoJAX's projector, and every pixel averages the
+transmission of 2 x 2 rays before Poisson noise and the logarithm. A 32-slice
+slab through the plane of the hairspring is reconstructed on 40.6 µm voxels
+with filtered backprojection (Hann filter) and with FISTA-TV (non-negative,
+warm-started from FBP), and compared with the exact voxel truth. Writes the
+README's ``images/reconstruction-example.png`` and a JSON record of settings,
+errors and run times beside it.
 
     uv run --no-sync python examples/reconstruct_watch.py
 """
@@ -29,15 +29,15 @@ import _watch
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
 
-SIZE, SLAB, FIELD = 768, 32, 29.6  # voxels across, slab thickness in voxels, field in mm
-VIEWS, PHOTONS = 200, 1e4
-FILTER, TV_WEIGHT, ITERATIONS = "hann", 1e-5, 200
-ZOOM = 280  # voxels on a side of the balance close-up
+SIZE, SLAB, FIELD = 1280, 32, 52.0  # voxels across, slab thickness in voxels, field in mm
+VIEWS, PHOTONS = 300, 2e5
+FILTER, TV_WEIGHT, ITERATIONS = "hann", 3e-6, 200
+ZOOM = 276  # voxels on a side of the balance close-up (~11.2 mm)
 
 
 def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Simulate the scan, reconstruct it both ways and measure the errors."""
-    meshes = _watch.meshes(args.blender)
+    meshes = _watch.case_meshes(args.blender)
     z = _watch.levels(meshes)["balance"]
     voxel = FIELD / SIZE
     grid = tj.Grid(SIZE, SIZE, SLAB, voxel, voxel, voxel, vol_center=(0.0, 0.0, z))
@@ -70,7 +70,10 @@ def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, obje
     middle = SLAB // 2
     slices = {"truth": truth[middle, :, :], "fbp": fbp[middle, :, :], "tv": tv[middle, :, :]}
     metrics = {
-        "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+        "object": (
+            "Calibre 11.5 cased watch (36.4 mm case), "
+            "meshes from bench/phantoms/watch_case_blender.py"
+        ),
         "beam": f"parallel, monochromatic {_watch.ENERGY_KEV:g} keV",
         "views": VIEWS,
         "angles_deg": [0, 180],
@@ -99,12 +102,19 @@ def plot(slices: dict[str, np.ndarray], metrics: dict[str, object], path: Path) 
     """Truth, FBP and FISTA-TV, full and close up, on one gray scale."""
     panel, gap, margin, top = 560, 30, 30, 158
     card = Card(3 * panel + 2 * gap + 2 * margin, top + 2 * panel + 100)
-    card.text(margin, 54, "Few-view, noisy scan of a mechanical watch movement", 32, weight="bold")
+    card.text(margin, 54, "Few-view, noisy scan of Calibre 11.5", 32, weight="bold")
+    photons = float(metrics["photons_per_pixel"])
+    exp = int(np.floor(np.log10(photons)))
+    mantissa = photons / 10**exp
+    sup = str(exp).translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
+    flux = (
+        f"10{sup}" if abs(mantissa - 1) < 1e-6 else f"{mantissa:g} \N{MULTIPLICATION SIGN} 10{sup}"
+    )
     card.text(
         margin,
         92,
         f"120 keV parallel beam  ·  {metrics['views']} views over 180°  ·  "
-        "10⁴ photons per pixel  ·  slice through the hairspring",
+        f"{flux} photons per pixel  ·  slice through the hairspring",
         21,
         MUTED,
     )
@@ -136,12 +146,12 @@ def plot(slices: dict[str, np.ndarray], metrics: dict[str, object], path: Path) 
     card.text(
         margin,
         top + 2 * panel + 66,
-        f"FBP: Hann filter, {metrics['fbp']['seconds']:.2f} s.   FISTA-TV: weight "
-        f"{fista['tv_weight']:g}, non-negative, {fista['iterations']} iterations from FBP, "
-        f"{fista['seconds']:.0f} s.   Errors: relative L2 over the whole "
-        f"{SIZE} \N{MULTIPLICATION SIGN} {SIZE} \N{MULTIPLICATION SIGN} {SLAB} slab of "
-        f"{voxel * 1000:.1f} µm voxels.",
-        21,
+        f"FBP: Hann filter, {metrics['fbp']['seconds']:.2f} s.  FISTA-TV: weight "
+        f"{fista['tv_weight']:g}, non-negative, {fista['iterations']} iterations, "
+        f"{fista['seconds']:.0f} s.  Relative L2 over the "
+        f"{SIZE} \N{MULTIPLICATION SIGN} {SIZE} \N{MULTIPLICATION SIGN} {SLAB} slab "
+        f"({voxel * 1000:.1f} µm voxels).",
+        20,
         MUTED,
     )
     card.save(path)

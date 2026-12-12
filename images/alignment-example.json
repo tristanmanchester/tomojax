@@ -1,17 +1,17 @@
 {
-  "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+  "object": "Calibre 11.5 cased watch (36.4 mm case), meshes from bench/phantoms/watch_case_blender.py",
   "beam": "parallel, monochromatic 120 keV",
-  "views": 400,
+  "views": 600,
   "angles_deg": [
     0,
     180
   ],
-  "photons_per_pixel": 20000.0,
-  "voxel_mm": 0.07708333333333334,
+  "photons_per_pixel": 200000.0,
+  "voxel_mm": 0.05416666666666667,
   "grid": [
-    384,
-    384,
-    82
+    960,
+    960,
+    224
   ],
   "slice_z_mm": 2.965,
   "true_axis_offset_px": 5.3,
@@ -21,35 +21,35 @@
     "translations",
     "rotations"
   ],
-  "align_seconds": 52.72009410709143,
+  "align_seconds": 107.80634132400155,
   "reconstruction": {
     "method": "fista",
-    "iterations": 100,
-    "tv_weight": 1e-05,
+    "iterations": 200,
+    "tv_weight": 3e-06,
     "nonnegative": true,
     "warm_start": "fbp"
   },
-  "relative_l2_nominal": 0.9048382043838501,
-  "relative_l2_aligned": 0.18333867192268372,
-  "relative_l2_true_poses": 0.18488667905330658,
+  "relative_l2_nominal": 0.719161331653595,
+  "relative_l2_aligned": 0.30092740058898926,
+  "relative_l2_true_poses": 0.3010319769382477,
   "comparison_rigid_transform": [
     [
-      0.9999999932205286,
-      -6.699428937912264e-05,
-      -9.524026424473174e-05,
-      0.05001428031647281
+      0.9999999991244644,
+      3.571438254840722e-05,
+      2.1807208800154477e-05,
+      0.03401101055030713
     ],
     [
-      6.699191501342469e-05,
-      0.9999999974452083,
-      -2.4933243624417098e-05,
-      0.2350190932861989
+      -3.571485425291231e-05,
+      0.999999999128282,
+      2.163066225734359e-05,
+      0.1650737992727064
     ],
     [
-      9.524193438635126e-05,
-      2.4926863127694746e-05,
-      0.9999999951538127,
-      -0.0016138618725775552
+      -2.18064362553981e-05,
+      -2.1631441079689134e-05,
+      0.9999999995282801,
+      -0.0004217511423634031
     ],
     [
       0.0,
@@ -58,16 +58,16 @@
       1.0
     ]
   ],
-  "detector_landmark_rmse_px": 0.13007066749496585,
-  "fitted_center_px": 3.3800854335522676,
+  "detector_landmark_rmse_px": 0.2665149288453245,
+  "fitted_center_px": 3.402446073633279,
   "rotation_rmse_deg": [
-    0.02844133533619175,
-    0.023392655491980448,
-    0.057699892282609036
+    0.010180519230285852,
+    0.010349011958988318,
+    0.060739393641600324
   ],
   "shift_rmse_px": [
-    0.04451306847045647,
-    0.04805307564114509
+    0.06937201634728006,
+    0.022145771311620422
   ],
   "device": "cuda:0",
   "versions": {
@@ -75,5 +75,6 @@
     "jax": "0.11.2",
     "numpy": "2.4.5",
     "matplotlib": "3.11.2"
-  }
+  },
+  "total_seconds": 887.6399542661384
 }

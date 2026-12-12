@@ -12,7 +12,7 @@ uv run --no-sync python examples/simulate_and_reconstruct.py
 
 ## Reproduce the README figures
 
-The README shows Calibre 11.5, a 29 mm mechanical movement with a pin-wheel escapement and a balance with a hairspring. Blender models each material as a closed mesh ([movement](../bench/phantoms/watch_blender.py), [case](../bench/phantoms/watch_case_blender.py)). For the reconstructions, gVXR traces 120 keV rays through the movement alone, averaging 2 × 2 subpixel transmissions before Poisson noise and `-log`. The reference volume integrates mesh occupancy exactly along `z` across 4 × 4 sub-columns per voxel in `x` and `y` ([mesh_voxels.py](../bench/phantoms/mesh_voxels.py)).
+The README shows Calibre 11.5, a 29 mm mechanical movement with a pin-wheel escapement and a balance with a hairspring, inside a 36.4 mm steel case with lugs, crown, dial, hands, and moonphase. Blender models each material as a closed mesh ([movement](../bench/phantoms/watch_blender.py), [case](../bench/phantoms/watch_case_blender.py)). The reconstruction, alignment, static volume render, and Studio gallery scripts below trace 120 keV rays through the full cased watch with gVXR, averaging 2 × 2 subpixel transmissions before Poisson noise and `-log`. The reference volume integrates mesh occupancy exactly along `z` across 4 × 4 sub-columns per voxel in `x` and `y` ([mesh_voxels.py](../bench/phantoms/mesh_voxels.py)).
 
 Running these requires a CUDA GPU, Blender 4.5, and the gVXR environment described in [bench/README.md](../bench/README.md#watch-movement-phantom) (located under `.artifacts` or passed via `--blender` and `--gvxr-python`):
 
@@ -23,27 +23,27 @@ uv run --no-sync python examples/align_watch.py
 uv run --no-sync python examples/render_watch.py
 ```
 
-By default, each script writes its figure to `images/` (overwriting the tracked figure unless `--out` is given) alongside a JSON record of settings and timings (plus reconstruction/pose errors for `reconstruct_watch.py` and `align_watch.py`; `align_watch.py` also saves `alignment-slices.npz` in its cache), caching meshes and projections under `.artifacts/figures/watch` (first run builds the meshes in ~40 s). Timings below are on an RTX 4070 Laptop GPU.
+By default, each script writes its figure to `images/` (overwriting the tracked figure unless `--out` is given) alongside a JSON record of settings and timings (plus reconstruction/pose errors for `reconstruct_watch.py` and `align_watch.py`; `align_watch.py` also saves `alignment-slices.npz` in its cache), caching meshes and projections under `.artifacts/figures/watch` (first run builds the meshes in ~40 s). Timings below are on one RTX PRO 6000 Blackwell GPU.
 
 ### Reconstruct a few-view, noisy scan
 
-[reconstruct_watch.py](reconstruct_watch.py) simulates 200 views over 180° at 10⁴ photons per pixel and reconstructs a 32-slice slab through the hairspring on 38.5 µm voxels with Hann FBP (relative L2 error 0.355) and 200 iterations of nonnegative FISTA-TV (`tv_weight=1e-5`, error 0.126 in 18 s).
+[reconstruct_watch.py](reconstruct_watch.py) simulates 300 views over 180° at 2 × 10⁵ photons per pixel and reconstructs a 32-slice slab through the hairspring on 40.6 µm voxels (`1280 × 1280 × 32`) with Hann FBP (relative L2 error 0.242 in 1.12 s) and 200 iterations of nonnegative FISTA-TV (`tv_weight=3e-6`, error 0.065 in 8 s).
 
 ### Align a scan with per-view motion
 
-[align_watch.py](align_watch.py) simulates 400 views on 77 µm voxels at 2 × 10⁴ photons per pixel with a 5.3 px center offset plus per-view wobble and jitter (up to 0.25° rotations, 2.4 px across the axis, 1.5 px along it). `tj.align(scan, fit=("center", "translations", "rotations"))` took 53 s. After registering the fitted and true coordinate frames, the detector landmark error was 0.13 px RMS. Relative L2 error fell from 0.905 with nominal geometry to 0.183 after alignment. Using the prescribed poses gave 0.185.
+[align_watch.py](align_watch.py) simulates 600 views of cased Calibre 11.5 on 54.2 µm voxels (`960 × 960 × 224`) at 2 × 10⁵ photons per pixel with a 5.3 px center offset plus per-view wobble and jitter (up to 0.25° rotations, 2.4 px across the axis, 1.5 px along it). `tj.align(scan, fit=("center", "translations", "rotations"), resolution=512)` took 108 s, recovering per-view shifts to 0.07 px across and 0.02 px along the axis and rotations to 0.06° RMS or better (0.27 px detector landmark RMS after registering the fitted and true frames). Relative L2 error fell from 0.719 with nominal geometry to 0.301 after alignment, matching the true-pose reconstruction (0.301) with the same 200-iteration FISTA-TV settings (`tv_weight=3e-6`).
 
 A constant translation and a center offset can account for the same displacement. [Check the result](../docs/align-a-scan.md#check-the-result) in detector coordinates.
 
 ### Volume-render a reconstruction
 
-The left panel shows 12 hours in 12 seconds. Each frame advances the [watch mechanism](../bench/phantoms/watch_mechanics.py) by one minute and turns the case by half a degree. The hands move between views, so the renderer computes all 720 projections separately. It averages the seconds hand over each minute to keep it from appearing frozen.
+The left panel of the README animation shows 12 hours in 12 seconds. Each frame advances the [watch mechanism](../bench/phantoms/watch_mechanics.py) by one minute and turns the case by half a degree. The hands move between views, so the renderer computes all 720 projections separately. It averages the seconds hand over each minute to keep it from appearing frozen. The right panel and the [interactive figure](https://tomojax.dev/#calibre-115) render the bare movement with five [color scales](../images/calibre-115.json) from the same reconstructed voxels.
 
-[render_watch.py](render_watch.py) reproduces the separate scan behind the right panel. It simulates 600 views at 3 × 10⁴ photons per pixel and reconstructs a 768 × 768 × 164 grid of 38.5 µm voxels with 60 FISTA-TV iterations (`tv_weight=1e-5`). It saves the volume in `.artifacts/figures/watch/render-volume.npy` and renders a static view in [JAX](_volume_render.py). The [interactive figure](https://tomojax.dev/#calibre-115) uses a separate volume renderer with five [color scales](../images/calibre-115.json). All five views use the same reconstructed voxels.
+[render_watch.py](render_watch.py) produces the static cutaway render of the cased watch (`images/watch-render.png`). It simulates 600 views at 2 × 10⁵ photons per pixel and reconstructs an 896 × 896 × 212 grid of 58.0 µm voxels with 60 FISTA-TV iterations (`tv_weight=3e-6`, 21 s), clips the dial and caseback in `z`, saves the volume in `.artifacts/figures/watch/render-volume.npy`, and renders it in [JAX](_volume_render.py).
 
 ### Write the raw scan behind the Studio pictures
 
-[studio_watch_scan.py](studio_watch_scan.py) writes the scan that the Studio pictures show: 600 raw views of 800 × 180 pixels (38.5 µm) as uint16 counts with flat and dark fields in one NXtomo file. The rotation axis is 10.6 pixels off the detector centre, the sample wobbles and drifts smoothly between views, 40 detector columns have drifted since the flat fields were taken, and every view carries zingers. `just studio-gallery` writes it, opens it in Studio and captures the pictures (see [Studio verification](../studio/README.md#verification)). The gVXR trace takes ~3 minutes.
+[studio_watch_scan.py](studio_watch_scan.py) writes the scan that the Studio pictures show: 600 raw views of 928 × 224 pixels (58.0 µm) of cased Calibre 11.5 as uint16 counts with 20 flat and 10 dark fields in one NXtomo file. The rotation axis is 10.6 pixels off the detector center, the sample wobbles and drifts smoothly between views, 40 detector columns have drifted since the flat fields were taken, and every view carries zingers. `just studio-gallery` writes it, opens it in Studio and captures the pictures (see [Studio verification](../studio/README.md#verification)). The gVXR trace takes ~4 minutes.
 
 ## Prepare and align complex ptychography projections
 

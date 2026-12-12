@@ -49,9 +49,9 @@ VIEWS = 720
 PHOTONS = 1e4
 WATCH_PITCH = 0.13541666666666666
 WATCH_TILT = -35.0
-WATCH_Z = 2.5  # the movement's middle height, mm
+WATCH_Z = 1.85  # the cased watch's middle height, mm
 PLUG_PITCH = 0.135
-SCREWS = np.s_[192, 68:224, 88:244]  # the balance wheel's slice and crop
+SCREWS = np.s_[200, 58:218, 66:226]  # balance wheel, winding stem, and case rim
 PLUG_HALF = 80  # half-width of the plug crops, pixels
 
 
@@ -163,7 +163,7 @@ def watch_case(true_table: np.ndarray, *, center_px: float = 0.0, seed: int) -> 
         )
     )
     light = _watch.transmission(
-        _watch.meshes(), true_poses, (N, N), WATCH_PITCH, center=detector.center
+        _watch.case_meshes(), true_poses, (N, N), WATCH_PITCH, center=detector.center
     )
     return Case(tj.Scan(_watch.measure(light, PHOTONS, seed), geometry), true_poses, detector)
 
@@ -297,6 +297,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("plug_meshes", type=Path, help="bench/phantoms/spark_plug.py's output")
     parser.add_argument("out", type=Path)
+    parser.add_argument(
+        "--watch-only", action="store_true", help="only regenerate the three watch figures"
+    )
     args = parser.parse_args()
     numbers: dict[str, Any] = {}
 
@@ -337,6 +340,10 @@ def main() -> None:
     ladder(arms, truth, screws, "Per-view rotations, 0.37° RMS",
            args.out / "alignment-ladder-rotations.png", span=0.15)  # fmt: skip
     record("rotations", arms)
+
+    if args.watch_only:
+        print(json.dumps(numbers, indent=1, default=float))
+        return
 
     meta = json.loads((args.plug_meshes / "spark_plug.json").read_text())
     middle = 0.5 * sum(meta["height_mm"])

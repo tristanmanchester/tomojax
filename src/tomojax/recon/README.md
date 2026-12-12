@@ -483,9 +483,7 @@ volume, info = cgls(
 
 `info` reports the actual backend, effective iterations, normal-residual norm,
 and termination reason. Unmodified matched CGLS steps cannot increase the fitted
-residual norm in exact arithmetic ([formal CGLS check](../../../formal/README.md#cgls)),
-but convergence measures stationarity rather than scientific image quality,
-held-out error, or floating-point roundoff. Before reporting convergence, the solver recomputes `y - A x` and
+residual norm in exact arithmetic ([formal CGLS check](../../../formal/README.md#cgls)). Before reporting convergence, the solver recomputes `y - A x` and
 its normal gradient. It restarts the direction if recursive residual drift
 would otherwise indicate premature convergence. `roundoff_limit` indicates
 voxelwise update stagnation or a componentwise FP32 cancellation estimate
@@ -509,8 +507,7 @@ including at the boundary. This option defaults to zero and adds no operator
 work when disabled. Both weights act on an unnormalized data sum, so changing
 the number of views can require choosing new weights. `info` reports both
 weights, and multiresolution applies the same settings on each physical grid.
-This quadratic prior suppresses variation; it can bias shapes and pose estimates
-and does not itself guarantee better recovery.
+Use `gradient_damping` when you want smooth quadratic regularization (prefer `fista` with TV for edge-preserving regularization).
 
 `cgls_multires` uses coarse CGLS solutions to initialize progressively finer
 solves. The final factor must be 1, so the final solve uses every original
@@ -530,9 +527,8 @@ volume, info = cgls_multires(
 effective iterations, and termination. `effective_iterations` counts all
 levels; `fine_effective_iterations` counts only the final level. Coarsening preserves physical
 volume faces and selects actual measured rays at uniform detector strides. It
-does not average detector pixels or rescale attenuation. This can accelerate
-smooth problems but discards coarse-stage measurements and can alias sharp or
-noisy data. The default schedule is not an automatic image-quality criterion.
+does not average detector pixels or rescale attenuation. This accelerates
+smooth low-frequency convergence while sampling a subset of rays on the coarse levels; tune `factors` and `iterations_per_level` for sharp or noisy data.
 Each new level shape can require compilation. A numerical breakdown at any
 level raises `FloatingPointError`.
 

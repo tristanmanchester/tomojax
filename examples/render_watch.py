@@ -1,15 +1,16 @@
-"""Volume-render TomoJAX's reconstruction of a watch movement.
+"""Volume-render TomoJAX's reconstruction of Calibre 11.5.
 
-The 29 mm movement of ``_watch.py`` is scanned whole in a 120 keV parallel
-beam, 600 views over a half turn with 3 x 10^4 photons per pixel, and
-reconstructed on a 768 x 768 x 164 grid of 38.5 µm voxels with FISTA-TV. The
-reconstruction is drawn by direct volume rendering (``_volume_render.py``): a
-transfer function of the reconstructed attenuation draws steel white, brass
-and the balance gold, the timing screws yellow and the ruby jewels red, and
-titanium as blue glass, by its boundaries, so the train shows through the
-plate and bridges. The meshes are used only to make the projections; what is
-drawn is the reconstructed volume. Writes ``images/watch-render.png`` and a
-JSON record.
+The 36.4 mm cased Calibre 11.5 watch of ``_watch.py`` is scanned whole in a
+120 keV parallel beam, 600 views over a half turn with 2 x 10^5 photons per
+pixel, and reconstructed on an 896 x 896 x 212 grid of 58.0 µm voxels with
+FISTA-TV. The dial and caseback are clipped in z to reveal the movement inside
+the steel case, and the reconstruction is drawn by direct volume rendering
+(``_volume_render.py``): a transfer function of the reconstructed attenuation
+draws steel white, brass and the balance gold, the timing screws yellow and
+the ruby jewels red, and titanium as blue glass, by its boundaries, so the
+train shows through the plate and bridges. The meshes are used only to make
+the projections; what is drawn is the reconstructed volume. Writes
+``images/watch-render.png`` and a JSON record.
 
     uv run --no-sync python examples/render_watch.py
 """
@@ -30,9 +31,10 @@ import _watch
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
 
-SIZE, LAYERS, FIELD, MIDDLE = 768, 164, 29.6, 3.0
-VIEWS, PHOTONS = 600, 3e4
-RECONSTRUCTION = {"iterations": 60, "tv_weight": 1e-5, "nonnegative": True, "warm_start": True}
+SIZE, LAYERS, FIELD, MIDDLE = 896, 212, 52.0, 1.85
+Z_CLIP_MM = (0.15, 6.45)  # clip dial and caseback to reveal the movement inside the case
+VIEWS, PHOTONS = 600, 2e5
+RECONSTRUCTION = {"iterations": 60, "tv_weight": 3e-6, "nonnegative": True, "warm_start": True}
 TRANSFER = _volume_render.Transfer(  # attenuation in mm^-1 at 120 keV
     stops=(
         0.0,
@@ -72,16 +74,16 @@ TRANSFER = _volume_render.Transfer(  # attenuation in mm^-1 at 120 keV
 )
 CLEAR = 0.15  # below this the materials are drawn by their boundaries
 CAMERA = _volume_render.Camera(
-    target=(0.0, -0.4, 3.3),
-    distance=7.9 * FIELD / 2,
-    azimuth_deg=-112,
-    elevation_deg=48,
+    target=(-1.5, 2.2, 2.2),
+    distance=198.0,
+    azimuth_deg=-107,
+    elevation_deg=56,
     fov_deg=24,
 )
 
 
 def run(args: argparse.Namespace) -> tuple[np.ndarray, dict[str, object]]:
-    meshes = _watch.meshes(args.blender)
+    meshes = _watch.case_meshes(args.blender)
     voxel = FIELD / SIZE
     grid = tj.Grid(SIZE, SIZE, LAYERS, voxel, voxel, voxel, vol_center=(0.0, 0.0, MIDDLE))
     detector = tj.Detector(SIZE, LAYERS, voxel, voxel, center=(0.0, MIDDLE))
@@ -101,16 +103,21 @@ def run(args: argparse.Namespace) -> tuple[np.ndarray, dict[str, object]]:
     seconds = time.perf_counter() - start
     np.save(_watch.CACHE / "render-volume.npy", volume)
     low = np.array([-FIELD / 2, -FIELD / 2, MIDDLE - LAYERS * voxel / 2])
+    z_centers = low[2] + (np.arange(LAYERS) + 0.5) * voxel
+    z_slice = np.flatnonzero((z_centers >= Z_CLIP_MM[0]) & (z_centers <= Z_CLIP_MM[1]))
+    k0, k1 = int(z_slice[0]), int(z_slice[-1]) + 1
+    clipped = volume[k0:k1]
+    clip_low = np.array([low[0], low[1], low[2] + k0 * voxel])
     start = time.perf_counter()
     rgb = _volume_render.render(
-        volume,
+        clipped,
         voxel,
-        low,
+        clip_low,
         CAMERA,
         TRANSFER,
         width=args.width,
         height=args.height,
-        light=np.array([-0.5, -0.6, 1.0]),
+        light=np.array([-0.45, -0.58, 1.0]),
         background=(0.063, 0.075, 0.094),
         edge=1.5,
         clear=CLEAR,
@@ -118,7 +125,10 @@ def run(args: argparse.Namespace) -> tuple[np.ndarray, dict[str, object]]:
     rgb = (rgb * 255).astype(np.uint8)
     render_seconds = time.perf_counter() - start
     metrics = {
-        "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+        "object": (
+            "Calibre 11.5 cased watch (36.4 mm case), "
+            "meshes from bench/phantoms/watch_case_blender.py"
+        ),
         "beam": f"parallel, monochromatic {_watch.ENERGY_KEV:g} keV",
         "views": VIEWS,
         "photons_per_pixel": PHOTONS,
@@ -155,9 +165,7 @@ def plot(rgb: np.ndarray, metrics: dict[str, object], path: Path) -> None:
     card = Card(w + 2 * margin, h + 2 * margin)
     card.picture(margin, margin, rgb)
     recon = metrics["reconstruction"]
-    card.text(
-        margin + 8, margin + 36, "A watch movement, reconstructed by TomoJAX", 32, weight="bold"
-    )
+    card.text(margin + 8, margin + 36, "Calibre 11.5, reconstructed by TomoJAX", 32, weight="bold")
     card.text(
         margin + 8,
         margin + 74,

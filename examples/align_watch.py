@@ -1,13 +1,14 @@
-"""Align a watch-movement scan with an off-center axis and a wobbling, jittering sample.
+"""Align a Calibre 11.5 watch scan with an off-center axis and a wobbling, jittering sample.
 
-The 29 mm movement of ``_watch.py`` is scanned in a 120 keV parallel beam,
-400 views over a half turn with 2 x 10^4 photons per pixel, on 77 µm voxels.
-The rotation axis projects 5.3 pixels off the detector center, and every view
-has its own pose: a slow wobble of the sample plus jitter, up to 0.25° in each
-rotation and 2.4 pixels across and 1.5 pixels along the axis. gVXR traces the
-projections through the movement's meshes at those poses. ``tj.align`` fits
-``("center", "translations", "rotations")`` jointly with the volume; nominal
-and aligned scans are reconstructed with the same FISTA-TV settings (TV weight 1e-5).
+The 36.4 mm cased Calibre 11.5 watch of ``_watch.py`` is scanned in a 120 keV
+parallel beam, 600 views over a half turn with 2 x 10^5 photons per pixel, on
+54.2 µm voxels. The rotation axis projects 5.3 pixels off the detector center,
+and every view has its own pose: a slow wobble of the sample plus jitter, up to
+0.25° in each rotation and 2.4 pixels across and 1.5 pixels along the axis.
+gVXR traces the projections through the watch's meshes at those poses.
+``tj.align`` fits ``("center", "translations", "rotations")`` jointly with the
+volume; nominal and aligned scans are reconstructed with the same FISTA-TV
+settings (200 iterations, TV weight 3e-6).
 
 A shared rigid movement of the object and its poses cannot be distinguished by
 projection data. After fitting, an independent SciPy registration compares 27
@@ -39,12 +40,12 @@ import _watch
 import tomojax as tj
 from tomojax.geometry import grid_volume_origin, stack_view_poses
 
-SIZE, LAYERS, FIELD, MIDDLE = 384, 82, 29.6, 3.0  # voxels, z layers, field (mm), center z
-VIEWS, PHOTONS = 400, 2e4
+SIZE, LAYERS, FIELD, MIDDLE = 960, 224, 52.0, 1.85  # voxels, z layers, field (mm), center z
+VIEWS, PHOTONS = 600, 2e5
 CENTER_PX, ROTATION_DEG = 5.3, 0.25
-# A TV weight of 1e-5 keeps the hairspring; the automatic weight smooths it away.
-RECONSTRUCTION = {"iterations": 100, "tv_weight": 1e-5, "nonnegative": True, "warm_start": True}
-ZOOM = 140  # voxels on a side of the balance close-up
+# Light TV and 200 iterations keep every coil of the hairspring crisp inside the steel case.
+RECONSTRUCTION = {"iterations": 200, "tv_weight": 3e-6, "nonnegative": True, "warm_start": True}
+ZOOM = 204  # voxels on a side of the balance close-up (~11.1 mm)
 
 
 def motion(angles: np.ndarray, voxel: float) -> np.ndarray:
@@ -112,7 +113,7 @@ def moved_truth(truth: np.ndarray, grid: tj.Grid, gauge: np.ndarray) -> np.ndarr
 
 def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Simulate the scan, align it and compare everything with the truth."""
-    meshes = _watch.meshes(args.blender)
+    meshes = _watch.case_meshes(args.blender)
     voxel = FIELD / SIZE
     grid = tj.Grid(SIZE, SIZE, LAYERS, voxel, voxel, voxel, vol_center=(0.0, 0.0, MIDDLE))
     detector = tj.Detector(SIZE + 16, LAYERS + 14, voxel, voxel, center=(0.0, MIDDLE))
@@ -139,7 +140,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, obje
 
     start = time.perf_counter()
     fit = ("center", "translations", "rotations")
-    result = tj.align(scan, fit=fit)
+    result = tj.align(scan, fit=fit, resolution=512)
     align_seconds = time.perf_counter() - start
     before = np.asarray(tj.reconstruct(scan, "fista", **RECONSTRUCTION).volume)
     after = np.asarray(tj.reconstruct(result.scan, "fista", **RECONSTRUCTION).volume)
@@ -181,7 +182,10 @@ def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, obje
         "found_dz": found[:, 4] / voxel,
     }
     metrics = {
-        "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+        "object": (
+            "Calibre 11.5 cased watch (36.4 mm case), "
+            "meshes from bench/phantoms/watch_case_blender.py"
+        ),
         "beam": f"parallel, monochromatic {_watch.ENERGY_KEV:g} keV",
         "views": VIEWS,
         "angles_deg": [0, 180],
@@ -218,7 +222,7 @@ def plot(slices: dict[str, np.ndarray], metrics: dict[str, object], path: Path) 
     card.text(
         margin,
         54,
-        "Aligning a scan with an off-center axis and a wobbling sample",
+        "Aligning Calibre 11.5 with an off-center axis and a wobbling sample",
         32,
         weight="bold",
     )

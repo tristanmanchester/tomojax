@@ -91,7 +91,7 @@ export function buildRootLlmsTxt(): string {
   const lines = [
     "# TomoJAX",
     "",
-    `> ${tagline} Exact-transpose CUDA forward and adjoint projectors, analytical and iterative solvers (Fourier, FBP/FDK, CGLS, SIRT/OS-SART, MLEM/OSEM, FISTA-TV, SPDHG-TV), joint volume-and-pose alignment, CLI, stdio MCP server, and native Studio desktop workspace, each usable on this computer or on a machine reached over SSH.`,
+    `> ${tagline} Includes analytical and iterative solvers (Fourier, FBP/FDK, CGLS, SIRT/OS-SART, MLEM/OSEM, FISTA-TV, SPDHG-TV), zero-copy PyTorch autograd, Lean 4 / Z3 formal verification, CLI, stdio MCP server, and native Studio desktop workspace, locally or over SSH.`,
     "",
     `Every documentation page is also available as Markdown by replacing the trailing \`/\` with \`.md\` (for example, \`${siteUrl}/quickstart.md\`, or [\`/index.md\`](${siteUrl}/index.md) for the homepage), or by sending \`Accept: text/markdown\`.`,
     "",

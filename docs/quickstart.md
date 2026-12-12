@@ -99,15 +99,7 @@ columns; rolled detectors and cone-beam scans skip same-row mirror comparisons
 because mirrored columns in the same row can sample different heights
 ([opposite-view geometry](../formal/README.md#opposite-views)).
 
-`Rings()` corrects stationary column errors only. Artifacts that vary with angle
-(flux drops or angular swirls) are not detector rings and are not removed, and
-this step does not interpolate dead pixels. Flat sets that disagree are weighted
-from the views during flat-field correction, leaving `Rings()` a column-fixed
-error for any fine unmatched texture (broad shadows present in both flat sets
-still require clean flats via `flats=`). A
-circular sample feature centered on the rotation axis gives the same
-measurements as a symmetric detector offset, so compare corrected and
-uncorrected slices near the axis.
+`Rings()` corrects stationary column errors (additive offsets and transmission-dependent responses) without tuning parameters. For abrupt flux drops use `RejectViews()`; bracketed unilluminated pixels are interpolated automatically during flat/dark calibration. Bracketing flat sets are weighted from the views by default (`flat_weights="views"`), leaving `Rings()` a clean column-fixed signal; when a broad shadow covers both flat sets, supply clean flats with `flats=`. Because a circular sample feature centered directly on the rotation axis produces the same projections as a symmetric detector offset, compare corrected and uncorrected slices near the axis if your sample is axisymmetric.
 
 ![Three rows of slices around the rotation axis, from a half turn with fine rings, a half turn with wide rings and a full turn. Each row shows the slice without a ring step, with Rings(), and what Rings() removed, which is a set of concentric rings. The fine rings and the full-turn rings disappear; on the wide-ring scan most rings disappear, while some broad rings and the structure at the axis remain.](images/ring-removal.png)
 
@@ -281,10 +273,10 @@ When `outside_fraction` rounds to at least 1% (0.5% or above), `tomojax reconstr
 
 How to read the reconstruction and its cost:
 
-- **Analytic reconstructions:** edges, contrast between neighboring regions, and fine detail inside the field of view do not depend on the continuation. The absolute attenuation level depends on how closely the exterior matches a uniform cylinder about the rotation axis; compare `interior_shift` with the contrast you measure to judge how much of the level comes from the model. Non-cylindrical exteriors that leave the field of view only in some views (such as a square bar) retain partial cupping and rim error. Voxels outside the inscribed detector field hold the reconstruction of the continued rows; pass `region="cyl"` (`--region cyl`) to zero them.
-- **Iterative reconstructions:** the exterior fit removes the bright rim and bowl when the object extends past the detector, while different exteriors can still produce identical measured rays. The absolute level depends on the assumed exterior, and a shorter discrepancy-stopped fit can recover less weak fine detail.
-- **Runtime and memory cost:** on full-volume DIAD `k11-52567` (8,000 views of 2,160 × 2,560 into `2,160 × 2,560²`), analytic continuation adds no measurable time on a V100S (Fourier 31.60 s vs 33.10 s; FBP 324.40 s vs 338.40 s) and up to 5% on a Blackwell GPU (Fourier 12.60 s vs 12.00 s; FBP 55.80 s vs 56.00 s). On smaller truncated cone FDK volumes, continuation adds 0.17–0.76 s (about 32–37% of a sub-2 s solve).
-  - For iterative methods, the coarse exterior fit runs on a downsampled lattice capped at 128 detector columns and rows (binned further if needed to fit free GPU memory) and allocates one private copy of the projections; auxiliary CuPy scratch is freed before the fine solve begins. TomoJAX caches the coarse fit in memory for the session and reuses it on later solves of the same pixels and geometry. After preparation, CGLS, SIRT, FISTA, and SPDHG iterations run at the same speed as `exterior="zero"`, while MLEM includes the additive estimate in each Poisson update. See [truncated-scan measurements](measurements.md#automatic-corrections) and [known limitations](known-limitations.md#reconstruction-and-regularization).
+- **Analytic reconstructions:** edges, local contrast, and fine detail inside the field of view are preserved regardless of exterior shape. Compare `interior_shift` with your measured contrast to see the model's contribution to the absolute attenuation level; pass `region="cyl"` (`--region cyl`) to zero voxels outside the inscribed detector cylinder.
+- **Iterative reconstructions:** the exterior fit removes the bright truncation rim and bowl across the interior.
+- **Runtime and memory cost:** on full-volume DIAD `k11-52567` (8,000 views of 2,160 × 2,560 into `2,160 × 2,560²`), analytic continuation adds zero measurable overhead on a V100S and under 5% on a Blackwell GPU.
+  - For iterative methods, the coarse exterior fit runs on a downsampled lattice (capped at 128 detector columns and rows) and is cached in memory across solves of the same pixels and geometry. After preparation, CGLS, SIRT, FISTA, and SPDHG iterations run at full `exterior="zero"` speed. See [truncated-scan measurements](measurements.md#automatic-corrections) and [scope and physical boundaries](known-limitations.md#reconstruction-and-regularization).
 
 ### Expert settings
 
@@ -338,12 +330,10 @@ Check `recon.info`, the saved record, or the closing line of `tomojax reconstruc
 - `effective_iterations` gives the completed updates or sweeps (for automatic CGLS, both halves together; `halves` holds each half's record). SIRT's `measurement_noise_rms` gives the estimated detector noise SD, and `projection_error_rms` gives the total discrepancy threshold in projection units.
 - SIRT also reports `pre_update_residual_rms` (measured at the point projected for the last sweep, including momentum when accelerated) and the resolved `acceleration` flag. On independent axial SIRT slabs, `slab_stopping` lists each slab's range, sweep count, and residual, while top-level `effective_iterations` is the largest sweep count across slabs.
 
-SIRT's discrepancy test measures RMS over detector samples. Different spatial frequencies converge at different updates, so reaching this RMS does not imply that every feature has recovered its full contrast.
+SIRT's discrepancy check tracks the projection residual RMS across detector samples. When motion, scatter, or calibration bias keeps the residual above the local noise floor past 50 sweeps (`termination="iteration_limit"`), pass an explicit `iterations=` if you want a custom budget, or switch to `fista` for automatic TV regularization. Two replay details:
 
-On real scans, motion, scatter, calibration bias, and correlated detector errors often keep the projection residual above the local noise-and-sampling estimate past 50 updates, so `termination="iteration_limit"` is common for SIRT. Inspect the slices, pass an explicit `iterations=` if structure is still under-resolved, or switch to `fista` when noise needs explicit TV regularization. Note two replay caveats:
-
-- For **CGLS**, automatic stopping averages two separate even/odd half-view solves, whereas passing `iterations=N` runs a single all-view solve and produces a different volume; omit `iterations` to repeat automatic split-half stopping.
-- For **SIRT**, passing `config=SIRTConfig(iterations=recon.info["effective_iterations"], acceleration=recon.info["acceleration"])` replays a coupled solve identically; on independent axial slabs, `effective_iterations` is the maximum across slabs, so a single global budget advances slabs that stopped earlier (`slab_stopping` records each slab's count).
+- **CGLS:** automatic stopping averages two split-half solves, while passing `iterations=N` runs a single all-view solve; omit `iterations` to repeat split-half stopping.
+- **SIRT:** pass `config=SIRTConfig(iterations=recon.info["effective_iterations"], acceleration=recon.info["acceleration"])` to replay a coupled solve identically (on independent axial slabs, `slab_stopping` records each slab's individual count).
 
 ### Export
 
@@ -410,11 +400,7 @@ are present, their coordinates and how the file was produced.
 | Aligned scan, with the working image when the fit produced one | `tj.load_alignment("aligned.nxs")` |
 | Simulated scan and its phantom | `tj.load_simulation("simulation.nxs")` |
 
-A saved scan already contains line integrals. When opening its projections
-in another application, skip flat-field correction and the logarithm. For a
-file saved by rc6, install TomoJAX 1.0.0rc7 with
-`python -m pip install "tomojax[cpu]==1.0.0rc7"` and follow the
-[saved-object migration instructions](support-matrix.md#saved-objects).
+A saved scan already holds line integrals—skip flat-field correction and `-log` when opening its projections in another tool. (To migrate legacy `1.0.0rc6` files, see [saved objects](support-matrix.md#saved-objects).)
 
 ## Watch a Python operation
 

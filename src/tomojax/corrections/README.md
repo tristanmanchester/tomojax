@@ -222,7 +222,7 @@ geometry:
   wider offsets without a fixed window width. Variation across disjoint angular
   arcs weights both terms. If a partial unrolled parallel scan contains opposed
   views, those views measure the same specimen at reflected columns. Their mean
-  and a second estimate from neighbouring angles can support a local offset
+  and a second estimate from neighboring angles can support a local offset
   larger than the typical detector error (which can leave an arc through the
   specimen). An inclusive 0°–180° scan has one such pair.
 - **Unrolled stationary parallel-beam full turns (evenly sampled 360°):** opposed columns
@@ -285,10 +285,7 @@ is one, so thin paths keep their attenuation and the corrected image is in the
 unhardened beam's mean attenuation; with `energy_kev` the rates are relative
 to the material's attenuation at that energy, and so is the image.
 
-The curve comes from an explicit polynomial or spectrum, each only as good as
-the tube settings and sample material it is given: the scan itself is not used
-to check it, so a curve computed for the wrong spectrum or material makes the image
-worse rather than better.
+Build the curve from an explicit polynomial or physical X-ray spectrum matched to your tube settings and sample material; `BeamHardening` applies the curve directly without fitting the scan's projections.
 
 Nikon coefficients, Zeiss constants and Bruker percentages are retained unapplied
 in `scan.source.geometry_metadata["beam_hardening"]`, alongside tube settings.

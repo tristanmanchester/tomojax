@@ -3,7 +3,7 @@ import { createGetUrl } from "fumadocs-core/source";
 export const appName = "TomoJAX";
 export const siteUrl = "https://tomojax.dev";
 export const tagline =
-  "Parallel-beam, laminography and cone-beam CT reconstruction and alignment in JAX.";
+  "Fast, exact-transpose X-ray tomography in JAX and CUDA: parallel-beam, laminography, and cone-beam CT reconstruction, joint alignment, Studio, and MCP.";
 export const docsRoute = "/";
 export const docsContentRoute = "/llms.mdx/docs";
 
