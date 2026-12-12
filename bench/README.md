@@ -679,16 +679,14 @@ geometry instead. For current alignment accuracy on this phantom, see the
 
 ## Watch-movement phantom
 
-[`phantoms/watch_blender.py`](phantoms/watch_blender.py) models the README's
-object in Blender: a 29 mm hand-wound Swiss-lever movement at 18,000
-vibrations an hour. A titanium skeleton main plate, carried up into a casing
-ring, and four titanium bridges carry a brass barrel with an 84-tooth drum and
-a 16-coil Nivaflex mainspring; brass center, third and fourth wheels with
-filleted crossings and watch tooth forms on steel pinions; a silicon club-tooth
-escape wheel and pallet lever with ruby stones; and a Glucydur balance with
-twelve gold timing screws, a 12.5-turn Nivarox hairspring, its collet, stud and
-regulator. Every pivot runs in a ruby jewel with an oil sink, and slotted steel
-screws hold the bridges to titanium posts. The plate and bridges are outlined by
+[`phantoms/watch_blender.py`](phantoms/watch_blender.py) models a 29 mm
+hand-wound movement with a pin-wheel escapement at 18,000 beats per hour.
+The titanium main plate and four bridges carry a brass barrel with an
+84-tooth drum and a 16-coil Nivaflex mainspring. Brass wheels with filleted
+crossings drive steel pinions. A 20-pin silicon wheel meets two ruby pallets.
+The Glucydur balance carries twelve gold timing screws and a 12.5-turn
+Nivarox hairspring. The winding stem drives a pair of mitre gears, the
+crown wheel and the barrel arbor. The plate and bridges are outlined by
 smooth unions of two-dimensional distance fields. Blender's Manifold booleans
 fuse the parts of each material into a closed mesh. The exporter measures
 the radius and height range from the vertices, including protruding screws,
@@ -719,9 +717,12 @@ steel and gold parts and from averaging transmission over each pixel.
 ### Calibre 11.5 wristwatch
 
 [`watch_case_blender.py`](phantoms/watch_case_blender.py) fits the movement
-in a 36.4 mm case. The opening below the hands exposes the date corrector,
-escapement and balance. The moon disc has 59 teeth, two gold moons and a
-field of raised stars. The date and moon phase are fixed for the scan.
+in a 36.4 mm case. Under the dial, the centre arbor drives the minute
+hand directly and the hour hand through two reductions. An idler takes the
+fourth wheel's rotation to the outer seconds pipe. Two cranks turn once a
+day to advance the 31-slot date ring and the 59-slot disc carrying two moons.
+The calendar advances gradually during engagement. It holds position between
+engagements by assumption.
 
 The builder saves the individual parts in `watch.blend` before fusing the
 watch head into 14 material STLs for gVXR. Allow 52 mm across for the lugs.
@@ -737,12 +738,28 @@ out=.artifacts/calibre-115
   -P bench/phantoms/watch_render_blender.py -- "$out/head" "$out/dial.png" dial 96
 "$blender" -b --factory-startup --python-exit-code 1 \
   -P bench/phantoms/watch_render_blender.py -- "$out/head" "$out/Exploded.blend" exploded
+"$blender" -b --factory-startup --python-exit-code 1 \
+  -P bench/phantoms/watch_render_blender.py -- "$out/head" "$out/Running.blend" running
 ```
 
-Choose `dial`, `top`, `back`, `macro`, `movement`, `section` or `exploded`.
-A PNG captures the view and a `.blend` file keeps the camera, lights and
-editable parts. Play the exploded scene from frame 1 to separate the nine
-assemblies and put them back together. Frame 78 shows the full spread.
+Choose `dial`, `top`, `back`, `macro`, `movement`, `section`, `exploded` or
+`running`. A PNG captures the view and a `.blend` file keeps the camera,
+lights and editable parts. The exploded view separates ten assemblies.
+Frame 78 shows the full spread.
+
+The running cutaway plays two seconds at one tenth speed. Timeline markers
+locate the alternating releases. [The simulation](phantoms/watch_mechanics.py)
+prescribes a 235° balance amplitude at 2.5 Hz. It solves the lever position
+from the roller, advances the train under an assumed 1.5 mN·m barrel torque
+and 80% efficiency, and limits travel at each pallet contact. The winding
+train stays locked during playback. Spring shapes preserve strip length.
+This model omits friction at individual contacts, elastic tooth deflection,
+manufacturing tolerances and feedback from the escapement to the balance.
+
+Run `uv run pytest -q tests/test_watch_mechanics.py` for tooth contact,
+both releases, shaft ratios, spring constraints and calendar indexing.
+The Blender test in `tests/test_mesh_voxels.py` also checks the static
+material meshes when `blender` is on the path.
 
 ## Procedural documentation phantoms
 

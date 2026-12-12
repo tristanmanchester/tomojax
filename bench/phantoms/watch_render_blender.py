@@ -3,8 +3,8 @@
     blender -b --factory-startup -P bench/phantoms/watch_render_blender.py -- DIR OUT VIEW [N]
 
 DIR contains the assembly or just the per-material STLs. OUT is a PNG or
-an editable .blend scene. VIEW is dial, top, back, macro, movement, exploded
-or section. N is the Cycles sample count. The exploded view needs watch.blend.
+an editable .blend scene. VIEW is dial, top, back, macro, movement, running, exploded
+or section. N is the Cycles sample count. Animations need watch.blend.
 All studio dimensions use the model's millimeters.
 """
 
@@ -183,7 +183,7 @@ def stage(scene: Any, view: str, samples: int) -> None:
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs[0].default_value = (0.15, 0.18, 0.23, 1)
     scene.world = world
-    floor = -2.69 if sign == 1 else 7.62
+    floor = -3.91 if sign == 1 else 7.62
     if view == "movement":
         floor = -0.01
     if view == "section":
@@ -278,8 +278,8 @@ def bracelet() -> None:
 def load(meshes: Path, view: str) -> None:
     """Load editable parts if present, or the same geometry fused by material."""
     assembly = meshes / "watch.blend"
-    if view == "exploded" and not assembly.exists():
-        raise ValueError("The exploded view requires the individual parts in watch.blend")
+    if view in ("exploded", "running") and not assembly.exists():
+        raise ValueError("Animation requires the individual parts in watch.blend")
     if assembly.exists():
         bpy.ops.wm.open_mainfile(filepath=str(assembly.resolve()))
     else:
@@ -291,7 +291,7 @@ def load(meshes: Path, view: str) -> None:
     if not bpy.context.scene.objects:
         raise ValueError(f"No watch meshes found in {meshes}")
     if assembly.exists() and view == "movement":
-        for name in ("Calendar", "Hands", "Case", "Bezel", "Dial", "Caseback"):
+        for name in ("Motion work", "Calendar", "Hands", "Case", "Bezel", "Dial", "Caseback"):
             bpy.data.collections[name].hide_render = True
     if assembly.exists() and view in ("dial", "back", "top", "macro"):
         bracelet()
@@ -318,7 +318,8 @@ def explode(scene: Any, cam: Any) -> None:
         "Hands": -36,
         "Dial": -26,
         "Calendar": -16,
-        "Plate": -6,
+        "Plate": -4,
+        "Motion work": -11,
         "Movement": 7,
         "Bridges": 14,
         "Case": 23,
@@ -378,12 +379,117 @@ def camera(scene: Any, view: str) -> None:
     cam.data.dof.aperture_blades = 9
 
 
+def running(scene: Any) -> None:
+    """Bake two seconds at tenfold slow motion. One parent per rigid shaft."""
+    import watch_blender as w
+    import watch_mechanics as mech
+
+    shaft_for = {name: spec.shaft for name, spec in mech.GEARS.items()}
+    for shaft, names in {
+        "barrel": ("barrel lid",),
+        "center": (
+            "center extension",
+            "minute staff",
+            "minute hand",
+            "minute hand lume",
+            "pivot cap",
+        ),
+        "fourth": ("fourth extension",),
+        "escape": ("escape wheel", *(f"escape pin {i}" for i in range(20))),
+        "balance": (
+            "balance wheel",
+            "balance staff",
+            "impulse pin",
+            "roller",
+            "collet",
+            *(f"timing screw {i}" for i in range(12)),
+        ),
+        "pallet": ("pallet stone 0", "pallet stone 1", "pallet lever", "guard pin"),
+        "sweep": ("sweep pipe", "sweep"),
+        "hour": ("hour pipe", "hour hand", "hour hand lume"),
+        "date": ("date ring", "date slots", "date"),
+        "moon": ("night sky", "moon slots", "moon", "star"),
+        "moon drive": ("moon crank", "moon finger"),
+        "date drive": ("date crank", "date finger"),
+    }.items():
+        shaft_for.update(dict.fromkeys(names, shaft))
+    scene.render.fps = 60
+    scene.frame_start, scene.frame_end = 1, 1200
+    # Subframe keys resolve the brief unlocks and drops between video frames.
+    beats = np.arange(61, 1201, 120)
+    frames = np.unique(
+        np.r_[np.arange(1, 1202), (beats[:, None] + np.arange(-120, 121) / 32).ravel()]
+    )
+    position = mech.run((frames - 61) / 600)
+
+    def curve(owner: Any, path: str, values: np.ndarray, index: int = -1) -> None:
+        owner.keyframe_insert(data_path=path, index=index, frame=1)
+        track = owner.animation_data.action.fcurves[0]
+        track.keyframe_points.add(len(frames) - 1)
+        track.keyframe_points.foreach_set(
+            "co", np.column_stack((frames, values)).astype("f").ravel()
+        )
+        for point in track.keyframe_points:
+            point.interpolation = "LINEAR"
+        track.update()
+
+    pivots = {}
+    for obj in list(scene.objects):
+        name = obj.name.split(".")[0]
+        shaft = shaft_for.get(name)
+        if name.endswith(" arbor") and name[:-6] in position:
+            shaft = name[:-6]
+        if shaft not in position:
+            continue
+        if shaft not in pivots:
+            pivot = bpy.data.objects.new("Axis / " + shaft, None)
+            scene.collection.objects.link(pivot)
+            pivot.empty_display_size = 0.15
+            pivot.location = (*mech.AXES[shaft], 0)
+            curve(pivot, "rotation_euler", position[shaft], 2)
+            pivots[shaft] = pivot
+        obj.parent = pivots[shaft]
+        obj.location = -obj.parent.location
+    # Absolute shape keys follow the same angular history as the arbors.
+    for name, shaft, angles, spring, width, lo, hi in (
+        (
+            "hairspring",
+            "balance",
+            np.arange(-33, 34) * mech.AMPLITUDE / 32,
+            mech.hairspring,
+            mech.HAIR_WIDTH,
+            2.90,
+            3.03,
+        ),
+        ("mainspring", "barrel", np.arange(-6, 3) * 0.0001, mech.mainspring, 0.10, 1.22, 3.10),
+    ):
+        obj = bpy.data.objects[name]
+        for angle in angles:
+            key = obj.shape_key_add(name=f"{math.degrees(angle):+.4f}°", from_mix=False)
+            key.interpolation = "KEY_CATMULL_ROM"
+            coords = w.strip(spring(angle), width, lo, hi).v
+            key.data.foreach_set("co", coords.astype("f").ravel())
+        keys = obj.data.shape_keys
+        keys.use_relative = False
+        curve(
+            keys,
+            "eval_time",
+            np.interp(position[shaft], angles, [k.frame for k in keys.key_blocks]),
+        )
+    for k, t in enumerate(beats):
+        scene.timeline_markers.new("Entry" if k % 2 == 0 else "Exit", frame=int(t))
+    scene.frame_set(1)
+
+
 def main() -> None:
     """Render the view and file named after ``--``."""
     args = sys.argv[sys.argv.index("--") + 1 :]
     meshes, out, view = Path(args[0]), Path(args[1]), args[2]
     samples = int(args[3]) if len(args) > 3 else 128
+    animate = view == "running"
     load(meshes, view)
+    if animate:
+        view = "movement"
     scene = bpy.context.scene
     if view == "section":
         bpy.ops.mesh.primitive_cube_add(size=1, location=(0, -30, 2.5))
@@ -395,6 +501,12 @@ def main() -> None:
             if obj != section:
                 cut = obj.modifiers.new("section", "BOOLEAN")
                 cut.operation, cut.solver, cut.object = "DIFFERENCE", "MANIFOLD", section
+    if animate:
+        for name in ("Calendar", "Hands", "Dial", "Bezel", "Case", "Caseback", "Bridges"):
+            bpy.data.collections[name].hide_render = True
+            bpy.data.collections[name].hide_viewport = True
+        running(scene)
+        VIEWS[view] = ((-10, -24, 67), (-0.2, -1.2, 2.4), 93, 9, 2.7)
     camera(scene, view)
     stage(scene, view, samples)
     if out.suffix == ".blend":

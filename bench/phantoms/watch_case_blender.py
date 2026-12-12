@@ -2,10 +2,10 @@
 
     blender -b --factory-startup -P bench/phantoms/watch_case_blender.py -- OUT_DIR
 
-The scan covers the watch head, including the 59-tooth moon disc and 31-day
+The scan covers the watch head, including the 59-slot moon disc and 31-day
 calendar. As on the bare movement, coordinates are in mm. The face points
-towards -z, 12 o'clock towards +y and 3 o'clock towards -x. The date corrector
-and moon disc are posed displays, with no automatic advance mechanism.
+towards -z, 12 o'clock towards +y and 3 o'clock towards -x. Two daily
+indexing pins drive radial slots on the date ring and moon disc.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import watch_blender as w
+import watch_mechanics as mech
+from watch_mechanics import MOON, SPACER, TIME
 
 for name in ("steel316", "sapphire", "lume", "rubber", "dial"):
     w.PARTS.setdefault(name, [])
@@ -28,9 +30,7 @@ INNER = 14.75  # case bore around the movement's 14.5 mm casing ring
 OUTER = 18.2
 DIAL = (-0.55, -0.15)
 CRYSTAL_R = 14.85
-TIME = (10, 9, 43)
 DAY = 11
-MOON = np.array([0.0, 5.84])
 DATE = np.array([-12.0, 0.0])
 
 
@@ -130,9 +130,9 @@ def lug(side: int, x: float) -> object:
 def case_middle() -> None:
     """The case middle with its four lugs and their spring-bar holes."""
     profile = [
-        (INNER, -0.9),
-        (17.55, -0.9),
-        (17.95, -0.55),
+        (INNER, -0.9 - SPACER),
+        (17.55, -0.9 - SPACER),
+        (17.95, -0.55 - SPACER),
         (OUTER, 0.4),
         (OUTER, 5.1),
         (17.95, 6.05),
@@ -141,6 +141,8 @@ def case_middle() -> None:
     ]
     middle = w.as_object("case middle", w.lathe(profile))
     w.fuse("case middle", [middle, *(lug(side, x) for side in (1, -1) for x in (LUG_X, -LUG_X))])
+    bore = w.cylinder(0.47, 14.45, OUTER + 0.2)
+    w.cut(middle, bore.turned(w.along(np.array([-1.0, 0.0, 0.0])), np.array([0.0, 0.0, 2.8])))
     w.part("case middle", "steel316", middle)
 
 
@@ -208,7 +210,7 @@ def caseback() -> None:
     w.part("display window", "sapphire", w.cylinder(12.6, 6.75, 7.4))
 
     for i, label in enumerate(
-        ("TOMOJAX", "29 JEWELS", "11.5", "HAND WOUND", "18000 VPH", "SAPPHIRE")
+        ("TOMOJAX", "28 JEWELS", "11.5", "HAND WOUND", "18000 VPH", "SAPPHIRE")
     ):
         a = (i + 0.5) * math.tau / 6
         lettering(
@@ -229,7 +231,7 @@ def flutes(count: int, radius: float, depth: float) -> np.ndarray:
 def crown() -> None:
     """Scalloped winding crown with a cabochon and gold collar."""
     axis = w.along(np.array([-1.0, 0.0, 0.0]))
-    base = np.array([-OUTER + 0.08, 0.0, 2.8])
+    base = np.array([-OUTER - 0.02, 0.0, 2.8])
     neck = w.lathe(
         [
             (0, -3.6),
@@ -253,9 +255,16 @@ def crown() -> None:
 
 
 def moonphase() -> None:
-    """Two embossed moons and a field of stars on a toothed disc."""
-    wheel = w.prism(w.ratchet_teeth(59, 5.22, 5.02), -0.092, -0.016)
-    w.part("night sky", "steel", wheel.moved(MOON))
+    """Two embossed moons on an externally indexed disc."""
+    disc = w.as_object("night sky", w.cylinder(5.15, -0.092, 0.01, MOON))
+    w.part("night sky", "steel", w.cut(disc, w.cylinder(0.12, -0.15, 0.12, MOON)))
+    w.part(
+        "lunar pivot",
+        "steel",
+        w.lathe(
+            [(0, -0.15), (0.115, -0.15), (0.115, 0.115), (0.24, 0.115), (0.24, 0.13), (0, 0.13)]
+        ).moved(MOON),
+    )
     for sign in (-1, 1):
         q = MOON + np.array([0.0, sign * 2.63])
         moon = w.as_object(
@@ -369,15 +378,26 @@ def dial() -> None:
 
 def date_wheel() -> None:
     """A numbered 31-day ring centered on the window at 3 o'clock."""
-    ring = w.as_object("date ring", w.prism(w.circle(13.4), -0.101, -0.03))
+    w.part("date ring", "steel", w.tube(11.21, 13.4, -0.101, 0.01))
     w.part(
-        "date ring", "steel", w.cut(ring, w.prism(w.ratchet_teeth(31, 11.38, 11.15), -0.2, 0.05))
+        "date guide",
+        "titanium",
+        w.lathe(
+            [
+                (13.415, -0.15),
+                (13.57, -0.15),
+                (13.57, 0.13),
+                (13.23, 0.13),
+                (13.23, 0.025),
+                (13.415, 0.025),
+            ]
+        ),
     )
     for i in range(31):
         a = math.tau * i / 31
         lettering(
             "date",
-            str((DAY + i - 1) % 31 + 1),
+            str((DAY - i - 1) % 31 + 1),
             -12 * w.d(a),
             1.36,
             -0.101,
@@ -403,17 +423,19 @@ def dauphine(direction: np.ndarray, length: float, width: float, tail: float) ->
 def hands() -> None:
     """Hour, minute and seconds hands on their nested pipes."""
     hour, minute, second = TIME
-    pipes = [  # z range and radii of the nested pipes: hour wheel, cannon pinion, seconds staff
-        ("hour pipe", (-0.95, -0.15), 0.55, 0.32),
-        ("cannon pipe", (-1.12, -0.15), 0.30, 0.17),
-        ("seconds staff", (-1.27, -0.15), 0.15, 0.0),
+    # The centre arbor drives minutes directly. The seconds shaft comes
+    # from the fourth wheel on the outermost layer, below the other hands.
+    pipes = [
+        ("sweep pipe", (-0.95, SPACER - 0.84), 0.55, 0.40),
+        ("hour pipe", (-1.12, SPACER - 0.42), 0.38, 0.20),
+        ("minute staff", (-1.27, SPACER - 0.21), 0.18, 0.0),
     ]
     for name, (z0, z1), r1, r0 in pipes:
         solid = w.tube(r0, r1, z0, z1) if r0 else w.cylinder(r1, z0, z1)
         w.part(name, "steel", solid)
     for name, fraction, length, width, z, bore in (
-        ("hour hand", (hour + minute / 60) / 12, 8.6, 0.85, (-0.95, -0.86), 0.56),
-        ("minute hand", (minute + second / 60) / 60, 12.9, 0.7, (-1.12, -1.03), 0.31),
+        ("hour hand", (hour + minute / 60 + second / 3600) / 12, 8.6, 0.85, (-1.12, -1.03), 0.38),
+        ("minute hand", (minute + second / 60) / 60, 12.9, 0.7, (-1.27, -1.19), 0.18),
     ):
         u = hand_direction(fraction)
         body = w.as_object(name, w.prism(dauphine(u, length, width, 1.2), *z))
@@ -432,11 +454,11 @@ def hands() -> None:
         w.part(name, "gold", w.cut(body, inlay, w.cylinder(bore, z[0] - 0.01, z[1] + 0.01)))
         w.part(f"{name} lume", "lume", inlay)
     u = hand_direction(second / 60)
-    tip = w.prism(w.bar(-1.90 * u, 13.8 * u, 0.12, 0.062), -1.27, -1.21)
-    weight = w.tube(0.38, 0.57, -1.27, -1.21, -2.37 * u)
-    hub = w.cylinder(0.5, -1.27, -1.21)
+    tip = w.prism(w.bar(-1.90 * u, 13.8 * u, 0.12, 0.062), -0.95, -0.89)
+    weight = w.tube(0.38, 0.57, -0.95, -0.89, -2.37 * u)
+    hub = w.cylinder(0.7, -0.95, -0.89)
     needle = w.fuse("sweep", [tip, weight, hub])
-    w.part("sweep", "gold", w.cut(needle, w.cylinder(0.16, -1.28, -1.20)))
+    w.part("sweep", "gold", w.cut(needle, w.cylinder(0.55, -0.99, -0.86)))
     w.part(
         "pivot cap",
         "ruby",
@@ -444,47 +466,77 @@ def hands() -> None:
     )
 
 
-def calendar_train() -> None:
-    """A two-wheel date corrector. Its finger sits in a gap in the 31-tooth ring."""
-    angle = (-4 + 0.88) * math.tau / 31
-    driver = 9.18 * w.d(angle)
-    idler = driver + 4.2 * w.d(math.radians(130))
-    finger = 11.18 * w.d(angle)
-    for name, q, teeth, phase, r in (
-        ("date driver", driver, 54, w.mesh_angle(driver, idler), 2.27),
-        ("date idler", idler, 30, w.gap_angle(idler, driver, 30), 1.11),
-    ):
-        wheel = w.gear(
-            name,
-            "brass",
-            q,
-            (1.64, 1.90),
-            w.watch_teeth(teeth, 0.1),
-            angle=phase,
-            bore=0.19,
-            holes=w.crossings(5, 0.51, r, 0.27, 0.145, phase=angle - phase),
-        )
-        w.part(f"{name} arbor", "steel", w.cylinder(0.18, 1.43, 2.37, q))
-        w.part(f"{name} boss", "gold", w.tube(0.19, 0.40, 1.53, 1.64, q))
-        w.part(f"{name} pivot", "ruby", w.cylinder(0.17, 1.405, 1.43, q))
-        if name == "date driver":
-            w.cut(wheel, w.cylinder(0.085, 1.60, 1.94, finger))
-            w.part("date finger", "steel", w.cylinder(0.085, -0.136, 1.90, finger))
-    # A cantilever on the train post carries both arbors under the date ring.
-    post = w.TRAIN_POSTS[1]
+def motion_work() -> None:
+    """Four wheel planes under the dial. Two extended pivots pass through the plate."""
+    for shaft, radius, base in (("center", 0.10, -0.26), ("fourth", 0.08, -0.96)):
+        pos = mech.AXES[shaft]
+        w.part(shaft + " extension", "steel", w.cylinder(radius, base, 1.12, pos))
+    # Wheel bosses are fixed to their arbors. Each idler's pivot runs in a
+    # bearing through the dial-side carrier.
+    bores = {"hour": 0.38, "sweep": 0.55, "fourth": 0.08}
+    for name, g in mech.GEARS.items():
+        if g.z[0] > 0:
+            continue
+        if name in ("motion pinion", "cannon pinion"):
+            w.spur(name, "steel")
+            continue
+        bore = bores.get(g.shaft, 0.13)
+        rim = g.module * (g.count / 2 - 1.25) - 0.19
+        openings = w.crossings(5, max(0.43, bore + 0.21), rim, 0.22, 0.13, 0.2, curve=0.12)
+        w.spur(name, "brass", bore, openings)
+    bearings = ["motion", "transfer", "date idler", "moon idler", "date drive", "moon drive"]
+    for shaft in bearings:
+        q = mech.AXES[shaft]
+        end = min(g.z[0] for g in mech.GEARS.values() if g.shaft == shaft)
+        if shaft.endswith("drive"):
+            end = -1.085
+        w.part(shaft + " arbor", "steel", w.cylinder(0.13, end, -0.025, q))
+    # A thin, pierced bridge anchors the pivots to the main plate.
+    runs = [
+        ("center", "motion"),
+        ("center", "transfer"),
+        ("center", "date idler"),
+        ("date idler", "date drive"),
+        ("center", "moon idler"),
+        ("moon idler", "moon drive"),
+    ]
     carrier = w.fuse(
-        "corrector cock",
-        [w.prism(w.rounded_bar(post, q, 0.83), 2.09, 2.35) for q in (driver, idler)],
+        "motion bridge",
+        [w.prism(w.rounded_bar(mech.AXES[a], mech.AXES[b], 0.60), -0.18, 0.008) for a, b in runs],
     )
-    w.cut(carrier, *(w.cylinder(0.19, 2.05, 2.4, q) for q in (driver, idler)))
-    w.part("corrector cock", "titanium", carrier)
+    w.cut(
+        carrier,
+        w.cylinder(0.21, -0.20, 0.05),
+        *(w.cylinder(0.136, -0.20, 0.05, mech.AXES[key]) for key in bearings),
+    )
+    w.part("motion bridge", "titanium", carrier)
+
+
+def indexer(index: mech.Indexer) -> None:
+    """Radial slots sit behind a solid face so the pin cannot cut through a numeral."""
+    q = mech.AXES[index.name]
+    centre = mech.AXES[index.name + " drive"]
+    disc = (
+        w.tube(11.21, 13.15, 0.005, 0.105) if index.inside else w.tube(0.12, 5.15, 0.005, 0.105, q)
+    )
+    blank = w.as_object(index.name + " slots", disc)
+    slots = []
+    for k in range(index.count):
+        angle = index.axis + (2 * k + 1) * math.pi / index.count
+        a = (index.distance - index.throw - 0.10) * w.d(angle)
+        b = (index.distance + index.throw + 0.10) * w.d(angle)
+        slots.append(w.prism(w.bar(q + a, q + b, 2 * mech.FINGER + 0.003), -0.01, 0.12))
+    w.part(index.name + " slots", "steel", w.cut(blank, *slots))
+    pin = centre + index.throw * w.d(index.pin_angle(0))
+    crank = w.prism(w.rounded_bar(centre, pin, 0.35), 0.13, 0.19)
+    w.part(index.name + " crank", "steel", crank)
+    w.part(index.name + " finger", "steel", w.cylinder(mech.FINGER, 0.025, 0.16, pin))
 
 
 def settings() -> None:
     """Stepped gold chatons on the visible pivot seats on both sides."""
     for q, r in (
         (w.THIRD, 0.71),
-        (w.FOURTH, 0.7),
         (w.ESCAPE, 0.58),
         (w.PALLET, 0.56),
         (w.BALANCE, 0.82),
@@ -510,6 +562,10 @@ def group(name: str, parts: list[w.Obj] | None = None) -> None:
     collection = bpy.data.collections.new(name)
     root.children.link(collection)
     for obj in list(root.objects) if parts is None else parts:
+        if name in ("Dial", "Hands", "Calendar", "Bezel"):
+            from mathutils import Matrix
+
+            obj.data.transform(Matrix.Translation((0, 0, -SPACER)))
         collection.objects.link(obj)
         root.objects.unlink(obj)
 
@@ -517,7 +573,6 @@ def group(name: str, parts: list[w.Obj] | None = None) -> None:
 def build() -> dict:
     """Model the movement and its case and return the description."""
     description = w.build()
-    calendar_train()
     lid = bpy.data.objects["barrel lid"]
     cutouts = w.crossings(6, 1.52, 4.21, 0.38, 0.28, curve=0.15)
     w.cut(lid, *(w.prism(outline, 3.15, 3.45).moved(w.BARREL) for outline in cutouts))
@@ -554,6 +609,8 @@ def build() -> dict:
         ],
     )
     group("Movement")
+    motion_work()
+    group("Motion work")
     case_middle()
     crown()
     group("Case")
@@ -565,6 +622,8 @@ def build() -> dict:
     group("Dial")
     date_wheel()
     moonphase()
+    indexer(mech.DATE)
+    indexer(mech.LUNAR)
     group("Calendar")
     hands()
     group("Hands")

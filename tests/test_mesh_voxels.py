@@ -72,7 +72,7 @@ def test_watch_head_exports_closed_disjoint_materials(tmp_path):
     assert set(info["materials"]) == set(_watch.present(tmp_path)) == set(_watch.MU)
     low, high = info["height_mm"]
     # Every vertical ray through the scan should see at most one material at a time.
-    total = np.zeros((110, 512, 512), np.float32)
+    total = np.zeros((120, 512, 512), np.float32)
     for name, record in info["materials"].items():
         triangles = read_stl(tmp_path / f"{name}.stl")
         assert len(triangles) == record["triangles"] > 0
@@ -81,7 +81,7 @@ def test_watch_head_exports_closed_disjoint_materials(tmp_path):
         assert np.hypot(x, y).max() <= info["radius_mm"]
         assert low <= z.min() <= z.max() <= high
         total += occupancy(
-            triangles, total.shape, (0.1,) * 3, (-25.55, -25.55, -2.95), supersample=1
+            triangles, total.shape, (0.1,) * 3, (-25.55, -25.55, -3.95), supersample=1
         )
     assert total.min() >= -1e-4
     assert total.max() <= 1 + 1e-4

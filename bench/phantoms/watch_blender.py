@@ -4,7 +4,7 @@ Run headless (Blender 4.5 LTS):
 
     blender -b --factory-startup -P bench/phantoms/watch_blender.py -- OUT_DIR
 
-A 29 mm (13 ligne) hand-wound Swiss-lever movement at 18,000 vibrations an
+A 29 mm (13 ligne) hand-wound pin-wheel movement at 18,000 vibrations an
 hour, seen from the bridge side: z is the movement's axis, z = 0 the dial side
 of the main plate, lengths are millimeters. Every part is a closed mesh; parts
 of one material are fused into one mesh and different materials never overlap,
@@ -16,13 +16,13 @@ so a ray's path length through each STL is that material's share of it.
 - Barrel: brass drum with 84 teeth and a lid, a steel arbor, and a 0.1 mm
   Nivaflex mainspring in 16 coils, packed at the arbor and the wall.
 - Going train: brass center (80 teeth), third (75) and fourth (75) wheels with
-  filleted crossings, on steel arbors with 12-, 10- and 10-leaf pinions; watch
-  (ogival) tooth forms after NIHS 20-25. Pivots turn in ruby jewels with oil sinks.
-- Escapement: a silicon escape wheel with 20 club teeth on a 10-leaf steel
+  filleted crossings, on steel arbors with 12-, 10- and 10-leaf pinions; 27°
+  involute flanks. Pivots turn in ruby jewels with oil sinks.
+- Escapement: a silicon escape wheel with 20 impulse pins on a 10-leaf steel
   pinion, a silicon pallet lever with ruby entry and exit stones, a steel guard
   pin and banking pins.
 - Balance: a three-armed Glucydur wheel with twelve 18-carat gold timing
-  screws, a steel staff, a roller with a ruby impulse pin, a 35 µm Nivarox
+  screws, a steel staff, a roller with a ruby impulse pin, a 28.3 µm Nivarox
   hairspring of 12.5 turns in a steel collet and stud, and regulator curb pins.
 - Keyless top: a skeletonized steel ratchet wheel on the barrel arbor's square,
   a crown wheel, a click with its spring, and slotted steel screws throughout.
@@ -43,6 +43,10 @@ from typing import Any
 import bmesh
 import bpy
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import watch_mechanics as mech
+from watch_mechanics import BALANCE, BARREL, CENTER, CROWN, ESCAPE, FOURTH, PALLET, THIRD
 
 TAU = 2 * math.pi
 MATERIALS = (
@@ -224,70 +228,6 @@ def crossings(
             outline = polar(np.linalg.norm(outline, axis=1), angles)
         holes.append(ccw(dedupe(outline)))
     return holes
-
-
-def watch_teeth(teeth: int, module: float, *, wheel: bool = True, per_side: int = 9) -> np.ndarray:
-    """A watch wheel or pinion outline (NIHS 20-25 forms, simplified).
-
-    Wheels: tooth 1.41 m thick at the pitch circle, ogival addendum 1.41 m,
-    dedendum 1.75 m. Pinions: leaf 1.05 m thick, rounded addendum 0.855 m,
-    dedendum 1.60 m. Flanks are radial below the pitch circle; gaps have
-    round bottoms.
-    """
-    rp = module * teeth / 2
-    thick, add, ded = (1.41, 1.41, 1.75) if wheel else (1.05, 0.855, 1.60)
-    half = thick * module / 2 / rp  # half the tooth's angle at the pitch circle
-    rf = rp - ded * module
-    pitch = TAU / teeth
-    points = []
-    for k in range(teeth):
-        a = k * pitch
-        # Gap bottom before this tooth: from the previous tooth's flank to this one.
-        g0, g1 = a - pitch + half, a - half
-        points.append(arc(np.zeros(2), rf, g0, g1, 6)[1:-1])
-        # Left (clockwise) flank up, addendum over the tip, right flank down.
-        flank = np.linspace(rf, rp, per_side // 2, endpoint=False)
-        tip = np.linspace(0, 1, per_side)
-        if wheel:
-            w = half * rp * (1 - tip**2) ** 0.62  # ogive
-        else:
-            w = half * rp * np.sqrt(np.clip(1 - tip**2, 0, 1))  # semicircle
-        r_tip = rp + add * module * tip
-        left = np.concatenate([polar(flank, a - half), polar(r_tip, a - w / r_tip)])
-        right = np.concatenate(
-            [polar(r_tip[::-1], a + (w / r_tip)[::-1]), polar(flank[::-1], a + half)]
-        )
-        points += [left, right[1:]]
-    return ccw(dedupe(np.concatenate(points)))
-
-
-def club_teeth(teeth: int, tip: float, base: float) -> np.ndarray:
-    """A Swiss lever escape wheel outline with club teeth leaning counterclockwise."""
-    pitch = TAU / teeth
-    points = []
-    for k in range(teeth):
-        a = k * pitch
-        # Back of the tooth: a concave curve from the rim up to the heel of the club.
-        s = np.linspace(0, 1, 12)
-        heel = (tip - 0.11, a + 0.47 * pitch)
-        ctrl = (base + 0.55 * (tip - base), a + 0.06 * pitch)
-        r = (1 - s) ** 2 * base + 2 * s * (1 - s) * ctrl[0] + s**2 * heel[0]
-        t = (1 - s) ** 2 * a + 2 * s * (1 - s) * ctrl[1] + s**2 * heel[1]
-        points.append(polar(r, t))
-        # Impulse face across the club to the locking corner, then the locking face.
-        corner = (tip, a + 0.62 * pitch)
-        points.append(
-            polar(np.array([tip - 0.06, corner[0]]), np.array([a + 0.555 * pitch, corner[1]]))
-        )
-        foot = (base, a + 0.38 * pitch)
-        face = np.linspace(0, 1, 6)[1:]
-        points.append(
-            polar(
-                corner[0] + (foot[0] - corner[0]) * face, corner[1] + (foot[1] - corner[1]) * face
-            )
-        )
-        points.append(arc(np.zeros(2), base, a + 0.38 * pitch, a + pitch, 8)[1:-1])
-    return ccw(dedupe(np.concatenate(points)))
 
 
 def ratchet_teeth(teeth: int, tip: float, root: float) -> np.ndarray:
@@ -656,24 +596,15 @@ BRIDGES = (4.15, 5.25)
 COCK = (3.45, 4.45)
 PALLET_BRIDGE = (2.10, 2.38)
 
-BARREL = d(math.pi / 2) * 5.76  # barrel 84 teeth, m 0.12, drives the 12-leaf center pinion
-CENTER = np.zeros(2)
-THIRD = CENTER + 4.05 * d(math.radians(-45))  # center 80 teeth, m 0.09; third pinion 10
-FOURTH = THIRD + 3.40 * d(math.radians(-75))  # third 75 teeth, m 0.08; fourth pinion 10
-ESCAPE = FOURTH + 2.975 * d(math.radians(-165))  # fourth 75 teeth, m 0.07; escape pinion 10
-PALLET = ESCAPE + 2.55 * d(math.pi)
-BALANCE = PALLET + 3.30 * d(math.pi)  # straight-line lever
-ESCAPE_TIP = 2.25
-STONE_ANGLE = math.radians(30)  # entry and exit stones either side of the line of centers
-LEVER = math.pi  # direction from the pallet arbor to the balance staff
+LEVER = math.pi
+BANK_Y = (0.12 + 0.09 + 1.25 * math.sin(mech.BANK)) / math.cos(mech.BANK)
 
 BARREL_POSTS = [BARREL + 5.8 * d(math.radians(a)) for a in (20, 160, 215)]
 TRAIN_POSTS = [np.array(q) for q in ((4.9, 2.3), (7.8, -1.5), (6.2, -9.4), (2.6, -10.2))]
 PALLET_POSTS = [PALLET + 1.9 * d(math.radians(a)) for a in (115, -115)]
 COCK_POST = BALANCE + 5.6 * d(math.radians(150))
-BANKING = [PALLET + 1.25 * d(LEVER) + s * 0.30 * d(LEVER + math.pi / 2) for s in (1, -1)]
-CROWN = BARREL + 5.73 * d(math.radians(195))
-CLICK = BARREL + 4.6 * d(math.radians(-20))
+BANKING = [PALLET + 1.25 * d(LEVER) + s * BANK_Y * d(LEVER + math.pi / 2) for s in (1, -1)]
+CLICK = BARREL + np.array([2.70, -3.18])
 SQUARE = np.array([[-0.42, -0.42], [0.42, -0.42], [0.42, 0.42], [-0.42, 0.42]])
 
 
@@ -784,21 +715,13 @@ def gear(
     return wheel
 
 
-def pinion(
-    name: str, xy: np.ndarray, z: tuple[float, float], leaves: int, module: float, angle: float
-) -> None:
-    """A steel pinion's leaves (the arbor fills its center)."""
-    part(name, "steel", at(prism(watch_teeth(leaves, module, wheel=False), *z), xy, angle))
-
-
-def mesh_angle(wheel: np.ndarray, pinion_xy: np.ndarray) -> float:
-    """Rotation putting a wheel tooth on the line of centers."""
-    return towards(wheel, pinion_xy)
-
-
-def gap_angle(pinion_xy: np.ndarray, wheel: np.ndarray, leaves: int) -> float:
-    """Rotation putting a pinion's gap on the line of centers."""
-    return towards(pinion_xy, wheel) + math.pi / leaves
+def spur(name: str, material: str, bore: float = 0, holes: list[np.ndarray] = ()) -> Obj:
+    """Build the exact profile, depth and loaded phase used in the contact calculation."""
+    g = mech.GEARS[name]
+    q = mech.AXES[g.shaft]
+    if bore:
+        return gear(name, material, q, g.z, g.outline(), angle=g.phase, bore=bore, holes=holes)
+    return part(name, material, at(prism(g.outline(), *g.z), q, g.phase))
 
 
 def _arm(
@@ -1060,7 +983,11 @@ def bridges(plate: Obj) -> dict[str, Obj]:
         bridge = made["barrel"] if k < len(BARREL_POSTS) else made["train"]
         cut(bridge, cylinder(0.32, BRIDGES[0] - 0.1, BRIDGES[1] + 0.1, q))
         cut(plate, cylinder(0.31, BRIDGES[0] - 0.8, BRIDGES[0] + 0.1, q))
-        screw(f"bridge screw {k}", q, BRIDGES[1], 0.52, 0.30, 1.9, slot=0.4 + 0.7 * k)
+        top = BRIDGES[1]
+        if k == 2:  # beneath the crown wheel
+            top -= 0.38
+            cut(bridge, cylinder(0.54, top, BRIDGES[1] + 0.1, q))
+        screw(f"bridge screw {k}", q, top, 0.52, 0.30, top - 3.35, slot=0.4 + 0.7 * k)
     for k, q in enumerate(PALLET_POSTS):
         cut(made["pallet"], cylinder(0.22, PALLET_BRIDGE[0] - 0.1, PALLET_BRIDGE[1] + 0.1, q))
         cut(plate, cylinder(0.21, PALLET_BRIDGE[0] - 0.7, PALLET_BRIDGE[0] + 0.1, q))
@@ -1081,16 +1008,14 @@ def barrel() -> None:
             [(0.70, 0.90), (4.85, 0.90), (4.85, 3.50), (4.55, 3.50), (4.55, 1.12), (0.70, 1.12)]
         ).moved(b),
     )
-    teeth = at(prism(watch_teeth(84, 0.12), 3.05, 3.50), b, mesh_angle(b, CENTER))
+    spec = mech.GEARS["barrel drum"]
+    teeth = at(prism(spec.outline(), *spec.z), b, spec.phase)
     fuse("barrel drum", [drum, cut(as_object("barrel teeth", teeth), cylinder(4.60, 2.9, 3.6, b))])
     part("barrel lid", "brass", tube(0.70, 4.56, 3.20, 3.42, b))
-    # Coils packed on the arbor and against the wall, spread between: part wound.
-    turns = np.linspace(0, 16, 16 * 200)
-    pitch = 0.112 + 0.273 * np.exp(-(((turns - 6.5) / 2.6) ** 2))
-    radius = np.concatenate([[0], np.cumsum((pitch[1:] + pitch[:-1]) / 2 * np.diff(turns))])
-    radius = 1.42 + radius * (4.47 - 1.42) / radius[-1]
-    part("mainspring", "nivaflex", strip(b + polar(radius, TAU * turns + 1.0), 0.10, 1.22, 3.10))
-    shaft(
+    coil = strip(mech.mainspring(0), 0.10, 1.22, 3.10)
+    part("mainspring", "nivaflex", coil)
+    cut(drum, coil)
+    arbor = shaft(
         "barrel arbor",
         b,
         [
@@ -1106,6 +1031,7 @@ def barrel() -> None:
             (BRIDGES[1], 0.40),
         ],
     )
+    cut(arbor, coil)
     part("arbor square", "steel", at(prism(SQUARE, BRIDGES[1], 5.70), b, 0.2))
 
 
@@ -1127,116 +1053,71 @@ def going_train() -> None:
             (4.46, 0.12),
         ],
     )
-    pinion("center pinion", CENTER, (3.00, 3.55), 12, 0.12, gap_angle(CENTER, BARREL, 12))
-    gear(
-        "center wheel",
-        "brass",
-        CENTER,
-        (3.75, 3.95),
-        watch_teeth(80, 0.09),
-        angle=mesh_angle(CENTER, THIRD),
-        bore=0.35,
-        holes=crossings(4, 0.78, 3.12, 0.40, 0.26, 0.3, curve=0.18),
-    )
-    wheels = (
-        (
-            "third",
-            THIRD,
-            ((3.05, 3.25), 75, 0.08),
-            ((3.70, 4.00), 10, 0.09),
-            (0.09, 0.25),
-            FOURTH,
-            CENTER,
-            (5, 0.62, 2.58, 0.32, 0.20),
-        ),
-        (
-            "fourth",
-            FOURTH,
-            ((2.80, 3.00), 75, 0.07),
-            ((3.02, 3.28), 10, 0.08),
-            (0.08, 0.22),
-            ESCAPE,
-            THIRD,
-            (5, 0.56, 2.20, 0.30, 0.17),
-        ),
-    )
-    for name, q, (zw, teeth, m), (zp, leaves, mp), (pivot, body), nxt, prev, cross in wheels:
+    spur("center pinion", "steel")
+    spur("center wheel", "brass", 0.35, crossings(4, 0.78, 3.12, 0.40, 0.26, 0.3, curve=0.18))
+    for name, q, pivot, body, cross in (
+        ("third", THIRD, 0.09, 0.25, (5, 0.62, 2.58, 0.32, 0.20)),
+        ("fourth", FOURTH, 0.08, 0.22, (5, 0.56, 2.20, 0.30, 0.17)),
+    ):
         pivoted(f"{name} arbor", q, pivot, body)
-        pinion(f"{name} pinion", q, zp, leaves, mp, gap_angle(q, prev, leaves))
-        gear(
-            f"{name} wheel",
-            "brass",
-            q,
-            zw,
-            watch_teeth(teeth, m),
-            angle=mesh_angle(q, nxt),
-            bore=body,
-            holes=crossings(*cross, phase=0.5, curve=0.15),
-        )
+        spur(f"{name} pinion", "steel")
+        spur(f"{name} wheel", "brass", body, crossings(*cross, phase=0.5, curve=0.15))
 
 
 def escapement() -> None:
-    """Silicon escape wheel and pallet lever, ruby pallet stones and a steel guard pin."""
+    """A pin wheel passes below the lever. Only the raised pins meet the stones."""
     e, p = ESCAPE, PALLET
     pivoted("escape arbor", e, 0.07, 0.16)
-    pinion("escape pinion", e, (2.78, 3.02), 10, 0.07, gap_angle(e, FOURTH, 10))
-    gear(
+    spur("escape pinion", "steel")
+    wheel = gear(
         "escape wheel",
         "silicon",
         e,
-        (1.75, 1.95),
-        club_teeth(20, ESCAPE_TIP, 1.62),
-        angle=0.11,
+        (1.55, 1.68),
+        circle(2.28),
+        angle=mech.PIN_PHASE,
         bore=0.16,
-        holes=crossings(5, 0.42, 1.36, 0.20, 0.12, 0.2),
+        holes=crossings(5, 0.42, 1.91, 0.23, 0.14, 0.2),
     )
+    pins = []
+    for k in range(20):
+        q = e + mech.PIN_CIRCLE * d(mech.PIN_PHASE + TAU * k / 20)
+        pins.append(cylinder(mech.PIN_RADIUS, 1.50, 1.70, q))
+        part(f"escape pin {k}", "steel", cylinder(mech.PIN_RADIUS, 1.55, 1.97, q))
+    cut(wheel, *pins)
     shaft(
         "pallet arbor",
         p,
         [(1.10, 0.07), (1.45, 0.07), (1.53, 0.18), (2.02, 0.18), (2.08, 0.07), (2.35, 0.07)],
     )
-    u, v = d(LEVER), d(LEVER + math.pi / 2)
-    outline = [
-        circle(0.42, p),
-        bar(p, p + 2.45 * u, 0.30, 0.24),
-        rounded_bar(p + 2.40 * u - 0.30 * v, p + 2.40 * u + 0.30 * v, 0.30),
-    ]
-    outline += [
-        rounded_bar(p + 2.40 * u + s * 0.30 * v, p + 2.92 * u + s * 0.33 * v, 0.30) for s in (1, -1)
-    ]
+    outline = [circle(0.30, p), bar(p, p - [2.50, 0], 0.24)]
     stones = []
     for k, sign in enumerate((1, -1)):
-        r = d(towards(e, p) + sign * STONE_ANGLE)  # entry and exit, on the line of the tips
-        outline += [rounded_bar(p, e + 2.80 * r, 0.34), bar(e + 2.60 * r, e + 3.05 * r, 0.46)]
-        n = np.array([-r[1], r[0]])
-        inner, outer = e + 2.30 * r, e + 2.92 * r
-        slant = 0.06 * sign
-        stone = prism(
-            np.array(
-                [
-                    inner - 0.11 * n + slant * r,
-                    outer - 0.11 * n,
-                    outer + 0.11 * n,
-                    inner + 0.11 * n - slant * r,
-                ]
-            ),
-            1.70,
-            2.00,
+        tip = p + np.array([-mech.REACH, sign * (mech.JEWEL + mech.HORN)])
+        # Keep the inside of the slot clear all the way to its round lips.
+        base = p + np.array([-2.49, sign * 0.17])
+        anchor = p + np.array([0.19, 1.36 if sign > 0 else -1.12])
+        outline.extend(
+            [
+                rounded_bar(base, tip, 2 * mech.HORN),
+                rounded_bar(p - [2.45, 0], base, 0.12),
+                rounded_bar(p, anchor, 0.24),
+            ]
         )
+        points = mech.pallet(sign)
+        stone = prism(p + np.column_stack((points.real, points.imag)), 1.71, 1.97)
         stones.append(stone)
         part(f"pallet stone {k}", "ruby", stone)
     fork = part(
         "pallet lever", "silicon", fuse("pallet lever", [prism(o, 1.75, 1.95) for o in outline])
     )
-    guard = p + 2.48 * u
-    cut(
-        fork,
-        *stones,
-        prism(bar(p + 2.55 * u, p + 3.10 * u, 0.30), 1.6, 2.1),
-        cylinder(0.18, 1.6, 2.1, p),
-        cylinder(0.04, 1.6, 2.1, guard),
-    )
+    guard = p - [2.56, 0]
+    cut(fork, *stones, cylinder(0.18, 1.6, 2.1, p))
+    # A safety dart beside the roller. The fork moves between fixed banks.
     part("guard pin", "steel", cylinder(0.04, 1.75, 2.07, guard))
+    tongue = prism(bar(p - [2.41, 0], guard, 0.09), 1.75, 1.95)
+    fuse("pallet lever", [fork, tongue])
+    cut(fork, cylinder(0.04, 1.60, 2.1, guard))
 
 
 def balance() -> None:
@@ -1264,14 +1145,13 @@ def balance() -> None:
             (3.77, 0.05),
         ],
     )
-    pin_at = bal + 0.50 * d(LEVER + math.pi)
+    pin_at = bal + mech.LIFT * d(LEVER + math.pi)
     roller = part("roller", "steel", tube(0.22, 0.62, 1.98, 2.10, bal))
     cut(
         roller,
-        cylinder(0.14, 1.9, 2.2, bal + 0.66 * d(LEVER + math.pi)),
-        cylinder(0.085, 1.9, 2.2, pin_at),
+        cylinder(mech.JEWEL, 1.9, 2.2, pin_at),
     )
-    part("impulse pin", "ruby", cylinder(0.085, 1.72, 2.10, pin_at))
+    part("impulse pin", "ruby", cylinder(mech.JEWEL, 1.72, 2.10, pin_at))
     rim = as_object("balance rim", tube(4.10, 4.50, 2.60, 3.15, bal))
     arms = as_object("balance arms", cylinder(4.12, 2.60, 2.80, bal))
     openings = crossings(3, 0.85, 4.10, 0.55, 0.30, curve=0.25)
@@ -1297,19 +1177,19 @@ def balance() -> None:
 
 def balance_spring() -> None:
     """The hairspring in its collet and stud, the curb pins and their regulator."""
-    bal, start, turns, end_radius = BALANCE, 0.62, 12.5, 3.47
-    coils = np.linspace(0, turns, 12 * 160)
-    hair = bal + polar(start + (end_radius - start) * coils / turns, TAU * coils + 0.6)
-    part("hairspring", "nivarox", strip(hair, 0.035, 2.90, 3.03))
+    bal, turns = BALANCE, 12.5
+    hair = strip(mech.hairspring(0), mech.HAIR_WIDTH, 2.90, 3.03)
+    part("hairspring", "nivarox", hair)
     collet = part("collet", "steel", tube(0.22, 0.55, 2.88, 3.05, bal))
+    cut(collet, hair)
     cut(collet, at(prism(bar(np.zeros(2), np.array([0.7, 0]), 0.08), 2.8, 3.1), bal, 2.8))
     end = TAU * turns + 0.6
     stud = bal + 3.66 * d(end)
     block = prism(bar(np.array([-0.16, 0]), np.array([0.16, 0]), 0.26), 2.84, 3.09)
-    part("stud", "steel", at(block, stud, end))
+    cut(part("stud", "steel", at(block, stud, end)), hair)
     part("stud pin", "steel", cylinder(0.07, 3.09, COCK[1] + 0.13, stud))
     pins_at = end - 0.42
-    r_out = start + (end_radius - start) * (turns - 0.42 / TAU) / turns
+    r_out = 3.535 - (3.535 - 0.555) * 0.42 / (TAU * turns)
     for k, dr in enumerate((-0.095, 0.095)):
         part(
             f"curb pin {k}",
@@ -1328,38 +1208,76 @@ def balance_spring() -> None:
     part("stud carrier", "steel", cut(carrier, cylinder(0.90, COCK[1], COCK[1] + 0.4, bal)))
 
 
+def mitre() -> Solid:
+    """A pair of conical flanks joined by two triangulated end faces."""
+    rays = mech.bevel()
+    n = len(rays)
+    v = np.vstack((rays * 1.04, rays * 1.61, [0, 0, 0.84], [0, 0, 1.35]))
+    faces = []
+    for i in range(n):
+        j = (i + 1) % n
+        faces.extend([(i, j, j + n, i + n), (2 * n, j, i), (2 * n + 1, i + n, j + n)])
+    return Solid(v, _oriented(v, faces))
+
+
+def winding_stem(bridge: Obj) -> None:
+    """Turn the horizontal stem through 90° to drive the crown wheel."""
+    q = mech.WINDER
+    axis = along(np.array([-1.0, 0.0, 0.0]))
+    apex = np.array([*q, 2.8])
+    horizontal = np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    bevel = mitre()
+    part("stem bevel", "steel", bevel.turned(horizontal, apex))
+    angle = math.pi + (math.pi + 2 * mech.TRIM) / mech.MITRE
+    part("upright bevel", "steel", bevel.moved(q, 2.8, angle))
+    part("stem", "steel", cylinder(0.29, 1.24, 14.62 + q[0]).turned(axis, apex))
+    cut(bpy.data.objects["main plate"], cylinder(0.30, 5.1, 7.5).turned(axis, apex))
+    part("winding arbor", "steel", cylinder(0.22, 4.03, 5.56, q))
+    spur("winding pinion", "steel", 0.22, crossings(5, 0.57, 2.18, 0.27, 0.17, 0.3))
+    fuse("barrel bridge", [bridge, prism(rounded_bar(CROWN, q, 1.00), 4.25, 5.24)])
+    cut(bridge, cylinder(0.228, 4.0, 5.5, q))
+
+
 def keyless(barrel_bridge: Obj) -> None:
     """Ratchet wheel on the arbor's square, crown wheel, click and click spring."""
-    b, top = BARREL, BRIDGES[1] + 0.05
-    ratchet = gear(
+    b = BARREL
+    winding_stem(barrel_bridge)
+    ratchet = spur(
+        "ratchet wheel", "steel", 0.01, crossings(5, 1.05, 2.85, 0.45, 0.30, 0.1, curve=-0.3)
+    )
+    # The locking teeth sit above the involute winding pair.
+    ring = as_object("click track", prism(ratchet_teeth(60, 3.55, 3.33), 5.555, 5.70).moved(b))
+    fuse(
         "ratchet wheel",
-        "steel",
-        b,
-        (top, 5.70),
-        ratchet_teeth(60, 3.55, 3.35),
-        angle=0.0,
-        bore=0.01,
-        holes=crossings(5, 1.05, 2.85, 0.45, 0.30, 0.1, curve=-0.3),
+        [ratchet, cut(ring, cylinder(3.04, 5.50, 5.74, b)), tube(0.61, 1.02, 5.55, 5.70, b)],
     )
     cut(ratchet, at(prism(SQUARE * 1.001, 5.0, 6.0), b, 0.2))
     screw("ratchet screw", b, 5.70, 0.95, 0.30, 0.45, slot=0.8)
-    gear(
-        "crown wheel",
-        "steel",
-        CROWN,
-        (top, 5.62),
-        watch_teeth(36, 0.11),
-        angle=0.0,
-        bore=0.30,
-        holes=crossings(3, 0.62, 1.55, 0.35, 0.22, 0.4),
+    spur("crown wheel", "steel", 0.305, crossings(3, 0.62, 1.61, 0.35, 0.22, 0.4))
+    screw("crown wheel screw", CROWN, 5.58, 0.62, 0.30, 0.7, slot=1.3, hosts=(barrel_bridge,))
+    tip = b + np.array([3.42, -0.01330])
+    click = [
+        circle(0.38, CLICK),
+        bar(CLICK, b + np.array([3.73, -1.64]), 0.40, 0.32),
+        rounded_bar(b + np.array([3.73, -1.70]), b + np.array([3.87, -0.36]), 0.30),
+        np.array(
+            [
+                b + np.array([3.79, -0.55]),
+                b + np.array([4.04, -0.33]),
+                b + np.array([3.63, 0.035]),
+                tip,
+                b + np.array([3.62, -0.036]),
+            ]
+        ),
+    ]
+    pawl = fuse("click", [prism(o, 5.59, 5.71) for o in click])
+    part("click", "steel", cut(pawl, cylinder(0.205, 5.55, 5.75, CLICK)))
+    screw("click screw", CLICK, 5.72, 0.40, 0.20, 0.8, slot=0.0, hosts=(barrel_bridge,))
+    spring = bezier(
+        b + np.array([4.40, -0.64]), b + np.array([4.59, 0.45]), b + np.array([3.91, -0.1964])
     )
-    screw("crown wheel screw", CROWN, 5.62, 0.62, 0.30, 0.7, slot=1.3, hosts=(barrel_bridge,))
-    tip = b + 3.62 * d(math.radians(-2))
-    click = [circle(0.42, CLICK), bar(CLICK, tip, 0.55, 0.18)]
-    part("click", "steel", fuse("click", [prism(o, top, 5.55) for o in click]))
-    screw("click screw", CLICK, 5.55, 0.40, 0.20, 0.6, slot=0.0, hosts=(barrel_bridge,))
-    spring = arc(CLICK, 1.15, math.radians(170), math.radians(300), 40)
-    part("click spring", "steel", strip(spring, 0.10, top, 5.45))
+    part("click spring", "steel", strip(spring, 0.08, 5.59, 5.69))
+    part("click stud", "steel", cylinder(0.09, 5.25, 5.705, spring[0]))
 
 
 def build() -> dict[str, Any]:

@@ -1,6 +1,6 @@
 """The watch-movement phantom of the README figures: meshes, projections, truth and noise.
 
-``bench/phantoms/watch_blender.py`` models a 29 mm skeletonized Swiss-lever
+``bench/phantoms/watch_blender.py`` models a 29 mm skeletonized pin-wheel
 movement in Blender as one closed STL mesh per material. gVXR traces the path
 length through each mesh along every ray (``bench/phantoms/gvxr_transmission.py``),
 so the projections are exact line integrals of the meshes, not of a voxel
@@ -60,7 +60,12 @@ def present(mesh_dir: Path) -> dict[str, float]:
 def meshes(blender: Path = BLENDER) -> Path:
     """Directory of the movement's STL meshes, built with Blender on first use."""
     script = PHANTOMS / "watch_blender.py"
-    out = CACHE / ("meshes-" + hashlib.sha256(script.read_bytes()).hexdigest()[:12])
+    out = CACHE / (
+        "meshes-"
+        + hashlib.sha256(
+            script.read_bytes() + (PHANTOMS / "watch_mechanics.py").read_bytes()
+        ).hexdigest()[:12]
+    )
     if not (out / "watch.json").exists():
         subprocess.run(
             [str(blender), "-b", "--factory-startup", "-P", str(script), "--", str(out)],
