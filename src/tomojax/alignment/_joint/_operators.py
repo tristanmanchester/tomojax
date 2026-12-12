@@ -122,7 +122,7 @@ def _apply_columns(columns: jax.Array, p: jax.Array) -> jax.Array:
     columns, p = columns.astype(jnp.float32), p.astype(jnp.float32)
     image = columns[:, 0] * p[:, 0, None, None]
     # These few directions are an image expression, not a batched GEMM. Keep
-    # products visible to XLA so whitening/residual arithmetic can fuse with it.
+    # the direction sum in FP32 before applying the residual or whitening.
     for direction in range(1, columns.shape[1]):
         image = image + columns[:, direction] * p[:, direction, None, None]
     return image
@@ -804,7 +804,9 @@ class Operators:
             self.batch_of(precision, i, first),
         )
         s0, rho = self._split(s, wb, cf.valid)
-        image = self._transpose(rb - _apply_columns(jb, pb), s0, rho)
+        # Round the pose correction before subtracting it in both shard layouts.
+        correction = jax.lax.optimization_barrier(_apply_columns(jb, pb))
+        image = self._transpose(rb - correction, s0, rho)
         return image, wb
 
     def back_rows(
