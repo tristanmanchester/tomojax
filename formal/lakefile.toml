@@ -1,0 +1,11 @@
+name = "TomoJAX"
+defaultTargets = ["TomoJAX"]
+
+[[lean_lib]]
+name = "TomoJAX"
+leanOptions = {warningAsError = true}
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.24.0"

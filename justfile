@@ -40,6 +40,30 @@ imports:
 test:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q -m "not gpu" {{parallel}}
 
+# Optional verification dependencies stay outside the normal Python suite.
+[working-directory: 'formal']
+lean-cache:
+    PATH="$PATH:$HOME/.elan/bin" lake exe cache get $(sed -n 's/^import \(Mathlib\..*\)/\1/p' TomoJAX/*.lean | sort -u)
+
+[working-directory: 'formal']
+lean-check:
+    test -d .lake/packages/mathlib/.lake/build/lib/lean/Mathlib || just lean-cache
+    PATH="$PATH:$HOME/.elan/bin" lake build
+
+z3-check:
+    command -v g++ >/dev/null
+    JAX_PLATFORMS=cpu uv run --no-sync --with z3-solver==4.15.4.0 pytest -q tests/formal_cuda.py tests/formal_slabs.py
+
+formal-check: lean-check z3-check
+    JAX_PLATFORMS=cpu uv run --no-sync pytest -q -m "not gpu" \
+        tests/test_joseph_projector.py::test_plane_operators_match_independent_physical_ray_matrix \
+        tests/test_joseph_gather_host.py::test_gather_support_and_layout_equal_exhaustive_float32_ray_sum \
+        tests/test_joseph_gather_host.py::test_interval_clipping_keeps_exact_rounded_coordinate_support \
+        tests/test_cone_host_slabs.py::test_slab_sweep_is_the_matched_normal_operator \
+        tests/test_alignment_fit.py::test_shared_pose_schur_factor_matches_a_dense_constrained_normal_system \
+        tests/test_joint_cone.py::test_rigid_gauge_cancels_common_object_coordinates_in_six_dofs \
+        tests/test_solver_runtime.py::test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice
+
 test-cov:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu" --cov {{parallel}}
 

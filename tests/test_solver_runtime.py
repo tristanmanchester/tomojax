@@ -785,8 +785,7 @@ def test_spdhg_finite_iterates_covary_with_units_signal_and_weight(regularizer, 
 
 @pytest.mark.numerical
 def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
-    # check-public-imports: allow-private
-    from tomojax.core.geometry.base import get_detector_grid_device
+    from tomojax.geometry.detector_grid import zero_center_detector_grid
 
     # check-public-imports: allow-private
     from tomojax.recon._spdhg_steps import _block_row_column_bounds
@@ -795,7 +794,7 @@ def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
     detector = Detector(4, 3, 0.9, 1.2)
     geometry = LaminographyGeometry(grid, detector, [13, 71, 127, 193, 241], 25)
     poses = jnp.asarray([geometry.pose_matrix(i) for i in range(5)])
-    u, v = get_detector_grid_device(detector)
+    u, v = zero_center_detector_grid(detector)
     coordinates = (u + 0.31, v - 0.27)
     forward, _ = projection_operators(poses, grid, detector, coordinates, "jax", 5, "joseph")
     matrix = np.stack(
@@ -814,6 +813,30 @@ def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
     columns = [np.abs(matrix[first : first + 24]).sum(axis=0).max() for first in (0, 24, 48)]
     assert float(column) >= max(columns) * (1 - 2e-6)
     np.testing.assert_allclose(float(coverage), np.abs(matrix).sum(axis=0).mean(), rtol=2e-6)
+    # Steps.automatic in formal/TomoJAX/Steps.lean. Check both the scalar
+    # certificate and its quadratic form on every block, including the tail.
+    _, info = spdhg(
+        geometry,
+        grid,
+        detector,
+        np.arange(60, dtype=np.float32).reshape(5, 3, 4),
+        config=SPDHGConfig(iterations=1, views_per_block=2, tv_weight=0.1, backend="jax"),
+        det_grid=coordinates,
+    )
+    spacing = np.array([grid.vz, grid.vy, grid.vx])
+    scales = np.cbrt(spacing.prod()) / spacing
+    data = info["sigma_data"] * len(columns)
+    bound = data * float(row) * float(column) + info["sigma_tv"] * 4 * max(scales) * sum(scales)
+    assert info["tau"] * bound == pytest.approx(0.99**2, rel=2e-6)
+    basis = np.eye(12).reshape(2, 2, 3, 12)
+    gradient = np.vstack(
+        [scale * np.diff(basis, axis=axis).reshape(-1, 12) for axis, scale in enumerate(scales)]
+    )
+    for start in (0, 24, 48):
+        block = matrix[start : start + 24].astype(np.float64)
+        normal = data * (block.T @ block) + info["sigma_tv"] * (gradient.T @ gradient)
+        assert np.linalg.eigvalsh(info["tau"] * normal)[-1] <= 0.99**2 + 2e-6
+
     # Automatic regularization uses A.T on the same lattice.
     from tomojax.recon.spdhg_tv import _spdhg_noise_rms
 
