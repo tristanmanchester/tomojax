@@ -176,7 +176,7 @@ def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
     metadata = object_mapping(record.geometry_metadata if record is not None else None)
     acquisition = object_mapping(metadata.get("acquisition"))
     coverage = {}
-    if full_parallel_turn(geometry):
+    if acquisition.get("geometry_status") != "not_recorded" and full_parallel_turn(geometry):
         coverage["full_turn"] = True
         roll = float(getattr(geometry, "detector_roll", 0.0))
         if roll % 90 == 0 and metadata.get("detector_center_status") != "not_recorded":

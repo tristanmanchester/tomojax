@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, TypedDict
@@ -108,7 +107,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report,
                 arrays={f"source_{source.name}": disk},
             )
-        print(json.dumps(report, indent=2))
+        shape = " x ".join(map(str, plan.selection.shape))
+        summary = f"{plan.format.name}, {shape} {plan.values.dtype}"
+        if args.dry_run:
+            from tomojax.cli._plan_view import size
+
+            print(f"output  {args.out} ({summary})")
+            if plan.values.range is not None:
+                low, high = plan.values.range
+                print(f"range   {low:g} to {high:g}")
+            print(f"files   {', '.join(map(str, paths))}")
+            payload, free = report["payload_bytes"], report["free_bytes"]
+            assert isinstance(payload, int)
+            assert isinstance(free, int)
+            print(f"space   {size(payload)} payload, {size(free)} free")
+            if report["destination_exists"]:
+                print("An output exists. Use --force to replace it.")
+        else:
+            print(f"wrote {args.out} ({summary})")
         return None
 
     return run_command("export", args.progress, run)

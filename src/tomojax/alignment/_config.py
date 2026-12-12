@@ -37,11 +37,9 @@ def _view_ranges(ranges: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], 
 class AlignConfig:
     """The settings of :func:`tomojax.align`.
 
-    These fields configure the joint volume-and-geometry solver. Passing
-    ``config`` or any of the six keyword overrides (``motion``, ``iterations``,
-    ``image_iterations``, ``tolerance``, ``interpolation`` and ``resolution``)
-    to ``tj.align(scan, fit="center")`` runs the joint solver instead of the
-    direct axial center measurement. ``info["config"]`` records the values a
+    These fields configure the joint volume-and-geometry solver. For the center
+    alone, use ``tj.align(scan, fit="center", method="joint", config=config)``.
+    ``info["config"]`` records the values a
     joint call used, with the ones that depend on the scan resolved. Lengths in
     pixels are in the working detector's pixels unless a field says native;
     angles are in degrees.

@@ -218,6 +218,8 @@ def _failed(error: Exception, mode: str, prog: str) -> int:
     message, flagged = as_flags(message)
     if flagged and prog != "tomojax correct":
         hint = "tomojax correct takes these options"
+        if path == "geometry":
+            hint = "axial parallel example: tomojax correct INPUT --geometry parallel -o scan.nxs"
     _console.report_error(prog, message, hint=hint)
     return 1
 

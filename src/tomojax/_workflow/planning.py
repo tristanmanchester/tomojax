@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, cast, get_args
+import operator
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import numpy as np
 
@@ -11,7 +12,7 @@ from tomojax._parameters import Method, ReconMethod
 from tomojax._scan.model import Scan, with_grid
 from tomojax.core.registration import selected_grid
 from tomojax.errors import InvalidParameter
-from tomojax.recon.api import MethodConfig, method_config, validate_reconstruction
+from tomojax.recon.api import MethodConfig, method_config, solver_name, validate_reconstruction
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -29,11 +30,10 @@ def require_geometry(scan: Scan, operation: str) -> None:
         {} if scan.source is None else scan.source.geometry_metadata.get("acquisition", {})
     )
     if isinstance(acquisition, dict) and acquisition.get("geometry_status") == "not_recorded":
-        raise ValueError(
-            f"{operation} requires declared acquisition geometry: this file records no "
-            'rotation axis. Pass geometry=... to tj.load, such as geometry="parallel" for an '
-            'axial parallel-beam scan (--geometry parallel on the command line, or {"kind": '
-            '"parallel"} as open.geometry).'
+        raise InvalidParameter(
+            "geometry",
+            f"{operation} requires declared acquisition geometry. This file records no "
+            "rotation axis. Supply geometry=... when loading the scan.",
         )
 
 
@@ -75,12 +75,15 @@ class ResolvedReconstruction:
         return self.config.method
 
 
-def selected_planes(depth: int, slices: range | slice | int | None) -> range | None:
-    """Resolve a positive stride or half-open plane interval without clipping its ends."""
+def selected_planes(depth: int, slices: object) -> range | None:
+    """Resolve a zero-based index or half-open plane interval without clipping."""
     if slices is None:
         return None
-    if isinstance(slices, int):
-        slices = slice(None, None, slices)
+    if not isinstance(slices, range | slice):
+        if isinstance(slices, bool) or not isinstance(slices, int | np.integer):
+            raise InvalidParameter("slices", "expected an integer plane index, slice or range")
+        index = operator.index(slices)
+        slices = slice(index, index + 1)
     start = 0 if slices.start is None else slices.start
     stop = depth if slices.stop is None else slices.stop
     step = 1 if slices.step is None else slices.step
@@ -116,8 +119,21 @@ def resolve_grid(
     """
     from tomojax._workflow.field_of_view import region_grid
 
-    if grid is not None and (region is not None or shape is not None):
-        raise InvalidParameter("grid", "pass grid= or region= and shape=, not both")
+    if shape is not None and (
+        not isinstance(shape, tuple)
+        or len(shape) != 3
+        or any(isinstance(n, bool) or not isinstance(n, int | np.integer) or n <= 0 for n in shape)
+    ):
+        raise InvalidParameter("shape", "expected three positive voxel counts (nz, ny, nx)")
+    if grid is not None:
+        from tomojax.geometry import Grid
+
+        if not isinstance(grid, Grid):
+            raise InvalidParameter(
+                "grid", "grid requires a Grid. Use shape=(nz, ny, nx) for voxel counts."
+            )
+        if region is not None or shape is not None:
+            raise InvalidParameter("grid", "omit grid when specifying region or shape")
     if region is None:
         return (grid if shape is None else scan.grid.resampled(shape=shape)), None, {}
     chosen, cylinder = region_grid(scan, region, shape=shape)
@@ -181,6 +197,11 @@ def resolve_reconstruction(
         reasons.insert(0, reason)
     else:
         reasons = ["Explicit method selection."]
+    info["solver"] = solver_name(method, scan.geometry)
+    if devices is not None and method in ("sirt", "mlem", "spdhg"):
+        raise InvalidParameter(
+            "devices", f"method {method!r} uses the default device and does not take devices"
+        )
     if devices is not None and method != "fourier":
         settings["devices"] = devices
     cfg = method_config(method, config=config, warm_start=warm_start, **settings)
@@ -189,7 +210,7 @@ def resolve_reconstruction(
         plane[1] if plane is not None and plane_dimension(scan.grid, *plane) == 0 else None
     )
     selection = slices(scan.grid.nz) if callable(slices) else slices
-    planes = selected_planes(scan.grid.nz, cast("range | slice | int | None", selection))
+    planes = selected_planes(scan.grid.nz, selection)
     validate_reconstruction(
         scan.geometry,
         selected_grid(scan.grid, planes) if method in {"fbp", "fourier"} else scan.grid,

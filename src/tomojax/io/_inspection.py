@@ -410,6 +410,7 @@ def _record_report(
     angles = record.angles
     detector = record.detector
     acquisition = record.geometry_metadata.get("acquisition", {})
+    has_geometry = acquisition.get("geometry_status") != "not_recorded"
     key_path = acquisition.get("image_key_path")
     key_counts = acquisition.get("image_key_counts", {})
     if record.image_key is not None:
@@ -427,8 +428,8 @@ def _record_report(
             angles, record.image_key, acquisition.get("angles_path"), "degree"
         ),
         "geometry": {
-            "found": True,
-            "type": record.geometry_type,
+            "found": has_geometry,
+            "type": record.geometry_type if has_geometry else None,
             "meta_found": bool(record.geometry_metadata),
             "meta_keys": sorted(record.geometry_metadata),
         },

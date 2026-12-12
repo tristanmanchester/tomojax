@@ -172,7 +172,7 @@ def test_registered_format_reaches_export_inspect_cli_and_generated_surfaces(
     native = tmp_path / "sample.nxs"
     tj.save(native, source)
     assert cli(["export", str(native), "-o", str(path), "--dry-run"]) == 0
-    assert json.loads(capsys.readouterr().out)["format"] == fmt.name
+    assert fmt.name in capsys.readouterr().out
     defs = description()["$defs"]
     for document in (
         defs["Export"],
@@ -264,7 +264,10 @@ def test_nexus_custom_group_scaling_and_whole_file_replacement(tmp_path, capsys)
         "--compress",
     ]
     assert cli([*args, "--dry-run"]) == 0
-    plan = json.loads(capsys.readouterr().out)
+    text = capsys.readouterr().out
+    assert "uint16" in text and "payload" in text and str(path) in text
+    assert cli([*args, "--dry-run", "--progress", "json"]) == 0
+    plan = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
     assert plan["replacement"] == "whole file" and not path.parent.exists()
     assert plan["paths"] == [str(path)]
     assert cli(args) == 0

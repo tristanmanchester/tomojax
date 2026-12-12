@@ -6,12 +6,16 @@ pub(super) fn plan_details(state: &AppState, plan: &Product) -> El {
     let (reasons, placement) = match plan {
         Product::ReconstructionPlan {
             method,
+            solver,
             reasons,
             iterations,
             grid,
             placement,
         } => {
             content = content.child(property("Method", crate::operations::method_name(method)));
+            if method != solver {
+                content = content.child(property("Solver", crate::operations::method_name(solver)));
+            }
             if let Some(iterations) = iterations {
                 content = content.child(property("Iteration limit", iterations.to_string()));
             }
@@ -22,6 +26,7 @@ pub(super) fn plan_details(state: &AppState, plan: &Product) -> El {
             reasons,
             levels,
             placement,
+            ..
         } => {
             for (index, level) in levels.iter().enumerate() {
                 content = content

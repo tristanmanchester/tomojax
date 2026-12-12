@@ -129,6 +129,7 @@ pub fn method_name(id: &str) -> String {
         "auto" => "Automatic".into(),
         "fourier" => "Fourier".into(),
         "joint" => "Joint alignment".into(),
+        "direct" => "Direct centre fit".into(),
         "opposite-views" => "Opposite views".into(),
         _ => id.to_uppercase(),
     }

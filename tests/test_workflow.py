@@ -130,11 +130,11 @@ def test_reconstruct_takes_the_methods_configuration_under_its_keywords() -> Non
     scan = tj.Scan(np.asarray(tj.project(geometry, _phantom(16))), geometry)
     config = FISTAConfig(regularizer="huber_tv", huber_delta=0.05, tv_weight=1e-3, iterations=4)
     recon = tj.reconstruct(scan, "fista", config=config)
-    assert recon.info["config"] == config and recon.info["regularizer"] == "huber_tv"
+    assert recon.info["config"] == asdict(config) and recon.info["regularizer"] == "huber_tv"
     # A keyword replaces its field; the config's others stay.
     recon = tj.reconstruct(scan, "fista", config=config, iterations=6, nonnegative=True)
     expected = replace(config, iterations=6, lower_bound=0.0)
-    assert recon.info["config"] == expected
+    assert recon.info["config"] == asdict(expected)
     direct, direct_info = fista(
         geometry, geometry.grid, geometry.detector, scan.projections, config=expected
     )
@@ -190,7 +190,7 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
     np.testing.assert_allclose(back.volume, np.asarray(recon.volume), rtol=1e-6, atol=1e-6)
     assert back.method == "fbp" and back.grid == recon.grid
     # The configuration's fields, and what names the projections the volume came from.
-    fields = {"config", "source", "placement", "truncation"}
+    fields = {"config", "solver", "source", "placement", "truncation"}
     if recon.info["placement"]["strategy"] == "slabbed":
         fields.add("host_slabs")
         assert back.info["host_slabs"] is recon.info["host_slabs"] is True
@@ -200,7 +200,7 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
         **recon.info["placement"],
         "devices": list(recon.info["placement"]["devices"]),
     }
-    assert back.info["config"] == asdict(recon.info["config"])
+    assert back.info["config"] == recon.info["config"]
     assert back.info["source"]["shape"] == list(np.shape(loaded.projections))
     with pytest.raises(FileNotFoundError, match="no such file"):
         tj.load(tmp_path / "missing.nxs")

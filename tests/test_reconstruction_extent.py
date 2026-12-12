@@ -62,7 +62,7 @@ def test_twenty_selected_planes_match_the_whole_volume(kind, fitted):
             assert min(touched) > 0 and max(touched) < detector.nv - 1
 
 
-@pytest.mark.parametrize("extent", [0, -1, slice(1, 1), range(1, 9), slice(-1, 4)])
+@pytest.mark.parametrize("extent", [7, -1, True, 1.5, slice(1, 1), range(1, 9), slice(-1, 4)])
 def test_bad_extent_fails_without_reading_measurements(extent):
     grid = tj.Grid(5, 5, 7, 1, 1, 1)
     geometry = tj.ParallelGeometry(grid, tj.Detector(5, 7, 1, 1), [0, 60, 120])
@@ -86,7 +86,7 @@ def test_stride_reads_disjoint_native_rows():
         return np.ones((len(ids), stop - first, 7), np.float32)
 
     scan = tj.Scan(ProjectionSource((12, 33, 7), read), geometry)
-    tj.reconstruct(scan, "fourier", slices=8)
+    tj.reconstruct(scan, "fourier", slices=slice(None, None, 8))
     assert rows == set(range(0, 33, 8))
 
 

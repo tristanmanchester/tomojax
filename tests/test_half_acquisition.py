@@ -245,7 +245,9 @@ def test_rolled_offset_panel_recovers_the_join_and_outer_detail(method, exterior
     rec = tj.reconstruct(tj.Scan(data, geometry), method, config=config)
     image = np.asarray(rec.volume)
     frames = tj.Frames(1000 * np.exp(-data), geometry, white_level=1000)
-    streamed = tj.reconstruct(frames.corrected(), method, slices=2, config=config).volume
+    streamed = tj.reconstruct(
+        frames.corrected(), method, slices=slice(None, None, 2), config=config
+    ).volume
     np.testing.assert_allclose(streamed, image[::2], rtol=3e-4, atol=3e-5)
     radius = np.hypot(x, y)[0]
     for region in (radius < 6, (radius > 16) & (radius < 23)):

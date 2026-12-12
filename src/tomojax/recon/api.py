@@ -183,7 +183,7 @@ def _replace_settings(base: MethodConfig, settings: dict[str, object]) -> Method
 
 
 def solver_name(method: str, geometry: Geometry) -> str:
-    """Return the method as users name it: FDK for a cone-beam FBP.
+    """Name the numerical solver implementing a public reconstruction method.
 
     Parameters
     ----------

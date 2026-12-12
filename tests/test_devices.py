@@ -90,7 +90,7 @@ def test_automatic_fourier_shares_bands_when_cupy_is_on_the_last_gpu():
     scan = tj.Scan(data, geometry)
     devices = jax.local_devices()
     with cupy.cuda.Device(devices[-1].local_hardware_id):
-        result = tj.reconstruct(scan, "fourier", slices=2)
+        result = tj.reconstruct(scan, "fourier", slices=slice(None, None, 2))
     assert result.info["backend"] == "cupy"
     assert result.info["placement"]["devices"] == tuple(
         f"gpu:{d.id}" for d in devices[: result.grid.nz]

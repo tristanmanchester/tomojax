@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from tomojax._scan.model import record_of
+from tomojax._scan.model import record_of, source_of
 from tomojax._scan.records import saved_info
 from tomojax.core.checkpoint import work_file
 from tomojax.core.files import output_dataset
@@ -63,9 +63,7 @@ def write_volume(
             for first in range(0, grid.nz, depth):
                 band = slice(first, first + depth)
                 dataset[band] = np.asarray(result.volume[band])
-        reconstruction = saved_info(dict(result.info))
-        reconstruction["method"] = result.method
-        reconstruction["source"] = scan.source.source_path if scan.source else None
+        reconstruction = saved_info({**result.info, "source": source_of(scan)})
         info.update(reconstruction)
         assert metadata.geometry_meta is not None
         metadata.geometry_meta["reconstruction_info"] = reconstruction

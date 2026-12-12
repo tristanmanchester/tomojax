@@ -38,7 +38,6 @@ class _Args(argparse.Namespace):
     poisson_scale: float
     translation_sigma: float
     seed: int
-    transfer_guard: str
 
 
 _PUBLIC = (
@@ -158,15 +157,6 @@ def _build_parser() -> ProgressParser:
     _ = parser.add_argument(
         "--seed", type=int, default=0, metavar="N", help="Random seed (phantom, motion and noise)"
     )
-    _ = parser.add_argument(
-        "--transfer-guard",
-        choices=["off", "log", "disallow"],
-        default=os.environ.get("TOMOJAX_TRANSFER_GUARD", "off"),
-        help=(
-            "JAX transfer guard mode during compute "
-            "(default: off; use log/disallow for strict transfer checks)"
-        ),
-    )
     hide_expert(parser, _PUBLIC)
     return parser
 
@@ -253,7 +243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         grid = None if shape is None else tj.Grid(shape[0], shape[1], shape[2], 1, 1, 1)
         detector = None if pixels is None else tj.Detector(pixels[0], pixels[1], 1, 1)
         phantom_keys = {name: settings[name] for name in _PHANTOM_SETTINGS if name in settings}
-        with transfer_guard_context(args.transfer_guard):
+        with transfer_guard_context(os.environ.get("TOMOJAX_TRANSFER_GUARD", "off")):
             resolved_grid, resolved_detector, cfg = build_sim_config(
                 args.phantom,
                 size=args.size,

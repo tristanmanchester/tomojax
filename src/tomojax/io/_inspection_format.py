@@ -61,7 +61,6 @@ def format_inspection_report(report: Inspection) -> str:
             "Geometry and detector",
             [
                 ("geometry", _fmt_value(geometry["type"])),
-                ("recorded geometry", "present" if geometry["meta_found"] else "not found"),
                 *_detector_rows(report["detector_metadata"]),
             ],
         ),
@@ -111,8 +110,13 @@ def _loading_rows(loading: LoadingReport, issues: list[str]) -> list[tuple[str, 
         rows.append(("cone vectors", ", ".join(files)))
         rows.append(("repeated closing views omitted", str(loading.get("repeated_endpoints", 0))))
         rows.append(("reconstruction grid", loading.get("grid_source", "not recorded")))
-    if loading["geometry"] == "not_recorded":
-        rows.append(("geometry", "not recorded: declare geometry to reconstruct or align"))
+    geometry = {
+        "not_recorded": "not recorded: declare geometry to reconstruct or align",
+        "provided": "supplied when the scan was opened",
+        "recorded": "recorded in the acquisition",
+    }.get(loading["geometry"] or "")
+    if geometry:
+        rows.append(("geometry", geometry))
     if loading["center"] == "not_recorded":
         rows.append(("rotation center", "not recorded: the detector middle until fitted"))
     if loading["length_unit"] == "pixel":

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 fn plan() -> Product {
     serde_json::from_value(json!({
-        "type":"reconstruction_plan", "method":"fourier", "reasons":["Recorded worker reason"],
+        "type":"reconstruction_plan", "method":"fourier", "solver":"fourier", "reasons":["Recorded worker reason"],
         "iterations":null, "grid":{"nx":12,"ny":10,"nz":8,"vx":0.1,"vy":0.2,"vz":0.3},
         "placement":{"devices":["cpu:0"],"strategy":"resident","host_bytes":4096,"device_bytes":8192,"snapshot":[]}
     })).unwrap()

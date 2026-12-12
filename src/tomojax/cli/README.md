@@ -23,9 +23,10 @@
 - `tomojax <command> --help` lists the command's options. Expert settings are
   not on the help page: put them in a TOML file and pass it with
   `--config FILE` (`correct`, `reconstruct`, `align` and `simulate`).
-  `tomojax <command> --config-keys` lists the keys a file may set, with their
-  defaults (`tomojax reconstruct --method NAME --config-keys` filters to one method);
-  explicit command-line options override the file.
+  `tomojax <command> --config-keys` prints a reusable TOML template.
+  Select a method to include its solver settings, for example
+  `tomojax reconstruct --method fista --config-keys > fista.toml`.
+  Explicit command-line options override the file.
 - Exit status is 0 on success, 1 on failure, 2 for a usage error, and 130 when
   a command is interrupted. `inspect` exits 1 if the input path is missing,
   the dataset is invalid, or a preview fails. With `--progress json`, a
@@ -41,9 +42,9 @@ The options match the Python API's keywords: `tomojax reconstruct --method cgls
 `tomojax align --fit translations roll` is
 `tj.align(scan, fit=("translations", "roll"))`.
 
-Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows. On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term = "absolute"`, default automatic `fista` calibrates TV noise on native detector neighborhoods from a fixed acquisition-wide sample and solves only the overlapping 32-plane bands containing requested slices (matching whole-volume slices, and reusing full-data gradients across rotating angle groups between full-view checks on dense scans); fixed-iteration `fista` with explicit `--tv-weight` and no objective-tolerance stopping also calibrates from a fixed acquisition-wide sample and holds only the selected band and its TV neighbors. On a full-turn laminography scan, default automatic `fista` fits a coarse background through the full depth and refines only the native-resolution bands containing requested slices, extending each band sideways by the distance a ray travels across it so fine structure just outside the output stays out of neighboring slice edges. Direct NeXus output (`-o volume.nxs`, without `--preview` or `--include-scan`) writes FBP, FDK, and Fourier volumes straight to disk without mapping the file first on Linux (faster on cluster filesystems such as GPFS), records the scan's corrections after reconstructing so a `--slices` band calibrates only its own rows, and checks the output against live inputs from its open file descriptor on macOS as on Linux.
+Use `tomojax reconstruct scan.nxs -o band.nxs --slices 10:30` to save axial planes 10 through 29. Indices start at zero on the grid chosen by `--region` and `--grid`. Use `--slices 5` for plane 5 alone, `--slices ::5` for every fifth plane from zero or `--slices 10:30:2` for every other plane in the band. The saved grid keeps the physical positions of the selected planes. Direct methods (`fbp`, FDK, `fourier`) read only the contributing detector rows. On an unposed, unrolled axial parallel scan matching detector rows one-to-one with `data_term = "absolute"`, default automatic `fista` calibrates TV noise on native detector neighborhoods from a fixed acquisition-wide sample and solves only the overlapping 32-plane bands containing requested slices (matching whole-volume slices, and reusing full-data gradients across rotating angle groups between full-view checks on dense scans); fixed-iteration `fista` with explicit `--tv-weight` and no objective-tolerance stopping also calibrates from a fixed acquisition-wide sample and holds only the selected band and its TV neighbors. On a full-turn laminography scan, default automatic `fista` fits a coarse background through the full depth and refines only the native-resolution bands containing requested slices, extending each band sideways by the distance a ray travels across it so fine structure just outside the output stays out of neighboring slice edges. Direct NeXus output (`-o volume.nxs`, without `--preview` or `--include-scan`) writes FBP, FDK, and Fourier volumes straight to disk without mapping the file first on Linux (faster on cluster filesystems such as GPFS), records the scan's corrections after reconstructing so a `--slices` band calibrates only its own rows, and checks the output against live inputs from its open file descriptor on macOS as on Linux.
 
-With no `--fit`, joint alignment estimates per-view translations (while `--method opposite-views` defaults `--fit` to `center`). `--fit` takes one or more of `center`, `translations`, `tilt`, `roll`, and `rotations`. On an unposed, unrolled axial parallel scan with a well-sampled half turn or full turn, `--fit center` alone measures the rotation axis directly from the projections with no working image unless `--method joint`, `--grid`, `--region`, or a joint solver setting (via CLI flag or `--config`) is given. Reconstruction without `--method` selects its method from the geometry.
+`--fit` takes one or more of `center`, `translations`, `tilt`, `roll` and `rotations`. With no options, alignment fits per-view translations. `--fit center` measures the axis directly on unposed, unrolled axial parallel scans with a well-sampled half or full turn. It runs a joint fit elsewhere. For a center-only fit with `--grid`, `--region` or solver settings, include `--method joint`. Both `--method direct` and `--method opposite-views` imply `--fit center`. The former requires a scan eligible for direct measurement and the latter checks opposing pairs alone.
 
 ## Commands
 
@@ -68,7 +69,7 @@ With no `--fit`, joint alignment estimates per-view translations (while `--metho
   with the `U` to pass to `tomojax correct --detector-center U V`.
 - `correct`: import raw acquisitions or datasets, supply missing metadata (`--flats`,
   `--darks`, `--angles`, `--pixel-size`, `--detector-center`, `--geometry`, `--tilt`
-  and cone parameters), and apply optional corrections (`--zingers`, `--paganin`,
+  and cone parameters), and apply optional corrections (`--zingers`, `--paganin 100 0.1 25 6.5e-7`,
   `--rings`, `--reject-views`) and `--views`, `--crop` and `--binning`.
   `--data-path`, `--image-key-path`, and `--angles-path` select datasets in saved HDF5
   scans as well as raw acquisitions (rejected on fixed-layout formats). Supplying
@@ -92,7 +93,7 @@ With no `--fit`, joint alignment estimates per-view translations (while `--metho
 - `reconstruct`: choose automatically, or reconstruct with Fourier, FBP/FDK, CGLS,
   FISTA-TV, SPDHG-TV, SIRT or MLEM with `tj.reconstruct`, with the poses saved in
   the input unless `--no-apply-poses`. Pass `--slices` to select axial planes on
-  the resolved grid (`10:30`, `10:30:2`, or a stride such as `5`). Its expert settings are fields of the method's
+  the resolved grid (`5`, `10:30`, `10:30:2` or `::5`). Its expert settings are fields of the method's
   configuration class (`tomojax.recon.FBPConfig`, `FourierConfig`, `CGLSConfig`,
   `FISTAConfig`, `SPDHGConfig`, `SIRTConfig` or `MLEMConfig`), each replacing that
   field of the class's defaults, as `tj.reconstruct(config=...)` takes them;
@@ -140,9 +141,8 @@ With no `--fit`, joint alignment estimates per-view translations (while `--metho
   the input unless `--no-apply-poses`. On an unposed, unrolled, well-sampled axial parallel scan,
   `--fit center` measures the rotation center directly across the detector width from the half-turn
   sinogram or the strip shared by opposing views of a full turn (recording `agreement` and warning
-  below 0.5, as when a laminography scan is opened as parallel) without writing a working image; pass `--method joint` (or `--grid`,
-  `--region`, or a joint solver setting via CLI flag or `--config`) for a joint image-and-center fit, which starts
-  from the measured center. For cone data, `--fit center` fits detector-u and detector-v jointly;
+  below 0.5, as when a laminography scan is opened as parallel) without writing a working image.
+  To fit an image too, use `--method joint --fit center`. This starts from the measured center. For cone data, `--fit center` fits detector-u and detector-v jointly;
   `--fit translations tilt roll` adds shared setup angles to per-view shifts, and
   `--fit translations rotations` adds per-view sample rotations. `--motion`, `--iterations`,
   `--image-iterations`, `--tolerance`, `--interpolation` and `--resolution` are `tj.align`'s
@@ -166,7 +166,7 @@ With no `--fit`, joint alignment estimates per-view translations (while `--metho
   unrecognized file endings with the list of valid endings. Accepts optional `--crop`,
   `--binning`, `--axis`, `--dtype`, `--range`, `--compress`, and `--member`. Use
   `--dry-run` to inspect the files, axes, value mapping, and space estimates before
-  writing. See [export](../../../docs/export.md).
+  writing. For scripts, use `--progress json`. See [export](../../../docs/export.md).
 - `simulate`: `tj.simulate`, writing a synthetic scan of a phantom with the phantom as its volume.
   Use `--translation-sigma DIST` to simulate independent object shifts with standard
   deviation `DIST` voxel pitches along each detector axis.

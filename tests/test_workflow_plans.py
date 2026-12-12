@@ -141,6 +141,8 @@ def test_alignment_plan_budgets_and_padded_levels_match_run(tmp_path, capsys):
         str(path),
         "--fit",
         "center",
+        "--method",
+        "joint",
         "--iterations",
         "1",
         "--image-iterations",
@@ -170,7 +172,9 @@ def test_alignment_plan_budgets_and_padded_levels_match_run(tmp_path, capsys):
     settings = AlignConfig(
         iterations=1, coarse_iterations=2, image_iterations=3, refine_iterations=0
     )
-    result = tj.align(source, grid=source.grid, fit="center", config=settings)
+    result = tj.align(
+        source, shape=source.grid.shape, fit="center", method="joint", config=settings
+    )
     for planned, actual in zip(levels, result.info["levels"], strict=True):
         assert planned["grid"]["nz"] == actual["grid"]["nz"]
         assert actual["iterations"] == planned["iterations"]
@@ -421,3 +425,75 @@ def test_joint_plan_counts_the_image_and_registration_samples_without_loading_fr
     sampled = plan(np.linspace(0, 30, n))
     assert sampled.host_bytes > stationary.host_bytes
     assert sampled.device_bytes >= stationary.device_bytes
+
+
+def test_cone_method_and_output_grid_match_on_every_save_path(tmp_path, capsys):
+    path = tmp_path / "cone.nxs"
+    assert (
+        main(["simulate", "-o", str(path), "--geometry", "cone", "--size", "12", "--n-views", "48"])
+        == 0
+    )
+    capsys.readouterr()
+    args = ["reconstruct", str(path), "--slices", "5"]
+    assert main([*args, "--dry-run"]) == 0
+    text = capsys.readouterr().out
+    assert "fbp (FDK)" in text and "12 x 12 x 1 voxels" in text
+    args += ["--progress", "json"]
+    assert main([*args, "--dry-run"]) == 0
+    plan = _summary(capsys)
+    assert plan["grid"]["nz"] == 1 and plan["method"] == "fbp" and plan["solver"] == "fdk"
+    scan = tj.load(path)
+    full = tj.reconstruct(scan, plan["method"])
+    reference = tj.reconstruct(scan, plan["method"], slices=np.int64(5))
+    np.testing.assert_allclose(reference.volume, full.volume[5:6], atol=1e-5)
+    native = tmp_path / "native.nxs"
+    tj.save(native, reference)
+    expected = tj.load_reconstruction(native)
+    assert len(expected.info["source"]["views_sha256"]) == 64
+    for extra in ([], ["--include-scan"]):
+        output = tmp_path / f"result-{len(extra)}.nxs"
+        assert main([*args, "--method", plan["method"], "-o", str(output), *extra]) == 0
+        event = json.loads(capsys.readouterr().out.splitlines()[-1])
+        actual = tj.load_reconstruction(output)
+        assert event["method"] == actual.method == plan["method"]
+        assert actual.info["solver"] == plan["solver"]
+        assert actual.info["source"] == expected.info["source"]
+        assert actual.info["config"] == reference.info["config"]
+        assert actual.grid == expected.grid and actual.volume.shape == (1, 12, 12)
+        np.testing.assert_allclose(actual.volume, reference.volume, atol=1e-5)
+
+
+def test_typed_grid_and_region_resampling_use_volume_order(tmp_path, capsys):
+    source = scan(np.arange(0, 180, 10))
+    path = tmp_path / "input.nxs"
+    tj.save(path, source)
+    result = tj.reconstruct(source, "fbp", region="cyl", shape=(3, 5, 6))
+    assert result.grid.shape == (3, 5, 6) and result.info["cylindrical_output_mask"]
+    assert (
+        main(
+            [
+                "reconstruct",
+                str(path),
+                "--dry-run",
+                "--method",
+                "fbp",
+                "--region",
+                "cyl",
+                "--grid",
+                "6",
+                "5",
+                "3",
+                "--progress",
+                "json",
+            ]
+        )
+        == 0
+    )
+    assert tj.Grid.from_dict(_summary(capsys)["grid"]) == result.grid
+    for op in (tj.align, tj.reconstruct):
+        with pytest.raises(tj.InvalidParameter, match="omit grid"):
+            op(source, grid=source.grid, shape=(3, 5, 6))
+        for bad in ((2, 3), (0, 2, 5), (True, 1, 2), (1.5, 2, 5)):
+            with pytest.raises(tj.InvalidParameter, match="shape|counts"):
+                op(source, shape=bad)
+    assert len(repr(result)) < 110 and "shape=(3, 5, 6)" in repr(result)

@@ -26,10 +26,9 @@ def plan_product(
     """Keep the working arrays and numerical configuration out of the wire record."""
     placement = estimate(scan, work, sample(work) if snapshot is None else snapshot)
     if isinstance(work, ResolvedReconstruction):
-        from tomojax.recon.api import solver_name
-
         return p.ReconPlan(
-            solver_name(work.method, work.scan.geometry),
+            work.method,
+            work.info["solver"],
             work.reasons,
             work.iteration_budget,
             msgspec.convert(work.output_grid, type=Grid, from_attributes=True),

@@ -11,6 +11,9 @@ tomojax export recon.nxs -o recon.tif --dry-run
 tomojax export recon.nxs -o recon.tif
 ```
 
+The CLI prints a summary by default. For scripts, add `--progress json` and
+read `info.summary` from the final `result` record.
+
 In Python, pass the destination first. An export writes the selected array
 for another application. To reopen the whole result in TomoJAX, use
 `tj.save("copy.nxs", recon)`. See [Reopen a saved result](quickstart.md#reopen-a-saved-result).

@@ -85,6 +85,11 @@ def parse_args_with_config(
         }
         parser.set_defaults(**defaults)
 
+    # The listing action exits during parsing. Resolve --method first, in either order.
+    end = raw_argv.index("--") if "--" in raw_argv else len(raw_argv)
+    if "--config-keys" in raw_argv[:end]:
+        raw_argv.remove("--config-keys")
+        raw_argv.insert(end - 1, "--config-keys")
     args = parser.parse_args(raw_argv, namespace=namespace or argparse.Namespace())
     _validate_required(parser, args, required)
 
@@ -238,11 +243,15 @@ def _coerce_action_value(action: argparse.Action, value: ConfigValue) -> ConfigV
         return bool(value)
 
     list_value = object_list(value)
-    if action.__class__.__name__ == "_AppendAction":
+    if action.__class__.__name__ == "_AppendAction" or action.nargs == "+":
         values = list_value if isinstance(value, list) else [value]
+        if not values and action.nargs == "+":
+            raise ValueError("expected at least one value")
         return [_coerce_scalar(action, item) for item in values]
 
     nargs = action.nargs
+    if nargs == "?" and isinstance(value, bool) and action.const is not None:
+        return action.const if value else None
     if nargs is None or nargs == "?":
         if isinstance(value, list):
             raise TypeError("expected a scalar value")
@@ -252,8 +261,6 @@ def _coerce_action_value(action: argparse.Action, value: ConfigValue) -> ConfigV
         raise TypeError("expected a list value")
     if isinstance(nargs, int) and len(list_value) != nargs:
         raise ValueError(f"expected {nargs} values, got {len(list_value)}")
-    if nargs == "+" and len(list_value) == 0:
-        raise ValueError("expected at least one value")
     return [_coerce_scalar(action, item) for item in list_value]
 
 

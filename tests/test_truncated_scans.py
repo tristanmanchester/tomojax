@@ -193,7 +193,7 @@ def test_raw_slab_uses_the_same_exterior_as_the_whole_scan(method) -> None:
     config = SIRTConfig(iterations=3) if method == "sirt" else MLEMConfig(iterations=3)
     options = {"warm_start": True, "config": config}
     resident = tj.reconstruct(frames.corrected(), method, **options)
-    result = tj.reconstruct(frames.corrected(), method, slices=3, **options)
+    result = tj.reconstruct(frames.corrected(), method, slices=slice(None, None, 3), **options)
     assert result.info["truncation"]["outside_grid"] > 0
     assert result.info["truncation"] == pytest.approx(resident.info["truncation"])
     np.testing.assert_allclose(result.volume, resident.volume[::3], atol=2e-6, rtol=3e-5)
@@ -342,7 +342,7 @@ def test_zero_exterior_keeps_the_truncated_cylinders_bright_rim(scan, config) ->
     level, bowl = _level_and_bowl(np.asarray(rec.volume))
     assert level > 1.2 * MU
     assert bowl > 0.2 * MU
-    assert rec.info["config"].exterior == "zero"
+    assert rec.info["config"]["exterior"] == "zero"
 
 
 @pytest.mark.parametrize("method", ["cgls", "sirt", "fista", "spdhg", "mlem"])
@@ -359,7 +359,7 @@ def test_zero_exterior_fits_measured_rays_from_the_zero_padded_warm_start(method
         scan.geometry, scan.grid, scan.detector, scan.projections, config=config, init_x=initial
     )
     np.testing.assert_array_equal(actual.volume, expected)
-    assert actual.info["config"].exterior == "zero"
+    assert actual.info["config"]["exterior"] == "zero"
     record = actual.info["truncation"]
     assert record["data_model"] == "measured"
     assert record["background_treatment"] == "none"

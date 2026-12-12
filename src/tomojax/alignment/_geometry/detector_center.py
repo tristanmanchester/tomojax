@@ -378,7 +378,7 @@ class CenterSelection:
 
     @property
     def method(self) -> str:
-        return "sinogram-focus" if self.focus is not None else "opposite-views"
+        return "direct" if self.focus is not None else "opposite-views"
 
     @cached_property
     def registration_rows(self) -> NDArray[np.intp]:
@@ -422,6 +422,7 @@ class CenterSelection:
         focus = self.focus.scores(projections, positions)
         value = paired_center(self, projections, positions, focus=focus)
         return value, {
+            "estimator": "sinogram-focus",
             "focus_px": focus[0].item(int(np.argmax(focus[1]))),
             "binning": self.focus.binning,
             "views": len(self.focus.views),

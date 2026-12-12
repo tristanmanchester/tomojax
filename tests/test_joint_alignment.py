@@ -410,7 +410,7 @@ def test_public_joint_alignment_composes_saved_nested_poses(monkeypatch, tmp_pat
             "angles": [],
             "message": None,
         },
-        "method": "joint_volume_pose",
+        "method": "joint",
         "calibration": {},
         "placement": {"devices": (), "strategy": "resident", "retries": {}},
     }
@@ -558,9 +558,9 @@ def test_working_grid_follows_the_declared_geometry_not_the_pose_table():
         table = np.zeros((len(angles), 6))
         table[:, 5] = along_beam
         result = tj.align(scan.with_poses(table), fit="translations")
-        shapes.append(tuple(result.info["working_grid"][k] for k in ("nx", "ny", "nz")))
+        shapes.append(result.grid.shape)
     again = tj.align(result.scan, fit="translations")  # a fit restarted from its own end
-    shapes.append(tuple(again.info["working_grid"][k] for k in ("nx", "ny", "nz")))
+    shapes.append(again.grid.shape)
     assert shapes == [(12, 12, 12)] * 4
 
 

@@ -272,7 +272,7 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
     assert result == [recipe["path"]]
     saved = tj.load_reconstruction(result[0])
     assert saved.grid.vol_origin == (-5.0, -5.5, -2.0)
-    assert saved.info["source"] == str(raw)
+    assert saved.info["source"]["path"] == str(raw)
     assert saved.info["config"]["exterior"] == "zero"
     with h5py.File(result[0]) as file:
         assert file.attrs["file_name"] == "slabs.nxs"

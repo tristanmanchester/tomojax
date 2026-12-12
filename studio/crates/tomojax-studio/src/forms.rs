@@ -402,14 +402,13 @@ pub fn method_setting(ui: &UiState, name: &str) -> bool {
         )
 }
 
-/// Alignment by opposite views fits the center alone, from paired views: it takes no fit
-/// choice, no image and no joint options.
-fn opposite_views(ui: &UiState) -> bool {
+/// Both image-free methods fit the center alone and take no joint options.
+fn center_only(ui: &UiState) -> bool {
     ui.operation == "align"
         && ui
             .parameter_choices
             .get("method")
-            .is_some_and(|method| method == "opposite-views")
+            .is_some_and(|method| matches!(method.as_str(), "opposite-views" | "direct"))
 }
 
 pub fn applies(ui: &UiState, catalog: &SchemaCatalog, name: &str) -> bool {
@@ -425,7 +424,7 @@ pub fn applies(ui: &UiState, catalog: &SchemaCatalog, name: &str) -> bool {
         };
     }
     if ui.operation == "align" {
-        return !opposite_views(ui) || name == "method";
+        return !center_only(ui) || name == "method";
     }
     if !method_setting(ui, name) {
         return true;
@@ -545,7 +544,7 @@ pub fn parameters_detailed(ui: &UiState, catalog: &SchemaCatalog) -> Result<Valu
         }
         result.insert(p.name, value);
     }
-    if opposite_views(ui) {
+    if center_only(ui) {
         result.insert("fit".into(), "center".into());
     }
     Ok(Value::Object(result))
@@ -620,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn opposite_views_shows_and_sends_only_its_own_settings() {
+    fn center_methods_show_and_send_only_their_own_settings() {
         let catalog = SchemaCatalog::new(
             // The description the worker sends: the wire schema with help, units and defaults.
             serde_json::from_str(include_str!("../../../../src/tomojax/cli/parameters.json"))
@@ -634,16 +633,17 @@ mod tests {
             .unwrap()
             .replace_text("8");
         assert!(applies(&ui, &catalog, "iterations"));
-        ui.parameter_choices
-            .insert("method".into(), "opposite-views".into());
-        for name in ["iterations", "motion", "config", "grid", "region"] {
-            assert!(!applies(&ui, &catalog, name), "{name} is a joint option");
+        for method in ["opposite-views", "direct"] {
+            ui.parameter_choices.insert("method".into(), method.into());
+            for name in ["iterations", "motion", "config", "grid", "region"] {
+                assert!(!applies(&ui, &catalog, name), "{name} is a joint option");
+            }
+            assert!(!applies(&ui, &catalog, "fit"), "it fits the center alone");
+            let sent = parameters(&ui, &catalog).unwrap();
+            assert!(sent.get("iterations").is_none(), "{sent}");
+            assert_eq!(sent["method"], method);
+            assert_eq!(sent["fit"], "center");
         }
-        assert!(!applies(&ui, &catalog, "fit"), "it fits the center alone");
-        let sent = parameters(&ui, &catalog).unwrap();
-        assert!(sent.get("iterations").is_none(), "{sent}");
-        assert_eq!(sent["method"], "opposite-views");
-        assert_eq!(sent["fit"], "center");
         // Joint alignment gets its own fit choice back.
         ui.parameter_choices.insert("method".into(), "joint".into());
         assert_ne!(parameters(&ui, &catalog).unwrap()["fit"], "center");

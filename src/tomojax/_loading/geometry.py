@@ -8,7 +8,7 @@ with ``detector_center_status="not_recorded"``; fit a center explicitly with
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 import logging
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, get_args
 
@@ -39,6 +39,18 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 
+# The CLI also checks explicitly supplied flags whose values equal their defaults.
+GEOMETRY_KINDS = {
+    "source_to_axis": ("cone",),
+    "source_to_detector": ("cone",),
+    "detector_pitch": ("cone",),
+    "detector_yaw": ("cone",),
+    "axis_offset": ("cone",),
+    "tilt": ("lamino", "cone"),
+    "tilt_about": ("lamino", "cone"),
+    "detector_roll": ("parallel", "lamino", "cone"),
+}
+
 
 @dataclass(frozen=True)
 class DeclaredGeometry:
@@ -53,7 +65,7 @@ class DeclaredGeometry:
     Parameters
     ----------
     kind : {"parallel", "lamino", "cone"} or None
-        Acquisition geometry. None uses the recorded geometry.
+        Acquisition geometry. With None, only the detector center can be overridden.
     tilt : float or None
         Angle of the rotation axis from the axial geometry.
     tilt_about : str
@@ -70,7 +82,7 @@ class DeclaredGeometry:
     Raises
     ------
     InvalidParameter
-        If the kind is unknown, laminography lacks ``tilt``, or a cone lacks a distance.
+        If a field does not apply to the kind, or a required tilt or distance is missing.
 
     Examples
     --------
@@ -100,6 +112,10 @@ class DeclaredGeometry:
             raise InvalidParameter(
                 "tilt_about", f"tilt_about must be x or z, got {self.tilt_about!r}"
             )
+        for item in fields(self):
+            kinds = GEOMETRY_KINDS.get(item.name)
+            if kinds and self.kind not in kinds and getattr(self, item.name) != item.default:
+                raise InvalidParameter(item.name, f"{item.name} requires kind {' or '.join(kinds)}")
         if self.kind == "lamino" and self.tilt is None:
             raise InvalidParameter("tilt", "lamino geometry needs tilt")
         if self.kind == "cone":
@@ -239,8 +255,8 @@ def _updated_geometry_metadata(
             }
     elif object_mapping(meta.get("acquisition")).get("geometry_status") == "not_recorded":
         LOG.warning(
-            "%s records no rotation axis: to reconstruct or align it, declare the "
-            'geometry when loading, such as geometry="parallel" for an axial scan',
+            "%s records no rotation axis. Declare the acquisition geometry before "
+            "reconstruction or alignment.",
             record.source_path,
         )
     return detector, meta

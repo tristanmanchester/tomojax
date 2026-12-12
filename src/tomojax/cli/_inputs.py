@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, TypedDict, get_args
 
-from tomojax._loading.geometry import DeclaredGeometry
+from tomojax._loading.geometry import GEOMETRY_KINDS, DeclaredGeometry
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, GeometryName, TiltAbout
 from tomojax.errors import InvalidParameter
 
@@ -60,15 +60,6 @@ PUBLIC = (
     "--tilt",
     "--apply-poses",
 )
-
-_CONE_ONLY = (
-    "source_to_axis",
-    "source_to_detector",
-    "detector_pitch",
-    "detector_yaw",
-    "axis_offset",
-)
-_GEOM_DEPENDENT = (*_CONE_ONLY, "tilt", "tilt_about", "detector_roll")
 
 
 def add_inputs(parser: argparse.ArgumentParser) -> None:
@@ -153,30 +144,11 @@ def validate_inputs(
         parser.error("--pixel-size takes one value, or two (u then v)")
     kind = args.geometry
     center = args.detector_center
-    if kind is None:
-        dangling = [
-            f"--{name.replace('_', '-')}"
-            for name in _GEOM_DEPENDENT
-            if getattr(args, name, None) is not None
-        ]
-        if dangling:
-            verb = "requires" if len(dangling) == 1 else "require"
-            parser.error(f"{', '.join(dangling)} {verb} --geometry")
-        if center is None:
-            return None
-        return DeclaredGeometry(detector_center=(center[0], center[1]))
-
-    if kind != "cone":
-        cone_given = [
-            f"--{name.replace('_', '-')}"
-            for name in _CONE_ONLY
-            if getattr(args, name, None) is not None
-        ]
-        if cone_given:
-            verb = "requires" if len(cone_given) == 1 else "require"
-            parser.error(f"{', '.join(cone_given)} {verb} --geometry cone")
-    if kind == "parallel" and (args.tilt is not None or args.tilt_about is not None):
-        parser.error("--tilt and --tilt-about require --geometry lamino or cone")
+    for name, kinds in GEOMETRY_KINDS.items():
+        if getattr(args, name) is not None and kind not in kinds:
+            parser.error(f"{_flags()[name]} requires --geometry {' or '.join(kinds)}")
+    if kind is None and center is None:
+        return None
     if kind == "lamino" and args.tilt is None:
         parser.error("--geometry lamino needs --tilt")
     if kind == "cone" and (args.source_to_axis is None or args.source_to_detector is None):

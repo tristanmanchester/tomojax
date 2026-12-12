@@ -68,12 +68,11 @@ def saved_result(
     """Describe the arrays actually saved and externalize array-valued diagnostics."""
     import tomojax as tj
     from tomojax.cli.execution import summarize
-    from tomojax.recon.api import solver_name
 
     with ExitStack() as cleanup:
         files = TerminalFiles(Path(path), cleanup)
         if isinstance(item, tj.Reconstruction):
-            method = solver_name(item.method, item.geometry)
+            method = item.method
         with h5py.File(path, "r") as handle:
             arrays = registered_members(handle, files.path)
         summary = summarize(scan_product_info(item), store=files.reference)

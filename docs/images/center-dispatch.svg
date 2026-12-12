@@ -11,8 +11,8 @@
 <text x="75" y="159" text-anchor="start" font-size="16" font-weight="650" fill="#14766a">Yes → direct fit from the projections</text>
 <path d="M41 155 V196 H63" fill="none" stroke="#326578" stroke-width="2" marker-end="url(#a0)"/>
 <text x="75" y="201" text-anchor="start" font-size="16" font-weight="650" fill="#173e50">No → joint image and geometry fit</text>
-<text x="21" y="238" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Joint options, additional fit parameters, or</text>
-<text x="21" y="259" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">method=&quot;joint&quot; also select the joint fit.</text>
+<text x="21" y="238" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">For center alone with solver settings,</text>
+<text x="21" y="259" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">specify method=&quot;joint&quot;.</text>
 <rect x="419" y="13" width="367" height="248" rx="7" fill="white" stroke="#c4d2d7"/>
 <text x="438" y="44" text-anchor="start" font-size="20" font-weight="650" fill="#173e50">Detector columns</text>
 <text x="438" y="71" text-anchor="start" font-size="15" font-weight="400" fill="#173e50">Example with 9 pixels, numbered from 0</text>

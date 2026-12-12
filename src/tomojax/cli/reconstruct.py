@@ -100,7 +100,9 @@ def build_parser() -> ProgressParser:
         ),
         epilog=_EPILOG,
     )
-    _ = p.add_argument("data", metavar="INPUT", help="Scan to reconstruct (.nxs or .h5)")
+    _ = p.add_argument(
+        "data", metavar="INPUT", help="Saved scan or self-describing raw acquisition"
+    )
     _ = p.add_argument(
         "-o",
         "--output",
@@ -113,7 +115,9 @@ def build_parser() -> ProgressParser:
     _ = p.add_argument(
         "--dry-run", action="store_true", help="Print the plan (method, grid, memory) and stop"
     )
-    add_config(p, settings=_settings, method_settings=_settings)
+    add_config(
+        p, settings=_settings, method_settings=_settings, method_flags=("nonnegative", "warm_start")
+    )
     _ = p.add_argument(
         "--method",
         choices=("auto", *_METHODS),
@@ -163,10 +167,10 @@ def build_parser() -> ProgressParser:
     add_grid(p)
     _ = p.add_argument(
         "--slices",
-        metavar="STRIDE|START:STOP[:STEP]",
+        metavar="INDEX|START:STOP[:STEP]",
         type=str,
-        help="Select axial planes on the output grid. Use 5 for every fifth plane from zero, "
-        "or 10:30 for planes 10 through 29. The default is the whole volume.",
+        help="Select axial planes on the output grid. Use 5 for plane 5 (zero-based), "
+        "::5 for every fifth plane from zero, or 10:30 for planes 10 through 29.",
     )
     _ = p.add_argument("--region", choices=REGION_CHOICES, default=None, help=REGION_HELP)
     _ = p.add_argument(
@@ -200,7 +204,7 @@ def _planes(text: str | None) -> slice | int | None:
             return slice(*(int(part) if part else None for part in parts))
     except ValueError:
         pass
-    raise ValueError(f"--slices expects a stride or START:STOP[:STEP], got {text!r}")
+    raise ValueError(f"--slices expects an index or START:STOP[:STEP], got {text!r}")
 
 
 def _settings(*, method: str | None = None) -> dict[str, object]:
@@ -214,6 +218,10 @@ def _settings(*, method: str | None = None) -> dict[str, object]:
             if item.init and item.name not in _NOT_SETTINGS:
                 value: object = getattr(config, item.name)
                 selected[item.name] = value
+        if "lower_bound" in selected:
+            selected["nonnegative"] = None
+        if "iterations" in selected:
+            selected["warm_start"] = None
         return selected
     defaults: dict[str, list[tuple[str, object]]] = {}
     for name in _METHODS:
@@ -222,7 +230,7 @@ def _settings(*, method: str | None = None) -> dict[str, object]:
             if item.init and item.name not in _NOT_SETTINGS:
                 default: object = getattr(config, item.name)
                 defaults.setdefault(item.name, []).append((name, default))
-    out: dict[str, object] = {}
+    out: dict[str, object] = {"nonnegative": None, "warm_start": None}
     for key, pairs in defaults.items():
         values = [v for _, v in pairs]
         methods = ", ".join(m for m, _ in pairs)

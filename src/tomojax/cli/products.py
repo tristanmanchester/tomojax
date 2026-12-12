@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import msgspec
 
@@ -204,9 +204,10 @@ class Inspection(Record, tag="inspection"):
 
 
 class ReconPlan(Record, tag="reconstruction_plan"):
-    """Method selection and original working grid."""
+    """Public method, numerical solver and selected output grid."""
 
     method: Id
+    solver: Id
     reasons: tuple[str, ...]
     iterations: Count | None
     grid: Grid
@@ -227,6 +228,7 @@ class JointPlan(Record, tag="joint_plan"):
     reasons: tuple[str, ...]
     levels: tuple[Level, ...]
     placement: Placement
+    method: Literal["joint"] = "joint"
 
 
 class CenterPlan(Record, tag="opposite_views_plan"):
@@ -235,6 +237,7 @@ class CenterPlan(Record, tag="opposite_views_plan"):
     pairs: Count
     reasons: tuple[str, ...]
     placement: Placement
+    method: Literal["opposite-views"] = "opposite-views"
 
 
 class FocusPlan(Record, tag="sinogram_focus_plan"):
@@ -245,6 +248,7 @@ class FocusPlan(Record, tag="sinogram_focus_plan"):
     pairs: Count
     reasons: tuple[str, ...]
     placement: Placement
+    method: Literal["direct"] = "direct"
 
 
 class Memory(Record):

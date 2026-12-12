@@ -557,6 +557,8 @@ class Admission:
 
         def write() -> p.Files:
             stage = self.context.staging.output(path, force=force)
+            # A Files result has no method field. Studio labels the new asset from this summary.
+            self.details["method"] = work.method
             write_volume(
                 stage,
                 work,

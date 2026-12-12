@@ -13,7 +13,7 @@ type Exterior = Literal["cylinder", "zero"]
 DEFAULT_EXTERIOR: Exterior = "cylinder"
 
 type RegionName = Literal["auto", "bbox", "cube", "cyl"]
-type AlignMethod = Literal["joint", "opposite-views"]
+type AlignMethod = Literal["joint", "direct", "opposite-views"]
 type Fit = Literal["center", "tilt", "roll", "translations", "rotations"]
 type Phantom = Literal["shepp", "cube", "sphere", "blobs", "random_shapes", "lamino_disk"]
 type GeometryName = Literal["parallel", "lamino", "cone"]
@@ -60,11 +60,11 @@ def geometry_name(value: str) -> GeometryName:
 def method_fit(method: str | None, fit: str | tuple[str, ...] | None) -> tuple[str, ...]:
     """The fit selection as a tuple of names; None selects the method's own fit.
 
-    Opposite views fit the center alone; the joint fit (the default method) fits
+    Direct and opposite-view methods fit the center alone. The joint fit estimates
     per-view translations.
     """
     if fit is None:
-        return ("center",) if method == "opposite-views" else ("translations",)
+        return ("center",) if method in ("direct", "opposite-views") else ("translations",)
     return (fit,) if isinstance(fit, str) else fit
 
 

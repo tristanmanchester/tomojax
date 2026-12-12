@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, get_args
 import numpy as np
 
 from tomojax import progress
-from tomojax._parameters import Fit, method_fit
+from tomojax._parameters import AlignMethod, Fit, method_fit
 from tomojax._workflow.field_of_view import (
     REGION_CHOICES,
     REGION_HELP,
@@ -75,8 +75,7 @@ def build_parser() -> ProgressParser:
     parser = ProgressParser(
         prog="tomojax align",
         description=(
-            "Fit selected geometry parameters jointly with a reconstruction, or estimate "
-            "the rotation center from near-opposite views (--method opposite-views). "
+            "Fit geometry and motion or measure the rotation center directly. "
             "OUTPUT holds the corrected scan and poses, plus the working image for joint fits."
         ),
         epilog=(
@@ -89,7 +88,9 @@ def build_parser() -> ProgressParser:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    _ = parser.add_argument("data", metavar="INPUT", help="Scan to align (.nxs or .h5)")
+    _ = parser.add_argument(
+        "data", metavar="INPUT", help="Saved scan or self-describing raw acquisition"
+    )
     _ = parser.add_argument(
         "-o",
         "--output",
@@ -109,15 +110,16 @@ def build_parser() -> ProgressParser:
         metavar="NAME",
         help=(
             "Parameters to fit, the rest held fixed: center, tilt, roll, translations, rotations "
-            "(the axis's wobble). Default translations; center for opposite-views"
+            "(the axis's wobble). Default translations, or center for direct and opposite-views"
         ),
     )
     _ = parser.add_argument(
         "--method",
-        choices=("joint", "opposite-views"),
+        choices=get_args(AlignMethod.__value__),
         default=None,
-        help="Axial center fits use focus on half turns and opposing rays on full turns. "
-        "Joint fits an image with the parameters. Opposite-views fits paired rays alone.",
+        help="Center alone uses direct measurement on well-sampled axial parallel scans "
+        "and a joint fit elsewhere. Use joint for center with solver options. "
+        "Direct requires eligible data. Opposite-views uses paired rays alone.",
     )
     _ = parser.add_argument(
         "--motion",
@@ -157,7 +159,12 @@ def build_parser() -> ProgressParser:
         help="Correct on top of saved poses (--no-apply-poses uses the nominal geometry)",
     )
     add_checkpoint(parser)
-    add_config(parser, settings=_config_settings)
+    add_config(
+        parser,
+        settings=_config_settings,
+        method_settings=_config_settings,
+        method_flags=(*_SETTINGS, "region", "grid"),
+    )
     _ = parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -166,11 +173,13 @@ def build_parser() -> ProgressParser:
     return parser
 
 
-def _config_settings() -> dict[str, object]:
-    """A config file's settings: every AlignConfig field the flags do not set."""
+def _config_settings(*, method: str | None = None) -> dict[str, object]:
+    """The joint settings do not apply to a direct or paired center measurement."""
     from tomojax.alignment import AlignConfig
 
-    return {k: v for k, v in asdict(AlignConfig()).items() if k not in _SETTINGS}
+    if method in ("direct", "opposite-views"):
+        return {}
+    return {**asdict(AlignConfig()), "region": None, "grid": None}
 
 
 def _build_align_config(
@@ -211,13 +220,13 @@ def _build_align_config(
     return replace(replace(config, **coerced), **overrides)
 
 
-def _validate_opposite_views(
+def _validate_center_fit(
     args: _Args,
     settings: Mapping[str, object],
 ) -> None:
-    """Reject unsupported --fit and joint-only options for ``--method opposite-views``."""
+    """Reject incompatible center-fit options before opening a file."""
     if args.fit is not None and args.fit != ["center"]:
-        raise ValueError(f"--method opposite-views fits --fit center alone, not {args.fit!r}")
+        raise ValueError(f"--method {args.method} fits --fit center alone, not {args.fit!r}")
     joint_given = [name for name in _SETTINGS if getattr(args, name) is not None]
     if args.grid is not None:
         joint_given.append("grid")
@@ -225,9 +234,10 @@ def _validate_opposite_views(
         joint_given.append("region")
     joint_given.extend(sorted(settings))
     if joint_given:
+        choice = f"--method {args.method}" if args.method else "automatic --fit center"
         raise ValueError(
-            f"--method opposite-views fits no image and takes no joint options "
-            f"({', '.join(sorted(set(joint_given)))})"
+            f"{choice} takes no joint options ({', '.join(sorted(set(joint_given)))}). "
+            "Use --method joint to fit a working image."
         )
 
 
@@ -275,8 +285,10 @@ def _validate_align_args(
     if args.grid is not None and min(args.grid) < 1:
         parser.error("--grid dimensions must be positive integers")
     try:
-        if args.method == "opposite-views":
-            _validate_opposite_views(args, settings)
+        if args.method in ("opposite-views", "direct") or (
+            args.method is None and args.fit == ["center"]
+        ):
+            _validate_center_fit(args, settings)
             return None
         if not settings and all(getattr(args, name) is None for name in _SETTINGS):
             return None
@@ -302,7 +314,6 @@ def _dry_run_plan(
         "input_path": args.data,
         "output_path": args.out,
         "fit": list(fit),
-        "method": "joint" if isinstance(work, JointSelection) else work.method,
     }
     if isinstance(work, JointSelection):
         document["config"] = asdict(work.config)

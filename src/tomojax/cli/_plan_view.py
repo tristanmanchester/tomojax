@@ -51,9 +51,9 @@ def grid_text(grid: Grid, unit: str) -> str:
 
 def _center_method(work: CenterSelection) -> str:
     if work.focus is not None:
-        return work.focus_description
+        return f"direct: {work.focus_description}"
     count = len(work.samples)
-    return f"opposite views: the center from {count} near-opposite pair{'' if count == 1 else 's'}"
+    return f"opposite-views: the center from {count} near-opposite pair{'' if count == 1 else 's'}"
 
 
 def _available(placement: Placement) -> str:
@@ -83,7 +83,9 @@ def plan_lines(scan: tj.Scan, work: Work, placement: Placement) -> list[tuple[st
         iterations = work.iteration_budget
         if iterations is not None:
             rows.append(("iterations", str(iterations)))
-        rows.append(("grid", grid_text(work.scan.grid, unit)))
+        rows.append(("grid", grid_text(work.output_grid, unit)))
+        if (planes := work.planes) is not None:
+            rows.append(("slices", f"{planes.start}:{planes.stop}:{planes.step}"))
         region = work.info.get("region")
         if region is not None:
             zeroed = ", zeroed outside the cylinder" if work.cylinder is not None else ""
@@ -118,10 +120,9 @@ def plan_lines(scan: tj.Scan, work: Work, placement: Placement) -> list[tuple[st
 
 
 def method_name(work: ResolvedReconstruction) -> str:
-    """The method as users name it: FDK for a cone-beam FBP."""
-    from tomojax.recon.api import solver_name
-
-    return solver_name(work.method, work.scan.geometry)
+    """Show the reusable method name and, when different, its numerical solver."""
+    solver = work.info["solver"]
+    return work.method if solver == work.method else f"{work.method} ({str(solver).upper()})"
 
 
 def plan_text(scan: tj.Scan, work: Work, placement: Placement) -> str:
@@ -141,7 +142,7 @@ def plan_header(command: str, scan: tj.Scan, work: Work, placement: Placement) -
         iterations = work.iteration_budget
         if iterations is not None:
             what += f", {iterations} iterations"
-        grid = work.scan.grid
+        grid = work.output_grid
         what += f" · {grid.nx}x{grid.ny}x{grid.nz} at {_length(grid.vx, unit)}"
     else:
         from tomojax._workflow.smooth_alignment import CenterSelection

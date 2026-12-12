@@ -41,7 +41,8 @@ def test_fourier_workflow_preserves_geometry_and_recovers_independent_gaussian(b
         devices = tuple(f"gpu:{card.id}" for card in jax.local_devices()[: grid.nz])
     truncation = actual.info.pop("truncation")
     assert actual.info == {
-        "config": cfg,
+        "config": asdict(cfg),
+        "solver": "fourier",
         "host_slabs": True,
         "backend": backend,
         "placement": {"devices": devices, "strategy": "slabbed", "retries": {}},
@@ -136,7 +137,7 @@ def test_cli_fourier_uses_config_and_round_trips_context(tmp_path):
     )
     np.testing.assert_allclose(actual.volume, expected.volume, atol=1e-6)
     assert actual.method == "fourier" and actual.grid == scan.grid
-    assert actual.info["config"] == asdict(expected.info["config"])
+    assert actual.info["config"] == expected.info["config"]
 
 
 @pytest.mark.parametrize("backend", ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)])
@@ -190,7 +191,7 @@ scan = tj.Scan(np.zeros((2, 3, 4), np.float32), tj.ParallelGeometry(g, d, [0., 9
 result = tj.reconstruct(scan, 'fourier', config=FourierConfig(backend='numpy'))
 assert 'jax' not in sys.modules and np.all(result.volume == 0)
 assert result.scan is scan and result.info['backend'] == 'numpy'
-part = tj.reconstruct(scan, 'fourier', config=FourierConfig(backend='numpy'), slices=2)
+part = tj.reconstruct(scan, 'fourier', config=FourierConfig(backend='numpy'), slices=slice(None, None, 2))
 assert 'jax' not in sys.modules and np.array_equal(part.volume, result.volume[::2])
 """
     subprocess.run([sys.executable, "-c", code], check=True)

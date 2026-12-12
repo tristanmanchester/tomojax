@@ -34,7 +34,8 @@ def test_data_exchange_preserves_syrmep_units_and_leaves_an_unrecorded_center_at
     np.testing.assert_allclose(meta["detector_pixel_size"], [0.00204, 0.00306])
     assert tj.inspect(path)["loading"]["geometry"] == "not_recorded"
     # The recorded pitches show even though the file records no whole detector.
-    assert "pixel size:        0.00204 x 0.00306" in format_inspection_report(tj.inspect(path))
+    text = " ".join(format_inspection_report(tj.inspect(path)).split())
+    assert "pixel size: 0.00204 x 0.00306" in text
     assert meta["beamline"] == "Syrmep" and meta["length_unit"] == "mm"
     if recorded:  # pitches and no center: the middle, and the record says none was recorded
         loaded = tj.load_frames(path)
@@ -464,3 +465,46 @@ def test_selected_frame_stack_cannot_inherit_the_axis_of_another_dataset(tmp_pat
         frames = tj.load_frames(path, data_path=f"/entry/{name}", flats=2.0, darks=0.0)
         metadata = frames.corrected().source.geometry_metadata["acquisition"]
         assert (metadata.get("geometry_status") == "not_recorded") == (name == "camera")
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value"),
+    [
+        (None, "detector_roll", 5),
+        (None, "tilt_about", "z"),
+        ("parallel", "tilt", 30),
+        ("parallel", "detector_pitch", 5),
+        ("parallel", "source_to_axis", 100),
+        ("lamino", "source_to_detector", 100),
+    ],
+)
+def test_geometry_never_discards_inapplicable_settings(kind, field, value):
+    values = {"tilt": 30} if kind == "lamino" else {}
+    with pytest.raises(tj.InvalidParameter) as err:
+        tj.DeclaredGeometry(kind, **values, **{field: value})
+    assert err.value.path == field
+    assert tj.DeclaredGeometry(detector_center=(1, 2)).kind is None
+    cone = tj.DeclaredGeometry(
+        "cone", tilt=30, tilt_about="z", source_to_axis=10, source_to_detector=20
+    )
+    assert cone.tilt == 30
+
+
+def test_unrecorded_geometry_is_not_reported_as_parallel(tmp_path, capsys):
+    from tomojax.cli.main import main
+
+    path = tmp_path / "exchange.h5"
+    with h5py.File(path, "w") as file:
+        file["exchange/data"] = np.ones((4, 4, 6), np.float32)
+        file["exchange/data_white"] = np.full((1, 4, 6), 2, np.float32)
+        file["exchange/data_dark"] = np.zeros((1, 4, 6), np.float32)
+        file["exchange/theta"] = [0, 90, 180, 270]
+    report = tj.inspect(path)
+    assert report["valid"] and not report["geometry"]["found"]
+    assert report["geometry"]["type"] is None and not report["loading"].get("full_turn")
+    assert main(["inspect", str(path)]) == 0
+    text = capsys.readouterr().out
+    assert "not recorded" in text and "parallel" not in text
+    assert main(["reconstruct", str(path), "--dry-run"]) == 1
+    error = capsys.readouterr().err
+    assert "tomojax correct" in error and "tj.load" not in error and "open.geometry" not in error

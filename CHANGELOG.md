@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Python and CLI migration
+
+- `slices=5` and `--slices 5` now select the single zero-based plane 5. The volume keeps its leading axis, with shape `(1, ny, nx)`. To keep the old stride of five, use `slices=slice(None, None, 5)` or `--slices ::5`.
+- `tj.align(scan, fit="center")` still chooses a direct measurement on eligible axial parallel scans and a joint fit elsewhere. For a center-only fit with a grid, region, shape or solver settings, specify `method="joint"` or `--method joint`. Use `method="direct"` to require a direct measurement. Alignment records now identify these methods as `direct` and `joint` in place of `sinogram-focus` and `joint_volume_pose`. Read the direct estimator from `info["diagnostics"]["estimator"]` and the working grid from `result.grid`.
+- `tj.reconstruct` and `tj.align` accept `shape=(nz, ny, nx)` with `region=` to change sampling within the selected field of view. The CLI takes `--grid NX NY NZ`. Geometry declarations now reject fields the chosen geometry cannot use.
+- Cone-beam FBP records `result.method == "fbp"` and `result.info["solver"] == "fdk"`. Read reconstruction settings as `result.info["config"]["exterior"]`, for example, both before and after saving. Direct file output records the same source details as Python. Lazy inputs leave `views_sha256` unset (`null`) to avoid reading extra projections.
+- `--config-keys` prints reusable TOML. Select a method to include its settings. Pass Paganin parameters as `--paganin 100 0.1 25 6.5e-7` or `paganin = [100, 0.1, 25, 6.5e-7]` in TOML. This replaces the comma-separated flag and separate `paganin_*` keys.
+- `tomojax export` prints a readable summary. For scripts, use `--progress json` and read `info.summary` in the final result. For transfer checks, set `TOMOJAX_TRANSFER_GUARD` in the environment. The `simulate --transfer-guard` flag has been removed.
+
 ## 1.0.0rc21 (2026-12-10)
 
 - HDF5 calibration donors now supply the requested flat or dark frames. Pitchless NXtomo scans keep pixel units through unit-pitch detector or center overrides and save/reload.

@@ -14,7 +14,6 @@ import tomojax as tj
 from tomojax._loading.registration import RegisteredMember, registered_member, unit_of
 from tomojax.cli import execution as ex, products as p
 from tomojax.core.registration import pose_columns
-from tomojax.recon.api import solver_name
 from tomojax.wire.arrays import (
     Array,
     Axis,
@@ -82,7 +81,7 @@ def handle(item: Root, *, volume_storage: Storage | None = None) -> ex.NewHandle
         math.prod(v.shape) * np.dtype(v.dtype).itemsize
         for v in {id(v): v for v in logical}.values()
     )
-    method = solver_name(item.method, item.geometry) if isinstance(item, tj.Reconstruction) else ""
+    method = item.method if isinstance(item, tj.Reconstruction) else ""
 
     bind = partial(
         bind_result,

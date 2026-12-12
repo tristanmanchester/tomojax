@@ -37,7 +37,7 @@
     "reconstruct": 22,
     "align": 20,
     "export": 12,
-    "simulate": 20,
+    "simulate": 19,
     "serve": 1,
     "mcp": 2,
     "studio": 3,
@@ -49,14 +49,14 @@
   },
   "long_functions": {
     "src/tomojax/alignment/_joint/_fit.py::fit_poses": 154,
-    "src/tomojax/cli/simulate.py::_build_parser": 111,
+    "src/tomojax/cli/simulate.py::_build_parser": 102,
     "src/tomojax/core/_cuda_axial.py::transpose_axial_vu_cuda": 110,
     "src/tomojax/recon/_cgls_jax.py::_solve": 121,
     "src/tomojax/recon/_projection.py::subset_operators": 104,
     "src/tomojax/recon/spdhg_tv.py::_prepare_spdhg_runtime": 110
   },
   "explicit_any": 378,
-  "type_casts": 72,
+  "type_casts": 71,
   "broad_except": 22,
   "studio_allows": 1,
   "studio_long_files": {
@@ -105,7 +105,7 @@
     "src/tomojax/recon/fourier.py::C901::_run_host_pipeline"
   ],
   "single_use_helpers": {
-    "tiny": 58,
+    "tiny": 57,
     "forwarders": 6,
     "chained": 5
   },

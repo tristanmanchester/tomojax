@@ -131,16 +131,18 @@ class _ConfigKeys(argparse.Action):
         dest: str,
         settings: Mapping[str, object] | Callable[[], Mapping[str, object]] | None = None,
         method_settings: _Settings | None = None,
+        method_flags: tuple[str, ...] = (),
     ) -> None:
         super().__init__(
             option_strings,
             dest,
             nargs=0,
             default=argparse.SUPPRESS,
-            help="List the keys a --config file may set, and exit",
+            help="Print a TOML template for --config and exit",
         )
         self._settings = settings
         self._method_settings = method_settings
+        self.method_flags = method_flags
 
     @cached_property
     def settings(self) -> Mapping[str, object]:
@@ -157,6 +159,9 @@ class _ConfigKeys(argparse.Action):
             if isinstance(method, str) and self._method_settings is not None
             else self.settings
         )
+        # Setting a solver default can select that solver. Leave conditional
+        # settings commented until the user chooses the method.
+        inactive = self._method_settings is not None and method in (None, "auto")
         formatted: dict[str, str] = {}
         for key, value in selected.items():
             if value is None:
@@ -164,10 +169,11 @@ class _ConfigKeys(argparse.Action):
             elif isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], str):
                 default_val, note = value
                 rhs = "..." if default_val is None else _toml(default_val)
-                prefix = "# " if default_val is None else ""
+                prefix = "# " if inactive or default_val is None else ""
                 formatted[key] = f"{prefix}{key} = {rhs}  # {note}"
             else:
-                formatted[key] = f"{key} = {_toml(value)}"
+                prefix = "# " if inactive else ""
+                formatted[key] = f"{prefix}{key} = {_toml(value)}"
         return formatted
 
     def __call__(
@@ -178,10 +184,13 @@ class _ConfigKeys(argparse.Action):
         **_kwargs: object,
     ) -> NoReturn:
         entries: dict[str, str] = {}
+        settings = self._setting_entries(namespace)
         for action in options(parser):
             if not action.option_strings or action.dest in {"help", "config", "out", "force"}:
                 continue
             if isinstance(action, _ConfigKeys):
+                continue
+            if action.dest in self.settings and action.dest not in settings:
                 continue
             text = getattr(action, "expert_help", None) or action.help
             text = "" if text in (None, argparse.SUPPRESS) else str(text)
@@ -190,14 +199,18 @@ class _ConfigKeys(argparse.Action):
             negated = action.nargs == 0 and constant is False
             if negated:
                 text = f"false: {text}" if text else ""
-            default: object = action.default
+            default: object = (
+                getattr(namespace, "method", action.default)
+                if action.dest == "method"
+                else action.default
+            )
             suffix = f"  # {text}" if text else ""
             prefix = "# " if default is None else ""
             rhs = "..." if default is None else _toml(default)
             line = f"{prefix}{action.dest} = {rhs}{suffix}"
             if action.dest not in entries or not negated:
                 _ = entries.setdefault(action.dest, line)
-        for key, line in self._setting_entries(namespace).items():
+        for key, line in settings.items():
             _ = entries.setdefault(key, line)
         print("\n".join(entries[key] for key in sorted(entries)))
         parser.exit(0)
@@ -219,6 +232,7 @@ def add_config(
     *,
     settings: Mapping[str, object] | Callable[[], Mapping[str, object]] | None = None,
     method_settings: _Settings | None = None,
+    method_flags: tuple[str, ...] = (),
 ) -> None:
     """Add ``--config FILE`` and ``--config-keys``.
 
@@ -226,6 +240,8 @@ def add_config(
     settings with no option, by name and default, which
     :func:`tomojax.cli.config.parse_args_with_config` returns as given. A callable
     defers loading method defaults until config validation or listing needs them.
+    ``method_flags`` are method-dependent options included in the template
+    that the parser already validates.
     """
     _ = parser.add_argument(
         "--config", metavar="FILE", help="Read option defaults (and expert settings) from TOML"
@@ -235,6 +251,7 @@ def add_config(
         action=_ConfigKeys,
         settings=settings,
         method_settings=method_settings,
+        method_flags=method_flags,
     )
 
 
@@ -242,7 +259,7 @@ def config_settings(parser: argparse.ArgumentParser) -> Mapping[str, object]:
     """The expert settings ``parser``'s config file may hold besides its options."""
     for action in options(parser):
         if isinstance(action, _ConfigKeys):
-            return action.settings
+            return {k: v for k, v in action.settings.items() if k not in action.method_flags}
     return {}
 
 

@@ -44,6 +44,9 @@ class RegionEstimate:
     scan: Scan
     info: Mapping[str, object]
 
+    def __repr__(self) -> str:
+        return f"RegionEstimate(shape={self.grid.shape}, scan={self.scan!r})"
+
     @property
     def grid(self) -> Grid:
         """The proposed reconstruction grid, also carried by ``scan``.

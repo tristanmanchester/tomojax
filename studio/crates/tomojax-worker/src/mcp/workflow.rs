@@ -154,7 +154,9 @@ pub async fn run(
         for field in ["poses", "image", "volume"] {
             if field == "poses" {
                 let poses = match cmd.get("fit") {
-                    None | Some(Value::Null) => cmd["method"] != "opposite-views",
+                    None | Some(Value::Null) => {
+                        !matches!(cmd["method"].as_str(), Some("direct" | "opposite-views"))
+                    }
                     Some(Value::Array(v)) => {
                         v.iter().any(|k| k == "rotations" || k == "translations")
                     }

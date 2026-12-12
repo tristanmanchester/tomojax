@@ -90,7 +90,9 @@ def test_raw_cli_streams_a_checkpointed_volume_without_procfs(tmp_path, capsys, 
     actual = tj.load_reconstruction(out)
     np.testing.assert_allclose(actual.volume, expected.volume, atol=1e-6)
     assert actual.method == actual.info["automatic"]["method"] == expected.method
-    assert actual.info["source"] == str(raw)
+    assert actual.info["source"]["path"] == str(raw)
+    assert actual.info["source"]["views_sha256"] is None
+    assert "method" not in actual.info
     assert actual.info["host_slabs"] and "truncation" in actual.info
     assert not checkpoint.exists()
 
@@ -131,7 +133,9 @@ def test_direct_file_slabs_and_cylinder_are_written_before_mapping(tmp_path, mon
     ("selection", "indices", "extra"),
     [
         ("1:5:2", [1, 3], []),
-        ("2", [0, 2, 4], ["--include-scan"]),
+        ("::2", [0, 2, 4], ["--include-scan"]),
+        ("0", [0], []),
+        ("2", [2], ["--include-scan"]),
     ],
 )
 def test_reconstruct_cli_saves_selected_planes_at_their_world_positions(
@@ -164,7 +168,7 @@ def test_reconstruct_cli_saves_selected_planes_at_their_world_positions(
     )
     selected = tj.load_reconstruction(output)
     np.testing.assert_allclose(selected.volume, full.volume[indices], atol=1e-6)
-    assert selected.grid.vz == 2 * grid.vz
+    assert selected.grid.vz == (2 if len(indices) > 1 else 1) * grid.vz
     assert grid_volume_origin(selected.grid)[2] == pytest.approx(
         grid_volume_origin(grid)[2] + indices[0] * grid.vz
     )
@@ -790,7 +794,7 @@ def test_correct_cli_supports_config_slices_and_open_crop(tmp_path: Path, capsys
         main(["correct", "--config-keys"])
     assert info.value.code == 0
     keys_out = capsys.readouterr().out
-    assert "zingers_size" in keys_out and "paganin_delta_beta" in keys_out
+    assert "zingers_size" in keys_out and "paganin =" in keys_out
 
     assert (
         main(
@@ -1123,3 +1127,66 @@ def test_inspect_json_prints_even_if_preview_fails(tmp_path: Path, capsys) -> No
     assert payload["valid"] is True
     assert payload["preview_error"]
     assert "preview failed" in captured.err
+
+
+@pytest.mark.parametrize(
+    "method", ["auto", "fbp", "fourier", "cgls", "sirt", "fista", "spdhg", "mlem"]
+)
+def test_method_templates_replay_the_same_plan_in_either_argument_order(tmp_path, capsys, method):
+    import tomllib
+
+    scan, config = tmp_path / "scan.nxs", tmp_path / "method.toml"
+    write_projection_dataset(scan)
+    for args in (["--method", method, "--config-keys"], ["--config-keys", "--method", method]):
+        with pytest.raises(SystemExit) as exc:
+            main(["reconstruct", *args])
+        assert exc.value.code == 0
+        text = capsys.readouterr().out
+        assert tomllib.loads(text)["method"] == method
+        if config.exists():
+            assert text == config.read_text()
+        config.write_text(text)
+    if method == "fista":
+        assert "filter =" not in text and "seed =" not in text
+    plans = []
+    for options in (["--method", method], ["--config", str(config)]):
+        assert main(["reconstruct", str(scan), *options, "--dry-run", "--progress", "json"]) == 0
+        plans.append(json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"])
+    for key in ("method", "solver", "iterations", "grid", "reasons"):
+        assert plans[0][key] == plans[1][key]
+
+
+def test_center_template_never_switches_the_solver(tmp_path, capsys):
+    import tomojax as tj
+
+    path, config = tmp_path / "scan.nxs", tmp_path / "fit.toml"
+    tj.save(path, tj.simulate("shepp", size=12, n_views=48).scan)
+    args = ["align", str(path), "--dry-run", "--progress", "json"]
+    for method in (None, "direct", "opposite-views", "joint"):
+        with pytest.raises(SystemExit) as exc:
+            main(["align", "--config-keys", *(["--method", method] if method else [])])
+        assert exc.value.code == 0
+        config.write_text(capsys.readouterr().out + '\nfit = "center"\n')
+        assert main([*args, "--config", str(config)]) == 0
+        doc = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
+        assert doc["method"] == (method or "direct") and doc["fit"] == ["center"]
+    for options in (["--iterations", "8"], ["--region", "cube"], ["--grid", "4", "4", "4"]):
+        with pytest.raises(SystemExit) as exc:
+            main([*args, "--fit", "center", *options])
+        assert exc.value.code == 2 and "--method joint" in capsys.readouterr().err
+
+
+def test_correction_toml_matches_flags(tmp_path, capsys):
+    import tomojax as tj
+
+    raw = tmp_path / "raw.nxs"
+    write_raw_nxtomo(raw)
+    config = tmp_path / "correct.toml"
+    config.write_text("zingers = true\nreject_views = false\npaganin = [100, 0.1, 25, 6.5e-7]\n")
+    args = ["correct", str(raw), "-o"]
+    a, b = tmp_path / "a.nxs", tmp_path / "b.nxs"
+    assert main([*args, str(a), "--config", str(config)]) == 0
+    assert main([*args, str(b), "--zingers", "--paganin", "100", "0.1", "25", "6.5e-7"]) == 0
+    first, second = tj.load(a), tj.load(b)
+    assert first.corrections == second.corrections
+    np.testing.assert_array_equal(first.projections, second.projections)

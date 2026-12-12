@@ -2319,6 +2319,7 @@
           "anyOf": [
             {
               "enum": [
+                "direct",
                 "joint",
                 "opposite-views"
               ]
@@ -2752,7 +2753,7 @@
               "type": "null"
             }
           ],
-          "description": "Axial output planes on the resolved grid. Supply a half-open interval, a positive stride starting at plane zero, or None for the whole volume."
+          "description": "Axial output planes on the resolved grid. An integer keeps one zero-based plane with shape (1, ny, nx). Use slice(None, None, 5) for every fifth plane, a half-open interval for a band, or None for the whole volume."
         },
         "path": {
           "type": "string",
@@ -2993,6 +2994,10 @@
           "method": "method",
           "grid": "grid",
           "region": "region",
+          "shape": {
+            "owner": "python",
+            "description": "Resample the scan or selected region to (nz, ny, nx) voxels, preserving its physical extent. Omit grid when specifying a shape."
+          },
           "slices": "slices",
           "out": {
             "owner": "worker",
@@ -3282,7 +3287,7 @@
             }
           ],
           "default": null,
-          "description": "Parameters to fit. None fits the method's own: \"translations\" for \"joint\" and \"center\" for \"opposite-views\".",
+          "description": "Parameters to fit. None fits the method's own: \"translations\" for \"joint\" and \"center\" for \"direct\" or \"opposite-views\".",
           "x-choices": [
             "center",
             "tilt",
@@ -3337,6 +3342,7 @@
           "anyOf": [
             {
               "enum": [
+                "direct",
                 "joint",
                 "opposite-views"
               ]
@@ -3346,9 +3352,10 @@
             }
           ],
           "default": null,
-          "description": "None measures fit=\"center\" directly on unposed, unrolled, well-sampled axial parallel scans and runs the joint fit otherwise. \"joint\" fits the image with the geometry, on any geometry and for any combination of parameters.",
+          "description": "None measures fit=\"center\" directly on unposed, unrolled, well-sampled axial parallel scans and runs the joint fit otherwise. \"direct\" requires such a scan and fails if ineligible. \"joint\" fits the image with the geometry, on any geometry and for any combination of parameters.",
           "x-choices": [
             "joint",
+            "direct",
             "opposite-views"
           ]
         },
@@ -3470,6 +3477,10 @@
           "fit": "fit",
           "grid": "grid",
           "region": "region",
+          "shape": {
+            "owner": "python",
+            "description": "Resample the scan or selected region to (nz, ny, nx) voxels, preserving its physical extent. Omit grid when specifying a shape."
+          },
           "method": "method",
           "motion": "motion",
           "iterations": "iterations",
@@ -5902,6 +5913,7 @@
           "anyOf": [
             {
               "enum": [
+                "direct",
                 "joint",
                 "opposite-views"
               ]
@@ -6532,7 +6544,7 @@
             }
           ],
           "default": null,
-          "description": "Acquisition geometry. None uses the recorded geometry.",
+          "description": "Acquisition geometry. With None, only the detector center can be overridden.",
           "x-choices": [
             "parallel",
             "lamino",

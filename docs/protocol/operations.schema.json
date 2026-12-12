@@ -2003,6 +2003,7 @@
           "anyOf": [
             {
               "enum": [
+                "direct",
                 "joint",
                 "opposite-views"
               ]
@@ -2890,6 +2891,7 @@
           "anyOf": [
             {
               "enum": [
+                "direct",
                 "joint",
                 "opposite-views"
               ]
@@ -5134,6 +5136,7 @@
           "anyOf": [
             {
               "enum": [
+                "direct",
                 "joint",
                 "opposite-views"
               ]

@@ -1006,7 +1006,7 @@
     },
     "ReconPlan": {
       "title": "ReconPlan",
-      "description": "Method selection and original working grid.",
+      "description": "Public method, numerical solver and selected output grid.",
       "type": "object",
       "properties": {
         "type": {
@@ -1015,6 +1015,10 @@
           ]
         },
         "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "solver": {
           "type": "string",
           "minLength": 1
         },
@@ -1045,6 +1049,7 @@
       "required": [
         "type",
         "method",
+        "solver",
         "reasons",
         "iterations",
         "grid",
@@ -1179,6 +1184,12 @@
         },
         "placement": {
           "$ref": "#/$defs/Placement"
+        },
+        "method": {
+          "enum": [
+            "joint"
+          ],
+          "default": "joint"
         }
       },
       "required": [
@@ -1235,6 +1246,12 @@
         },
         "placement": {
           "$ref": "#/$defs/Placement"
+        },
+        "method": {
+          "enum": [
+            "opposite-views"
+          ],
+          "default": "opposite-views"
         }
       },
       "required": [
@@ -1275,6 +1292,12 @@
         },
         "placement": {
           "$ref": "#/$defs/Placement"
+        },
+        "method": {
+          "enum": [
+            "direct"
+          ],
+          "default": "direct"
         }
       },
       "required": [

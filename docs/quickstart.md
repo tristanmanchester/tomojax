@@ -48,7 +48,7 @@ For an unlabeled projection stack, supplying `flats` or `darks` identifies the v
 When an external file omits metadata:
 
 - **Missing pixel pitch (parallel beam):** loads in pixel units (`length_unit: "pixel"`); override with `pixel_size=`, `detector=`, or `--pixel-size`. Cone-beam files require a physical pixel size.
-- **Missing rotation center:** defaults to the detector middle (`detector_center_status="not_recorded"`). Supply `detector=` / `--detector-center U V`, or fit it afterwards with `tj.align(scan, fit="center")`. On unposed, unrolled, well-sampled axial parallel scans, `fit="center"` measures the axis directly across the full detector without fitting a working volume unless `grid=`, `region=`, `config=`, or joint solver options are also passed (pass `method="opposite-views"` for a pair-only check).
+- **Missing rotation center:** defaults to the detector middle (`detector_center_status="not_recorded"`). Supply `detector=` / `--detector-center U V`, or fit it afterwards with `tj.align(scan, fit="center")`. On unposed, unrolled, well-sampled axial parallel scans, `fit="center"` measures the axis directly without a working image. For a center-only fit with a working image or solver settings, add `method="joint"`. Use `method="opposite-views"` for a pair-only check.
 - **Missing rotation axis:** a raw HDF5 file whose selected frames are outside the recognized projection layouts (`data/projections`, `projections`, and `instrument/detector/data`, including links to the same dataset) logs a warning on load (`loading["geometry"] == "not_recorded"` in `inspect`), even when the file contains angles or pixel sizes. You can open and correct the frames, and reconstruction and alignment refuse them until geometry is declared when loading: pass `geometry="parallel"` (or `tj.DeclaredGeometry("lamino", tilt=...)`) to `tj.load`, `--geometry parallel` (or `lamino` / `cone`) to `tomojax correct`, or `geometry: {"kind": "parallel"}` to worker or MCP `open`.
 - **Missing angles or laminography tilt:** supply `angles=`, or declare the tilt with `geometry=tj.DeclaredGeometry("lamino", tilt=...)`. Explicit `detector=` or `geometry=` overrides are always used as given.
 
@@ -148,7 +148,7 @@ grid = tj.Grid(d.nu, d.nu, d.nv, d.du, d.du, d.dv, vol_center=(0, 0, d.center[1]
 tj.save("preview.nxs", tj.reconstruct(scan, grid=grid))
 ```
 
-On the CLI, `--grid NX NY NZ` resamples the chosen field of view to those voxel counts while preserving physical extent (in Python, `scan.grid.resampled(shape=(NZ, NY, NX))`, matching `grid.shape`).
+To change sampling while keeping the physical field of view, use `shape=(nz, ny, nx)` in Python or `--grid NX NY NZ` on the CLI. Both apply after region selection. For example, `tj.reconstruct(scan, region="bbox", shape=(32, 128, 128))` covers the bounding box with 32 axial planes. If you already have a `tj.Grid`, pass it as `grid=` and omit `region` and `shape`.
 
 ### Lens distortion and Paganin phase retrieval
 
@@ -165,7 +165,7 @@ scan = tj.load_frames("raw.nxs").corrected(step)
 scan = scan.cropped(slice(100, 900), slice(None))  # crop after Paganin, not before
 ```
 
-Because Paganin convolves neighboring pixels, crop after phase retrieval (or correct a padded window) rather than cropping raw frames first. Transmission steps run in the order given: put `Zingers` first, then `RadialDistortion`, then `Paganin`. On the CLI, pass `--paganin 100,0.1,25,0.65e-6` or a `--config` TOML file to `tomojax correct` (`tomojax correct --config-keys` lists every key).
+Paganin uses neighboring pixels. Crop after phase retrieval or correct a padded window. Apply `Zingers` first, then `RadialDistortion`, then `Paganin`. For `tomojax correct`, pass `--paganin 100 0.1 25 6.5e-7` or set `paganin = [100, 0.1, 25, 6.5e-7]` in the TOML file. The four values give the delta-to-beta ratio, distance in meters, energy in keV and pixel size at the sample in meters.
 
 ### TIFF frames
 
@@ -191,7 +191,15 @@ Pass `--method` explicitly to fix a solver (`fourier`, `fbp`, `cgls`, `fista`, `
 
 By default, reconstruction keeps the scan's recorded grid (matching `region=None` in Python). Pass `--region auto` (or `bbox`, `cube`, `cyl`) to crop to the detector field of view; `--region cyl` also zeros voxels outside the cylinder seen by every view after solving. `--grid NX NY NZ` changes voxel counts while preserving the selected physical field of view.
 
-To reconstruct only selected axial planes on that grid, pass `--slices` on the CLI (`--slices 10:30` for planes 10 through 29, `--slices 10:30:2` for every other plane in that band, or `--slices 5` for every fifth plane from 0) or `slices=` in Python (`range(10, 30)`, `slice(10, 30, 2)`, or `5`). The returned grid keeps the physical positions of the selected planes. Direct solvers (`fbp`, FDK, and `fourier`) read only the detector rows those planes need, and default axial `fista` calibrates from a fixed acquisition-wide sample and solves the bands containing the selected planes; see [stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs).
+To try one plane, use `tj.reconstruct(scan, slices=5)` or `--slices 5`. Plane indices start at zero. The result has shape `(1, ny, nx)`.
+
+| Axial planes | Python | CLI |
+|---|---|---|
+| 10 through 29 | `slices=range(10, 30)` | `--slices 10:30` |
+| 10, 12, …, 28 | `slices=slice(10, 30, 2)` | `--slices 10:30:2` |
+| 0, 5, 10, … | `slices=slice(None, None, 5)` | `--slices ::5` |
+
+The returned grid keeps the physical positions of the selected planes. Direct solvers (`fbp`, FDK, and `fourier`) read only the detector rows those planes need, and default axial `fista` calibrates from a fixed acquisition-wide sample and solves the bands containing the selected planes; see [stream raw frames directly into slabs](large-scans.md#stream-raw-frames-directly-into-slabs).
 
 ### Fourier-slice inverse
 
@@ -237,7 +245,7 @@ zero_exterior = tj.reconstruct(
 print(with_exterior.info["truncation"])
 ```
 
-The selected setting is saved in `recon.info["config"]` (`info["config"].exterior` in memory and `info["config"]["exterior"]` after reloading).
+Read the selected setting from `recon.info["config"]["exterior"]` both before and after saving.
 
 To turn exterior modeling off, set `exterior="zero"` in the method configuration:
 
@@ -277,7 +285,7 @@ How to read the reconstruction and its cost:
 
 ### Expert settings
 
-Pass solver-specific settings via config classes from `tomojax.recon` (`FBPConfig`, `FourierConfig`, `CGLSConfig`, `FISTAConfig`, `SPDHGConfig`, `SIRTConfig`, `MLEMConfig`) or a `--config` TOML file alongside an explicit `--method` (`tomojax reconstruct --method fista --config-keys` lists one method's keys):
+Choose a method before setting solver options. In Python, import its configuration class from `tomojax.recon`. On the CLI, `tomojax reconstruct --method fista --config-keys > fista.toml` writes a template you can edit and pass with `--config fista.toml`. For cone-beam FBP, the method remains `"fbp"` and `recon.info["solver"]` identifies `"fdk"`.
 
 ```bash
 printf 'regularizer = "huber_tv"\nhuber_delta = 0.01\n' > huber.toml
@@ -387,7 +395,7 @@ projections = restored.scan.projections
 
 Opening the saved reconstruction maps its volume read-only in z, y, x order.
 For the default scan-free output, `restored.scan` is `None` and
-`restored.info["source"]` names the input projections.
+`restored.info["source"]` records the input path, projection shape and byte count. For lazy projections, `views_sha256` is `None` so recording the source requires no extra reads.
 You can read a plane this way even when the whole volume exceeds available
 memory. Run `tomojax inspect recon-with-scan.nxs --json` to see which arrays
 are present, their coordinates and how the file was produced.

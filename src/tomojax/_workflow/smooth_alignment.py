@@ -190,7 +190,7 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
             record["report"][name] = kept[np.asarray(record["report"][name], dtype=int)].tolist()
     corrected, values = publish_calibration(original, fitted, changes, native_pixel_size=native)
     calibration = {name: {"value": values[name], "change": changes[name]} for name in changes}
-    info = {**record, "method": "joint_volume_pose", "calibration": calibration}
+    info = {**record, "method": "joint", "calibration": calibration}
     if support is not None and "translations" in plan.fit:
         reference = support.reference
         if len(reference.shears):
@@ -217,7 +217,7 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
     source.geometry_metadata["alignment_info"] = info
     corrected = replace(corrected, source=source)
     return Reconstruction(
-        volume, rebuild(corrected.geometry, grid=working), "joint_volume_pose", info, corrected
+        volume, rebuild(corrected.geometry, grid=working), "joint", info, corrected
     )
 
 
@@ -333,41 +333,32 @@ def resolve_alignment(
 
     require_geometry(scan, "alignment")
     supplied = {name: value for name, value in settings.items() if value is not None}
-    if method == "opposite-views":
-        extras = sorted(
-            key
-            for key, value in {
-                **supplied,
-                "config": config,
-                "grid": grid,
-                "region": region,
-                "shape": shape,
-            }.items()
-            if value is not None
-        )
+    if method not in (None, "joint", "direct", "opposite-views"):
+        raise InvalidParameter("method", "expected joint, direct or opposite-views")
+    names = parse_fit(method_fit(method, fit))
+    if method in ("direct", "opposite-views") and names != ("center",):
+        raise InvalidParameter("fit", f'method="{method}" fits fit="center" alone')
+    if method != "joint" and names == ("center",):
+        options = dict(supplied, config=config, grid=grid, region=region, shape=shape)
+        extras = sorted(key for key, value in options.items() if value is not None)
         if extras:
+            choice = f'method="{method}"' if method else 'automatic fit="center"'
             raise InvalidParameter(
                 extras[0],
-                'method="opposite-views" fits no image and takes no joint options '
-                f"({', '.join(extras)})",
+                f"{choice} takes no joint options ({', '.join(extras)}). "
+                'Pass method="joint" to fit a working image.',
             )
-        if method_fit(method, fit) != ("center",):
-            raise InvalidParameter(
-                "fit", f'method="opposite-views" fits fit="center" alone, not {fit!r}'
-            )
-        return opposite_samples(scan.geometry)
-    if method not in (None, "joint"):
-        raise InvalidParameter("method", f"method is 'joint' or 'opposite-views', not {method!r}")
-    names = parse_fit(method_fit(method, fit))
-    if (
-        method is None
-        and names == ("center",)
-        and not supplied
-        and all(value is None for value in (config, grid, region, shape))
-    ):
+        if method == "opposite-views":
+            return opposite_samples(scan.geometry)
         focus = angular_focus(scan.geometry)
         if focus is not None:
             return opposite_samples(scan.geometry, focus=focus)
+        if method == "direct":
+            raise InvalidParameter(
+                "method",
+                'method="direct" needs a well-sampled axial parallel half or full turn '
+                'without poses or detector roll. Use method="joint" for this scan.',
+            )
     config = replace(AlignConfig() if config is None else config, **supplied)
     kept = retained_views(scan, config.exclude_views)
     grid, cylinder, info = resolve_grid(scan, grid, region, shape=shape)

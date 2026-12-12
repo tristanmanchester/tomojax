@@ -106,7 +106,7 @@ const SPECIFIC: &[(&str, &str, &str, &str)] = &[
         "Align",
         "method",
         "Method",
-        "Leave blank to find the centre from opposite views when the scan allows it, and to use joint alignment otherwise.",
+        "For the centre alone, leave blank to measure it directly when possible. Choose joint alignment to set solver options.",
     ),
     (
         "Align",
@@ -378,7 +378,7 @@ const COMMON: &[(&str, &str, &str)] = &[
     (
         "fit",
         "What to fit",
-        "Leave blank to fit what the method fits by default: per-view shifts for joint alignment, the rotation centre for opposite views.",
+        "Leave blank to fit what the method fits by default: per-view shifts for joint alignment, the rotation centre for direct or opposite views.",
     ),
     (
         "motion",
@@ -543,6 +543,7 @@ const CHOICES: &[(&str, &str, &str)] = &[
     ("method", "sirt", "SIRT"),
     ("method", "mlem", "MLEM"),
     ("method", "joint", "Joint alignment"),
+    ("method", "direct", "Direct centre fit"),
     ("method", "opposite-views", "Opposite views"),
     ("filter", "ramp", "Ramp"),
     ("filter", "hann", "Hann"),
@@ -604,6 +605,11 @@ const CHOICE_MEANINGS: &[(&str, &str, &str)] = &[
         "method",
         "joint",
         "Fits the geometry and a working volume together; works on any scan.",
+    ),
+    (
+        "method",
+        "direct",
+        "Measures the centre from a well-sampled axial parallel half or full turn.",
     ),
     (
         "method",

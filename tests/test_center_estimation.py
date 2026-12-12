@@ -314,7 +314,7 @@ def test_calibration_subset_excludes_every_interpolation_contributor(form):
     )
 
 
-@pytest.mark.parametrize(("views", "method"), [(37, "joint_volume_pose"), (181, "sinogram-focus")])
+@pytest.mark.parametrize(("views", "method"), [(37, "joint"), (181, "direct")])
 def test_center_finds_large_offset_with_a_defective_detector_column(views, method):
     # Analytic projections of two Gaussian absorbers, independent of the projector.
     angles = np.linspace(13, 193, views)
@@ -333,7 +333,7 @@ def test_center_finds_large_offset_with_a_defective_detector_column(views, metho
     result = tj.align(scan, fit="center")
     assert abs(result.scan.detector.center[0] / detector.du - center) < 0.5
     assert result.info["method"] == method
-    assert (result.image is not None) == (method == "joint_volume_pose")
+    assert (result.image is not None) == (method == "joint")
 
 
 def test_center_uses_interior_angles_when_both_endpoints_have_flat_shadows(tmp_path, capsys):
@@ -347,7 +347,7 @@ def test_center_uses_interior_angles_when_both_endpoints_have_flat_shadows(tmp_p
     y += t * 6 * np.exp(-0.5 * ((u - 24) / 3) ** 2)
     y[:, :, 51] += 3
     fitted = tj.align(replace(scan, projections=y), fit="center")
-    assert fitted.info["method"] == "sinogram-focus"
+    assert fitted.info["method"] == "direct"
     assert abs(fitted.scan.detector.center[0] / scan.detector.du + 5.25) < 1.0
     assert fitted.grid is None
 
@@ -361,7 +361,7 @@ def test_center_uses_interior_angles_when_both_endpoints_have_flat_shadows(tmp_p
     args = ["align", str(source), "--fit", "center", "--progress", "json"]
     assert main([*args, "--dry-run"]) == 0
     plan = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
-    assert plan["type"] == "sinogram_focus_plan" and plan["method"] == "sinogram-focus"
+    assert plan["type"] == "sinogram_focus_plan" and plan["method"] == "direct"
     assert main([*args, "-o", str(target)]) == 0
     np.testing.assert_allclose(
         tj.load(target).detector.center, fitted.scan.detector.center, atol=1e-5
@@ -376,7 +376,7 @@ def test_fractional_center_on_a_short_detector_with_an_exclusive_half_turn(width
     ).scan
     nominal = replace(moved, geometry=replace(moved.geometry, detector=detector))
     fitted = tj.align(nominal, fit="center")
-    assert fitted.info["method"] == "sinogram-focus"
+    assert fitted.info["method"] == "direct"
     assert fitted.scan.detector.center[0] == pytest.approx(center, abs=0.1)
 
 
@@ -454,3 +454,22 @@ def test_full_turn_center_ignores_a_one_sided_detector_smear():
     geometry = ParallelGeometry(Grid(n, n, 4, 1.0, 1.0, 1.0), Detector(n, 4, 1.0, 1.0), angles)
     fit = tj.align(tj.Scan(data, geometry), fit="center")
     assert fit.info["calibration"]["center"]["change"] == pytest.approx(axis, abs=0.3)
+
+
+def test_center_fit_methods_are_replayable_and_settings_require_joint():
+    scan, *_ = _scan(views=181, span=180)
+    default = tj.align(scan, fit="center")
+    direct = tj.align(scan, method=default.info["method"])
+    assert direct.info["method"] == "direct" and direct.info["fit"] == ["center"]
+    assert direct.info["diagnostics"]["estimator"] == "sinogram-focus"
+    assert direct.scan.detector.center == default.scan.detector.center
+    assert len(repr(direct)) < 110 and "direct" in repr(direct)
+    sparse = scan.selected(slice(None, None, 18))
+    with pytest.raises(tj.InvalidParameter, match="well-sampled"):
+        tj.align(sparse, method="direct")
+    for source in (scan, sparse):
+        for options in ({"iterations": 8}, {"region": "cube"}, {"shape": (8, 8, 8)}):
+            with pytest.raises(tj.InvalidParameter, match='method="joint"'):
+                tj.align(source, fit="center", **options)
+    with pytest.raises(tj.InvalidParameter, match="center"):
+        tj.align(scan, method="direct", fit="tilt")

@@ -12,7 +12,6 @@ and take its flat or dark frames.
 
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -55,7 +54,7 @@ class _Args(InputArgs):
     binning: int
     preview_rows: str | None
     preview: str | None
-    paganin: tuple[float, ...] | None
+    paganin: list[float] | None
     zingers: float | None
     reject_views: float | None
     rings: bool
@@ -77,16 +76,11 @@ _PUBLIC = (
 )
 # Steps on transmission, before the log: they need raw frames.
 _TRANSMISSION = ("zingers", "paganin")
-_PAGANIN_KEYS = ("paganin_delta_beta", "paganin_distance", "paganin_energy_kev", "paganin_pixel")
 
 
 def _settings() -> dict[str, object]:
     """Expert TOML keys for ``tomojax correct --config``."""
     return {
-        "paganin_delta_beta": (None, "Paganin delta/beta ratio (requires all four paganin_* keys)"),
-        "paganin_distance": (None, "Paganin effective propagation distance in meters"),
-        "paganin_energy_kev": (None, "Paganin X-ray energy in keV"),
-        "paganin_pixel": (None, "Paganin effective pixel size at the sample in meters"),
         "zingers_size": (3, "Median-filter neighborhood size for --zingers (odd int >= 3)"),
     }
 
@@ -172,8 +166,9 @@ def build_parser() -> ProgressParser:
     )
     _ = parser.add_argument(
         "--paganin",
-        type=_numbers,
-        metavar="DELTA_BETA,DISTANCE,ENERGY_KEV,PIXEL",
+        type=float,
+        nargs=4,
+        metavar=("DELTA_BETA", "DISTANCE", "ENERGY_KEV", "PIXEL_SIZE"),
         help="Single-material phase retrieval: delta/beta, effective propagation distance (m), "
         "energy (keV), pixel at the sample (m). For cone beams divide both the "
         "sample-detector distance and the detector pixel by magnification",
@@ -191,16 +186,6 @@ def build_parser() -> ProgressParser:
     add_progress(parser)
     hide_expert(parser, _PUBLIC)
     return parser
-
-
-def _numbers(text: str) -> tuple[float, ...]:
-    parts = text.split(",")
-    if not parts or any(not part.strip() for part in parts):
-        raise argparse.ArgumentTypeError(f"expected comma-separated numbers, got {text!r}")
-    try:
-        return tuple(float(part) for part in parts)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"expected comma-separated numbers, got {text!r}") from exc
 
 
 def _parse_bound(part: str, label: str) -> int | None:
@@ -284,39 +269,12 @@ def crop_intervals(text: str, pattern: str) -> tuple[slice, ...]:
     return tuple(slices)
 
 
-def _resolve_paganin(
-    cli_paganin: tuple[float, ...] | None,
-    settings: Mapping[str, object],
-) -> tuple[float, float, float, float] | None:
-    """Resolve Paganin parameters from either ``--paganin`` or TOML ``paganin_*`` keys."""
-    paganin_fields = {k: settings[k] for k in _PAGANIN_KEYS if k in settings}
-    if paganin_fields and cli_paganin is not None:
-        raise ValueError("pass either --paganin or paganin_* config keys, not both")
-    if paganin_fields:
-        if len(paganin_fields) != 4:
-            missing = [k for k in _PAGANIN_KEYS if k not in paganin_fields]
-            raise ValueError(f"paganin config requires all four keys; missing {', '.join(missing)}")
-        values: list[float] = []
-        for key in _PAGANIN_KEYS:
-            value = paganin_fields[key]
-            if not isinstance(value, int | float | str):
-                raise ValueError(f"{key} must be a number")
-            values.append(float(value))
-        cli_paganin = tuple(values)
-    if cli_paganin is None:
-        return None
-    if len(cli_paganin) != 4:
-        raise ValueError("--paganin takes DELTA_BETA,DISTANCE,ENERGY_KEV,PIXEL")
-    delta_beta, distance, energy, pixel = cli_paganin
-    return delta_beta, distance, energy, pixel
-
-
 def _steps(args: _Args, settings: Mapping[str, object]) -> list[Step]:
     """The correction steps the options and TOML settings ask for, in run order."""
     from tomojax.corrections import Paganin, RejectViews, Zingers
 
     zingers = args.zingers
-    paganin = _resolve_paganin(args.paganin, settings)
+    paganin = args.paganin
     outliers = args.reject_views
     zingers_size = settings.get("zingers_size", 3)
     if isinstance(zingers_size, bool) or not isinstance(zingers_size, int):

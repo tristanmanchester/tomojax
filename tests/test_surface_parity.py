@@ -429,9 +429,9 @@ def test_export_plan_and_receipt_across_surfaces(tmp_path, worker, agent, capsys
         assert not reply["isError"], reply["content"]
         return reply["structuredContent"]
 
-    assert cli([*cli_args, "--compress", "--dry-run"]) == 0
+    assert cli([*cli_args, "--compress", "--dry-run", "--progress", "json"]) == 0
     plans = [
-        json.loads(capsys.readouterr().out),
+        json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"],
         worker.request(dict(type="validate", operation=op))["result"]["value"]["details"],
         mcp_export(dry_run=True),
     ]
@@ -440,8 +440,8 @@ def test_export_plan_and_receipt_across_surfaces(tmp_path, worker, agent, capsys
             assert other[k] == plan[k], k
     assert not target.exists()
     for flag, codec in [("--no-compress", "NONE"), ("--compress", "LZW")]:
-        assert cli([*cli_args, flag, "--force"]) == 0
-        cli_receipt = json.loads(capsys.readouterr().out)
+        assert cli([*cli_args, flag, "--force", "--progress", "json"]) == 0
+        cli_receipt = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
         assert cli_receipt["bytes_written"] == target.stat().st_size
         with tifffile.TiffFile(target) as f:
             assert f.pages[0].compression.name == codec
@@ -472,8 +472,8 @@ def test_container_export_paths_match_on_every_surface(
     container = Path(argument.partition("::")[0])
     plan = tj.export(argument, item, dry_run=True)
     args = ["export", str(native), "-o", argument]
-    assert cli([*args, "--dry-run"]) == 0
-    terminal = json.loads(capsys.readouterr().out)
+    assert cli([*args, "--dry-run", "--progress", "json"]) == 0
+    terminal = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
     opened = worker.request(dict(type="open", kind="reconstruction", path=str(native)))
     source = dict(type="member", handle=opened["result"]["value"]["handle"], member="volume")
     operation = dict(type="export", source=source, path=argument)
@@ -505,8 +505,8 @@ def test_aligned_scan_sinograms_cross_every_surface(tmp_path, worker, agent, cap
     target = tmp_path / "views.raw"
     planned = tj.export(target, scan, axis="v", dry_run=True)
     args = ["export", str(native), "-o", str(target), "--member", "projections", "--axis", "v"]
-    assert cli([*args, "--dry-run"]) == 0
-    terminal = json.loads(capsys.readouterr().out)
+    assert cli([*args, "--dry-run", "--progress", "json"]) == 0
+    terminal = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
     opened = worker.request(dict(type="open", kind="scan", path=str(native)))
     root = opened["result"]["value"]["handle"]
     op = dict(

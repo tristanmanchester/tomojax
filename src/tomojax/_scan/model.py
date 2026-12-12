@@ -733,14 +733,19 @@ def source_of(scan: Scan) -> dict[str, Any]:
 
     projections = scan.projections
     n = projections.shape[0]
-    digest = hashlib.sha256()
-    for view in sorted({0, n // 2, n - 1}):
-        digest.update(np.ascontiguousarray(np.asarray(projections[view], np.float32)).tobytes())
+    # Reading a full view from a lazy source can trigger whole-detector calibration
+    # even when the reconstruction only needed a few rows.
+    fingerprint = None
+    if not isinstance(projections, ProjectionSource):
+        digest = hashlib.sha256()
+        for view in sorted({0, n // 2, n - 1}):
+            digest.update(np.ascontiguousarray(np.asarray(projections[view], np.float32)).tobytes())
+        fingerprint = digest.hexdigest()
     return {
         "path": None if scan.source is None else scan.source.source_path,
         "shape": [int(d) for d in projections.shape],
         "bytes": int(np.prod(projections.shape)) * np.dtype(projections.dtype).itemsize,
-        "views_sha256": digest.hexdigest(),
+        "views_sha256": fingerprint,
     }
 
 
@@ -1071,6 +1076,12 @@ class Reconstruction:
         default=None, kw_only=True, repr=False, compare=False
     )
 
+    def __repr__(self) -> str:
+        return (
+            f"Reconstruction(method={self.method!r}, shape={self.volume.shape}, "
+            f"dtype={self.volume.dtype})"
+        )
+
     def __post_init__(self) -> None:
         from tomojax.errors import InvalidParameter
 
@@ -1125,6 +1136,10 @@ class Alignment:
     info: Mapping[str, object]
     image: np.ndarray | jax.Array | None = None
     grid: Grid | None = None
+
+    def __repr__(self) -> str:
+        method, fit = self.info.get("method"), self.info.get("fit")
+        return f"Alignment(method={method!r}, fit={fit!r}, views={len(self.scan.angles)})"
 
     @property
     def poses(self) -> np.ndarray:

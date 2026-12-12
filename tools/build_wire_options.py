@@ -154,7 +154,9 @@ def description() -> dict[str, Any]:
             by_name = {}
             for name, info in parameters(owner).items():
                 wire_name = name
-                if operation is op.Export and name == "dry_run":
+                if (operation is op.Export and name == "dry_run") or (
+                    operation in (op.Reconstruct, op.Align) and name == "shape"
+                ):
                     by_name[name] = {"owner": "python", **info}
                     continue
                 if operation is op.Reconstruct and name == "out":

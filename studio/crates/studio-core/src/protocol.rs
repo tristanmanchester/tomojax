@@ -178,6 +178,7 @@ pub struct Level {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CenterRegistrationPlan {
+    pub method: String,
     pub pairs: usize,
     pub reasons: Vec<String>,
     pub placement: Placement,
@@ -269,12 +270,14 @@ pub enum Product {
     },
     ReconstructionPlan {
         method: String,
+        solver: String,
         reasons: Vec<String>,
         iterations: Option<usize>,
         grid: Grid,
         placement: Placement,
     },
     JointPlan {
+        method: String,
         reasons: Vec<String>,
         levels: Vec<Level>,
         placement: Placement,

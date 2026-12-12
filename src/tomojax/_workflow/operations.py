@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 import logging
 import os
 from os import PathLike
@@ -290,8 +290,9 @@ def save(
 
     A reconstruction is saved with its volume, geometry and full record, and names
     the projections it came from (``info["source"]``: their path, shape, size and a
-    hash of three views); ``include_scan=True`` saves the scan too, so the file also
-    reloads with :func:`load`. An alignment is saved as its corrected scan with its
+    hash of three views, or None for on-demand data). ``include_scan=True``
+    saves the scan too, so the file also reloads with :func:`load`.
+    An alignment is saved as its corrected scan with its
     poses and, for joint fits, its working image. A simulation is saved as its scan
     together with its ground-truth phantom as the stored volume.
 
@@ -447,6 +448,7 @@ def reconstruct(
     *,
     grid: Grid | None = None,
     region: Region | None = None,
+    shape: tuple[int, int, int] | None = None,
     slices: range | slice | int | None = None,
     out: np.ndarray | None = None,
     config: MethodConfig | None = None,
@@ -484,9 +486,13 @@ def reconstruct(
         warning, when there is none), its largest cube, or its largest cylinder
         about the axis ("cyl", which also zeros the volume outside it); a
         :class:`RegionEstimate` gives its own grid. None keeps the scan's grid.
+    shape : tuple of int or None, optional
+        Resample the scan or selected region to ``(nz, ny, nx)`` voxels, preserving
+        its physical extent. Omit ``grid`` when specifying a shape.
     slices : range, slice, int or None, optional
-        Axial output planes on the resolved grid. Supply a half-open interval, a
-        positive stride starting at plane zero, or None for the whole volume.
+        Axial output planes on the resolved grid. An integer keeps one zero-based
+        plane with shape ``(1, ny, nx)``. Use ``slice(None, None, 5)`` for every
+        fifth plane, a half-open interval for a band, or None for the whole volume.
     out : numpy.ndarray or None, optional
         Writable float32 output array or memmap. Whole-volume writes support
         FBP/FDK, Fourier, host-slab CGLS, cone SIRT/MLEM, CUDA Joseph FISTA
@@ -549,6 +555,7 @@ def reconstruct(
         method,
         grid=grid,
         region=region,
+        shape=shape,
         slices=slices,
         output="return" if out is None else "array",
         config=config,
@@ -652,7 +659,10 @@ def reconstruct_resolved(
         info = {**info, "temporary_file": str(directory)}
         LOG.info("The %.1f GiB volume is held in a temporary file in %s, as more than half of "
                  "host memory", volume.nbytes / 2**30, directory)  # fmt: skip
-    record = {**info, **plan.info}
+    # Keep the effective settings as fields on both live and reloaded results.
+    # A shallow copy avoids duplicating device arrays such as a support mask.
+    cfg = plan.config
+    record = {**info, **plan.info, "config": {f.name: getattr(cfg, f.name) for f in fields(cfg)}}
     if isinstance(volume, WorkArray):
         if plan.cylinder is not None:
             from tomojax._workflow.field_of_view import mask_file_cylinder
@@ -713,6 +723,7 @@ def align(
     fit: Fit | tuple[Fit, ...] | None = None,
     grid: Grid | None = None,
     region: Region | None = None,
+    shape: tuple[int, int, int] | None = None,
     method: AlignMethod | None = None,
     motion: Literal["independent", "smooth"] | None = None,
     iterations: int | None = None,
@@ -756,8 +767,8 @@ def align(
     grid out to the far detector edge while keeping it centered on the axis.
     Both direct paths leave ``result.image`` and ``result.grid`` as None.
 
-    Passing ``method="joint"``, ``grid``, ``region``, ``config``, any joint
-    solver keyword, a multi-parameter ``fit`` or another geometry runs the
+    For a center-only fit with a grid, shape, region, config or joint solver
+    option, specify ``method="joint"``. Multi-parameter fits always run the
     joint solver, fitting an image and the selected parameters together across
     parallel, laminography and cone-beam scans. Axial parallel joint fits that
     include ``"center"`` initialize from the measured center. Existing poses
@@ -821,16 +832,20 @@ def align(
         Measured line integrals with their declared acquisition geometry.
     fit : str or tuple of str, optional
         Parameters to fit. None fits the method's own: ``"translations"`` for
-        "joint" and ``"center"`` for "opposite-views".
+        "joint" and ``"center"`` for "direct" or "opposite-views".
     grid : Grid or None, optional
         Reconstruction region and sampling. None uses a bounded working grid
         with the scan's physical field of view; an explicit grid is kept.
     region : {"auto", "bbox", "cube", "cyl"}, RegionEstimate or None, optional
         The part of the scan's grid to fit on, in place of ``grid``, as for
         :func:`reconstruct`.
-    method : {"joint", "opposite-views"} or None, optional
+    shape : tuple of int or None, optional
+        Resample the scan or selected region to ``(nz, ny, nx)`` voxels, preserving
+        its physical extent. Omit ``grid`` when specifying a shape.
+    method : {"joint", "direct", "opposite-views"} or None, optional
         None measures ``fit="center"`` directly on unposed, unrolled, well-sampled
-        axial parallel scans and runs the joint fit otherwise. "joint" fits the image
+        axial parallel scans and runs the joint fit otherwise. "direct" requires
+        such a scan and fails if ineligible. "joint" fits the image
         with the geometry, on any geometry and for any combination of parameters.
     motion : {"independent", "smooth"} or None, optional
         Whether each view moves independently of its neighbors (the default) or the
@@ -850,10 +865,10 @@ def align(
     Alignment
         Corrected scan, its per-view poses, the record and (for joint fits) the
         working image on ``result.grid``. Direct axial center fits
-        (``info["method"] == "sinogram-focus"``) and ``method="opposite-views"``
+        (``info["method"] == "direct"``) and ``method="opposite-views"``
         leave ``image`` and ``grid`` as None and record their diagnostics in
-        ``info["diagnostics"]`` (``focus_px``, ``binning``, ``views``, ``pairs``
-        for half-turn focus, or ``estimator``, ``pairs``, ``rows``,
+        ``info["diagnostics"]`` (``estimator``, ``focus_px``, ``binning``, ``views``,
+        ``pairs`` for half-turn focus, or ``estimator``, ``pairs``, ``rows``,
         ``overlap_px``, and ``agreement`` for full-turn opposing-ray
         correlation (warning when ``agreement`` is below 0.5);
         per-pair constraints and consistency statistics for
@@ -910,6 +925,7 @@ def align(
             method=method,
             grid=grid,
             region=region,
+            shape=shape,
             motion=motion,
             iterations=iterations,
             image_iterations=image_iterations,
@@ -974,6 +990,7 @@ def align_resolved(
 
             image = zero_outside_cylinder(image, result.grid, cylinder, in_place=True)
         info = {**result.info, **plan.info, "placement": actual.record(slabbed=slabbed)}
+        info.pop("working_grid", None)  # Alignment.grid carries it, as on reload.
         return Alignment(result.scan, info, image, result.grid)
 
 
