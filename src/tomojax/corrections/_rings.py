@@ -570,9 +570,9 @@ def invert_rings(batch: jax.Array, alpha: jax.Array, beta: jax.Array) -> jax.Arr
 def mirror_axis(geometry: object) -> float | None:
     """The rotation axis's detector column, or None.
 
-    None unless ``geometry`` is a stationary parallel-beam scan over one evenly sampled full turn.
+    Requires an unrolled stationary parallel-beam scan over one evenly sampled full turn.
     """
-    if type(geometry) is not ParallelGeometry:
+    if type(geometry) is not ParallelGeometry or geometry.detector_roll != 0:
         return None
     if _periodic_order(np.asarray(geometry.angles, np.float64)) is None:
         return None
@@ -608,7 +608,7 @@ class Rings(Step):
     corrected line integrals are not clipped. This also modifies the parity
     prior where it would otherwise produce a noninvertible response.
 
-    On a stationary parallel-beam scan over one evenly sampled full turn,
+    On an unrolled stationary parallel-beam scan over one evenly sampled full turn,
     short angular arcs measure each column's mean response and its change
     with transmission. Cubic interpolation compares opposing arcs at the
     reflected detector coordinates. Repeatable differences between the arcs
@@ -731,7 +731,7 @@ class Rings(Step):
         -------
         float or None
             Physical axis position in detector columns, or None when the geometry is
-            not a stationary parallel-beam full turn.
+            not an unrolled stationary parallel-beam full turn.
         """
         return self._axis
 

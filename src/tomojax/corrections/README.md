@@ -215,7 +215,7 @@ least 0.5 so corrected line integrals are never clipped.
 How `Rings()` separates detector errors from the sample depends on the scan
 geometry:
 
-- **Half-turn, non-parallel, or non-uniform scans:** a local quadratic fit across
+- **Half-turn, rolled, non-parallel, or non-uniform scans:** a local quadratic fit across
   neighboring columns estimates fine column offsets and transmission slopes using
   independent neighboring views as an instrument. Ranked transmission profiles
   across angular arcs and persistent jumps between adjacent columns estimate
@@ -225,7 +225,7 @@ geometry:
   and a second estimate from neighbouring angles can support a local offset
   larger than the typical detector error (which can leave an arc through the
   specimen). An inclusive 0°–180° scan has one such pair.
-- **Stationary parallel-beam full turns (evenly sampled 360°):** opposed columns
+- **Unrolled stationary parallel-beam full turns (evenly sampled 360°):** opposed columns
   measure the same rays through the sample. `Rings()` compares short angular arcs
   half a turn apart at reflected detector coordinates (with cubic interpolation at
   the physical rotation axis) to estimate the detector power available for broader
@@ -262,7 +262,7 @@ overlapping reads ([correction timing](../../../docs/measurements.md#correcting-
 Built-in angular geometries order views by angle within each trajectory and keep
 cone segments separate. Without such geometry, supply views in continuous
 acquisition order with at least two views per trajectory. The step records
-`mirror_axis` (the physical axis column on a full-turn parallel scan, or `None`)
+`mirror_axis` (the physical axis column on an unrolled full-turn parallel scan, or `None`)
 and `views` in `Scan.corrections`.
 
 ## Beam hardening

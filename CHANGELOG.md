@@ -11,6 +11,11 @@
 - `--config-keys` prints reusable TOML. Select a method to include its settings. Pass Paganin parameters as `--paganin 100 0.1 25 6.5e-7` or `paganin = [100, 0.1, 25, 6.5e-7]` in TOML. This replaces the comma-separated flag and separate `paganin_*` keys.
 - `tomojax export` prints a readable summary. For scripts, use `--progress json` and read `info.summary` in the final result. For transfer checks, set `TOMOJAX_TRANSFER_GUARD` in the environment. The `simulate --transfer-guard` flag has been removed.
 
+### Fixed
+
+- `Rings` skips same-row mirror comparisons on rolled full-turn scans. Mirrored columns can sample different heights.
+- Cone-beam views near an axis tie now use per-ray axis selection. Rounding the last detector row in a different order could make the CUDA backprojector skip a ray.
+
 ## 1.0.0rc21 (2026-12-10)
 
 - HDF5 calibration donors now supply the requested flat or dark frames. Pitchless NXtomo scans keep pixel units through unit-pitch detector or center overrides and save/reload.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 from tomojax.recon import SPDHGConfig, spdhg
@@ -94,3 +95,24 @@ def test_spdhg_one_iteration_smoke_is_finite_and_positive() -> None:
     assert info["regularizer"] == "tv"
     assert info["views_per_batch"] == 1
     assert info["num_blocks"] == 2
+
+
+@pytest.mark.parametrize("shape", [(1, 1, 1), (1, 2, 4), (3, 1, 2), (4, 3, 1), (2, 3, 4)])
+@pytest.mark.parametrize("z_fast", [False, True])
+def test_tv_incidence_matrix(shape, z_fast):
+    rng = np.random.default_rng(108)
+    u = rng.normal(size=shape).astype("f")
+    p = rng.normal(size=(3, *shape)).astype("f")
+    scales = (0.65, 1.7, 2.25)
+    indices = np.arange(u.size).reshape(shape)
+    matrix = np.zeros((3, u.size, u.size))
+    for d, scale in enumerate(scales):
+        rows = np.moveaxis(indices, d if z_fast else 2 - d, 0)
+        left, right = rows[:-1].ravel(), rows[1:].ravel()
+        matrix[d, left, left] = -scale
+        matrix[d, left, right] = scale
+    D = matrix.reshape(-1, u.size)
+    g = grad3(jnp.asarray(u), gradient_scale_xyz=scales, z_fast=z_fast)
+    div = div3(*jnp.asarray(p), gradient_scale_xyz=scales, z_fast=z_fast)
+    np.testing.assert_allclose(np.ravel(g), D @ u.ravel(), atol=1e-6)
+    np.testing.assert_allclose(np.ravel(div), -D.T @ p.ravel(), atol=1e-6)

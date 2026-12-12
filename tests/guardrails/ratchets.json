@@ -44,8 +44,7 @@
     "skill": 3
   },
   "long_files": {
-    "src/tomojax/alignment/_joint/_solver.py": 970,
-    "src/tomojax/core/cone.py": 822
+    "src/tomojax/alignment/_joint/_solver.py": 970
   },
   "long_functions": {
     "src/tomojax/alignment/_joint/_fit.py::fit_poses": 154,

@@ -25,7 +25,7 @@ from tomojax.geometry import (
 from tomojax.recon import FISTAConfig, SPDHGConfig, fista, spdhg
 
 # check-public-imports: allow-private
-from tomojax.recon._projection import projection_operators
+from tomojax.recon._projection import least_squares_operators, projection_operators
 
 
 def _physical_tv_parameters(grid, detector, data, weights, config):
@@ -828,12 +828,23 @@ def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
     data = info["sigma_data"] * len(columns)
     bound = data * float(row) * float(column) + info["sigma_tv"] * 4 * max(scales) * sum(scales)
     assert info["tau"] * bound == pytest.approx(0.99**2, rel=2e-6)
+    # RoundedSteps.stable uses stored FP32 steps and the exact sums of the
+    # FP32 matrix entries. Recheck the envelope on each actual block below.
+    f = 201 / 200
+    tau, sigma, tv = (float(np.float32(info[k])) for k in ("tau", "sigma_data", "sigma_tv"))
+    assert 4 * np.sum(scales.astype("f").astype(float) ** 2) <= f**2 * 4 * max(scales) * sum(scales)
     basis = np.eye(12).reshape(2, 2, 3, 12)
     gradient = np.vstack(
         [scale * np.diff(basis, axis=axis).reshape(-1, 12) for axis, scale in enumerate(scales)]
     )
     for start in (0, 24, 48):
         block = matrix[start : start + 24].astype(np.float64)
+        assert np.min(block) >= 0
+        assert block.sum(axis=1).max() <= f * float(row)
+        assert block.sum(axis=0).max() <= f * float(column)
+        stored = gradient.astype("f").astype(float)
+        rounded = sigma * len(columns) * (block.T @ block) + tv * (stored.T @ stored)
+        assert np.linalg.eigvalsh(tau * rounded)[-1] <= f**4 * 0.99**2 < 1
         normal = data * (block.T @ block) + info["sigma_tv"] * (gradient.T @ gradient)
         assert np.linalg.eigvalsh(info["tau"] * normal)[-1] <= 0.99**2 + 2e-6
 
@@ -902,3 +913,38 @@ def test_spdhg_automatic_weight_replays_weighted_masked_streaming(stream, data_t
     replay, replay_info = spdhg(geometry, grid, detector, data, weights=weights, config=fixed)
     np.testing.assert_allclose(volume, replay, rtol=2e-5, atol=2e-6)
     np.testing.assert_allclose(info["loss"], replay_info["loss"], rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.skipif(jax.device_count() < 2, reason="requires two devices")
+def test_uneven_device_reduction_with_weights_and_one_penalty():
+    from tomojax.core.devices import view_split
+    from tomojax.geometry import stack_view_poses
+
+    from .test_cgls import small_problem
+
+    grid, det, geometry, A = small_problem()
+    poses = stack_view_poses(geometry, 5)
+    split = view_split(jax.devices()[:2], 5)
+    rng = np.random.default_rng(531)
+    x = rng.normal(size=(2, 2, 3)).astype("f")
+    data = rng.normal(size=(5, 4, 5)).astype("f")
+    r = A @ x.ravel() - data.ravel()
+    apply = least_squares_operators(poses, grid, det, "jax", 2, split=split)
+    y = split.place(data)
+    plain, unweighted = apply(jnp.asarray(x), y)
+    np.testing.assert_allclose(plain, r @ r / 2, rtol=2e-6)
+    np.testing.assert_allclose(np.ravel(unweighted), A.T @ r, atol=1e-5)
+
+    # A user-supplied weighted objective on the sharded projector pair.
+    forward, transpose = projection_operators(poses, grid, det, None, "jax", 2, split=split)
+    weights = rng.uniform(0.3, 1.7, size=data.shape).astype("f")
+    weights[1] = 0
+    residual = forward(jnp.asarray(x)) - y
+    weighted = split.place(weights) * residual
+    scale = 1 / float(weights.sum(dtype=float))
+    reg = 0.12
+    value = scale * jnp.vdot(residual, weighted) / 2 + reg * jnp.vdot(x, x) / 2
+    grad = scale * transpose(weighted) + reg * x
+    expected = weights.ravel() * r
+    np.testing.assert_allclose(value, scale * expected @ r / 2 + reg * np.sum(x**2) / 2, rtol=2e-6)
+    np.testing.assert_allclose(np.ravel(grad), scale * A.T @ expected + reg * x.ravel(), atol=3e-6)
