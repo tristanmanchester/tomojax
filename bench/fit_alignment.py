@@ -233,7 +233,7 @@ def run_case(
     )
     before, _, _ = score(scan_rays(scan), truth)
     start = time.perf_counter()
-    result = tj.align(scan, fit=matching if fit is None else fit, grid=scan.grid)
+    result = tj.align(scan, fit=matching if fit is None else fit, method="joint", grid=scan.grid)
     volume = np.asarray(result.image)
     elapsed = time.perf_counter() - start
     after, worst, gauge = score(scan_rays(result.scan), truth)
@@ -259,7 +259,11 @@ def run_case(
             np.linalg.norm(volume - reference) / np.linalg.norm(reference)
         ),
         "calibration": result.info.get("calibration", {}),
-        "truth": {key: value for key, value in metadata.items() if key != "true_scan"},
+        "truth": {
+            key: value.tolist() if isinstance(value, np.ndarray) else value
+            for key, value in metadata.items()
+            if key != "true_scan"
+        },
     }
 
 

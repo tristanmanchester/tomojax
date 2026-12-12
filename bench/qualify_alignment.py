@@ -292,7 +292,8 @@ def run(name: str, start: str) -> dict[str, Any]:
 
     level.step = step
     t = time.perf_counter()
-    result = tj.align(scan, fit=row.fit, grid=row.grid)
+    method = "joint" if row.grid is not None else None
+    result = tj.align(scan, fit=row.fit, method=method, grid=row.grid)
     np.asarray(result.image)
     seconds = time.perf_counter() - t
     fitted, worst, bands = score_bands(

@@ -7,6 +7,7 @@ constructors, and compares projections of a random volume through both. A tilted
 axis is a laminography geometry with that tilt.
 """
 
+import json
 from pathlib import Path
 import sys
 
@@ -16,12 +17,21 @@ import pytest
 import tomojax as tj
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
-from fit_alignment import make_case
+from fit_alignment import main, make_case
+
+
+@pytest.mark.slow
+def test_center_benchmark_reports_the_joint_image_and_truth(capsys):
+    assert main(["--case", "center", "--size", "24", "--views", "30", "--grid-size", "12"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["grid"] == [12, 12, 12]
+    assert result["fitted_pose_px"] < result["nominal_pose_px"]
+    assert np.shape(result["truth"]["background"]) == (30, 2)
 
 
 def _fitted(case, geometry, name):
     scan, _, _, _ = make_case(case, geometry=geometry, size=24, views=30, grid_size=12)
-    result = tj.align(scan, fit=(name,), grid=scan.grid)
+    result = tj.align(scan, fit=(name,), method="joint", grid=scan.grid)
     return scan, result.scan, result.info["calibration"][name]["value"]
 
 
