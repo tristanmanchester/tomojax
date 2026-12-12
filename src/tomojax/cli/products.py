@@ -154,7 +154,7 @@ class Region(Record, tag="region"):
     arrays: dict[str, Array]
 
 
-class Feature(Record, tag="feature"):
+class FeatureResult(Record, tag="feature"):
     """A named mask, its size and extent, and the source values inside it.
 
     ``bounds`` holds a half-open index interval per axis; ``mean`` and ``std`` are
@@ -278,7 +278,9 @@ class Provenance(Record):
     inputs: tuple[Provenance, ...]
 
 
-type HandleProduct = Scan | Frames | Reconstruction | Alignment | Simulation | Region | Feature
+type HandleProduct = (
+    Scan | Frames | Reconstruction | Alignment | Simulation | Region | FeatureResult
+)
 type DataProduct = (
     Layout
     | DisplayPlanes

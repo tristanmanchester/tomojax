@@ -12,7 +12,7 @@ import pytest
 import tomojax as tj
 from tomojax.wire.progress import CORRECTION_TASKS
 
-from .worker_process import command as worker_command
+from .worker_process import command as worker_command, worker_schema
 
 pytestmark = pytest.mark.surface
 
@@ -41,14 +41,17 @@ def worker():
                 nonlocal request
                 request += 1
                 rid = str(request)
-                proc.stdin.write(
-                    json.dumps({"id": rid, "command": {"type": command, **parameters}}) + "\n"
-                )
+                message = {"id": rid, "command": {"type": command, **parameters}}
+                proc.stdin.write(json.dumps(message) + "\n")
                 proc.stdin.flush()
                 while line := proc.stdout.readline():
                     row = json.loads(line)
                     assert row["request"] == rid
                     if row["type"] != "progress":
+                        # Negative cases deliberately send malformed requests.
+                        if row["type"] == "result":
+                            worker_schema().validate(message)
+                        worker_schema().validate(row)
                         return row
                     if events is not None:
                         events.append(row["record"])

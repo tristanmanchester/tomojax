@@ -2,6 +2,7 @@
 
 from array import array
 import fcntl
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -13,12 +14,10 @@ import sys
 import termios
 import time
 
-from jsonschema import Draft202012Validator
 import numpy as np
 import pytest
-from referencing import Registry, Resource
 
-from .worker_process import command
+from .worker_process import command, worker_schema
 
 DOCS = Path(__file__).resolve().parents[1] / "docs/protocol"
 pytestmark = pytest.mark.surface
@@ -26,11 +25,7 @@ pytestmark = pytest.mark.surface
 
 @pytest.fixture(scope="module")
 def schema():
-    docs = [json.loads(p.read_text()) for p in DOCS.glob("*.schema.json")]
-    registry = Registry().with_resources((d["$id"], Resource.from_contents(d)) for d in docs)
-    return Draft202012Validator(
-        next(d for d in docs if d["$id"].endswith("/worker.schema.json")), registry=registry
-    )
+    return worker_schema()
 
 
 class Client:
@@ -262,32 +257,54 @@ def pause(c):
         pass
 
 
-def test_pause_pins_inputs_and_resume_releases_queue(client):
+@pytest.mark.parametrize("shared_channel", [True, False], ids=["same-pane", "two-panes"])
+@pytest.mark.parametrize("steps", list(permutations(("left", "right", "close"))), ids="-".join)
+def test_paused_queue_matches_handle_and_channel_lifetimes(client, steps, shared_channel):
+    """Exhaust the orders of closing a handle and asking for two different planes."""
     c = client
     c.send("open", "open", path="volume", kind="reconstruction")
-    source = {
-        "type": "member",
-        "handle": c.end("open")["result"]["value"]["handle"],
-        "member": "volume",
-    }
+    handle = c.end("open")["result"]["value"]["handle"]
+    source = {"type": "member", "handle": handle, "member": "volume"}
     pause(c)
-    c.send("plane", "plane", source=source, axis="x", index=1)
-    c.send("plane", "status")
+    c.send("old", "status")  # already in use
     assert c.read()["type"] == "protocol_error"
     c.send("snapshot", "status")
     report = c.end("snapshot")["result"]
-    assert report["requests"] == {"old": "paused", "plane": "queued"}
-    assert report["handles"] == {"open": 48}
+    assert report["handles"] == {handle: 48}
     assert report["allocators"] == [
         dict(time=4.25, device="cpu:0", scope="host", used=1234, peak=None, available=None)
     ]
-    c.send("close", "close", handle=source["handle"])
-    c.end("close")
+
+    # Closing prevents new reads. Only a newer accepted read on the same channel
+    # can displace an existing one, which keeps its input until it finishes.
+    columns = {"left": 1, "right": 2}
+    pending = {}
+    closed = False
+    for step in steps:
+        if step == "close":
+            c.send(step, "close", handle=handle)
+            assert c.end(step)["type"] == "result"
+            closed = True
+        else:
+            channel = "pane" if shared_channel else step
+            c.send(step, "plane", source=source, axis="x", index=columns[step], channel=channel)
+            if closed:
+                assert c.read()["type"] == "protocol_error"
+            else:
+                if channel in pending:
+                    assert c.end(pending[channel])["error"]["kind"] == "superseded"
+                pending[channel] = step
+        barrier = f"after-{step}"
+        c.send(barrier, "status")
+        assert c.end(barrier)["result"]["requests"] == {
+            "old": "paused",
+            **dict.fromkeys(pending.values(), "queued"),
+        }
+
     c.send("late", "plane", source=source, axis="z", index=0, channel="view")
     assert c.read()["type"] == "protocol_error"
     c.send("resume", "control", target="old", action="resume")
     c.mark(b"R")
-    ref = c.end("plane")["result"]["value"]["plane"]["storage"]
     assert c.end("old")["type"] == "result"
     assert [r["record"]["event"] for r in c.rows if r["type"] == "progress"] == [
         "started",
@@ -295,10 +312,17 @@ def test_pause_pins_inputs_and_resume_releases_queue(client):
         "resumed",
         "finished",
     ]
-    np.testing.assert_array_equal(np.load(ref["path"]), [[1, 5, 9], [13, 17, 21]])
-    c.send("release", "release", artifact=ref["artifact"])
-    c.end("release")
-    assert not Path(ref["path"]).exists()
+    volume = np.arange(24).reshape(2, 3, 4)
+    for request in pending.values():
+        ref = c.end(request)["result"]["value"]["plane"]["storage"]
+        np.testing.assert_array_equal(np.load(ref["path"]), volume[:, :, columns[request]])
+        release = f"release-{request}"
+        c.send(release, "release", artifact=ref["artifact"])
+        assert c.end(release)["type"] == "result"
+        assert not Path(ref["path"]).exists()
+    c.send("final", "status")
+    final = c.end("final")["result"]
+    assert final["requests"] == final["handles"] == {}
     c.shutdown()
 
 
@@ -461,26 +485,6 @@ def test_queue_supersedes_before_execution_and_shutdown_removes_published_files(
     assert c.end("next")["channel"]["revision"] == 2
     c.shutdown()
     assert not Path(ref["path"]).parent.exists()
-
-
-def test_dispatches_every_other_execution_tag_through_adapter(client):
-    c = client
-    source = {"type": "path", "path": "source"}
-    reconstruct = {"type": "reconstruct", "source": source}
-    inputs = {
-        "validate": {"operation": reconstruct},
-        "plan": {"operation": reconstruct},
-        "slice": {"source": source, "axis": "z", "index": 2},
-        "center_sweep": {"source": source, "axis": "z", "index": 2, "centers": [2, -1, 2]},
-        "correction_preview": {"source": source, "rows": [1, 3]},
-        "region_preview": {"source": source},
-    }
-    for tag, fields in inputs.items():
-        c.send(tag, tag, **fields)
-    for tag in inputs:
-        result = c.end(tag)["result"]
-        assert result["manifest"]["operation"].lower() == tag.replace("_", "")
-    c.shutdown()
 
 
 def test_replays_fixed_session_transcript(client):

@@ -45,6 +45,7 @@ def documents() -> dict[str, dict[str, Any]]:
     """Define each shared model in its owner's document and link users to it."""
     documents = {}
     owners = {}
+    definitions = {}
     for name, types in (
         ("arrays", (Array,)),
         ("progress", (ProgressRecord,)),
@@ -67,6 +68,12 @@ def documents() -> dict[str, dict[str, Any]]:
         roots, defs = (
             _worker_components(types) if name == "worker" else msgspec.json.schema_components(types)
         )
+        # Separate schema_components calls can give unrelated records the same
+        # short name. Only share a reference if the original definitions agree.
+        for key, definition in defs.items():
+            encoded = json.dumps(definition, sort_keys=True)
+            if definitions.setdefault(key, encoded) != encoded:
+                raise ValueError(f"Conflicting wire definitions for {key} in {filename}")
         if name == "arrays":
             # Cross-field constraints on a pose descriptor supplement the field types.
             columns = [

@@ -260,7 +260,7 @@ def feature_handle(feature: ex.Feature, data: Any | None) -> ex.NewHandle:
 
     def bind(identifier: str) -> ex.BoundHandle:
         metadata = mask_metadata(feature.registration, Member(identifier, "mask"))
-        product = p.Feature(
+        product = p.FeatureResult(
             identifier, feature.name, metadata, voxels, bounds, mean, std, feature.recipe
         )
         return ex.BoundHandle(

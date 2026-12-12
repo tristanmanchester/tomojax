@@ -36,7 +36,7 @@
                   "$ref": "#/$defs/Region"
                 },
                 {
-                  "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Feature"
+                  "$ref": "#/$defs/FeatureResult"
                 }
               ],
               "discriminator": {
@@ -48,7 +48,7 @@
                   "alignment": "#/$defs/Alignment",
                   "simulation": "#/$defs/Simulation",
                   "region": "#/$defs/Region",
-                  "feature": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Feature"
+                  "feature": "#/$defs/FeatureResult"
                 }
               }
             },
@@ -398,6 +398,83 @@
         "grid",
         "bounds",
         "arrays"
+      ],
+      "additionalProperties": false
+    },
+    "FeatureResult": {
+      "title": "FeatureResult",
+      "description": "A named mask, its size and extent, and the source values inside it.\n\n    ``bounds`` holds a half-open index interval per axis; ``mean`` and ``std`` are\n    over the finite source values inside the mask. ``recipe`` is how it was made,\n    with the level, band and noise a seeded region resolved.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "feature"
+          ]
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "mask": {
+          "$ref": "https://tomojax.dev/protocol/arrays.schema.json#/$defs/Array"
+        },
+        "voxels": {
+          "type": "integer"
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "items": false
+          }
+        },
+        "mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "std": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recipe": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "handle",
+        "name",
+        "mask",
+        "voxels",
+        "bounds",
+        "mean",
+        "std",
+        "recipe"
       ],
       "additionalProperties": false
     },
@@ -914,7 +991,7 @@
                     "$ref": "#/$defs/Region"
                   },
                   {
-                    "$ref": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Feature"
+                    "$ref": "#/$defs/FeatureResult"
                   }
                 ],
                 "discriminator": {
@@ -926,7 +1003,7 @@
                     "alignment": "#/$defs/Alignment",
                     "simulation": "#/$defs/Simulation",
                     "region": "#/$defs/Region",
-                    "feature": "https://tomojax.dev/protocol/operations.schema.json#/$defs/Feature"
+                    "feature": "#/$defs/FeatureResult"
                   }
                 }
               },
