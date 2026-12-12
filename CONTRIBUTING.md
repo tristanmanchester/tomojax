@@ -107,7 +107,8 @@ The README watch figures come from [examples/reconstruct_watch.py](examples/reco
 | `studio/` | Rust workspace: desktop app (`tomojax-studio`), shared core (`studio-core`), worker and MCP server (`tomojax-worker`), storage/pixel I/O (`tomojax-io`), and durable jobs (`tomojax-jobs`); see [studio/README.md](studio/README.md#verification) for `cargo` checks |
 | `plugins/` | Claude Code plugin wrapping `tomojax mcp` and workflow skills |
 | `site/` | Documentation website (`tomojax.dev`) generated from repository Markdown and docstrings |
-| `tests/` | Public behavior, numerical, and GPU regression tests |
+| `tests/` | Public behavior, numerical, and GPU regression tests, plus Z3 models and counterexamples |
+| `formal/` | Lean proofs and the [formal verification guide](formal/README.md) |
 | `examples/` | Small runnable public API examples |
 | `tools/` | Development and packaging checks |
 | `docs/` | User guides and measured benchmarks |
