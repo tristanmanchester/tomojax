@@ -19,6 +19,18 @@ def tiny_grid(*, nx: int = 4, ny: int = 4, nz: int = 2) -> Grid:
     return Grid(nx=nx, ny=ny, nz=nz, vx=1.0, vy=1.0, vz=1.0)
 
 
+def difference_matrices(shape: tuple[int, int, int]) -> np.ndarray:
+    """One dense forward-difference matrix per storage axis, with zero terminal rows."""
+    indices = np.arange(np.prod(shape)).reshape(shape)
+    matrices = np.zeros((3, indices.size, indices.size))
+    for axis, matrix in enumerate(matrices):
+        lines = np.moveaxis(indices, axis, 0)
+        left, right = lines[:-1].ravel(), lines[1:].ravel()
+        matrix[left, left] = -1
+        matrix[left, right] = 1
+    return matrices
+
+
 def make_projection_dataset(
     *,
     projections: np.ndarray | None = None,

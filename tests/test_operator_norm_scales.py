@@ -7,6 +7,8 @@ import pytest
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 from tomojax.recon import FISTAConfig, fista
 
+from ._helpers import difference_matrices
+
 
 @pytest.mark.numerical
 @pytest.mark.parametrize("scale", [1e-4, 1.0, 1e4])
@@ -49,19 +51,6 @@ def test_spdhg_auto_steps_use_the_physical_data_norm_without_floors(scale):
     np.testing.assert_allclose(info["sigma_data"], 0.99, rtol=3e-6)
 
 
-def _dense_gradient_norm(shape):
-    edges = []
-    for index in np.ndindex(shape):
-        for axis in range(3):
-            neighbor = list(index)
-            neighbor[axis] += 1
-            if neighbor[axis] < shape[axis]:
-                edge = np.zeros(shape)
-                edge[index], edge[tuple(neighbor)] = -1, 1
-                edges.append(edge.ravel())
-    return np.linalg.norm(np.asarray(edges), 2) if edges else 0
-
-
 @pytest.mark.numerical
 @pytest.mark.parametrize("shape", [(1, 1, 1), (2, 1, 1), (3, 2, 1), (4, 3, 2)])
 @pytest.mark.parametrize("tv_weight", [0.0, 0.1])
@@ -77,7 +66,8 @@ def test_spdhg_uses_exact_active_gradient_norm_and_keeps_explicit_steps(shape, t
         jnp.zeros((1, 2, 3)),
         config=SPDHGConfig(iterations=0, tv_weight=tv_weight, tau=0.2, sigma_data=0.3),
     )
-    expected_norm = _dense_gradient_norm(shape) if tv_weight else 0
+    edges = difference_matrices(shape).reshape(-1, np.prod(shape))
+    expected_norm = np.linalg.norm(edges, 2) if tv_weight else 0
     np.testing.assert_allclose(info["grad_norm"], expected_norm, rtol=3e-6)
     # Overriding both data steps must preserve the independent automatic TV step.
     _, automatic = spdhg(

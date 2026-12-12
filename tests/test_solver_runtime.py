@@ -27,6 +27,8 @@ from tomojax.recon import FISTAConfig, SPDHGConfig, fista, spdhg
 # check-public-imports: allow-private
 from tomojax.recon._projection import least_squares_operators, projection_operators
 
+from ._helpers import difference_matrices
+
 
 def _physical_tv_parameters(grid, detector, data, weights, config):
     """Independent FP64 physical objective used by the dense recurrences."""
@@ -296,16 +298,6 @@ def test_spdhg_partial_tv_step_controls_dense_primal_update(regularizer):
     poses = jnp.asarray([geometry.pose_matrix(i) for i in range(3)])
     forward, _ = projection_operators(poses, grid, detector, None, "jax", 3, "joseph")
     matrix = np.asarray(jax.jacfwd(lambda x: forward(x.reshape(shape)).ravel())(jnp.zeros(12)))
-    # Independent dense forward differences: each row's dual has three components.
-    edges = np.zeros((3, 12, 12))
-    for index in np.ndindex(shape):
-        row = np.ravel_multi_index(index, shape)
-        for axis in range(3):
-            neighbor = list(index)
-            neighbor[axis] += 1
-            if neighbor[axis] < shape[axis]:
-                edges[axis, row, row] = -1
-                edges[axis, row, np.ravel_multi_index(tuple(neighbor), shape)] = 1
     rng = np.random.default_rng(734)
     initial = rng.normal(size=shape).astype(np.float32)
     data = rng.normal(size=(3, 3, 4)).astype(np.float32)
@@ -319,7 +311,7 @@ def test_spdhg_partial_tv_step_controls_dense_primal_update(regularizer):
         backend="jax",
     )
     lam, delta, scales = _physical_tv_parameters(grid, detector, data, None, config)
-    edges *= scales[:, None, None]
+    edges = difference_matrices(shape) * scales[:, None, None]
     for given in [{"sigma_tv": 0.19}, {"tau": 0.07, "sigma_data": 0.13, "sigma_tv": 0.19}]:
         volume, info = spdhg(
             geometry, grid, detector, data, init_x=initial, config=replace(config, **given)
@@ -613,15 +605,6 @@ def test_spdhg_tv_trajectory_matches_dense_primal_dual_reference(regularizer):
     geometry = LaminographyGeometry(grid, detector, [13, 71, 127, 193, 241], tilt=25)
     columns = [np.asarray(tj.project(geometry, b.reshape(shape))).ravel() for b in np.eye(4)]
     matrix = np.stack(columns, axis=1).astype(np.float64)
-    edges = np.zeros((3, 4, 4))
-    for index in np.ndindex(shape):
-        for axis in range(3):
-            neighbor = list(index)
-            neighbor[axis] += 1
-            if neighbor[axis] < shape[axis]:
-                row = np.ravel_multi_index(index, shape)
-                edges[axis, row, row] = -1
-                edges[axis, row, np.ravel_multi_index(tuple(neighbor), shape)] = 1
     data = np.random.default_rng(938).normal(0.3, 0.2, matrix.shape[0]).astype(np.float32)
     weights = np.linspace(0, 1.7, data.size).astype(np.float32)
     initial = np.asarray([-0.3, 0.7, 1.3, 0.4], np.float32)
@@ -641,7 +624,7 @@ def test_spdhg_tv_trajectory_matches_dense_primal_dual_reference(regularizer):
     lam, delta, scales = _physical_tv_parameters(
         grid, detector, data.reshape(5, 3, 4), weights.reshape(5, 3, 4), cfg
     )
-    edges *= scales[:, None, None]
+    edges = difference_matrices(shape) * scales[:, None, None]
     # Independent dense recurrence: primal first, then the sampled block dual and
     # the deterministic TV dual, each extrapolated by its inverse selection probability.
     x = np.maximum(initial, 0).astype(np.float64)

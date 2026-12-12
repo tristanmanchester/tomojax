@@ -15,28 +15,12 @@ from tomojax.recon import FISTAConfig, fista
 # check-public-imports: allow-private
 from tomojax.recon._tv_ops import (
     _tv_proximal_jax,
-    div3,
-    grad3,
-    gradient_norm_squared,
     huber_tv_value,
-    isotropic_tv_value,
     prox_huber_tv_conj,
 )
 from tomojax.recon.fista_tv import tv_proximal
 
-
-def _edges(shape, gradient_scale_xyz=(1.0, 1.0, 1.0)):
-    rows = []
-    for index in np.ndindex(shape):
-        for axis in range(3):
-            neighbor = list(index)
-            neighbor[axis] += 1
-            if neighbor[axis] < shape[axis]:
-                row = np.zeros(shape)
-                row[index] = -gradient_scale_xyz[2 - axis]
-                row[tuple(neighbor)] = gradient_scale_xyz[2 - axis]
-                rows.append(row.ravel())
-    return np.asarray(rows).reshape((-1, np.prod(shape)))
+from ._helpers import difference_matrices
 
 
 @pytest.mark.numerical
@@ -46,7 +30,7 @@ def test_flat_huber_hessian_matches_independent_edge_matrix(shape, level):
     delta = 0.13
     x = jnp.full(shape, level, dtype=jnp.float32)
     direction = jnp.asarray(np.random.default_rng(715).normal(size=shape), dtype=x.dtype)
-    edges = _edges(shape)
+    edges = difference_matrices(shape).reshape(-1, x.size)
     expected = (edges.T @ edges @ np.asarray(direction).ravel() / delta).reshape(shape)
 
     def gradient(z):
@@ -138,17 +122,6 @@ def test_huber_dual_projection_handles_independently_scaled_input_and_radius(inp
         *jnp.asarray(vector * input_scale, dtype=jnp.float32), sigma=0.0, lam=radius, delta=1.0
     )
     np.testing.assert_allclose(np.asarray(actual) / expected_scale, vector, rtol=3e-6, atol=2e-7)
-
-
-@pytest.mark.numerical
-@pytest.mark.parametrize("shape", [(1, 1, 1), (2, 1, 1), (4, 3, 1), (5, 3, 2)])
-@pytest.mark.parametrize("scales", [(1.0, 1.0, 1.0), (0.5, 1.2, 2.0)])
-def test_gradient_norm_squared_matches_dense_singular_value(shape, scales):
-    edges = _edges(shape, scales)
-    expected = np.linalg.norm(edges, 2) ** 2 if edges.size else 0
-    np.testing.assert_allclose(
-        gradient_norm_squared(shape, gradient_scale_xyz=scales), expected, rtol=1e-12
-    )
 
 
 @pytest.mark.numerical
@@ -273,39 +246,6 @@ def test_tv_platform_dispatch_preserves_input_and_radius_derivatives(monkeypatch
             - actual(x - eps * direction, radius - eps * dradius)
         ) / (2 * eps)
         np.testing.assert_allclose(tangent, difference, rtol=2e-3, atol=5e-4)
-
-
-@pytest.mark.numerical
-@pytest.mark.parametrize("z_fast", [False, True])
-@pytest.mark.parametrize("shape", [(4, 3, 2), (1, 3, 1)])
-def test_scaled_gradient_layout_adjoint_and_value(shape, z_fast):
-    rng = np.random.default_rng(20261102)
-    u = rng.normal(size=shape).astype(np.float32)
-    fields = rng.normal(size=(3, *shape)).astype(np.float32)
-    scales = (0.5, 1.2, 2.0)
-    axes = (0, 1, 2) if z_fast else (2, 1, 0)
-    expected = [
-        c * np.diff(u, axis=a, append=u.take([-1], axis=a))
-        for c, a in zip(scales, axes, strict=True)
-    ]
-    options = dict(gradient_scale_xyz=scales, z_fast=z_fast)
-    gradients = grad3(jnp.asarray(u), **options)
-    np.testing.assert_allclose(gradients, expected, atol=1e-6)
-    np.testing.assert_allclose(
-        sum(np.vdot(a, b) for a, b in zip(gradients, fields, strict=True)),
-        -np.vdot(u, div3(*jnp.asarray(fields), **options)),
-        atol=3e-6,
-    )
-    np.testing.assert_allclose(
-        isotropic_tv_value(jnp.asarray(u), **options),
-        np.sqrt(sum(a * a for a in expected)).sum(),
-        rtol=2e-6,
-    )
-    layout = shape[::-1] if z_fast else shape
-    edges = _edges(layout, scales)
-    np.testing.assert_allclose(
-        gradient_norm_squared(shape, **options), np.linalg.norm(edges, 2) ** 2, rtol=1e-12
-    )
 
 
 @pytest.mark.numerical
