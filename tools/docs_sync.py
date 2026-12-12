@@ -166,6 +166,12 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "Measured speed, accuracy, scaling, and memory across tomography libraries.",
             ),
             (
+                "formal/README.md",
+                "formal-verification",
+                None,
+                "What Lean and Z3 prove, how to run the checks, and what still needs testing.",
+            ),
+            (
                 "docs/architecture-map.md",
                 "architecture-map",
                 None,
