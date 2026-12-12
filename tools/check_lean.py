@@ -20,11 +20,19 @@ MUTATIONS = (
     ("Majorizer", "K i p * |A p j|", "K i p * A p j"),
     ("Alignment", "J *ᵥ b + T *ᵥ parent.solve", "J *ᵥ b - T *ᵥ parent.solve"),
     ("Steps", "length * ratio / (2 * peak)", "length * ratio / peak"),
+    ("Pose", "tap c b i * tap c e j * dp", "0"),
+    ("Operators", "c * (u (next i) - u i)", "c * (u (next i) + u i)"),
+    ("Operators", "fun i => r i -", "fun i => r i +"),
+    ("Coverage", "⌊lo⌋ ≤ pixel ∧ pixel ≤ ⌈hi⌉", "⌊lo⌋ < pixel ∧ pixel ≤ ⌈hi⌉"),
+    ("Operators", "weight i * f i", "f i"),
+    ("Mirror", "mid - offset / pitch", "mid + offset / pitch"),
+    ("RoundedSteps", "201/200", "101/100"),
 )
 
 # The geometry proofs close their final goals with arithmetic solvers.
 ARITHMETIC_FAILURES = {
     "Bounds": "linarith failed to find a contradiction",
+    "Coverage": "omega could not prove the goal",
     "Slabs": "omega could not prove the goal",
 }
 
@@ -61,12 +69,15 @@ def main() -> None:
     os.environ["PATH"] += os.pathsep + str(Path.home() / ".elan/bin")
     if not shutil.which("lake"):
         raise SystemExit("Install Elan to check the Lean proofs (see formal/README.md).")
-    if args.cache or not (FORMAL / ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib").is_dir():
-        imports = {
-            module
-            for path in SOURCES.glob("*.lean")
-            for module in re.findall(r"^import (Mathlib\.\S+)", path.read_text(), re.MULTILINE)
-        }
+    cache = FORMAL / ".lake/packages/mathlib/.lake/build/lib/lean"
+    imports = {
+        module
+        for path in SOURCES.glob("*.lean")
+        for module in re.findall(r"^import (Mathlib\.\S+)", path.read_text(), re.MULTILINE)
+    }
+    if args.cache or any(
+        not (cache / name.replace(".", "/")).with_suffix(".olean").is_file() for name in imports
+    ):
         subprocess.run(["lake", "exe", "cache", "get", *sorted(imports)], cwd=FORMAL, check=True)
     if not args.cache:
         subprocess.run(["lake", "build"], cwd=FORMAL, check=True)

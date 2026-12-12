@@ -783,6 +783,27 @@ def test_spdhg_finite_iterates_covary_with_units_signal_and_weight(regularizer, 
         np.testing.assert_allclose(losses, results[0][1], rtol=2e-5, atol=2e-6)
 
 
+def _check_stored_steps(info, grid, detector, count, blocks, row, column, coverage, scales):
+    # RoundedSteps.stable uses stored FP32 steps and the exact sums of the
+    # FP32 matrix entries. Recheck the envelope on each actual block below.
+    f = 201 / 200
+    tau, sigma, tv = (float(np.float32(info[k])) for k in ("tau", "sigma_data", "sigma_tv"))
+    h = np.cbrt(grid.vx * grid.vy * grid.vz)
+    ratio = 0.1 * count * h**2 / np.sqrt(detector.nu * detector.du * detector.nv * detector.dv)
+    length = blocks * np.sqrt(float(row) * h * float(coverage) / float(column))
+    nominal = np.array(
+        [
+            0.99 / (length * (float(column) + 2 * sum(scales) * ratio)),
+            0.99 * length / (blocks * float(row)),
+            0.99 * length * ratio / (2 * max(scales)),
+        ]
+    )
+    np.testing.assert_allclose([tau, sigma, tv], nominal, rtol=2e-6)
+    assert np.all(np.array([tau, sigma, tv]) <= f * nominal)
+    assert 4 * np.sum(scales.astype("f").astype(float) ** 2) <= f**2 * 4 * max(scales) * sum(scales)
+    return tau, sigma, tv, f
+
+
 @pytest.mark.numerical
 def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
     from tomojax.geometry.detector_grid import zero_center_detector_grid
@@ -828,11 +849,9 @@ def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
     data = info["sigma_data"] * len(columns)
     bound = data * float(row) * float(column) + info["sigma_tv"] * 4 * max(scales) * sum(scales)
     assert info["tau"] * bound == pytest.approx(0.99**2, rel=2e-6)
-    # RoundedSteps.stable uses stored FP32 steps and the exact sums of the
-    # FP32 matrix entries. Recheck the envelope on each actual block below.
-    f = 201 / 200
-    tau, sigma, tv = (float(np.float32(info[k])) for k in ("tau", "sigma_data", "sigma_tv"))
-    assert 4 * np.sum(scales.astype("f").astype(float) ** 2) <= f**2 * 4 * max(scales) * sum(scales)
+    tau, sigma, tv, f = _check_stored_steps(
+        info, grid, detector, matrix.shape[0], len(columns), row, column, coverage, scales
+    )
     basis = np.eye(12).reshape(2, 2, 3, 12)
     gradient = np.vstack(
         [scale * np.diff(basis, axis=axis).reshape(-1, 12) for axis, scale in enumerate(scales)]

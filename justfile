@@ -48,10 +48,14 @@ lean-check:
 
 z3-check:
     command -v g++ >/dev/null
-    JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_formal_cuda.py tests/test_formal_slabs.py
+    JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_formal_cuda.py tests/test_formal_slabs.py tests/test_formal_rounding.py
 
 formal-check: lean-check z3-check
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q -m "not gpu" \
+        tests/test_formal_pose.py tests/test_formal_cone.py tests/test_formal_operators.py \
+        tests/test_cone_pose_columns.py::test_cone_cell_derivative_preserves_constants_and_boundary_support \
+        tests/test_numerical_engines.py::test_tv_incidence_matrix \
+        tests/test_solver_runtime.py::test_uneven_device_reduction_with_weights_and_one_penalty \
         tests/test_joseph_projector.py::test_plane_operators_match_independent_physical_ray_matrix \
         tests/test_joseph_gather_host.py::test_gather_support_and_layout_equal_exhaustive_float32_ray_sum \
         tests/test_joseph_gather_host.py::test_interval_clipping_keeps_exact_rounded_coordinate_support \

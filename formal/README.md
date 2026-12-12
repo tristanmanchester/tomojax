@@ -5,7 +5,7 @@ For a slope of `0.1f` and an offset of `-0.9f`, the forward calculation places r
 The inverse estimate starts at row 10. TomoJAX rechecks the boundary with the forward arithmetic and recovers row 9.
 [Reproduce the example](#why-row-9-matters) with NumPy or run the test against the production code.
 
-TomoJAX checks nine properties. Lean 4 proves the algebra and geometry over the real numbers.
+Lean 4 proves the algebra and geometry over the real numbers.
 Z3 searches for counterexamples to statements about floating-point instructions, loop bounds, and integer schedules.
 Each check includes a deliberately faulty variant that the tests must catch.
 
@@ -20,6 +20,15 @@ Each check includes a deliberately faulty variant that the tests must catch.
 | [Cone-beam `floor_split`](#cone-beam-floor-arithmetic) | Z3 | Both floor outputs are correct for every binary32 input with magnitude below `2²²`. |
 | [Joseph gather clipping](#joseph-gather-interval-clipping) | Z3 | The search terminates and retains every row in the rounded support interval. |
 | [Cone-beam slab scheduling](#cone-beam-slab-ring-buffer) | Z3 | Each covered row finishes once, and live rows never share a buffer slot. |
+| [Pose derivatives](#pose-derivatives) | Lean | The analytic Jacobian differentiates the discrete ray sum inside a fixed smooth region. |
+| [Rounded detector coordinates](#rounded-detector-coordinates) | Lean and Z3 | A computable residual bound suffices for the actual padding on each detector axis. |
+| [Cone axis and footprint](#cone-axis-and-footprint) | Lean and Z3 | Certified tiles preserve the ray axis and cover the support within the stated rounding margins. |
+| [Slab assembly](#slab-assembly) | Lean | Overlapping windows yield the full forward and transpose sums under the coverage and scheduling conditions. |
+| [TV differences](#tv-differences) | Lean | Divergence is the negative adjoint of the scaled gradient. |
+| [CGLS](#cgls) | Lean | An unmodified matched step cannot increase the fitted residual norm in exact arithmetic. |
+| [Opposite views](#opposite-views) | Lean | Reflecting an unrolled parallel ray preserves its line. A cone ray can miss it. |
+| [Rounded SPDHG steps](#rounded-spdhg-steps) | Lean and Z3 | The safety factor absorbs bounded errors in the sensitivities, scales and steps. |
+| [View sharing](#view-sharing) | Lean and Z3 | Weighted losses and gradients reduce to the same sums on uneven shards. |
 
 ## Run the checks
 
@@ -38,9 +47,9 @@ The proofs assume the conditions listed below. They leave CUDA compilation, devi
 
 | Command | When to use it | Automatic coverage |
 | --- | --- | --- |
-| `just formal-check` | After editing any of the nine cases. Runs Lean, Z3, and the CPU comparisons. | Run locally for the combined check. |
-| `just z3-check` | Run the two symbolic pytest modules, including the counterexamples. | `just test`, `just ci`, `just merge-gate`, and the CI test shards |
-| `just lean-check` | Build the proofs, check their axioms, and test six faulty formulas. | `just merge-gate` and the [Lean CI job](../.github/workflows/ci.yml) |
+| `just formal-check` | After changing a verified operation. Runs Lean, Z3, and the CPU comparisons. | Run locally for the combined check. |
+| `just z3-check` | Run the symbolic pytest modules, including the counterexamples. | `just test`, `just ci`, `just merge-gate`, and the CI test shards |
+| `just lean-check` | Build the proofs, check their axioms, and test the faulty formulas. | `just merge-gate` and the [Lean CI job](../.github/workflows/ci.yml) |
 | `just lean-cache` | Fetch compiled dependencies after adding Mathlib imports. | The Lean driver fetches them on a fresh setup. |
 
 ## Lean proofs
@@ -49,7 +58,7 @@ The proofs assume the conditions listed below. They leave CUDA compilation, devi
 It allows only `propext`, `Classical.choice`, and `Quot.sound`. A `sorry` placeholder or a custom axiom fails the build.
 CI caches the toolchain and Mathlib, then rebuilds TomoJAX's proofs.
 
-After a successful build, [tools/check_lean.py](../tools/check_lean.py) changes one formula per module in temporary copies.
+After a successful build, [tools/check_lean.py](../tools/check_lean.py) changes one formula at a time in temporary copies.
 Lean must report an unsolved goal or the expected failure of the arithmetic tactic for that proof.
 A syntax error or missing import fails the check.
 
@@ -74,6 +83,28 @@ They cover runs of one to four voxels, both detector layouts, and linear, cubic,
 
 **Deliberate mutation.** Reverse the linear weight at offset 1 from `t` to `1-t`.
 
+### Pose derivatives
+
+[Pose.lean](TomoJAX/Pose.lean) fixes the marching axis and varies the pose along any differentiable scalar curve.
+For an origin `(a,b)` and direction `(u,v)` in voxel units, the crossing of plane `k` is `b + λv` with `λ = (k−a)/u`.
+`crossing` gives its derivative `b′ + λv′ − (a′ + λu′)v/u`. Apply it to both transverse coordinates.
+`squared` and `path` differentiate `√(Σᵢ (spacingᵢ dᵢ)²) / |u|`, including the direction-dependent numerator for cone rays.
+For parallel unit rays the physical numerator is one.
+
+`tapD` differentiates each linear and signed cubic tap. `jacobian` proves a `HasDerivAt` statement for `Projector.forward` itself.
+Each contribution differentiates both tap weights and the path length. Deleting the path term breaks the proof.
+Assume a fixed grid, constant voxel values with zero extension, positive physical ray length, and a nonzero marching component with locally fixed sign.
+At the evaluation point each transverse coordinate must lie strictly inside a cell. Continuity then fixes the floors locally.
+
+**What happens at a switch?** `knot` gives the two cell slopes for consecutive values `l,x,r`, including padded zeros.
+They are `x−l` and `r−x` for linear interpolation, and both equal `(r−l)/2` for cubic.
+The floor convention chooses the cell to the right of an integer coordinate. That branch slope need not be a two-sided derivative.
+Changing the dominant axis can change the quadrature. A [single-voxel example](../tests/test_formal_pose.py) gives left and right slopes `−5√2/8` and `−9√2/8` as the direction passes through `(1,1,0)`.
+
+**Production comparison.** [The pose tests](../tests/test_formal_pose.py) sum a distance kernel over voxels in float64, using physical detector points and perturbed rigid transforms.
+They compare central differences in all six coordinates with the parallel linear and cubic pose columns and the cone projection JVP, including CUDA when available.
+The proof starts at differentiable ray inputs. The tests exercise the mapping from poses to those inputs and the actual kernels.
+
 ### Joseph detector bounds
 
 Before the row search, [`gather_view`](../src/tomojax/core/joseph_gather.cuh) bounds a voxel run on both detector axes.
@@ -92,11 +123,62 @@ An exact inverse has zero residual. The [Z3 tests](../tests/test_formal_cuda.py)
 - For a single voxel at coordinate `r`, pitch `0.1f`, and no shear, the padded interval retains every supported pixel for both radii, all 256 indices from 0 to 255, and every binary32 offset.
 
 The first check measures the final expansion. The second includes the forward and inverse rounding in that geometry.
-Accumulated error for arbitrary sheared maps still needs numerical testing.
+The next check covers accumulated error for sheared maps under an explicit condition.
 
 **Deliberate mutations and CPU replay.** Lean rejects subtracting the second absolute coefficient in the width.
 Z3 finds a missed pixel when the padding is zero. The test compiles the original header and a temporary copy with `mu` and `mv` removed.
 On each detector axis the original agrees with the exhaustive ray sum, while the modified copy loses the contribution.
+
+### Rounded detector coordinates
+
+[Coverage.inverse and Coverage.rounded](TomoJAX/Coverage.lean) work with the stored two-by-two forward matrix `A` and inverse `B`.
+For a run, let `H` bound the absolute rounded plane offsets `h`, and `T` bound the absolute transverse voxel indices.
+The endpoints suffice because the rounded multiply and add for each offset are monotone in the plane index.
+The forward and inverse use the same `h`. There is no need to reconstruct an ideal offset.
+Use componentwise absolute values and inequalities, `ε = 2⁻²⁴`, `gₙ = (1+ε)ⁿ−1`, detector index maxima `P`, and radius `r`.
+
+- The rounded forward coordinate differs from `A p + h` by at most `E(P) = g₃ |A| P + ε H`.
+- The inverse residual is at most `L(P) = |I−BA| P + |B| E(P)`. The off-diagonal terms include leakage between detector axes.
+- Set `M = |B| (T+H)` and `W = r |B| (1,1)ᵀ`. Any contributing pixel must already satisfy `p ≤ M+W+L(P)`. This gives a tighter input `P′ = min(P, M+W+L(P))` for the same bound.
+
+**Sufficient condition.** On each axis check `L(P′) ≤ 10 ε (M+W+1)`.
+The center error is at most `g₃ M` and the width error at most `ε W`.
+The [Z3 models](../tests/test_formal_rounding.py) account for roundoff in the positive sum used for the `16 ε` padding and in the two final additions or subtractions.
+The outer bounds then cover the center error, support width and inverse residual before integer conversion.
+These real error bounds assume round-to-nearest with finite, normal or exact results, exactly represented indices and in-range integer conversions.
+A failed certificate is inconclusive. The proof makes no claim that every calibrated lattice passes it.
+
+The same tests check exact rational bounds for four consecutive voxels in each of three production views on a 4096 × 3072 detector.
+A separate IEEE binary32 model enumerates both coordinates symbolically on a fixed sheared 16 × 16 lattice, including the determinant, reciprocal divisions, offsets, centers, widths and padding.
+Removing the cross-axis width loses a pixel on each axis for both radii. The tests replay the witnesses through the compiled gather header.
+
+### Cone axis and footprint
+
+[The CUDA kernels](../src/tomojax/core/cone_kernels.cu) choose the greatest absolute direction component in voxel units, with the smaller index winning a tie.
+[Z3](../tests/test_formal_rounding.py) compares the run predicate with that rule on all three axes.
+For `axis_uniform`, the winning component must have the same sign `s` at all corners.
+Then both signed gaps `s rₐ ± rᵦ` are affine for each other component `b`.
+Interpolating along each axis preserves a strict lower bound. Testing absolute values alone would accept endpoints `(±1, 0.5)` whose midpoint chooses the other axis.
+
+For exactly represented pixel indices and the rounding model above, take `S` to be the sum of absolute source, detector origin and maximum pixel displacement terms over all components.
+At most five rounded operations per component give a gap error bounded by `2 g₅ S`.
+The test allows a stored size as low as `(1−ε)¹⁴ S` and rounding of the gap subtraction.
+A measured minimum above `2⁻¹⁵` times that stored size leaves enough margin for both corners and interior rays.
+The same reasoning applies to the [separable-view test](../src/tomojax/core/_cone_coefficients.py), where each column has fixed lateral components and affine height.
+The old shortcut could see `31.999998 < 32` where CUDA saw `32.000004 > 32`. [The regression](../tests/test_formal_pose.py) keeps this ray in the general path.
+
+**Footprint.** For a fixed-sign denominator orient depth positively. [Coverage.footprint](TomoJAX/Coverage.lean) applies the affine box theorem to the expanded tile.
+Inclusive floor and ceiling retain each contributing integer pixel if the corner error plus the forward-to-inverse pixel discrepancy is strictly below one.
+The source-plane fallback keeps the whole per-axis box when the computed depth interval contains zero.
+A sufficient corner condition uses `D = n·(corner−source)`, `h` the detector plane constant, and `Aᵤ` either detector dual vector.
+Require the sum of absolute terms of `D` to be at most `4|D|`, and both the additive pixel offset and `|h/D| Σᵢ |Aᵤᵢ (cornerᵢ−sourceᵢ)|` to be at most 65536.
+Z3 then bounds the corner error below 0.25 pixel. This condition excludes unresolved depth signs.
+
+[The compiled host test](../tests/test_formal_cone.py) checks these conditions on tilted views, evaluates every ray against the tile decision and compares both inverse coordinates to the sampled pixels within 0.001 pixel.
+It also exercises sign changes, adjacent floats at ties, partial tiles and the source-plane fallback.
+The host uses a rounded reciprocal in place of device assembly. The proof assumes the initial per-axis box contains all contributing pixels.
+It does not certify fixed-point accumulation, compiler transformations, or every possible near-singular geometry.
+[CUDA transpose tests](../tests/test_cuda_cone_transpose.py) exercise the compiled device paths.
 
 ### Cone-beam slab geometry
 
@@ -114,6 +196,19 @@ They check exact windows for a simple geometry, exercise the source-plane fallba
 
 **Deliberate mutation.** Change the exclusive stop from `ceil(hi) + 2` to `ceil(hi) + 1`.
 When `hi` is an integer, the shorter window excludes the last row allowed by the error margin.
+
+### Slab assembly
+
+[Coverage.assemble](TomoJAX/Coverage.lean) allows any partition of voxels, including a short final slab, any sweep permutation, and overlapping detector windows.
+For each nonzero matrix entry, `reaches` requires a crossing inside the expanded slab and the geometric conditions above, or the full-detector fallback.
+`member` proves that its row lies in the planned window. The [schedule](#cone-beam-slab-ring-buffer) must deliver each window's rows once, possibly after widening.
+The forward sum includes every voxel contribution once via its owning slab. The transpose sums the window of each voxel's owner. Terms outside it vanish.
+
+**One-row allowance.** For reference numerator and depth `n₀ = p d₀`, perturbations bounded by `eₙ,e_d` suffice if `eₙ + |p| e_d ≤ d` at actual positive depth `d`.
+`ratio` proves this by cross-multiplication. `displaced` also handles an imperfect reference line.
+With numerator and depth coefficient vectors `a,b`, coordinate errors `δᵢ` and reference mismatch `η ≥ |n₀−p d₀|`, the pixel error is bounded by `(η + Σᵢ |aᵢ−p bᵢ| δᵢ)/d`.
+[The host replay](../tests/test_formal_cone.py) evaluates this bound in world coordinates against the stored lab frame for the contributing crossings in four tilted views. It requires less than 0.001 row.
+The equality theorem uses the same matrix coefficients in both assemblies. Rounding after shifting the slab origin or detector row can change those coefficients. The production sweep comparisons test that separately.
 
 ### Signed cubic alignment
 
@@ -151,6 +246,34 @@ A [rigid gauge test](../tests/test_joint_cone.py) checks that the pose changes c
 
 **Deliberate mutation.** Change the downward pass from `J b + T z` to `J b - T z`.
 
+### TV differences
+
+[Operators.tvAdjoint](TomoJAX/Operators.lean) proves `⟨grad u,p⟩ = −⟨u,div p⟩` for each finite grid with arbitrary per-axis scales.
+A cyclic shift indexes the next voxel, with the last outgoing edge of every line masked before taking differences or moving flux back.
+There is no wraparound contribution. On a singleton axis both terms vanish.
+[The incidence matrix test](../tests/test_numerical_engines.py) checks each entry of `grad3` and `div3` for both storage orders with unequal scales and arbitrary terminal flux.
+Changing a difference to a sum breaks the proof.
+
+### CGLS
+
+[Operators.cgls](TomoJAX/Operators.lean) takes `r = y−Ax`, `g = Aᵀr` and `q = Ap` for a matched finite real matrix.
+Initially `p = g`. Given `⟨g,p⟩ = ‖g‖²` and `‖q‖² > 0`, the step `α = ‖g‖² / ‖q‖²` makes `r′ = r−αq` orthogonal to `q`.
+The squared fitted residual decreases by `α ‖g‖²`. The next direction `g′ + βp` satisfies the same invariant, including the usual `β = ‖g′‖² / ‖g‖²` when `g ≠ 0`.
+This proves descent until stationarity or breakdown for unmodified matched steps in exact arithmetic.
+It says nothing about reconstruction error, held-out data, clipping, regularized updates or roundoff.
+[The dense comparison](../tests/test_formal_operators.py) recomputes the fitted residual from three production iterates. Tripling each step increases it. Lean also rejects reversing the residual update.
+
+### Opposite views
+
+[Mirror.opposed](TomoJAX/Mirror.lean) uses detector coordinate `u = (j−mid) pitch + offset`.
+For a stationary unrolled parallel scan, reflection about `mid−offset/pitch` negates `u`. Rotating by another 180° and reversing the beam parameter gives the same object-space line at the same height.
+The statement concerns exact opposing rays. Interpolation of fractional columns, angular resampling, detector response estimation and motion remain outside it.
+
+[Mirror.cone](TomoJAX/Mirror.lean) takes opposite sources at `y = ±2` and a central detector column at height 1, four units from each source.
+At `y = 1` the two rays have heights `3/4` and `1/4`. Only zero height gives identical lines in this central-column example.
+[The ray test](../tests/test_formal_operators.py) checks these coordinates, the sign of a nonzero center offset and a rolled parallel counterexample.
+[Ring correction](../src/tomojax/corrections/_rings.py) now skips same-row mirror comparisons on rolled full turns as it already did on partial scans.
+
 ### Automatic SPDHG step sizes
 
 Stochastic primal-dual hybrid gradient (SPDHG) updates one data block at a time.
@@ -173,6 +296,30 @@ Signed cubic interpolation and manual step overrides fall outside the theorem. T
 It checks both the scalar bound and the largest eigenvalue of the combined matrix for each block, including the one-view final block.
 
 **Deliberate mutation.** Double the TV dual step by replacing `length * ratio / (2 * peak)` with `length * ratio / peak`.
+
+### Rounded SPDHG steps
+
+[RoundedSteps.lean](TomoJAX/RoundedSteps.lean) uses the measured row and column maxima `R,B` in the nominal formulas.
+For a nonnegative block, the exact row and column maxima must be at most `fR,fB`, with `f = 1.005`.
+The stored nonnegative primal and dual steps may each grow by a factor `f`, and the bound on squared TV differences by `f²`.
+Then the combined coefficient is at most `f⁴ × 0.99² < 1`. Raising `f` to 1.01 breaks this guarantee.
+
+`sensitivity` gives one sufficient condition for a nonnegative sum. Each term must retain at least `(1−2⁻²⁴)ᵏ` of its contribution, with `k ≤ 83000`.
+This bounds rounding depth along each path, independent of how many terms the matrix contains.
+It does not establish that every GPU accumulator meets the condition. Cancellation, changed interpolation weights, and fixed-point truncation require separate error bounds or direct checks.
+[Z3](../tests/test_formal_rounding.py) checks the scalar rounding allowance for normal or exact operations with common calibration inputs and the shifted final-block mask.
+[The dense test](../tests/test_solver_runtime.py) checks the measured maxima against float64 sums of the stored entries, recomputes all three steps, and checks the largest eigenvalue after FP32 casts on all three blocks.
+
+### View sharing
+
+[Operators.shards](TomoJAX/Operators.lean) partitions detector samples by their view's owner. It proves equality of the weighted least-squares objective and each gradient component for arbitrary finite partitions.
+Each sample contributes `wᵢ rᵢ²/2` and `wᵢ rᵢ Jᵢⱼ`. Use one global normalization and add the regularizer and its gradient once after reduction.
+The proof assumes the residuals, weights and Jacobian entries for a view agree across layouts. Padding must contribute zero.
+A mean of local means can change the result when shard sizes or weights differ.
+
+[Z3](../tests/test_formal_rounding.py) checks ownership and padding for ceiling division. Rounding down can lose the last view.
+[The device test](../tests/test_solver_runtime.py) distributes five views over two devices and compares the production objective and gradient, then a weighted objective built on the sharded projector pair, with a single dense matrix.
+It runs on virtual CPU devices or GPUs. Equality is exact over the reals. Floating-point reduction order can change low bits.
 
 ## Z3 checks
 
@@ -292,7 +439,7 @@ In two slots, rows 0 and 2 collide. `test_short_ring_witness` replays a solver-g
 
 ## Diagnose a failed check
 
-Look for these six rejections in a successful `just lean-check` run.
+Look for these rejections in a successful `just lean-check` run.
 
 ```text
 Projector rejected 'if i = 1 then 1-t else 0'
@@ -301,6 +448,13 @@ Slabs rejected '⌈hi⌉ + 1'
 Majorizer rejected 'K i p * A p j'
 Alignment rejected 'J *ᵥ b - T *ᵥ parent.solve'
 Steps rejected 'length * ratio / peak'
+Pose rejected '0'
+Operators rejected 'c * (u (next i) + u i)'
+Operators rejected 'fun i => r i +'
+Coverage rejected '⌊lo⌋ < pixel ∧ pixel ≤ ⌈hi⌉'
+Operators rejected 'f i'
+Mirror rejected 'mid + offset / pitch'
+RoundedSteps rejected '101/100'
 ```
 
 | Symptom | What to check |
