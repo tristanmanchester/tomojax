@@ -60,10 +60,10 @@ SYNONYMS = {
     "max_iter": "iterations",
     "roi": "region",
 }
-# CLI commands and the API function each mirrors; parameters with no flag by design.
+# CLI commands, the function each mirrors and parameters with no flag by design.
 MIRRORS = {
-    "align": ("align", {"scan", "config"}),
-    "reconstruct": ("reconstruct", {"scan", "out", "config", "devices"}),
+    "align": ("align", {"scan", "config", "grid"}),
+    "reconstruct": ("reconstruct", {"scan", "out", "config", "devices", "grid"}),
     "correct": ("load", {"path", "detector", "grid", "exposure_times", "flat_exposure_times"}),
     "export": ("export", {"path", "item"}),
     "inspect": ("inspect", {"path"}),
@@ -300,7 +300,13 @@ def mirror_violations(monkeypatch) -> dict[tuple[str, str], str]:
             for option in action.option_strings
         }
         for parameter in inspect.signature(getattr(tj, function)).parameters:
-            if parameter not in flags | by_design:
+            # --grid NX NY NZ supplies voxel counts. Only Python accepts a Grid object.
+            flag = (
+                "grid"
+                if parameter == "shape" and command in {"align", "reconstruct"}
+                else parameter
+            )
+            if parameter not in by_design and flag not in flags:
                 found[f"cli {command}", parameter] = f"tj.{function}({parameter}=) has no flag"
     return found
 

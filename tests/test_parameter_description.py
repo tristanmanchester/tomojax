@@ -80,8 +80,13 @@ def test_every_public_workflow_parameter_has_a_wire_field_or_owner(description):
             for name, target in mapping.items():
                 if (func, name) == (tj.reconstruct, "out"):
                     assert target["owner"] == "worker"
-                elif (func, name) == (tj.export, "dry_run"):
+                elif (func, name) in {
+                    (tj.export, "dry_run"),
+                    (tj.align, "shape"),
+                    (tj.reconstruct, "shape"),
+                }:
                     assert target["owner"] == "python"
+                    assert target["description"]
                 else:
                     assert properties[target]["description"]
 

@@ -724,17 +724,15 @@ def projection_record(
 
 
 def source_of(scan: Scan) -> dict[str, Any]:
-    """What names ``scan``'s projections: path, shape, size and a hash of three views.
+    """Identify the projections by path, shape, byte count and an optional hash.
 
-    The hash covers the first, middle and last views as FP32, enough to tell
-    whether a file holds the same projections without reading them all.
+    Hash the first, middle and last views as FP32 for materialized data.
+    Lazy sources omit the hash to avoid calibrating extra detector rows.
     """
     import hashlib
 
     projections = scan.projections
     n = projections.shape[0]
-    # Reading a full view from a lazy source can trigger whole-detector calibration
-    # even when the reconstruction only needed a few rows.
     fingerprint = None
     if not isinstance(projections, ProjectionSource):
         digest = hashlib.sha256()
