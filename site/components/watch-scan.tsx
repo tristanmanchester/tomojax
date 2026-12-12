@@ -13,6 +13,7 @@ const palettes = {
 };
 const fps = 60;
 const frames = 720;
+const startMinutes = 10 * 60 + 10;
 
 export function WatchScan() {
   const video = useRef<HTMLVideoElement>(null);
@@ -42,7 +43,7 @@ export function WatchScan() {
       <span className="grid grid-cols-[40%_60%] overflow-hidden rounded-lg bg-[#090e17] shadow-(--tj-figure-shadow)">
         <video
           ref={video}
-          aria-label="Simulated 120 keV X-ray of Calibre 11.5 rotating in its case"
+          aria-label="Simulated 120 keV X-ray of Calibre 11.5 advancing 12 hours during one full turn in 12 seconds"
           className="h-auto w-full"
           width={640}
           height={900}
@@ -122,11 +123,14 @@ function RotationAngle({
     return () => cancelAnimationFrame(id);
   }, [video, playing]);
 
+  // The watch advances one minute per frame, starting at 10:10.
+  const minutes = startMinutes + frame;
+  const time = `${Math.floor(minutes / 60) % 12 || 12}:${String(minutes % 60).padStart(2, "0")}`;
   return (
     <>
       <input
         aria-label="Rotation angle"
-        aria-valuetext={`${frame / 2} degrees`}
+        aria-valuetext={`${frame / 2} degrees, watch time ${time}`}
         className="min-w-0 flex-1 accent-fd-primary"
         type="range"
         min={0}

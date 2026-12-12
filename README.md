@@ -8,9 +8,9 @@ TomoJAX reconstructs and aligns parallel-beam tomography, laminography, and lab 
 
 Full documentation is at [tomojax.dev](https://tomojax.dev).
 
-![A rotating X-ray of Calibre 11.5 in its case beside a volume rendering of the bare watch movement in cyan and coral.](https://github.com/tristanmanchester/tomojax/raw/main/images/calibre-115.webp)
+![A blue X-ray of Calibre 11.5 advancing 12 hours in one turn beside a volume rendering of the bare movement in cyan and coral.](https://github.com/tristanmanchester/tomojax/raw/main/images/calibre-115.webp)
 
-**Inside Calibre 11.5.** The simulated 120 keV X-ray on the left shows the watch in its case. On the right, TomoJAX reconstructed the bare 29 mm movement from a separate set of 600 gVXR projections using FISTA-TV on 38.5 µm voxels. Color shows X-ray attenuation. [Explore the scan](https://tomojax.dev/#calibre-115) · [How it was made](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#volume-render-a-reconstruction)
+**Inside Calibre 11.5.** In the simulated 120 keV X-ray on the left, the watch turns once in 12 seconds while its hands advance 12 hours. On the right, TomoJAX reconstructed the bare 29 mm movement from a separate set of 600 gVXR projections using FISTA-TV on 38.5 µm voxels. Color shows X-ray attenuation. [Explore the scan](https://tomojax.dev/#calibre-115) · [How it was made](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#volume-render-a-reconstruction)
 
 ![Truth, filtered backprojection and FISTA-TV slices through the hairspring of the watch movement, with close-ups of the balance on one gray scale.](https://github.com/tristanmanchester/tomojax/raw/main/images/reconstruction-example.png)
 

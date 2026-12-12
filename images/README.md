@@ -2,7 +2,9 @@
 
 ## Calibre 11.5
 
-The [README animation](calibre-115.webp) pairs two simulations of the same watch. The left panel shows a full turn of the [cased watch](../bench/phantoms/watch_case_blender.py) in a 120 keV parallel beam. The display compensates for the longer ray paths when the watch turns edge-on and enhances local contrast. The right panel shows the [bare movement](../bench/phantoms/watch_blender.py), reconstructed from a separate 600-view scan with FISTA-TV. The renderer integrates color and opacity through the reconstructed volume. The [scan record](calibre-115.json) includes the acquisition settings and color scales.
+The [README animation](calibre-115.webp) pairs two simulations of the same watch. On the left, the [cased watch](../bench/phantoms/watch_case_blender.py) advances 12 hours during one turn in a 120 keV parallel beam. The hands return to their starting positions after 12 hours. The loop resets the mainspring and calendar when the case is edge-on at 270°. The blue display compensates for longer ray paths at oblique angles and enhances local contrast.
+
+The right panel shows the [bare movement](../bench/phantoms/watch_blender.py), reconstructed from a separate 600-view scan with FISTA-TV. The renderer integrates color and opacity through the reconstructed volume. The [scan record](calibre-115.json) includes the acquisition settings and color scales.
 
 The [examples](../examples/README.md#reproduce-the-readme-figures) reconstruct the movement and generate the two comparison figures below. gVXR traces the rays through the Blender meshes independently of TomoJAX’s projector.
 

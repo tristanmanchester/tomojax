@@ -6,11 +6,15 @@
     "seconds": 12,
     "frames": 720,
     "fps": 60,
-    "degrees_per_frame": 0.5
+    "degrees_per_frame": 0.5,
+    "watch_minutes_per_frame": 1,
+    "initial_watch_time": "10:10",
+    "loop": "The mainspring and calendar reset at 270 degrees, when the case is edge-on."
   },
   "left": {
     "object": "36.4 mm watch in case",
-    "method": "gVXR projected the material meshes at 120 keV in a monochromatic parallel beam using 2 × 2 subrays per pixel, without added counting noise. Opposite views use parallel-beam symmetry.",
+    "method": "For each of 720 views, the renderer summed path lengths through the moving material meshes weighted by their attenuation coefficients at 120 keV. It averaged parallel-beam transmission over 4 × 4 subrays per pixel without added counting noise.",
+    "motion": "The hour and minute hands follow the gear train. The renderer averages the attenuation of the seconds hand and other fast parts over multiple positions per frame.",
     "beam_field_mm": 49.8,
     "pixels_per_side": 960,
     "display": "Negative log of transmission with smooth angle-dependent gain, local contrast and a blue scale."

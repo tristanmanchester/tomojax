@@ -37,7 +37,7 @@ A constant translation and a center offset can account for the same displacement
 
 ### Volume-render a reconstruction
 
-The rotating panel shows the watch in its case. Each half-degree step gives a new view through the watch. With a parallel beam, reversing the ray direction preserves the total attenuation, so the second half-turn uses the first half-turn with the detector columns reversed.
+The left panel shows 12 hours in 12 seconds. Each frame advances the [watch mechanism](../bench/phantoms/watch_mechanics.py) by one minute and turns the case by half a degree. The hands move between views, so the renderer computes all 720 projections separately. It averages the seconds hand over each minute to keep it from appearing frozen.
 
 [render_watch.py](render_watch.py) reproduces the separate scan behind the right panel. It simulates 600 views at 3 × 10⁴ photons per pixel and reconstructs a 768 × 768 × 164 grid of 38.5 µm voxels with 60 FISTA-TV iterations (`tv_weight=1e-5`). It saves the volume in `.artifacts/figures/watch/render-volume.npy` and renders a static view in [JAX](_volume_render.py). The [interactive figure](https://tomojax.dev/#calibre-115) uses a separate volume renderer with five [color scales](../images/calibre-115.json). All five views use the same reconstructed voxels.
 
