@@ -1,13 +1,16 @@
 """The mesh voxelizer gives each voxel its exact share of a closed mesh."""
 
+import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench" / "phantoms"))
-from mesh_voxels import occupancy
+from mesh_voxels import check_closed, occupancy, read_stl
 
 
 def _box(lo, hi):
@@ -37,6 +40,51 @@ def test_open_mesh_is_refused():
     bottomless = np.delete(_box([0.2] * 3, [1.4] * 3), 4, axis=0)  # half the base
     with pytest.raises(ValueError, match="not closed"):
         occupancy(bottomless, (2, 2, 2), (1.0,) * 3, (0.0,) * 3)
+
+
+@pytest.mark.slow
+def test_watch_head_exports_closed_disjoint_materials(tmp_path):
+    blender = shutil.which("blender")
+    if blender is None:
+        pytest.skip("Blender is optional benchmark software")
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "examples"))
+    import _watch
+
+    script = root / "bench/phantoms/watch_case_blender.py"
+    subprocess.run(
+        [
+            blender,
+            "-b",
+            "--factory-startup",
+            "--python-exit-code",
+            "1",
+            "-P",
+            script,
+            "--",
+            tmp_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    info = json.loads((tmp_path / "watch.json").read_text())
+    assert (tmp_path / "watch.blend").is_file()
+    assert set(info["materials"]) == set(_watch.present(tmp_path)) == set(_watch.MU)
+    low, high = info["height_mm"]
+    # Every vertical ray through the scan should see at most one material at a time.
+    total = np.zeros((110, 512, 512), np.float32)
+    for name, record in info["materials"].items():
+        triangles = read_stl(tmp_path / f"{name}.stl")
+        assert len(triangles) == record["triangles"] > 0
+        assert check_closed(triangles)["open_edges"] == 0, name
+        x, y, z = triangles.reshape(-1, 3).T
+        assert np.hypot(x, y).max() <= info["radius_mm"]
+        assert low <= z.min() <= z.max() <= high
+        total += occupancy(
+            triangles, total.shape, (0.1,) * 3, (-25.55, -25.55, -2.95), supersample=1
+        )
+    assert total.min() >= -1e-4
+    assert total.max() <= 1 + 1e-4
 
 
 def test_watch_truth_uses_physical_xyz_origin(monkeypatch):

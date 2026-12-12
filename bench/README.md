@@ -689,11 +689,10 @@ escape wheel and pallet lever with ruby stones; and a Glucydur balance with
 twelve gold timing screws, a 12.5-turn Nivarox hairspring, its collet, stud and
 regulator. Every pivot runs in a ruby jewel with an oil sink, and slotted steel
 screws hold the bridges to titanium posts. The plate and bridges are outlined by
-smooth unions of two-dimensional distance fields. Parts are closed meshes,
-fused per material with Blender's Manifold booleans, and every hole shares the
-vertices of the part that fills it, so materials never overlap: voxelized with
-every attenuation set to one, the movement reaches at most 1.00005 on a
-768 × 768 × 161 grid. The build takes about 40 s.
+smooth unions of two-dimensional distance fields. Blender's Manifold booleans
+fuse the parts of each material into a closed mesh. The exporter measures
+the radius and height range from the vertices, including protruding screws,
+and writes them to `watch.json`.
 
 ```bash
 # Blender 4.5 LTS from https://download.blender.org/release/Blender4.5/,
@@ -716,6 +715,34 @@ about 4 s on a 512 × 512 × 107 grid. On 48 nominal views, TomoJAX's Joseph
 projection of a 77 µm voxel truth differs from gVXR's line integrals by 0.099
 relative L2, least at zero detector offset, from the partial volume of thin
 steel and gold parts and from averaging transmission over each pixel.
+
+### Calibre 11.5 wristwatch
+
+[`watch_case_blender.py`](phantoms/watch_case_blender.py) fits the movement
+in a 36.4 mm case. The opening below the hands exposes the date corrector,
+escapement and balance. The moon disc has 59 teeth, two gold moons and a
+field of raised stars. The date and moon phase are fixed for the scan.
+
+The builder saves the individual parts in `watch.blend` before fusing the
+watch head into 14 material STLs for gVXR. Allow 52 mm across for the lugs.
+The [Cycles renderer](phantoms/watch_render_blender.py) adds the bracelet
+and surface finishes. These stay out of the scan.
+
+```bash
+blender=.artifacts/tools/blender/blender-4.5.14-linux-x64/blender
+out=.artifacts/calibre-115
+"$blender" -b --factory-startup --python-exit-code 1 \
+  -P bench/phantoms/watch_case_blender.py -- "$out/head"
+"$blender" -b --factory-startup --python-exit-code 1 \
+  -P bench/phantoms/watch_render_blender.py -- "$out/head" "$out/dial.png" dial 96
+"$blender" -b --factory-startup --python-exit-code 1 \
+  -P bench/phantoms/watch_render_blender.py -- "$out/head" "$out/Exploded.blend" exploded
+```
+
+Choose `dial`, `top`, `back`, `macro`, `movement`, `section` or `exploded`.
+A PNG captures the view and a `.blend` file keeps the camera, lights and
+editable parts. Play the exploded scene from frame 1 to separate the nine
+assemblies and put them back together. Frame 78 shows the full spread.
 
 ## Procedural documentation phantoms
 

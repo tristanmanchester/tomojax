@@ -40,6 +40,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -874,14 +875,20 @@ def main_plate() -> Obj:
         cylinder(5.05, 0.85, PLATE[1] + 0.1, BARREL),
         *[at(prism(h, -0.1, 0.86), BARREL) for h in openings],
     )
-    posts = [cylinder(0.55, PLATE[1] - 0.05, BRIDGES[0], q) for q in BARREL_POSTS + TRAIN_POSTS]
-    posts += [cylinder(0.40, PLATE[1] - 0.05, PALLET_BRIDGE[0], q) for q in PALLET_POSTS]
-    posts += [cylinder(0.55, PLATE[1] - 0.05, COCK[0], COCK_POST)]
+    # Extend the posts slightly into the bridges, so their titanium union
+    # crosses the joint instead of triangulating coincident end faces.
+    posts = [
+        cylinder(0.55, PLATE[1] - 0.05, BRIDGES[0] + 0.01, q) for q in BARREL_POSTS + TRAIN_POSTS
+    ]
+    posts += [cylinder(0.40, PLATE[1] - 0.05, PALLET_BRIDGE[0] + 0.01, q) for q in PALLET_POSTS]
+    posts += [cylinder(0.55, PLATE[1] - 0.05, COCK[0] + 0.01, COCK_POST)]
     # Casing ring: the plate's rim carried up to the bridges, with round windows.
     wall = lathe(
         [
             (13.55, PLATE[1] - 0.05),
-            (RADIUS, PLATE[1] - 0.05),
+            (RADIUS - 0.005, PLATE[1] - 0.05),
+            (RADIUS - 0.005, PLATE[1]),
+            (RADIUS, PLATE[1] + 0.005),
             (RADIUS, BRIDGES[1]),
             (13.55, BRIDGES[1]),
         ]
@@ -1048,16 +1055,17 @@ def bridges(plate: Obj) -> dict[str, Obj]:
         clearance=0.50,
     )
     part("balance cap jewel", "ruby", cylinder(0.45, COCK[0] + 0.38, COCK[0] + 0.50, BALANCE))
+    # Clearance holes are wider in the bridges than in the tapped posts.
     for k, q in enumerate(BARREL_POSTS + TRAIN_POSTS):
         bridge = made["barrel"] if k < len(BARREL_POSTS) else made["train"]
-        cut(bridge, cylinder(0.31, BRIDGES[0] - 0.1, BRIDGES[1] + 0.1, q))
+        cut(bridge, cylinder(0.32, BRIDGES[0] - 0.1, BRIDGES[1] + 0.1, q))
         cut(plate, cylinder(0.31, BRIDGES[0] - 0.8, BRIDGES[0] + 0.1, q))
         screw(f"bridge screw {k}", q, BRIDGES[1], 0.52, 0.30, 1.9, slot=0.4 + 0.7 * k)
     for k, q in enumerate(PALLET_POSTS):
-        cut(made["pallet"], cylinder(0.21, PALLET_BRIDGE[0] - 0.1, PALLET_BRIDGE[1] + 0.1, q))
+        cut(made["pallet"], cylinder(0.22, PALLET_BRIDGE[0] - 0.1, PALLET_BRIDGE[1] + 0.1, q))
         cut(plate, cylinder(0.21, PALLET_BRIDGE[0] - 0.7, PALLET_BRIDGE[0] + 0.1, q))
         screw(f"pallet bridge screw {k}", q, PALLET_BRIDGE[1], 0.30, 0.18, 0.9, slot=1.0 + k)
-    cut(made["cock"], cylinder(0.31, COCK[0] - 0.1, COCK[1] + 0.1, COCK_POST))
+    cut(made["cock"], cylinder(0.32, COCK[0] - 0.1, COCK[1] + 0.1, COCK_POST))
     cut(plate, cylinder(0.31, COCK[0] - 0.9, COCK[0] + 0.1, COCK_POST))
     screw("cock screw", COCK_POST, COCK[1], 0.55, 0.30, 1.6, slot=2.2)
     return made
@@ -1075,7 +1083,7 @@ def barrel() -> None:
     )
     teeth = at(prism(watch_teeth(84, 0.12), 3.05, 3.50), b, mesh_angle(b, CENTER))
     fuse("barrel drum", [drum, cut(as_object("barrel teeth", teeth), cylinder(4.60, 2.9, 3.6, b))])
-    part("barrel lid", "brass", tube(0.70, 4.55, 3.20, 3.42, b))
+    part("barrel lid", "brass", tube(0.70, 4.56, 3.20, 3.42, b))
     # Coils packed on the arbor and against the wall, spread between: part wound.
     turns = np.linspace(0, 16, 16 * 200)
     pitch = 0.112 + 0.273 * np.exp(-(((turns - 6.5) / 2.6) ** 2))
@@ -1377,8 +1385,6 @@ def build() -> dict[str, Any]:
         "units": "mm",
         "axis": "z",
         "levels_mm": LEVELS,
-        "radius_mm": RADIUS,
-        "height_mm": [0.0, 5.98],
         "positions_mm": {k: [float(x) for x in q] for k, q in named.items()},
     }
 
@@ -1387,11 +1393,25 @@ def export(out: Path, description: dict[str, Any]) -> None:
     """Fuse each material's parts and write ``MATERIAL.stl`` and ``watch.json`` to ``out``."""
     out.mkdir(parents=True, exist_ok=True)
     description["materials"] = {}
+    radius, low, high = 0.0, math.inf, -math.inf
     for material, objs in PARTS.items():
         alive = [o for o in objs if o.name in bpy.data.objects]
         if not alive:
             continue
         merged = fuse(material, alive)
+        # Boolean intersections can round to the same float32 point. Weld
+        # them before STL triangulation so they don't leave zero-length edges.
+        bm = bmesh.new()
+        bm.from_mesh(merged.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-6)
+        bm.to_mesh(merged.data)
+        bm.free()
+        # The lugs, screws and post bosses can project past the nominal case.
+        vertices = np.empty((len(merged.data.vertices), 3), np.float32)
+        merged.data.vertices.foreach_get("co", vertices.ravel())
+        x, y, z = vertices.astype(float).T
+        radius = max(radius, float(np.hypot(x, y).max()))
+        low, high = min(low, float(z.min())), max(high, float(z.max()))
         for o in bpy.context.scene.objects:
             o.select_set(False)
         merged.select_set(True)
@@ -1405,6 +1425,7 @@ def export(out: Path, description: dict[str, Any]) -> None:
         tris = sum(len(poly.vertices) - 2 for poly in merged.data.polygons)
         description["materials"][material] = {"parts": len(alive), "triangles": tris}
         print(f"{material}: {len(alive)} parts, {tris} triangles")
+    description.update(radius_mm=radius, height_mm=[low, high])
     (out / "watch.json").write_text(json.dumps(description, indent=2))
 
 
