@@ -1,21 +1,26 @@
 # Formal checks
 
-Run `just formal-check` from the repository root with the usual TomoJAX
-development environment, g++ and [Elan](https://github.com/leanprover/elan)
-installed. The first run downloads the pinned Lean toolchain, Mathlib and
-its compiled dependencies. uv supplies Z3 in a temporary environment.
-The checks run on CPU. No scan files or GPU are required.
+Run `just formal-check` to check all six cases and compare the models with
+production operators on CPU. Install the locked development dependencies
+with `just setup`, plus g++ and [Elan](https://github.com/leanprover/elan).
+The first Lean run downloads the pinned toolchain and Mathlib dependencies.
 
-For a shorter loop, `just lean-check` builds the proofs and `just z3-check`
-runs the symbolic tests and counterexamples. After adding Mathlib imports,
-`just lean-cache` fetches their compiled dependencies. The combined command
-also runs numerical comparisons with the production operators.
+* `just z3-check` runs the symbolic tests and counterexamples. Standard pytest
+  discovery includes these in `just test`, the merge gate and the CI shards.
+* `just lean-check` runs in `just merge-gate` and a dedicated CI job. The job
+  caches the toolchain and dependencies and rebuilds TomoJAX's proofs.
+  Run `just lean-cache` after adding Mathlib imports to fetch compiled modules.
 
 ## Lean proofs
 
 [The root module](TomoJAX.lean) checks the axioms used transitively by the
 results. It permits only propositional extensionality, classical choice and
 quotient soundness. A proof placeholder or a new axiom fails the build.
+
+[The check driver](../tools/check_lean.py) then changes one formula per
+module in temporary copies. Lean must reject a reversed linear interpolation
+weight, a sign error in the spline response and a doubled TV dual step.
+If a formula moves or changes, update its mutation with the proof.
 
 * [Joseph projection](TomoJAX/Projector.lean) — `Projector.clipped` proves
   the inner-product identity over the reals for finite rays and voxels.
@@ -47,13 +52,13 @@ quotient soundness. A proof placeholder or a new axiom fails the build.
 
 ## Z3 checks
 
-* [Cone FP32 floor](../tests/formal_cuda.py) — the test reads the constants
+* [Cone FP32 floor](../tests/test_formal_cuda.py) — the test reads the constants
   and checks the instruction sequence in `floor_split`. For every binary32
   input with |x| < 2²², Z3 checks both floor outputs and signed subtraction
   overflow under the specified rounding modes. The two signs of zero are
   numerically equal. Replacing downward rounding with nearest exposes a
   counterexample.
-* [Gather clipping](../tests/formal_cuda.py) — the search may start anywhere
+* [Gather clipping](../tests/test_formal_cuda.py) — the search may start anywhere
   inside its inclusive index bounds. Given finite monotone rounded coordinates,
   the loop invariants and decreasing distances establish termination at the
   required crossing, including plateaus. The interval checks cover both signs,
@@ -61,7 +66,7 @@ quotient soundness. A proof placeholder or a new axiom fails the build.
   estimate can skip row 9. The test replays the solver's witness against
   `clip_coordinate` in the production header. The outer inverse-coordinate
   bounding box and its roundoff margins remain separate assumptions.
-* [Cone slab ring](../tests/formal_slabs.py) — the integer checks cover
+* [Cone slab ring](../tests/test_formal_slabs.py) — the integer checks cover
   window widening, row completion, live-slot separation and wraparound.
   They assume valid geometric windows and the planner's capacity rule.
   The production planner and sweep also run on all 2,000 ordered triples

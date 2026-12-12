@@ -1,4 +1,4 @@
-"""Symbolic CUDA checks, run explicitly by just formal-check."""
+"""Symbolic checks for the cone floor and Joseph clipping kernels."""
 
 from pathlib import Path
 import re

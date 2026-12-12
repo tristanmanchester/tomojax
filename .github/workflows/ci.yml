@@ -1,9 +1,8 @@
 name: CI
 
-# The local CPU gate and the Diamond CUDA gate run before each push. Here the CPU gate runs on
-# pull requests to main and on demand (`gh workflow run CI`): the static checks and smoke
-# workflows in product-spine, and the CPU tests of `just ci` split among the matrix jobs. The
-# release workflow publishes artifacts from a successful full run on the release commit.
+# The local CPU gate and the Diamond CUDA gate run before each push.
+# CI runs the Lean proofs once and splits the CPU tests, including Z3, across the matrix.
+# Release publishes artifacts from a successful full run on the release commit.
 # The alignment fits marked `slow` run only in `just test-cuda`.
 on:
   pull_request:
@@ -89,6 +88,34 @@ jobs:
           uv run --no-sync python bench/compare_projectors.py --libraries tomojax --sizes 32 --views 30 --repeats 1
           uv run --no-sync python bench/reconstruction_benchmark.py --sizes 32 --views 60 --repeats 1
           uv run --no-sync python bench/workflow_benchmark.py --sizes 16 --geometries parallel --methods fista spdhg --repeats 1
+
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Elan
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o elan.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum --check
+          tar xzf elan.tar.gz elan-init
+          ./elan-init -y --no-modify-path --default-toolchain none
+
+      # Only dependencies are restored. Recheck the project's own proofs on every run.
+      - name: Cache Lean and Mathlib
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.elan/toolchains
+            formal/.lake/packages
+          key: lean-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}
+
+      - name: Check proofs and mutations
+        run: python3 tools/check_lean.py
 
   # Each CPU test belongs to one shard by its node ID.
   tests:

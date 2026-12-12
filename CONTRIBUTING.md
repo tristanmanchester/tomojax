@@ -12,6 +12,8 @@ With Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation
 
 The script installs the locked development dependencies with `cuda12` when `nvidia-smi` succeeds on Linux and with `cpu` otherwise. Use `--cpu` or `--cuda` to select an extra explicitly, and `--dry-run` to preview the setup.
 
+The development environment includes Z3. Install g++ for the host CUDA tests and [Elan](https://github.com/leanprover/elan) for the Lean checks in the merge gate. The first `just lean-check` downloads the pinned toolchain and Mathlib dependencies.
+
 In T3 Code, add a project script with `./tools/worktree_setup.sh` as its command and enable `runOnWorktreeCreate` to run it when T3 creates a worktree.
 
 The setup script and just recipes honor `TMPDIR`. By default, they use a per-user directory on `$SCRATCH` or a mounted Linux filesystem labeled `scratch` for large build and test files. Without writable scratch they use `$HOME/.cache/tomojax-tmp`. Cargo builds into this checkout's `studio/target/` by default.
@@ -25,7 +27,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | Command | Purpose |
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
-| `just merge-gate` | Local CPU merge gate: lockfile sync, ratchets, wire drift, docs, `ci-tests` (`not gpu and not slow`), and software-rendered Studio screenshots |
+| `just merge-gate` | Local CPU merge gate with lockfile sync, ratchets, wire drift, docs, Lean proofs and mutations, `ci-tests` (`not gpu and not slow`), and software-rendered Studio screenshots |
 | `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
 | `just formal-check` | [Lean proofs, Z3 checks and CPU comparisons](formal/README.md) for projection, alignment, SPDHG and slab scheduling |
 | `just surface-check` | Read-only format, lint, and public-import checks, CLI and accelerator smoke checks, and surface tests excluding `numerical` and `gpu` (omits `ty`, `lint-imports`, and unconditional architecture tests) |

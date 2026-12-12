@@ -1,4 +1,4 @@
-"""Shared symbolic assertions for just formal-check."""
+"""Shared symbolic assertions for CUDA and slab tests."""
 
 import z3 as z
 

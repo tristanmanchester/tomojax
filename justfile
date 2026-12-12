@@ -40,19 +40,15 @@ imports:
 test:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q -m "not gpu" {{parallel}}
 
-# Optional verification dependencies stay outside the normal Python suite.
-[working-directory: 'formal']
 lean-cache:
-    PATH="$PATH:$HOME/.elan/bin" lake exe cache get $(sed -n 's/^import \(Mathlib\..*\)/\1/p' TomoJAX/*.lean | sort -u)
+    python3 tools/check_lean.py --cache
 
-[working-directory: 'formal']
 lean-check:
-    test -d .lake/packages/mathlib/.lake/build/lib/lean/Mathlib || just lean-cache
-    PATH="$PATH:$HOME/.elan/bin" lake build
+    python3 tools/check_lean.py
 
 z3-check:
     command -v g++ >/dev/null
-    JAX_PLATFORMS=cpu uv run --no-sync --with z3-solver==4.15.4.0 pytest -q tests/formal_cuda.py tests/formal_slabs.py
+    JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_formal_cuda.py tests/test_formal_slabs.py
 
 formal-check: lean-check z3-check
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q -m "not gpu" \
@@ -189,12 +185,13 @@ merge-gate:
 
 [private]
 merge-sync-cpu:
+    command -v g++ >/dev/null
     uv sync --locked --extra cpu --dev
     just merge-checks-cpu
 
 [private]
 [parallel]
-merge-checks-cpu: merge-static-cpu ci-cpu merge-studio-cpu
+merge-checks-cpu: merge-static-cpu ci-cpu merge-studio-cpu lean-check
 
 [private]
 merge-static-cpu: fast-check-cpu docstrings docs
