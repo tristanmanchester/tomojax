@@ -34,9 +34,20 @@ ordering, physical metadata, and deterministic simulation.
 Numerical tests check independent analytic or dense references, forward/adjoint
 consistency, physical geometry, interpolation boundaries, gradients, iterative
 convergence, active alignment parameters, bordered solves, and geometry replay. GPU tests compare
-real CUDA implementations with their references. `test_properties.py` checks the exact transpose,
-file round trips and the automatic method choice on geometries Hypothesis draws, and
-`test_surface_parity.py` runs one scenario table through `tj.*`, the CLI, `tomojax serve` and MCP. Benchmarks are described separately in [bench/README.md](../bench/README.md).
+real CUDA implementations with their references. See [benchmarks](../bench/README.md)
+for performance comparisons.
+
+Hypothesis generates geometries, subgrids and sequences of scan edits in
+`test_properties.py`. The scan model tracks the original views and pixel centers
+through each edit and save. In `test_checkpoint.py` and `test_export_resume.py`,
+generated retries check which work survives interruption and whether the final
+volume matches an uninterrupted run. Hypothesis prints a reduced failing example
+that you can keep as an `@example` regression.
+
+`test_gui_worker.py` pauses a worker to try every ordering of two plane requests
+and a handle close, on shared and separate display channels. `test_surface_parity.py`
+runs the same requests through Python, the CLI, `tomojax serve` and MCP, then
+compares the saved results or the parameter each interface rejected.
 
 The source and installed-wheel smoke checks exercise the same CLI path:
 `simulate`, `reconstruct`, and `inspect --preview-dir` (verifying the three

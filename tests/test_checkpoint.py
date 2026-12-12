@@ -13,6 +13,7 @@ import textwrap
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
+from hypothesis import example, given, settings, strategies as st
 import numpy as np
 import pytest
 
@@ -128,31 +129,62 @@ SOLVES = [
 ]
 
 
-def test_a_cancel_saves_the_state_and_names_the_checkpoint(tmp_path: Path) -> None:
+@settings(max_examples=10, derandomize=True, deadline=None)
+@example(steps=[(1, "input"), (2, "settings"), (1, "same")])
+@given(
+    steps=st.lists(
+        st.tuples(st.integers(1, 2), st.sampled_from(["input", "settings", "same"])),
+        min_size=1,
+        max_size=4,
+    )
+)
+def test_cancel_retry_and_refuse_changed_runs(tmp_path_factory, steps):
+    """A rejected retry must leave the last good iterate available for the next attempt."""
     scan = _scan()
-    whole = tj.reconstruct(scan, "sirt", iterations=200).volume
-    stop = progress.Control()
-    advances = [0]
+    changed = tj.Scan(np.asarray(scan.projections) * 2, scan.geometry)
+    path = tmp_path_factory.mktemp("checkpoint") / "run"
+    iterations = 12
+    whole = tj.reconstruct(scan, "sirt", iterations=iterations)
+    saved = 0
 
-    def cancel_after_three(event: progress.Event) -> None:
-        if isinstance(event, progress.Advanced):
-            advances[0] += 1
-            if advances[0] == 3:
-                stop.cancel()  # the default schedule has not saved yet: the cancel saves
+    def interrupt(target):
+        control = progress.Control()
+        reports = []
 
-    with (
-        progress.watch(cancel_after_three, control=stop),
-        pytest.raises(Canceled, match="canceled after saving its state") as stopped,
-    ):
-        tj.reconstruct(scan, "sirt", iterations=200, checkpoint=tmp_path / "run")
-    assert stopped.value.checkpoint == str(tmp_path / "run")
-    report = tj.inspect(tmp_path / "run")["checkpoint"]
-    assert report is not None
-    assert report["run"]["method"] == "sirt"  # type: ignore[index]
-    assert report["saved"] is not None
-    resumed = tj.reconstruct(scan, "sirt", iterations=200, checkpoint=tmp_path / "run")
-    np.testing.assert_array_equal(resumed.volume, whole)
-    assert not (tmp_path / "run").exists()
+        def observe(event):
+            if isinstance(event, progress.Advanced):
+                reports.append(event.done)
+                if event.done >= target:
+                    control.cancel()
+
+        with (
+            progress.watch(observe, control=control),
+            pytest.raises(Canceled, match="canceled after saving its state") as stopped,
+        ):
+            tj.reconstruct(scan, "sirt", iterations=iterations, checkpoint=path)
+        assert stopped.value.checkpoint == str(path)
+        assert reports[0] == (saved or 1) and reports[-1] == target
+        report = tj.inspect(path)["checkpoint"]
+        assert report["run"]["method"] == "sirt" and report["saved"] is not None
+
+    for updates, change in steps:
+        # A fresh dispatch takes two single updates before adapting its chunk size.
+        interrupt(saved + updates)
+        saved += updates
+        if change != "same":
+            source = changed if change == "input" else scan
+            budget = iterations + 1 if change == "settings" else iterations
+            with pytest.raises(InvalidParameter, match=f"another run.*{change}") as error:
+                tj.reconstruct(source, "sirt", iterations=budget, checkpoint=path)
+            assert error.value.path == "checkpoint"
+
+    resumed, first = _first_report(
+        lambda: tj.reconstruct(scan, "sirt", iterations=iterations, checkpoint=path)
+    )
+    assert first == saved
+    np.testing.assert_array_equal(resumed.volume, whole.volume)
+    assert resumed.info["effective_iterations"] == whole.info["effective_iterations"]
+    assert not path.exists()
 
 
 @pytest.mark.usefixtures("every_boundary")

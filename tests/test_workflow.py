@@ -157,14 +157,6 @@ def test_nonnegative_is_honored(method: str) -> None:
     assert free.min() < -0.1 and bounded.min() >= 0.0
 
 
-def test_reconstruct_on_another_grid() -> None:
-    geometry = _geometries(16)["parallel"]
-    scan = tj.Scan(np.asarray(tj.project(geometry, _phantom(16))), geometry)
-    region = tj.Grid(8, 8, 16, 1.0, 1.0, 1.0)
-    recon = tj.reconstruct(scan, grid=region)
-    assert np.asarray(recon.volume).shape == (16, 8, 8) and recon.grid == region
-
-
 @pytest.mark.parametrize("kind", ["parallel", "lamino", "cone"])
 def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path: Path) -> None:
     geometry = _geometries(8)[kind]

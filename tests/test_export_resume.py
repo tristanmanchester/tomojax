@@ -13,11 +13,14 @@ import sys
 import time
 from unittest.mock import patch
 
+from hypothesis import example, given, settings, strategies as st
 import numpy as np
 import pytest
 import tifffile
 
 import tomojax as tj
+from tomojax import progress
+from tomojax.io._export_data import Selection  # check-public-imports: allow-private
 
 
 def pixels():
@@ -35,7 +38,6 @@ def writer(root, name, axis, stop, change):
         _export_formats as formats,
         _export_resume as resume,
     )
-    from tomojax.io._export_data import Selection  # check-public-imports: allow-private
 
     path = root / name
     journal = root / f".{name}.partial" / "journal.json"
@@ -179,6 +181,82 @@ def test_stale_or_unidentified_source_starts_again(tmp_path, change):
     assert reads[-35:] == [[i, i + 1] for i in range(35)]
 
 
+def interrupt_export(output, item, axis):
+    control = progress.Control()
+
+    def cancel(event):
+        if isinstance(event, progress.Advanced) and event.done == 2:
+            control.cancel()
+
+    record = output.with_suffix(".raw.json")
+    before = output.read_bytes(), record.read_bytes()
+    with progress.watch(cancel, control=control), pytest.raises(progress.Canceled):
+        tj.export(output, item, axis=axis)
+    assert (output.read_bytes(), record.read_bytes()) == before
+
+
+@settings(max_examples=16, derandomize=True, deadline=None)
+@example(steps=["interrupt", "publish", "axis", "interrupt", "source", "interrupt"])
+@given(steps=st.lists(st.sampled_from(["interrupt", "publish", "source", "axis"]), max_size=6))
+def test_export_retries_publish_one_complete_generation(tmp_path_factory, steps):
+    root = tmp_path_factory.mktemp("transactions")
+    source(root)
+    native = root / "source.nxs"
+    output = root / "volume.raw"
+    record = root / "volume.raw.json"
+    journal = root / ".volume.raw.partial" / "journal.json"
+    values = pixels()
+    axis = "z"
+    committed = 0
+    partial_axis = None
+    reads = []
+    read = Selection.read
+
+    def observe(selection, start, end):
+        reads.append(start)
+        return read(selection, start, end)
+
+    # One-plane blocks make each interrupt a known boundary. Each retry opens
+    # the file again, so stale handles cannot stand in for source identity.
+    with (
+        patch.object(Selection, "block_depth", property(lambda _: 1)),
+        patch.object(Selection, "read", observe),
+    ):
+        for step in ["publish", "interrupt", *steps, "publish"]:
+            if step == "source":
+                values = values + 1000
+                replacement = root / "replacement.nxs"
+                tj.save(replacement, replace(tj.load_reconstruction(native), volume=values))
+                replacement.replace(native)
+                committed = 0
+                continue
+            if step == "axis":
+                axis = "x" if axis == "z" else "z"
+                continue
+            if axis != partial_axis:
+                committed = 0
+            reads.clear()
+            item = tj.load_reconstruction(native)
+            if step == "interrupt":
+                interrupt_export(output, item, axis)
+                assert reads == [committed, committed + 1]
+                partial_axis = axis
+                committed += 2
+                assert json.loads(journal.read_bytes())["planes"] == committed
+            else:
+                tj.export(output, item, axis=axis)
+                assert reads == list(range(committed, len(values)))
+                committed = 0
+                assert not journal.parent.exists()
+                expected = values if axis == "z" else values.transpose(2, 0, 1)
+                metadata = json.loads(record.read_bytes())
+                assert metadata["arrays"]["volume"]["shape"] == list(expected.shape)
+                assert metadata["export"]["selection"]["axes"] == list(
+                    "zyx" if axis == "z" else "xzy"
+                )
+                np.testing.assert_array_equal(np.fromfile(output, "<f4"), expected.ravel())
+
+
 def test_loaded_volume_identifies_the_mapped_view_without_procfs(tmp_path, monkeypatch):
     import h5py
 
@@ -243,7 +321,6 @@ def test_disk_full_reports_partial_payload_before_cleanup(tmp_path, monkeypatch)
 
 def gated_worker(root):
     from tomojax.cli.main import main
-    from tomojax.io._export_data import Selection  # check-public-imports: allow-private
     from tomojax.io._export_resume import Journal  # check-public-imports: allow-private
 
     save = Journal.advanced

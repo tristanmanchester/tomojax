@@ -41,6 +41,35 @@ class Scenario:
     refused: str | None = None
 
 
+def reconstruction_scenarios():
+    """The public option contract, independent of the parser and solver dataclasses."""
+    iterative = {"cgls", "sirt", "mlem", "fista", "spdhg"}
+    settings = {
+        "iterations": (3, iterative),
+        "nonnegative": (True, {"sirt", "fista", "spdhg"}),
+        "tv_weight": (0.01, {"fista", "spdhg"}),
+        "seed": (7, {"spdhg"}),
+        "warm_start": (True, iterative),
+    }
+    for method in ["auto", "fbp", "fourier", *sorted(iterative)]:
+        base = {} if method == "auto" else {"method": method}
+        accepted = dict(base)
+        for key, (value, methods) in settings.items():
+            if method in methods:
+                accepted[key] = value
+            else:
+                yield Scenario(
+                    f"{method} refuses {key}",
+                    "reconstruct",
+                    "parallel.nxs",
+                    {**base, key: value},
+                    key,
+                )
+        if method in {"sirt", "cgls"}:
+            accepted["warm_start"] = False
+        yield Scenario(f"{method} options", "reconstruct", "parallel.nxs", accepted)
+
+
 SCENARIOS = [
     Scenario("simulate", "simulate", None, {"phantom": "sphere", "size": 10, "n_views": 12}),
     Scenario(
@@ -50,31 +79,11 @@ SCENARIOS = [
         {"phantom": "random_shapes", "size": 8, "n_views": 10, "geometry": "lamino", "tilt": 25.0},
     ),
     # Defaults: a well-sampled axial scan takes Fourier inversion, a short cone arc CGLS.
-    Scenario("reconstruct by default", "reconstruct", "parallel.nxs"),
+    *reconstruction_scenarios(),
     Scenario("reconstruct a short cone arc", "reconstruct", "cone-arc.nxs"),
-    Scenario(
-        "reconstruct with cgls", "reconstruct", "parallel.nxs", {"method": "cgls", "iterations": 3}
-    ),
     Scenario("fit the center", "align", "parallel.nxs", {"method": "opposite-views"}),
     Scenario("correct raw frames", "correct", "raw.nxs"),
     Scenario("inspect", "inspect", "parallel.nxs"),
-    Scenario(
-        "auto takes no options", "reconstruct", "parallel.nxs", {"iterations": 3}, "iterations"
-    ),
-    Scenario(
-        "fbp takes no iterations",
-        "reconstruct",
-        "parallel.nxs",
-        {"method": "fbp", "iterations": 3},
-        "iterations",
-    ),
-    Scenario(
-        "cgls takes no tv_weight",
-        "reconstruct",
-        "parallel.nxs",
-        {"method": "cgls", "tv_weight": 0.1},
-        "tv_weight",
-    ),
     Scenario("an unknown fit", "align", "parallel.nxs", {"fit": "bogus"}, "fit"),
     Scenario(
         "opposite views of a tilted axis",
@@ -136,8 +145,21 @@ def command_line(scenario: Scenario, inputs: Path, output: Path, capsys) -> obje
     if scenario.source is not None:
         argv.append(str(inputs / scenario.source))
     argv += ["--json"] if scenario.operation == "inspect" else ["-o", str(output)]
+    if (
+        scenario.operation == "reconstruct"
+        and scenario.refused is None
+        and "iterations" in scenario.options
+    ):
+        # CLI flags must win over the file, including an explicit false.
+        config = output.with_suffix(".toml")
+        config.write_text("iterations = 1\nwarm_start = true\n")
+        argv += ["--config", str(config)]
     for key, value in scenario.options.items():
-        argv += [f"--{key.replace('_', '-')}", str(value)]
+        name = key.replace("_", "-")
+        if isinstance(value, bool):
+            argv.append(f"--{name}" if value else f"--no-{name}")
+        else:
+            argv += [f"--{name}", str(value)]
     try:
         status = cli([*argv, "--progress", "none"])
     except SystemExit as exit_:  # argparse refuses before the command runs
@@ -314,6 +336,8 @@ def read(scenario: Scenario, path: Path) -> dict[str, Any]:
         return {
             "volume": np.asarray(recon.volume),
             "method": recon.method,
+            "config": recon.info["config"],
+            "warm_start": recon.info.get("warm_start"),
             "automatic": recon.info.get("automatic", {}).get("method"),
             "grid": recon.grid,
         }
@@ -378,6 +402,15 @@ def test_every_surface_agrees(scenario, inputs, worker, agent, tmp_path, capsys)
     if scenario.operation == "inspect":
         outcomes = {surface: _inspection(report) for surface, report in outcomes.items()}
     expected = outcomes.pop("python")
+    if scenario.operation == "reconstruct":
+        assert expected["method"] == scenario.options.get("method", expected["automatic"])
+        if "warm_start" in scenario.options:
+            assert expected["warm_start"] == scenario.options["warm_start"]
+        for key in ("iterations", "tv_weight", "seed"):
+            if key in scenario.options:
+                assert expected["config"][key] == scenario.options[key]
+        if scenario.options.get("nonnegative"):
+            assert expected["config"]["lower_bound"] == 0
     for surface, outcome in outcomes.items():
         assert not isinstance(outcome, Refused), f"{surface} refused {scenario.name}: {outcome}"
         assert_same(outcome, expected, surface)

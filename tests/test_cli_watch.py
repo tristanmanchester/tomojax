@@ -12,6 +12,8 @@ from tomojax import progress
 from tomojax.cli.main import main
 from tomojax.wire.arrays import Axis, Uniform
 
+from ._helpers import asymmetric_scan
+
 pytestmark = pytest.mark.surface
 
 
@@ -47,12 +49,6 @@ def test_planes_get_square_physical_pixels_and_sinograms_keep_their_samples(imag
     assert images.display_shape((64, 32), plane, 2048) == (256, 64)
 
 
-def test_an_image_creates_its_folder(tmp_path, images):
-    path = tmp_path / "previews" / "band.png"
-    images.save_png(images.Image.new("L", (4, 4)), path)
-    assert path.exists()
-
-
 def test_shared_limits_and_non_finite_values(images):
     bright, dim = np.full((4, 4), 10.0), np.full((4, 4), 1.0)
     low, high = images.limits(bright, dim)
@@ -69,12 +65,25 @@ def scan(tmp_path_factory):
 
 
 @pytest.mark.parametrize("method", ["cgls", "fista"])
-def test_a_reconstruction_writes_its_central_planes(tmp_path, scan, method):
-    watch = tmp_path / "watch"
-    argv = ["reconstruct", str(scan), "-o", str(tmp_path / "r.nxs"), "--method", method]
+def test_a_reconstruction_writes_its_central_planes(tmp_path, method):
+    from PIL import Image
+
+    import tomojax as tj
+
+    source, output = tmp_path / "input.nxs", tmp_path / "result.nxs"
+    tj.save(source, asymmetric_scan())
+    watch = tmp_path / "previews" / "watch"
+    argv = ["reconstruct", str(source), "-o", str(output), "--method", method]
     assert main([*argv, "--iterations", "6", "--watch-dir", str(watch)]) == 0
-    names = sorted(p.name for p in watch.iterdir())
-    assert names == ["slice_x.png", "slice_y.png", "slice_z.png"]
+    assert sorted(p.name for p in watch.iterdir()) == ["slice_x.png", "slice_y.png", "slice_z.png"]
+    volume = np.asarray(tj.load_reconstruction(output).volume)
+    for dim, axis in enumerate("zyx"):
+        with Image.open(watch / f"slice_{axis}.png") as image:
+            # The 256-pixel square sits below the caption, left aligned. Sample voxel centers.
+            shown = np.asarray(image)[-256:, :256][8::16, 8::16]
+        expected = np.take(volume, 8, axis=dim)
+        # Contrast clipping and bilinear enlargement leave correlations above 0.99 here.
+        assert shown.std() > 0 and np.corrcoef(shown.ravel(), expected.ravel())[0, 1] > 0.97, axis
 
 
 def test_the_watched_volume_is_bit_identical(tmp_path, scan):

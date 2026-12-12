@@ -19,6 +19,8 @@ import pytest
 import tomojax as tj
 from tomojax.geometry import grid_volume_origin
 
+from ._helpers import asymmetric_scan
+
 pytestmark = pytest.mark.numerical
 
 # Each example compiles its own projector, so a few cover the space at CPU-gate cost.
@@ -29,6 +31,28 @@ EXAMPLES = settings(max_examples=16, deadline=None, derandomize=True, database=N
 # matched pair's residual stayed below 2e-8, and a transpose a tenth of a pixel off
 # scores 2e-3.
 TRANSPOSE_TOLERANCE = 1e-6
+
+
+@pytest.fixture(scope="module", params=["fbp", "auto"])
+def full_reconstruction(request):
+    scan = asymmetric_scan()
+    # Forty evenly spaced directions over a half turn select Fourier inversion.
+    reference = "fourier" if request.param == "auto" else "fbp"
+    return scan, request.param, tj.reconstruct(scan, reference)
+
+
+@settings(EXAMPLES, max_examples=24)
+@given(x=st.integers(0, 8), y=st.integers(0, 9), z=st.integers(0, 6))
+def test_grid_at_voxel_boundaries_matches_the_full_reconstruction(full_reconstruction, x, y, z):
+    # These direct methods evaluate the same filtered rays on either grid. Keep the
+    # subvolume shape fixed so all offsets reuse the same compiled program.
+    scan, method, full = full_reconstruction
+    origin = np.add(grid_volume_origin(full.grid), (x, y, z))
+    grid = tj.Grid(8, 7, 10, 1, 1, 1, vol_origin=tuple(origin))
+    part = tj.reconstruct(scan, method, grid=grid)
+    assert part.method == full.method and part.grid == grid
+    expected = full.volume[z : z + 10, y : y + 7, x : x + 8]
+    np.testing.assert_allclose(part.volume, expected, rtol=1e-5, atol=1e-6)
 
 
 def quantities(low, high):
@@ -203,6 +227,69 @@ def assert_same_geometry(actual, expected):
         elif field.name != "tilt_about" or expected.tilt != 0:  # an untilted axis has no plane
             assert value == wanted, field.name
     assert grid_volume_origin(actual.grid) == grid_volume_origin(expected.grid)
+
+
+@settings(EXAMPLES, max_examples=24)
+@given(
+    steps=st.permutations(("select", "pose", "crop", "bin", "reopen", "clear", "select")),
+    start=st.integers(0, 1),
+    factor=st.integers(2, 3),
+)
+def test_scan_edits_keep_pixels_and_acquisition_coordinates(tmp_path_factory, steps, start, factor):
+    folder = tmp_path_factory.mktemp("edit")
+    grid = tj.Grid(5, 6, 7, 1, 1, 1)
+    detector = tj.Detector(11, 9, 0.5, 0.75, (0.125, -0.25))
+    angles = np.arange(9) * 17.0
+    times = np.arange(9) ** 2 + 0.5
+    pixels = np.arange(9 * 9 * 11, dtype=np.float32).reshape(9, 9, 11)
+    scan = tj.Scan(pixels.copy(), tj.ParallelGeometry(grid, detector, angles), view_positions=times)
+
+    # Track original acquisition IDs and individual pixel centers. The mean of
+    # surviving centers gives the detector position even when binning drops an edge.
+    views = np.arange(9)
+    poses = None
+    u = (np.arange(11) - 5) * 0.5 + 0.125
+    v = (np.arange(9) - 4) * 0.75 - 0.25
+    pitch = np.array([0.5, 0.75])
+    history = []
+    for i, step in enumerate([*steps, "reopen"]):
+        if step == "select":
+            keep = np.arange(start, len(views), 2)
+            scan = scan.selected(keep)
+            views, pixels = views[keep], pixels[keep]
+            history.append(("selected", {"views": keep.tolist()}))
+        elif step == "crop":
+            rows, cols = slice(start, len(v) - 1), slice(1, len(u) - start)
+            scan = scan.cropped(rows, cols)
+            pixels, v, u = pixels[:, rows, cols], v[rows], u[cols]
+            history.append(("cropped", {"rows": [rows.start, rows.stop], "cols": [1, cols.stop]}))
+        elif step == "bin":
+            scan = scan.binned(factor)
+            nv, nu = len(v) // factor, len(u) // factor
+            blocks = pixels[:, : nv * factor, : nu * factor]
+            pixels = blocks.reshape(len(views), nv, factor, nu, factor).mean(axis=(2, 4))
+            v = v[: nv * factor].reshape(nv, factor).mean(1)
+            u = u[: nu * factor].reshape(nu, factor).mean(1)
+            pitch *= factor
+            history.append(("binned", {"binning": factor}))
+        elif step in ("pose", "clear"):
+            poses = np.arange(54).reshape(9, 6) / 32 if step == "pose" else None
+            scan = scan.with_poses(None if poses is None else poses[views])
+        else:
+            path = folder / f"{i}.nxs"
+            tj.save(path, scan)
+            scan = tj.load(path)
+
+        np.testing.assert_array_equal(scan.held().projections, pixels)
+        np.testing.assert_array_equal(scan.angles, angles[views])
+        np.testing.assert_array_equal(scan.view_positions, times[views])
+        assert scan.grid == grid
+        assert scan.detector == tj.Detector(len(u), len(v), *pitch, (u.mean(), v.mean()))
+        assert [(c.name, c.settings) for c in scan.corrections] == history
+        if poses is None:
+            assert scan.poses is None
+        else:
+            np.testing.assert_allclose(scan.poses, poses[views], atol=1e-6)
 
 
 @settings(EXAMPLES, max_examples=12)

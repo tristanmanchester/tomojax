@@ -19,6 +19,15 @@ def tiny_grid(*, nx: int = 4, ny: int = 4, nz: int = 2) -> Grid:
     return Grid(nx=nx, ny=ny, nz=nz, vx=1.0, vy=1.0, vz=1.0)
 
 
+def asymmetric_scan():
+    """Distinct central planes and off-center structure for pixel comparisons."""
+    import tomojax as tj
+
+    grid = tj.Grid(16, 16, 16, 1, 1, 1, vol_origin=(-7.5, -7.5, -7.5))
+    geometry = tj.ParallelGeometry(grid, tj.Detector(24, 24, 1, 1), np.arange(40) * 4.5)
+    return tj.Scan(np.random.default_rng(42).random((40, 24, 24)).astype("f"), geometry)
+
+
 def difference_matrices(shape: tuple[int, int, int]) -> np.ndarray:
     """One dense forward-difference matrix per storage axis, with zero terminal rows."""
     indices = np.arange(np.prod(shape)).reshape(shape)
