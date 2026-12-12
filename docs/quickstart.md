@@ -89,12 +89,15 @@ scan = frames.corrected(Rings())
 
 Crop detector rows for a quick preview so every view still contributes to the
 fit. `Rings()` models each column's additive offset and transmission-dependent
-response. On half-turn and partial scans it estimates wide offsets from
-persistent jumps between columns as the sample rotates. When a parallel scan
-also holds opposed views, such as an inclusive 0°–180° scan, it uses them to
-recover isolated column errors that would otherwise leave an arc through the
-specimen. On stationary parallel-beam full turns it compares opposed angular
-arcs.
+response. On half-turn, rolled, non-parallel, or non-uniform scans it estimates
+wide offsets from persistent jumps between columns as the sample rotates. When
+an unrolled partial parallel scan also holds opposed views, such as an inclusive
+0°–180° scan, it uses them to recover isolated column errors that would
+otherwise leave an arc through the specimen. On unrolled stationary
+parallel-beam full turns it compares opposed angular arcs across reflected
+columns; rolled detectors and cone-beam scans skip same-row mirror comparisons
+because mirrored columns in the same row can sample different heights
+([opposite-view geometry](../formal/README.md#opposite-views)).
 
 `Rings()` corrects stationary column errors only. Artifacts that vary with angle
 (flux drops or angular swirls) are not detector rings and are not removed, and

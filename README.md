@@ -71,6 +71,7 @@ See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/st
 | Export calibrated volumes, projections, or masks for Fiji, ITK, VTK, Amira, or OME-Zarr | [Export a reconstruction](https://tomojax.dev/export/) |
 | Let an AI agent such as Claude Code drive TomoJAX through MCP | [Use TomoJAX from an AI agent](https://tomojax.dev/mcp/) |
 | Check supported formats, models, and limitations | [Support matrix](https://tomojax.dev/support-matrix/), [known limitations](https://tomojax.dev/known-limitations/) |
+| Check Lean proofs, Z3 bounds, and production comparisons | [Formal verification](https://tomojax.dev/formal-verification/) |
 
 ## Python API
 

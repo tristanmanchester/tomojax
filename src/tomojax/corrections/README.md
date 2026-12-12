@@ -231,7 +231,10 @@ geometry:
   the physical rotation axis) to estimate the detector power available for broader
   offsets and transmission slopes. Where reflected neighborhoods overlap near the
   axis, the offset weights account for the shared columns. A weighted median over
-  locally smooth views refines the column intercept.
+  locally smooth views refines the column intercept. Rolled detectors and
+  cone-beam scans skip same-row mirror comparisons because mirrored columns in the
+  same row can sample different heights
+  ([opposite-view geometry](../../../formal/README.md#opposite-views)).
 
 `Rings()` removes stationary column errors only. Artifacts that vary with view
 angle, such as flux drops or angular swirls, are not fixed to detector columns

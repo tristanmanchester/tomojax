@@ -1,6 +1,6 @@
 # Support matrix
 
-This page lists supported workflows, acquisition formats, and numerical backends. See [installation](installation.md) for dependencies and [measurements](measurements.md) for benchmark results.
+This page lists supported workflows, acquisition formats, and numerical backends. See [installation](installation.md) for dependencies, [measurements](measurements.md) for benchmark results, and [formal verification](../formal/README.md) for proved and symbolically checked numerical invariants.
 
 ## Workflows
 

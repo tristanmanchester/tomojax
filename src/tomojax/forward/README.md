@@ -53,8 +53,12 @@ for reverse mode; the kernel recomputes sample derivatives without saving a
 ray-by-plane tape. Use the JAX backend for higher derivatives; its reference
 transpose also recomputes interpolation indices and weights per plane instead of
 saving a ray-by-plane tape. Interpolation
-knots for the linear model and dominant-axis changes are nonsmooth; derivatives follow the branch
-selected at the supplied pose. Backend selection does not silently fall back.
+knots for the linear model and dominant-axis changes are nonsmooth (one-sided
+derivatives can differ across an axis switch, and the floor convention selects
+the right cell at an integer knot); derivatives follow the branch selected at
+the supplied pose and differentiate both the transverse interpolation weights
+and the physical path length ([pose derivatives](../../../formal/README.md#pose-derivatives)).
+Backend selection does not silently fall back.
 
 For raw least squares, the fused operation avoids a separate projection pass
 when computing pose gradients:
@@ -130,7 +134,7 @@ orchestration, CUDA fast paths without JAX-reference equivalence tests.
 ## Tests
 
 - `tests/test_product_surface.py` verifies the public module import surface.
-- `tests/test_joseph_forward.py`, `tests/test_joseph_derivatives.py` and
-  `tests/test_joseph_projector.py` cover the public plane model, independent
-  physical matrices/finite differences, first-order transformations and CUDA
-  equivalence.
+- `tests/test_joseph_forward.py`, `tests/test_joseph_derivatives.py`,
+  `tests/test_joseph_projector.py`, and `tests/test_formal_pose.py` cover the
+  public plane model, independent physical matrices and finite differences,
+  first-order transformations, CUDA equivalence, and the [formal proofs](../../../formal/README.md#pose-derivatives).

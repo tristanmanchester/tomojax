@@ -71,7 +71,9 @@ FISTA's `tv_weight` is dimensionless. An explicit value's effective weight for
 the summed data loss is `alpha * s * W * dV / (L * h)`: `s` is the global
 per-view-centered RMS of measured data, `W` the number of detector samples,
 `dV` the voxel volume, `h = dV**(1/3)`, and `L` the geometric mean detector
-width in the object plane. Differences use `h / voxel_pitch` along each axis.
+width in the object plane. Differences use `h / voxel_pitch` along each axis (with terminal boundary edges
+masked so discrete divergence is the exact negative adjoint of the scaled
+gradient, including on singleton axes; see [TV differences](../../../formal/README.md#tv-differences)).
 This is physical TV integrated over the ROI, so changing length units, signal
 amplitude, or empty padding does not change this fixed-strength prior. Huber's
 `huber_delta` is likewise dimensionless. Both priors are solved in the proximal
@@ -223,7 +225,10 @@ arbitrary units without count calibration, and SPDHG's sampled block loss does
 not evaluate full-data optimality. SPDHG scales its default budget to
 `ceil(600 × √B)` updates for `B` measured-data blocks (an explicit `iterations`
 fixes the budget), and scales its automatic step sizes with block selection
-probability. To replay a coupled whole-volume automatic run with a fixed budget, pass
+probability (proved for nonnegative linear operators and checked conditionally
+under FP32 rounding, including short final blocks; see
+[automatic](../../../formal/README.md#automatic-spdhg-step-sizes) and
+[rounded SPDHG steps](../../../formal/README.md#rounded-spdhg-steps)). To replay a coupled whole-volume automatic run with a fixed budget, pass
 `iterations=info["effective_iterations"]` and `acceleration` from `info` for
 SIRT, or `resolved_tv_weight` and `effective_iterations` from `info` for FISTA
 (on multi-slab SIRT or banded FISTA, `effective_iterations` is the maximum
@@ -477,8 +482,10 @@ volume, info = cgls(
 ```
 
 `info` reports the actual backend, effective iterations, normal-residual norm,
-and termination reason. Convergence measures stationarity, not scientific image
-quality. Before reporting convergence, the solver recomputes `y - A x` and
+and termination reason. Unmodified matched CGLS steps cannot increase the fitted
+residual norm in exact arithmetic ([formal CGLS check](../../../formal/README.md#cgls)),
+but convergence measures stationarity rather than scientific image quality,
+held-out error, or floating-point roundoff. Before reporting convergence, the solver recomputes `y - A x` and
 its normal gradient. It restarts the direction if recursive residual drift
 would otherwise indicate premature convergence. `roundoff_limit` indicates
 voxelwise update stagnation or a componentwise FP32 cancellation estimate
@@ -593,7 +600,12 @@ set would not fit on the device, or when `out=` is given. Each z slab of the
 volume is projected onto, and transposed from, the band of detector rows its
 rays can reach, with one set of per-view coefficients, so the slabs sum to the
 exact matched projector pair and the results match the device-resident solvers
-to FP32 rounding. A sweep projects the slabs in order into a ring of those rows
+to FP32 rounding ([slab geometry](../../../formal/README.md#cone-beam-slab-geometry),
+[assembly](../../../formal/README.md#slab-assembly), and
+[ring-buffer scheduling](../../../formal/README.md#cone-beam-slab-ring-buffer);
+views near a 45° dominant-axis tie stay on per-ray axis selection so CUDA
+forward and transpose agree on boundary rows, see
+[cone axis and footprint](../../../formal/README.md#cone-axis-and-footprint)). A sweep projects the slabs in order into a ring of those rows
 on the device and transposes each slab as soon as every slab reaching its rows
 has been projected; no projection-sized array is stored. CGLS then solves the
 normal equations with four host volumes (iterate, normal residual, direction

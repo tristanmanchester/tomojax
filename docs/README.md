@@ -23,7 +23,7 @@ TomoJAX reconstructs and aligns parallel-beam tomography, laminography, and lab 
 | Browse reconstructed examples | [Gallery](gallery.md) |
 | Check supported formats, models, and limitations | [Support matrix](support-matrix.md), [known limitations](known-limitations.md) |
 | Review speed, accuracy, and memory benchmarks | [Measurements](measurements.md) |
-| Run the Lean and Z3 checks and see what they cover | [Formal verification](../formal/README.md) |
+| Check proved invariants, conditional rounding bounds, and CPU comparisons | [Formal verification](../formal/README.md) |
 
 ## Example reconstructions
 
