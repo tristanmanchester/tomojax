@@ -2,12 +2,12 @@
 
 from dataclasses import dataclass
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import tomojax as tj
+from tomojax.alignment import AlignConfig
 from tomojax.core.projections import ProjectionSource
 from tomojax.corrections import Rings, Step, Zingers, correct_frames
 
@@ -241,12 +241,12 @@ def test_direct_volume_and_joint_fit_match_eager_calibration(kind, monkeypatch, 
         actual = np.asarray(tj.reconstruct(scan, method).volume)
         contrast = np.ptp(np.percentile(expected, [1, 99]))
         assert np.max(np.abs(actual - expected)) <= 0.001 * contrast
-    settings = dict(fit="translations", iterations=2, image_iterations=3)
-    actual = tj.align(scan, **settings).poses
-    expected = tj.align(eager, **settings).poses
+    config = AlignConfig(iterations=2, image_iterations=3, levels=(1,), refine_iterations=0)
+    actual = tj.align(scan, config=config).poses
+    expected = tj.align(eager, config=config).poses
+    assert np.any(expected[:, 3:5])
     delta = (actual[:, 3:5] - expected[:, 3:5]) / (scan.detector.du, scan.detector.dv)
     assert np.sqrt(np.mean(np.sum(delta**2, axis=1))) <= 0.01
-    jax.clear_caches()
 
 
 def test_checkpoint_binds_raw_samples_and_recipe_without_fitting_detector_rows(monkeypatch):

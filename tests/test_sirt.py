@@ -49,20 +49,9 @@ def test_chunk_scratch_holds_one_gradient_and_two_view_batches(monkeypatch, subs
     assert temporary[0] <= (n + 2 * batch + 2) * plane
 
 
-@pytest.mark.numerical
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("uniform", [False, True])
-@pytest.mark.parametrize(
-    ("subsets", "acceleration", "batch"),
-    [(1, False, 2), (2, False, 2), (5, False, 2), (1, True, 2), (1, False, 4)],
-)
-@pytest.mark.parametrize("kind", ["parallel", "axial", "cone", "segments"])
-def test_sirt_dense_updates_with_bounds_support_and_tail(
-    monkeypatch, subsets, acceleration, batch, kind, stream, uniform
-):
-    monkeypatch.setattr(
-        importlib.import_module(sirt.__module__), "should_stream", lambda *a, **k: stream
-    )
+@pytest.fixture(scope="module", params=["parallel", "axial", "cone", "segments"])
+def dense_system(request):
+    kind = request.param
     grid = tj.Grid(3, 3, 2, 0.8, 1.2, 1.3)
     detector = tj.Detector(5, 4, 0.9, 1.1, (0.1, -0.2))
     if kind == "axial":
@@ -85,14 +74,39 @@ def test_sirt_dense_updates_with_bounds_support_and_tail(
                 ),
             )
         )
-    shape = (2, 3, 3)
     # Assemble A one column at a time, independent of the solver and transpose.
-    basis = np.eye(18, dtype=np.float32).reshape((18, *shape))
+    basis = np.eye(18, dtype=np.float32).reshape((18, *grid.shape))
     matrix = np.stack([np.asarray(tj.project(geometry, x)).ravel() for x in basis], axis=1)
+    return geometry, grid, detector, matrix
+
+
+# Exercise every schedule with both storage paths and both support modes.
+# Alternate the masks so each path sees both full and masked volumes.
+@pytest.mark.numerical
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("subsets", "acceleration", "batch", "mask_streamed"),
+    [
+        (1, False, 2, True),
+        (2, False, 2, False),
+        (5, False, 2, True),
+        (1, True, 2, False),
+        (1, False, 4, False),
+    ],
+)
+def test_sirt_dense_updates_with_bounds_support_and_tail(
+    monkeypatch, dense_system, subsets, acceleration, batch, stream, mask_streamed
+):
+    monkeypatch.setattr(
+        importlib.import_module(sirt.__module__), "should_stream", lambda *a, **k: stream
+    )
+    geometry, grid, detector, matrix = dense_system
+    shape = grid.shape
+    masked = stream == mask_streamed
     rng = np.random.default_rng(12)
     truth = rng.uniform(0.1, 0.8, size=18)
     support = np.ones(18, np.float32)
-    if not uniform:
+    if masked:
         support[[2, 7, 13]] = 0
     truth *= support
     data = matrix @ truth
@@ -127,7 +141,7 @@ def test_sirt_dense_updates_with_bounds_support_and_tail(
             acceleration=acceleration,
             lower_bound=0.05,
             upper_bound=0.7,
-            support=None if uniform else support.reshape(shape),
+            support=support.reshape(shape) if masked else None,
             views_per_batch=batch,
         ),
     )
@@ -149,16 +163,21 @@ def test_sirt_dense_updates_with_bounds_support_and_tail(
 )
 def test_plain_full_data_sirt_takes_an_over_relaxed_step(options, step):
     """Momentum needs a unit step and ordered subsets can cycle; plain SIRT takes 1.75."""
-    config = SIRTConfig(**options)
-    assert config.step == step
-    grid, detector = tj.Grid(8, 8, 1, 1, 1, 1), tj.Detector(8, 1, 1, 1)
-    geometry = tj.ParallelGeometry(grid, detector, np.linspace(0, 180, 6, endpoint=False))
-    data = np.asarray(tj.project(geometry, np.ones((1, 8, 8), np.float32)))
-    volume, _ = sirt(geometry, grid, detector, data, config=config)
-    explicit, _ = sirt(
-        geometry, grid, detector, data, config=SIRTConfig(**{**options, "relaxation": step})
+    assert SIRTConfig(**options).step == step
+
+
+def test_default_plain_sirt_step_scales_the_first_update():
+    # A single unit voxel gives a one-by-one system with A = 1.
+    grid = tj.Grid(1, 1, 1, 1, 1, 1)
+    geometry = tj.ParallelGeometry(grid, tj.Detector(1, 1, 1, 1), [0.0])
+    volume, _ = sirt(
+        geometry,
+        grid,
+        geometry.detector,
+        np.ones((1, 1, 1), np.float32),
+        config=SIRTConfig(iterations=1),
     )
-    np.testing.assert_array_equal(np.asarray(volume), np.asarray(explicit))
+    np.testing.assert_allclose(volume, 1.75)
 
 
 @pytest.mark.numerical

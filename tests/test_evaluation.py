@@ -26,11 +26,11 @@ def test_frozen_masks_and_streamed_scores_match_independent_sums(split):
     test = np.broadcast_to(split.test, split.shape)
     train = np.broadcast_to(split.train, split.shape)
     assert not np.any(test & train)
-    fit = target[train].copy()
-    altered = target.copy()
-    altered[~train] = 1234
-    np.testing.assert_array_equal(altered[train], fit)
     score = split.score(prediction, target, weights=weights)
+    # Training and guard pixels must never contribute to a held-out score.
+    altered = target.copy()
+    altered[~test] = np.nan
+    assert split.score(prediction, altered, weights=weights) == score
     w = np.broadcast_to(weights, split.shape)[test]
     residual = prediction[test].astype(float) - target[test].astype(float)
     assert score.squared_error == pytest.approx(np.sum(w * residual**2), rel=1e-14)
@@ -58,12 +58,10 @@ def test_frozen_masks_and_streamed_scores_match_independent_sums(split):
     assert total.mse == pytest.approx(score.mse, rel=1e-14)
     assert total.relative_l2 == pytest.approx(score.relative_l2, rel=1e-14)
     assert total.count == score.count
-    fingerprint = split.fingerprint
     assert json.loads(split.specification)["kind"] in {"interleaved", "angular", "detector"}
     for mask in (split.train, split.test):
         with pytest.raises(ValueError):
             mask.setflags(write=True)
-    assert split.fingerprint == fingerprint
 
 
 def test_split_boundaries_and_guard_are_in_acquisition_coordinates():

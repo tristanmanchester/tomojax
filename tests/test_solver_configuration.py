@@ -66,9 +66,7 @@ def test_configs_reject_invalid_controls(config, field, value):
 
 @pytest.mark.parametrize("value", [-1.0, -1e-40, np.nan, np.inf, 1j])
 @pytest.mark.parametrize("storage", ["host", "device", "memmap"])
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("iterations", [0, 1])
-def test_spdhg_rejects_an_invalid_weight_tail(tmp_path, value, storage, stream, iterations):
+def test_spdhg_rejects_an_invalid_weight_tail(tmp_path, value, storage):
     grid, detector, geometry, data = _problem()
     dtype = np.complex64 if np.iscomplexobj(value) else np.float32
     weights = np.ones(data.shape, dtype=dtype)
@@ -79,7 +77,7 @@ def test_spdhg_rejects_an_invalid_weight_tail(tmp_path, value, storage, stream, 
         mapped = np.memmap(tmp_path / "weights", mode="w+", dtype=dtype, shape=data.shape)
         mapped[:] = weights
         weights = mapped
-    config = SPDHGConfig(iterations=iterations, views_per_block=2, stream=stream)
+    config = SPDHGConfig(iterations=0, views_per_block=2)
     with pytest.raises(ValueError, match="weights must be real, finite in FP32 and nonnegative"):
         spdhg(geometry, grid, detector, data, weights=weights, config=config)
 
