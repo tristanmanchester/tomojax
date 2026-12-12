@@ -321,6 +321,32 @@ describe("Cloudflare Pages middleware", () => {
 describe("built site output (site/out)", {
   skip: !fs.existsSync(OUT_DIR),
 }, () => {
+  it("ships the interactive watch in HTML and its animation in Markdown", () => {
+    const html = fs.readFileSync(path.join(OUT_DIR, "index.html"), "utf8");
+    const md = fs.readFileSync(
+      path.join(OUT_DIR, "llms.mdx/docs/content.md"),
+      "utf8",
+    );
+    assert.match(
+      md,
+      /!\[.*?\]\(https:\/\/tomojax\.dev\/images\/calibre-115\.webp\)/,
+    );
+    assert.match(html, /<video[^>]+src="\/calibre-115\/scan\.mp4"/);
+    assert.match(html, /<img[^>]+src="\/calibre-115\/coral\.webp"/);
+    for (const asset of [
+      "images/calibre-115.webp",
+      "calibre-115/scan.mp4",
+      "calibre-115/front.webp",
+      "calibre-115/coral.webp",
+      "calibre-115/frost.webp",
+      "calibre-115/magenta.webp",
+      "calibre-115/inferno.webp",
+      "calibre-115/lagoon.webp",
+    ]) {
+      assert.ok(fs.statSync(path.join(OUT_DIR, asset)).size > 0, asset);
+    }
+  });
+
   it("emits valid root and section llms.txt files", () => {
     const root = fs.readFileSync(path.join(OUT_DIR, "llms.txt"), "utf8");
     assert.ok(root.startsWith("# TomoJAX\n"), "llms.txt must start with H1");

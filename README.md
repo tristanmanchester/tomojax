@@ -8,13 +8,13 @@ TomoJAX reconstructs and aligns parallel-beam tomography, laminography, and lab 
 
 Full documentation is at [tomojax.dev](https://tomojax.dev).
 
-![A simulated mechanical watch movement reconstructed by TomoJAX and drawn by direct volume rendering: brass wheels and balance in gold, steel parts white and the titanium plate and bridges as blue glass.](https://github.com/tristanmanchester/tomojax/raw/main/images/watch-render.png)
+![A rotating X-ray of Calibre 11.5 in its case beside a volume rendering of the bare watch movement in cyan and coral.](https://github.com/tristanmanchester/tomojax/raw/main/images/calibre-115.webp)
 
-A 29 mm mechanical watch movement simulated with 600 views of a 120 keV parallel beam in gVXR (independent of TomoJAX's projector), reconstructed with FISTA-TV on 38.5 µm voxels in 50 s on an RTX 4070 Laptop GPU (plus 19 s rendering, TomoJAX 0.3.0), and rendered directly in JAX. [Reproduce it](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#volume-render-a-reconstruction).
+**Inside Calibre 11.5.** The simulated 120 keV X-ray on the left shows the watch in its case. On the right, TomoJAX reconstructed the bare 29 mm movement from a separate set of 600 gVXR projections using FISTA-TV on 38.5 µm voxels. Color shows X-ray attenuation. [Explore the scan](https://tomojax.dev/#calibre-115) · [How it was made](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#volume-render-a-reconstruction)
 
 ![Truth, filtered backprojection and FISTA-TV slices through the hairspring of the watch movement, with close-ups of the balance on one gray scale.](https://github.com/tristanmanchester/tomojax/raw/main/images/reconstruction-example.png)
 
-From 200 views at 10⁴ photons per pixel, filtered backprojection over the 32-slice slab through the hairspring has relative L2 error 0.357 against the reference volume (integrated along z over 4 × 4 sub-columns per voxel); FISTA-TV reaches 0.124 in 17 s. [Reproduce the figure](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#reconstruct-a-few-view-noisy-scan).
+From 200 views at 10⁴ photons per pixel, filtered backprojection over the 32-slice slab through the hairspring has relative L2 error 0.355 against the reference volume (integrated along z over 4 × 4 sub-columns per voxel); FISTA-TV reaches 0.126 in 18 s. [Reproduce the figure](https://github.com/tristanmanchester/tomojax/blob/main/examples/README.md#reconstruct-a-few-view-noisy-scan).
 
 ![Nominal-geometry, aligned and true slices of the watch movement, close-ups of the balance, and recovered against true shifts for every view.](https://github.com/tristanmanchester/tomojax/raw/main/images/alignment-example.png)
 

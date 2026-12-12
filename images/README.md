@@ -1,14 +1,10 @@
 # Image provenance
 
-The README's three figures are reproducible simulations of one object, a 29 mm
-mechanical watch movement modeled in Blender
-([watch_blender.py](../bench/phantoms/watch_blender.py)) and scanned with gVXR
-at 120 keV, so no projection is made by TomoJAX's projector. Each figure has a
-JSON record beside it with its settings, run times, and versions (plus errors for
-the reconstruction and alignment figures); the
-[examples README](../examples/README.md#reproduce-the-readme-figures) gives
-the commands. Other assets are kept as archived illustrations, and large GIFs
-are linked here rather than loaded automatically on the project page.
+## Calibre 11.5
+
+The [README animation](calibre-115.webp) pairs two simulations of the same watch. The left panel shows a full turn of the [cased watch](../bench/phantoms/watch_case_blender.py) in a 120 keV parallel beam. The display compensates for the longer ray paths when the watch turns edge-on and enhances local contrast. The right panel shows the [bare movement](../bench/phantoms/watch_blender.py), reconstructed from a separate 600-view scan with FISTA-TV. The renderer integrates color and opacity through the reconstructed volume. The [scan record](calibre-115.json) includes the acquisition settings and color scales.
+
+The [examples](../examples/README.md#reproduce-the-readme-figures) reconstruct the movement and generate the two comparison figures below. gVXR traces the rays through the Blender meshes independently of TomoJAX’s projector.
 
 ## Guide figures
 
@@ -16,7 +12,7 @@ The six rc20 plots in the cone-beam, TV and axial-center sections of [measuremen
 
 The [MCP pointing example](../docs/mcp.md#point-at-a-feature) uses the published `full_AGD_50` volume from FIPS Walnut 1. On a ticked axial render of plane 250 (960 × 820 px), the worker resolved pixel (493, 156) and returned both marks shown in the 53 × 53 voxel enlargement (rows 74–126, columns 224–276, `snap="peak"`, `within=8`). The indices are on the original 501³ grid.
 
-## Volume rendering of a reconstruction
+## Earlier static rendering
 
 ![A simulated mechanical watch movement reconstructed by TomoJAX and drawn by direct volume rendering.](watch-render.png)
 
@@ -49,9 +45,8 @@ voxel, recorded in [reconstruction-example.json](reconstruction-example.json).
 the axis 5.3 px off center and per-view wobble and jitter, aligned with
 `tj.align(scan, fit=("center", "translations", "rotations"))`. Both volumes are
 FISTA-TV reconstructions with TV weight 1e-5, which keeps the hairspring, and every panel shares one gray scale.
-The truth, its poses and its center are compared in the least-motion frame
-`tj.align` reports; [alignment-example.json](alignment-example.json) records
-the gauge removed and every error.
+A rigid registration brings the reference volume and poses into the fitted frame.
+[alignment-example.json](alignment-example.json) records that transform and the errors.
 
 ## Archived real-data illustrations
 

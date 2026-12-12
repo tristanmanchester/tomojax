@@ -1,0 +1,112 @@
+{
+  "model": "Calibre 11.5 at TomoJAX 918030a31",
+  "playback": {
+    "width": 960,
+    "height": 540,
+    "seconds": 12,
+    "frames": 720,
+    "fps": 60,
+    "degrees_per_frame": 0.5
+  },
+  "left": {
+    "object": "36.4 mm watch in case",
+    "method": "gVXR projected the material meshes at 120 keV in a monochromatic parallel beam using 2 × 2 subrays per pixel, without added counting noise. Opposite views use parallel-beam symmetry.",
+    "beam_field_mm": 49.8,
+    "pixels_per_side": 960,
+    "display": "Negative log of transmission with smooth angle-dependent gain, local contrast and a blue scale."
+  },
+  "right": {
+    "object": "29 mm watch movement, meshes from bench/phantoms/watch_blender.py",
+    "beam": "parallel, monochromatic 120 keV",
+    "views": 600,
+    "photons_per_pixel": 30000.0,
+    "voxel_mm": 0.03854166666666667,
+    "grid": [
+      768,
+      768,
+      164
+    ],
+    "reconstruction": {
+      "method": "fista",
+      "iterations": 60,
+      "tv_weight": 1e-05,
+      "nonnegative": true,
+      "warm_start": "fbp",
+      "seconds": 62.04900926304981
+    },
+    "camera": {
+      "azimuth_deg": -112,
+      "elevation_deg": 48,
+      "fov_deg": 24
+    },
+    "device": "cuda:0",
+    "versions": {
+      "tomojax": "1.0.0rc21",
+      "jax": "0.11.2",
+      "numpy": "2.4.5",
+      "matplotlib": "3.11.2"
+    },
+    "renderer": "Front-to-back integration of the reconstructed attenuation volume with a CUDA texture. Color depends on local attenuation. Opacity, gradients and depth determine the displayed intensity.",
+    "camera_target_mm": [
+      0,
+      -0.4,
+      3.3
+    ],
+    "step_voxels": 0.32,
+    "transfer_function": {
+      "stops_per_mm": [
+        0.0,
+        0.019,
+        0.032,
+        0.048,
+        0.062,
+        0.086,
+        0.102,
+        0.13,
+        0.175,
+        0.21,
+        0.23,
+        0.26,
+        0.3,
+        0.34,
+        0.5,
+        0.96,
+        2.4,
+        4.5
+      ],
+      "opacity_per_mm": [
+        0,
+        0,
+        0.13,
+        0.27,
+        0.39,
+        0.3,
+        0.31,
+        0.43,
+        0.85,
+        1.48,
+        1.69,
+        1.83,
+        2.17,
+        2.4,
+        3.0,
+        4.7,
+        7,
+        10
+      ],
+      "palettes_rgb_hex": {
+        "coral": "0b1120 19315e 2650ab 417cdf 438dfc 2f76ba 3a91d2 49c2da 53dcde 72f9f0 92fcee ff7989 ff4d6c ff6f48 ffac57 ffe6ac fff9de ffffff",
+        "frost": "0c1932 202260 2a3d8e 2358b7 2f74eb 345bc7 336cca 378ace 32a9e3 37d6ff 3ce6ff 3cf5ee 82fcef 9bffee cafefa ddffff f6f9ff ffffff",
+        "magenta": "0a153a 232868 3645be 465ce1 417efd 365cc7 3e7ae4 4b9eec 51cddf 5ef4fb c2acff e87bec f259b8 fd71c1 ffadcc ffe0b0 ffffe0 ffffff",
+        "inferno": "170d39 251474 481cba 693de1 7c58e5 7252d6 8845c7 c144cf e94197 fb4675 ff655e ff8838 ffa233 ffb842 ffd65d fff1ac fffae5 ffffff",
+        "lagoon": "091f36 0a2c51 025992 166fa2 268dd9 177caf 1f9dcc 1eb6ca 31d8cf 57f0c2 78f7ac 9dff9f bcff90 e3ff9a fcfba7 fff7ce fff2de ffffff"
+      },
+      "default": "coral",
+      "color_key_range_per_mm": [
+        0.045,
+        0.375
+      ]
+    }
+  },
+  "note": "The panels represent two separate simulated scans. The left view turns about the 12 to 6 axis. The right view uses the movement scanned separately without the case."
+}

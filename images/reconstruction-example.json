@@ -16,16 +16,16 @@
   "slice_z_mm": 2.965,
   "fbp": {
     "filter": "hann",
-    "relative_l2": 0.35707443952560425,
-    "seconds": 0.29430388705804944
+    "relative_l2": 0.35531601309776306,
+    "seconds": 0.5981091861613095
   },
   "fista_tv": {
     "tv_weight": 1e-05,
     "iterations": 200,
     "nonnegative": true,
     "warm_start": "fbp",
-    "relative_l2": 0.12424617260694504,
-    "seconds": 17.429623645963147
+    "relative_l2": 0.12640729546546936,
+    "seconds": 17.583760022185743
   },
   "error_region": "the whole reconstructed slab",
   "attenuation_mm": {
@@ -46,10 +46,9 @@
   },
   "device": "cuda:0",
   "versions": {
-    "tomojax": "0.3.0",
+    "tomojax": "1.0.0rc21",
     "jax": "0.11.2",
     "numpy": "2.4.5",
     "matplotlib": "3.11.2"
-  },
-  "total_seconds": 67.6928212409839
+  }
 }
