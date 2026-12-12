@@ -29,7 +29,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just format` | Format and auto-fix lint issues with Ruff |
 | `just merge-gate` | Local CPU merge gate with lockfile sync, ratchets, wire drift, docs, Lean proofs and mutations, `ci-tests` (`not gpu and not slow`), and software-rendered Studio screenshots |
 | `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
-| `just formal-check` | [Lean proofs, Z3 checks and CPU comparisons](formal/README.md) for projection, alignment, SPDHG and slab scheduling |
+| `just formal-check` | [Lean proofs, Z3 checks and CPU comparisons](formal/README.md) for projection, alignment, SPDHG, and cone slab geometry and scheduling |
 | `just surface-check` | Read-only format, lint, and public-import checks, CLI and accelerator smoke checks, and surface tests excluding `numerical` and `gpu` (omits `ty`, `lint-imports`, and unconditional architecture tests) |
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
 | `just test-cov` | The same tests with branch coverage |

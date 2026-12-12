@@ -142,12 +142,18 @@ inline void __syncthreads() {}
 
 @pytest.fixture(scope="module", params=[(0, 0, 0), (1, 0, 0), (1, 1, 0), (1, 0, 1)])
 def gather_host(request, tmp_path_factory):
+    return compile_gather(tmp_path_factory, *request.param)
+
+
+def compile_gather(tmp_path_factory, cubic, absolute=0, z_fast=0, *, header=None):
+    """Quoted includes look in the temporary build directory first."""
     compiler = shutil.which("g++")
     if compiler is None:
         pytest.skip("host execution of CUDA gather headers requires g++")
     core = Path(__file__).resolve().parents[1] / "src/tomojax/core"
     directory = tmp_path_factory.mktemp("gather_host")
-    cubic, absolute, z_fast = request.param
+    if header is not None:
+        (directory / "joseph_gather.cuh").write_text(header)
     source = directory / "gather.cpp"
     source.write_text(host_source(core, z_fast))
     library = directory / "gather.so"

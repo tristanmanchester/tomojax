@@ -28,9 +28,10 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
 - Start with `just fast-check`: Ruff, ty, import contracts and
   `tests/test_architecture.py`, read-only and in parallel. `just surface-check`
   exercises the CLI, accelerator smoke checks and public surface tests.
-- Run `just formal-check` when changing Joseph interpolation or clipping,
-  `floor_split`, cone slab scheduling, alignment elimination or gauges,
-  or automatic SPDHG steps. Keep the [Lean proofs and Z3 models](formal/README.md)
+- Run `just formal-check` when changing Joseph interpolation, detector bounds
+  or clipping, `floor_split`, cone slab geometry or scheduling, alignment
+  elimination, gauges or majorizers, or automatic SPDHG steps.
+  Keep the [Lean proofs and Z3 models](formal/README.md)
   in sync with the mathematics, including their assumptions, counterexamples
   and production comparisons. Z3 runs in pytest. The merge gate and CI also
   check Lean and require each deliberate mutation to fail.

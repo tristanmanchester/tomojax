@@ -49,6 +49,46 @@ def _relative(a, b):
     return np.linalg.norm(a - b) / np.linalg.norm(b)
 
 
+def test_slab_window_corners_and_source_plane():
+    # The expanded middle slab spans y,z in [-1, 1]. Its near face is
+    # four units from the source, so magnification there is 8/4 and the
+    # extreme rows are 24 ± 2. Include one extra row at both ends.
+    grid, detector = Grid(1, 1, 3, 1, 1, 1), Detector(1, 49, 1, 1)
+    geometry = ConeGeometry(grid, detector, [0], ConeBeam(5, 8))
+    frames = cone_model(geometry).frames(1)
+    poses = np.eye(4)[None]
+    windows = _cone_slabs.slab_windows(frames, poses, grid, detector, 1)
+    assert windows == [(19, 26), (21, 28), (23, 30)]
+    # Shift the box to touch, then straddle, the source plane. A finite
+    # min/max would miss the singularity. At -4.5 the middle slab's
+    # projected corners only reach 24 ± 16, well inside the detector.
+    for translation in (-4, -4.5):
+        poses[0, 1, 3] = translation
+        assert _cone_slabs.slab_windows(frames, poses, grid, detector, 1) == [(0, 49)] * 3
+
+
+def test_slab_windows_cover_projected_support():
+    # Exercise the geometric windows before any planner widening. Nonnegative
+    # interpolation lets one projection of a slab of ones reveal every live row.
+    detector = Detector(19, 97, 0.8, 0.4, (0.25, -0.75))
+    beam = ConeBeam(16, 31, detector_roll=13, detector_pitch=-6, detector_yaw=7)
+    geometry = ConeGeometry(GRID, detector, ANGLES, beam, tilt=12)
+    model = cone_model(geometry)
+    poses = stack_view_poses(geometry, len(ANGLES))
+    coefficients = model.coefficients(poses, GRID)
+    frames = model.frames(len(ANGLES))
+    for depth in (1, 4):
+        windows = _cone_slabs.slab_windows(frames, np.asarray(poses), GRID, detector, depth)
+        assert len(windows) == (GRID.nz + depth - 1) // depth
+        for k, (first, stop) in enumerate(windows):
+            slab = np.zeros((GRID.nz, GRID.ny, GRID.nx), np.float32)
+            slab[k * depth : (k + 1) * depth] = 1
+            image = cone_project(slab, coefficients, GRID, detector, backend="jax")
+            rows = np.flatnonzero(np.any(np.asarray(image) != 0, axis=(0, 2)))
+            assert 0 <= first <= rows[0] <= rows[-1] < stop <= detector.nv, (k, rows, first, stop)
+            assert stop - first < detector.nv
+
+
 @pytest.fixture
 def host(monkeypatch):
     """Force host slabs of ``depth`` planes for the cone solvers."""

@@ -55,9 +55,13 @@ formal-check: lean-check z3-check
         tests/test_joseph_projector.py::test_plane_operators_match_independent_physical_ray_matrix \
         tests/test_joseph_gather_host.py::test_gather_support_and_layout_equal_exhaustive_float32_ray_sum \
         tests/test_joseph_gather_host.py::test_interval_clipping_keeps_exact_rounded_coordinate_support \
+        tests/test_cone_host_slabs.py::test_slab_window_corners_and_source_plane \
+        tests/test_cone_host_slabs.py::test_slab_windows_cover_projected_support \
         tests/test_cone_host_slabs.py::test_slab_sweep_is_the_matched_normal_operator \
         tests/test_alignment_fit.py::test_shared_pose_schur_factor_matches_a_dense_constrained_normal_system \
         tests/test_joint_cone.py::test_rigid_gauge_cancels_common_object_coordinates_in_six_dofs \
+        tests/test_joint_cone.py::test_cubic_majorizer_bounds_the_signed_normal_matrix_and_initial_step \
+        tests/test_joint_cone.py::test_cubic_majorizer_needs_absolute_weights \
         tests/test_solver_runtime.py::test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice
 
 test-cov:

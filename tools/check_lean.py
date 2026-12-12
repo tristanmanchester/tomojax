@@ -15,9 +15,18 @@ SOURCES = FORMAL / "TomoJAX"
 # a broken compiler or a stale replacement must fail the check.
 MUTATIONS = (
     ("Projector", "if i = 1 then t else 0", "if i = 1 then 1-t else 0"),
+    ("Bounds", "(|a.ib| + |a.ic|) * r", "(|a.ib| - |a.ic|) * r"),
+    ("Slabs", "⌈hi⌉ + 2", "⌈hi⌉ + 1"),
+    ("Majorizer", "K i p * |A p j|", "K i p * A p j"),
     ("Alignment", "J *ᵥ b + T *ᵥ parent.solve", "J *ᵥ b - T *ᵥ parent.solve"),
     ("Steps", "length * ratio / (2 * peak)", "length * ratio / peak"),
 )
+
+# The geometry proofs close their final goals with arithmetic solvers.
+ARITHMETIC_FAILURES = {
+    "Bounds": "linarith failed to find a contradiction",
+    "Slabs": "omega could not prove the goal",
+}
 
 
 def check_mutations() -> None:
@@ -38,7 +47,8 @@ def check_mutations() -> None:
             )
             if result.returncode == 0:
                 raise SystemExit(f"{module} accepted the incorrect formula {changed!r}")
-            if result.returncode != 1 or "error: unsolved goals" not in result.stdout:
+            expected = ARITHMETIC_FAILURES.get(module, "unsolved goals")
+            if result.returncode != 1 or f"error: {expected}" not in result.stdout:
                 raise SystemExit(result.stdout + result.stderr)
             print(f"{module} rejected {changed!r}")
 

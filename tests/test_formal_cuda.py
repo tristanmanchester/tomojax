@@ -1,4 +1,4 @@
-"""Symbolic checks for the cone floor and Joseph clipping kernels."""
+"""Symbolic checks for the cone floor, Joseph detector bounds and row clipping."""
 
 from pathlib import Path
 import re
@@ -8,6 +8,7 @@ import pytest
 import z3 as z
 
 from .formal_z3 import prove
+from .test_joseph_gather_host import compile_gather
 
 pytest_plugins = ("tests.test_joseph_gather_host",)
 
@@ -113,6 +114,79 @@ def test_clip_coordinate():
         z.Abs(q - center) < radius,
         z.Not(kept),
     )
+
+
+def outer_pad(scale):
+    return z.FPVal(8 * 2**-23, z.Float32()) * scale
+
+
+def test_outer_margin_moves_each_edge_at_least_eight_floats():
+    # Signed ranks count adjacent binary32 values, merging the two zeros.
+    # The scale limit keeps the padded endpoints inside signed int range.
+    def rank(x):
+        magnitude = z.fpToIEEEBV(z.fpAbs(x))
+        return z.If(x < 0, -magnitude, magnitude)
+
+    edge, scale = z.FPs("edge scale", z.Float32())
+    bounds = z.And(scale >= 1, scale <= 2**30, z.fpAbs(edge) <= scale)
+    pad = outer_pad(scale)
+    prove(bounds, rank(edge + pad) < rank(edge) + 8)
+    prove(bounds, rank(edge - pad) > rank(edge) - 8)
+
+
+@pytest.fixture(scope="module")
+def unpadded_header():
+    path = Path(__file__).parents[1] / "src/tomojax/core/joseph_gather.cuh"
+    prefix, body = path.read_text().split("void gather_view(", 1)
+    for axis in "uv":
+        pattern = rf"float\s+m{axis}\s*=\s*([^;]+);"
+        match = re.search(pattern, body)
+        expected = f"8*1.1920928955078125e-7f*(fabsf(i{axis}b)*eb+fabsf(i{axis}c)*ec+r{axis}+1)"
+        assert match and "".join(match[1].split()) == expected, "update the outer margin model"
+        body = body.replace(match[0], f"float m{axis} = 0.f;", 1)
+    return prefix + "void gather_view(" + body
+
+
+@pytest.mark.parametrize("radius", [1, 2])
+def test_outer_box_padding(radius, tmp_path_factory, unpadded_header):
+    # Specialize gather_view to one voxel at b = radius, pitch 0.1 and
+    # no shear. Quantify over all 256 pixels and every binary32 offset.
+    # Both reciprocal and forward products round before the additions.
+    bits = z.BitVec("pixel", 8)
+    pixel = z.fpUnsignedToFP(z.RNE(), bits, z.Float32())
+    offset = z.FP("offset", z.Float32())
+    pitch = z.FPVal("0.1", z.Float32())
+    inverse = z.fpDiv(z.RNE(), z.FPVal(1, z.Float32()), pitch)
+    r = z.FPVal(radius, z.Float32())
+    supported = z.fpAbs((pitch * pixel + offset) - r) < r
+    center = inverse * (r - offset)
+    width = r * inverse
+    pad = outer_pad(inverse * (r + z.fpAbs(offset)) + width + 1)
+    # For an integer pixel, floor(lo)+1 <= pixel < ceil(hi) iff lo < pixel < hi.
+    prove(supported, z.Or(pixel <= center - width - pad, pixel >= center + width + pad))
+
+    solver = z.Solver()
+    solver.add(supported, z.Or(pixel <= center - width, pixel >= center + width))
+    assert solver.check() == z.sat
+    model = solver.model()
+    index = model[bits].as_long()
+    h = np.uint32(model.eval(z.fpToIEEEBV(offset)).as_long()).view(np.float32)
+
+    # Compile a second copy with just the two outer margins removed.
+    actual = compile_gather(tmp_path_factory, radius - 1)
+    wrong = compile_gather(tmp_path_factory, radius - 1, header=unpadded_header)
+    # Replay along u and v, with the orthogonal coordinate exactly centered.
+    sample = np.array([[0, 0, radius, 0]], np.int32)
+    image = np.zeros((1, 1, 256), np.float32)
+    image[0, 0, index] = 1
+    u = [0, 0.1, 0, 0, h, 0, 0.5, 0, 0, 1, 10, 0, 0, 2]
+    v = [0, 0, 0.1, 0, h, 0.5, 0, 0, 0, 1, 0, 2, 10, 0]
+    for axis, pixels in ((u, image), (v, image.swapaxes(1, 2))):
+        coeff = np.array([axis], np.float32)
+        expected = actual.evaluate(coeff, pixels, sample, 1, dense=True).item()
+        assert expected != 0, (index, h)
+        assert actual.evaluate(coeff, pixels, sample, 1).item() == expected, (index, h)
+        assert wrong.evaluate(coeff, pixels, sample, 1).item() == 0, (index, h)
 
 
 def test_inverse_only_misses_a_ray(gather_host):

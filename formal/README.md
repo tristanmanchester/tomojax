@@ -5,13 +5,16 @@ For a slope of `0.1f` and an offset of `-0.9f`, the forward calculation places r
 The inverse estimate starts at row 10. TomoJAX rechecks the boundary with the forward arithmetic and recovers row 9.
 [Reproduce the example](#why-row-9-matters) with NumPy or run the test against the production code.
 
-TomoJAX checks six properties. Lean 4 proves the algebra over the real numbers.
+TomoJAX checks nine properties. Lean 4 proves the algebra and geometry over the real numbers.
 Z3 searches for counterexamples to statements about floating-point instructions, loop bounds, and integer schedules.
 Each check includes a deliberately faulty variant that the tests must catch.
 
 | Component | Tool | What must stay true |
 | --- | --- | --- |
 | [Joseph interpolation](#joseph-adjointness) | Lean | The backprojector is the transpose of the forward projector. |
+| [Joseph detector bounds](#joseph-detector-bounds) | Lean and Z3 | The outer box retains every contributing pixel when its margins cover the coordinate error. |
+| [Cone-beam slab geometry](#cone-beam-slab-geometry) | Lean | The projected corners bound every row reached inside a slab at positive depth. |
+| [Signed cubic alignment](#signed-cubic-alignment) | Lean | The diagonal used for initialization bounds the weighted normal matrix even with negative interpolation weights. |
 | [Joint alignment](#joint-alignment-elimination-and-gauge-uniqueness) | Lean | The two-pass solve satisfies the full equations. The constraints select one solution along each supplied gauge orbit. |
 | [Automatic SPDHG steps](#automatic-spdhg-step-sizes) | Lean | Each block satisfies the combined data and total variation (TV) bound. |
 | [Cone-beam `floor_split`](#cone-beam-floor-arithmetic) | Z3 | Both floor outputs are correct for every binary32 input with magnitude below `2²²`. |
@@ -35,9 +38,9 @@ The proofs assume the conditions listed below. They leave CUDA compilation, devi
 
 | Command | When to use it | Automatic coverage |
 | --- | --- | --- |
-| `just formal-check` | After editing any of the six cases. Runs Lean, Z3, and the CPU comparisons. | Run locally for the combined check. |
+| `just formal-check` | After editing any of the nine cases. Runs Lean, Z3, and the CPU comparisons. | Run locally for the combined check. |
 | `just z3-check` | Run the two symbolic pytest modules, including the counterexamples. | `just test`, `just ci`, `just merge-gate`, and the CI test shards |
-| `just lean-check` | Build the proofs, check their axioms, and test three faulty formulas. | `just merge-gate` and the [Lean CI job](../.github/workflows/ci.yml) |
+| `just lean-check` | Build the proofs, check their axioms, and test six faulty formulas. | `just merge-gate` and the [Lean CI job](../.github/workflows/ci.yml) |
 | `just lean-cache` | Fetch compiled dependencies after adding Mathlib imports. | The Lean driver fetches them on a fresh setup. |
 
 ## Lean proofs
@@ -47,7 +50,8 @@ It allows only `propext`, `Classical.choice`, and `Quot.sound`. A `sorry` placeh
 CI caches the toolchain and Mathlib, then rebuilds TomoJAX's proofs.
 
 After a successful build, [tools/check_lean.py](../tools/check_lean.py) changes one formula per module in temporary copies.
-Lean must reject each change with `error: unsolved goals`. A syntax error or missing import also fails the check.
+Lean must report an unsolved goal or the expected failure of the arithmetic tactic for that proof.
+A syntax error or missing import fails the check.
 
 ### Joseph adjointness
 
@@ -62,13 +66,69 @@ It covers linear interpolation (radius 1) and signed cubic interpolation (radius
 
 **Assumptions.** Both operators use the same plane coordinates and path weights.
 The [clipping check](#joseph-gather-interval-clipping) covers the one-dimensional row search.
-The outer two-dimensional bounding box and its roundoff margins still need numerical tests.
+The [outer box proof](#joseph-detector-bounds) supplies the coverage condition for two-dimensional pruning.
 
 **CPU comparisons.** The [projector tests](../tests/test_joseph_projector.py) compare the JAX pair with an independent physical ray matrix and check the inner-product identity.
 The [host tests](../tests/test_joseph_gather_host.py) compile the production [gather header](../src/tomojax/core/joseph_gather.cuh) with `g++` and compare the results bit for bit with exhaustive float32 ray sums.
 They cover runs of one to four voxels, both detector layouts, and linear, cubic, absolute-weight, and `Z_FAST` configurations.
 
 **Deliberate mutation.** Reverse the linear weight at offset 1 from `t` to `1-t`.
+
+### Joseph detector bounds
+
+Before the row search, [`gather_view`](../src/tomojax/core/joseph_gather.cuh) bounds a voxel run on both detector axes.
+If an outer edge cuts off a pixel, the row search never gets a chance to recover it.
+
+[Bounds.lean](TomoJAX/Bounds.lean) treats one detector axis at a time.
+Let `(ib, ic)` be a nonzero row of the inverse plane map and `r` the interpolation radius.
+Moving by less than `r` in both plane coordinates moves the detector position by less than `r (|ib| + |ic|)`.
+`contains` proves that expanding the range of voxel centers by this width and the error margin, then applying the kernel's floor, ceiling, and detector limits, retains the pixel.
+`boxed` applies that result on both axes to prove the transpose identity via `Projector.clipped`.
+
+**Assumptions.** The center range encloses each projected voxel center and the padding covers the inverse map's residual in detector pixels.
+An exact inverse has zero residual. The [Z3 tests](../tests/test_formal_cuda.py) check two aspects of float32 arithmetic.
+
+- If the unpadded edge has magnitude at most `scale` and `1 ≤ scale ≤ 2³⁰`, adding or subtracting `8 × 2⁻²³ × scale` moves the edge outward by at least eight representable values. The test counts the two zeros as one value.
+- For a single voxel at coordinate `r`, pitch `0.1f`, and no shear, the padded interval retains every supported pixel for both radii, all 256 indices from 0 to 255, and every binary32 offset.
+
+The first check measures the final expansion. The second includes the forward and inverse rounding in that geometry.
+Accumulated error for arbitrary sheared maps still needs numerical testing.
+
+**Deliberate mutations and CPU replay.** Lean rejects subtracting the second absolute coefficient in the width.
+Z3 finds a missed pixel when the padding is zero. The test compiles the original header and a temporary copy with `mu` and `mv` removed.
+On each detector axis the original agrees with the exhaustive ray sum, while the modified copy loses the contribution.
+
+### Cone-beam slab geometry
+
+The [slab planner](../src/tomojax/recon/_cone_slabs.py) expands each slab by one voxel to include the reach of linear interpolation.
+It projects just eight corners per view. A missing row here would be missing from the [ring buffer](#cone-beam-slab-ring-buffer) even if the schedule were perfect.
+
+[Slabs.lean](TomoJAX/Slabs.lean) writes the projected row as `n / d`, where the numerator and oriented depth are affine in the box coordinates.
+For positive depth, the row lies in `[lo, hi]` exactly when `lo d ≤ n ≤ hi d`.
+These inequalities and positive depth extend from the corners to every point in the box by interpolation along each axis.
+`covers` then proves inclusion in the clamped, half-open integer window. If a corner reaches or crosses the source plane, the planner keeps the full detector.
+
+**Assumptions.** The expanded slab contains the contributing sample, the corner bounds hold in every view, and the discrepancy between the projected and actual row is at most one row in the positive-depth case.
+The proof leaves the numerical accuracy of the frame and pose calculations to the [CPU tests](../tests/test_cone_host_slabs.py).
+They check exact windows for a simple geometry, exercise the source-plane fallback, and project slabs of ones through tilted views to locate all contributing rows before the planner widens the windows.
+
+**Deliberate mutation.** Change the exclusive stop from `ceil(hi) + 2` to `ceil(hi) + 1`.
+When `hi` is an integer, the shorter window excludes the last row allowed by the error margin.
+
+### Signed cubic alignment
+
+A ray halfway between two voxels can have cubic weights `[-1, 9, 9, -1] / 16`.
+For a unit signal at the first voxel, the squared response is `1/256`.
+Using signed row sums gives a supposed upper bound of `−1/16`. The [alignment code](../src/tomojax/alignment/_joint/_projection.py) uses absolute weights and gets `5/64`.
+
+[Majorizer.lean](TomoJAX/Majorizer.lean) proves the bound for any finite signed projection matrix `A`, entrywise nonnegative residual filter `K`, and diagonal weights `W ≥ 0`.
+With `B = K |A|`, the entries of `B` dominate `|K A|`.
+For every direction `x`, the diagonal matrix `D = diag(Bᵀ W B 1)` satisfies `xᵀ (K A)ᵀ W (K A) x ≤ xᵀ D x`.
+This bounds the quadratic term used for initialization. The proof excludes any extra signed filtering and convergence of the nonlinear fit.
+
+**Deliberate mutation and CPU replay.** Replace `|A|` with `A` in the bound.
+The [alignment tests](../tests/test_joint_cone.py) reproduce the four-voxel example with both absolute-weight flags off.
+They also compare the production diagonal with a dense filtered matrix and check the smallest eigenvalue of the difference.
 
 ### Joint alignment elimination and gauge uniqueness
 
@@ -156,7 +216,7 @@ Dropping a row that carried a nonzero forward weight would break the transpose i
 
 **CPU comparison.** The [host test](../tests/test_joseph_gather_host.py) evaluates every row of 2,048 intervals and compares the results with the compiled `clip_coordinate`.
 The cases include rounded plateaus near `2²³` and tiny slopes down to `±1e-40`.
-The outer two-dimensional bounding box in `gather_view` and its roundoff margins `mu` and `mv` rely on separate exhaustive ray-sum tests.
+The [detector bounds check](#joseph-detector-bounds) covers the earlier pruning step.
 
 #### Why row 9 matters
 
@@ -218,8 +278,8 @@ A row can have contributions from several slabs. The sweep must finish it only a
   The planner reserves at least `stop(last) - first(k)` rows, enough to hold the live span.
 - `test_wrap` checks that splitting a window across the end of the buffer still maps every row to the correct slot.
 
-**Assumptions.** The geometric windows from `slab_windows` cover every row that a slab can reach.
-The sweep uses the capacity from `plan_slabs`. The integer checks leave the projection geometry and I/O outside the model.
+**Assumptions.** The [geometric windows](#cone-beam-slab-geometry) cover every row that a slab can reach.
+The sweep uses the capacity from `plan_slabs`. The integer checks leave I/O outside the model.
 
 **CPU comparisons.** `test_production_schedules` runs the production planner and sweep with a small matrix operator.
 A four-row detector has ten nonempty windows. Taking every ordered triple in both height modes gives 2,000 schedules.
@@ -232,10 +292,13 @@ In two slots, rows 0 and 2 collide. `test_short_ring_witness` replays a solver-g
 
 ## Diagnose a failed check
 
-Look for these three rejections in a successful `just lean-check` run.
+Look for these six rejections in a successful `just lean-check` run.
 
 ```text
 Projector rejected 'if i = 1 then 1-t else 0'
+Bounds rejected '(|a.ib| - |a.ic|) * r'
+Slabs rejected '⌈hi⌉ + 1'
+Majorizer rejected 'K i p * A p j'
 Alignment rejected 'J *ᵥ b - T *ᵥ parent.solve'
 Steps rejected 'length * ratio / peak'
 ```

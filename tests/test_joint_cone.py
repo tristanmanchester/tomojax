@@ -220,6 +220,24 @@ def test_cubic_majorizer_bounds_the_signed_normal_matrix_and_initial_step(monkey
     assert model.diagonal_kind == "normal_diagonal"
 
 
+def test_cubic_majorizer_needs_absolute_weights():
+    # One ray halfway between the middle voxels has taps [-1, 9, 9, -1]/16.
+    # The single-pixel residual filter is the identity. Test the first basis
+    # vector, whose positive energy a signed row sum would bound by -1/16.
+    grid, detector = Grid(4, 1, 1, 1, 1, 1), Detector(1, 1, 1, 1)
+    model = Projection(grid, detector, interpolation="cubic", backend="jax")
+    cf = model.coefficients(jnp.eye(4)[None], jnp.array([True]))
+    x = jnp.array([[[1.0, 0.0, 0.0, 0.0]]])
+    zero = jnp.zeros_like(x)
+    energy = float(jnp.sum(model.project(cf, x) ** 2))
+    bound = model.majorizer(cf, jnp.ones((1, 1, 1)), zero)
+    # Replay the same forward/backward pair with both absolute flags off.
+    wrong = model.back(zero, cf, model.project(cf, jnp.ones_like(x)))
+    assert float(wrong[0, 0, 0]) == -1 / 16
+    assert energy == 1 / 256
+    assert float(bound[0, 0, 0]) == 5 / 64
+
+
 def test_cone_parameter_units_include_magnification_and_depth():
     grid = Grid(9, 7, 5, 0.4, 0.5, 0.6)
     detector = Detector(12, 10, 0.5, 0.8)
