@@ -17,7 +17,14 @@ from tomojax import progress
 from tomojax.core import checkpoint
 from tomojax.core.host_volume import fill, release_planes
 
-from ._cone_slabs import Batch, ConeProblem, algebraic_sweep, cone_problem, host_projections
+from ._cone_slabs import (
+    Batch,
+    ConeProblem,
+    RowReader,
+    algebraic_sweep,
+    cone_problem,
+    host_projections,
+)
 from ._discrepancy import sirt_stopping
 
 if TYPE_CHECKING:
@@ -38,7 +45,7 @@ def solve(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | RowReader,
     initial: np.ndarray | None,
     cfg: SIRTConfig,
     *,
@@ -50,7 +57,7 @@ def solve(
     target: float | None = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Run validated SIRT settings with a host volume, in ``out`` or a C-ordered volume."""
-    data: np.ndarray = host_projections(projections, "sirt")
+    data = host_projections(projections, "sirt")
     problem = cone_problem(
         geometry, grid, detector, data, model=model, backend=backend, poses=poses,
         **algebraic_sweep(cfg, data.shape[0], host_output=out is not None),

@@ -21,7 +21,7 @@ import numpy as np
 VERSION = "gvxr-materials-v2"
 ENERGIES_KEV = np.array([40, 60, 80, 100, 120], dtype=np.float64)
 PHOTON_FRACTIONS = np.array([0.12, 0.26, 0.30, 0.22, 0.10])
-MATERIALS = (
+MATERIALS: tuple[dict, ...] = (
     {
         "label": "water",
         "compound": "H2O",

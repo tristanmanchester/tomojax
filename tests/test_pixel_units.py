@@ -31,6 +31,7 @@ def test_a_file_without_a_pixel_size_loads_in_pixel_units(tmp_path: Path) -> Non
     volume = _pitchless_data_exchange(path)
     scan = tj.load(path)
     assert (scan.detector.du, scan.detector.dv) == (1.0, 1.0)
+    assert scan.source is not None
     meta = scan.source.geometry_metadata
     assert meta["length_unit"] == "pixel" and meta["detector_pixel_size_status"] == "not_recorded"
     declared = tj.load(path, geometry=scan.geometry)
@@ -40,6 +41,7 @@ def test_a_file_without_a_pixel_size_loads_in_pixel_units(tmp_path: Path) -> Non
     tj.save(tmp_path / "saved.nxs", scan)
     again = tj.load(tmp_path / "saved.nxs")
     assert again.detector == scan.detector
+    assert again.source is not None
     assert again.source.geometry_metadata["length_unit"] == "pixel"
 
 
@@ -55,6 +57,7 @@ def test_a_pixel_size_scales_the_reconstruction_and_nothing_else(tmp_path: Path,
     in_pixels = tj.reconstruct(tj.load(path, geometry=pixels.geometry), method)
     scan = tj.load(path, pixel_size=p)
     assert (scan.detector.du, scan.detector.dv) == (p, p) and scan.grid.vx == pytest.approx(p)
+    assert scan.source is not None
     assert "length_unit" not in scan.source.geometry_metadata
     physical = tj.reconstruct(tj.load(path, geometry=scan.geometry), method)
     np.testing.assert_allclose(
@@ -80,6 +83,7 @@ def test_supplying_missing_pitches_uses_the_native_files_recorded_length_unit(tm
         ),
     )
     scan = tj.load(source, pixel_size=(2, 3), flats=10, darks=0)
+    assert scan.source is not None
     assert scan.source.geometry_metadata["length_unit"] == "um"
     assert (scan.detector.du, scan.detector.dv) == (2, 3)
 

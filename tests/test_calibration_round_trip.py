@@ -14,6 +14,7 @@ import sys
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
@@ -32,7 +33,7 @@ def test_center_benchmark_reports_the_joint_image_and_truth(capsys):
 def _fitted(case, geometry, name):
     scan, _, _, _ = make_case(case, geometry=geometry, size=24, views=30, grid_size=12)
     result = tj.align(scan, fit=(name,), method="joint", grid=scan.grid)
-    return scan, result.scan, result.info["calibration"][name]["value"]
+    return scan, result.scan, mapping(result.info["calibration"])[name]["value"]
 
 
 def _same_projections(a, b):

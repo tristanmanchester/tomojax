@@ -6,6 +6,7 @@ from importlib import import_module
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.geometry import (
     ConeBeam,
@@ -145,7 +146,7 @@ def test_mlem_public_workflow_improves_likelihood_and_image(problem):
     if isinstance(geometry, LaminographyGeometry):
         initial = np.maximum(np.asarray(tj.reconstruct(scan, "fbp").volume), 0)
         expected, _ = mlem(
-            geometry, grid, detector, scan.projections, init_x=initial,
+            geometry, grid, detector, np.asarray(scan.projections), init_x=initial,
             config=MLEMConfig(iterations=1),
         )  # fmt: skip
         warm = tj.reconstruct(scan, "mlem", iterations=1, warm_start=True)
@@ -351,7 +352,7 @@ def test_host_cone_warm_start_fills_out_before_em(monkeypatch, tmp_path):
     monkeypatch.setattr(import_module("tomojax.recon._cone_slabs"), "slab_depth", lambda *_: 2)
     actual = tj.reconstruct(tj.Scan(data, geometry), "mlem", config=cfg, warm_start=True, out=out)
     assert actual.volume is out and actual.info["host_slabs"]
-    assert actual.info["placement"]["strategy"] == "slabbed"
+    assert mapping(actual.info["placement"])["strategy"] == "slabbed"
     np.testing.assert_allclose(out, expected, rtol=4e-5, atol=2e-6)
 
 

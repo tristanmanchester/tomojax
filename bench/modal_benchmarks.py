@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any
 import modal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 # The benchmark scripts' directory: this one locally, /root/bench in the container.
 sys.path[:0] = [str(Path(__file__).resolve().parent), "/root/bench"]
@@ -123,7 +123,7 @@ def _commit() -> None:
 
 
 @contextmanager
-def _committing(every: float = 300.0) -> Iterator[None]:
+def _committing(every: float = 300.0) -> Generator[None]:
     """Commit the volume every ``every`` s while the block runs, and once as it ends.
 
     A container stopped abruptly (out of credit, preempted), whose own clean-up

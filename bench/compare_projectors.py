@@ -436,7 +436,7 @@ def main() -> int:
     libraries = args.libraries.split(",")
     if set(libraries) - runners.keys():
         parser.error("libraries must be tomojax, astra, or tigre")
-    payload = {
+    payload: dict = {
         "environment": environment(),
         "cases": [],
         "failed": False,
@@ -447,7 +447,7 @@ def main() -> int:
     for size in sizes:
         for kind in kinds:
             case = make_case(size, args.views, kind)
-            records = []
+            records: list[dict] = []
             for library in libraries:
                 try:
                     records.extend(runners[library](case, args.repeats))

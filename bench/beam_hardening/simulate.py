@@ -129,7 +129,7 @@ def _scene(gvxr: Any, case: dict, energies: np.ndarray, fluence: np.ndarray) -> 
     _place_beam(gvxr, case, 0.0)
     # gVXR's open beam falls off towards the detector edges; checks compare transmission.
     # It renders only with a mesh in the scene, so one sits far outside the beam.
-    shapes = [{"material": "air", "center": [0.0, 0.0], "radius": 0.1}, *case["shapes"]]
+    shapes: list[dict] = [{"material": "air", "center": [0.0, 0.0], "radius": 0.1}, *case["shapes"]]
     for i, shape in enumerate(shapes):
         label = f"s{i - 1}"
         if i:

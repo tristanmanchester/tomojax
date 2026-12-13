@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import number
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 from tomojax.recon._data_term import project_residual  # check-public-imports: allow-private
 from tomojax.recon._tv_metric import resolve_tv_metric  # check-public-imports: allow-private
@@ -166,7 +167,9 @@ def test_public_fista_physical_metric_covaries_with_units_and_amplitude(
     scaled = replace(geometry, grid=g, detector=d)
     actual, record = fista(scaled, g, d, data * amplitude, config=cfg)
     np.testing.assert_allclose(actual * length / amplitude, expected, rtol=2e-5, atol=3e-7)
-    np.testing.assert_allclose(record["loss"], np.asarray(info["loss"]) * amplitude**2, rtol=2e-5)
+    np.testing.assert_allclose(
+        np.asarray(record["loss"]), np.asarray(info["loss"]) * amplitude**2, rtol=2e-5
+    )
     flat, _ = fista(geometry, grid, detector, np.ones_like(data), config=cfg)
     assert np.isfinite(flat).all()
 
@@ -216,7 +219,7 @@ def test_automatic_fista_has_no_weight_floor_for_affine_detector_signal():
     geometry = ParallelGeometry(grid, detector, np.arange(8) * 20)
     ramp = np.broadcast_to(np.arange(8, dtype=np.float32), (8, 2, 8))
     _, info = fista(geometry, grid, detector, ramp, config=FISTAConfig(iterations=0))
-    assert info["contrast_scale"] > 0
+    assert number(info["contrast_scale"]) > 0
     assert info["effective_tv_weight"] == info["resolved_tv_weight"] == 0
 
 
@@ -228,8 +231,8 @@ def test_noise_stopped_fista_replays_with_reported_weight_and_budget():
     data = np.random.default_rng(281).normal(size=(24, 2, 8)).astype(np.float32)
     config = FISTAConfig(backend="jax", lower_bound=0)
     result, info = fista(geometry, grid, detector, data, config=config)
-    assert info["noise_score_rms"] > 0 and info["early_stop"]
-    assert 0 < info["effective_iterations"] < config.iterations
+    assert number(info["noise_score_rms"]) > 0 and info["early_stop"]
+    assert 0 < number(info["effective_iterations"]) < config.iterations
     replay, _ = fista(
         geometry,
         grid,

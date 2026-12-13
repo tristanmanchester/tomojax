@@ -360,16 +360,19 @@ def test_worker_cancel_retains_the_partial_and_resumes_from_the_same_handle(tmp_
     ) as process:
 
         def send(rid, command):
+            assert process.stdin is not None
             process.stdin.write(json.dumps(dict(id=rid, command=command)) + "\n")
             process.stdin.flush()
 
         def result(rid):
+            assert process.stdout is not None
             for line in process.stdout:
                 row = json.loads(line)
                 if row["request"] == rid and row["type"] != "progress":
                     return row
             pytest.fail("worker stopped before replying")
 
+        assert process.stdout is not None
         assert json.loads(process.stdout.readline())["type"] == "ready"
         send("open", dict(type="open", kind="reconstruction", path=str(tmp_path / "source.nxs")))
         handle = result("open")["result"]["value"]["handle"]
@@ -410,6 +413,7 @@ def test_worker_cancel_retains_the_partial_and_resumes_from_the_same_handle(tmp_
         finally:
             (tmp_path / "release").touch()
             send("close", {"type": "shutdown"})
+            assert process.stdin is not None
             process.stdin.close()
         assert process.wait(timeout=30) == 0
     assert not journal.parent.exists()

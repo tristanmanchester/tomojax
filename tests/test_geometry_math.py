@@ -143,7 +143,7 @@ def test_rotation_axis_vocabulary_and_cone_segments_beam():
     grid, detector = Grid(5, 4, 3, 1, 1, 1), Detector(7, 5, 1, 1)
     lamino = LaminographyGeometry(grid, detector, [0.0, 90.0], tilt=25.0)
     axis = lamino.rotation_axis()
-    rot = RotationAxisGeometry(grid, detector, [0.0, 90.0], axis_unit=axis)
+    rot = RotationAxisGeometry(grid, detector, [0.0, 90.0], axis_unit=tuple(axis))
     cone = ConeGeometry(grid, detector, [0.0, 90.0], ConeBeam(30.0, 45.0), axis_unit=tuple(axis))
     np.testing.assert_allclose(rot.rotation_axis(), axis)
     np.testing.assert_allclose(cone.rotation_axis(), axis)

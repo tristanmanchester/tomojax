@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import required
 import tomojax as tj
+from tomojax.geometry import ConeSegments
 from tomojax.geometry.api import view_frames
 
 
@@ -37,12 +39,15 @@ def test_load_orbits_with_their_own_calibration_and_recorded_vectors(tmp_path):
     root = tmp_path / "sample"
     tables = [write_orbit(root / f"Projections/tubeV{i}", i) for i in (2, 10)]
     scan = tj.load(root)
+    assert isinstance(scan.geometry, ConeSegments)
     assert scan.geometry.trajectory_lengths == (4, 4)
     np.testing.assert_allclose(
         view_frames(scan.geometry), np.concatenate([t[:-1] for t in tables]), atol=1e-5
     )
     expected = -np.log(np.array([[43, 40], [44, 41], [45, 42]]) / 100)
-    np.testing.assert_allclose(scan.projections[[0, 4]], np.stack([expected, expected]), atol=1e-6)
+    np.testing.assert_allclose(
+        scan.projections[np.array([0, 4])], np.stack([expected, expected]), atol=1e-6
+    )
     frames = tj.load_frames(root).selected([1, 5]).cropped(slice(1, 3), slice(0, 1))
     np.testing.assert_allclose(
         frames.corrected().projections[:], -np.log([[[0.34], [0.35]]] * 2), atol=1e-6
@@ -50,9 +55,9 @@ def test_load_orbits_with_their_own_calibration_and_recorded_vectors(tmp_path):
     report = tj.inspect(root)
     assert report["valid"] and report["projection"]["shape"] == [8, 3, 2]
     assert report["flats_darks"]["flat_count"] == 4 and report["flats_darks"]["dark_count"] == 2
-    assert report["loading"]["length_unit"] == "mm"
-    assert report["loading"]["repeated_endpoints"] == 2
-    assert report["loading"]["geometry_files"] == [
+    assert required(report["loading"])["length_unit"] == "mm"
+    assert required(report["loading"])["repeated_endpoints"] == 2
+    assert required(report["loading"])["geometry_files"] == [
         str(root / f"Projections/tubeV{i}/scan_geom_corrected.geom") for i in (2, 10)
     ]
 
@@ -103,6 +108,7 @@ def test_save_keeps_orbit_placement_and_pixels(tmp_path):
     path = tmp_path / "saved.nxs"
     tj.save(path, scan)
     saved = tj.load(path)
+    assert isinstance(saved.geometry, ConeSegments)
     assert saved.geometry.trajectory_lengths == (4, 4)
     np.testing.assert_allclose(view_frames(saved.geometry), view_frames(scan.geometry))
     np.testing.assert_allclose(saved.projections, scan.projections[:])

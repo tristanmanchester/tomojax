@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests._checks import required
 from tomojax import Scan
 
 # check-public-imports: allow-private
@@ -58,7 +59,7 @@ def test_calibration_and_local_poses_replay_the_fitted_physical_geometry(kind):
             if kind == "parallel"
             else LaminographyGeometry(grid, detector, angles, tilt=31, detector_roll=3.2)
             if kind == "lamino"
-            else RotationAxisGeometry(grid, detector, angles, axis, detector_roll=3.2)
+            else RotationAxisGeometry(grid, detector, angles, tuple(axis), detector_roll=3.2)
         )
     rng = np.random.default_rng(1152)
     previous = rng.normal(size=(n, 6)) * [0.002, 0.001, 0.003, 0.03, 0.04, 0.02]
@@ -81,7 +82,9 @@ def test_calibration_and_local_poses_replay_the_fitted_physical_geometry(kind):
     np.testing.assert_allclose(corrected.detector.center, expected_center, atol=1e-14)
     if cone:
         for (_, old_beam, _), (_, new_beam, _) in zip(
-            cone_parts(scan.geometry), cone_parts(corrected.geometry), strict=True
+            required(cone_parts(scan.geometry)),
+            required(cone_parts(corrected.geometry)),
+            strict=True,
         ):
             np.testing.assert_array_equal(old_beam.source(), new_beam.source())
             assert old_beam.source_to_detector == new_beam.source_to_detector
@@ -110,5 +113,7 @@ def test_global_calibration_does_not_leak_into_held_local_rotations():
         scan, fitted, {"tilt": 0.7, "roll": 0.75}, native_pixel_size=(1, 1)
     )
     # The held rotations read back exactly as the scan's own (degrees, stored in radians).
+    assert corrected.poses is not None
+    assert scan.poses is not None
     np.testing.assert_array_equal(corrected.poses[:, :3], scan.poses[:, :3])
     np.testing.assert_allclose(corrected.poses[:, 3:], previous[:, 3:] + fitted[:, 3:], atol=1e-8)

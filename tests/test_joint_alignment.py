@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from scipy.ndimage import gaussian_filter
 
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.alignment import AlignConfig
 from tomojax.alignment._joint import (  # check-public-imports: allow-private
@@ -277,7 +278,7 @@ def test_rigid_gauge_reproduces_one_shared_object_transform():
     epsilon = 1e-5
     with jax.enable_x64(True):
         scales = jnp.asarray([1 / lever] * 3 + list(native))
-        columns = rigid_gauge(nominal, [1 / lever] * 3 + list(native)).reshape(7, 5, 6)
+        columns = rigid_gauge(nominal, np.asarray([1 / lever] * 3 + list(native))).reshape(7, 5, 6)
         for axis in range(6):
             generator = np.zeros((4, 4))
             if axis < 3:
@@ -295,7 +296,9 @@ def test_rigid_gauge_reproduces_one_shared_object_transform():
                 nominal @ expm(-epsilon * generator) - nominal @ expm(epsilon * generator)
             ) / (2 * epsilon)
             positive = posed(jnp.asarray(nominal), epsilon * columns[:, :, axis], scales)
-            negative = posed(jnp.asarray(nominal), -epsilon * columns[:, :, axis], scales)
+            negative = posed(
+                jnp.asarray(nominal), jnp.asarray(-epsilon * columns[:, :, axis]), scales
+            )
             actual = np.asarray((positive - negative) / (2 * epsilon))
             np.testing.assert_allclose(actual[:, :3, :3], reference[:, :3, :3], atol=1e-8)
             np.testing.assert_allclose(actual[:, [0, 2], 3], reference[:, [0, 2], 3], atol=1e-8)
@@ -417,7 +420,7 @@ def test_public_joint_alignment_composes_saved_nested_poses(monkeypatch, tmp_pat
     np.testing.assert_allclose(
         stack_view_poses(aligned.scan.geometry, len(angles)), expected, atol=2e-6
     )
-    np.testing.assert_allclose(aligned.poses, aligned.scan.poses, atol=1e-7)
+    np.testing.assert_allclose(required(aligned.poses), required(aligned.scan.poses), atol=1e-7)
     tj.save(tmp_path / "aligned.nxs", aligned)
     loaded = tj.load(tmp_path / "aligned.nxs")
     np.testing.assert_allclose(stack_view_poses(loaded.geometry, len(angles)), expected, atol=2e-6)
@@ -474,11 +477,13 @@ def test_pose_fit_recovers_a_slip_and_keeps_a_clean_scan_still():
     projections, nominal, grid, detector, _ = _moving_scan(slip=1.5)
     _, _, table, record = fit_poses(projections, nominal, grid, detector)
     # The signed step: a fit with the slip's direction reversed must fail.
+    assert table is not None
     jumps = np.diff(table[:, 3])
     assert abs(jumps[44] - 1.5) < 0.15, record["levels"][-1]["status"]
     assert np.median(np.abs(np.delete(jumps, 44))) < 0.05
     projections, nominal, grid, detector, _ = _moving_scan()
     _, _, table, record = fit_poses(projections, nominal, grid, detector)
+    assert table is not None
     lever = record["lever"]  # native pixels per degree; the table's rotations are radians
     assert np.sqrt(np.mean(table[:, 3:5] ** 2)) < 0.05
     assert np.sqrt(np.mean((lever * np.degrees(table[:, :3])) ** 2)) < 0.05
@@ -499,6 +504,7 @@ def test_independent_motion_follows_per_view_jitter_and_smooth_motion_does_not()
     for motion in ("independent", "smooth"):
         config = AlignConfig(motion=motion)
         _, _, table, _ = fit_poses(projections, nominal, grid, detector, config=config)
+        assert table is not None
         public = np.c_[np.degrees(table[:, :3]), table[:, 3:]]
         estimated = np.asarray(stack_view_poses(empty.with_poses(public).geometry, len(nominal)))
         errors[motion] = _landmark_error(estimated, truth, grid)
@@ -530,6 +536,7 @@ def test_pose_fit_recovers_per_view_rotations():
         projections, nominal, grid, detector, fit=("translations", "rotations")
     )
     # The fit's table is in radians; the public one in degrees.
+    assert table is not None
     public = np.c_[np.degrees(table[:, :3]), table[:, 3:]]
     estimated = np.asarray(stack_view_poses(empty.with_poses(public).geometry, len(nominal)))
     before, after = _landmark_error(nominal, truth, grid), _landmark_error(estimated, truth, grid)
@@ -558,8 +565,10 @@ def test_working_grid_follows_the_declared_geometry_not_the_pose_table():
         table = np.zeros((len(angles), 6))
         table[:, 5] = along_beam
         result = tj.align(scan.with_poses(table), fit="translations")
+        assert result.grid is not None
         shapes.append(result.grid.shape)
     again = tj.align(result.scan, fit="translations")  # a fit restarted from its own end
+    assert again.grid is not None
     shapes.append(again.grid.shape)
     assert shapes == [(12, 12, 12)] * 4
 
@@ -606,8 +615,8 @@ def test_tilt_roll_and_rotations_together_keep_the_shared_angles():
     declared = tj.ParallelGeometry(tj.Grid(n, n, n, 1, 1, 1), tj.Detector(n, n, 1, 1), angles)
     result = tj.align(tj.Scan(data, declared), fit=("translations", "tilt", "roll", "rotations"))
     calibration = result.info["calibration"]
-    assert abs(float(np.ravel(calibration["roll"]["value"])[0]) - 0.25) < 0.1
-    assert abs(float(np.ravel(calibration["tilt"]["value"])[0]) + 0.35) < 0.1
+    assert abs(float(np.ravel(mapping(calibration)["roll"]["value"])[0]) - 0.25) < 0.1
+    assert abs(float(np.ravel(mapping(calibration)["tilt"]["value"])[0]) + 0.35) < 0.1
 
 
 @pytest.mark.numerical
@@ -684,10 +693,14 @@ def test_sharing_uneven_view_batches_preserves_the_fit(size, views, shift, fit, 
         pytest.skip("two devices required")
     scan = tj.simulate("shepp", size=size, n_views=views, translation_sigma=shift).scan
     reference = tj.align(scan, grid=scan.grid, fit=fit)
-    assert reference.info["placement"]["devices"] == (f"{devices[0].platform}:{devices[0].id}",)
+    assert mapping(reference.info["placement"])["devices"] == (
+        f"{devices[0].platform}:{devices[0].id}",
+    )
     with sharing(devices):
         shared = tj.align(scan, grid=scan.grid, fit=fit)
-    assert shared.info["placement"]["devices"] == tuple(f"{d.platform}:{d.id}" for d in devices)
+    assert mapping(shared.info["placement"])["devices"] == tuple(
+        f"{d.platform}:{d.id}" for d in devices
+    )
     np.testing.assert_array_equal(shared.poses, reference.poses)
     np.testing.assert_array_equal(shared.image, reference.image)
 
@@ -735,4 +748,4 @@ def test_a_laminography_tilt_declared_two_degrees_high_is_fitted_to_the_truth():
     declared = tj.LaminographyGeometry(grid, detector, angles, tilt=37.0)
     scan = tj.Scan(data.astype(np.float32), declared)
     result = tj.align(scan, fit=("center", "translations", "tilt"))
-    assert abs(result.info["calibration"]["tilt"]["value"] - 35.0) < 0.05
+    assert abs(mapping(result.info["calibration"])["tilt"]["value"] - 35.0) < 0.05

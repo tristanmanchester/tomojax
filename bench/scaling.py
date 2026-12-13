@@ -453,14 +453,16 @@ def _run_worker(library: str, gpus: int, args: argparse.Namespace, workers: Path
     log = out.with_suffix(".log")
     status = run_bounded(command, log=log, timeout=args.worker_timeout, env=env)
     if out.exists():
-        record = json.loads(out.read_text())
+        record: dict[str, Any] = json.loads(out.read_text())
     else:  # it failed before its first checkpoint
         record = {"library": library, "gpus": gpus, "settings": _settings(args), "operations": []}
     if status != "exit 0" or not record.get("complete"):
         record["failed"] = status
         record["log_tail"] = log.read_text(errors="replace").strip().splitlines()[-20:]
         _write(out, record)
-    for op in record.get("operations", []):
+    operations = record.get("operations", [])
+    assert isinstance(operations, list)
+    for op in operations:
         error = f"  error {op['error']:.4f}" if "error" in op else ""
         name = op["operation"] + (f" {op['iterations']}" if "iterations" in op else "")
         print(f"{library:8s} {gpus} GPU  {name:14s} {op['best_seconds']:8.3f} s{error}")

@@ -12,6 +12,8 @@ import tifffile
 import tomojax as tj
 from tomojax.io.api import NXTomoMetadata, save_nxtomo
 
+from ._options import Calibration
+
 pytestmark = pytest.mark.surface
 
 
@@ -45,8 +47,11 @@ def test_numpy_real_levels_preserve_python_calibration(
     reference = tj.load_frames(
         path, detector=tj.Detector(4, 2, 1, 1), angles=[0.0, 90.0], flats=100.0, darks=10.0
     ).corrected()
-    levels = {"flats": 100.0, "darks": 10.0}
-    levels[field] = dtype(levels[field])
+    levels: Calibration = {"flats": 100.0, "darks": 10.0}
+    if field == "flats":
+        levels["flats"] = dtype(100.0)
+    else:
+        levels["darks"] = dtype(10.0)
     actual = tj.load_frames(
         path, detector=tj.Detector(4, 2, 1, 1), angles=[0.0, 90.0], **levels
     ).corrected()

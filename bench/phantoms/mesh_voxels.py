@@ -18,7 +18,8 @@ def read_stl(path: str | Path) -> np.ndarray:
     data = Path(path).read_bytes()
     count = int(np.frombuffer(data, dtype="<u4", count=1, offset=80)[0])
     record = np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")])
-    triangles = np.frombuffer(data, dtype=record, count=count, offset=84)["v"]
+    records: np.ndarray = np.frombuffer(data, dtype=record, count=count, offset=84)
+    triangles = records["v"]
     return triangles.astype(np.float64)
 
 

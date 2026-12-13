@@ -108,6 +108,7 @@ def test_resaved_reconstruction_uses_edited_volume_and_keeps_known_image(tmp_pat
     tj.save(edited, replace(loaded, volume=truth.copy()), include_scan=True)
     saved = tj.load_reconstruction(edited)
     np.testing.assert_array_equal(saved.volume, truth)
+    assert saved.scan is not None
     np.testing.assert_allclose(saved.scan.angles, angles, rtol=1e-6)
     np.testing.assert_array_equal(saved.scan.projections, data)
     np.testing.assert_allclose(tj.project(saved.scan.geometry, truth), data, rtol=1e-5, atol=1e-5)

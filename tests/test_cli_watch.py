@@ -8,6 +8,7 @@ import h5py
 import numpy as np
 import pytest
 
+from tests._checks import required
 from tomojax import progress
 from tomojax.cli.main import main
 from tomojax.wire.arrays import Axis, Uniform
@@ -118,7 +119,7 @@ def test_canceling_after_a_preview_keeps_its_image(tmp_path, watching):
 
     def operation():
         with progress.previews(), progress.task("solve", "cgls", 3, "iterations"):
-            progress.current_task.get().advance(1, {})
+            required(progress.current_task.get()).advance(1, {})
             progress.preview(lambda: {"z": _sample()}, final=True)
             raise progress.Canceled
 

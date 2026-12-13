@@ -113,7 +113,13 @@ def test_public_projection_rejects_invalid_static_inputs(bad):
     else:
         backend = "automatic"
     with pytest.raises(ValueError, match="Joseph projection"):
-        project_joseph(volume, poses, g, d, backend=backend)
+        project_joseph(
+            jnp.asarray(volume),
+            poses,
+            g,
+            d,
+            backend=backend,  # ty: ignore[invalid-argument-type]
+        )
 
 
 @pytest.mark.parametrize("bad", ["shape", "complex"])
@@ -122,7 +128,9 @@ def test_public_loss_rejects_invalid_target(bad):
     y = np.zeros((6, d.nv, d.nu), np.float32)
     y = y[:5] if bad == "shape" else y.astype(np.complex64)
     with pytest.raises(ValueError, match="target must be real with shape"):
-        joseph_l2_value_and_grad(np.zeros((g.nz, g.ny, g.nx)), poses, y, g, d)
+        joseph_l2_value_and_grad(
+            jnp.asarray(np.zeros((g.nz, g.ny, g.nx))), poses, jnp.asarray(y), g, d
+        )
 
 
 def test_explicit_cuda_never_silently_falls_back():
@@ -130,7 +138,7 @@ def test_explicit_cuda_never_silently_falls_back():
         pytest.skip("requires CPU to test explicit CUDA rejection")
     g, d, poses = problem()
     with pytest.raises(ValueError, match="requires an NVIDIA CUDA"):
-        project_joseph(np.zeros((g.nz, g.ny, g.nx)), poses, g, d, backend="cuda")
+        project_joseph(jnp.asarray(np.zeros((g.nz, g.ny, g.nx))), poses, g, d, backend="cuda")
 
 
 @pytest.mark.parametrize("interpolation", ["nearest", "CUBIC", "automatic"])
@@ -139,9 +147,11 @@ def test_invalid_interpolation_is_rejected(interpolation):
     x = np.zeros((g.nz, g.ny, g.nx), np.float32)
     y = np.zeros((len(poses), d.nv, d.nu), np.float32)
     with pytest.raises(ValueError, match="interpolation"):
-        project_joseph(x, poses, g, d, interpolation=interpolation)
+        project_joseph(jnp.asarray(x), poses, g, d, interpolation=interpolation)
     with pytest.raises(ValueError, match="interpolation"):
-        joseph_l2_value_and_grad(x, poses, y, g, d, interpolation=interpolation)
+        joseph_l2_value_and_grad(
+            jnp.asarray(x), poses, jnp.asarray(y), g, d, interpolation=interpolation
+        )
 
 
 def test_cgls_rejects_an_unknown_interpolation():

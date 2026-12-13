@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.corrections import BeamHardening, Paganin, RejectViews, Step, Zingers
 from tomojax.io import ProjectionDataset, save_dataset
@@ -190,7 +191,8 @@ def test_posed_multi_orbit_selection_keeps_the_original_forward_and_transpose(tm
     scan = tj.load(posed)
     kept = np.asarray([1, 3, 5])
     selected = scan.selected(kept)
-    np.testing.assert_allclose(selected.poses, scan.poses[kept])
+    assert scan.poses is not None
+    np.testing.assert_allclose(required(selected.poses), scan.poses[kept])
     volume = np.random.default_rng(4).uniform(size=(4, 4, 4)).astype(np.float32)
     whole = np.asarray(tj.project(scan.geometry, volume))
     np.testing.assert_allclose(

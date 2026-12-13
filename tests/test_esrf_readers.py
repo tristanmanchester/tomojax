@@ -11,6 +11,8 @@ import tomojax as tj
 from tomojax.cli.main import main
 from tomojax.io import validate_dataset
 
+from ._options import LoadOptions
+
 
 def _edf(path: Path, values: np.ndarray) -> None:
     integer = values.dtype.kind == "i"
@@ -70,7 +72,10 @@ def test_edf_acquisition_metadata_calibration_and_lazy_windows(tmp_path, capsys,
     )
     metadata = tmp_path / "renamed.txt"
     metadata.write_text("\n".join(f"{k}={v}" for k, v in fields.items()))
-    overrides = {"detector": tj.Detector(5, 3, 0.0125, 0.0125), "angles": [0, -45, -90, -135]}
+    overrides: LoadOptions = {
+        "detector": tj.Detector(5, 3, 0.0125, 0.0125),
+        "angles": [0, -45, -90, -135],
+    }
     with pytest.raises(ValueError, match="angles="):
         tj.load_frames(metadata)
     with pytest.raises(ValueError, match="angles="):
@@ -169,6 +174,7 @@ def test_bliss_raw_sequence_units_keys_and_virtual_pixels(tmp_path, capsys, rota
     # Dark 10, flat 110: each view's own pixels, in acquisition order.
     np.testing.assert_allclose(scan.held().projections, -np.log((pixels - 10) / 100), rtol=1e-6)
     np.testing.assert_array_equal(scan.angles, [0, -45, -90, -135])
+    assert frames.source is not None
     meta = frames.source.geometry_metadata["acquisition"]
     assert meta["sample_detector_distance"] == 130
     assert meta["source_sample_distance"] == 145000
@@ -265,10 +271,12 @@ def test_a_file_without_a_recorded_center_loads_it_at_the_middle(kind, tmp_path,
     scan = tj.load(path) if angles is None else tj.load_frames(path, angles=angles).corrected()
     assert scan.detector.center == (0.0, 0.0)
     assert (scan.detector.du, scan.detector.dv) == pytest.approx(pitches)
+    assert scan.source is not None
     assert scan.source.geometry_metadata["detector_center_status"] == "not_recorded"
     tj.save(tmp_path / "saved.nxs", scan)
     again = tj.load(tmp_path / "saved.nxs")
     assert again.detector == scan.detector
+    assert again.source is not None
     assert again.source.geometry_metadata["detector_center_status"] == "not_recorded"
 
 

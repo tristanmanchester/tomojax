@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import mapping, required, sequence
 import tomojax as tj
 from tomojax.cli.main import main as cli
 from tomojax.io.api import format_descriptions
@@ -52,15 +53,15 @@ def test_each_writer_preserves_samples_and_registration(tmp_path, fmt, axis, wid
             tj.export(path, item, axis=axis)
         assert not path.exists()
         return
-    options = dict(axis=axis, crop=(slice(1, 5), slice(1, 7), None))
-    plan = tj.export(path, item, dry_run=True, **options)
+    plan = tj.export(path, item, dry_run=True, axis=axis, crop=(slice(1, 5), slice(1, 7), None))
     assert not path.exists()
-    receipt = tj.export(path, item, **options)
+    receipt = tj.export(path, item, axis=axis, crop=(slice(1, 5), slice(1, 7), None))
     assert {k: v for k, v in plan.items() if k != "free_bytes"} == {
         k: receipt[k] for k in plan if k != "free_bytes"
     }
     record = tj.inspect(path)["record"]
-    array = record["arrays"]["volume"]
+    assert record is not None
+    array = mapping(record["arrays"])["volume"]
     order = axis + "zyx".replace(axis, "")
     shape = tuple(dict(z=4, y=6, x=width)[a] for a in order)
     assert array["shape"] == list(shape)
@@ -74,7 +75,7 @@ def test_each_writer_preserves_samples_and_registration(tmp_path, fmt, axis, wid
     if path.suffix == ".zarr":
         import zarr
 
-        actual = zarr.open_group(path, mode="r")["0"][:]
+        actual = zarr.open_array(store=path, path="0", mode="r")[:]
     elif path.suffix == ".h5":
         import h5py
 
@@ -117,9 +118,13 @@ def test_binning_moves_centers_and_quantization_counts_clips(tmp_path):
         range=(200, 550),
     )
     axes = receipt["axes"]
-    assert [a["name"] for a in axes] == ["x", "z", "y"]
-    np.testing.assert_allclose([a["coordinates"]["origin"] for a in axes], [1.1, -4.25, 2.45])
-    np.testing.assert_allclose([a["coordinates"]["spacing"] for a in axes], [0.4, 1.0, 0.6])
+    assert [a["name"] for a in sequence(axes)] == ["x", "z", "y"]
+    np.testing.assert_allclose(
+        [a["coordinates"]["origin"] for a in sequence(axes)], [1.1, -4.25, 2.45]
+    )
+    np.testing.assert_allclose(
+        [a["coordinates"]["spacing"] for a in sequence(axes)], [0.4, 1.0, 0.6]
+    )
     # Mean of a 2-cube of the affine index field equals its value at the center.
     x, z, y = np.indices((5, 3, 3))
     physical = 100 * (1.5 + 2 * z) + 10 * (1.5 + 2 * y) + 0.5 + 2 * x
@@ -143,9 +148,14 @@ def test_nonfinite_unsampled_plane_preserves_the_previous_export(tmp_path):
     constant = replace(item, volume=np.ones_like(item.volume))
     with pytest.raises(ValueError, match="supply range"):
         tj.export(path, constant, dtype="uint8", dry_run=True)
-    for option in (dict(dtype="uint8"), dict(range=(0, 2)), dict(binning=2)):
+    mask = replace(item, volume=item.volume > 10)
+    for export in (
+        lambda: tj.export(path, mask, dtype="uint8"),
+        lambda: tj.export(path, mask, range=(0, 2)),
+        lambda: tj.export(path, mask, binning=2),
+    ):
         with pytest.raises(ValueError, match="mask"):
-            tj.export(path, replace(item, volume=item.volume > 10), **option)
+            export()
     assert path.read_bytes() == previous
 
 
@@ -168,7 +178,7 @@ def test_registered_format_reaches_export_inspect_cli_and_generated_surfaces(
         tj.export(path, source, dtype="uint8")
     assert tj.export(path, source, dry_run=True)["format"] == fmt.name
     tj.export(path, source)
-    assert tj.inspect(path)["record"]["export"]["format"] == fmt.name
+    assert mapping(required(tj.inspect(path)["record"])["export"])["format"] == fmt.name
     native = tmp_path / "sample.nxs"
     tj.save(native, source)
     assert cli(["export", str(native), "-o", str(path), "--dry-run"]) == 0
@@ -329,9 +339,9 @@ def test_pyramid_one_pass_on_odd_and_singleton_axes(tmp_path, monkeypatch, shape
     order = [dict(z=0, y=1, x=2)[s] for s in axis + "zyx".replace(axis, "")]
     spacing = np.array([0.5, 0.3, 0.2])[order]
     origin = np.array([-5.0, 2.0, 1.0])[order]
-    levels = root.attrs["ome"]["multiscales"][0]["datasets"]
+    levels = mapping(sequence(mapping(root.attrs["ome"])["multiscales"])[0])["datasets"]
     for i, level in enumerate(levels):
-        np.testing.assert_array_equal(root[str(i)][:], expected)
+        np.testing.assert_array_equal(np.asarray(root[str(i)]), expected)
         scale, shift = level["coordinateTransformations"]
         np.testing.assert_allclose(scale["scale"], spacing)
         np.testing.assert_allclose(shift["translation"], origin)
@@ -360,7 +370,7 @@ def test_zarr_labels_and_missing_optional_dependency(tmp_path, monkeypatch):
     tj.export(path, replace(item, volume=mask))
     root = zarr.open_group(path, mode="r")
     assert list(root.array_keys()) == ["0"]
-    np.testing.assert_array_equal(root["0"][:], mask)
+    np.testing.assert_array_equal(np.asarray(root["0"]), mask)
     absent = tmp_path / "missing.zarr"
     monkeypatch.setitem(sys.modules, "zarr", None)
     for dry in (False, True):

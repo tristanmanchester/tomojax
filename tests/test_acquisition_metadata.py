@@ -6,11 +6,13 @@ import h5py
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.io import load_dataset
 from tomojax.io.api import inspect_dataset, load_nxtomo, locate_frames, validate_nxtomo
 
 from ._helpers import make_projection_dataset, write_projection_dataset, write_raw_nxtomo
+from ._options import Calibration, LoadOptions
 
 pytestmark = pytest.mark.surface
 
@@ -42,7 +44,7 @@ def test_processed_nxtomo_angles_are_converted_to_degrees(tmp_path, units):
         angles = handle["entry/sample/rotation_angle"]
         angles[...] = np.radians(dataset.angles)
         angles.attrs["units"] = units
-    np.testing.assert_allclose(load_nxtomo(str(path)).angles, dataset.angles, atol=1e-5)
+    np.testing.assert_allclose(np.asarray(load_nxtomo(str(path)).angles), dataset.angles, atol=1e-5)
     np.testing.assert_allclose(load_dataset(path).angles, dataset.angles, atol=1e-5)
     np.testing.assert_allclose(tj.load(path).angles, dataset.angles, atol=1e-5)
 
@@ -146,7 +148,7 @@ def test_raw_load_can_ignore_saved_poses_and_angle_offsets(tmp_path):
     assert nominal.poses is None
     np.testing.assert_array_equal(nominal.angles, [0, 90])
     corrected = tj.load(path)
-    np.testing.assert_allclose(corrected.poses, params, atol=1e-7)
+    np.testing.assert_allclose(required(corrected.poses), params, atol=1e-7)
     np.testing.assert_array_equal(corrected.angles, [3, 83])
 
 
@@ -232,7 +234,7 @@ def test_separate_fields_fill_only_calibrations_missing_from_image_key(tmp_path,
     assert (located.flats is None) == (marked == 1)
     assert (located.darks is None) == (marked == 2)
     # No pixel size recorded: the scan is in pixel units, and says so.
-    assert tj.load(path).source.geometry_metadata["length_unit"] == "pixel"
+    assert required(tj.load(path).source).geometry_metadata["length_unit"] == "pixel"
     for scan in (tj.load_frames(path, detector=tj.Detector(3, 2, 1, 1)).corrected(),):
         np.testing.assert_array_equal(scan.angles, [0, 90])
         np.testing.assert_allclose(scan.projections[:, 0, 0], -np.log([0.5, 0.25]), rtol=1e-6)
@@ -258,7 +260,11 @@ def test_radian_file_recovers_the_same_volume_and_pose_geometry(tmp_path):
     scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
     path = tmp_path / "radians.nxs"
     write_projection_dataset(
-        path, projections=scan.held().projections, angles=angles, grid=grid, detector=detector
+        path,
+        projections=np.asarray(scan.held().projections),
+        angles=angles,
+        grid=grid,
+        detector=detector,
     )
     with h5py.File(path, "a") as handle:
         stored = handle["entry/sample/rotation_angle"]
@@ -335,13 +341,17 @@ def test_ambiguous_beamline_metadata_requires_an_explicit_path(tmp_path, name, m
         handle.create_dataset(f"entry2/{name}", data=np.zeros(3 if matching else 5, np.int32))
     with pytest.raises(KeyError, match=f"several '{name}' datasets"):
         tj.load_frames(path, darks=0)
-    keyword = "image_key_path" if name == "image_key" else "angles_path"
-    arguments = {keyword: f"/entry1/tomo/{name}", "detector": tj.Detector(2, 2, 1, 1)}
+    arguments = LoadOptions(detector=tj.Detector(2, 2, 1, 1))
+    if name == "image_key":
+        arguments["image_key_path"] = f"/entry1/tomo/{name}"
+    else:
+        arguments["angles_path"] = f"/entry1/tomo/{name}"
     frames = tj.load_frames(path, **arguments, darks=0)
     scan = frames.corrected()
     np.testing.assert_array_equal(scan.angles, [0, 90])
     np.testing.assert_allclose(scan.projections[:, 0, 0], -np.log([0.5, 0.25]))
     if not matching:  # the record a caller names may outrun the frames: it covers all three
+        assert frames.source is not None
         records = frames.source.geometry_metadata["acquisition"]["frame_records"]
         assert (
             records["data"] == 3 and records["image_key" if name == "image_key" else "angles"] == 4
@@ -410,7 +420,9 @@ def test_missing_laminography_tilt_requires_geometry_before_materialization(tmp_
         with pytest.raises(ValueError, match="geometry=.*tilt"):
             read(path, detector=detector)
     geometry = tj.LaminographyGeometry(tj.Grid(4, 4, 2, 0.7, 0.7, 0.8), detector, [0, 90], tilt=57)
-    frames = tj.load_frames(path, geometry=geometry, **({} if raw else {"flats": 100, "darks": 0}))
+    frames = tj.load_frames(
+        path, geometry=geometry, **(Calibration() if raw else Calibration(flats=100, darks=0))
+    )
     assert frames.geometry is geometry
 
 

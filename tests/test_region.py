@@ -129,6 +129,7 @@ def test_uninformative_region_is_broad_and_does_not_recalibrate() -> None:
         np.asarray(stack_view_poses(estimate.scan.geometry, len(scan.angles))),
         np.asarray(stack_view_poses(scan.geometry, len(scan.angles))),
     )
+    assert hasattr(estimate.scan.geometry, "detector_roll")
     assert estimate.scan.geometry.detector_roll == 7
     assert estimate.scan.detector == detector
     parallel = replace(scan, geometry=tj.ParallelGeometry(scan.grid, scan.detector, scan.angles))
@@ -139,6 +140,7 @@ def test_uninformative_region_is_broad_and_does_not_recalibrate() -> None:
 @pytest.mark.numerical
 def test_shallow_region_coarsens_a_fixed_physical_survey(monkeypatch) -> None:
     scan, _ = _layer_scan((4.0,))
+    assert isinstance(scan.geometry, tj.LaminographyGeometry)
     scan = replace(
         scan,
         projections=np.zeros_like(scan.projections),
@@ -153,7 +155,7 @@ def test_shallow_region_coarsens_a_fixed_physical_survey(monkeypatch) -> None:
     grid = estimate.grid
     assert grid.nx * grid.ny * grid.nz <= 0.6 * 2**20 / 32
     assert estimate.info["status"] == "broad_uncertain"
-    assert np.isfinite(estimate.info["focus"]).all()
+    assert np.isfinite(np.asarray(estimate.info["focus"])).all()
 
 
 @pytest.mark.numerical

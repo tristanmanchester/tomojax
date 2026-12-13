@@ -11,8 +11,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.recon import FBPConfig, FourierConfig
+
+from ._options import ReconOptions
 
 MU, RADIUS = 0.03, 1.6  # attenuation per length; cylinder radius over the field-of-view radius
 NU, VIEWS = 64, 96
@@ -74,7 +77,9 @@ def _level_and_bowl(volume: np.ndarray) -> tuple[float, float]:
 )
 def test_parallel_methods_recover_a_cylinder_wider_than_the_detector(method, config) -> None:
     # Zero beyond the detector would raise the level by a quarter here and bend it by more.
-    level, bowl = _level_and_bowl(tj.reconstruct(_parallel(), method, config=config).volume)
+    level, bowl = _level_and_bowl(
+        np.asarray(tj.reconstruct(_parallel(), method, config=config).volume)
+    )
     assert level == pytest.approx(MU, rel=0.03)
     assert abs(bowl) < 0.03 * MU
 
@@ -89,7 +94,7 @@ def test_iterative_fit_recovers_the_attenuation_and_flat_interior(scan_factory, 
     assert level == pytest.approx(MU, rel=0.04)
     assert abs(bowl) < 0.04 * MU
     expected = "additive_poisson" if method == "mlem" else "subtracted"
-    assert rec.info["truncation"]["background_treatment"] == expected
+    assert mapping(rec.info["truncation"])["background_treatment"] == expected
     np.testing.assert_array_equal(scan.projections, original)
 
 
@@ -163,7 +168,7 @@ def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     single = tj.reconstruct(scan, method, devices=devices[:1], config=config)
     shared = tj.reconstruct(scan, method, devices=devices[:2], config=config)
     assert shared.info["truncation"] == single.info["truncation"]
-    assert shared.info["truncation"]["outside_grid"] > 0
+    assert mapping(shared.info["truncation"])["outside_grid"] > 0
     single_volume = np.asarray(single.volume)
     contrast = np.ptp(single_volume)
     np.testing.assert_allclose(shared.volume, single_volume, rtol=0, atol=5e-3 * contrast)
@@ -172,13 +177,13 @@ def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
 @pytest.mark.parametrize("method", ["cgls", "sirt", "mlem"])
 def test_truncated_cone_uses_the_same_model_in_host_output_and_resident_fits(method) -> None:
     scan = _cone(width=32, views=96)
-    options = {"warm_start": True, "iterations": 2}
+    options: ReconOptions = {"warm_start": True, "iterations": 2}
     resident = tj.reconstruct(scan, method, **options)
     target = np.empty(scan.grid.shape, np.float32)
     streamed = tj.reconstruct(scan, method, out=target, **options)
     assert streamed.volume is target
     assert streamed.info["truncation"] == resident.info["truncation"]
-    assert resident.info["truncation"]["outside_grid"] > 0
+    assert mapping(resident.info["truncation"])["outside_grid"] > 0
     np.testing.assert_allclose(target, resident.volume, atol=2e-6, rtol=3e-5)
 
 
@@ -187,14 +192,16 @@ def test_raw_slab_uses_the_same_exterior_as_the_whole_scan(method) -> None:
     # Keep a full slab and a tail with the same cylinder in each detector row,
     # so each slab must report the whole scan's exterior estimate.
     scan = _parallel(rows=9, width=25, views=33)
-    frames = tj.Frames(1000 * np.exp(-scan.projections), scan.geometry, white_level=1000)
+    frames = tj.Frames(
+        1000 * np.exp(-np.asarray(scan.projections)), scan.geometry, white_level=1000
+    )
     from tomojax.recon import MLEMConfig, SIRTConfig
 
     config = SIRTConfig(iterations=3) if method == "sirt" else MLEMConfig(iterations=3)
-    options = {"warm_start": True, "config": config}
+    options: ReconOptions = {"warm_start": True, "config": config}
     resident = tj.reconstruct(frames.corrected(), method, **options)
     result = tj.reconstruct(frames.corrected(), method, slices=slice(None, None, 3), **options)
-    assert result.info["truncation"]["outside_grid"] > 0
+    assert mapping(result.info["truncation"])["outside_grid"] > 0
     assert result.info["truncation"] == pytest.approx(resident.info["truncation"])
     np.testing.assert_allclose(result.volume, resident.volume[::3], atol=2e-6, rtol=3e-5)
 
@@ -217,9 +224,9 @@ def test_checkpoint_preserves_the_exterior_during_the_final_fit(tmp_path) -> Non
 
     with progress.watch(cancel, control=control), pytest.raises(Canceled):
         tj.reconstruct(scan, "sirt", iterations=12, checkpoint=path)
-    saved = tj.inspect(path)["checkpoint"]["entries"]["projection-model-0"]
+    saved = mapping(required(tj.inspect(path)["checkpoint"])["entries"])["projection-model-0"]
     assert saved["background_treatment"] == "subtracted"
-    assert saved["outside_grid"] == plain.info["truncation"]["outside_grid"]
+    assert saved["outside_grid"] == mapping(plain.info["truncation"])["outside_grid"]
     resumed = tj.reconstruct(scan, "sirt", iterations=12, checkpoint=path)
     np.testing.assert_array_equal(resumed.volume, plain.volume)
     assert resumed.info["truncation"] == plain.info["truncation"]
@@ -231,18 +238,19 @@ def test_repeated_and_edited_scans_get_the_exterior_their_pixels_give(method) ->
     # object; pixels edited in place are fitted again. Doubling every pixel doubles
     # each step of the fit and of the solve exactly, so the volume doubles to the bit.
     scan = _cone(width=32, views=96)
-    options = {"warm_start": True, "iterations": 2}
+    options: ReconOptions = {"warm_start": True, "iterations": 2}
     first = np.asarray(tj.reconstruct(scan, method, **options).volume)
     same = tj.Scan(np.array(scan.projections), scan.geometry)
     np.testing.assert_array_equal(tj.reconstruct(same, method, **options).volume, first)
 
+    assert isinstance(scan.projections, np.ndarray)
     scan.projections[...] *= 2
     np.testing.assert_array_equal(tj.reconstruct(scan, method, **options).volume, 2 * first)
 
 
 def test_fdk_recovers_a_cylinder_wider_than_the_detector() -> None:
     rec = tj.reconstruct(_cone(), "fbp", config=FBPConfig(exterior="cylinder"))
-    level, bowl = _level_and_bowl(rec.volume)
+    level, bowl = _level_and_bowl(np.asarray(rec.volume))
     assert level == pytest.approx(MU, rel=0.04)
     assert abs(bowl) < 0.04 * MU
 
@@ -277,17 +285,19 @@ def test_the_record_says_how_much_lies_beyond_the_detector() -> None:
     on_axis = -(profile[~inside] / s[~inside] ** 2).sum() * step / (2 * np.pi)
     at_edge = 2 * MU * np.sqrt(RADIUS**2 - edge**2)
 
-    assert record["radius"] == pytest.approx(RADIUS, rel=1e-3)
-    assert record["field_of_view_radius"] == pytest.approx(edge)
-    assert record["outside_fraction"] == pytest.approx(beyond, rel=0.02)
-    assert record["interior_shift"] == pytest.approx(on_axis, rel=0.03)
-    assert record["edge_ratio"] == pytest.approx(at_edge / profile[inside].mean(), rel=0.02)
+    assert mapping(record)["radius"] == pytest.approx(RADIUS, rel=1e-3)
+    assert mapping(record)["field_of_view_radius"] == pytest.approx(edge)
+    assert mapping(record)["outside_fraction"] == pytest.approx(beyond, rel=0.02)
+    assert mapping(record)["interior_shift"] == pytest.approx(on_axis, rel=0.03)
+    assert mapping(record)["edge_ratio"] == pytest.approx(
+        at_edge / profile[inside].mean(), rel=0.02
+    )
 
 
 def test_the_record_of_a_contained_object_is_zero() -> None:
     record = tj.reconstruct(_parallel(0.7), "fbp").info["truncation"]
-    assert record["edge_ratio"] == 0 and record["outside_fraction"] == 0
-    assert record["interior_shift"] == 0
+    assert mapping(record)["edge_ratio"] == 0 and mapping(record)["outside_fraction"] == 0
+    assert mapping(record)["interior_shift"] == 0
 
 
 def test_every_method_carries_the_record() -> None:
@@ -295,9 +305,12 @@ def test_every_method_carries_the_record() -> None:
     scan = _parallel(width=32, views=48)
     expected = tj.reconstruct(scan, "fbp").info["truncation"]
     record = tj.reconstruct(scan, "cgls", iterations=2).info["truncation"]
-    assert {key: record[key] for key in expected} == expected
-    assert record["data_model"] == "continued_exterior" and record["outside_grid"] > 0
-    assert tj.reconstruct(_cone(width=32, views=96), "fbp").info["truncation"][
+    assert {key: mapping(record)[key] for key in mapping(expected)} == expected
+    assert (
+        mapping(record)["data_model"] == "continued_exterior"
+        and mapping(record)["outside_grid"] > 0
+    )
+    assert mapping(tj.reconstruct(_cone(width=32, views=96), "fbp").info["truncation"])[
         "radius"
     ] == pytest.approx(RADIUS, rel=1e-3)
 
@@ -320,7 +333,7 @@ def test_the_command_line_and_the_mcp_summary_say_what_lies_beyond_the_detector(
         assert not reply["isError"], reply["content"][0]
         summary = reply["content"][0]["text"]
 
-    share = f"{record['outside_fraction']:.0%} of attenuation beyond the detector"
+    share = f"{mapping(record)['outside_fraction']:.0%} of attenuation beyond the detector"
     assert (share in line) is beyond
     assert (share in summary) is beyond
     assert ("beyond the detector" in line + summary) is beyond
@@ -342,7 +355,7 @@ def test_zero_exterior_keeps_the_truncated_cylinders_bright_rim(scan, config) ->
     level, bowl = _level_and_bowl(np.asarray(rec.volume))
     assert level > 1.2 * MU
     assert bowl > 0.2 * MU
-    assert rec.info["config"]["exterior"] == "zero"
+    assert mapping(rec.info["config"])["exterior"] == "zero"
 
 
 @pytest.mark.parametrize("method", ["cgls", "sirt", "fista", "spdhg", "mlem"])
@@ -359,11 +372,11 @@ def test_zero_exterior_fits_measured_rays_from_the_zero_padded_warm_start(method
         scan.geometry, scan.grid, scan.detector, scan.projections, config=config, init_x=initial
     )
     np.testing.assert_array_equal(actual.volume, expected)
-    assert actual.info["config"]["exterior"] == "zero"
+    assert mapping(actual.info["config"])["exterior"] == "zero"
     record = actual.info["truncation"]
-    assert record["data_model"] == "measured"
-    assert record["background_treatment"] == "none"
-    assert record["outside_grid"] == 0
+    assert mapping(record)["data_model"] == "measured"
+    assert mapping(record)["background_treatment"] == "none"
+    assert mapping(record)["outside_grid"] == 0
 
 
 @pytest.mark.gpu
@@ -437,8 +450,8 @@ def test_binned_detector_has_the_same_exterior_on_host_and_device():
     data = np.broadcast_to(row.astype(np.float32), (views, 1, columns))
     host = tj.reconstruct(tj.Scan(data, geometry), "sirt", iterations=1)
     device = tj.reconstruct(tj.Scan(jax.device_put(data), geometry), "sirt", iterations=1)
-    assert host.info["truncation"]["outside_grid"] > 0
-    assert device.info["truncation"]["outside_grid"] == pytest.approx(
-        host.info["truncation"]["outside_grid"], abs=1e-13, rel=0
+    assert mapping(host.info["truncation"])["outside_grid"] > 0
+    assert mapping(device.info["truncation"])["outside_grid"] == pytest.approx(
+        mapping(host.info["truncation"])["outside_grid"], abs=1e-13, rel=0
     )
     np.testing.assert_array_equal(device.volume, host.volume)

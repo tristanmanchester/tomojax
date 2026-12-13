@@ -25,7 +25,7 @@ def _box(lo, hi):
 @pytest.mark.parametrize("shape", [(4, 4, 4), (5, 4, 3)])
 def test_box_fills_each_voxel_by_its_overlap(shape):
     lo, hi = np.array([0.3, 0.55, 0.2]), np.array([2.7, 1.8, 3.35])
-    filled = occupancy(_box(lo, hi), shape, (1.0,) * 3, (0.0,) * 3, supersample=4)
+    filled = occupancy(_box(lo, hi), shape, (1.0, 1.0, 1.0), (0.0, 0.0, 0.0), supersample=4)
     # Four sub-columns a voxel across x and y; the overlap along z is exact.
     across = []
     for a, length in enumerate(shape[:0:-1]):
@@ -39,7 +39,7 @@ def test_box_fills_each_voxel_by_its_overlap(shape):
 def test_open_mesh_is_refused():
     bottomless = np.delete(_box([0.2] * 3, [1.4] * 3), 4, axis=0)  # half the base
     with pytest.raises(ValueError, match="not closed"):
-        occupancy(bottomless, (2, 2, 2), (1.0,) * 3, (0.0,) * 3)
+        occupancy(bottomless, (2, 2, 2), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0))
 
 
 @pytest.mark.slow
@@ -81,7 +81,7 @@ def test_watch_head_exports_closed_disjoint_materials(tmp_path):
         assert np.hypot(x, y).max() <= info["radius_mm"]
         assert low <= z.min() <= z.max() <= high
         total += occupancy(
-            triangles, total.shape, (0.1,) * 3, (-25.55, -25.55, -3.95), supersample=1
+            triangles, total.shape, (0.1, 0.1, 0.1), (-25.55, -25.55, -3.95), supersample=1
         )
     assert total.min() >= -1e-4
     assert total.max() <= 1 + 1e-4

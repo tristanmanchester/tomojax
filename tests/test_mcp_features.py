@@ -5,6 +5,7 @@ import sys
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 from tests.test_mcp_marks import images
 from tests.test_mcp_python import python
 from tests.test_mcp_stdio import connection
@@ -248,10 +249,11 @@ def test_a_feature_saves_reopens_and_exports(session, tmp_path):
     import tomojax as tj
 
     record = tj.inspect(path)["record"]
-    assert record["feature"]["name"] == "sample/block"
-    assert record["feature"]["recipe"] == box["recipe"]
-    assert record["provenance"]["lineage"]["operation"] == "save"
-    assert record["arrays"]["mask"]["path"] == "/entry/masks/sample%2Fblock/data"
+    assert record is not None
+    assert mapping(record["feature"])["name"] == "sample/block"
+    assert mapping(record["feature"])["recipe"] == box["recipe"]
+    assert mapping(record["provenance"])["lineage"]["operation"] == "save"
+    assert mapping(record["arrays"])["mask"]["path"] == "/entry/masks/sample%2Fblock/data"
     assert mask.shape == (24, 24, 24) and mask.sum() == 480 and mask[8:14, 10:18, 12:22].all()
     preview = c.call("inspect", path=str(path), preview=True)
     assert not preview["isError"], preview
@@ -263,7 +265,7 @@ def test_a_feature_saves_reopens_and_exports(session, tmp_path):
     assert reopened["recipe"] == box["recipe"]
     copy = tmp_path / "again.nxs"
     assert not c.call("save", source=reopened["handle"], path=str(copy))["isError"]
-    assert tj.inspect(copy)["record"]["history"][-1] == record["provenance"]
+    assert sequence(required(tj.inspect(copy)["record"])["history"])[-1] == record["provenance"]
     shown = c.call("view", source=volume, axis="z", index=10, features=[reopened["handle"]])
     assert (images(shown)[0] == CYAN).all(axis=2).sum() > 40
     exported = c.call("export", source=box["handle"], path=str(tmp_path / "slices"))
@@ -369,9 +371,13 @@ view(s, features=[mask])
         import tomojax as tj
 
         record = tj.inspect(path)["record"]
-        angle_table = record["arrays"]["mask"]["axes"][0]["coordinates"]["table"]
+        assert record is not None
+        angle_table = mapping(record["arrays"])["mask"]["axes"][0]["coordinates"]["table"]
         with h5py.File(path) as file:
-            np.testing.assert_array_equal(file[record["tables"][angle_table]["path"]], [0, 13, 80])
+            assert record is not None
+            np.testing.assert_array_equal(
+                file[mapping(record["tables"])[angle_table]["path"]], [0, 13, 80]
+            )
         reopened = c.call("open", kind="feature", path=str(path))["structuredContent"]["handle"]
         from tomojax.cli.export import main as export_cli
 
@@ -389,8 +395,8 @@ view(s, features=[mask])
                 np.testing.assert_array_equal(file["entry/data/rotation_angle"], [13, 80])
                 signal = file["entry/data/data"][:]
                 assert signal.shape == (2, 7, 7) and signal.sum() == signal[0, 3, 3] == 1
-            provenance = tj.inspect(written)["record"]["provenance"]
-            assert provenance["command"] in ("export", "tomojax export")
+            provenance = required(tj.inspect(written)["record"])["provenance"]
+            assert mapping(provenance)["command"] in ("export", "tomojax export")
         band = {"type": "band", "feature": reopened, "outer": 1}
         assert feature(c, source=equal, recipe=band)["voxels"] == 6
         assert not c.call("view", source=equal, index=0, features=[box["handle"]])["isError"]

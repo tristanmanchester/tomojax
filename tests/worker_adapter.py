@@ -22,5 +22,11 @@ class Stage:
         self.private = root / "staged"
         self.public = root / "published.npy"
 
+    def export(self, plan, *, force):
+        raise AssertionError("Unexpected export")
+
+    def output(self, destination, *, force):
+        raise AssertionError("Unexpected file output")
+
     def array(self):
         return execution.ArrayStage(self.private, arrays.Npy(str(self.public), "issued-token"))

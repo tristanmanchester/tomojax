@@ -7,6 +7,7 @@ import importlib
 import math
 import subprocess
 import sys
+from typing import Any
 
 import jax
 import numpy as np
@@ -728,7 +729,10 @@ def test_invalid_inputs_rejected_before_output_written(invalid):
         out.flags.writeable = False
     elif invalid == "dtype":
         out = out.astype(np.float64)
-    invalid_settings = {"backend": {"backend": "invalid"}, "batch": {"slices_per_batch": 0}}
+    invalid_settings: dict[str, dict[str, Any]] = {
+        "backend": {"backend": "invalid"},
+        "batch": {"slices_per_batch": 0},
+    }
     with pytest.raises((ValueError, TypeError), match="fourier"):
         fourier(
             geometry,
@@ -769,8 +773,8 @@ def test_fixed_fft_batches_materialize_only_real_output_slices(monkeypatch, back
     original_plan = implementation.FourierPlan
 
     class Plan(original_plan):
-        def _compute_volume(self, raw, count):
-            volume = super()._compute_volume(raw, count)
+        def _compute_volume(self, raw, count, *, jax_owners=None):
+            volume = super()._compute_volume(raw, count, jax_owners=jax_owners)
             batches.append((raw.shape[0], self.frequencies.shape[0], count, volume.shape[0]))
             assert volume.size == count * grid.nx * grid.ny
             return volume

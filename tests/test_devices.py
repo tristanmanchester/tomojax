@@ -11,7 +11,10 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping, number
 import tomojax as tj
+
+from ._options import ReconOptions
 
 if len(jax.devices()) < 2:
     pytest.skip("needs two or more devices", allow_module_level=True)
@@ -92,7 +95,7 @@ def test_automatic_fourier_shares_bands_when_cupy_is_on_the_last_gpu():
     with cupy.cuda.Device(devices[-1].local_hardware_id):
         result = tj.reconstruct(scan, "fourier", slices=slice(None, None, 2))
     assert result.info["backend"] == "cupy"
-    assert result.info["placement"]["devices"] == tuple(
+    assert mapping(result.info["placement"])["devices"] == tuple(
         f"gpu:{d.id}" for d in devices[: result.grid.nz]
     )
     reference = tj.reconstruct(scan, "fourier", config=tj.recon.FourierConfig(backend="numpy"))
@@ -126,6 +129,7 @@ def test_results_come_back_on_the_first_device(views):
     volume = tj.reconstruct(scan, "cgls", iterations=2, devices=devices).volume
 
     for result in (projected, backprojected, volume):
+        assert isinstance(result, jax.Array)
         assert result.devices() == {devices[0]}
 
 
@@ -140,7 +144,7 @@ def test_one_device_is_used_as_given():
 def test_iterative_reconstruction_shared_among_devices_matches_one_device(method):
     geometry = _geometry("cone")
     scan = tj.Scan(np.asarray(tj.project(geometry, _phantom())), geometry)
-    options = {"iterations": 8}
+    options: ReconOptions = {"iterations": 8}
     if method == "fista":
         options |= {"tv_weight": 1e-3, "nonnegative": True}
 
@@ -159,9 +163,11 @@ def test_shared_automatic_tv_uses_the_full_scan_noise_probe(kind):
     one = tj.reconstruct(scan, "fista", iterations=2)
     shared = tj.reconstruct(scan, "fista", iterations=2, devices=jax.devices())
 
-    assert one.info["noise_score_rms"] > 0
+    assert number(one.info["noise_score_rms"]) > 0
     np.testing.assert_allclose(
-        shared.info["noise_score_rms"], one.info["noise_score_rms"], rtol=1e-5
+        np.asarray(shared.info["noise_score_rms"]),
+        np.asarray(one.info["noise_score_rms"]),
+        rtol=1e-5,
     )
     assert _relative(shared.volume, one.volume) < 1e-4
 
@@ -218,6 +224,7 @@ def test_filtered_backprojection_shared_among_devices_matches_one_device(kind, o
     one = tj.reconstruct(scan, "fbp", devices=jax.devices()[:1]).volume
     shared = tj.reconstruct(scan, "fbp", devices=jax.devices()).volume
 
+    assert isinstance(shared, jax.Array)
     assert shared.devices() == {jax.devices()[0]}
     # CUDA FDK scales half-float batches to their peak, which can vary by band.
     cuda_fdk = kind == "cone" and jax.default_backend() == "gpu"

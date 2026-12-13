@@ -172,7 +172,7 @@ def test_projection_and_solve_use_only_drift_observed_at_the_views(views):
         )
         expected = np.linalg.solve(system, np.r_[rhs, np.zeros(basis.shape[1])])[:views]
         np.testing.assert_allclose(
-            prior.innovation_solve(blocks[:, None, None], w[:, None], rhs),
+            prior.innovation_solve(blocks[:, None, None], jnp.asarray(w[:, None]), rhs),
             expected,
             atol=2e-12,
             rtol=2e-12,
@@ -196,5 +196,7 @@ def test_long_chain_with_only_an_affine_drift_recovers_the_prescribed_solution(v
     rhs = (f @ x[..., None])[..., 0] + residual(lap)
     with jax.enable_x64(True):
         prior = MotionPrior(views, np.zeros((views * 2, 0)), knot_spacing=(views, views), delta=0.1)
-        got = prior.solve(prior.factor(f, w), rhs.ravel()).reshape(x.shape)
+        got = prior.solve(prior.factor(jnp.asarray(f), jnp.asarray(w)), rhs.ravel()).reshape(
+            x.shape
+        )
         np.testing.assert_allclose(got, x, rtol=2e-12, atol=2e-12)

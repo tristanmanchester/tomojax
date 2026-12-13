@@ -20,20 +20,26 @@ pytestmark = pytest.mark.surface
 
 def fetch(request):
     with subprocess.Popen(command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        assert worker.stdout is not None
         assert json.loads(worker.stdout.readline())["type"] == "ready"
+        assert worker.stdin is not None
         worker.stdin.write(msgspec.json.encode({"id": "frame", "command": request}) + b"\n")
         worker.stdin.flush()
         payload = bytearray()
         while True:
+            assert worker.stdout is not None
             row = json.loads(worker.stdout.readline())
             if row["type"] == "executor":
                 continue
             if row["type"] == "block":
+                assert worker.stdout is not None
                 payload.extend(worker.stdout.read(row["bytes"]))
+                assert worker.stdin is not None
                 worker.stdin.write(msgspec.json.encode({"credit": row["bytes"]}) + b"\n")
                 worker.stdin.flush()
                 continue
             assert row["type"] == "result", row
+            assert worker.stdin is not None
             worker.stdin.close()
             assert worker.wait(timeout=10) == 0
             return msgspec.convert(row["result"], type=e.Pixels), payload

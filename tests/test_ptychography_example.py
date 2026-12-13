@@ -9,6 +9,8 @@ import numpy as np
 import pytest
 from scipy.io import savemat
 
+from tests._checks import number
+
 
 @pytest.mark.parametrize(("matlab_version", "binning"), [(5, 2), (7.3, 1)])
 def test_psi_recipe_preserves_input_metadata_and_reports_estimation_time(
@@ -64,12 +66,15 @@ def test_psi_recipe_preserves_input_metadata_and_reports_estimation_time(
     monkeypatch.setattr(recipe.tj, "align", align)
     monkeypatch.setattr(recipe.tj, "reconstruct", reconstruct)
     delta, poses, report = recipe.run_example(path, binning=binning)
-    expected = wavelength / (2 * np.pi * pixel) if wavelength is not None else 1
+    expected = 1.0
+    if wavelength is not None:
+        assert pixel is not None
+        expected = wavelength / (2 * np.pi * pixel)
     np.testing.assert_allclose(delta, expected)
     assert report["value_unit"] == ("delta" if matlab_version == 7.3 else "rad/pixel")
     assert report["voxel_size_pixels"] == binning
     np.testing.assert_array_equal(poses, np.zeros((3, 6)))
-    assert report["estimation_seconds"] == 0.04 and report["whole_seconds"] >= 0
+    assert report["estimation_seconds"] == 0.04 and number(report["whole_seconds"]) >= 0
 
     output = tmp_path / "slices.npz"
     monkeypatch.setattr(

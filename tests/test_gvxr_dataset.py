@@ -13,7 +13,9 @@ import pytest
 def generator():
     path = Path(__file__).resolve().parents[1] / "bench" / "gvxr_dataset.py"
     spec = importlib.util.spec_from_file_location("gvxr_dataset_test", path)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 

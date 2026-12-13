@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.cli.main import main as cli
 
@@ -53,7 +54,7 @@ def reconstruction_scenarios():
     }
     for method in ["auto", "fbp", "fourier", *sorted(iterative)]:
         base = {} if method == "auto" else {"method": method}
-        accepted = dict(base)
+        accepted: dict[str, Any] = dict(base)
         for key, (value, methods) in settings.items():
             if method in methods:
                 accepted[key] = value
@@ -125,12 +126,14 @@ def python(scenario: Scenario, inputs: Path, output: Path) -> object:
         if scenario.operation == "simulate":
             result = tj.simulate(**scenario.options)
         elif scenario.operation == "correct":
-            result = tj.load_frames(inputs / scenario.source).corrected(**scenario.options)
+            result = tj.load_frames(inputs / required(scenario.source)).corrected(
+                **scenario.options
+            )
         elif scenario.operation == "inspect":
-            return tj.inspect(inputs / scenario.source)
+            return tj.inspect(inputs / required(scenario.source))
         else:
             operation = getattr(tj, scenario.operation)
-            result = operation(tj.load(inputs / scenario.source), **scenario.options)
+            result = operation(tj.load(inputs / required(scenario.source)), **scenario.options)
     except tj.InvalidParameter as error:
         return Refused(error.path, str(error))
     tj.save(output, result)
@@ -185,6 +188,7 @@ class Worker:
 
     def read(self) -> dict[str, Any]:
         while b"\n" not in self.buffer:
+            assert self.process.stdout is not None
             assert select.select([self.process.stdout], [], [], 120)[0], "the worker stalled"
             data = os.read(self.process.stdout.fileno(), 1 << 16)
             assert data, "the worker exited"
@@ -194,6 +198,7 @@ class Worker:
 
     def request(self, command: dict[str, Any]) -> dict[str, Any]:
         rid = next(self.ids)
+        assert self.process.stdin is not None
         self.process.stdin.write(json.dumps({"id": rid, "command": command}).encode() + b"\n")
         self.process.stdin.flush()
         while True:
@@ -224,7 +229,7 @@ def worker(tmp_path_factory):
 
 def serve(scenario: Scenario, inputs: Path, output: Path, worker: Worker) -> object:
     if scenario.operation == "inspect":
-        reply = worker.request({"type": "inspect", "path": str(inputs / scenario.source)})
+        reply = worker.request({"type": "inspect", "path": str(inputs / required(scenario.source))})
         assert reply["type"] == "result", reply
         return reply["result"]["value"]["report"]
     operation = {"type": scenario.operation, **scenario.options}
@@ -263,6 +268,7 @@ class Agent:
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
 
     def send(self, row: dict[str, Any]) -> None:
+        assert self.process.stdin is not None
         self.process.stdin.write(json.dumps(row) + "\n")
         self.process.stdin.flush()
 
@@ -270,6 +276,7 @@ class Agent:
         rid = next(self.ids)
         self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
         while True:
+            assert self.process.stdout is not None
             assert select.select([self.process.stdout], [], [], 120)[0], "the server stalled"
             row = json.loads(self.process.stdout.readline())
             if row.get("id") == rid:
@@ -296,6 +303,7 @@ def agent(tmp_path_factory):
     ) as process:
         try:
             yield Agent(process)
+            assert process.stdin is not None
             process.stdin.close()
             assert process.wait(30) == 0
         finally:
@@ -305,7 +313,7 @@ def agent(tmp_path_factory):
 
 def mcp(scenario: Scenario, inputs: Path, output: Path, agent: Agent) -> object:
     if scenario.operation == "inspect":
-        reply = agent.call("inspect", path=str(inputs / scenario.source), detail="full")
+        reply = agent.call("inspect", path=str(inputs / required(scenario.source)), detail="full")
         assert not reply["isError"], reply["content"]
         return reply["structuredContent"]
     arguments = dict(scenario.options)
@@ -338,7 +346,7 @@ def read(scenario: Scenario, path: Path) -> dict[str, Any]:
             "method": recon.method,
             "config": recon.info["config"],
             "warm_start": recon.info.get("warm_start"),
-            "automatic": recon.info.get("automatic", {}).get("method"),
+            "automatic": mapping(recon.info.get("automatic", {})).get("method"),
             "grid": recon.grid,
         }
     if scenario.operation == "align":
@@ -375,7 +383,9 @@ def assert_same(actual: object, expected: object, where: str) -> None:
             assert_same(actual[key], value, f"{where}[{key!r}]")
     elif isinstance(expected, np.ndarray):
         # Each surface runs the same code; only reduction order may differ between processes.
-        np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6, err_msg=where)
+        np.testing.assert_allclose(
+            np.asarray(actual), expected, rtol=1e-5, atol=1e-6, err_msg=where
+        )
     else:
         assert actual == expected, where
 
@@ -400,17 +410,21 @@ def test_every_surface_agrees(scenario, inputs, worker, agent, tmp_path, capsys)
             assert named, f"{surface} did not name {scenario.refused}: {outcome}"
         return
     if scenario.operation == "inspect":
-        outcomes = {surface: _inspection(report) for surface, report in outcomes.items()}
+        outcomes = {
+            surface: _inspection(dict(mapping(report))) for surface, report in outcomes.items()
+        }
     expected = outcomes.pop("python")
     if scenario.operation == "reconstruct":
-        assert expected["method"] == scenario.options.get("method", expected["automatic"])
+        assert mapping(expected)["method"] == scenario.options.get(
+            "method", mapping(expected)["automatic"]
+        )
         if "warm_start" in scenario.options:
-            assert expected["warm_start"] == scenario.options["warm_start"]
+            assert mapping(expected)["warm_start"] == scenario.options["warm_start"]
         for key in ("iterations", "tv_weight", "seed"):
             if key in scenario.options:
-                assert expected["config"][key] == scenario.options[key]
+                assert mapping(expected)["config"][key] == scenario.options[key]
         if scenario.options.get("nonnegative"):
-            assert expected["config"]["lower_bound"] == 0
+            assert mapping(expected)["config"]["lower_bound"] == 0
     for surface, outcome in outcomes.items():
         assert not isinstance(outcome, Refused), f"{surface} refused {scenario.name}: {outcome}"
         assert_same(outcome, expected, surface)
@@ -428,7 +442,9 @@ def test_export_plan_and_receipt_across_surfaces(tmp_path, worker, agent, capsys
     source = tj.Reconstruction(volume, geom, "fbp", {}, length_unit="mm")
     native, target = tmp_path / "input.nxs", tmp_path / "out.tif"
     tj.save(native, source)
-    options = dict(dtype="uint8", range=[0.0, 1.0], axis="y", crop=[[1, 5], None, None], binning=2)
+    options: dict[str, Any] = dict(
+        dtype="uint8", range=[0.0, 1.0], axis="y", crop=[[1, 5], None, None], binning=2
+    )
     plan = tj.export(target, source, **options, compress=True, dry_run=True)
     cli_args = [
         "export",
@@ -477,7 +493,9 @@ def test_export_plan_and_receipt_across_surfaces(tmp_path, worker, agent, capsys
         cli_receipt = json.loads(capsys.readouterr().out.splitlines()[-1])["info"]["summary"]
         assert cli_receipt["bytes_written"] == target.stat().st_size
         with tifffile.TiffFile(target) as f:
-            assert f.pages[0].compression.name == codec
+            page = f.pages[0]
+            assert isinstance(page, tifffile.TiffPage)
+            assert tifffile.COMPRESSION(page.compression).name == codec
     raw = worker.request(dict(type="run", operation={**op, "force": True}))
     assert raw["type"] == "result", raw
     worker_receipt = raw["result"]["info"]["summary"]
@@ -523,7 +541,7 @@ def test_container_export_paths_match_on_every_surface(
     assert not container.exists()
     run = worker.request(dict(type="run", operation=operation))
     assert run["type"] == "result", run
-    assert tj.inspect(container)["record"]["export"]["format"] == plan["format"]
+    assert mapping(required(tj.inspect(container)["record"])["export"])["format"] == plan["format"]
     receipt = agent.call("export", source=handle, path=argument, force=True)
     assert not receipt["isError"], receipt["content"]
     assert receipt["structuredContent"]["bytes_written"] > 0
@@ -572,6 +590,7 @@ def test_aligned_scan_sinograms_cross_every_surface(tmp_path, worker, agent, cap
             np.fromfile(target, "<f4").reshape(6, 5, 8), scan.projections.transpose(1, 0, 2)
         )
         record = tj.inspect(target)["record"]
-        np.testing.assert_array_equal(record["tables"]["poses"]["values"], scan.poses)
+        assert record is not None
+        np.testing.assert_array_equal(mapping(record["tables"])["poses"]["values"], scan.poses)
         target.unlink()
         target.with_suffix(".raw.json").unlink()

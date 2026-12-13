@@ -76,6 +76,7 @@ def test_nikon_records_unapplied_hardening_and_tube_settings(tmp_path, polynomia
         "<a><BeamHardeningPreset>2</BeamHardeningPreset></a>"
     )
     scan = tj.load_frames(tmp_path / "part.xtekct", darks=0).corrected()
+    assert scan.source is not None
     assert scan.source.geometry_metadata["nikon_xtekct"]["parameters"]["Scale"] == "139"
     settings = scan.source.geometry_metadata["beam_hardening"]
     assert settings == {

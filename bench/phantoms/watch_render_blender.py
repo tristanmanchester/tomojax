@@ -43,7 +43,7 @@ LOOK = {  # base color (linear RGB), metallic, roughness
     "night sky": ((0.009, 0.019, 0.095), 0.61, 0.27),
     "moon": ((1.0, 0.68, 0.29), 0.91, 0.27),
 }
-VIEWS = {  # camera, target, focal length, roll, focus plane
+VIEWS: dict[str, tuple] = {  # camera, target, focal length, roll, focus plane
     "dial": ((-36, -44, -105), (-1, 0, 1.65), 72, 39, -0.6),
     "top": ((0, 0, -115), (-1, 0, 0), 76, 0, 0),
     "back": ((20, -31, 104), (-1, 0, 3.8), 66, -24, 5.25),

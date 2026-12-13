@@ -20,7 +20,9 @@ import pytest
 def benchmark():
     path = Path(__file__).resolve().parents[1] / "bench" / "compare_reconstructions.py"
     spec = importlib.util.spec_from_file_location("reconstruction_benchmark_test", path)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 

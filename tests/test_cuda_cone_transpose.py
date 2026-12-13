@@ -66,11 +66,20 @@ def _check_dense_transpose(grid, detector, frames, poses=None):
         values = rng.normal(size=matrix.shape[1]) if signed else rng.random(matrix.shape[1])
         images = values.astype(np.float32).reshape((len(frames), detector.nv, detector.nu))
         expected = (matrix @ images.ravel()).reshape(shape)
-        actual = np.asarray(cone_backproject(images, coeff, grid, detector, backend="cuda"))
+        actual = np.asarray(
+            cone_backproject(jnp.asarray(images), coeff, grid, detector, backend="cuda")
+        )
         assert np.linalg.norm(actual - expected) / np.linalg.norm(expected) < 5e-7
         initial = rng.normal(size=shape).astype(np.float32)
         accumulated = np.asarray(
-            cone_backproject(images, coeff, grid, detector, backend="cuda", accumulate=initial)
+            cone_backproject(
+                jnp.asarray(images),
+                coeff,
+                grid,
+                detector,
+                backend="cuda",
+                accumulate=jnp.asarray(initial),
+            )
         )
         scale = np.abs(expected).max() + np.abs(initial).max()
         np.testing.assert_allclose(accumulated, expected + initial, rtol=0, atol=5e-7 * scale)
@@ -127,7 +136,9 @@ def test_cuda_cone_dense_transpose_with_sparse_and_canceling_pixels():
         expected = matrix @ images.ravel()
         # An absolute contribution bound remains meaningful under cancellation.
         scale = (np.abs(matrix) @ np.abs(images).ravel()).max()
-        actual = np.asarray(cone_backproject(images, coeff, grid, detector, backend="cuda"))
+        actual = np.asarray(
+            cone_backproject(jnp.asarray(images), coeff, grid, detector, backend="cuda")
+        )
         np.testing.assert_allclose(actual.ravel(), expected, rtol=0, atol=5e-7 * scale)
 
 
@@ -328,7 +339,7 @@ def test_cuda_cone_cgls_recovers_the_image_with_unbounded_footprints(tilt):
     truth = np.random.default_rng(43).uniform(0.1, 1.0, (3, 4, 5)).astype(np.float32)
     # Independently implemented JAX sampling supplies the data. Check image
     # error too: the formerly mismatched adjoint stagnated far from the truth.
-    data = cone_project(truth, coeff, grid, detector, backend="jax")
+    data = cone_project(jnp.asarray(truth), coeff, grid, detector, backend="jax")
     volume, info = cgls(
         geometry,
         grid,
@@ -338,7 +349,7 @@ def test_cuda_cone_cgls_recovers_the_image_with_unbounded_footprints(tilt):
     )
     assert info["converged"]
     assert np.linalg.norm(np.asarray(volume) - truth) / np.linalg.norm(truth) < 1e-4
-    projected = np.asarray(cone_project(volume, coeff, grid, detector, backend="jax"))
+    projected = np.asarray(cone_project(jnp.asarray(volume), coeff, grid, detector, backend="jax"))
     assert np.linalg.norm(projected - np.asarray(data)) / np.linalg.norm(np.asarray(data)) < 1e-5
 
 
@@ -400,7 +411,14 @@ def test_cuda_cone_dense_transpose_with_empty_views_and_masked_pixels():
         # Absolute contributions bound cancellation without using the adjoint.
         scale = (np.abs(matrix) @ np.abs(images).ravel()).max() + np.abs(initial).max()
         actual = np.asarray(
-            cone_backproject(images, coeff, grid, detector, backend="cuda", accumulate=initial)
+            cone_backproject(
+                jnp.asarray(images),
+                coeff,
+                grid,
+                detector,
+                backend="cuda",
+                accumulate=jnp.asarray(initial),
+            )
         )
         np.testing.assert_allclose(actual, expected, rtol=0, atol=7e-7 * scale)
 
@@ -436,7 +454,14 @@ def test_cuda_cone_dense_transpose_across_sparse_image_tile_seams(reverse_v):
         expected = (matrix @ images.ravel()).reshape(shape) + initial
         bound = (np.abs(matrix) @ np.abs(images).ravel()).max() + np.abs(initial).max()
         actual = np.asarray(
-            cone_backproject(images, coeff, grid, detector, backend="cuda", accumulate=initial)
+            cone_backproject(
+                jnp.asarray(images),
+                coeff,
+                grid,
+                detector,
+                backend="cuda",
+                accumulate=jnp.asarray(initial),
+            )
         )
         np.testing.assert_allclose(actual, expected, rtol=0, atol=7e-7 * bound)
 
@@ -475,13 +500,24 @@ def test_cuda_cone_model_matches_dense_transpose_with_donated_accumulation(rhs):
     model = cone.ConeModel(((70, ConeBeam(40, 80), detector),))
 
     def transpose(*values):
-        kwargs = dict(grid=grid, detector=detector, backend="cuda")
         if rhs == 1:
             return (
-                model.backproject(jnp.asarray(images[0]), coeff, accumulate=values[0], **kwargs),
+                model.backproject(
+                    jnp.asarray(images[0]),
+                    coeff,
+                    accumulate=values[0],
+                    grid=grid,
+                    detector=detector,
+                    backend="cuda",
+                ),
             )
         return model.backproject_pair(
-            tuple(jnp.asarray(image) for image in images), coeff, accumulate=values, **kwargs
+            (jnp.asarray(images[0]), jnp.asarray(images[1])),
+            coeff,
+            accumulate=values,
+            grid=grid,
+            detector=detector,
+            backend="cuda",
         )
 
     for donated in (False, True):

@@ -10,6 +10,8 @@ least one. NumPy only, so the gVXR environment and the scorer share it.
 
 from __future__ import annotations
 
+from typing import NotRequired, TypedDict
+
 import numpy as np
 
 # Name: (formula, density g/cm^3).
@@ -33,11 +35,27 @@ HELD_OUT_MATERIAL = "titanium"
 HELD_OUT_KV = 150.0
 FAMILIES = {"cone": ("single", "inclusions", "tube"), "lamino": ("plate", "plate-rods")}
 
+
 # Fixed acquisitions, 0.1 mm voxels, 720 views over a full turn: cone-beam CT at
 # magnification 2, and parallel-beam laminography of a plate whose rotation axis
 # leans 30-40 degrees towards the beam. Each volume holds every ray's path through
 # the object, so reprojecting a reconstruction gives whole path lengths.
-GEOMETRIES = {
+class Geometry(TypedDict):
+    """Sampling dimensions and physical distances for a simulated scan."""
+
+    beam: str
+    source_to_axis: NotRequired[float]
+    source_to_detector: NotRequired[float]
+    nu: int
+    nv: int
+    pixel: float
+    views: int
+    grid: int
+    slices: int
+    voxel: float
+
+
+GEOMETRIES: dict[str, Geometry] = {
     "cone": {
         "beam": "cone",
         "source_to_axis": 250.0,

@@ -13,7 +13,7 @@ import argparse
 import json
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -33,6 +33,8 @@ from tomojax.geometry import grid_volume_origin
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+
+type Fit = Literal["translations", "rotations", "tilt", "center", "roll"]
 
 CASES = ("clean", "center", "translations", "background", "tilt", "roll", "rotations", "setup")
 
@@ -124,7 +126,7 @@ def make_case(
     solid: bool = False,
     seed: int | None = None,
     aspect: float = 1.0,
-) -> tuple[tj.Scan, Rays, tuple[str, ...], dict[str, object]]:
+) -> tuple[tj.Scan, Rays, tuple[Fit, ...], dict]:
     """Return observations, separate truth, and the parameter names matching the error.
 
     ``solid`` renders sharp-edged uniform ellipsoids instead of smooth Gaussians;
@@ -167,7 +169,7 @@ def make_case(
             @ Rotation.from_euler("YXZ", perturbations[:, [1, 0, 2]], degrees=True).as_matrix()
         )
     truth = physical_rays(poses, true_detector, roll=roll, cone=geometry == "cone")
-    fit = {
+    fits: dict[str, tuple[Fit, ...]] = {
         "clean": ("translations",),
         "center": ("center",),
         "translations": ("translations",),
@@ -176,7 +178,8 @@ def make_case(
         "roll": ("roll",),
         "rotations": ("translations", "rotations"),
         "setup": ("translations", "tilt", "roll"),
-    }[case]
+    }
+    fit = fits[case]
     scene = solid_phantom() if solid else phantom()
     projections = Renderer(scene, {0: truth}, size, size).integrals(np.arange(views))
     background = np.zeros((views, 2))
@@ -225,7 +228,7 @@ def run_case(
     size: int,
     views: int,
     grid_size: int,
-    fit: tuple[str, ...] | None = None,
+    fit: tuple[Fit, ...] | None = None,
 ) -> dict[str, object]:
     """Run and score one public alignment; truth is never passed to the fit."""
     scan, truth, matching, metadata = make_case(
@@ -238,6 +241,7 @@ def run_case(
     elapsed = time.perf_counter() - start
     after, worst, gauge = score(scan_rays(result.scan), truth)
     grid = result.grid
+    assert grid is not None
     z, y, x = np.indices(volume.shape)
     positions = np.stack([x, y, z], axis=-1) * [grid.vx, grid.vy, grid.vz] + grid_volume_origin(
         grid

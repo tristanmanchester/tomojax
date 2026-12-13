@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 import tomojax.backends
 from tomojax.core.cone import beam_frame, cone_backproject_pair, cone_project, frame_coefficients
@@ -35,7 +36,12 @@ def test_two_transposes_match_dense_basis_with_mixed_views_and_chunk_tail(backen
     images[1, :, 3:] = 0
     initial = tuple(rng.normal(size=shape).astype(np.float32) for _ in range(2))
     actual = cone_backproject_pair(
-        tuple(images), coeff, grid, detector, backend=backend, accumulate=initial
+        tuple(images),
+        coeff,
+        grid,
+        detector,
+        backend=backend,
+        accumulate=(jnp.asarray(initial[0]), jnp.asarray(initial[1])),
     )
     for channel in (0, 1):
         expected = (matrix @ images[channel].ravel()).reshape(shape) + initial[channel]
@@ -90,7 +96,7 @@ def test_paired_separable_transpose_preserves_each_rhs_across_tile_tails(nz, dv,
     geometry = tj.ConeGeometry(
         grid, detector, np.linspace(0, 360, 33, endpoint=False), tj.ConeBeam(300, 450)
     )
-    frames = cone_model(geometry).frames(33).copy()
+    frames = required(cone_model(geometry)).frames(33).copy()
     if negative_v:
         frames[:, 2, :] *= -1
     coeff = frame_coefficients(stack_view_poses(geometry, 33), frames, grid, detector)

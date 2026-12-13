@@ -122,6 +122,7 @@ def connection(directory, *, legacy=False, exit_code=0, executable=None, profile
         try:
             yield client
         finally:
+            assert proc.stdin is not None
             proc.stdin.close()
             try:
                 assert proc.wait(timeout=10) == exit_code

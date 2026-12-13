@@ -186,7 +186,7 @@ def voxel_noise_weight(
     metric: TVMetric,
     noise_gradient_rms: float | jax.Array,
     shape: tuple[int, int, int],
-    support: jax.Array | None = None,
+    support: jax.Array | np.ndarray | None = None,
 ) -> TVMetric:
     """Calibrate the linear TV penalty against isolated noise excursions.
 

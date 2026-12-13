@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from tomojax.core import checkpoint
     from tomojax.geometry import Detector, Geometry, Grid
 
+    from ._cone_slabs import RowReader
+
 
 PATCHES = 1024
 
@@ -92,7 +94,7 @@ class Calibration(NamedTuple):
 
 
 def estimate(
-    data: np.ndarray | jax.Array,
+    data: np.ndarray | jax.Array | RowReader,
     geometry: Geometry,
     grid: Grid,
     detector: Detector,

@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests._checks import required
 from tests.worker_adapter import Stage, admitted
 import tomojax as tj
 from tomojax.cli import operations as op, wire_options
@@ -101,6 +102,7 @@ def test_prediction_batches_match_single_batch_and_release_before_next(
     assert actual["target_energy"] == expected["target_energy"]
     assert actual["mse"] == pytest.approx(expected["mse"], rel=3e-6)
     assert len(batches) > 2 and max(batches) == 7
+    assert previous is not None
     assert previous() is None
 
 
@@ -165,13 +167,14 @@ def test_fits_ignore_every_excluded_observation(tmp_path, monkeypatch, predictio
         g2, v2, y2 = second
         np.testing.assert_allclose(v1, v2, atol=1e-6)
         if (poses := tj.Scan(y1, g1).poses) is not None:
-            np.testing.assert_allclose(poses, tj.Scan(y2, g2).poses, atol=1e-7)
+            np.testing.assert_allclose(poses, required(tj.Scan(y2, g2).poses), atol=1e-7)
         assert before.scores[i]["diagnostic"] == after.scores[i]["diagnostic"]
 
 
 @pytest.mark.parametrize("file_backed", [False, True])
 def test_segments_and_noncommuting_local_rotations(tmp_path, monkeypatch, predictions, file_backed):
     scan = tj.simulate(size=8, n_views=12).scan
+    assert isinstance(scan.geometry, tj.ParallelGeometry)
     angles = np.tile(scan.angles, 2)
     positions = np.tile(np.arange(12, dtype=float) ** 1.1, 2)
     old = np.random.default_rng(9).normal(size=(24, 6)) * 4
@@ -217,7 +220,7 @@ def test_segments_and_noncommuting_local_rotations(tmp_path, monkeypatch, predic
         )
         geometry, _, pixels = predictions[-1]
         np.testing.assert_allclose(
-            tj.Scan(pixels, geometry).poses,
+            required(tj.Scan(pixels, geometry).poses),
             expected(test) if change else old[test],
             atol=1e-6 if change else 1e-12,
         )

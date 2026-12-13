@@ -18,13 +18,15 @@ from pathlib import Path
 import sys
 import time
 import traceback
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.spatial.transform import Rotation
 
 from tomojax.core.geometry.base import Detector, Grid, grid_volume_origin
+
+type Fit = Literal["translations", "rotations", "tilt", "center", "roll"]
 
 SUITE = "public-free-voxel-v1"
 SIZE, VIEWS, SEED = 32, 61, 461
@@ -296,7 +298,7 @@ def load_fixture(path: Path) -> dict[str, Any]:
     return result
 
 
-def one_run(path: Path, *, fit: tuple[str, ...] = ("translations", "rotations")) -> dict[str, Any]:
+def one_run(path: Path, *, fit: tuple[Fit, ...] = ("translations", "rotations")) -> dict[str, Any]:
     """Time the public joint solve and independently verify its returned image and poses."""
     start = time.perf_counter()
     import jax
@@ -329,7 +331,7 @@ def worker(args: argparse.Namespace) -> None:
     """Retain cold and repeated accepted or failed attempts in one isolated process."""
     from compare_reconstructions import write_result
 
-    payload = {
+    payload: dict[str, Any] = {
         "suite": SUITE,
         "status": "running",
         "runs": [],
@@ -401,7 +403,7 @@ def main() -> None:
     from compare_reconstructions import environment, isolated_run, write_result
 
     args.output.mkdir(parents=True, exist_ok=False)
-    payload = {
+    payload: dict[str, Any] = {
         "suite": SUITE,
         "fit": args.fit,
         "complete": False,
@@ -439,6 +441,8 @@ def main() -> None:
     os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     for cell in payload["scheduled_cells"]:
+        assert isinstance(cell["kind"], str)
+        assert isinstance(cell["noisy"], bool)
         name = f"{cell['kind']}-{'noisy' if cell['noisy'] else 'clean'}"
         fixture = args.output / f"{name}.npz"
         generate = generate_analytic_fixture if args.phantom == "analytic" else generate_fixture

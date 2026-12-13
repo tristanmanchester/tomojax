@@ -50,6 +50,7 @@ def test_reads_native_halos_and_fits_each_requested_row_once(monkeypatch):
     assert raw.requests == [] and fits == []
     with pytest.raises(TypeError, match=r"scan.held\(\)"):
         np.asarray(source)
+    assert isinstance(source, ProjectionSource)
     first = source.views(np.array([7, 3, 7]), 2, 5)
     assert fits == [(24, 3, 12)]
     assert all(lo == 1 and hi == 6 for _, lo, hi in raw.requests)
@@ -74,6 +75,7 @@ def test_prefetched_raw_batches_match_selected_views_across_flat_intervals(steps
         flat_positions=np.array([0, 5, 10]),
     )
     source = frames.corrected(*steps, views_per_batch=4).projections
+    assert isinstance(source, ProjectionSource)
     with pytest.raises(ValueError, match="positive"):
         list(source.batches(0))
     assert list(source.batches(2, views=slice(5, 5))) == []
@@ -126,6 +128,7 @@ def test_sparse_binned_ring_sample_groups_native_rows_within_host_memory(
     views = np.array([7, 1, 7])[:, None]
     rows = np.array([5, 1, 7, 0, 1])
     expected = tj.Frames(values, geometry, white_level=200).corrected(Rings(), binning=2)
+    assert isinstance(expected.projections, ProjectionSource)
     panel = expected.projections.rows(0, height // 2)
 
     counts = locate_frames(str(path), data_path="/data").stack
@@ -183,6 +186,7 @@ def test_transmission_fit_and_overlapping_partial_counts_are_recorded_once():
     frames = tj.Frames(counts, geometry, white_level=256, linear_limit=(200, "camera"))
     scan = frames.corrected(RemoveMean())
     source = scan.projections
+    assert isinstance(source, ProjectionSource)
     source.views(np.array([1, 1]), 1, 3)
     source.rows(0, 3)
     assert "nonpositive_transmission" not in scan.corrections[-1].found

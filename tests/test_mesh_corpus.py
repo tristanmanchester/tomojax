@@ -57,7 +57,7 @@ def test_prepare_and_pack_preserve_truth_geometry_and_noise(tmp_path, kind):
     cube_mesh(tmp_path / "box.stl")
     grid = tj.Grid(4, 4, 4, 0.5, 0.5, 0.5)
     detector = tj.Detector(3, 2, 0.5, 0.5, center=(0.2, -0.3))
-    config = dict(
+    config: dict = dict(
         geometry=dict(
             kind=kind,
             grid=grid.to_dict(),
@@ -136,7 +136,9 @@ def test_blender_partition_preserves_physical_mass(tmp_path):
         stdout=subprocess.DEVNULL,
     )
     volumes = [
-        occupancy(read_stl(out / side / "box.stl"), (4, 4, 4), (0.5,) * 3, (-0.75,) * 3)
+        occupancy(
+            read_stl(out / side / "box.stl"), (4, 4, 4), (0.5, 0.5, 0.5), (-0.75, -0.75, -0.75)
+        )
         for side in ("interior", "exterior")
     ]
     np.testing.assert_allclose(volumes[0] + volumes[1], 1, atol=1e-12)

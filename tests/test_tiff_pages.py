@@ -24,6 +24,7 @@ def test_grayscale_pages_are_views_not_color_channels(
     assert actual.dtype == expected.dtype
     np.testing.assert_array_equal(actual, expected)
     dataset = load_tiff_stack(path, angles=[0.0, 60.0, 120.0])
+    assert dataset.projections is not None
     assert dataset.projections.shape == expected.shape
     assert dataset.projections.dtype == np.float32
     np.testing.assert_array_equal(dataset.projections, expected)
@@ -167,7 +168,9 @@ def test_an_empty_color_map_on_a_grayscale_frame_is_read_quietly(tmp_path: Path,
         extratags=[(320, 3, colormap.size, colormap, False)],
     )
     with tifffile.TiffFile(path) as tiff:
-        entry = tiff.pages[0].tags[320].offset
+        page = tiff.pages[0]
+        assert isinstance(page, tifffile.TiffPage)
+        entry = page.tags[320].offset
     with path.open("r+b") as stream:
         stream.seek(entry + 8)  # code, type and count precede the classic TIFF value offset
         stream.write(b"\0\0\0\0")

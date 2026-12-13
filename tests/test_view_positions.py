@@ -9,6 +9,7 @@ precision of the full chain with the missing times integrated out.
 from pathlib import Path
 import sys
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -28,8 +29,10 @@ def _laplacian(n, positions=None):
     """The prior's first-difference precision on n views, at unit robust weight."""
     order = ViewOrder(n, positions)
     prior = MotionPrior(n, np.zeros((n, 0)), knot_spacing=(10_000,), delta=1.0, order=order)
-    w = prior.weights(np.zeros(n), 1.0)
-    return np.stack([np.asarray(prior._laplacian(np.eye(n)[:, j], w)) for j in range(n)], axis=1)
+    w = prior.weights(jnp.asarray(np.zeros(n)), 1.0)
+    return np.stack(
+        [np.asarray(prior._laplacian(jnp.asarray(np.eye(n)[:, j]), w)) for j in range(n)], axis=1
+    )
 
 
 def test_a_gap_costs_what_the_missing_views_would_have():

@@ -10,13 +10,14 @@ import signal
 import subprocess
 import sys
 import textwrap
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import patch
 
 from hypothesis import example, given, settings, strategies as st
 import numpy as np
 import pytest
 
+from tests._checks import mapping, number, required, sequence
 import tomojax as tj
 from tomojax import progress
 from tomojax.core import checkpoint
@@ -50,6 +51,8 @@ def test_file_slab_is_synchronized_before_recording_its_fingerprint(
         return fsync(fd)
 
     class Window(mmap.mmap):
+        extent: tuple[int, int]
+
         def __new__(cls, descriptor, length, *, offset):
             if not mappable:
                 raise OSError("file cannot be mapped")
@@ -57,9 +60,9 @@ def test_file_slab_is_synchronized_before_recording_its_fingerprint(
             obj.extent = (offset, length)
             return obj
 
-        def flush(self):
+        def flush(self, *args):
             flushed.append(self.extent)
-            return super().flush()
+            return super().flush(*args)
 
     monkeypatch.setattr(mmap, "mmap", Window)
     monkeypatch.setattr(os, "fsync", sync_file)
@@ -109,7 +112,7 @@ def _first_report(run: Callable[[], Any]) -> tuple[Any, int | None]:
     return result, done[0] if done else None
 
 
-def _scan(geometry: str = "parallel", views: int = 24) -> tj.Scan:
+def _scan(geometry: Literal["parallel", "lamino", "cone"] = "parallel", views: int = 24) -> tj.Scan:
     return tj.simulate("shepp", size=16, n_views=views, geometry=geometry).scan
 
 
@@ -165,7 +168,8 @@ def test_cancel_retry_and_refuse_changed_runs(tmp_path_factory, steps):
         assert stopped.value.checkpoint == str(path)
         assert reports[0] == (saved or 1) and reports[-1] == target
         report = tj.inspect(path)["checkpoint"]
-        assert report["run"]["method"] == "sirt" and report["saved"] is not None
+        assert report is not None
+        assert mapping(report["run"])["method"] == "sirt" and report["saved"] is not None
 
     for updates, change in steps:
         # A fresh dispatch takes two single updates before adapting its chunk size.
@@ -190,7 +194,10 @@ def test_cancel_retry_and_refuse_changed_runs(tmp_path_factory, steps):
 @pytest.mark.usefixtures("every_boundary")
 @pytest.mark.parametrize(("method", "options"), SOLVES)
 def test_a_stopped_solve_resumes_to_the_uninterrupted_volume(
-    tmp_path: Path, method: str, options: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    method: Literal["auto", "fbp", "fourier", "cgls", "fista", "spdhg", "sirt", "mlem"],
+    options: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if "devices" in options:
         import jax
@@ -239,7 +246,10 @@ HOST_SOLVES = [
 @pytest.mark.usefixtures("every_boundary")
 @pytest.mark.parametrize(("method", "geometry", "options"), HOST_SOLVES)
 def test_the_cuda_and_host_solvers_resume_to_the_uninterrupted_volume(
-    tmp_path: Path, method: str, geometry: str, options: dict[str, Any]
+    tmp_path: Path,
+    method: Literal["auto", "fbp", "fourier", "cgls", "fista", "spdhg", "sirt", "mlem"],
+    geometry: Literal["parallel", "lamino", "cone"],
+    options: dict[str, Any],
 ) -> None:
     # Eight views make owned FISTA's residuals smaller than its volume.
     scan = _scan(geometry, views=8 if "nonnegative" in options else 24)
@@ -276,7 +286,10 @@ def test_the_cuda_and_host_solvers_resume_to_the_uninterrupted_volume(
     ],
 )
 def test_automatic_stopping_resumes_at_the_same_sweep(
-    geometry: str, config: CGLSConfig | SIRTConfig, hosted: bool, tmp_path: Path
+    geometry: Literal["parallel", "lamino", "cone"],
+    config: CGLSConfig | SIRTConfig,
+    hosted: bool,
+    tmp_path: Path,
 ) -> None:
     scan = _scan(geometry)
     # Independent measurement errors give a positive floor within the budget.
@@ -306,7 +319,7 @@ def test_automatic_stopping_resumes_at_the_same_sweep(
     cgls = isinstance(config, CGLSConfig)
     stop = "held_out_prediction" if cgls else "projection_discrepancy"
     assert whole.info["termination"] == stop
-    assert 2 < whole.info["effective_iterations"] < (100 if cgls else 50)
+    assert 2 < number(whole.info["effective_iterations"]) < (100 if cgls else 50)
     for key in (
         "effective_iterations",
         "termination",
@@ -331,7 +344,7 @@ AUTOMATIC_FISTA = [
 @pytest.mark.usefixtures("every_boundary")
 @pytest.mark.parametrize(("geometry", "hosted"), AUTOMATIC_FISTA)
 def test_an_automatic_fista_resumes_to_the_same_weight_and_stopping_update(
-    tmp_path: Path, geometry: str, hosted: bool
+    tmp_path: Path, geometry: Literal["parallel", "lamino", "cone"], hosted: bool
 ) -> None:
     scan = _scan(geometry)
     path = tmp_path / "run"
@@ -381,7 +394,10 @@ def test_dense_fista_resumes_its_angular_quadrature(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("every_boundary")
 @pytest.mark.parametrize(("method", "iterations"), [("sirt", 6), ("mlem", 6), ("sirt", None)])
 def test_independent_plane_slabs_resume_from_the_first_unfinished_slab(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, iterations: int | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: Literal["auto", "fbp", "fourier", "cgls", "fista", "spdhg", "sirt", "mlem"],
+    iterations: int | None,
 ) -> None:
     from tomojax.recon import _axial_slabs  # check-public-imports: allow-private
 
@@ -604,8 +620,8 @@ DIRECT = [
 def test_slab_reconstructions_into_out_resume_from_the_first_unfinished_slab(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    geometry: str,
-    method: str,
+    geometry: Literal["parallel", "lamino", "cone"],
+    method: Literal["auto", "fbp", "fourier", "cgls", "fista", "spdhg", "sirt", "mlem"],
     config: Any,
     storage: str,
 ) -> None:
@@ -680,8 +696,8 @@ def test_a_stopped_alignment_resumes_to_the_uninterrupted_fit(
 
     np.testing.assert_array_equal(np.asarray(resumed.poses), np.asarray(plain.poses))
     np.testing.assert_array_equal(np.asarray(resumed.image), np.asarray(plain.image))
-    assert [level["steps"] for level in resumed.info["levels"]] == [
-        level["steps"] for level in plain.info["levels"]
+    assert [level["steps"] for level in sequence(resumed.info["levels"])] == [
+        level["steps"] for level in sequence(plain.info["levels"])
     ]
     assert not path.exists()
 
@@ -728,7 +744,7 @@ def test_the_command_line_stops_and_resumes(tmp_path: Path, stop: signal.Signals
     assert stopped.wait() == 130
     assert error["kind"] == "canceled"
     assert error["checkpoint"] == str(tmp_path / "run")
-    request = tj.inspect(tmp_path / "run")["checkpoint"]["request"]  # type: ignore[index]
+    request = required(tj.inspect(tmp_path / "run")["checkpoint"])["request"]  # type: ignore[index]
     assert request == {  # what to run again, and where
         "command": " ".join(["tomojax", *args, "--progress", "json", "-o", "part.nxs",
                              "--checkpoint", "run"]),
@@ -758,7 +774,7 @@ def test_initialized_fista_keeps_checkpoint_volumes_in_public_axes(tmp_path: Pat
     data = rng.normal(size=(12, 9, 11)).astype(np.float32)
     path = tmp_path / "run"
 
-    def run(iterations: int, backend: str):
+    def run(iterations: int, backend: Literal["jax", "cuda"]):
         config = FISTAConfig(
             iterations=iterations, backend=backend, tv_weight=0.02, lipschitz=80, stream=False
         )

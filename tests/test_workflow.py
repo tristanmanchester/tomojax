@@ -7,16 +7,22 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Literal
 import warnings
 
 import h5py
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.corrections import Rings
+from tomojax.geometry import ConeGeometry, ConeSegments
 from tomojax.geometry.api import view_frames
+
+from ._options import ReconOptions
 
 
 def test_trajectory_groups_survive_combine_select_crop_and_file(tmp_path: Path) -> None:
@@ -29,11 +35,13 @@ def test_trajectory_groups_survive_combine_select_crop_and_file(tmp_path: Path) 
     scan = tj.Scan(np.ones((4, 4, 4), np.float32), geometry)
     scan = scan.with_poses(np.full((4, 6), 0.01, np.float32))
     combined = tj.Scan.combine([scan, scan, scan])
+    assert isinstance(combined.geometry, ConeSegments)
     assert combined.geometry.trajectory_lengths == (4, 4, 4)
     np.testing.assert_array_equal(
         view_frames(combined.geometry), np.tile(view_frames(scan.geometry), (3, 1))
     )
     selected = combined.selected([0, 2, 8, 10]).cropped(slice(1, 3), slice(1, 3))
+    assert isinstance(selected.geometry, ConeSegments)
     assert selected.geometry.trajectory_lengths == (2, 2)
     poses = np.zeros((4, 6), np.float32)
     poses[:, 3] = 0.1
@@ -41,11 +49,12 @@ def test_trajectory_groups_survive_combine_select_crop_and_file(tmp_path: Path) 
     path = tmp_path / "trajectories.nxs"
     tj.save(path, posed)
     loaded = tj.load(path)
+    assert isinstance(loaded.geometry, ConeSegments)
     assert loaded.geometry.trajectory_lengths == (2, 2)
     np.testing.assert_allclose(view_frames(loaded.geometry), view_frames(posed.geometry), atol=1e-6)
     np.testing.assert_array_equal(
-        Rings(loaded.geometry).apply(loaded.projections),
-        Rings(posed.geometry).apply(posed.projections),
+        Rings(loaded.geometry).apply(jnp.asarray(loaded.projections)),
+        Rings(posed.geometry).apply(jnp.asarray(posed.projections)),
     )
 
 
@@ -107,12 +116,12 @@ def test_reconstruct_runs_every_method(kind: str) -> None:
     scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
     errors = {}
     for method, options in (
-        ("fbp", {}),
-        ("cgls", {"iterations": 25}),
-        ("fista", {"iterations": 25, "tv_weight": 1e-4, "nonnegative": True}),
-        ("spdhg", {"iterations": 25, "tv_weight": 1e-4, "seed": 1}),
+        ("fbp", ReconOptions()),
+        ("cgls", ReconOptions(iterations=25)),
+        ("fista", ReconOptions(iterations=25, tv_weight=1e-4, nonnegative=True)),
+        ("spdhg", ReconOptions(iterations=25, tv_weight=1e-4, seed=1)),
     ):
-        recon = tj.reconstruct(scan, method, **options)  # type: ignore[arg-type]
+        recon = tj.reconstruct(scan, method, **options)
         assert recon.method == method and recon.scan is scan and recon.grid == scan.grid
         volume = np.asarray(recon.volume)
         errors[method] = np.linalg.norm(volume - truth) / np.linalg.norm(truth)
@@ -120,7 +129,7 @@ def test_reconstruct_runs_every_method(kind: str) -> None:
     with pytest.raises(ValueError, match="method 'cgls' does not take filter"):
         tj.reconstruct(scan, "cgls", filter="hann")
     with pytest.raises(ValueError, match="method must be one of"):
-        tj.reconstruct(scan, "not-a-method")  # type: ignore[arg-type]
+        tj.reconstruct(scan, "not-a-method")  # ty: ignore[invalid-argument-type]
 
 
 def test_reconstruct_takes_the_methods_configuration_under_its_keywords() -> None:
@@ -136,7 +145,7 @@ def test_reconstruct_takes_the_methods_configuration_under_its_keywords() -> Non
     expected = replace(config, iterations=6, lower_bound=0.0)
     assert recon.info["config"] == asdict(expected)
     direct, direct_info = fista(
-        geometry, geometry.grid, geometry.detector, scan.projections, config=expected
+        geometry, geometry.grid, geometry.detector, np.asarray(scan.projections), config=expected
     )
     assert recon.info["huber_delta"] == direct_info["huber_delta"]
     np.testing.assert_allclose(np.asarray(recon.volume), np.asarray(direct), rtol=1e-6, atol=1e-6)
@@ -147,13 +156,16 @@ def test_reconstruct_takes_the_methods_configuration_under_its_keywords() -> Non
 
 
 @pytest.mark.parametrize("method", ["fista", "spdhg"])
-def test_nonnegative_is_honored(method: str) -> None:
+def test_nonnegative_is_honored(method: Literal["fista", "spdhg"]) -> None:
     geometry = _geometries(16)["parallel"]
     negative = -np.asarray(tj.project(geometry, _phantom(16)))  # a negative object's data
     scan = tj.Scan(negative, geometry)
-    options = {"iterations": 10, "tv_weight": 1e-4}
-    free = np.asarray(tj.reconstruct(scan, method, nonnegative=False, **options).volume)
-    bounded = np.asarray(tj.reconstruct(scan, method, nonnegative=True, **options).volume)
+    free = np.asarray(
+        tj.reconstruct(scan, method, nonnegative=False, iterations=10, tv_weight=1e-4).volume
+    )
+    bounded = np.asarray(
+        tj.reconstruct(scan, method, nonnegative=True, iterations=10, tv_weight=1e-4).volume
+    )
     assert free.min() < -0.1 and bounded.min() >= 0.0
 
 
@@ -173,6 +185,7 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
     np.testing.assert_allclose(loaded.angles, scan.angles, atol=1e-5)
     np.testing.assert_array_equal(loaded.projections, scan.projections)
     if isinstance(geometry, tj.ConeGeometry):
+        assert isinstance(loaded.geometry, ConeGeometry)
         assert loaded.geometry.beam == geometry.beam
     recon = tj.reconstruct(loaded, "fbp")
     tj.save(tmp_path / "recon.nxs", recon)
@@ -183,17 +196,17 @@ def test_scans_and_reconstructions_round_trip_through_files(kind: str, tmp_path:
     assert back.method == "fbp" and back.grid == recon.grid
     # The configuration's fields, and what names the projections the volume came from.
     fields = {"config", "solver", "source", "placement", "truncation"}
-    if recon.info["placement"]["strategy"] == "slabbed":
+    if mapping(recon.info["placement"])["strategy"] == "slabbed":
         fields.add("host_slabs")
         assert back.info["host_slabs"] is recon.info["host_slabs"] is True
     assert back.info.keys() == fields
     assert back.info["truncation"] == recon.info["truncation"]
     assert back.info["placement"] == {
-        **recon.info["placement"],
-        "devices": list(recon.info["placement"]["devices"]),
+        **mapping(recon.info["placement"]),
+        "devices": list(mapping(recon.info["placement"])["devices"]),
     }
     assert back.info["config"] == recon.info["config"]
-    assert back.info["source"]["shape"] == list(np.shape(loaded.projections))
+    assert mapping(back.info["source"])["shape"] == list(np.shape(loaded.projections))
     with pytest.raises(FileNotFoundError, match="no such file"):
         tj.load(tmp_path / "missing.nxs")
 
@@ -247,7 +260,7 @@ def test_binning_averages_pixels_and_keeps_the_detector_in_place():
     with pytest.raises(ValueError, match="at least 1"):
         scan.binned(0)
     arrays = (scan.projections, np.asfortranarray(scan.projections), scan.projections[:, ::-1])
-    view_strided = np.ascontiguousarray(scan.projections.swapaxes(0, 1)).swapaxes(0, 1)
+    view_strided = np.ascontiguousarray(np.asarray(scan.projections).swapaxes(0, 1)).swapaxes(0, 1)
     for data in (*arrays, view_strided, scan.projections[:, :, ::-1]):
         for factor in range(2, 9):
             rows, cols = data.shape[1] // factor, data.shape[2] // factor
@@ -316,7 +329,7 @@ def test_cylinder_masks_caller_output_in_place(cylinder_scan, cylinder_mask):
     result = tj.reconstruct(cylinder_scan, "fbp", region="cyl", out=out, warm_start=False)
     assert result.volume is out
     assert np.any(np.asarray(full)[:, ~cylinder_mask] != 0.0)
-    np.testing.assert_allclose(out, np.where(cylinder_mask, full, 0), atol=1e-6)
+    np.testing.assert_allclose(out, np.where(cylinder_mask, np.asarray(full), 0), atol=1e-6)
 
 
 def test_fista_region_cyl_masks_after_solving_without_imposing_support(
@@ -378,7 +391,9 @@ def test_joint_alignment_masks_image_outside_cylinder(cylinder_scan, cylinder_ma
     full = joint.image
     result = tj.align(cylinder_scan, config=config, region="cyl")
     assert np.any(np.asarray(full)[:, ~cylinder_mask] != 0.0)
-    np.testing.assert_allclose(result.image, np.where(cylinder_mask, full, 0), atol=1e-6)
+    np.testing.assert_allclose(
+        required(result.image), np.where(cylinder_mask, np.asarray(full), 0), atol=1e-6
+    )
 
 
 def test_single_sinogram_scan_promotes_rows_without_replacing_geometry():
@@ -431,7 +446,7 @@ def test_combined_scans_keep_their_correction_history() -> None:
     second = replace(first, corrections=(log, rings))
     mixed = tj.Scan.combine([first, second])
     assert mixed.corrections[0] == log and mixed.corrections[1].name == "combine"
-    assert mixed.corrections[1].found["inputs"][1][1] == rings.to_dict()
+    assert mapping(mixed.corrections[1].found)["inputs"][1][1] == rings.to_dict()
     assert mixed.corrections[1].settings["views"] == [2, 2]
 
 
@@ -464,6 +479,7 @@ def test_following_each_loading_error_loads_the_scan(tmp_path: Path) -> None:
     assert named(caught) == {"angles"} <= takes
     loaded = tj.load(plain, angles=angles)  # no pixel size recorded: pixel units
     assert loaded.projections.shape == (views, rows, cols)
+    assert loaded.source is not None
     assert loaded.source.geometry_metadata["length_unit"] == "pixel"
 
     gda = tmp_path / "gda.nxs"
@@ -498,7 +514,7 @@ def test_a_saved_reconstruction_names_its_projections_and_keeps_them_only_when_a
     assert alone.scan is None and alone.grid == recon.grid and alone.method == "cgls"
     np.testing.assert_array_equal(alone.volume, np.asarray(recon.volume))
     source = alone.info["source"]
-    assert source["shape"] == [6, 6, 10] and source["bytes"] == projections.nbytes
+    assert mapping(source)["shape"] == [6, 6, 10] and mapping(source)["bytes"] == projections.nbytes
     with pytest.raises(ValueError, match="load_reconstruction"):
         tj.load(tmp_path / "recon.nxs")
 
@@ -589,6 +605,7 @@ def test_alignment_save_reload_and_export_keep_scan_and_working_grids_distinct(
     tj.save(resaved_path, reloaded_recon, include_scan=True)
     stored = tj.load_reconstruction(resaved_path)
     assert stored.grid == work_grid
+    assert stored.scan is not None
     assert stored.scan.grid == tj.load(resaved_path).grid == scan_grid
     np.testing.assert_array_equal(stored.volume, working_image)
     with h5py.File(resaved_path) as file:

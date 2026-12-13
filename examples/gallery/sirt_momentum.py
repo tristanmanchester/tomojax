@@ -54,6 +54,7 @@ def main() -> None:
     for name, recon in (("SIRT", sirt), ("CGLS", cgls)):
         info = recon.info
         print(f"{name}: {info['effective_iterations']} updates, {info['termination']}")
+    assert isinstance(updates, int)
     slices = {
         "FDK": central(tj.reconstruct(scan, "fbp", region="cyl")),
         f"CGLS\n{cgls.info['effective_iterations']} updates": central(cgls),

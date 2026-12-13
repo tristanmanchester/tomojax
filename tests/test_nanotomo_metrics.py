@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 import weakref
 
 import numpy as np
@@ -153,7 +154,8 @@ def test_half_data_releases_spatial_volumes_before_fft(monkeypatch):
 
     monkeypatch.setattr(tj, "reconstruct", reconstruct)
     monkeypatch.setattr(metrics.fft, "rfftn", checked_fft)
-    scan = SimpleNamespace(
+    scan = Mock(
+        spec=tj.Scan,
         angles=np.arange(4),
         grid=SimpleNamespace(nx=7, ny=8, nz=9, vx=1, vy=1, vz=1),
         selected=lambda _: None,

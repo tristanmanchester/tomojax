@@ -158,10 +158,10 @@ def radial_solid(rows: Sequence[tuple], n_theta: int = N_THETA) -> Mesh:
 
 def revolve(loop: Sequence[tuple[float, float]], n_theta: int = N_THETA) -> Mesh:
     """Solid of revolution of a closed (r, z) loop; points with r = 0 lie on the axis."""
-    loop = np.asarray(loop, float)
+    points = np.asarray(loop, float)
     theta = np.linspace(0, TAU, n_theta, endpoint=False)
     verts, rings = [], []
-    for r, z in loop:
+    for r, z in points:
         if r == 0:
             rings.append(np.full(n_theta, sum(len(v) for v in verts)))
             verts.append(np.array([[0.0, 0.0, z]]))
@@ -261,12 +261,12 @@ def marched(
     step: float,
 ) -> Mesh:
     """Mesh the zero level set of ``sdf`` on a grid of ``step`` mm over the box ``lo``-``hi``."""
-    lo, hi = np.array(lo, float) - 3 * step, np.array(hi, float) + 3 * step
-    axes = [np.arange(lo[i], hi[i] + step / 2, step) for i in range(3)]
+    lower, upper = np.array(lo, float) - 3 * step, np.array(hi, float) + 3 * step
+    axes = [np.arange(lower[i], upper[i] + step / 2, step) for i in range(3)]
     field = sdf(np.meshgrid(*axes, indexing="ij")).astype(np.float32)
     field[[0, -1], :, :] = field[:, [0, -1], :] = field[:, :, [0, -1]] = 1.0
     v, f, _, _ = marching_cubes(field, level=0.0, spacing=(step, step, step))
-    return orient(v + lo, f)
+    return orient(v + lower, f)
 
 
 def moved(mesh: Mesh, offset: np.ndarray) -> Mesh:
@@ -311,7 +311,7 @@ def shell() -> Mesh:
     def hexa(t: np.ndarray, z: np.ndarray) -> np.ndarray:
         return chamfered_hexagon(t, z, 16.0, HEX0, HEX1)
 
-    rows = [
+    rows: list[tuple[float, Radius, Radius]] = [
         (z, m10, constant(NARROW))
         for z in np.linspace(BOTTOM, THREAD_END, int((THREAD_END - BOTTOM) * 40) + 1)
     ]

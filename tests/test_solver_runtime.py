@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import number, required
 import tomojax as tj
 from tomojax.core.operator_norm import BOUND_GAP, normal_upper_bound
 from tomojax.geometry import (
@@ -82,7 +83,7 @@ def test_spdhg_small_weights_preserve_the_dense_weighted_minimizer(stream, weigh
             stream=stream,
         ),
     )
-    assert np.isfinite(info["loss"]).all()
+    assert np.isfinite(np.asarray(info["loss"])).all()
     actual = np.asarray(volume).ravel()
     assert np.linalg.norm(actual - expected) / np.linalg.norm(expected) < 5e-5
     assert np.linalg.norm(actual - truth) / np.linalg.norm(truth) < 0.07
@@ -131,7 +132,7 @@ def test_spdhg_zero_weight_mask_recovers_dense_weighted_solution(tilted, stream,
             stream=stream,
         ),
     )
-    assert np.isfinite(info["loss"]).all()
+    assert np.isfinite(np.asarray(info["loss"])).all()
     assert np.linalg.norm(np.asarray(volume).ravel() - expected) / np.linalg.norm(expected) < 5e-5
     assert np.linalg.norm(np.asarray(volume).ravel() - truth) / np.linalg.norm(truth) < 0.01
 
@@ -212,7 +213,9 @@ def test_fista_streams_host_projections_like_device_projections(tmp_path, batch)
         results[stream] = fista(geometry, grid, detector, projections, config=config)
     # Within rounding: GPU atomics sum in no fixed order.
     np.testing.assert_allclose(results[True][0], results[False][0], rtol=1e-5, atol=1e-6)
-    np.testing.assert_allclose(results[True][1]["loss"], results[False][1]["loss"], rtol=1e-5)
+    np.testing.assert_allclose(
+        np.asarray(results[True][1]["loss"]), np.asarray(results[False][1]["loss"]), rtol=1e-5
+    )
 
 
 @pytest.mark.numerical
@@ -282,7 +285,7 @@ def test_spdhg_partial_steps_match_dense_first_update_and_preserve_each_override
         )
         for name, value in overrides.items():
             assert info[name] == pytest.approx(value if name in given else automatic[name])
-        tau, sigma = info["tau"], info["sigma_data"]
+        tau, sigma = number(info["tau"]), number(info["sigma_data"])
         dual = sigma * data * weights / (sigma + weights)
         expected = 2 * tau * (matrix.T @ dual.ravel())
         np.testing.assert_allclose(actual.ravel(), expected, rtol=2e-5, atol=2e-6)
@@ -321,10 +324,10 @@ def test_spdhg_partial_tv_step_controls_dense_primal_update(regularizer):
         if regularizer == "huber_tv":
             tv_dual *= lam / (lam + info["sigma_tv"] * delta)
         tv_dual /= np.maximum(1.0, np.linalg.norm(tv_dual, axis=0) / lam)
-        sigma = info["sigma_data"]
+        sigma = number(info["sigma_data"])
         data_dual = sigma * (matrix @ initial.ravel() - data.ravel()) / (sigma + 1)
         tv_gradient = sum(edge.T @ dual for edge, dual in zip(edges, tv_dual, strict=True))
-        expected = initial.ravel() - 2 * info["tau"] * (matrix.T @ data_dual + tv_gradient)
+        expected = initial.ravel() - 2 * number(info["tau"]) * (matrix.T @ data_dual + tv_gradient)
         np.testing.assert_allclose(volume.ravel(), expected, rtol=2e-5, atol=3e-6)
 
 
@@ -414,8 +417,10 @@ def test_spdhg_masked_invalid_data_preserve_solution_and_diagnostics(stream, mis
     actual, info = spdhg(geometry, grid, detector, data, weights=weights, config=cfg)
     # Independent CUDA norm estimates can differ by an ulp between solves.
     np.testing.assert_allclose(actual, reference, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(info["loss"], ref_info["loss"], rtol=1e-5, atol=1e-10)
-    assert np.isfinite(info["loss"]).all()
+    np.testing.assert_allclose(
+        np.asarray(info["loss"]), np.asarray(ref_info["loss"]), rtol=1e-5, atol=1e-10
+    )
+    assert np.isfinite(np.asarray(info["loss"])).all()
 
 
 @pytest.mark.numerical
@@ -592,7 +597,7 @@ def test_spdhg_automatic_steps_stay_stable_when_one_view_measures_the_volume():
             log_every=0,
         ),
     )
-    assert info["tau"] * info["sigma_data"] / info["selection_prob"] < 1
+    assert number(info["tau"]) * number(info["sigma_data"]) / number(info["selection_prob"]) < 1
     np.testing.assert_allclose(volume, 3.0, rtol=2e-6, atol=2e-6)
 
 
@@ -631,7 +636,7 @@ def test_spdhg_tv_trajectory_matches_dense_primal_dual_reference(regularizer):
     dual, tv_dual, gradient_bar = np.zeros(data.size), np.zeros((3, 4)), np.zeros(4)
     losses = []
     for block in np.random.default_rng(12).integers(0, 3, 14, dtype=np.int32):
-        x = np.maximum(x - cfg.tau * gradient_bar, 0)
+        x = np.maximum(x - required(cfg.tau) * gradient_bar, 0)
         rows = slice(int(block) * 24, (int(block) + 1) * 24)
         a, w, y = matrix[rows], weights[rows], data[rows]
         old_dual, old_tv = dual[rows].copy(), tv_dual.copy()
@@ -662,7 +667,7 @@ def test_spdhg_tv_trajectory_matches_dense_primal_dual_reference(regularizer):
         config=cfg,
     )
     np.testing.assert_allclose(np.asarray(actual).ravel(), x, rtol=2e-5, atol=3e-6)
-    np.testing.assert_allclose(info["loss"], losses, rtol=2e-5, atol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["loss"]), losses, rtol=2e-5, atol=3e-6)
 
 
 @pytest.mark.numerical
@@ -683,7 +688,7 @@ def test_spdhg_automatic_norm_bounds_every_block_scaled_by_its_probability():
         config=SPDHGConfig(iterations=1, tv_weight=0, views_per_block=2, log_every=0),
     )
     block_norms = [np.linalg.norm(matrix[start * 12 : (start + 2) * 12], 2) for start in (0, 2, 4)]
-    assert info["A_norm"] >= np.linalg.norm(matrix, 2)
+    assert number(info["A_norm"]) >= np.linalg.norm(matrix, 2)
     assert info["A_norm"] >= np.sqrt(3) * max(block_norms)
 
 
@@ -829,8 +834,10 @@ def test_spdhg_custom_grid_schur_bound_and_noise_follow_the_shifted_lattice():
     )
     spacing = np.array([grid.vz, grid.vy, grid.vx])
     scales = np.cbrt(spacing.prod()) / spacing
-    data = info["sigma_data"] * len(columns)
-    bound = data * float(row) * float(column) + info["sigma_tv"] * 4 * max(scales) * sum(scales)
+    data = number(info["sigma_data"]) * len(columns)
+    bound = data * float(row) * float(column) + number(info["sigma_tv"]) * 4 * max(scales) * sum(
+        scales
+    )
     assert info["tau"] * bound == pytest.approx(0.99**2, rel=2e-6)
     tau, sigma, tv, f = _check_stored_steps(
         info, grid, detector, matrix.shape[0], len(columns), row, column, coverage, scales
@@ -910,11 +917,13 @@ def test_spdhg_automatic_weight_replays_weighted_masked_streaming(stream, data_t
     second = prepare(geometry, grid, detector, data * 2)
     # Physical delta and selected alpha are data, not compilation-cache keys.
     assert jax.tree.structure(first) == jax.tree.structure(second)
-    assert info["resolved_tv_weight"] > 5e-5
+    assert number(info["resolved_tv_weight"]) > 5e-5
     fixed = replace(cfg, tv_weight=info["resolved_tv_weight"], stream=False)
     replay, replay_info = spdhg(geometry, grid, detector, data, weights=weights, config=fixed)
     np.testing.assert_allclose(volume, replay, rtol=2e-5, atol=2e-6)
-    np.testing.assert_allclose(info["loss"], replay_info["loss"], rtol=2e-5, atol=2e-6)
+    np.testing.assert_allclose(
+        np.asarray(info["loss"]), np.asarray(replay_info["loss"]), rtol=2e-5, atol=2e-6
+    )
 
 
 @pytest.mark.skipif(jax.device_count() < 2, reason="requires two devices")
@@ -932,6 +941,7 @@ def test_uneven_device_reduction_with_weights_and_one_penalty():
     data = rng.normal(size=(5, 4, 5)).astype("f")
     r = A @ x.ravel() - data.ravel()
     apply = least_squares_operators(poses, grid, det, "jax", 2, split=split)
+    assert split is not None
     y = split.place(data)
     plain, unweighted = apply(jnp.asarray(x), y)
     np.testing.assert_allclose(plain, r @ r / 2, rtol=2e-6)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from _common import counts, downsample, panel, phantom, relative_error, save, style
 import matplotlib.pyplot as plt
@@ -28,7 +29,7 @@ SOURCE_TO_AXIS = 36.0
 MAGNIFICATION = 8.0
 
 
-def simulate(seed: int = 0) -> tuple[tj.Scan, np.ndarray, dict[str, object]]:
+def simulate(seed: int = 0) -> tuple[tj.Scan, np.ndarray, dict[str, Any]]:
     """Return the scan's line integrals, the truth on the reconstruction grid, and metadata."""
     truth, meta = phantom("lattice_part", TRUTH_N)
     fov = float(meta["fov_mm"])

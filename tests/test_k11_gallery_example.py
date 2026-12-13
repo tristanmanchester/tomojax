@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -33,9 +34,10 @@ def test_plane_orients_each_cut_and_centers_its_grid(monkeypatch):
     monkeypatch.setattr(_k11.tj, "reconstruct", _encoded_reconstruct(calls))
     center = (-345.0, -60.0, 12.0)
 
-    xy = _k11.plane(None, center, (5, 4, 1))
-    xz = _k11.plane(None, center, (5, 1, 3))
-    yz = _k11.plane(None, center, (1, 4, 3), "fista", tv_weight=0.1)
+    scan = Mock(spec=_k11.tj.Scan)
+    xy = _k11.plane(scan, center, (5, 4, 1))
+    xz = _k11.plane(scan, center, (5, 1, 3))
+    yz = _k11.plane(scan, center, (1, 4, 3), "fista", tv_weight=0.1)
 
     assert xy.shape == (4, 5) and xy[2, 3] == 100 * 2 + 3  # rows along y, columns along x
     assert xz.shape == (3, 5) and xz[2, 3] == 10000 * 2 + 3  # rows along z, columns along x

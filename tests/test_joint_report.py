@@ -3,6 +3,8 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from tests._checks import mapping, sequence
+
 # check-public-imports: allow-private
 from tomojax.alignment._joint._report import axial, build, isolated_views, unusual_views
 
@@ -61,7 +63,6 @@ def test_report_states_sizes_in_native_pixels_and_flags_in_working_pixels():
     # Detector translations: dx in units of du, dz in units of dv.
     table[:, 3] = working[:, 0] * binning * native[0]
     table[:, 4] = working[:, 1] * binning * native[1]
-    levels = [{"steps": [{}] * 3, "status": "pose_steps_below_tolerance"}]
     offsets = np.column_stack([np.linspace(-0.1, 0.2, views), np.zeros(views)])
     energy = np.ones(views)
     energy[50] = 10.0
@@ -73,7 +74,7 @@ def test_report_states_sizes_in_native_pixels_and_flags_in_working_pixels():
         calibration={},
         native=native,
         binning=binning,
-        levels=levels,
+        levels=[{"steps": [{}] * 3, "status": "pose_steps_below_tolerance"}],
         refinement={"status": "step_budget_reached"},
         offsets=offsets,
         energy=energy,
@@ -82,13 +83,13 @@ def test_report_states_sizes_in_native_pixels_and_flags_in_working_pixels():
     assert report["isolated_views"] == [30]
     assert report["unusual_views"] == [50]
     assert report["levels"] == [{"iterations": 3, "ended": "pose_steps_below_tolerance"}]
-    dx = report["poses"]["x"]
-    assert dx["max"] == np.abs(working[:, 0] * binning).max()
+    dx = mapping(report["poses"])["x"]
+    assert mapping(dx)["max"] == np.abs(working[:, 0] * binning).max()
     # The spline carries the drift (RMS 0.6 / sqrt(2) working px); the view-to-view
     # part is the spike, 1 working px in one of 90 views, and the scatter.
-    np.testing.assert_allclose(dx["smooth_rms"], 0.6 / np.sqrt(2) * binning, rtol=0.05)
-    np.testing.assert_allclose(dx["view_to_view_rms"], binning / np.sqrt(views), rtol=0.2)
-    np.testing.assert_allclose(report["offsets"]["offset_range"], [-0.1, 0.2])
+    np.testing.assert_allclose(mapping(dx)["smooth_rms"], 0.6 / np.sqrt(2) * binning, rtol=0.05)
+    np.testing.assert_allclose(mapping(dx)["view_to_view_rms"], binning / np.sqrt(views), rtol=0.2)
+    np.testing.assert_allclose(mapping(report["offsets"])["offset_range"], [-0.1, 0.2])
 
 
 def test_axial_means_the_rotation_axis_is_perpendicular_to_the_beam():
@@ -103,23 +104,28 @@ def test_axial_means_the_rotation_axis_is_perpendicular_to_the_beam():
 
 def test_rotations_on_an_axial_geometry_carry_the_held_out_advisory():
     views = 40
-    common = {
-        "table": np.zeros((views, 6)),
-        "local": (0, 1, 2, 3, 4),
-        "calibration": {},
-        "native": (1.0, 1.0),
-        "binning": 1,
-        "levels": [],
-        "refinement": {},
-        "offsets": np.zeros((views, 2)),
-        "energy": np.ones(views),
-        "spacing": 10,
-    }
-    with_rotations = build(fit=("translations", "rotations"), axial=True, **common)
-    assert len(with_rotations["advisories"]) == 1
+
+    def common(*, fit, axial):
+        return build(
+            fit=fit,
+            axial=axial,
+            table=np.zeros((views, 6)),
+            local=(0, 1, 2, 3, 4),
+            calibration={},
+            native=(1.0, 1.0),
+            binning=1,
+            levels=[],
+            refinement={},
+            offsets=np.zeros((views, 2)),
+            energy=np.ones(views),
+            spacing=10,
+        )
+
+    with_rotations = common(fit=("translations", "rotations"), axial=True)
+    assert len(sequence(with_rotations["advisories"])) == 1
     assert (
         "weakly determined and can end worse than fit='translations'"
-        in with_rotations["advisories"][0]
+        in sequence(with_rotations["advisories"])[0]
     )
-    assert build(fit=("translations", "rotations"), axial=False, **common)["advisories"] == []
-    assert build(fit=("translations",), axial=True, **common)["advisories"] == []
+    assert common(fit=("translations", "rotations"), axial=False)["advisories"] == []
+    assert common(fit=("translations",), axial=True)["advisories"] == []

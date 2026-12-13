@@ -16,6 +16,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 import tomojax as tj
 from tomojax.geometry import grid_volume_origin
 
@@ -289,7 +290,7 @@ def test_scan_edits_keep_pixels_and_acquisition_coordinates(tmp_path_factory, st
         if poses is None:
             assert scan.poses is None
         else:
-            np.testing.assert_allclose(scan.poses, poses[views], atol=1e-6)
+            np.testing.assert_allclose(required(scan.poses), poses[views], atol=1e-6)
 
 
 @settings(EXAMPLES, max_examples=12)
@@ -372,7 +373,7 @@ def test_simulations_reload_with_their_placement_spacing_and_motion(
     assert report["volume"]["axes"] == "zyx"
     described = report["detector_metadata"]
     assert (described["du"], described["dv"]) == (detector.du, detector.dv)
-    assert tuple(described["center"]) == detector.center
+    assert tuple(sequence(described["center"])) == detector.center
     assert report["valid"], report["issues"]
 
 
@@ -447,7 +448,7 @@ def test_automatic_reconstruction_runs_the_method_its_policy_names(case, seed):
 
     automatic = tj.reconstruct(scan)
     assert automatic.method == expected
-    assert automatic.info["automatic"]["method"] == expected
+    assert mapping(automatic.info["automatic"])["method"] == expected
     explicit = tj.reconstruct(scan, expected)
     np.testing.assert_array_equal(automatic.volume, explicit.volume)
     assert np.isfinite(automatic.volume).all()

@@ -19,12 +19,19 @@ def test_compressed_crop_decodes_only_intersecting_segments(
 ):
     values = np.arange(3 * 35 * 49, dtype=np.uint16).reshape(3, 35, 49)
     path = tmp_path / "windows.tif"
-    layout = {"tile": (16, 16)} if tiled else {"rowsperstrip": 4}
-    tifffile.imwrite(path, values, compression="deflate", photometric="minisblack", **layout)
+    tifffile.imwrite(
+        path,
+        values,
+        compression="deflate",
+        photometric="minisblack",
+        tile=(16, 16) if tiled else None,
+        rowsperstrip=None if tiled else 4,
+    )
     calls = []
     read = tifffile.FileHandle.read_segments
 
     def selected_segments(self, offsets, bytecounts, indices=None, **kwargs):
+        assert indices is not None
         calls.append(list(indices))
         return read(self, offsets, bytecounts, indices, **kwargs)
 

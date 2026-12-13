@@ -102,7 +102,7 @@ class PhaseRows(Step):
 
 def test_slab_steps_validate_the_member_type_and_report_its_original_position():
     with pytest.raises(TypeError, match="corrections.*object"):
-        slab_steps([object()])
+        slab_steps([object()])  # ty: ignore[invalid-argument-type]
     with pytest.raises(InvalidParameter, match="row-local") as exc:
         slab_steps([PhaseRows(), CountsOffset(2)])
     assert exc.value.path == "corrections[1]"

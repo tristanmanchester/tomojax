@@ -14,7 +14,9 @@ import pytest
 def walnut():
     path = Path(__file__).resolve().parents[1] / "bench" / "walnut.py"
     spec = importlib.util.spec_from_file_location("walnut_benchmark_test", path)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 
@@ -28,7 +30,9 @@ def test_alignment_scores_calibrated_heights_and_fixes_one_global_gauge(walnut, 
     monkeypatch.setitem(sys.modules, "walnut", walnut)
     path = Path(__file__).resolve().parents[1] / "bench" / "walnut_alignment.py"
     spec = importlib.util.spec_from_file_location("walnut_alignment_test", path)
+    assert spec is not None
     alignment = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(alignment)
     grid, detector = tj.Grid(3, 4, 3, 1, 1, 1), tj.Detector(5, 4, 1, 1)
 

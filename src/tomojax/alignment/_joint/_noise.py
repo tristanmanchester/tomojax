@@ -41,7 +41,7 @@ _NO_CONTRAST = "noise calibration needs an observed detector contrast"
 def estimate_noise(
     projections: ProjectionSource,
     *,
-    precision: np.ndarray | None = None,
+    precision: np.ndarray | float | None = None,
     dtype: DTypeLike | None = None,
     window: tuple[int, int] | None = None,
 ) -> float:

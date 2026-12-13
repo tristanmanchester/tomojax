@@ -1,11 +1,16 @@
 """External HDF5 exports are recognized by content without inventing calibration."""
 
+from typing import Any
+
 import h5py
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.io.api import format_inspection_report, locate_frames, read_acquisition
+
+from ._options import Calibration, LoadOptions
 
 
 @pytest.mark.parametrize("recorded", [False, True])
@@ -29,25 +34,27 @@ def test_data_exchange_preserves_syrmep_units_and_leaves_an_unrecorded_center_at
             )
             data.attrs["unit"] = "microns"
     raw = read_acquisition(path)
+    assert raw is not None
     assert raw.record.source_format == "data_exchange" and raw.record.detector is None
     meta = raw.record.geometry_metadata["acquisition"]
     np.testing.assert_allclose(meta["detector_pixel_size"], [0.00204, 0.00306])
-    assert tj.inspect(path)["loading"]["geometry"] == "not_recorded"
+    assert required(tj.inspect(path)["loading"])["geometry"] == "not_recorded"
     # The recorded pitches show even though the file records no whole detector.
     text = " ".join(format_inspection_report(tj.inspect(path)).split())
     assert "pixel size: 0.00204 x 0.00306" in text
     assert meta["beamline"] == "Syrmep" and meta["length_unit"] == "mm"
     if recorded:  # pitches and no center: the middle, and the record says none was recorded
         loaded = tj.load_frames(path)
-        assert tj.inspect(path)["loading"]["length_unit"] == "mm"
+        assert required(tj.inspect(path)["loading"])["length_unit"] == "mm"
         assert loaded.geometry.detector.center == (0.0, 0.0)
+        assert loaded.source is not None
         assert loaded.source.geometry_metadata["detector_center_status"] == "not_recorded"
     else:
         with pytest.raises(ValueError, match="flats="):
             tj.load_frames(path)
     detector = tj.Detector(4, 1 if single_row else 3, 0.00204, 0.00306, (0.001, -0.002))
     scan = tj.load_frames(
-        path, detector=detector, **({} if recorded else {"flats": 100, "darks": 4})
+        path, detector=detector, **(Calibration() if recorded else Calibration(flats=100, darks=4))
     ).corrected()
     assert scan.detector == detector
     assert scan.projections.shape == (2, detector.nv, 4) and scan.grid.nz == detector.nv
@@ -137,15 +144,13 @@ def test_linked_nxtomo_float_keys_preserve_pixels_and_calibration(tmp_path, nest
             file.create_dataset(
                 entry + f"/instrument/detector/{axis}_pixel_size", data=np.nan
             ).attrs["units"] = "m"
-    options = {}
+    data_path = None
     with h5py.File(path, "a") as file:
         if nested in ("alias_path", "relative_path"):
             if nested == "relative_path":
                 file.copy("entry", "other")
             file["latest"] = file["entry"]
-            options["data_path"] = (
-                "/" if nested == "alias_path" else ""
-            ) + "latest/instrument/detector/data"
+            data_path = ("/" if nested == "alias_path" else "") + "latest/instrument/detector/data"
         file[entry + "/back"] = h5py.SoftLink("/entry")
     if nested in ("external_entry", "external_nested"):
         master = tmp_path / "master.nxs"
@@ -167,14 +172,15 @@ def test_linked_nxtomo_float_keys_preserve_pixels_and_calibration(tmp_path, nest
     np.testing.assert_array_equal(located.stack[:], values)
     np.testing.assert_array_equal(located.image_key, [2, 1, 0, 0, 1])
     assert located.angles is not None
-    loaded = tj.load_frames(path, **options)  # no pixel size recorded: pixel units
+    loaded = tj.load_frames(path, data_path=data_path)  # no pixel size recorded: pixel units
+    assert loaded.source is not None
     assert loaded.source.geometry_metadata["length_unit"] == "pixel"
-    frames = tj.load_frames(path, detector=tj.Detector(1, 1, 1, 1), **options)
+    frames = tj.load_frames(path, detector=tj.Detector(1, 1, 1, 1), data_path=data_path)
     np.testing.assert_allclose(frames.geometry.angles, [12, 72])
     np.testing.assert_allclose(frames.corrected().projections[:, 0, 0], -np.log([0.5, 0.75]))
     pixels.unlink()
     with pytest.raises(ValueError, match="external data unavailable.*pixels.h5"):
-        tj.load_frames(path, detector=tj.Detector(1, 1, 1, 1), **options)
+        tj.load_frames(path, detector=tj.Detector(1, 1, 1, 1), data_path=data_path)
 
 
 def _nxtomo(path, *, control=None, declared_by_attribute=False):
@@ -201,6 +207,7 @@ def test_esrf_return_images_are_not_sample_views(tmp_path):
     _nxtomo(path, control=[2, 1, 0, 0, -1, 1])
     frames = tj.load_frames(path, detector=tj.Detector(1, 1, 1.0, 1.0))
     np.testing.assert_array_equal(frames.geometry.angles, [0.0, 90.0])
+    assert frames.source is not None
     assert frames.source.geometry_metadata["return_images_excluded"] == 1
 
 
@@ -231,7 +238,7 @@ def test_nxtomo_length_unit_survives_center_override_and_save(
                 ds.attrs["units"] = "um"
     center = (0.25, -0.5)
     detector = tj.Detector(1, 1, pitch, pitch, center)
-    options = {
+    options: dict[str, LoadOptions] = {
         "detector": {"detector": detector},
         "geometry": {
             "geometry": tj.ParallelGeometry(
@@ -251,7 +258,7 @@ def test_nxtomo_length_unit_survives_center_override_and_save(
     with h5py.File(saved) as file:
         ds = file["entry/instrument/detector/x_pixel_size"]
         assert ds[()] == pitch and ds.attrs["units"] == unit
-    assert tj.inspect(saved)["loading"]["length_unit"] == unit
+    assert required(tj.inspect(saved)["loading"])["length_unit"] == unit
     assert tj.load(saved).detector == detector
 
 
@@ -350,6 +357,7 @@ def test_a_gda_scan_loads_from_its_nexus_structure(tmp_path, nxtomo):
     frames = tj.load_frames(_gda_scan(tmp_path, nxtomo=nxtomo))
     assert frames.views == 4 and len(frames.flats) == 3 and len(frames.darks) == 2
     np.testing.assert_allclose(frames.geometry.angles, [0.01, 45.01, 90.01, 135.01], atol=1e-5)
+    assert frames.source is not None
     record = frames.source.geometry_metadata
     acquisition = record["acquisition"]
     assert acquisition["angles_path"] == "/entry/imaging/stage_theta"
@@ -375,6 +383,7 @@ def test_a_scan_stopped_early_reads_the_frames_every_record_covers(
     read = written if encoder is None else encoder
     assert frames.views == views and len(frames.flats) == 2 + (read > 7)
     np.testing.assert_allclose(frames.geometry.angles, np.asarray(_DEMAND[3 : 3 + views]) + 0.01)
+    assert frames.source is not None
     records = frames.source.geometry_metadata["acquisition"]["frame_records"]
     assert records == {"data": written, "image_key": 9, "angles": read}
     assert f"reading the first {read} frames" in caplog.text
@@ -406,8 +415,9 @@ def test_fixed_nxtomo_reads_the_common_frame_prefix(tmp_path, written, keys, ang
     np.testing.assert_array_equal(scan.angles, [10, 40])
     np.testing.assert_allclose(scan.projections[:, 0, 0], -np.log([0.5, 0.25]))
     records = {"data": written, "image_key": keys, "angles": angles}
+    assert scan.source is not None
     assert scan.source.geometry_metadata["acquisition"]["frame_records"] == records
-    assert tj.inspect(path)["loading"]["frame_records"] == records
+    assert required(tj.inspect(path)["loading"])["frame_records"] == records
 
 
 @pytest.mark.parametrize("entry", ["entry", "entry/tomo_entry"])
@@ -419,7 +429,7 @@ def test_raw_detector_frames_without_acquisition_notes_require_a_declared_axis(t
             file[entry + "/instrument/detector/image_key"] = [0, 0, 0, 0]
         file[entry + "/data/data"] = np.ones((4, 3, 5), np.float32)
         file[entry + "/sample/rotation_angle"] = [0.0, 45.0, 90.0, 135.0]
-    assert tj.inspect(path)["loading"]["geometry"] == "not_recorded"
+    assert required(tj.inspect(path)["loading"])["geometry"] == "not_recorded"
     scan = tj.load(path, flats=2.0, darks=0.0)
     with pytest.raises(ValueError, match="declared acquisition geometry"):
         tj.reconstruct(scan, method="fbp")
@@ -431,12 +441,14 @@ def test_raw_detector_frames_without_acquisition_notes_require_a_declared_axis(t
         darks=0.0,
         geometry=tj.ParallelGeometry(scan.grid, scan.detector, scan.angles),
     )
+    assert explicit.source is not None
     assert explicit.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
     # Declaring only the kind completes it from the file, as --geometry parallel does.
     declared = tj.load(path, flats=2.0, darks=0.0, geometry="parallel")
     assert isinstance(declared.geometry, tj.ParallelGeometry)
     assert (declared.grid, declared.detector) == (explicit.grid, explicit.detector)
     np.testing.assert_array_equal(declared.angles, explicit.angles)
+    assert declared.source is not None
     assert declared.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
     np.testing.assert_array_equal(
         tj.reconstruct(declared, method="fbp").volume,
@@ -463,7 +475,7 @@ def test_selected_frame_stack_cannot_inherit_the_axis_of_another_dataset(tmp_pat
         file["entry/link"] = detector["data"]
     for name in ("camera", "link"):
         frames = tj.load_frames(path, data_path=f"/entry/{name}", flats=2.0, darks=0.0)
-        metadata = frames.corrected().source.geometry_metadata["acquisition"]
+        metadata = required(frames.corrected().source).geometry_metadata["acquisition"]
         assert (metadata.get("geometry_status") == "not_recorded") == (name == "camera")
 
 
@@ -479,9 +491,11 @@ def test_selected_frame_stack_cannot_inherit_the_axis_of_another_dataset(tmp_pat
     ],
 )
 def test_geometry_never_discards_inapplicable_settings(kind, field, value):
-    values = {"tilt": 30} if kind == "lamino" else {}
+    values: dict[str, Any] = {field: value}
+    if kind == "lamino":
+        values["tilt"] = 30
     with pytest.raises(tj.InvalidParameter) as err:
-        tj.DeclaredGeometry(kind, **values, **{field: value})
+        tj.DeclaredGeometry(kind, **values)
     assert err.value.path == field
     assert tj.DeclaredGeometry(detector_center=(1, 2)).kind is None
     cone = tj.DeclaredGeometry(
@@ -501,7 +515,7 @@ def test_unrecorded_geometry_is_not_reported_as_parallel(tmp_path, capsys):
         file["exchange/theta"] = [0, 90, 180, 270]
     report = tj.inspect(path)
     assert report["valid"] and not report["geometry"]["found"]
-    assert report["geometry"]["type"] is None and not report["loading"].get("full_turn")
+    assert report["geometry"]["type"] is None and not required(report["loading"]).get("full_turn")
     assert main(["inspect", str(path)]) == 0
     text = capsys.readouterr().out
     assert "not recorded" in text and "parallel" not in text

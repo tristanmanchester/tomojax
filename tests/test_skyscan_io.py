@@ -30,6 +30,7 @@ def test_skyscan_log_drives_geometry_and_selects_only_sample_tiffs(tmp_path: Pat
     detector = tj.Detector(8, 6, 0.04, 0.04, (0, -0.06))
     frames = tj.load_frames(path, flats=65536, darks=0)
     assert frames.geometry.detector == detector
+    assert frames.source is not None
     assert frames.source.geometry_metadata["detector_center_status"] == "not_recorded"
     assert frames.source is not None and frames.source.source_format == "skyscan"
     metadata = frames.source.geometry_metadata["skyscan"]
@@ -81,6 +82,7 @@ def test_the_logged_voxel_is_kept_and_the_grid_follows_binning(tmp_path: Path) -
     detector = tj.Detector(8, 6, 0.04, 0.04, (0, -0.06))
     frames = tj.load_frames(path, detector=detector, flats=65536, darks=0)
     assert frames.geometry.grid == tj.Grid(8, 8, 6, 0.02, 0.02, 0.02)  # as before
+    assert frames.source is not None
     meta = frames.source.geometry_metadata
     assert meta["grid_status"] == "derived" and meta["voxel_size"] == pytest.approx([0.02] * 3)
     binned = frames.corrected(binning=2).grid

@@ -44,7 +44,7 @@ def _inside(kind: str, local: np.ndarray) -> np.ndarray:
 def test_line_integrals_match_quadrature_through_moved_objects(kind, cone):
     rng = np.random.default_rng(5)
     axes = Rotation.random(random_state=rng).as_matrix() * [5.0, 3.0, 7.0]
-    prims = ss.Primitives.of(kind, [2.0, -1.5, 1.0], axes, 0.3)
+    prims = ss.Primitives.of(kind, np.asarray([2.0, -1.5, 1.0]), axes, 0.3)
     angles = np.array([0.0, 37.0, 151.0])
     tracks = {k: rng.normal(0, 1.5, 3) for k in ss.PER_VIEW}
     poses = ss.sample_poses(ss.stage_poses(angles, 20.0), tracks)
@@ -121,10 +121,10 @@ def test_tomojax_projector_agrees_with_the_renderer():
     rotation = Rotation.from_euler("xyz", [20, 35, -10], degrees=True).as_matrix()
     prims = ss.Primitives.concat(
         [
-            ss.Primitives.of("ellipsoid", [6, -4, 3], rotation * [7, 4, 5], 0.05),
-            ss.Primitives.of("box", [-8, 5, -6], rotation.T * [3, 5, 4], 0.04),
-            ss.Primitives.of("cylinder", [0, 9, 8], rotation * [3, 3, 6], 0.06),
-            ss.Primitives.of("gaussian", [-5, -6, 6], rotation * [3, 2, 2.5], 0.08),
+            ss.Primitives.of("ellipsoid", np.asarray([6, -4, 3]), rotation * [7, 4, 5], 0.05),
+            ss.Primitives.of("box", np.asarray([-8, 5, -6]), rotation.T * [3, 5, 4], 0.04),
+            ss.Primitives.of("cylinder", np.asarray([0, 9, 8]), rotation * [3, 3, 6], 0.06),
+            ss.Primitives.of("gaussian", np.asarray([-5, -6, 6]), rotation * [3, 2, 2.5], 0.08),
         ]
     )
     grid = tj.Grid(64, 64, 48, 1.0, 1.0, 1.0)

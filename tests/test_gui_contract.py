@@ -195,8 +195,9 @@ def test_terminals_and_invalid_admission_have_distinct_wire_shapes(schemas):
         assert not schemas["worker"].is_valid(dict(id="q", command=command))
 
 
-class Control:
+class Control(progress.Control):
     def __init__(self, stop):
+        super().__init__()
         self.stop = stop
         self.checks = 0
 
@@ -319,9 +320,14 @@ def test_browse_reopened_volume_without_scan(tmp_path):
     provenance = products.Provenance("open", {"path": str(path)}, ())
     staging = Stage(tmp_path)
     context = execution.ExecutionContext(
-        {ref: execution.Lease(source, provenance)}, Control(None), pytest.fail, pytest.fail, staging
+        {ref: execution.Lease(source, provenance)},
+        Control(None),
+        lambda value: pytest.fail(str(value)),
+        lambda value: pytest.fail(str(value)),
+        staging,
     )
     sliced = execution.browse_plane(operations.Plane(ref, "x", 1), context)
+    assert isinstance(sliced.value, products.PlaneResult)
     assert sliced.value.plane.fixed[0].coordinate == 2.75
     np.testing.assert_array_equal(np.load(staging.private), [[1, 5, 9], [13, 17, 21]])
 
@@ -356,6 +362,7 @@ def test_admission_finds_all_nested_inputs_before_queueing():
         ),
         type=envelope.Request,
     )
+    assert isinstance(request.command, operations.Plan)
     assert operations.input_references(request.command) == (
         arrays.Member("s", "scan"),
         arrays.Npy("/session/mask.npy", "mask"),
@@ -372,6 +379,7 @@ def test_admission_finds_all_nested_inputs_before_queueing():
         ),
         type=envelope.Request,
     )
+    assert isinstance(request.command, operations.Run)
     assert operations.input_references(request.command) == (arrays.Member("s", "scan"),) * 2
 
 
@@ -392,8 +400,8 @@ def test_adapter_lineage_uses_admitted_handles_and_artifacts_in_command_order(tm
             ),
         },
         Control(None),
-        pytest.fail,
-        pytest.fail,
+        lambda value: pytest.fail(str(value)),
+        lambda value: pytest.fail(str(value)),
         Stage(tmp_path),
     )
     assert context.lineage(operations.Run(operations.Backproject(scan, artifact))) == (
@@ -516,6 +524,7 @@ def test_backprojection_accepts_the_admitted_artifact_after_its_producer_closes(
             products.Provenance("backproject", {}, context.lineage(operation)),
         )
     assert result.manifest.inputs == (simulation, projection)
+    assert isinstance(result.value, products.Volume)
     assert result.value.volume.shape == grid.shape
     np.testing.assert_array_equal(np.load(stage.private), reference)
     assert not stage.public.exists()

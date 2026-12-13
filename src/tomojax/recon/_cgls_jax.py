@@ -35,6 +35,7 @@ from tomojax.recon._cgls_stopping import (
     stopping_record,
 )
 from tomojax.recon._chunks import Chunked
+from tomojax.recon._cone_slabs import RowReader
 from tomojax.recon._data_term import project_residual
 from tomojax.recon._projection import (
     normal_equation_operators,
@@ -496,7 +497,7 @@ def _solve_streamed(
 
 def _placement(
     cfg: CGLSConfig,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | RowReader,
     n: int,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     *,
@@ -699,7 +700,7 @@ def cgls(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: jnp.ndarray | np.ndarray,
+    projections: jnp.ndarray | np.ndarray | RowReader,
     *,
     init_x: jnp.ndarray | np.ndarray | None = None,
     config: CGLSConfig,
@@ -739,6 +740,7 @@ def cgls(
     )  # fmt: skip
     if hosted is not None:
         return hosted
+    assert not isinstance(projections, RowReader)
     initial = None if init_x is None else device_float32(init_x)
     if is_joseph(model):
         from tomojax.core.validation import validate_physical_poses

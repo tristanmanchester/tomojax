@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+from typing import Literal
 
 import numpy as np
 import pytest
@@ -145,7 +146,7 @@ def test_planes_that_need_the_volume_share_one_solve(monkeypatch):
         return solve(plan, **kwargs)
 
     monkeypatch.setattr(interactive, "reconstruct_resolved", counted)
-    requests = [("y", 2), ("x", 3), ("z", 4)]
+    requests: list[tuple[Literal["x", "y", "z"], int]] = [("y", 2), ("x", 3), ("z", 4)]
     images = interactive.reconstruct_slices(_scan(), requests, method="sirt", iterations=2)
     assert calls == ["sirt"] and [i.shape for i in images] == [(8, 16), (8, 16), (16, 16)]
 

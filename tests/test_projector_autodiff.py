@@ -14,17 +14,21 @@ def _reference(c, x):
 
 
 class _DenseProjector(FirstOrderProjector):
-    def expand(self, c, x, *cache):
+    def expand(self, *args):
+        c, x, *cache = args
         return _reference(c, cache[0] if cache else x)
 
-    def coefficient_jvp(self, c, x, dc, dx):
+    def coefficient_jvp(self, coeff, volume, dcoeff, dvolume):
+        c, x, dc, dx = coeff, volume, dcoeff, dvolume
         result = dc[:, 0, None, None] * x[0] + 2 * (c * dc)[:, 1, None, None] * x[1]
         return result if dx is None else result + _reference(c, dx)
 
-    def coefficient_vjp(self, c, x, dy):
+    def coefficient_vjp(self, coeff, volume, cotangent):
+        c, x, dy = coeff, volume, cotangent
         return jnp.stack([jnp.sum(dy * x[0], (1, 2)), 2 * c[:, 1] * jnp.sum(dy * x[1], (1, 2))], 1)
 
-    def adjoint(self, c, dy):
+    def adjoint(self, coeff, cotangent):
+        c, dy = coeff, cotangent
         return jnp.stack(
             [jnp.sum(dy * c[:, 0, None, None], 0), jnp.sum(dy * c[:, 1, None, None] ** 2, 0)]
         )

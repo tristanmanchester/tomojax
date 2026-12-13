@@ -15,11 +15,11 @@ _BAD_OFFSETS = [np.zeros(3), np.zeros((4, 1)), np.asarray([0.0, np.nan, 0.0, 0.0
 
 def _dataset(kind, offsets):
     beam = tj.ConeBeam(24, 40, axis_offset=0.2)
-    metadata = {} if kind == "parallel" else {"tilt": 27.0, "tilt_about": "x"}
+    metadata: dict = {} if kind == "parallel" else {"tilt": 27.0, "tilt_about": "x"}
     if kind in {"cone", "segments"}:
         metadata["cone_beam"] = beam.to_dict()
     if kind == "segments":
-        metadata["cone_segments"] = [
+        segments: list[dict] = [
             {"views": 2, "cone_beam": beam.to_dict(), "tilt": 27.0},
             {
                 "views": 2,
@@ -27,8 +27,8 @@ def _dataset(kind, offsets):
                 "tilt": 27.0,
             },
         ]
-    if kind == "segments":
-        for entry in metadata["cone_segments"]:
+        metadata["cone_segments"] = segments
+        for entry in segments:
             entry["detector"] = tj.Detector(5, 3, 0.8, 0.85).to_dict()
     return ProjectionDataset(
         projections=np.zeros((4, 3, 5), np.float32),

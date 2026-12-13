@@ -139,7 +139,7 @@ def transmission(
         cached.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory() as work:
             plan_path = Path(work) / "plan.npz"
-            np.savez(plan_path, **plan)
+            np.savez(plan_path, allow_pickle=False, **plan)
             script = PHANTOMS / "gvxr_transmission.py"
             subprocess.run(
                 [str(gvxr_python), str(script), str(plan_path), str(cached)],
@@ -162,12 +162,12 @@ def truth(
     sys.path.insert(0, str(PHANTOMS))
     from mesh_voxels import occupancy, read_stl
 
-    origin = tuple(c - (n / 2 - 0.5) * voxel for c, n in zip(center, shape[::-1], strict=True))
+    ox, oy, oz = tuple(c - (n / 2 - 0.5) * voxel for c, n in zip(center, shape[::-1], strict=True))
     volume = np.zeros(shape, np.float32)
     for name, mu in present(mesh_dir).items():
         triangles = read_stl(mesh_dir / f"{name}.stl")
         volume += mu * occupancy(
-            triangles, shape, (voxel,) * 3, origin, supersample=supersample
+            triangles, shape, (voxel, voxel, voxel), (ox, oy, oz), supersample=supersample
         ).astype(np.float32)
     return volume
 

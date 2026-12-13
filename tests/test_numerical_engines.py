@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TypedDict
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -76,7 +78,12 @@ def test_tv_incidence_matrix(shape, scales, z_fast):
 
     # Components are always x, y, z. Omit default arguments to test their actual values.
     edges = difference_matrices(shape)
-    options = {}
+
+    class GradientOptions(TypedDict, total=False):
+        z_fast: bool
+        gradient_scale_xyz: tuple[float, float, float]
+
+    options: GradientOptions = {}
     if z_fast:
         options["z_fast"] = True
     else:

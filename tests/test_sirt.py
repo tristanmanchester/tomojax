@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.geometry import ConeSegments
 from tomojax.recon import SIRTConfig, sirt
@@ -26,7 +27,9 @@ def test_chunk_scratch_holds_one_gradient_and_two_view_batches(monkeypatch, subs
     def measured(*args, **kwargs):
         if "norms" in kwargs and not temporary:
             temporary.append(
-                segment.lower(*args, **kwargs).compile().memory_analysis().temp_size_in_bytes
+                required(
+                    segment.lower(*args, **kwargs).compile().memory_analysis()
+                ).temp_size_in_bytes
             )
         return segment(*args, **kwargs)
 

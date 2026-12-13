@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 import time
 import traceback
-from typing import Any
+from typing import Any, Literal
 
 from compare_projectors import _sample_volume, make_geometry
 from compare_reconstructions import environment, write_result
@@ -198,8 +198,8 @@ def fixture(
 def workflow_functions(
     g: Grid,
     d: Detector,
-    backend: str,
-    interpolation: str,
+    backend: Literal["jax", "cuda"],
+    interpolation: Literal["linear", "cubic"],
     normal_method: str = "fused",
     line_search: str = "streamed",
 ) -> tuple:
@@ -451,7 +451,7 @@ def main() -> int:
         parser.error("Cuda requires CUDA")
     parameters = vars(args).copy()
     parameters.pop("output")
-    payload = {
+    payload: dict = {
         "suite": "known-volume-pose-recovery-v3",
         "environment": environment(),
         "parameters": parameters,
@@ -480,7 +480,7 @@ def main() -> int:
                 try:
                     row = run_case(n, kind, seed, args)
                 except Exception as error:
-                    row = {
+                    row: dict = {
                         "size": n,
                         "geometry": kind,
                         "seed": seed,

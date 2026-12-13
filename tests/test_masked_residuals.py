@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -29,7 +30,7 @@ def test_masked_whitening_excludes_invalid_pixels_before_arithmetic() -> None:
 
 
 @pytest.mark.parametrize("mode", ["l2", "pseudo_huber"])
-def test_masked_loss_matches_only_the_available_pixels(mode: str) -> None:
+def test_masked_loss_matches_only_the_available_pixels(mode: Literal["l2", "pseudo_huber"]) -> None:
     predicted, observed, mask, sigma = _masked_inputs()
     operation = functools.partial(residual_loss, mask=mask, sigma=sigma, mode=mode)
     actual = jax.jit(operation)(predicted, observed)
@@ -69,7 +70,9 @@ def test_masked_whitening_has_zero_derivatives_at_missing_pixels() -> None:
 
 
 @pytest.mark.parametrize("mode", ["l2", "pseudo_huber"])
-def test_all_missing_pixels_give_zero_loss_and_gradient(mode: str) -> None:
+def test_all_missing_pixels_give_zero_loss_and_gradient(
+    mode: Literal["l2", "pseudo_huber"],
+) -> None:
     predicted = jnp.full((2, 3), np.nan)
     observed = jnp.full_like(predicted, np.inf)
     mask = jnp.zeros_like(predicted)
@@ -94,7 +97,9 @@ def test_masked_whitening_does_not_hide_unmasked_invalid_data(bad: float) -> Non
 @pytest.mark.parametrize(
     ("mode", "delta"), [("l2", 1.0), ("pseudo_huber", 1.0), ("pseudo_huber", 0.2)]
 )
-def test_masked_loss_matches_independent_arithmetic(mode: str, delta: float) -> None:
+def test_masked_loss_matches_independent_arithmetic(
+    mode: Literal["l2", "pseudo_huber"], delta: float
+) -> None:
     # The two available whitened residuals are 0.5 and 0.25 (mask weight 0.5),
     # normalized by the mask's sum, 1.5.
     predicted, observed, mask, sigma = _masked_inputs()

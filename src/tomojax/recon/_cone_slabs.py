@@ -698,7 +698,7 @@ class ConeProblem:
     """
 
     sweep: Sweep
-    data: np.ndarray
+    data: np.ndarray | RowReader
     on_device: bool = False
     keep: bool = True
     retain: bool = True
@@ -863,7 +863,7 @@ def cone_problem(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    data: np.ndarray,
+    data: np.ndarray | RowReader,
     *,
     model: ConeModel,
     backend: str,

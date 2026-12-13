@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.io import ProjectionDataset, build_geometry_from_dataset_metadata, save_dataset
 
@@ -108,7 +109,7 @@ def test_posed_and_unposed_orbits_combine_and_round_trip(segmented: bool, tmp_pa
         rtol=2e-6,
         atol=1e-7,
     )
-    np.testing.assert_allclose(restored.poses, combined.poses, atol=1e-7)
+    np.testing.assert_allclose(required(restored.poses), required(combined.poses), atol=1e-7)
     assert tj.load(path, apply_poses=False).poses is None
 
 
@@ -151,7 +152,7 @@ def test_loading_five_column_pose_files_rejects_legacy_shape(tmp_path: Path) -> 
     meta = _metadata(5, "detector", segmented=True)
     nominal = _scan(meta, apply_poses=False)
     dataset = ProjectionDataset(
-        projections=nominal.projections,
+        projections=np.asarray(nominal.projections),
         angles=meta["angles"],
         grid=nominal.grid,
         detector=nominal.detector,

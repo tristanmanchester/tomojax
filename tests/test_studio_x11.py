@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -195,7 +195,7 @@ class _Window:
 
 
 @contextmanager
-def _window(binary: str, env: dict[str, str], trace: Path) -> Iterator[_Window]:
+def _window(binary: str, env: dict[str, str], trace: Path) -> Generator[_Window]:
     # Rune records the native frame trace on its wgpu path. Login forms can stay on
     # the untraced CPU painter indefinitely when lavapipe is the only Vulkan adapter.
     with subprocess.Popen(
@@ -258,7 +258,7 @@ def test_native_ssh_prompts_take_typing_and_return_without_a_click(
 
 
 @contextmanager
-def _sshd(root: Path) -> Iterator[Path]:
+def _sshd(root: Path) -> Generator[Path]:
     # Only the matching throwaway client key can authorize a session on this loopback port.
     daemon = shutil.which("sshd") or "/usr/sbin/sshd"
     if not Path(daemon).is_file():

@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import logging
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import jax
 import pytest
@@ -78,11 +79,11 @@ def test_device_memory_probe_logs_debug_before_host_fallback(
 
 def test_device_memory_is_read_from_the_requested_device(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delattr(jax, "device_get_memory_info", raising=False)
-    gpu = SimpleNamespace(platform="gpu", memory_stats=lambda: {"free_bytes": 1234})
+    gpu = Mock(spec=jax.Device, platform="gpu", memory_stats=lambda: {"free_bytes": 1234})
     assert _memory.device_free_memory_bytes(device=gpu) == 1234
 
     monkeypatch.setattr(_memory, "host_available_memory_bytes", lambda: 5678)
-    assert _memory.device_free_memory_bytes(device=SimpleNamespace(platform="cpu")) == 5678
+    assert _memory.device_free_memory_bytes(device=Mock(spec=jax.Device, platform="cpu")) == 5678
 
 
 def test_cuda_memory_fallback_uses_requested_local_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -93,7 +94,9 @@ def test_cuda_memory_fallback_uses_requested_local_device(monkeypatch: pytest.Mo
     )
     monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=cuda))
     monkeypatch.delattr(jax, "device_get_memory_info", raising=False)
-    gpu = SimpleNamespace(platform="gpu", id=17, local_hardware_id=2, memory_stats=lambda: None)
+    gpu = Mock(
+        spec=jax.Device, platform="gpu", id=17, local_hardware_id=2, memory_stats=lambda: None
+    )
     assert _memory.device_free_memory_bytes(device=gpu) == 1234
     assert selected == [2]
 
@@ -103,7 +106,7 @@ def test_unknown_accelerator_memory_does_not_use_host(monkeypatch, platform) -> 
     monkeypatch.delattr(jax, "device_get_memory_info", raising=False)
     monkeypatch.setattr(_memory, "_cuda_free_memory_bytes", lambda device: None)
     monkeypatch.setattr(_memory, "host_available_memory_bytes", lambda: 5678)
-    device = SimpleNamespace(platform=platform, memory_stats=lambda: None)
+    device = Mock(spec=jax.Device, platform=platform, memory_stats=lambda: None)
     assert _memory.device_free_memory_bytes(device=device) is None
 
 

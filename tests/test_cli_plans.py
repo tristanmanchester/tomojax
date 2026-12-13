@@ -8,6 +8,7 @@ import h5py
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax import progress
 from tomojax.cli._plan_view import plan_header, plan_text  # check-public-imports: allow-private
@@ -189,10 +190,12 @@ def test_the_cli_alignment_has_the_task_tree_of_tj_align(tmp_path, scan_path, ca
 
 
 def test_alignment_previews_are_zero_outside_the_cylinder_at_every_level(scan_path):
-    from tomojax._workflow.smooth_alignment import resolve_alignment
+    from tomojax._workflow.smooth_alignment import JointSelection, resolve_alignment
 
     scan = tj.load(scan_path)
-    radius = resolve_alignment(scan, region="cyl").cylinder.radius
+    selection = resolve_alignment(scan, region="cyl")
+    assert isinstance(selection, JointSelection)
+    radius = required(selection.cylinder).radius
     planes = []
 
     def keep(event):

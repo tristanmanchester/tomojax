@@ -4,6 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 from tomojax.geometry.api import (
     CalibrationState,
     CalibrationVariable,
@@ -44,7 +45,7 @@ def test_calibration_state_normalizes_numpy_arrays() -> None:
 
     payload = state.to_dict()
 
-    assert payload["detector"][0]["value"] == [0.0, 0.0, 1.0]
+    assert mapping(sequence(payload["detector"])[0])["value"] == [0.0, 0.0, 1.0]
 
 
 def test_calibration_state_normalizes_jax_arrays() -> None:
@@ -70,9 +71,9 @@ def test_calibration_state_normalizes_jax_arrays() -> None:
     payload = state.to_dict()
     restored = CalibrationState.from_dict(payload)
 
-    assert payload["detector"][0]["value"] == pytest.approx(2.5)
-    assert isinstance(payload["detector"][0]["value"], float)
-    assert payload["detector"][1]["value"] == [0.0, 0.0, 1.0]
+    assert mapping(sequence(payload["detector"])[0])["value"] == pytest.approx(2.5)
+    assert isinstance(mapping(sequence(payload["detector"])[0])["value"], float)
+    assert mapping(sequence(payload["detector"])[1])["value"] == [0.0, 0.0, 1.0]
     assert restored.detector[0].value == pytest.approx(2.5)
     assert restored.detector[1].value == [0.0, 0.0, 1.0]
 
@@ -150,7 +151,11 @@ def test_cone_roll_calibration_rolls_the_beam_like_the_parallel_lattice(segmente
     )["geometry_meta"]
     # The parallel-only replay field would leave the cone rays unrolled.
     assert "detector_roll" not in patch
-    beams = [e["cone_beam"] for e in patch["cone_segments"]] if segmented else [patch["cone_beam"]]
+    beams = (
+        [required(e)["cone_beam"] for e in sequence(patch["cone_segments"])]
+        if segmented
+        else [patch["cone_beam"]]
+    )
     for rolled in beams:
         _, u_dir, _ = ConeBeam.from_dict(rolled).detector_frame(Detector(4, 4, 1.0, 1.0))
         # The parallel lattice puts u at (cos r, sin r) in lab (x, z).

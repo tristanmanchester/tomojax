@@ -36,7 +36,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -120,7 +120,7 @@ def in_memory(tool: str, work: Path, axis: float, started: float) -> None:
     print(json.dumps({"tool": tool, "cold_s": cold, "warm_s": sorted(warm)[1], "warm": warm}))
 
 
-def end_to_end(raw: Path, out: Path, axis: float, method: str) -> None:
+def end_to_end(raw: Path, out: Path, axis: float, method: Literal["auto", "fbp"]) -> None:
     """Raw counts on disk to a volume on disk, as a user runs TomoJAX."""
     import tomojax as tj
 

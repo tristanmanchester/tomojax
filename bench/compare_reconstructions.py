@@ -225,6 +225,8 @@ def solve_tomojax(
             if method == "tomojax_fbp_joseph_cgls_cuda"
             else None
         )
+        backend = method.rsplit("_", 1)[-1]
+        assert backend in ("jax", "cuda")
         result, info = cgls(
             geometry,
             case.grid,
@@ -235,7 +237,7 @@ def solve_tomojax(
                 iterations=iterations,
                 tolerance=0.0,
                 views_per_batch=batch,
-                backend=method.rsplit("_", 1)[-1],
+                backend=backend,
             ),
         )
         return np.asarray(result), {
@@ -709,7 +711,7 @@ def main() -> int:
         write_result(args.output, record)
         return 0
 
-    payload = {
+    payload: dict = {
         "suite": args.suite,
         "standard_suite": args.views == 180 and args.sizes == [64, 128, 256],
         "environment": environment(),

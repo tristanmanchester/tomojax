@@ -128,7 +128,7 @@ def test_every_warning_and_log_record_appears_once(monkeypatch, tmp_path, capsys
 
     monkeypatch.setattr(warnings, "showwarning", printed)  # Python's own, not pytest's capture
     scan = tmp_path / "scan.nxs"
-    meta = {"detector_center_status": "not_recorded"}
+    meta: dict[str, object] = {"detector_center_status": "not_recorded"}
     write_projection_dataset(scan, geometry_metadata=meta)
     package, root = logging.getLogger("tomojax"), logging.getLogger()
     level, handlers = package.level, list(root.handlers)

@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 import tomojax as tj
 from tomojax.cli.main import main
 from tomojax.geometry import ConeSegments
@@ -50,6 +51,7 @@ def _segments(beams=None) -> ConeSegments:
 
 
 def _centers(scan: tj.Scan) -> list[tuple[float, float]]:
+    assert isinstance(scan.geometry, ConeSegments)
     return [part.detector.center for part in scan.geometry.segments]
 
 
@@ -58,9 +60,12 @@ def test_segments_move_together_and_keep_their_arrangement(tmp_path):
     geometry = _segments(beams)
     source = tj.Scan(np.ones((8, 6, 10), np.float32), geometry)
     centered = _centered(tmp_path, source, "--detector-center", "1.75", "2.0")
-    assert _centers(centered) == pytest.approx([(1.75, 2.0), (2.75, 3.0)])
+    np.testing.assert_allclose(_centers(centered), [(1.75, 2.0), (2.75, 3.0)], rtol=1e-6)
+    assert isinstance(centered.geometry, ConeSegments)
     assert centered.geometry.trajectory_lengths == (4, 4)
-    heights = [part.beam.source_height for part in centered.geometry.segments]
+    heights = [
+        required(tj.geometry.beam_of(part)).source_height for part in centered.geometry.segments
+    ]
     assert heights == [0.0, 5.0]
     assert (
         tj.reconstruct(centered, "auto", iterations=None).method
@@ -131,6 +136,7 @@ def test_a_set_center_is_recorded_as_provided(tmp_path, capsys):
     record = ProjectionDataset(np.ones((8, 6, 10), np.float32), _ANGLES, geometry_metadata=meta)
     source = tj.Scan(np.ones((8, 6, 10), np.float32), geometry, source=record)
     centered = _centered(tmp_path, source, "--detector-center", "0.5", "0")
+    assert centered.source is not None
     assert centered.source.geometry_metadata["detector_center_status"] == "provided"
     argv = ["reconstruct", str(tmp_path / "centered.nxs"), "-o", str(tmp_path / "r.nxs")]
     assert main([*argv, "--progress", "none"]) == 0
@@ -158,6 +164,9 @@ def test_a_calibration_patch_moves_every_segment_detector():
         detector=Detector(10, 6, 0.5, 0.25, (1.0, 2.0)).to_dict(),
         geometry_meta={"cone_segments": segments},
     )
-    moved = [entry["detector"]["det_center"] for entry in patch["geometry_meta"]["cone_segments"]]
+    moved = [
+        mapping(required(entry)["detector"])["det_center"]
+        for entry in sequence(patch["geometry_meta"]["cone_segments"])
+    ]
     assert moved == [[2.0, 1.0], [3.0, 2.0]]
     assert patch["detector"]["det_center"] == [2.0, 1.0]

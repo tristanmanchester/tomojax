@@ -1,6 +1,7 @@
 """Worker reads and bounded copies accept stacks that delegate to a lazy source."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -17,7 +18,7 @@ from ._helpers import write_raw_nxtomo
 class Delegating:
     """A wrapper that forwards attribute access, as a proxy or lazy loader does."""
 
-    def __init__(self, inner: object) -> None:
+    def __init__(self, inner: Any) -> None:
         self._inner = inner
 
     def __getattr__(self, name: str) -> object:
@@ -46,7 +47,7 @@ def test_a_delegated_shape_keeps_the_bounded_copy() -> None:
             read.append(key)
             return super().__getitem__(key)
 
-    copied = _batches.copy_projections(Recording(values), [])
+    copied = _batches.copy_projections(Recording(values), [])  # ty: ignore[invalid-argument-type]
     np.testing.assert_array_equal(copied, values)
     # Copied by ranges of views into a host-owned output, not read whole by np.array.
     assert read and all(isinstance(key, slice) for key in read)

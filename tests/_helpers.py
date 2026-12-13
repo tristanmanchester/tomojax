@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import h5py
 import imageio.v3 as iio
@@ -65,23 +66,34 @@ def make_projection_dataset(
     )
 
 
-def write_projection_dataset(path: Path, **kwargs: object) -> ProjectionDataset:
+class DatasetOptions(TypedDict, total=False):
+    projections: np.ndarray
+    angles: np.ndarray
+    detector: Detector
+    grid: Grid
+    geometry_type: str
+    geometry_metadata: dict[str, object]
+
+
+def write_projection_dataset(path: Path, **kwargs: Unpack[DatasetOptions]) -> ProjectionDataset:
     dataset = make_projection_dataset(**kwargs)
     save_dataset(path, dataset)
     return dataset
 
 
-def write_rc6_dataset(path: Path, **kwargs: object) -> ProjectionDataset:
+def write_rc6_dataset(path: Path, **kwargs: Unpack[DatasetOptions]) -> ProjectionDataset:
     """Build an rc6 fixture from its documented paths, independent of the current writer."""
     dataset = make_projection_dataset(**kwargs)
     with h5py.File(path, "w") as file:
         entry = file.create_group("entry")
         entry["definition"] = "NXtomo"
+        assert dataset.grid is not None
         entry.attrs["grid_meta_json"] = json.dumps(dataset.grid.to_dict())
         geom = entry.create_group("geometry")
         geom.attrs["type"] = dataset.geometry_type
         geom.attrs["geometry_meta_json"] = json.dumps(dataset.geometry_metadata)
         detector = entry.create_group("instrument/detector")
+        assert dataset.detector is not None
         detector.attrs["detector_meta_json"] = json.dumps(dataset.detector.to_dict())
         detector["x_pixel_size"] = dataset.detector.du
         detector["y_pixel_size"] = dataset.detector.dv

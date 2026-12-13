@@ -52,7 +52,7 @@ from _procedural import (
     voxelize,
 )
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
 FOV_MM = 1.1
 CORE_RADIUS_MM = 0.5
@@ -445,7 +445,9 @@ def _cracks(sampler: RockSampler, seed: int) -> list[Crack]:
         normal[2] *= 0.3
         normal /= np.linalg.norm(normal)
         size = 1 / np.linalg.norm(g.shape[grain], ord=2)
-        cracks.append(Crack(g.center[grain], normal, 1.3 * size, rng.uniform(0.002, 0.003), 0.0))
+        cracks.append(
+            Crack(g.center[grain], normal, float(1.3 * size), rng.uniform(0.002, 0.003), 0.0)
+        )
     normal = np.array([np.cos(0.5), np.sin(0.5), 0.12])
     cracks.append(
         Crack(np.array([0.18, -0.12, 0.0]), normal / np.linalg.norm(normal), 0.36, 0.0035, 0.004)

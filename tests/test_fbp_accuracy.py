@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.geometry import Detector, Grid, LaminographyGeometry, ParallelGeometry
 from tomojax.recon import FBPConfig, fbp, fbp_host
@@ -65,7 +68,7 @@ def test_fbp_reconstructs_analytic_gaussian_in_physical_units(spacing: float, nu
 @pytest.mark.parametrize("nu", [4, 5])
 @pytest.mark.parametrize("batch", [1, 2, 7])
 def test_fbp_keeps_filtered_tails_at_shifted_volume_corners(
-    monkeypatch, backend: str, nu: int, batch: int
+    monkeypatch, backend: Literal["jax", "cuda", "auto"], nu: int, batch: int
 ) -> None:
     """Compare all output voxels with an infinite discrete-convolution sum of the continued rows."""
     import importlib
@@ -114,7 +117,7 @@ def test_fbp_keeps_filtered_tails_at_shifted_volume_corners(
 @pytest.mark.parametrize("batch", [1, 3, 8])
 @pytest.mark.parametrize("separable", [True, False])
 def test_streamed_fbp_matches_whole_stack_with_partial_batches(
-    backend: str, batch: int, separable: bool
+    backend: Literal["jax", "cuda", "auto"], batch: int, separable: bool
 ) -> None:
     import jax
 
@@ -264,9 +267,12 @@ def test_fixed_rows_preserve_a_common_nonbinary_translation() -> None:
     rows = jnp.asarray(np.random.default_rng(18).normal(size=(129, 5, 9)), dtype=jnp.float32)
     filtered = fft_filter_rows(rows, rfft_filter_array("ramp", 9, detector.du, jnp.float32))
     for run in [None, 1]:
-        options = dict(grid=grid, detector=detector, run=run)
-        expected = backproject_filtered_cuda(poses, filtered, z_mode="general", **options)
-        actual = backproject_filtered_cuda(poses, filtered, z_mode="fixed", **options)
+        expected = backproject_filtered_cuda(
+            poses, filtered, z_mode="general", grid=grid, detector=detector, run=run
+        )
+        actual = backproject_filtered_cuda(
+            poses, filtered, z_mode="fixed", grid=grid, detector=detector, run=run
+        )
         np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6)
 
 
@@ -357,7 +363,10 @@ def test_fbp_interpolation_preserves_physical_fractions_under_zero_padding(
     coordinates = [
         (np.arange(n) - (n - 1) / 2) * spacing + center
         for n, spacing, center in zip(
-            (grid.nx, grid.ny, grid.nz), (grid.vx, grid.vy, grid.vz), grid.vol_center, strict=True
+            (grid.nx, grid.ny, grid.nz),
+            (grid.vx, grid.vy, grid.vz),
+            required(grid.vol_center),
+            strict=True,
         )
     ]
     xyz = np.stack(np.meshgrid(*coordinates[::-1], indexing="ij")[::-1])

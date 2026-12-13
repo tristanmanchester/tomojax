@@ -261,7 +261,7 @@ def render(args: argparse.Namespace) -> None:
         version = gvxr.getVersionOfCoreGVXR()
     finally:
         gvxr.destroy()
-    np.savez(args.out / "render.npz", **outputs)
+    np.savez(args.out / "render.npz", allow_pickle=False, **outputs)
     (args.out / "materials.json").write_text(
         json.dumps({"energy_keV": args.energy_kev, "gvxr": version, "materials": table}, indent=2)
     )

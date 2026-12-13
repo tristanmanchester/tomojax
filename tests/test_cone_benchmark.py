@@ -11,7 +11,7 @@ from _astra_cone import Operators, cgls, native, ordered_subsets, volume_geometr
 from cone_matrix import image_difference
 
 
-class DenseOperators:
+class DenseOperators(Operators):
     cp = np
     shape = (1, 3, 5)
 
@@ -26,20 +26,20 @@ class DenseOperators:
     def measured(self, part):
         return self.data[part[0]].copy()
 
-    def upload(self, value):
-        return value.copy()
+    def upload(self, array):
+        return array.copy()
 
-    def download(self, value, *, out=None):
+    def download(self, array, *, out=None):
         if out is None:
-            return value.copy()
-        out[:] = value
+            return array.copy()
+        out[:] = array
         return out
 
-    def forward(self, value, part):
-        return (self.matrices[part[0]] @ value.ravel()).reshape(part[2])
+    def forward(self, volume, part):
+        return (self.matrices[part[0]] @ volume.ravel()).reshape(part[2])
 
-    def back(self, value, part, output):
-        output[:] = (self.matrices[part[0]].T @ value.ravel()).reshape(self.shape)
+    def back(self, images, part, output):
+        output[:] = (self.matrices[part[0]].T @ images.ravel()).reshape(self.shape)
 
 
 @pytest.mark.parametrize("method", ["ossart", "osem"])

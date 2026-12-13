@@ -70,7 +70,9 @@ def test_split_boundaries_and_guard_are_in_acquisition_coordinates():
     )
     np.testing.assert_array_equal(split.test.ravel(), [False, True, True, False, False, False])
     np.testing.assert_array_equal(split.train.ravel(), [True, False, False, False, True, False])
-    split = Split.detector((2, 1, 16), start=4, width=3, period=16, guard=2, offsets=[0, 1])
+    split = Split.detector(
+        (2, 1, 16), start=4, width=3, period=16, guard=2, offsets=np.array([0, 1])
+    )
     np.testing.assert_array_equal(np.flatnonzero(split.test[0]), [4, 5, 6])
     np.testing.assert_array_equal(np.flatnonzero(~split.train[1]), np.arange(3, 10))
     assert split.fingerprint != Split.detector((2, 1, 16), start=4, width=3, period=16).fingerprint

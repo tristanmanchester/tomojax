@@ -80,7 +80,7 @@ def test_cuda_forward_pose_and_volume_ad_match_reference(distance):
     # A one-ULP difference in t becomes eps*|source| voxels after a distant
     # ray's source cancellation. CUDA uses a correctly rounded reciprocal;
     # XLA division need not select that same FP32 t, even with fixed rows.
-    ray_roundoff = np.finfo(np.float32).eps * float(jnp.max(jnp.abs(coeff[:, :6])))
+    ray_roundoff = float(np.finfo(np.float32).eps) * float(jnp.max(jnp.abs(coeff[:, :6])))
     for a, b in zip(core_grad, ref_grad, strict=True):
         np.testing.assert_allclose(
             a, b, rtol=0, atol=(2e-4 + ray_roundoff) * float(jnp.max(jnp.abs(b)))

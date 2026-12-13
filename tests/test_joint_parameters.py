@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests._checks import required
 from tomojax.alignment._joint._operators import Operators  # check-public-imports: allow-private
 from tomojax.alignment._joint._parameters import Parameters  # check-public-imports: allow-private
 from tomojax.core.cone import beam_frame, frame_coefficients
@@ -120,15 +121,10 @@ def test_global_coefficient_tangents_match_calibration_of_the_original_detector(
 
     rows = ops.pad_poses(state)[:n]
     valid = jnp.ones(n, jnp.bool_)
-    actual = np.asarray(
-        ops.coefficients(
-            ops.nominal[:n], rows, valid, ops.scales[:n], ops.frames[:n] if cone else None
-        ).rays
-    )
+    frames = required(ops.frames)[:n] if cone else None
+    actual = np.asarray(ops.coefficients(ops.nominal[:n], rows, valid, ops.scales[:n], frames).rays)
     tangent = np.asarray(
-        jax.jit(ops._tangent)(
-            ops.nominal[:n], rows, valid, ops.scales[:n], ops.frames[:n] if cone else None
-        )
+        jax.jit(ops._tangent)(ops.nominal[:n], rows, valid, ops.scales[:n], frames)
     )
     if cone:
         actual, tangent = actual[:, :12], tangent[..., :12]

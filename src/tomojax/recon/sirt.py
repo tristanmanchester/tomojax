@@ -525,7 +525,7 @@ def sirt(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: jax.Array | np.ndarray,
+    projections: jax.Array | np.ndarray | RowReader,
     *,
     init_x: jax.Array | np.ndarray | None = None,
     config: SIRTConfig | None = None,
@@ -560,8 +560,9 @@ def sirt(
         Reconstruction grid in ``(x, y, z)`` order, with physical voxel spacing.
     detector : Detector
         Detector dimensions and placement in the same length unit as the grid.
-    projections : array-like
+    projections : array-like or RowReader
         Measured line integrals with shape ``(views, detector.nv, detector.nu)``.
+        Cone-beam host solves can also read a band of detector rows at a time.
     init_x : array-like or None, optional
         Initial volume of shape ``(nz, ny, nx)``; None starts from zero.
     config : SIRTConfig or None, optional
@@ -668,7 +669,7 @@ class SIRTCall:
         geometry: Geometry,
         grid: Grid,
         detector: Detector,
-        projections: jax.Array | np.ndarray,
+        projections: jax.Array | np.ndarray | RowReader,
         *,
         init_x: jax.Array | np.ndarray | None = None,
         config: SIRTConfig | None = None,
@@ -706,6 +707,7 @@ class SIRTCall:
             raise ValueError("sirt: out and row readers need a cone-beam geometry")
         hosted = host_volumes(grid, cfg, backend, required=out is not None or rows)
         if axial:
+            assert not isinstance(projections, RowReader)
             result = self._slabs(geometry, grid, detector, projections, init_x, cfg)
             if result is not None:
                 return result
@@ -728,6 +730,7 @@ class SIRTCall:
                 bounds=(lower, upper), out=out, target=target,
             )  # fmt: skip
         else:
+            assert not isinstance(projections, RowReader)
             volume, info = self._resident(
                 grid,
                 detector,

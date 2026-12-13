@@ -10,6 +10,7 @@ import h5py
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 import tomojax as tj
 from tomojax.core.host_volume import mapped_storage
 
@@ -54,6 +55,7 @@ def test_native_default_signal_registration_and_frame_links(tmp_path):
         assert record["kind"] == "reconstruction"
         assert record["tables"]["angles"]["path"] == "/entry/sample/rotation_angle"
     loaded = tj.load_reconstruction(path)
+    assert loaded.scan is not None
     assert mapped_storage(loaded.scan.projections) is not None
     assert mapped_storage(loaded.volume) is not None
     np.testing.assert_array_equal(loaded.volume, result.volume)
@@ -72,7 +74,8 @@ def test_hand_built_format2_generations(kind):
     }[kind]
     item = loader(path)
     if kind != "reconstruction":
-        scan = item if kind == "scan" else item.scan
+        scan = item if isinstance(item, tj.Scan) else item.scan
+        assert scan is not None
         assert scan.name == "golden"
         assert scan.projections[2, 1, 3] == 19
         np.testing.assert_array_equal(scan.angles, [0, 30, 61])
@@ -81,8 +84,8 @@ def test_hand_built_format2_generations(kind):
         array = {"reconstruction": "volume", "simulation": "phantom", "alignment": "image"}[kind]
         assert getattr(item, array)[1, 2, 1] == 21.25
     report = tj.inspect(path)
-    assert report["record"]["kind"] == kind
-    assert report["record"]["provenance"]["command"] == "fixture"
+    assert required(report["record"])["kind"] == kind
+    assert mapping(required(report["record"])["provenance"])["command"] == "fixture"
 
 
 def test_hand_built_feature_has_one_registered_label(tmp_path):
@@ -90,7 +93,7 @@ def test_hand_built_feature_has_one_registered_label(tmp_path):
 
     path = Path(__file__).parent / "data" / "formats" / "format2-feature.nxs"
     reported = tj.inspect(path)
-    assert reported["valid"] and reported["record"]["length_unit"] == "mm"
+    assert reported["valid"] and required(reported["record"])["length_unit"] == "mm"
     assert reported["contents"]["mask"]["path"] == "/entry/masks/grain/data"
     output = tmp_path / "grain.raw"
     assert main([str(path), "-o", str(output), "--member", "grain"]) == 0
@@ -117,6 +120,7 @@ def test_remapped_file_uses_original_descriptor(tmp_path, monkeypatch):
         loaded = tj.load_reconstruction(a)
     assert not b.exists()
     assert tj.load_reconstruction(a).volume[1, 2, 1] == 1021.25
+    assert loaded.scan is not None
     assert loaded.scan.projections[2, 1, 3] == 19
     assert loaded.volume[1, 2, 1] == 21.25
 
@@ -130,8 +134,10 @@ def test_history_survives_scan_free_resave_and_source_removal(tmp_path):
     first.unlink()
     tj.save(second, loaded)
     after = tj.inspect(second)["record"]
+    assert after is not None
+    assert before is not None
     assert after["history"] == [before["provenance"]]
-    assert before["geometry"]["meta"]["view_positions"] == [0.5, 3.5, 5.5]
+    assert mapping(before["geometry"])["meta"]["view_positions"] == [0.5, 3.5, 5.5]
     assert after["geometry"] == before["geometry"]
     np.testing.assert_array_equal(tj.load_reconstruction(second).volume, result.volume)
 
@@ -248,9 +254,15 @@ def test_opening_each_kind_maps_all_members_without_an_hdf5_pixel_read(tmp_path,
         name = "phantom" if kind == "simulation" else "image" if kind == "alignment" else "volume"
         members.append((getattr(loaded, name), result.volume))
     if kind != "reconstruction":
-        members.append(((loaded if kind == "scan" else loaded.scan).projections, scan.projections))
+        members.append(
+            (
+                (required(loaded if isinstance(loaded, tj.Scan) else loaded.scan)).projections,
+                scan.projections,
+            )
+        )
     for pixels, expected in members:
         assert mapped_storage(pixels) is not None
+        assert isinstance(pixels, np.ndarray)
         assert not pixels.flags.writeable
         np.testing.assert_array_equal(pixels[1], expected[1])
 
@@ -283,6 +295,7 @@ def test_format2_reads_filtered_and_externally_linked_members_at_their_recorded_
         del file["entry/volume/data"]
         file["entry/volume/data"] = h5py.ExternalLink("pixels.h5", "/image")
     pixels = tj.load_reconstruction(path).volume
+    assert isinstance(pixels, np.ndarray)
     assert not pixels.flags.writeable
     np.testing.assert_array_equal(pixels, result.volume)
 
@@ -330,7 +343,7 @@ def test_saved_and_exported_simulation_keep_the_same_motion_truth(tmp_path):
         record = json.loads(file["entry/record"][()])
         native = record["tables"]["true_poses"]
         np.testing.assert_array_equal(file[native["path"]], truth)
-    portable = tj.inspect(exported)["record"]["tables"]["true_poses"]
+    portable = mapping(required(tj.inspect(exported)["record"])["tables"])["true_poses"]
     assert native["frame"] == portable["frame"] == "detector"
     assert native["columns"] == portable["columns"]
     np.testing.assert_array_equal(portable["values"], truth)
@@ -376,6 +389,7 @@ def test_scan_inside_a_result_uses_the_same_frame_selection_and_calibration(tmp_
         ),
     )
     for loaded in (tj.load(path), tj.load_reconstruction(path).scan):
+        assert loaded is not None
         np.testing.assert_array_equal(loaded.angles, [0, 90])
         np.testing.assert_allclose(loaded.projections[:, 0, 0], -np.log([0.5, 0.25]))
         assert [step.name for step in loaded.corrections] == ["flat_dark", "log"]
@@ -465,7 +479,9 @@ def test_alignment_image_without_a_separate_grid_uses_the_scan_voxels(tmp_path):
     with h5py.File(path) as file:
         saved_axes = file["entry/image"]
         for axis, values in zip(
-            receipt["axes"], ([3, 3.3], [2, 2.2, 2.4], [-1, -0.9, -0.8, -0.7]), strict=True
+            sequence(receipt["axes"]),
+            ([3, 3.3], [2, 2.2, 2.4], [-1, -0.9, -0.8, -0.7]),
+            strict=True,
         ):
             np.testing.assert_allclose(saved_axes[axis["name"]], values)
             assert axis["coordinates"]["origin"] == pytest.approx(values[0])
@@ -489,7 +505,7 @@ def test_alignment_reports_detector_degrees_and_preserves_geometry_parameters(tm
     np.testing.assert_allclose(restored.poses, degrees, rtol=1e-6)
     scan_path = tmp_path / "scan.nxs"
     tj.save(scan_path, restored.scan.selected(slice(0, 1)))
-    assert "alignment_poses" not in tj.inspect(scan_path)["record"]["tables"]
+    assert "alignment_poses" not in mapping(required(tj.inspect(scan_path)["record"])["tables"])
 
 
 @pytest.mark.parametrize("vertical_pitch", [None, 0.5])
@@ -498,11 +514,12 @@ def test_nexus_projection_axes_keep_each_recorded_pitch_without_a_detector_cente
 ):
     from tomojax.io.api import NXTomoMetadata, save_nxtomo
 
-    detector = {"nu": 4, "nv": 2, "du": 0.3}
-    if vertical_pitch is not None:
-        detector["dv"] = vertical_pitch
     metadata = NXTomoMetadata(
-        angles=np.array([0.0, 90.0]), detector=detector, geometry_meta={"length_unit": "mm"}
+        angles=np.array([0.0, 90.0]),
+        detector={"nu": 4, "nv": 2, "du": 0.3}
+        if vertical_pitch is None
+        else {"nu": 4, "nv": 2, "du": 0.3, "dv": vertical_pitch},
+        geometry_meta={"length_unit": "mm"},
     )
     saved = tmp_path / "detector.nxs"
     save_nxtomo(str(saved), np.zeros((2, 2, 4), np.float32), metadata=metadata)
@@ -542,16 +559,17 @@ def test_resaving_an_incomplete_acquisition_keeps_known_pitch_and_absent_angles(
     from tomojax.io.api import NXTomoMetadata, save_nxtomo
 
     old, new = tmp_path / "measured.nxs", tmp_path / "resaved.nxs"
-    detector = {"nu": 4, "nv": 2, "du": 0.2}
     save_nxtomo(
         str(old),
         np.zeros((3, 2, 4), np.float32),
-        metadata=NXTomoMetadata(detector=detector, geometry_meta={"length_unit": "mm"}),
+        metadata=NXTomoMetadata(
+            detector={"nu": 4, "nv": 2, "du": 0.2}, geometry_meta={"length_unit": "mm"}
+        ),
     )
     save_dataset(new, load_dataset(old))
     with h5py.File(new) as file:
         record = json.loads(file["entry/record"][()])
-        assert record["geometry"]["detector"] == detector
+        assert record["geometry"]["detector"] == {"nu": 4, "nv": 2, "du": 0.2}
         assert "angles" not in record["tables"]
         assert "rotation_angle" not in file["entry/sample"]
         np.testing.assert_allclose(file["entry/data/u"], [-0.3, -0.1, 0.1, 0.3])

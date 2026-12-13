@@ -214,8 +214,10 @@ def main() -> None:
         setup = place(left, 0.55, 1.6 * row, row)
         share = place(left + 1.6 * row + gap, 0.55, row, row)
         left += 2.6 * row + 2 * gap
+        assert isinstance(s.geometry, tj.ConeGeometry)
         draw_setup(setup, truth[z], s.geometry, fov)
         setup.set_title(title, loc="left", fontsize=8)
+        assert isinstance(s.geometry, tj.ConeGeometry)
         draw_share(share, truth[z], share_in_view(s.geometry, fov), fov)
     bar = place(width / 2 - 1.3, 0.55 + row + 0.3, 2.6, 0.09)
     fig.colorbar(plt.cm.ScalarMappable(SHARE, IN_VIEW), cax=bar, orientation="horizontal")

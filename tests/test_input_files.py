@@ -1,6 +1,7 @@
 """A writer must preserve every physical file of a live acquisition."""
 
 import hashlib
+from typing import Any
 
 import h5py
 import numpy as np
@@ -109,7 +110,9 @@ def test_worker_preserves_frames_and_calibrations(worker, tmp_path, kind):
         tifffile.imwrite(path, np.full((2, 4), 50 + i, np.uint16))
     angles = tmp_path / "angles.npy"
     np.save(angles, [0.0, 90.0])
-    options = dict(angles=dict(type="npy", path=str(angles)), flats=100, darks=0, pixel_size=1)
+    options: dict[str, object] = dict(
+        angles=dict(type="npy", path=str(angles)), flats=100, darks=0, pixel_size=1
+    )
     dependency = files[-1]
     if kind == "vendor":
         (directory / "part.xtekct").write_text(
@@ -582,7 +585,7 @@ def test_worker_protects_selected_external_pixels_keys_and_angles(worker, tmp_pa
     master = tmp_path / "scan.nxs"
     write_scan(master)
     pixels = np.broadcast_to(np.array([51, 76, 26], np.float32)[:, None, None], (3, 2, 4))
-    options = {}
+    options: dict[str, Any] = {}
     sources = []
     with h5py.File(master, "r+") as file:
         alternate = file.create_group("alternate")

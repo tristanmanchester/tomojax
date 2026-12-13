@@ -8,7 +8,7 @@ reprojection. These helpers do not import JAX or require a GPU.
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from scipy import fft, optimize
@@ -88,7 +88,7 @@ def fourier_shell_correlation(
     first: np.ndarray,
     second: np.ndarray,
     *,
-    spacing: Sequence[float] = (1.0, 1.0, 1.0),
+    spacing: Sequence[float] | np.ndarray = (1.0, 1.0, 1.0),
     taper: float = 0.1,
     shell_width: int = 1,
 ) -> dict[str, Any]:
@@ -118,21 +118,21 @@ def _fsc_from_spectra(
     fa: np.ndarray,
     fb: np.ndarray,
     shape: tuple[int, ...],
-    spacing: Sequence[float],
+    spacing: Sequence[float] | np.ndarray,
     taper: float,
     shell_width: int,
 ) -> dict[str, Any]:
     """Accumulate physical shells after the spatial volumes have been released."""
-    spacing = np.asarray(spacing, dtype=float)
-    if spacing.shape != (3,) or np.any(spacing <= 0):
+    pitch = np.asarray(spacing, dtype=float)
+    if pitch.shape != (3,) or np.any(pitch <= 0):
         raise ValueError("spacing must contain three positive physical voxel lengths")
     if not 0 <= taper <= 1 or shell_width < 1:
         raise ValueError("taper must be in [0, 1] and shell_width positive")
-    df = float(shell_width * np.max(1 / (np.asarray(shape) * spacing)))
-    nyquist = float(np.min(0.5 / spacing))
+    df = float(shell_width * np.max(1 / (np.asarray(shape) * pitch)))
+    nyquist = float(np.min(0.5 / pitch))
     count = int(np.floor(nyquist / df)) + 1
-    fx, fy = (fft.fftfreq(shape[i], spacing[i]) for i in range(2))
-    fz = fft.rfftfreq(shape[2], spacing[2])
+    fx, fy = (fft.fftfreq(shape[i], pitch[i]) for i in range(2))
+    fz = fft.rfftfreq(shape[2], pitch[2])
     radius2 = fy[:, None] ** 2 + fz[None, :] ** 2
     multiplicity = np.full(len(fz), 2.0)
     multiplicity[0] = 1
@@ -162,7 +162,7 @@ def _fsc_from_spectra(
         "half_bit": threshold,
         "samples": samples.astype(np.int64),
         "resolution": threshold_crossing(frequency, correlation, threshold, nyquist=nyquist),
-        "spacing": spacing.tolist(),
+        "spacing": pitch.tolist(),
         "taper": taper,
         "shell_width": shell_width,
     }
@@ -322,7 +322,7 @@ def shift_error(
 def half_dataset_fsc(
     scan: Scan,
     *,
-    method: str = "fbp",
+    method: Literal["auto", "fbp", "fourier", "cgls", "fista", "spdhg", "sirt", "mlem"] = "fbp",
     config: MethodConfig | None = None,
     region: tuple[slice, slice, slice] | None = None,
     taper: float = 0.1,

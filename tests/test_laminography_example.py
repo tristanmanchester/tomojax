@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax._workflow import smooth_alignment as automatic
 
@@ -90,9 +91,16 @@ def test_automatic_route_keeps_native_data_and_declared_geometry(explicit, monke
     monkeypatch.setattr(automatic, "fit_poses", fit)
     result = tj.align(scan, grid=supplied)
     assert result.scan.projections is scan.projections and result.scan.detector == detector
+    assert result.scan.poses is not None
     np.testing.assert_allclose(result.scan.poses[:, 3:5], shifts)
     np.testing.assert_array_equal(result.scan.poses[:, [0, 1, 2, 5]], 0)
-    np.testing.assert_allclose(result.scan.geometry.rotation_axis(), scan.geometry.rotation_axis())
+    assert hasattr(result.scan.geometry, "rotation_axis") and callable(
+        result.scan.geometry.rotation_axis
+    )
+    assert hasattr(scan.geometry, "rotation_axis") and callable(scan.geometry.rotation_axis)
+    np.testing.assert_allclose(
+        np.asarray(result.scan.geometry.rotation_axis()), np.asarray(scan.geometry.rotation_axis())
+    )
     assert result.info["method"] == "joint" and result.info["calibration"] == {}
     assert result.scan.grid == (supplied or grid)
     assert scan.source is None
@@ -102,6 +110,7 @@ def test_missing_axis_is_not_silently_inferred():
     geometry = tj.ParallelGeometry(tj.Grid(4, 4, 4, 1, 1, 1), tj.Detector(4, 4, 1, 1), [0, 90])
     scan = tj.Scan(np.ones((2, 4, 4), np.float32), geometry)
     scan = replace(scan, source=automatic.record_of(scan))
+    assert scan.source is not None
     scan.source.geometry_metadata["acquisition"] = {"geometry_status": "not_recorded"}
     for operation in (tj.align, tj.reconstruct):
         with pytest.raises(ValueError, match="declared acquisition geometry"):
@@ -120,7 +129,7 @@ def test_saved_alignment_reuse(tmp_path):
     volume = np.exp(-np.sum((xyz - 3.5) ** 2, axis=0) / 3).astype(np.float32)
     scan = tj.Scan(np.asarray(tj.project(geometry, volume)), geometry)
     result = tj.align(scan)
-    assert np.isfinite(result.image).all()
+    assert np.isfinite(required(result.image)).all()
     assert result.scan.projections is scan.projections
     assert result.info["fit"] == ["translations"]
     tj.save(tmp_path / "alignment.nxs", result)
@@ -128,7 +137,7 @@ def test_saved_alignment_reuse(tmp_path):
     np.testing.assert_array_equal(reused.poses, result.scan.poses)
     again = tj.reconstruct(reused)
     assert again.method == "fbp"
-    assert again.info["automatic"]["geometry"] == "preserved"
+    assert mapping(again.info["automatic"])["geometry"] == "preserved"
     declared = np.asarray(tj.reconstruct(scan).volume)
     distance = np.linalg.norm(np.asarray(again.volume) - declared) / np.linalg.norm(declared)
     assert distance < 0.02  # 5e-5 measured: the fit finds the scan still
@@ -154,7 +163,7 @@ def test_a_posed_laminography_scan_reconstructs_with_its_poses():
     posed = tj.reconstruct(moved.with_poses(shifts))
     unposed = tj.reconstruct(moved.with_poses(np.zeros((views, 6))))
     still = tj.reconstruct(tj.Scan(np.asarray(tj.project(geometry, volume)), geometry))
-    assert posed.info["automatic"]["geometry"] == "preserved"
+    assert mapping(posed.info["automatic"])["geometry"] == "preserved"
 
     def distance(result):
         reference = np.asarray(still.volume)

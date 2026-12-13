@@ -110,11 +110,15 @@ def test_host_fista_matches_resident_with_mapped_state(
         actual, record = result.volume, result.info
     assert actual is mapped
     np.testing.assert_allclose(actual, expected, atol=3e-6, rtol=3e-5)
-    np.testing.assert_allclose(record["loss"], reference["loss"], rtol=3e-5)
-    np.testing.assert_allclose(record["lipschitz"], reference["lipschitz"], rtol=3e-5)
+    np.testing.assert_allclose(np.asarray(record["loss"]), np.asarray(reference["loss"]), rtol=3e-5)
+    np.testing.assert_allclose(
+        np.asarray(record["lipschitz"]), np.asarray(reference["lipschitz"]), rtol=3e-5
+    )
     assert record["effective_iterations"] == reference["effective_iterations"]
     np.testing.assert_allclose(
-        record["resolved_tv_weight"], reference["resolved_tv_weight"], rtol=3e-5
+        np.asarray(record["resolved_tv_weight"]),
+        np.asarray(reference["resolved_tv_weight"]),
+        rtol=3e-5,
     )
 
 

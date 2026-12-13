@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from compare_projectors import environment, errors, jax_sync, measure
 import jax
@@ -66,7 +66,9 @@ def run_case(size: int, n_views: int, repeats: int) -> dict:
             separable=True,
         )
 
-    kernels = {"jax": kernel_for("jax")}
+    kernels: dict[Literal["jax", "cuda"], Callable[[jax.Array], jax.Array]] = {
+        "jax": kernel_for("jax")
+    }
     if jax.default_backend() == "gpu":
         kernels["cuda"] = kernel_for("cuda")
     records = []

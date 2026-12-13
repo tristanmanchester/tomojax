@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 import tomojax as tj
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 
@@ -151,6 +152,7 @@ def test_loading_keeps_an_unrecorded_center_at_the_middle(tmp_path, monkeypatch)
     loaded = tj.load(path)
     for item in (frames.geometry.detector, loaded.detector):
         assert item.center == (0.0, 0.0) and item.du == scan.detector.du
+    assert loaded.source is not None
     assert loaded.source.geometry_metadata["detector_center_status"] == "not_recorded"
     result = frames.cropped(slice(2, 4), slice(None)).corrected()
     expected = -np.log(counts[:, 2:4].astype(np.float64) / 10000)
@@ -159,6 +161,7 @@ def test_loading_keeps_an_unrecorded_center_at_the_middle(tmp_path, monkeypatch)
     tj.save(saved, loaded)
     again = tj.load(saved)
     assert again.detector == loaded.detector
+    assert again.source is not None
     assert again.source.geometry_metadata["detector_center_status"] == "not_recorded"
     # Asked for, the center is estimated.
     monkeypatch.setattr(alignment, "estimate_center_report", estimate)
@@ -225,15 +228,15 @@ def test_center_report_keeps_opposing_constraints_and_exposes_motion():
     report = estimate_center_report(scan.geometry, data)
     assert len(report.pairs) == 16
     assert report.pair_scatter_px > 1.5
-    assert report.consistency_pvalue < 0.01
+    assert required(report.consistency_pvalue) < 0.01
     assert abs(report.geometry.detector.center[0] - truth) < 0.1
     assert all(abs(sum(w for _, w in p.first) - 1) < 1e-10 for p in report.pairs)
     assert all(abs(sum(w for _, w in p.second) - 1) < 1e-10 for p in report.pairs)
-    assert len(report.to_dict()["pairs"]) == 16
+    assert len(sequence(report.to_dict()["pairs"])) == 16
     diagnostics = report.to_dict()
     assert diagnostics["physical_center_status"] == "unresolved_without_motion_assumption"
     assert diagnostics["center_motion_gauge"] == "median_pair_mean_shift_zero"
-    constraints = diagnostics["pair_mean_shift_constraints_px"]
+    constraints = np.asarray(diagnostics["pair_mean_shift_constraints_px"])
     expected = [
         0.5 * sum(w * (2 if i % 180 < 90 else -2) for i, w in p.first + p.second)
         for p in report.pairs
@@ -253,7 +256,7 @@ def test_center_report_measures_row_trend_and_conditional_interval():
         data[:, row] = shift(data[:, row], (0, 0.03 * (row - 3.5)), order=3)
     data += np.random.default_rng(304).normal(0, 0.01, data.shape)
     report = estimate_center_report(scan.geometry, data)
-    assert abs(report.row_slope_px_per_row + 0.03) < 0.003
+    assert abs(required(report.row_slope_px_per_row) + 0.03) < 0.003
     assert abs(report.geometry.detector.center[0] - truth) < 0.03
     assert all(p.local_sigma_px > 0 for p in report.pairs)
     assert all(
@@ -271,7 +274,7 @@ def test_single_pair_reports_uncalibrated_global_coverage_without_inconsistency(
     assert diagnostics["uncertainty_status"] == "local_matching_only"
     assert diagnostics["physical_center_status"] == "unresolved_without_motion_assumption"
     assert diagnostics["pair_mean_shift_constraints_px"] == [0.0]
-    assert "local_matching_interval90_px" in diagnostics["pairs"][0]
+    assert "local_matching_interval90_px" in sequence(diagnostics["pairs"])[0]
 
 
 @pytest.mark.parametrize("form", ["indices", "mask", "slice"])
@@ -374,6 +377,7 @@ def test_fractional_center_on_a_short_detector_with_an_exclusive_half_turn(width
     moved = tj.simulate(
         "shepp", size=width, n_views=2 * width, detector=replace(detector, center=(center, 0))
     ).scan
+    assert isinstance(moved.geometry, tj.ParallelGeometry)
     nominal = replace(moved, geometry=replace(moved.geometry, detector=detector))
     fitted = tj.align(nominal, fit="center")
     assert fitted.info["method"] == "direct"
@@ -453,23 +457,29 @@ def test_full_turn_center_ignores_a_one_sided_detector_smear():
     data = np.broadcast_to(smeared[:, None], (views, 4, n)).astype(np.float32).copy()
     geometry = ParallelGeometry(Grid(n, n, 4, 1.0, 1.0, 1.0), Detector(n, 4, 1.0, 1.0), angles)
     fit = tj.align(tj.Scan(data, geometry), fit="center")
-    assert fit.info["calibration"]["center"]["change"] == pytest.approx(axis, abs=0.3)
+    assert mapping(fit.info["calibration"])["center"]["change"] == pytest.approx(axis, abs=0.3)
 
 
 def test_center_fit_methods_are_replayable_and_settings_require_joint():
     scan, *_ = _scan(views=181, span=180)
     default = tj.align(scan, fit="center")
-    direct = tj.align(scan, method=default.info["method"])
+    method = default.info["method"]
+    assert isinstance(method, str) and method == "direct"
+    direct = tj.align(scan, method=method)
     assert direct.info["method"] == "direct" and direct.info["fit"] == ["center"]
-    assert direct.info["diagnostics"]["estimator"] == "sinogram-focus"
+    assert mapping(direct.info["diagnostics"])["estimator"] == "sinogram-focus"
     assert direct.scan.detector.center == default.scan.detector.center
     assert len(repr(direct)) < 110 and "direct" in repr(direct)
     sparse = scan.selected(slice(None, None, 18))
     with pytest.raises(tj.InvalidParameter, match="well-sampled"):
         tj.align(sparse, method="direct")
     for source in (scan, sparse):
-        for options in ({"iterations": 8}, {"region": "cube"}, {"shape": (8, 8, 8)}):
+        for align in (
+            lambda source=source: tj.align(source, fit="center", iterations=8),
+            lambda source=source: tj.align(source, fit="center", region="cube"),
+            lambda source=source: tj.align(source, fit="center", shape=(8, 8, 8)),
+        ):
             with pytest.raises(tj.InvalidParameter, match='method="joint"'):
-                tj.align(source, fit="center", **options)
+                align()
     with pytest.raises(tj.InvalidParameter, match="center"):
         tj.align(scan, method="direct", fit="tilt")

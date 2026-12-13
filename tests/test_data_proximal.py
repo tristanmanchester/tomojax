@@ -152,7 +152,7 @@ def test_weighted_data_masked_outliers_keep_dense_reconstruction_and_truth_error
             stream=stream,
         ),
     )
-    assert np.isfinite(info["loss"]).all()
+    assert np.isfinite(np.asarray(info["loss"])).all()
     actual = np.asarray(volume).ravel()
     assert np.linalg.norm(actual - expected) / np.linalg.norm(expected) < 5e-5
     assert np.linalg.norm(actual - truth) / np.linalg.norm(truth) < 0.01

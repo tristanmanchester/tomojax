@@ -1,6 +1,8 @@
 """Geometry convergence measures raw proposals, independently of line-search clipping."""
 
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock
 
 import jax
 import jax.numpy as jnp
@@ -14,11 +16,12 @@ from tomojax.alignment._joint import _common, _solver  # check-public-imports: a
 def test_step_records_the_raw_pose_proposal_before_line_search_scaling(monkeypatch, a, beta):
     n = 60
     image, state = jnp.ones(1), jnp.zeros(2 * n)
-    level = object.__new__(_solver._Level)
+    level: Any = object.__new__(_solver._Level)
     level.lam, level.precision, level.image_tolerance, level.noise = 0, None, 0.03, 0.0
     # The level's volumes as one-voxel arrays; the step holds the solution the Schur solve wrote.
-    level.stacks = {name: jnp.ones(1) for name in ("invdiag", "step")}
-    level.stacks |= {"r": None, "factor": None, "free": jnp.ones(1, bool)}
+    stacks: dict = {name: jnp.ones(1) for name in ("invdiag", "step")}
+    level.stacks = stacks
+    stacks.update({"r": None, "factor": None, "free": jnp.ones(1, bool)})
     level.ops = SimpleNamespace(
         prepare=lambda value: value,
         pad_poses=lambda value: value,
@@ -141,7 +144,7 @@ def test_stopping_requires_two_small_proposals_at_the_initial_damping(
                 linear_record={},
             )
 
-    ops = SimpleNamespace(
+    ops = Mock(
         n=60,
         pad_images=lambda value: value,
         pad_poses=lambda value: value,
@@ -161,7 +164,7 @@ def test_stopping_requires_two_small_proposals_at_the_initial_damping(
             None,
         ),
     )
-    prior = SimpleNamespace(size=60, value=lambda *_: 0.0)
+    prior = Mock(size=60, value=lambda *_: 0.0)
     monkeypatch.setattr(_solver, "_Level", Level)
     with jax.enable_x64(True):
         _, fitted, _, record = _solver.solve(

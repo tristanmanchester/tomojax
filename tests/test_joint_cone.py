@@ -125,7 +125,9 @@ def test_rigid_gauge_cancels_common_object_coordinates_in_six_dofs():
                 action[k - 3, 3] = epsilon
             changed = np.asarray(
                 posed(
-                    jnp.asarray(nominal, jnp.float64), jnp.asarray(gauge[:, :, k] * epsilon), scales
+                    jnp.asarray(nominal, jnp.float64),
+                    jnp.asarray(gauge[:, :, k] * epsilon),
+                    jnp.asarray(scales),
                 )
             )
             combined = changed @ action
@@ -317,7 +319,7 @@ def test_cone_similarity_gauge_preserves_continuous_gaussian_line_integrals():
         actual_poses = posed(
             jnp.asarray(nominal, jnp.float64),
             jnp.asarray((factor - 1) * gauge[:, -1].reshape(3, 6)),
-            scales,
+            jnp.asarray(scales),
         )
     np.testing.assert_allclose(actual_poses, changed, rtol=0, atol=1e-12)
 

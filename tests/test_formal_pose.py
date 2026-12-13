@@ -113,7 +113,7 @@ def test_separability_keeps_last_row_at_a_rounded_axis_tie():
     coeff = cone.frame_coefficients(jnp.eye(4)[None], frame, grid, det)
     # The original shortcut subtracts S before adding the last row. CUDA
     # uses two FMAs followed by subtraction. Replay both on the saved input.
-    s, d, dv = np.float32([1.1380973, -30.806904, 9.135])
+    s, d, dv = np.array([1.1380973, -30.806904, 9.135], np.float32)
     assert (d - s) + 7 * dv < 32 < np.float32(float(d) + 7 * float(dv)) - s
     assert float(coeff[0, 12]) == 0
     x = jnp.ones((64, 17, 17), jnp.float32)

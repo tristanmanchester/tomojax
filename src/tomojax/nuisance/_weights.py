@@ -2,9 +2,10 @@
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 
-def mask_weights(mask: jax.Array | None, predicted: jax.Array) -> jax.Array:
+def mask_weights(mask: jax.Array | np.ndarray | None, predicted: jax.Array) -> jax.Array:
     """Broadcast detector weights over views while preserving explicit stack weights."""
     if mask is None:
         return jnp.ones_like(predicted, dtype="float32")

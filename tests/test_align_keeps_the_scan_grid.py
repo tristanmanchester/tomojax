@@ -34,6 +34,8 @@ def test_reconstructing_an_aligned_scan_keeps_the_scan_grid(kind):
     scan = _scan(kind)
     result = tj.align(scan, iterations=1, image_iterations=2)
     assert result.grid != scan.grid  # the fit worked at a binned scale
+    assert result.image is not None
+    assert result.grid is not None
     assert result.image.shape == result.grid.shape
     assert result.scan.grid == scan.grid
     assert tj.reconstruct(result.scan).volume.shape == scan.grid.shape

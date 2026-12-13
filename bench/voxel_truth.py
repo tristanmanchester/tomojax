@@ -56,7 +56,9 @@ def voxel_line_integrals(
         far = np.minimum(far, np.maximum(crossing[:, 0], crossing[:, -1]))
     valid &= far > near
     near, far = np.where(valid, near, 0), np.where(valid, far, 0)
-    parameters = np.sort(np.clip(np.concatenate(knots, axis=1), near[:, None], far[:, None]))
+    parameters: np.ndarray = np.sort(
+        np.clip(np.concatenate(knots, axis=1), near[:, None], far[:, None])
+    )
     half_width = np.diff(parameters, axis=1) / 2
     midpoint = (parameters[:, 1:] + parameters[:, :-1]) / 2
     total = np.zeros(len(bases), dtype=np.float64)

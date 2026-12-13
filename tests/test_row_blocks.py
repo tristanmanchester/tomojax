@@ -1,5 +1,7 @@
 """Streamed detector rows come from raw blocks sized for the file system and the host."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -59,14 +61,20 @@ def test_rows_across_raw_blocks_match_the_stack_in_memory(monkeypatch):
     monkeypatch.setattr(_row_slabs, "RUN_BYTES", 1)
     rng = np.random.default_rng(4)
     raw = rng.integers(300, 900, (6, 9, 5)).astype(">u2")
-    settings = dict(
-        flats=None, flat_positions=None, darks=None, white_level=1000.0, steps=(), epsilon=1e-6
+    corrected = partial(
+        corrected_row_source,
+        flats=None,
+        flat_positions=None,
+        darks=None,
+        white_level=1000.0,
+        steps=(),
+        epsilon=1e-6,
     )
     lazy = Lazy(raw)
     requests = [(0, 2), (1, 4), (3, 4), (4, 7), (2, 3), (7, 9)]
     with (
-        corrected_row_source(lazy, **settings) as streamed,
-        corrected_row_source(raw, **settings) as resident,
+        corrected(lazy) as streamed,  # ty: ignore[invalid-argument-type]
+        corrected(raw) as resident,
     ):
         for first, stop in requests:
             got, want = streamed(first, stop), resident(first, stop)

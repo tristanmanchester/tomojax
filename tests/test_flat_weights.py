@@ -8,15 +8,18 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import Literal
 
 import h5py
 import numpy as np
 import pytest
 from scipy.ndimage import gaussian_filter
 
+from tests._checks import number
 import tomojax as tj
 from tomojax import progress
 from tomojax.cli.main import main
+from tomojax.core.projections import ProjectionSource
 from tomojax.corrections import Rings
 import tomojax.corrections.calibration
 import tomojax.corrections.source
@@ -139,8 +142,8 @@ def test_a_flat_set_taken_through_an_obstruction_is_left_out() -> None:
     assert _rms(_by_position(frames) - truth) > 5 * _noise(truth, flat)
     assert _rms(error) < 1.25 * _noise(truth, flat)
     found = scan.corrections[0].found
-    assert found["flat_weights_from_views"] > 0.5
-    np.testing.assert_allclose(found["later_flat_weight"], [1.0, 1.0], atol=0.05)
+    assert number(found["flat_weights_from_views"]) > 0.5
+    np.testing.assert_allclose(np.asarray(found["later_flat_weight"]), [1.0, 1.0], atol=0.05)
     assert json.loads(json.dumps(found)) == found
 
 
@@ -192,9 +195,9 @@ def test_structure_that_drifts_through_the_scan_is_followed_through_it() -> None
     scan = frames.corrected()
     found = scan.corrections[0].found
     # The views show the pattern arriving: none of the later set at first, all of it at the end.
-    assert found["flat_weights_from_views"] > 0.9
-    np.testing.assert_allclose(found["later_flat_weight"], [0.0, 1.0], atol=0.05)
-    assert found["flat_structure_unmatched"] < 2e-3
+    assert number(found["flat_weights_from_views"]) > 0.9
+    np.testing.assert_allclose(np.asarray(found["later_flat_weight"]), [0.0, 1.0], atol=0.05)
+    assert number(found["flat_structure_unmatched"]) < 2e-3
     assert _rms(np.asarray(scan.held().projections, np.float64) - truth) < 1.1 * _noise(truth, flat)
 
 
@@ -216,7 +219,9 @@ def test_each_interval_between_three_sets_is_weighted_on_its_own() -> None:
     scan = frames.corrected(views_per_batch=40)  # batches that straddle the middle set
     error = np.asarray(scan.held().projections, np.float64) - truth
     assert _rms(error) < 1.2 * _noise(truth, flat)
-    np.testing.assert_allclose(scan.corrections[0].found["later_flat_weight"], [0.5, 0.5], atol=0.1)
+    np.testing.assert_allclose(
+        np.asarray(scan.corrections[0].found["later_flat_weight"]), [0.5, 0.5], atol=0.1
+    )
 
 
 @pytest.mark.parametrize("middle_set", [False, True])
@@ -250,11 +255,18 @@ def test_views_sampled_in_several_batches_give_the_weights_of_one_batch(
     )
 
 
-def _warnings(frames: tj.Frames, **options: str) -> tuple[tj.Scan, list[str]]:
+def _warnings(
+    frames: tj.Frames, *, flat_weights: Literal["position", "views"] | None = None
+) -> tuple[tj.Scan, list[str]]:
     """The corrected scan and the warnings a watching client (the worker, MCP) receives."""
     events: list[progress.Event] = []
     with progress.watch(events.append):
-        scan = frames.corrected(**options).held()
+        corrected = (
+            frames.corrected()
+            if flat_weights is None
+            else frames.corrected(flat_weights=flat_weights)
+        )
+        scan = corrected.held()
     notes = [e.message for e in events if isinstance(e, progress.Note) and e.level == "warning"]
     return scan, notes
 
@@ -274,7 +286,7 @@ def test_a_flat_set_the_views_reject_is_reported_with_what_to_do() -> None:
     frames, _, _ = _frames("first set shadowed")
     scan, notes = _warnings(frames)
     # The shadow covers 60% of the width, and the views hold the later set there throughout.
-    assert 0.5 < scan.corrections[0].found["flat_moved_by_views"] < 0.7
+    assert 0.5 < number(scan.corrections[0].found["flat_moved_by_views"]) < 0.7
     (note,) = notes
     assert "over 60% of the detector" in note
     held = re.search(r"later set at ([\d.]+) at the start and ([\d.]+) at the end", note)
@@ -288,13 +300,13 @@ def test_a_flat_set_the_views_reject_is_reported_with_what_to_do() -> None:
 def test_flats_the_views_follow_raise_no_warning(case: str) -> None:
     scan, notes = _warnings(_frames(case)[0])
     assert notes == []
-    assert scan.corrections[0].found.get("flat_moved_by_views", 0.0) < 0.01
+    assert number(scan.corrections[0].found.get("flat_moved_by_views", 0.0)) < 0.01
 
 
 def test_an_unknown_flat_weighting_is_refused() -> None:
     frames, _, _ = _frames("clean")
     with pytest.raises(InvalidParameter, match="flat_weights"):
-        frames.corrected(flat_weights="time")
+        frames.corrected(flat_weights="time")  # ty: ignore[invalid-argument-type]
 
 
 def _write_nxtomo(frames: tj.Frames, path: Path) -> None:
@@ -340,7 +352,7 @@ def _counted_fits(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int] | Non
     fitted: list[tuple[int, int] | None] = []
     weights = tomojax.corrections.calibration.ViewWeights
 
-    def counted(*args: object) -> object:
+    def counted(*args):
         fitted.append(args[4] if len(args) > 4 else None)
         return weights(*args)
 
@@ -356,15 +368,27 @@ def test_rows_read_ahead_fit_weights_from_their_own_rows_equal_to_the_whole_dete
     monkeypatch.setattr("tomojax.corrections._flat_weights._VIEW_BYTES", 10 * 4 * 352 * COLS)
     monkeypatch.setattr("tomojax.corrections._flat_weights._BAND_ROWS", 10**6)
     reference = tj.load(path)
+    assert isinstance(reference.projections, ProjectionSource)
     whole = np.asarray(reference.projections.rows(280, 300))
     found = reference.corrections[0].found
     # Rows are measured a few cells at a time and corrected as soon as theirs are final.
     monkeypatch.setattr("tomojax.corrections._flat_weights._BAND_ROWS", 48)
     fitted = _counted_fits(monkeypatch)
     banded = tj.load(path)
+    assert isinstance(banded.projections, ProjectionSource)
     np.testing.assert_allclose(np.asarray(banded.projections.rows(280, 300)), whole, atol=1e-6)
-    assert banded.corrections[0].found == pytest.approx(found, rel=1e-3)
+
+    def compare(actual, expected):
+        if isinstance(expected, dict):
+            assert actual.keys() == expected.keys()
+            for name, value in expected.items():
+                compare(actual[name], value)
+        else:
+            assert actual == pytest.approx(expected, rel=1e-3)
+
+    compare(banded.corrections[0].found, found)
     source = tj.load(path).projections
+    assert isinstance(source, ProjectionSource)
     with source.prefetch(272, 312):
         band = np.asarray(source.rows(280, 300))
     # Rows the band holds keep its calibration after the read-ahead.

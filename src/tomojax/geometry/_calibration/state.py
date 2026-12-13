@@ -10,6 +10,9 @@ from tomojax.core.json_values import JsonValue, drop_none, normalize_json
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    import jax
+    import numpy as np
+
 VariableStatus = Literal["estimated", "supplied", "frozen", "derived"]
 CalibrationFrame = Literal[
     "detector",
@@ -69,7 +72,7 @@ class CalibrationVariable:
     """
 
     name: str
-    value: JsonValue
+    value: JsonValue | np.generic | np.ndarray | jax.Array
     unit: str
     status: VariableStatus
     frame: CalibrationFrame

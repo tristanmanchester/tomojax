@@ -30,7 +30,7 @@ import json
 from pathlib import Path
 import sys
 import time
-from typing import Any
+from typing import Any, Literal
 
 from _common import save, style
 import matplotlib.pyplot as plt
@@ -43,6 +43,8 @@ from tomojax.geometry import stack_view_poses
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _watch
+
+type Fit = Literal["translations", "rotations", "tilt", "center", "roll"]
 
 N = 384
 VIEWS = 720
@@ -117,6 +119,7 @@ class Case:
 
     def truth_scan(self, g: np.ndarray | None = None) -> tj.Scan:
         """The data on the true detector and poses, moved by ``g`` into a fit's frame."""
+        assert isinstance(self.scan.geometry, tj.LaminographyGeometry | tj.ParallelGeometry)
         geometry = dataclasses.replace(self.scan.geometry, detector=self.true_detector)
         start = tj.Scan(self.scan.projections, geometry)
         target = self.true_poses if g is None else self.true_poses @ np.linalg.inv(g)
@@ -125,7 +128,7 @@ class Case:
         return moved
 
 
-def arm(case: Case, label: str, fit: str | tuple[str, ...] | None = None) -> dict[str, Any]:
+def arm(case: Case, label: str, fit: Fit | tuple[Fit, ...] | None = None) -> dict[str, Any]:
     """Fit ``case`` (not at all for ``fit=None``) and reconstruct it and its gauged reference."""
     start = time.perf_counter()
     result = None if fit is None else tj.align(case.scan, fit=fit)
@@ -135,7 +138,8 @@ def arm(case: Case, label: str, fit: str | tuple[str, ...] | None = None) -> dic
     print(
         f"{label}: {error:.3f} px" + ("" if seconds is None else f", {seconds:.1f} s"), flush=True
     )
-    calibration = {} if result is None else dict(result.info.get("calibration", {}))
+    calibration = {} if result is None else result.info.get("calibration", {})
+    assert isinstance(calibration, dict)
     return {
         "label": label,
         "image": np.asarray(tj.reconstruct(fitted, "fbp").volume, np.float32),
@@ -278,9 +282,11 @@ def heights(
     fig, axes = plt.subplots(len(cuts), columns, figsize=(2.3 * columns, 2.3 * len(cuts) + 0.6))
     for row, (name, cut) in enumerate(cuts):
         low, high = np.percentile(truth[cut], (0.5, 99.8))
-        for column, item in enumerate(
-            [*arms, {"label": "True geometry", "image": truth, "shift": (0, 0, 0)}]
-        ):
+        items: list[dict[str, Any]] = [
+            *arms,
+            {"label": "True geometry", "image": truth, "shift": (0, 0, 0)},
+        ]
+        for column, item in enumerate(items):
             ax = axes[row, column]
             ax.imshow(item["image"][moved(cut, item["shift"])], origin="lower", vmin=low, vmax=high)
             if row == 0:

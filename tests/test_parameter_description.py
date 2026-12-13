@@ -7,7 +7,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
-from typing import get_args, get_type_hints
+from typing import Any, get_args, get_type_hints
 
 from jsonschema import Draft202012Validator
 import msgspec
@@ -106,7 +106,7 @@ def test_parameter_defaults_reconstruct_the_owning_objects(description):
             and cls is not corrections.Step
         ),
     ]
-    required = {
+    required: dict[type, dict[str, Any]] = {
         tj.Grid: dict(nx=9, ny=10, nz=11, vx=0.3, vy=0.4, vz=0.5),
         tj.Detector: dict(nu=4, nv=2, du=0.7, dv=0.3),
         corrections.Paganin: dict(delta_beta=2, distance=0.2, energy_kev=18, pixel_size=1e-5),
@@ -151,7 +151,7 @@ def test_canonical_choices_and_physically_distinct_units(description):
         "translations",
     }
     assert p("FBPConfig", "filter")["x-choices"] == ["ramp", "hann", "shepp-logan"]
-    assert recon.FBPConfig(filter="HANN").filter == "hann"
+    assert recon.FBPConfig(filter="HANN").filter == "hann"  # ty: ignore[invalid-argument-type]
     assert p("Slice", "method") == p("Reconstruct", "method")
     assert p("Align", "tolerance")["x-unit"] == "working_pixel"
 

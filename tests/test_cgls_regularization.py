@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import number
 from tomojax.forward import project_joseph
 from tomojax.geometry import Detector, Grid, LaminographyGeometry
 from tomojax.recon import CGLSConfig, cgls
@@ -83,7 +84,9 @@ def test_gradient_regularized_cgls_matches_dense_augmented_system(
     data = rng.normal(size=(5, 4, 5)).astype(np.float32)
     initial = rng.normal(size=shape).astype(np.float32) if warm_start else None
     damping, gradient_damping = (0.4 if warm_start else 0), 1.3
-    augmented = np.concatenate([matrix, damping * np.eye(np.prod(shape)), gradient_damping * edges])
+    augmented = np.concatenate(
+        [matrix, damping * np.eye(int(np.prod(shape))), gradient_damping * edges]
+    )
     expected = np.linalg.lstsq(
         augmented,
         np.concatenate([data.ravel(), np.zeros(len(augmented) - data.size)]),
@@ -108,12 +111,12 @@ def test_gradient_regularized_cgls_matches_dense_augmented_system(
     np.testing.assert_allclose(np.asarray(actual).ravel(), expected, rtol=3e-4, atol=3e-5)
     residual = matrix.T @ (data.ravel() - matrix @ np.asarray(actual).ravel())
     residual -= (
-        damping**2 * np.eye(np.prod(shape)) + gradient_damping**2 * edges.T @ edges
+        damping**2 * np.eye(int(np.prod(shape))) + gradient_damping**2 * edges.T @ edges
     ) @ np.asarray(actual).ravel()
     assert np.linalg.norm(residual) < 3e-6 * np.linalg.norm(matrix.T @ data.ravel())
     assert info["gradient_damping"] == gradient_damping
     assert info["normal_residual_is_recomputed"]
-    assert info["effective_iterations"] < 80
+    assert number(info["effective_iterations"]) < 80
 
 
 @pytest.mark.parametrize("value", [-1.0, np.inf, np.nan])

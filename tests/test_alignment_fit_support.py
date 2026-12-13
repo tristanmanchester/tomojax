@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.alignment import AlignConfig
 from tomojax.geometry import grid_volume_origin
@@ -66,7 +67,7 @@ def test_default_fit_covers_the_rays_at_the_observed_layer():
     assert np.all(corners.min(axis=1) >= lo[:2]) and np.all(corners.max(axis=1) <= hi[:2])
     assert lo[2] <= z <= hi[2]
     assert hi[2] - lo[2] < scan.grid.nz * scan.grid.vz
-    assert fit.info["depth_reference"]["unresolved_shears"] == 0
+    assert mapping(fit.info["depth_reference"])["unresolved_shears"] == 0
 
 
 @pytest.mark.parametrize("polarity", [-1.0, 1.0])
@@ -135,8 +136,8 @@ def test_separated_line_textures_report_the_unobservable_layer_motion():
     signal += rng.normal(0, 0.01, signal.shape).astype(np.float32)
     fit = tj.align(tj.Scan(signal, replace(scan.geometry, detector_roll=0)), config=FIT)
     ref = fit.info["depth_reference"]
-    assert ref["unresolved_shears"] == 1
-    assert np.isfinite(ref["motion_uncertainty_px"]).all()
+    assert mapping(ref)["unresolved_shears"] == 1
+    assert np.isfinite(mapping(ref)["motion_uncertainty_px"]).all()
     # Independently solve the motion that imitates lifting the first family by
     # one physical unit with the second fixed. Remove the rigid origin shared
     # with all other pose fits and check the reported reference on this mode.
@@ -149,7 +150,7 @@ def test_separated_line_textures_report_the_unobservable_layer_motion():
     motion = (shift.ravel() - rigid @ np.linalg.lstsq(rigid, shift.ravel(), rcond=None)[0]).reshape(
         -1, 2
     )
-    weights = np.array(ref["axis_weights"][0])
+    weights = np.array(mapping(ref)["axis_weights"][0])
     offset = np.sum(
         weights
         * (motion * (fit.poses[:, 3:5] / [d.du, d.dv])).sum(axis=0)

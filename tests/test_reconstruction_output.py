@@ -68,7 +68,9 @@ def test_concurrent_slabs_identify_the_open_memmap(tmp_path, monkeypatch):
 
     def slab_identity(i):
         first = i % len(out)
-        return file_identity(out[first : first + 1])
+        slab = out[first : first + 1]
+        assert isinstance(slab, np.memmap)
+        return file_identity(slab)
 
     with original.open("rb+") as locked:
         fcntl.lockf(locked, fcntl.LOCK_EX)

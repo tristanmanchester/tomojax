@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from ._weights import mask_weights
 
@@ -34,7 +35,7 @@ class BackgroundOffsetModel:
         gradient = jnp.asarray(self.vertical_gradient, dtype=jnp.float32).reshape((n_views, 1, 1))
         return constant + gradient * ramp.reshape((1, rows, 1))
 
-    def apply(self, projections: jax.Array) -> jax.Array:
+    def apply(self, projections: jax.Array | np.ndarray) -> jax.Array:
         """Add the background model to a projection stack."""
         values = jnp.asarray(projections, dtype=jnp.float32)
         if values.ndim != 3:
@@ -53,10 +54,10 @@ class BackgroundOffsetModel:
 
 
 def estimate_background_offset(
-    predicted: jax.Array,
-    observed: jax.Array,
+    predicted: jax.Array | np.ndarray,
+    observed: jax.Array | np.ndarray,
     *,
-    mask: jax.Array | None = None,
+    mask: jax.Array | np.ndarray | None = None,
     ridge: float = 1.0e-6,
 ) -> BackgroundOffsetModel:
     """Fit low-frequency background to ``observed - predicted`` per view.

@@ -22,7 +22,7 @@ def test_material_mesh_preserves_xyz_centers_and_hollow_orientation(tmp_path):
     mesh.export(tmp_path / "shell.stl")
     triangles = read_stl(tmp_path / "shell.stl")
     assert check_closed(triangles)["open_edges"] == 0
-    truth = occupancy(triangles, labels.shape, (0.1,) * 3, (-0.95, -0.75, -0.55))
+    truth = occupancy(triangles, labels.shape, (0.1, 0.1, 0.1), (-0.95, -0.75, -0.55))
     assert truth[5, 7, 10] == 0 and truth[5, 4, 10] == 1
     assert np.sum(truth) * 0.1**3 == pytest.approx(mesh.volume, rel=0.01)
 
@@ -44,6 +44,6 @@ def test_multimaterial_tetrahedra_are_disjoint():
     for label in range(1, 4):
         mesh = material_mesh(labels, label, 0.1)
         fractions += occupancy(
-            mesh.triangles, labels.shape, (0.1,) * 3, (-0.45, -0.4, -0.35), supersample=3
+            mesh.triangles, labels.shape, (0.1, 0.1, 0.1), (-0.45, -0.4, -0.35), supersample=3
         )
     assert fractions.max() <= 1 + 1e-6

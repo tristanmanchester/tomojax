@@ -64,6 +64,7 @@ def test_load_reads_the_phase_angles_and_pixel_size(tmp_path):
     assert restored.detector == detector
     with h5py.File(saved) as file:
         assert file["entry/data/u"].attrs["units"] == "mm"
+    assert restored.source is not None
     assert restored.source.geometry_metadata["quantity"] == "phase"
 
 

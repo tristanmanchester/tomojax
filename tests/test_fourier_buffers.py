@@ -181,6 +181,7 @@ def test_queued_fourier_slab_retains_jax_continuation_buffers_until_download(mon
         async_transfers=True,
     )
     borrowed = []
+    assert plan.exterior is not None
     transform = plan.exterior.transform
 
     def observe(*args, **kwargs):

@@ -26,8 +26,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import tomojax as tj
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -53,7 +57,7 @@ def _render(split: str, index: int, geometry: str, folder: Path) -> subprocess.P
     )
 
 
-def tomojax_geometry(case: dict) -> object:
+def tomojax_geometry(case: dict) -> tj.ConeGeometry | tj.LaminographyGeometry:
     """The TomoJAX geometry the case was rendered with."""
     import tomojax as tj
 
@@ -230,7 +234,7 @@ def summary(records: list[dict], names: list[str]) -> dict:
                     for k in mine.keys() & base.keys():
                         if base[k] > 0:
                             changes.setdefault(k, []).append(mine[k] / base[k] - 1)
-            entry = {
+            entry: dict = {
                 k: {"median": float(np.median(v)), "p90": float(np.percentile(v, 90)), "n": len(v)}
                 for k, v in values.items()
             }

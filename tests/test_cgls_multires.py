@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import sequence
 from tomojax.forward import project_joseph
 from tomojax.geometry import Detector, Grid, LaminographyGeometry
 from tomojax.recon import CGLSConfig, cgls, cgls_multires
@@ -59,11 +60,11 @@ def test_multires_recovers_original_fine_system(explicit_coordinates, backend):
     np.testing.assert_allclose(result, truth, rtol=3e-4, atol=5e-5)
     assert info["requested_iterations"] == 100
     assert info["effective_iterations"] == sum(
-        level["effective_iterations"] for level in info["levels"]
+        level["effective_iterations"] for level in sequence(info["levels"])
     )
-    assert [level["factor"] for level in info["levels"]] == [3, 2, 1]
-    assert info["levels"][-1]["grid"] == grid.to_dict()
-    assert info["levels"][-1]["detector"] == detector.to_dict()
+    assert [level["factor"] for level in sequence(info["levels"])] == [3, 2, 1]
+    assert sequence(info["levels"])[-1]["grid"] == grid.to_dict()
+    assert sequence(info["levels"])[-1]["detector"] == detector.to_dict()
 
 
 def test_single_level_is_the_unmodified_public_solver():
@@ -132,7 +133,7 @@ def test_multires_gradient_penalty_solves_the_same_physical_fine_objective():
         config=config,
     )
     np.testing.assert_allclose(actual, expected, rtol=3e-4, atol=3e-5)
-    assert all(level["gradient_damping"] == 0.7 for level in info["levels"])
+    assert all(level["gradient_damping"] == 0.7 for level in sequence(info["levels"]))
 
 
 @pytest.mark.parametrize(
@@ -198,7 +199,9 @@ def test_host_pyramid_stays_on_the_host_and_streams(storage, tmp_path):
         ),
     )
     np.testing.assert_allclose(result, truth, rtol=3e-4, atol=5e-5)
-    assert all(level["formulation"] == "streamed_normal_equations" for level in info["levels"])
+    assert all(
+        level["formulation"] == "streamed_normal_equations" for level in sequence(info["levels"])
+    )
 
 
 # Its child process needs CUDA, which the suite's own JAX would otherwise hold.

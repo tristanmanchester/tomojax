@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.corrections import (
     BeamHardening,
@@ -20,9 +21,11 @@ from tomojax.corrections import (
     Rings,
     Zingers,
 )
+from tomojax.geometry import ConeGeometry, ConeSegments
 from tomojax.io.api import locate_frames, read_tiff_frames
 
 from ._helpers import tiny_detector, tiny_grid, write_projection_dataset, write_raw_nxtomo
+from ._options import LoadOptions
 
 HARD = BeamHardening(rates=(0.5, 2.0), weights=(0.5, 0.5))
 
@@ -97,17 +100,22 @@ def test_frame_center_provenance_preserves_explicit_overrides(tmp_path, recorded
         )
     else:  # pitches without a detector: the middle, and the record says so
         write_raw_nxtomo(path)
-        loaded = tj.load_frames(path).source.geometry_metadata
+        loaded = required(tj.load_frames(path).source).geometry_metadata
         assert loaded["detector_center_status"] == "not_recorded" and "length_unit" not in loaded
-    frames = tj.load_frames(path, **({} if recorded else {"detector": tiny_detector(nu=2)}))
+    frames = tj.load_frames(path, detector=None if recorded else tiny_detector(nu=2))
     status = "recorded" if recorded else "provided"
+    assert frames.source is not None
     assert frames.source.geometry_metadata["detector_center_status"] == status
-    for kwargs in ({"detector": frames.geometry.detector}, {"geometry": frames.geometry}):
+    for kwargs in (
+        LoadOptions(detector=frames.geometry.detector),
+        LoadOptions(geometry=frames.geometry),
+    ):
         explicit = tj.load_frames(path, **kwargs)
+        assert explicit.source is not None
         assert explicit.source.geometry_metadata["detector_center_status"] == "provided"
     saved = tmp_path / "saved.nxs"
     tj.save(saved, frames.corrected())
-    assert tj.load(saved).source.geometry_metadata["detector_center_status"] == status
+    assert required(tj.load(saved).source).geometry_metadata["detector_center_status"] == status
 
 
 @pytest.mark.parametrize("index", [0, 1, -1, -2, np.int64(-1)])
@@ -220,7 +228,7 @@ def test_a_scan_records_how_it_was_cut_down(tmp_path: Path) -> None:
 
     again = tj.load(tmp_path / "raw.nxs").selected(slice(1, None)).cropped(rows, cols).binned(2)
     assert [c.name for c in again.corrections][-3:] == ["selected", "cropped", "binned"]
-    assert again.corrections[-3].settings["views"][0] == 1
+    assert mapping(again.corrections[-3].settings)["views"][0] == 1
     tj.save(tmp_path / "cut.nxs", again)
     assert tj.load(tmp_path / "cut.nxs").corrections == again.corrections
 
@@ -468,7 +476,10 @@ def test_selected_views_of_a_posed_multi_orbit_scan() -> None:
     picked = combined.selected([1, 2, 4])
     assert picked.projections[:, 0, 0].tolist() == [0.0, 0.0, 1.0]
     np.testing.assert_allclose(picked.angles, [120.0, 240.0, 120.0])
-    assert [s.beam.source_to_detector for s in picked.geometry.segments] == [30.0, 31.0]
+    assert isinstance(picked.geometry, ConeSegments)
+    assert [
+        required(tj.geometry.beam_of(s)).source_to_detector for s in picked.geometry.segments
+    ] == [30.0, 31.0]
     one_orbit = combined.selected([3, 5])
     assert isinstance(one_orbit.geometry, ConeGeometry)
 
@@ -584,12 +595,14 @@ def test_gda_frames_use_paired_rotation_and_key(tmp_path, caplog, command):
     assert frames.views == 2 and len(frames.flats) == len(frames.darks) == 1
     assert frames.counts.dataset == "/entry7/imaging/data"
     np.testing.assert_array_equal(frames.geometry.angles, [0, 90])
+    assert frames.source is not None
     acquisition = frames.source.geometry_metadata["acquisition"]
     assert acquisition["geometry_status"] == "not_recorded"
     assert frames.source.geometry_metadata["detector_center_status"] == "provided"
     assert ("interpreting it as degrees" in caplog.text) == command
     np.testing.assert_allclose(frames.corrected().projections[:, 0, 0], -np.log([0.5, 0.25]))
     explicit = tj.load_frames(path, geometry=frames.geometry)
+    assert explicit.source is not None
     assert explicit.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
 
 
@@ -605,6 +618,7 @@ def test_gda_rotation_without_a_unit_label_is_read_in_degrees(tmp_path):
         handle.create_dataset("entry/imaging_sum/smaract_zrot", data=[0.0, 0.0, 0.0, 90.0, 0.0])
     scan = tj.load(path, detector=tiny_detector(nu=3))
     np.testing.assert_array_equal(scan.angles, [0, 90])
+    assert scan.source is not None
     acquisition = scan.source.geometry_metadata["acquisition"]
     assert acquisition["angles_path"] == "/entry/imaging_sum/smaract_zrot"
     assert acquisition["image_key_path"] == "/entry/instrument/EtherCAT/image_key"
@@ -645,6 +659,7 @@ def test_an_nxtomo_entry_without_angles_takes_the_gda_command_for_the_same_frame
         return
     scan = tj.load(path, detector=tiny_detector(nu=3))
     np.testing.assert_array_equal(scan.angles, [0, 90])
+    assert scan.source is not None
     acquisition = scan.source.geometry_metadata["acquisition"]
     assert acquisition["angles_path"] == f"/entry/imaging/{command_name}"
     assert acquisition["nxtomo_angles"] == "not_recorded"
@@ -761,7 +776,9 @@ def test_unmeasured_interior_pixels_keep_interpolated_angular_variation(
     scan = frames.corrected(*steps, views_per_batch=views_per_batch, binning=factor)
     transmission[:, 1, :2] = transmission[:, 2] = 1.0
     expected = tj.Scan(-np.log(transmission), geometry).corrected(*steps).held().projections
-    expected = expected.reshape(3, 4 // factor, factor, 8 // factor, factor).mean((2, 4))
+    expected = (
+        np.asarray(expected).reshape(3, 4 // factor, factor, 8 // factor, factor).mean((2, 4))
+    )
     np.testing.assert_allclose(scan.held().projections, expected, rtol=2e-6, atol=2e-7)
 
 
@@ -906,8 +923,10 @@ def test_nikon_calibrated_axis_and_closing_turn_are_physical_metadata(
     frames = tj.load_frames(path, darks=0)
     geometry = frames.geometry
     assert frames.counts.shape == (2, 4, 6)  # closing frame is not a third view
+    assert frames.source is not None
     assert frames.source.geometry_metadata["closing_frames_excluded"] == 1
     np.testing.assert_array_equal(geometry.angles, [180, 0])
+    assert isinstance(geometry, ConeGeometry)
     axis = geometry.rotation_axis()
     if modern:
         assert geometry.beam.axis_offset == -0.3  # already object-plane millimeters
@@ -932,11 +951,15 @@ def test_nikon_calibrated_axis_and_closing_turn_are_physical_metadata(
         )
     )
     default = tj.load_frames(path, darks=0)
+    assert default.source is not None
     assert default.geometry.grid == geometry.grid and default.source.grid is None
+    assert isinstance(default.geometry, ConeGeometry)
+    assert isinstance(geometry, ConeGeometry)
     assert default.geometry.beam == geometry.beam
     custom = tj.Grid(3, 3, 2, 0.5, 0.5, 0.5, vol_center=(1, 0, 0))
     chosen = tj.load_frames(path, darks=0, grid=custom)
     assert chosen.geometry.grid == custom
+    assert chosen.source is not None
     assert chosen.source.geometry_metadata["nikon_xtekct"]["volume"]["OffsetX"] == 1
 
 

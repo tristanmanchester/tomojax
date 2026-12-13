@@ -30,6 +30,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import time
+from typing import Any
 
 import numpy as np
 from scipy.ndimage import affine_transform
@@ -116,7 +117,7 @@ def moved_truth(truth: np.ndarray, grid: tj.Grid, gauge: np.ndarray) -> np.ndarr
     )
 
 
-def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, object]]:
+def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """Simulate the scan, align it and compare everything with the truth."""
     meshes = _watch.case_meshes(args.blender)
     voxel = FIELD / SIZE
@@ -217,7 +218,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, obje
     return slices, metrics
 
 
-def plot(slices: dict[str, np.ndarray], metrics: dict[str, object], path: Path) -> None:
+def plot(slices: dict[str, np.ndarray], metrics: dict[str, Any], path: Path) -> None:
     """Nominal, aligned and true slices, close-ups, and the recovered motion."""
     from _figure import ACCENT, MUTED, TEXT, Card
 
@@ -328,7 +329,7 @@ def main() -> None:
     args = parser.parse_args()
     start = time.perf_counter()
     slices, metrics = run(args)
-    np.savez_compressed(_watch.CACHE / "alignment-slices.npz", **slices)
+    np.savez_compressed(_watch.CACHE / "alignment-slices.npz", allow_pickle=False, **slices)
     plot(slices, metrics, args.out)
     metrics["total_seconds"] = time.perf_counter() - start
     args.out.with_suffix(".json").write_text(json.dumps(metrics, indent=2) + "\n")

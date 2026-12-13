@@ -23,7 +23,7 @@ def measure(mode: str, folder: str, axis: str) -> None:
         geometry = tj.ParallelGeometry(
             tj.Grid(4, 4, 2, 1, 1, 1), tj.Detector(1024, 1024, 1, 1), angles
         )
-        tj.export(output, tj.Scan(stack, geometry), axis=axis)
+        tj.export(output, tj.Scan(stack, geometry), axis=axis)  # ty: ignore[invalid-argument-type]
     else:
         shape = (512, 1024, 1024) if axis == "view" else (1024, 512, 1024)
         with output.open("rb") as stream:

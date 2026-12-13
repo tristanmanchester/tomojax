@@ -245,7 +245,10 @@ def score_line_integrals(
     after the one scale factor that minimizes it (independent of the gauge),
     and ``rms`` keeps the noise.
     """
-    truth = sum(truth_mu[m] * path.astype(np.float64) for m, path in paths.items())
+    truth = sum(
+        (truth_mu[m] * path.astype(np.float64) for m, path in paths.items()),
+        np.zeros_like(projections, dtype=np.float64),
+    )
     inside = truth > 0.05 * truth.max()
     error = projections - truth
     p = projections[inside].astype(np.float64)

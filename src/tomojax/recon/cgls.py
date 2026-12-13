@@ -17,6 +17,7 @@ from .types import DataTerm
 
 if TYPE_CHECKING:
     from ._cgls_stopping import HeldOut
+    from ._cone_slabs import RowReader
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -209,7 +210,7 @@ def cgls(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: "_typed_arrays.JaxArray | np.ndarray",
+    projections: "_typed_arrays.JaxArray | np.ndarray | RowReader",
     *,
     init_x: "_typed_arrays.JaxArray | np.ndarray | None" = None,
     config: CGLSConfig | None = None,
@@ -246,8 +247,9 @@ def cgls(
         Reconstruction grid in ``(x, y, z)`` order, with physical voxel spacing.
     detector : Detector
         Detector dimensions and placement in the same length unit as the grid.
-    projections : array-like
+    projections : array-like or RowReader
         Measured line integrals with shape ``(views, detector.nv, detector.nu)``.
+        Cone-beam host solves can also read a band of detector rows at a time.
     init_x : array-like or None, optional
         Initial volume of shape ``(nz, ny, nx)``; None starts from zero.
     config : CGLSConfig or None, optional
@@ -320,7 +322,7 @@ def _solve(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: "_typed_arrays.JaxArray | np.ndarray",
+    projections: "_typed_arrays.JaxArray | np.ndarray | RowReader",
     init_x: "_typed_arrays.JaxArray | np.ndarray | None",
     cfg: CGLSConfig,
     det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",
@@ -332,8 +334,8 @@ def _solve(
 
     result = None
     if out is None and available(
-        geometry,
         projections,
+        geometry,
         cfg,
         host_initial=init_x is None or isinstance(init_x, np.ndarray),
         canonical=det_grid is None,
@@ -373,7 +375,7 @@ def _held_out(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: "_typed_arrays.JaxArray | np.ndarray",
+    projections: "_typed_arrays.JaxArray | np.ndarray | RowReader",
     init_x: "_typed_arrays.JaxArray | np.ndarray | None",
     cfg: CGLSConfig,
     det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",

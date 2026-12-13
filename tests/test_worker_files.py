@@ -75,6 +75,7 @@ def worker(path, *options):
         try:
             yield c
         finally:
+            assert proc.stdin is not None
             proc.stdin.close()
             assert proc.wait(10) == 0
 
@@ -139,7 +140,8 @@ def test_two_uploads_one_claim_and_download(tmp_path):
     mine = tmp_path / "sample.part"
     for p in (old, mine):
         p.write_bytes(b"old")
-        os.utime(p, (time.time() - 7200,) * 2)
+        timestamp = time.time() - 7200
+        os.utime(p, (timestamp, timestamp))
     with worker(tmp_path) as c:
         for rid in ("left", "right"):
             c.send(rid, "upload", path=str(path), bytes=len(data), sha256=digest)
@@ -476,6 +478,7 @@ def test_a_python_that_never_answers_holds_nothing_up(tmp_path):
             poller.register(reader, select.POLLHUP)
             # The worker served files while the question was still open.
             assert not poller.poll(0)
+            assert process.stdin is not None
             process.stdin.close()
             assert process.wait(10) == 0
             assert poller.poll(3000) == [(reader.fileno(), select.POLLHUP)], (

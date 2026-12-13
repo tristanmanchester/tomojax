@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests._checks import required
+
 # check-public-imports: allow-private
 from tomojax.alignment._joint._parameters import Parameters
 from tomojax.alignment._joint._pose import (  # check-public-imports: allow-private
@@ -24,6 +26,8 @@ from tomojax.alignment._joint._projection import (  # check-public-imports: allo
     shared_axis_patterns,
 )
 from tomojax.geometry import Detector
+
+from ._options import LoadOptions
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 from fit_alignment import make_case, scan_rays, score
@@ -199,7 +203,7 @@ def test_innovation_refinement_holds_global_parameters_exactly():
         step = prior.innovation_solve(blocks, jnp.ones((59, parameters.nlocal)), rhs)
         np.testing.assert_array_equal(step[-2:], 0)
         assert np.linalg.norm(step[: parameters.local_size]) > 0
-        table, _ = parameters.physical(step, np.ones(5))
+        table, _ = parameters.physical(np.asarray(step), np.ones(5))
         np.testing.assert_array_equal(table[:, :3], 0)
 
 
@@ -219,7 +223,7 @@ def test_global_geometry_matches_independent_physical_landmarks(cone):
         fitted, fitted_frames = parameters.geometry(
             jnp.asarray(nominal),
             parameters.expand(state),
-            np.ones(parameters.full_dofs),
+            jnp.asarray(np.ones(parameters.full_dofs)),
             detector=detector,
             native=(detector.du, detector.dv),
             frames=jnp.asarray(frame) if cone else None,
@@ -318,7 +322,9 @@ def test_a_shared_tilt_or_roll_is_its_per_view_pattern_to_first_order(tilt, name
     fit = ("translations", "rotations", name)
     parameters = Parameters(9, fit, lever=6.0)
     scales = np.asarray([1 / 6.0] * 3 + [1.0, 1.0])
-    pattern = shared_axis_patterns(nominal, scales, fit, detector.center)[:, 0].reshape(9, 5)
+    pattern = required(shared_axis_patterns(nominal, scales, fit, detector.center))[:, 0].reshape(
+        9, 5
+    )
     eps = 1e-5
     with jax.enable_x64(True):
         state = np.zeros(parameters.size)
@@ -355,6 +361,7 @@ def test_the_constrained_solve_leaves_no_per_view_component_along_a_shared_patte
     parameters = Parameters(30, fit, lever=6.0)
     scales = np.asarray([1 / 6.0] * 3 + [1.0, 1.0])
     pattern = shared_axis_patterns(nominal, scales, fit, detector.center)
+    assert pattern is not None
     local = pattern.reshape(30, 5, -1)[:, list(parameters.local)].reshape(parameters.local_size, -1)
     rng = np.random.default_rng(31)
     a = rng.normal(size=(30, parameters.k + 2, parameters.k))
@@ -446,13 +453,17 @@ def test_load_overrides_keep_the_acquisition_gap_and_restart(tmp_path):
     grid, detector = tj.Grid(4, 4, 2, 1, 1, 1), tj.Detector(4, 2, 1, 1)
     geometry = tj.ParallelGeometry(grid, detector, np.arange(6) * 30.0)
     positions = [0.5, 1.5, 10.5] * 2
-    tj.save(path, tj.Scan(np.ones((6, 2, 4), np.float32), geometry, view_positions=positions))
-    for options in (
+    tj.save(
+        path,
+        tj.Scan(np.ones((6, 2, 4), np.float32), geometry, view_positions=np.asarray(positions)),
+    )
+    variants: tuple[LoadOptions, ...] = (
         {"grid": grid},
         {"angles": geometry.angles},
         {"pixel_size": 1},
         {"detector": detector},
-    ):
+    )
+    for options in variants:
         scan = tj.load(path, **options)
         np.testing.assert_array_equal(scan.view_positions, positions)
         order = ViewOrder(6, scan.view_positions)
@@ -466,5 +477,5 @@ def test_load_overrides_keep_the_acquisition_gap_and_restart(tmp_path):
             order=order,
         )
         np.testing.assert_allclose(
-            prior.weights(np.zeros(12), 1.0)[:, 0], [250, 250 / 9, 0, 250, 250 / 9]
+            prior.weights(jnp.asarray(np.zeros(12)), 1.0)[:, 0], [250, 250 / 9, 0, 250, 250 / 9]
         )

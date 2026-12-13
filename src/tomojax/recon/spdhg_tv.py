@@ -166,7 +166,7 @@ class SPDHGConfig:
 
     # constraints
     lower_bound: float | None = None
-    support: jnp.ndarray | None = None  # boolean mask in volume space
+    support: jnp.ndarray | np.ndarray | None = None  # boolean mask in volume space
 
     # logging
     log_every: int = 10  # sampled objective at the current primal every k steps
@@ -416,7 +416,7 @@ def _spdhg_noise_rms(
 
 def _stream_data(
     projections: jax.Array | np.ndarray,
-    weights: jax.Array | None,
+    weights: jax.Array | np.ndarray | None,
     cfg: SPDHGConfig,
     shape: tuple[int, int, int],
 ) -> bool:
@@ -446,8 +446,8 @@ def _prepare_spdhg_runtime(
     detector: Detector,
     projections: jnp.ndarray | np.ndarray,
     *,
-    weights: jnp.ndarray | None,
-    init_x: jnp.ndarray | None,
+    weights: jnp.ndarray | np.ndarray | None,
+    init_x: jnp.ndarray | np.ndarray | None,
     config: SPDHGConfig | None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
 ) -> _SPDHGRuntime:
@@ -816,8 +816,8 @@ def spdhg(
     detector: Detector,
     projections: jnp.ndarray | np.ndarray,
     *,
-    weights: jnp.ndarray | None = None,  # same shape as projections; 0 for unmeasured
-    init_x: jnp.ndarray | None = None,
+    weights: jnp.ndarray | np.ndarray | None = None,  # same shape as projections; 0 for unmeasured
+    init_x: jnp.ndarray | np.ndarray | None = None,
     config: SPDHGConfig | None = None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
 ) -> tuple[jnp.ndarray, dict[str, object]]:

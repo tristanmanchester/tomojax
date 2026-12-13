@@ -31,9 +31,9 @@ class FixtureGeometry:
 
     poses: np.ndarray
 
-    def pose_matrix(self, index: int) -> np.ndarray:
+    def pose_matrix(self, i: int) -> tuple[tuple[float, ...], ...]:
         """Return the exact world-from-object matrix used during rendering."""
-        return self.poses[index]
+        return tuple(map(tuple, self.poses[i]))
 
 
 def check_fixture(path: Path, iterations: int) -> dict:

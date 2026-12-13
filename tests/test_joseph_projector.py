@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from functools import partial
+import inspect
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
+
+from tests._checks import jit_cache, required
 
 # check-public-imports: allow-private
 from tomojax.core import _cuda_axial as axial, _cuda_joseph as cuda
@@ -119,13 +122,20 @@ def test_absolute_cubic_sensitivity_bounds_the_signed_physical_normal(backend):
     assert np.min(a.T @ a.sum(axis=1)) < 0
     weights = np.linspace(0.5, 1.7, a.shape[0]).reshape(6, 3, 9).astype(np.float32)
     coeff = plane_coefficients(jnp.asarray(poses), grid, detector)
-    options = dict(backend=backend, interpolation="cubic", absolute_weights=True)
 
     @jax.jit
     def sensitivity(x):
-        projected = forward_project_planes(coeff, x, grid, detector, **options)
+        projected = forward_project_planes(
+            coeff, x, grid, detector, backend=backend, interpolation="cubic", absolute_weights=True
+        )
         return projected, sum_backproject_planes(
-            coeff, weights**2 * projected, grid, detector, **options
+            coeff,
+            jnp.asarray(weights**2 * projected),
+            grid,
+            detector,
+            backend=backend,
+            interpolation="cubic",
+            absolute_weights=True,
         )
 
     projected, bound = sensitivity(jnp.ones((7, 3, 5), jnp.float32))
@@ -346,8 +356,8 @@ def test_plane_cgls_matches_independent_damped_system_with_tail_batch(
     reference = matrix(poses, grid, detector, interpolation)
 
     class PosedGeometry:
-        def pose_matrix(self, index):
-            return poses[index]
+        def pose_matrix(self, i):
+            return poses[i]
 
     rng = np.random.default_rng(14)
     data = rng.normal(size=(6, 7, 9)).astype(np.float32)
@@ -420,8 +430,8 @@ def test_changing_poses_switches_plane_axes_without_recompiling(backend):
         result = np.asarray(project(jnp.asarray(changed), volume)).ravel()
         assert np.linalg.norm(result - expected) / np.linalg.norm(expected) < 8e-6
         outputs.append(result)
-    assert project._cache_size() == 1
-    assert not np.allclose(*outputs)
+    assert jit_cache(project)._cache_size() == 1
+    assert not np.allclose(outputs[0], outputs[1])
 
 
 @pytest.mark.gpu
@@ -446,7 +456,9 @@ def test_long_oblique_planes_and_gather_bounds_agree_with_autodiff(spacing, inte
         .compile()
     )
     # Workspace must fit below even one saved float per ray per plane.
-    assert reference_adjoint.memory_analysis().temp_size_in_bytes < images.nbytes * max(grid.shape)
+    assert required(reference_adjoint.memory_analysis()).temp_size_in_bytes < images.nbytes * max(
+        grid.shape
+    )
     forward = jax.jit(lambda x: forward_cuda(coeff, x, grid, detector, interpolation=interpolation))
     adjoint = jax.jit(lambda y: adjoint_cuda(coeff, y, grid, detector, interpolation=interpolation))
     for actual, expected in [
@@ -523,7 +535,7 @@ def test_separable_row_adjoint_matches_physical_matrix_and_dynamic_tilts(
         expected = operator.T @ np.asarray(images).ravel()
         actual = bp(jnp.asarray(changed), images)
         np.testing.assert_allclose(np.asarray(actual).ravel(), expected, rtol=2e-5, atol=8e-6)
-    assert bp._cache_size() == 1
+    assert jit_cache(bp)._cache_size() == 1
     # A batched transpose can choose a different row path for each pose stack.
     actual_batch = jax.jit(jax.vmap(bp, in_axes=(0, None)))(jnp.asarray(changed_poses), images)
     for actual, poses_i in zip(actual_batch, changed_poses, strict=True):
@@ -828,7 +840,7 @@ def test_banded_axial_forward_equals_generic_kernel_bits(nz, v_center, monkeypat
     volume = jnp.asarray(np.random.default_rng(5).normal(size=(nz, 29, 37)), jnp.float32)
     banded = np.asarray(forward_cuda(coeff, volume, g, d))
     monkeypatch.setattr(axial, "axial_coefficients", lambda c: jnp.bool_(False))
-    generic = np.asarray(forward_cuda.__wrapped__(coeff, volume, g, d))
+    generic = np.asarray(inspect.unwrap(forward_cuda)(coeff, volume, g, d))
     np.testing.assert_array_equal(banded.view(np.uint32), generic.view(np.uint32))
     assert np.any(banded == 0) and np.any(banded != 0)
 
@@ -973,7 +985,8 @@ def test_explicit_detector_grid_gives_the_canonical_lattice_on_a_wide_detector()
     # FP32 neighbors 0.7 apart differ by 0.69995: 0.2 lengths of drift over 4097 columns.
     grid, detector = Grid(8, 8, 8, 1.0, 1.0, 1.0), Detector(4097, 3, 0.7, 0.7)
     poses = np.eye(4, dtype=np.float32)[None]
-    grid_values = tuple(np.asarray(a) for a in get_detector_grid_device(detector))
+    u, v = get_detector_grid_device(detector)
+    grid_values = (np.asarray(u), np.asarray(v))
     explicit = coefficients(poses, grid, detector, grid_values, xp=np)
     canonical = coefficients(poses, grid, detector, xp=np)
     np.testing.assert_allclose(explicit, canonical, rtol=2e-6, atol=2e-6)
@@ -994,13 +1007,13 @@ def test_two_axial_transposes_match_both_separate_accumulations(nz, monkeypatch)
     initial = tuple(jnp.asarray(rng.normal(size=(11, 7, nz)), jnp.float32) for _ in range(2))
     pair = sum_backproject_pair(
         coeff,
-        images,
+        (images[0], images[1]),
         grid,
         detector,
         backend="cuda",
         interpolation="linear",
         absolute_weights=False,
-        accumulate=initial,
+        accumulate=(initial[0], initial[1]),
         z_fast=True,
     )
     for result, image, start in zip(pair, images, initial, strict=True):

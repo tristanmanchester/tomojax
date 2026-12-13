@@ -28,8 +28,25 @@ class SourceInfo(TypedDict, total=False):
     probe: str | None
 
 
+class _RecordedDetector(TypedDict, total=False):
+    """Detector fields available before the missing pitches or center are supplied."""
+
+    nu: int
+    nv: int
+    du: float
+    dv: float
+    det_center: list[float]
+
+
 type DatasetValue = (
-    np.ndarray | Hdf5Frames | PinnedFrames | JsonValue | GridDict | DetectorDict | SourceInfo
+    np.ndarray
+    | Hdf5Frames
+    | PinnedFrames
+    | JsonValue
+    | GridDict
+    | DetectorDict
+    | _RecordedDetector
+    | SourceInfo
 )
 
 
@@ -146,7 +163,7 @@ class NXTomoMetadata:
     angles: np.ndarray | None = None
     image_key: np.ndarray | None = None
     grid: Grid | GridDict | None = None
-    detector: Detector | DetectorDict | None = None
+    detector: Detector | DetectorDict | _RecordedDetector | None = None
     geometry_type: str = "parallel"
     geometry_meta: JsonObject | None = None
     volume: np.ndarray | jax.Array | None = None

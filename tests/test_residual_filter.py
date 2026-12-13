@@ -73,6 +73,7 @@ def test_filtered_data_are_unknown_wherever_a_tap_was_not_measured():
     edge = np.ones((1, 4, 4), np.float32)
     edge[0, 0, 0] = 0.0
     out = filtered_precision(edge)
+    assert out is not None
     assert out[0, :2, :2].sum() == 0 and out[0, 2:, :].min() == 1 and out[0, :, 2:].min() == 1
     assert filtered_precision(None) is None
 

@@ -6,9 +6,11 @@ import os
 import threading
 import weakref
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import number, required
 import tomojax as tj
 from tomojax.core.cone import cone_backproject, cone_model, cone_project, use_cuda_cone
 from tomojax.geometry import (
@@ -55,7 +57,7 @@ def test_slab_window_corners_and_source_plane():
     # extreme rows are 24 ± 2. Include one extra row at both ends.
     grid, detector = Grid(1, 1, 3, 1, 1, 1), Detector(1, 49, 1, 1)
     geometry = ConeGeometry(grid, detector, [0], ConeBeam(5, 8))
-    frames = cone_model(geometry).frames(1)
+    frames = required(cone_model(geometry)).frames(1)
     poses = np.eye(4)[None]
     windows = _cone_slabs.slab_windows(frames, poses, grid, detector, 1)
     assert windows == [(19, 26), (21, 28), (23, 30)]
@@ -75,6 +77,7 @@ def test_slab_windows_cover_projected_support():
     geometry = ConeGeometry(GRID, detector, ANGLES, beam, tilt=12)
     model = cone_model(geometry)
     poses = stack_view_poses(geometry, len(ANGLES))
+    assert model is not None
     coefficients = model.coefficients(poses, GRID)
     frames = model.frames(len(ANGLES))
     for depth in (1, 4):
@@ -83,7 +86,7 @@ def test_slab_windows_cover_projected_support():
         for k, (first, stop) in enumerate(windows):
             slab = np.zeros((GRID.nz, GRID.ny, GRID.nx), np.float32)
             slab[k * depth : (k + 1) * depth] = 1
-            image = cone_project(slab, coefficients, GRID, detector, backend="jax")
+            image = cone_project(jnp.asarray(slab), coefficients, GRID, detector, backend="jax")
             rows = np.flatnonzero(np.any(np.asarray(image) != 0, axis=(0, 2)))
             assert 0 <= first <= rows[0] <= rows[-1] < stop <= detector.nv, (k, rows, first, stop)
             assert stop - first < detector.nv
@@ -110,6 +113,7 @@ def test_slab_sweep_is_the_matched_normal_operator(kind, depth, host, prepare):
     geometry = _geometry(kind)
     model, backend = cone_model(geometry), "cuda" if use_cuda_cone() else "jax"
     poses = stack_view_poses(geometry, len(ANGLES))
+    assert model is not None
     problem = _cone_slabs.cone_problem(
         geometry, GRID, DETECTOR, _data(geometry), model=model, backend=backend, poses=poses,
         batch=3, channels=1,
@@ -138,7 +142,7 @@ def test_slab_sweep_is_the_matched_normal_operator(kind, depth, host, prepare):
         prepare=prepare_rows if prepare else None,
     )
     coefficients = model.coefficients(poses, GRID)
-    projected = cone_project(direction, coefficients, GRID, DETECTOR, backend=backend)
+    projected = cone_project(jnp.asarray(direction), coefficients, GRID, DETECTOR, backend=backend)
     if prepare:
         projected *= 0.5
     expected = cone_backproject(projected, coefficients, GRID, DETECTOR, backend=backend)
@@ -180,7 +184,7 @@ def test_host_cgls_matches_streamed_normal_equations(host, depth):
         for key in ("effective_iterations", "termination", "residual_recomputations"):
             assert info[key] == reference[key]
         # Near the tolerance the norm is FP32 rounding of A^T (y - A x).
-        floor = 1e-5 * reference["initial_normal_residual_norm"]
+        floor = 1e-5 * number(reference["initial_normal_residual_norm"])
         assert info["normal_residual_norm"] == pytest.approx(
             reference["normal_residual_norm"], rel=1e-4, abs=floor
         )
@@ -257,7 +261,7 @@ def test_host_volume_storage_fills_checks_and_unlinks_work_files(tmp_path):
     np.testing.assert_array_equal(named, 1.5)
     block = np.arange(12, dtype=np.float32).reshape(2, 2, 3)  # planes 5 and 6, (z, y, x)
     for array in (named, work):  # file reads and writes meet the mapped volume
-        descriptor, first = host_volume.slab_file(array)
+        descriptor, first = required(host_volume.slab_file(array))
         host_volume.write_at(descriptor, block, first + 5 * 24, drop=True)
         back = np.empty_like(block)
         host_volume.read_at(descriptor, back, first + 5 * 24, drop=True)
@@ -378,6 +382,7 @@ def test_whole_view_statistics_include_zero_ray_rows(host, depth, reader):
     rng = np.random.default_rng(81)
     data = rng.normal(size=(len(ANGLES), detector.nv, detector.nu)).astype(np.float32)
     source_data = _cone_slabs.RowReader(lambda a, b: data[:, a:b], data.shape) if reader else data
+    assert model is not None
     problem = _cone_slabs.cone_problem(
         geometry, GRID, detector, source_data, model=model, backend=backend, poses=poses,
         batch=3, channels=1,
@@ -392,7 +397,9 @@ def test_whole_view_statistics_include_zero_ray_rows(host, depth, reader):
 
     means, magnitudes = stats.project(read), stats.project(read, absolute=True)
     coefficients = model.coefficients(poses, GRID)
-    projected = np.asarray(cone_project(value, coefficients, GRID, detector, backend=backend))
+    projected = np.asarray(
+        cone_project(jnp.asarray(value), coefficients, GRID, detector, backend=backend)
+    )
 
     def download(a):
         return np.asarray(a) if xp is np else xp.asnumpy(a)
@@ -433,7 +440,7 @@ def test_whole_view_statistics_include_zero_ray_rows(host, depth, reader):
         np.sum(residual.astype(float) ** 2), rel=2e-6
     )
 
-    if reader:
+    if isinstance(source_data, _cone_slabs.RowReader):
         source_data.close()
 
 
@@ -463,7 +470,7 @@ def test_host_contrast_cgls_matches_dense_optimum_and_true_stopping(host, depth)
     residual -= residual.mean((1, 2), keepdims=True)
     gradient = np.asarray(tj.backproject(geometry, residual)) + cfg.damping**2 * actual
     assert info["converged"] and info["normal_residual_is_recomputed"]
-    assert np.linalg.norm(gradient) <= 1.01 * info["normal_residual_tolerance"]
+    assert np.linalg.norm(gradient) <= 1.01 * number(info["normal_residual_tolerance"])
     assert info["data_term"] == "per_view_contrast" and info["background_unresolved"]
 
 

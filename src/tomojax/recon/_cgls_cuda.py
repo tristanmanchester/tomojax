@@ -6,7 +6,7 @@ import functools
 import importlib.util
 import os
 import sys
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, TypeGuard
 
 import numpy as np
 
@@ -46,13 +46,13 @@ if TYPE_CHECKING:
 
 
 def available(
+    projections: object,
     geometry: Geometry,
-    projections: jax.Array | np.ndarray,
     cfg: CGLSConfig,
     *,
     host_initial: bool,
     canonical: bool,
-) -> bool:
+) -> TypeGuard[np.ndarray]:
     """Whether the native host path supports this solve and the selected device."""
     if (
         not isinstance(projections, np.ndarray)

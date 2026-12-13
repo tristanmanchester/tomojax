@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import jit_cache
 import tomojax as tj
 
 
@@ -178,11 +179,10 @@ def test_a_thin_volume_stages_only_its_planes_with_the_same_bits(monkeypatch, nz
     assert joseph.forward_kind(coefficients, grid, detector) == "bands"
     private = np.random.default_rng(nz).random((48, 40, nz), np.float32)
     public = jnp.asarray(private.transpose(2, 1, 0).copy())
-    shared = {"backend": "cuda"}
     direct = joseph.forward_project_planes(
-        coefficients, jnp.asarray(private), grid, detector, z_fast=True, **shared
+        coefficients, jnp.asarray(private), grid, detector, z_fast=True, backend="cuda"
     )
-    staged = joseph.forward_project_planes(coefficients, public, grid, detector, **shared)
+    staged = joseph.forward_project_planes(coefficients, public, grid, detector, backend="cuda")
     assert np.asarray(staged).tobytes() == np.asarray(direct).tobytes()
 
 
@@ -245,7 +245,7 @@ def test_private_storage_calls_give_the_public_bits(kind, monkeypatch):
                 lambda compiled, fits=planes == 10**6: fits,
             )
             calls.append(np.asarray(banded(x)).view(np.uint32))
-        assert banded._bands[0] == expected and banded._band_forward._cache_size() == 1
+        assert banded._bands[0] == expected and jit_cache(banded._band_forward)._cache_size() == 1
         np.testing.assert_array_equal(calls[0], calls[1])
         np.testing.assert_array_equal(calls[2], calls[1])
 

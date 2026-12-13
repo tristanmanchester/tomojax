@@ -32,18 +32,21 @@ def test_nondivisible_view_batches(method, host, devices, cancel, monkeypatch):
             import_module("tomojax.recon.fbp"), "parallel_filter_batch_size", lambda *_: 3
         )
         geometry = ParallelGeometry(grid, detector, np.linspace(0, 180, 19, endpoint=False))
-        solve, config = fbp, FBPConfig(devices=placement, backend="jax", exterior="cylinder")
+        config = FBPConfig(devices=placement, backend="jax", exterior="cylinder")
         sample = [0.02850862, 0.11065112, 0.03739797, -0.22521386, -0.00283955]
     else:
         geometry = ConeGeometry(
             grid, detector, np.linspace(0, 360, 19, endpoint=False), ConeBeam(19, 34)
         )
-        solve, config = (
-            fdk,
-            FDKConfig(devices=placement, views_per_batch=3, backend="jax", exterior="cylinder"),
-        )
+        config = FDKConfig(devices=placement, views_per_batch=3, backend="jax", exterior="cylinder")
         sample = [0.00213336, 0.18044995, -0.03095098, 0.28804696, 0.08832941]
-    reference = np.asarray(solve(geometry, grid, detector, data, config=config))
+
+    def reconstruct():
+        if isinstance(config, FBPConfig):
+            return fbp(geometry, grid, detector, data, config=config)
+        return fdk(geometry, grid, detector, data, config=config)
+
+    reference = np.asarray(reconstruct())
     # Voxel samples from the whole stack in one batch on the CPU; the rows of this random
     # data end above zero, so they include its continuation past the detector.
     np.testing.assert_allclose(reference.ravel()[[0, 17, 67, 137, 209]], sample, rtol=0, atol=3e-6)
@@ -60,9 +63,9 @@ def test_nondivisible_view_batches(method, host, devices, cancel, monkeypatch):
     with progress.watch(observe, control=control):
         if cancel:
             with pytest.raises(progress.Canceled):
-                solve(geometry, grid, detector, data, config=config)
+                reconstruct()
         else:
-            actual = solve(geometry, grid, detector, data, config=config)
+            actual = reconstruct()
             np.testing.assert_array_equal(actual, reference)
     # 19 views in one share, or 10 and 9 in two. Batch widths are always three.
     assert updates[0] == (devices, 7)

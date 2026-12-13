@@ -5,6 +5,7 @@ import warnings
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 import tomojax as tj
 
 
@@ -66,10 +67,11 @@ def test_fitted_field_follows_the_measured_axis_and_keeps_world_origin(
 ):
     path = offset_acquisition
     initial = tj.inspect(path)["loading"]
+    assert initial is not None
     assert initial["full_turn"] and "axis_to_edge_px" not in initial
     aligned = tj.align(tj.load(path), fit="center")
-    assert aligned.info["diagnostics"]["pairs"] == 64
-    assert aligned.info["diagnostics"]["overlap_px"] == pytest.approx(13.5, abs=0.3)
+    assert mapping(aligned.info["diagnostics"])["pairs"] == 64
+    assert mapping(aligned.info["diagnostics"])["overlap_px"] == pytest.approx(13.5, abs=0.3)
     fit = aligned.scan
     assert 31.5 - fit.detector.center[0] / 0.7 == pytest.approx(6.25, abs=0.15)
     assert fit.grid.shape == (1, 115, 115)
@@ -77,8 +79,8 @@ def test_fitted_field_follows_the_measured_axis_and_keeps_world_origin(
     saved = tmp_path / "calibrated.nxs"
     tj.save(saved, fit)
     record = tj.inspect(saved)
-    assert record["loading"]["axis_to_edge_px"] == pytest.approx(6.75, abs=0.15)
-    assert record["loading"]["overlap_px"] == pytest.approx(13.5, abs=0.3)
+    assert required(record["loading"])["axis_to_edge_px"] == pytest.approx(6.75, abs=0.15)
+    assert required(record["loading"])["overlap_px"] == pytest.approx(13.5, abs=0.3)
     assert record["memory_estimates"]["reconstruction_grid_shape"] == [115, 115, 1]
 
 
@@ -93,8 +95,16 @@ def test_corrected_grid_still_follows_the_axis_after_saving(tmp_path, offset_acq
     fixed = tj.load(corrected, grid=scan.grid)
     copy = tmp_path / "fixed.nxs"
     tj.save(copy, fixed)
-    assert tj.inspect(corrected)["record"]["geometry"]["meta"]["grid_follows_detector"] is True
-    assert "grid_follows_detector" not in tj.inspect(copy)["record"]["geometry"]["meta"]
+    assert (
+        mapping(required(tj.inspect(corrected)["record"])["geometry"])["meta"][
+            "grid_follows_detector"
+        ]
+        is True
+    )
+    assert (
+        "grid_follows_detector"
+        not in mapping(required(tj.inspect(copy)["record"])["geometry"])["meta"]
+    )
     assert tj.align(tj.load(copy), fit="center").scan.grid == scan.grid
 
 
@@ -150,8 +160,10 @@ def test_offset_detector_continues_only_beyond_the_complete_orbit(method):
     p = np.broadcast_to(chord.astype("f4"), (181, 1, 48))
     result = tj.reconstruct(tj.Scan(p, g), method)
     rec = result.info["truncation"]
-    assert rec["field_of_view_radius"] == pytest.approx(42.0)  # panel edge at 47.5, axis at 5.5
-    assert rec["radius"] == pytest.approx(radius, rel=0.01)
+    assert mapping(rec)["field_of_view_radius"] == pytest.approx(
+        42.0
+    )  # panel edge at 47.5, axis at 5.5
+    assert mapping(rec)["radius"] == pytest.approx(radius, rel=0.01)
     x = np.arange(84) - 41.5
     r = np.hypot(x[:, None], x)
     assert np.mean(np.asarray(result.volume)[0, r < 32]) == pytest.approx(mu, rel=0.04)
@@ -180,12 +192,16 @@ def test_resumed_offset_slabs_keep_their_physical_field_and_repeated_exposures(t
         truth.append(0.1 * np.exp(-0.5 * ((xy - x) ** 2 + (xy[:, None] - y) ** 2) / sigma**2))
     counts = (1000 * np.exp(-np.stack(attenuation, axis=1))).astype(np.float32)
     frames = tj.Frames(counts, tj.ParallelGeometry(grid, det, angles), white_level=1000)
-    settings = {"config": FourierConfig(slices_per_batch=2), "checkpoint": tmp_path / "resume"}
-    result = tj.reconstruct(frames.corrected(), "fourier", **settings)
+    result = tj.reconstruct(
+        frames.corrected(),
+        "fourier",
+        config=FourierConfig(slices_per_batch=2),
+        checkpoint=tmp_path / "resume",
+    )
     output, info = result.volume, result.info
     for actual, expected in zip(output, truth, strict=True):
         assert np.linalg.norm(actual - expected) < 0.035 * np.linalg.norm(expected)
-    assert info["truncation"]["field_of_view_radius"] == pytest.approx(32.75)
+    assert mapping(info["truncation"])["field_of_view_radius"] == pytest.approx(32.75)
 
 
 def test_off_panel_axis_reports_the_disk_no_view_can_measure(tmp_path):
@@ -195,6 +211,7 @@ def test_off_panel_axis_reports_the_disk_no_view_can_measure(tmp_path):
     path = tmp_path / "gap.nxs"
     tj.save(path, tj.Scan(np.zeros((360, 1, 24), np.float32), geometry))
     record = tj.inspect(path)["loading"]
+    assert record is not None
     assert record["overlap_px"] == 0
     assert record["central_gap_px"] == pytest.approx(4)
     assert record["field_of_view_px"] == pytest.approx(52)
@@ -280,11 +297,13 @@ def test_detector_derived_grid_contains_every_rolled_panel_corner(tmp_path, roll
         (loaded.grid.nz, loaded.grid.vz, abs(z).max()),
     ]:
         assert target - 1e-10 <= n * pitch / 2 < target + pitch
-    assert report["loading"]["full_turn"]
+    assert required(report["loading"])["full_turn"]
     if roll == 90:
-        assert report["loading"]["field_of_view_px"] == pytest.approx(2 * abs(x).max() / 1.1)
+        assert required(report["loading"])["field_of_view_px"] == pytest.approx(
+            2 * abs(x).max() / 1.1
+        )
     else:
-        assert "overlap_px" not in report["loading"]  # the interval varies with height
+        assert "overlap_px" not in required(report["loading"])  # the interval varies with height
 
 
 @pytest.mark.parametrize("method", ["cgls", "sirt"])
@@ -319,8 +338,8 @@ def test_iterative_fit_uses_physical_line_integrals_at_the_far_edge(method, offs
     assert error < 0.05
     for direct_method in ("fbp", "fourier"):
         direct = tj.reconstruct(scan, direct_method).info["truncation"]
-        assert direct["field_of_view_radius"] == pytest.approx(24.75 if roll else 26.25)
-        assert direct["radius"] == pytest.approx(32, rel=0.01)
+        assert mapping(direct)["field_of_view_radius"] == pytest.approx(24.75 if roll else 26.25)
+        assert mapping(direct)["radius"] == pytest.approx(32, rel=0.01)
         for key in (
             "edge_ratio",
             "outside_fraction",
@@ -328,7 +347,7 @@ def test_iterative_fit_uses_physical_line_integrals_at_the_far_edge(method, offs
             "field_of_view_radius",
             "interior_shift",
         ):
-            assert rec.info["truncation"][key] == pytest.approx(direct[key])
+            assert mapping(rec.info["truncation"])[key] == pytest.approx(mapping(direct)[key])
 
 
 def test_near_edge_signal_on_a_contained_full_turn_needs_no_exterior():
@@ -343,7 +362,7 @@ def test_near_edge_signal_on_a_contained_full_turn_needs_no_exterior():
     cylinder = tj.reconstruct(scan, "cgls", config=CGLSConfig(iterations=5))
     zero = tj.reconstruct(scan, "cgls", config=CGLSConfig(iterations=5, exterior="zero"))
     assert data[..., -1].all()
-    assert cylinder.info["truncation"]["background_treatment"] == "none"
+    assert mapping(cylinder.info["truncation"])["background_treatment"] == "none"
     np.testing.assert_array_equal(cylinder.volume, zero.volume)
 
 
@@ -382,6 +401,6 @@ def test_full_turn_center_says_when_opposing_rays_disagree(tilt):
     scan = tj.Scan(data, tj.ParallelGeometry(grid, detector, angles))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        agreement = tj.align(scan, fit="center").info["diagnostics"]["agreement"]
+        agreement = mapping(tj.align(scan, fit="center").info["diagnostics"])["agreement"]
     told = any("half a turn apart agree poorly" in str(w.message) for w in caught)
     assert (agreement > 0.9 and not told) if tilt == 0 else (agreement < 0.5 and told)

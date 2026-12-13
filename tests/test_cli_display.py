@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from tests._checks import required
 from tomojax import progress
 
 pytestmark = pytest.mark.surface
@@ -158,10 +159,10 @@ def test_bar_off_a_terminal_prints_finished_tasks_and_warnings_only(capsys, monk
 
     def operation():
         with progress.task("solve", "sirt", 2, "iterations"):
-            progress.current_task.get().advance(1, {})
+            required(progress.current_task.get()).advance(1, {})
             progress.note("info", "not shown off a terminal")
             progress.note("warning", "shown")
-            progress.current_task.get().advance(2, {})
+            required(progress.current_task.get()).advance(2, {})
 
     assert run_command("reconstruct", "bar", operation) == 0
     lines = capsys.readouterr().err.splitlines()

@@ -9,6 +9,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 import tomojax as tj
 
 # check-public-imports: allow-private
@@ -69,12 +70,14 @@ def test_global_fits_publish_the_named_calibration_and_hold_local_poses(monkeypa
     result = tj.align(scan, fit=name)
     assert result.info["fit"] == [name]
     assert result.scan.projections is scan.projections
-    assert set(result.info["calibration"]) == {name}
+    assert set(mapping(result.info["calibration"])) == {name}
     assert result.scan.poses is None
     np.testing.assert_array_equal(result.poses, 0)
     expected = {"center": (1.45, -1.05) if cone else 1.45, "tilt": 0.5, "roll": 0.75}[name]
-    np.testing.assert_allclose(result.info["calibration"][name]["value"], expected, atol=2e-6)
-    assert result.info["calibration"][name]["change"] == correction
+    np.testing.assert_allclose(
+        mapping(result.info["calibration"])[name]["value"], expected, atol=2e-6
+    )
+    assert mapping(result.info["calibration"])[name]["change"] == correction
     if name != "center":
         assert result.scan.detector.center == scan.detector.center
 
@@ -84,7 +87,7 @@ def test_a_center_and_roll_fit_keeps_fourier_as_the_automatic_method(monkeypatch
     _fitter(monkeypatch, changes={"center": 1.25, "roll": 0.75})
     result = tj.align(scan, fit=("center", "roll"))
     automatic = tj.reconstruct(result.scan).info["automatic"]
-    assert automatic["method"] == "fourier" and automatic["status"] == "ok"
+    assert mapping(automatic)["method"] == "fourier" and mapping(automatic)["status"] == "ok"
 
 
 def test_screening_separate_cone_orbits_preserves_the_acquisition_clock(monkeypatch):
@@ -112,6 +115,7 @@ def test_default_fit_preserves_existing_rotations_and_uses_the_requested_grid(mo
     result = tj.align(scan, grid=grid)
     np.testing.assert_allclose(calls[0][1], stack_view_poses(scan.geometry, 60), atol=1e-7)
     assert calls[0][4]["fit"] == ("translations",) and calls[0][4]["keep_grid"]
+    assert result.image is not None
     assert result.scan.grid == grid and result.image.shape == (16, 18, 20)
     np.testing.assert_array_equal(result.poses[:, :3], scan.poses[:, :3])
     np.testing.assert_allclose(result.poses[:, 3:], previous[:, 3:] + correction[:, 3:], atol=1e-7)
@@ -158,7 +162,7 @@ def test_cli_fit_forwards_one_selection_and_saves_its_calibration(monkeypatch, t
         )
         == 0
     )
-    saved = tj.inspect(output)["record"]["provenance"]["resolved_config"]
+    saved = mapping(required(tj.inspect(output)["record"])["provenance"])["resolved_config"]
     assert saved["fit"] == ["translations", "tilt", "roll"]
     assert set(saved["alignment"]["fit"]) == {"tilt", "roll", "translations"}
     values = {name: entry["value"] for name, entry in saved["alignment"]["calibration"].items()}

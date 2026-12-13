@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from _common import counts, downsample, panel, phantom, relative_error, save, style
 import matplotlib.pyplot as plt
@@ -27,9 +28,7 @@ PHOTONS = 1e5
 TV_WEIGHT = 1e-4
 
 
-def simulate(
-    seed: int = 0, photons: float = PHOTONS
-) -> tuple[tj.Scan, np.ndarray, dict[str, object]]:
+def simulate(seed: int = 0, photons: float = PHOTONS) -> tuple[tj.Scan, np.ndarray, dict[str, Any]]:
     """Return the scan's line integrals, the truth on the reconstruction grid, and metadata."""
     truth, meta = phantom("porous_rock", TRUTH_N)
     fov = float(meta["fov_mm"])

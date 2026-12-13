@@ -1,7 +1,7 @@
 """All consumers of a load request use its selected measurements and acquisition state."""
 
 import inspect
-from typing import TypedDict
+from typing import Any
 
 import h5py
 import numpy as np
@@ -14,6 +14,7 @@ import tomojax as tj
 from tomojax._loading.loader import projection_frames
 from tomojax.io.dataset_paths import DATASET_PATHS
 
+from ._options import Calibration, GeometryOptions, LoadOptions
 from .test_esrf_readers import _edf, _edf_scan, _write_bliss_sequence
 from .test_psi_reader import _write_v73
 from .test_zeiss import _streams, write_ole
@@ -21,15 +22,6 @@ from .test_zeiss import _streams, write_ole
 pytestmark = pytest.mark.surface
 
 HDF = {"saved.nxs", "nxtomo", "nexus", "data_exchange"}
-
-
-class LoadOptions(TypedDict, total=False):
-    flats: float
-    darks: float
-    data_path: str | None
-    angles_path: str | None
-    image_key_path: str | None
-    detector: tj.Detector
 
 
 def write_scan(path, *, views=3, pixels=1):
@@ -59,7 +51,7 @@ def test_explicit_calibration_has_the_same_domain_in_every_storage_dtype(tmp_pat
     for dtype in (np.float32, np.uint16):
         path = tmp_path / "counts.nxs"
         counts_file(path, dtype)
-        options: LoadOptions = {"flats": 101.0, "darks": 1.0}
+        options: Calibration = {"flats": 101.0, "darks": 1.0}
         lazy, raw = projection_frames(path, **options)
         assert raw
         for scan in (
@@ -111,6 +103,7 @@ def test_saved_selections_control_eager_and_lazy_pixels_angles_and_views(
     ):
         np.testing.assert_array_equal(geometry.angles, expected_angles)
         np.testing.assert_array_equal(pixels[:], np.full((len(kept), 2, 4), 7 if data else 1))
+    assert scan.poses is not None
     np.testing.assert_allclose(scan.poses[:, 3], np.array([0.0, 0.2, 0.4])[kept])
 
 
@@ -251,13 +244,18 @@ def test_load_arguments_by_input_family(tmp_path, family):
     detector = tj.Detector(cols, rows, 0.4, 0.8, (0.01, -0.02))
     grid = tj.Grid(5, 4, 3, 0.2, 0.3, 0.4)
     geometry = tj.ParallelGeometry(grid, detector, angles)
-    fields = {
+    fields: Calibration = {
         "flats": np.full((rows, cols), 101.0),
         "darks": 1.0,
         "exposure_times": 2.0,
         "flat_exposure_times": 1.0,
     }
-    overrides = {"angles": angles, "detector": detector, "grid": grid, "apply_poses": False}
+    overrides: GeometryOptions = {
+        "angles": angles,
+        "detector": detector,
+        "grid": grid,
+        "apply_poses": False,
+    }
     selectors = {"data_path", "angles_path", "image_key_path"}
     covered = set(fields) | set(overrides) | selectors | {"geometry", "pixel_size", "path"}
     assert covered == set(inspect.signature(tj.load).parameters)
@@ -269,15 +267,17 @@ def test_load_arguments_by_input_family(tmp_path, family):
     if logged:
         for arg, value in fields.items():
             for load in (projection_frames, tj.load_frames, tj.load):
+                argument: dict[str, Any] = {arg: value}
                 with pytest.raises(ValueError, match=arg):
-                    load(path, **{arg: value})
+                    load(path, **argument)
         fields = {}
     expected = counts if logged else -np.log((counts - 1) / 200)
-    for options in (
+    variants: tuple[GeometryOptions, ...] = (
         overrides,
         {"angles": angles, "pixel_size": (0.4, 0.8), "grid": grid, "apply_poses": False},
         {"geometry": geometry, "apply_poses": False},
-    ):
+    )
+    for options in variants:
         scan = tj.load(path, **fields, **options)
         lazy, raw = projection_frames(path, **fields, **options)
         assert raw == (not logged)
@@ -300,8 +300,9 @@ def test_load_arguments_by_input_family(tmp_path, family):
             np.testing.assert_array_equal(tj.load_frames(path, data_path="/1.1").counts[:], counts)
         else:
             for load in (tj.load, tj.load_frames, projection_frames):
+                missing: dict[str, Any] = {name: "/entry/absent"}
                 with pytest.raises((ValueError, KeyError), match=name):
-                    load(path, **fields, **{name: "/entry/absent"})
+                    load(path, **fields, **missing)
 
 
 @pytest.mark.parametrize("selector", ["data_path", "image_key_path", "angles_path"])
@@ -311,8 +312,9 @@ def test_incompatible_dataset_names_the_selector(tmp_path, selector):
     with h5py.File(path, "a") as file:
         file["scalar"] = 1.0
     for load in (tj.load, tj.load_frames, projection_frames):
+        selection: dict[str, Any] = {selector: "/scalar"}
         with pytest.raises(ValueError, match=selector):
-            load(path, **{selector: "/scalar"})
+            load(path, **selection)
 
 
 def check_alternative_datasets(path, shape, fields, detector):

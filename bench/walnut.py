@@ -281,16 +281,20 @@ def _tomojax(
 
 def _geometry_summary(scan: tj.Scan) -> dict[str, Any]:
     """Each orbit's source and detector distances, and the largest recorded pose correction."""
+    segments = getattr(scan.geometry, "segments", (scan.geometry,))
+
+    def describe(segment: tj.geometry.ScanGeometry) -> dict:
+        beam = tj.geometry.beam_of(segment)
+        assert beam is not None
+        return {
+            "source_to_axis_mm": beam.source_to_axis,
+            "source_to_detector_mm": beam.source_to_detector,
+            "detector_center_mm": list(segment.detector.center),
+            "pixel_mm": [segment.detector.du, segment.detector.dv],
+        }
+
     return {
-        "geometry": [
-            {
-                "source_to_axis_mm": segment.beam.source_to_axis,
-                "source_to_detector_mm": segment.beam.source_to_detector,
-                "detector_center_mm": list(segment.detector.center),
-                "pixel_mm": [segment.detector.du, segment.detector.dv],
-            }
-            for segment in getattr(scan.geometry, "segments", (scan.geometry,))
-        ],
+        "geometry": [describe(segment) for segment in segments],
         "largest_pose_correction": None
         if scan.poses is None
         else {

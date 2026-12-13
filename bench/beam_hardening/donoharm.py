@@ -28,7 +28,7 @@ import methods
 import numpy as np
 
 WALNUT = Path("~/data/walnuts/Walnut1").expanduser()
-MONO = {
+MONO: dict[str, dict] = {
     "aps-32id": {
         "path": Path(
             "/home/tristan/PycharmProjects/tomocupy/tomocupy-stream/tests/data/test_data.h5"
@@ -77,6 +77,7 @@ def walnut(names: list[str], figures: Path | None = None) -> list[dict]:
     )
     del scan
     truth = bench_walnut.reference(WALNUT)
+    assert truth is not None
     metadata = {
         "kv": 40.0,
         "anode": "W",

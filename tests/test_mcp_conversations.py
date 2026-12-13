@@ -54,6 +54,7 @@ def conversation(directory, *, legacy):
                         "io.modelcontextprotocol/serverInfo": {**identity, "version": "VERSION"},
                     }
                 if item.get("type") == "image":
+                    assert isinstance(item["data"], str)
                     with Image.open(BytesIO(base64.b64decode(item["data"]))) as image:
                         # Compare every decoded pixel, independently of the PNG compressor.
                         item = {

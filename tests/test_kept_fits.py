@@ -3,14 +3,17 @@
 import os
 import subprocess
 import sys
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
+from tomojax.cli import products
 from tomojax.core import fit_store
 from tomojax.core.input_files import InputFiles
+from tomojax.core.projections import ProjectionSource
 from tomojax.corrections import RejectViews, Rings
 
 from . import test_worker_adapters
@@ -49,6 +52,7 @@ def test_native_rows_grow_and_upstream_fits_survive_downstream_changes(tmp_path,
     def read(*steps, rows):
         with fit_store.using(root):
             scan = tj.load_frames(path).corrected(*steps)
+        assert isinstance(scan.projections, ProjectionSource)
         return scan.projections.rows(*rows), [c.to_dict() for c in scan.corrections]
 
     sample, _ = read(Rings(), rows=(3, 5))
@@ -76,7 +80,9 @@ def test_fit_identity_survives_mounting_the_same_file_on_another_node(tmp_path):
     def observed(dev, inode):
         group = InputFiles()
         group.add(
-            path, path, stat=SimpleNamespace(st_dev=dev, st_ino=inode, st_size=512, st_mtime_ns=300)
+            path,
+            path,
+            stat=Mock(spec=os.stat_result, st_dev=dev, st_ino=inode, st_size=512, st_mtime_ns=300),
         )
         assert (dev, inode) in group.identities
         return root.acquisition([group]).key
@@ -245,7 +251,7 @@ def test_branch_memory_and_records_through_worker(worker, tmp_path):
             },
         )
     )["value"]["made"]
-    assert saved["devices"] and saved == tj.inspect(rows)["record"]["made"]
+    assert saved["devices"] and saved == required(tj.inspect(rows)["record"])["made"]
     trial = {**recon, "source": fitted, "slices": labels["extent"]}
     volume = tmp_path / "trial.nxs"
     result = output(worker("run", operation={**trial, "path": str(volume), "result": labels}))[
@@ -290,7 +296,7 @@ def test_branch_memory_and_records_through_worker(worker, tmp_path):
                 },
             )
         )
-        assert tj.inspect(dest)["record"]["made"] == reply["value"]["made"]
+        assert required(tj.inspect(dest)["record"])["made"] == reply["value"]["made"]
 
 
 def test_overview_reads_one_layout_per_declaration_and_no_detector_pixels(tmp_path, monkeypatch):
@@ -330,5 +336,6 @@ def test_overview_reads_one_layout_per_declaration_and_no_detector_pixels(tmp_pa
     angle_reads.clear()
     result = execute(op.Plan(branches), context).value
     assert reads_per_scan > 0 and len(angle_reads) == 2 * reads_per_scan
+    assert isinstance(result, products.BranchPlan)
     assert result.branches["one"] == result.branches["same"]
     assert result.branches["wider"] != result.branches["one"]

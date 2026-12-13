@@ -19,7 +19,7 @@ import json
 import logging
 from pathlib import Path
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from walnut import compare, load_orbits, load_scan, reference
@@ -27,6 +27,11 @@ from walnut import compare, load_orbits, load_scan, reference
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
 from tomojax.geometry.api import view_frames
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+type Fit = Literal["translations", "rotations", "tilt", "center", "roll"]
 
 
 def scan_pair(
@@ -157,7 +162,7 @@ def _figures(out: Path, volumes: dict[str, np.ndarray], summary: dict[str, Any])
 
 def _save(
     summary: dict[str, Any],
-    volumes: dict[str, np.ndarray | None],
+    volumes: Mapping[str, np.ndarray | None],
     poses: dict[str, np.ndarray],
     *,
     output: Path | None,
@@ -176,7 +181,7 @@ def _save(
             for plane, cut in _central(volume).items()
         }
         partial = slices.with_name(f"partial-{slices.name}")
-        np.savez_compressed(partial, **arrays, **poses)
+        np.savez_compressed(partial, allow_pickle=False, **arrays, **poses)
         partial.replace(slices)
 
 
@@ -187,7 +192,7 @@ def _central(volume: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def _timed_alignment(
-    original: tj.Scan, fit: tuple[str, ...]
+    original: tj.Scan, fit: tuple[Fit, ...]
 ) -> tuple[tj.Alignment, dict[str, Any]]:
     """Time one complete public alignment call."""
     start = time.perf_counter()
@@ -241,6 +246,7 @@ def main() -> None:
         },
     }
     truth = reference(args.walnut)
+    assert truth is not None
     volumes = {"reference": truth}
     poses = {
         "aligned_object_transforms": aligned_motion,
@@ -251,10 +257,18 @@ def main() -> None:
         _save(summary, volumes, poses, output=args.output, slices=args.slices)
 
     save()
-    options = {"iterations": args.iterations, "tv_weight": 0.0, "nonnegative": True}
     for name, scan in (("original", original), ("aligned", aligned), ("corrected", corrected)):
         start = time.perf_counter()
-        volumes[name] = np.asarray(tj.reconstruct(scan, "fista", devices=devices, **options).volume)
+        volumes[name] = np.asarray(
+            tj.reconstruct(
+                scan,
+                "fista",
+                devices=devices,
+                iterations=args.iterations,
+                tv_weight=0.0,
+                nonnegative=True,
+            ).volume
+        )
         summary[name] = {"seconds": time.perf_counter() - start, **compare(volumes[name], truth)}
         save()
     if args.figures is not None:

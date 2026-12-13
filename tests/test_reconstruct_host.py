@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 import tomojax.backends
 from tomojax.backends.host_stream import host_buffer, read_block, should_stream, write_block
@@ -76,7 +77,7 @@ def test_volume_larger_than_the_device_is_reconstructed_in_host_slabs(
         scan = replace(scan, projections=jax.device_put(scan.projections))
     devices = jax.local_devices()[:1]
     reference = tj.reconstruct(scan, "fbp", filter="hann", devices=devices)
-    assert reference.info["placement"]["strategy"] == "resident"
+    assert mapping(reference.info["placement"])["strategy"] == "resident"
     # The dispatch and the host module's own slab budget both see a tiny device.
     host = importlib.import_module("tomojax.recon.fbp_host")
     monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda *, device=None: 4096)
@@ -102,7 +103,7 @@ def test_the_default_reconstructs_a_posed_laminography_scan_whose_volume_is_on_t
     scan = tj.Scan(np.asarray(tj.project(geometry, volume)), geometry)
     scan = scan.with_poses(np.zeros((views, 6)))  # a loaded alignment result
     expected = tj.reconstruct(scan)
-    assert expected.method == "fbp" and expected.info["automatic"]["method"] == "fbp"
+    assert expected.method == "fbp" and mapping(expected.info["automatic"])["method"] == "fbp"
     host = importlib.import_module("tomojax.recon.fbp_host")
     monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda *, device=None: 4096)
     monkeypatch.setattr(host, "device_free_memory_bytes", lambda **kwargs: 4096)
@@ -155,7 +156,7 @@ def test_independent_axial_solvers_spill_above_half_available_host_memory(
     scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
     cfg = config_type(iterations=3, exterior="zero")
     reference = tj.reconstruct(scan, cfg.method, config=cfg, warm_start=False)
-    assert reference.info["placement"]["strategy"] == "resident"
+    assert mapping(reference.info["placement"])["strategy"] == "resident"
 
     monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda **_: 1)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

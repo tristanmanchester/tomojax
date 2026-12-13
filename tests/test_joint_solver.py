@@ -2,6 +2,7 @@
 
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -48,7 +49,7 @@ def test_initial_support_and_optional_tv_work(monkeypatch, weight, interpolation
             return linearize(level, c, x)
 
         monkeypatch.setattr(_solver._Level, "linearize", checked_initial)
-        gauge = rigid_gauge(nominal, [0.5] * 3 + [0.7, 0.9])
+        gauge = rigid_gauge(nominal, np.asarray([0.5] * 3 + [0.7, 0.9]))
         prior = MotionPrior(
             8,
             gauge,
@@ -92,7 +93,7 @@ def test_each_views_offset_and_ramp_are_eliminated_relative_to_the_level_the_vie
         ops = Operators(grid, detector, nominal, lever=2, native=(0.7, 0.7))
         prior = MotionPrior(
             12,
-            rigid_gauge(nominal, [0.5] * 3 + [0.7, 0.7]),
+            rigid_gauge(nominal, np.asarray([0.5] * 3 + [0.7, 0.7])),
             knot_spacing=(4,) * 5,
             delta=0.02,
             parameters=ops.parameters,
@@ -310,7 +311,7 @@ def test_held_pose_trial_equals_the_projected_objective(masked):
         ops = Operators(
             grid, detector, nominal, lever=2, native=(0.7, 0.9), interpolation="cubic", batch_size=4
         )
-        gauge = rigid_gauge(nominal, [0.5] * 3 + [0.7, 0.9])
+        gauge = rigid_gauge(nominal, np.asarray([0.5] * 3 + [0.7, 0.9]))
         prior = MotionPrior(
             6,
             gauge,
@@ -354,7 +355,7 @@ def test_refinement_stops_on_a_proposal_below_the_pose_tolerance(shift, moves):
         ops = Operators(grid, detector, nominal, lever=4, native=(0.7, 0.9), batch_size=4)
         prior = MotionPrior(
             12,
-            rigid_gauge(nominal, [0.25] * 3 + [0.7, 0.9]),
+            rigid_gauge(nominal, np.asarray([0.25] * 3 + [0.7, 0.9])),
             knot_spacing=(6,) * 5,
             delta=0.02,
             parameters=ops.parameters,
@@ -385,12 +386,14 @@ def test_refinement_stops_when_no_trial_lowers_a_proposal_below_the_rounding(pro
         expand=lambda v: np.reshape(v, (views, k)),
         innovation_solve=lambda damped, w, g: g,
     )
-    problem = object.__new__(_refine._Refinement)
+    problem: Any = object.__new__(_refine._Refinement)
     problem.prior, problem.anchor, problem.c0 = prior, np.zeros((views, k, k)), np.zeros(views * k)
     problem.weight = 1.0
     problem.value = lambda c: 1.0  # flat: no trial lowers it
     stats = (gp, np.broadcast_to(np.eye(k), (views, k, k)), None)
-    result = problem.step(np.zeros(views * k), stats, 1.0, 1.0)  # damping already raised
+    result = problem.step(
+        jnp.asarray(np.zeros(views * k)), stats, 1.0, 1.0
+    )  # damping already raised
     assert result == ("pose_steps_below_tolerance" if stops else "line_search_stalled")
 
 
@@ -429,7 +432,7 @@ def test_the_pedestal_costs_nothing_to_the_per_view_profile_and_is_held_by_the_s
         ops = Operators(grid, detector, nominal, lever=2, native=(1.0, 1.0))
         prior = MotionPrior(
             views,
-            rigid_gauge(nominal, [0.5] * 3 + [1.0, 1.0]),
+            rigid_gauge(nominal, np.asarray([0.5] * 3 + [1.0, 1.0])),
             knot_spacing=(4,) * 5,
             delta=0.02,
             parameters=ops.parameters,
@@ -482,7 +485,7 @@ def test_the_shared_terms_and_the_prior_scale_are_formed_one_view_batch_at_a_tim
         ops = Operators(grid, detector, nominal, lever=2, native=(1.0, 1.0), batch_size=4)
         prior = MotionPrior(
             views,
-            rigid_gauge(nominal, [0.5] * 3 + [1.0, 1.0]),
+            rigid_gauge(nominal, np.asarray([0.5] * 3 + [1.0, 1.0])),
             knot_spacing=(4,) * 5,
             delta=0.02,
             parameters=ops.parameters,
@@ -510,7 +513,7 @@ def test_the_levels_gradient_includes_the_shared_offset_and_ramp():
         ops = Operators(grid, detector, nominal, lever=2, native=(0.7, 0.7), interpolation="cubic")
         prior = MotionPrior(
             10,
-            rigid_gauge(nominal, [0.5] * 3 + [0.7, 0.7]),
+            rigid_gauge(nominal, np.asarray([0.5] * 3 + [0.7, 0.7])),
             knot_spacing=(4,) * 5,
             delta=0.02,
             parameters=ops.parameters,

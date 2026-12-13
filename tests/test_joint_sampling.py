@@ -10,6 +10,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping, number
 import tomojax as tj
 from tomojax.alignment import AlignConfig
 
@@ -40,6 +41,7 @@ def test_partial_blocks_average_their_finite_pixels():
     measured[2, 2:, 2:] = np.nan
     [(y, precision)], _, _ = _fit._read(measured, [2], views_per_batch=1)
     np.testing.assert_allclose(y[1, 0, 0], np.mean([17, 20, 21]))
+    assert precision is not None
     np.testing.assert_allclose(precision[1, 0, 0], 0.75)
     assert y[2, 1, 1] == 0 and precision[2, 1, 1] == 0
     np.testing.assert_array_equal(precision[2, :, 0], 1)
@@ -130,6 +132,7 @@ class _Recorded(np.ndarray):
     def __getitem__(self, key):
         views = key[0] if isinstance(key, tuple) else key
         if not (isinstance(views, slice) and views == slice(None)):  # a crop keeps every view
+            assert self.reads is not None
             self.reads.append(range(len(self))[views] if isinstance(views, slice) else "gather")
         return super().__getitem__(key)
 
@@ -361,6 +364,7 @@ def test_only_column_changes_shared_by_distant_rows_reduce_their_precision():
         _, full, _, _, _, _ = _fit._observations(
             y, [1], y.shape[1:], AlignConfig(), times, np.delete(np.arange(10), 4)
         )
+        assert full is not None
         return full[1].attenuation
 
     assert estimate() == pytest.approx(0, abs=1e-8)
@@ -381,9 +385,9 @@ def test_angularly_sampled_cone_fit_recovers_a_shared_horizontal_center_without_
     volume = np.exp(-((x - 2.8) ** 2 + (y - 4.1) ** 2 + (z - 2.3) ** 2) / 3.3).astype(np.float32)
     data = np.asarray(tj.project(measured, volume))
     result = tj.align(tj.Scan(data, geometry), fit="center", grid=grid, method="joint")
-    assert result.info["image_view_count"] < len(angles)
+    assert number(result.info["image_view_count"]) < len(angles)
     np.testing.assert_array_equal(result.poses, np.zeros((len(angles), 6)))
-    horizontal, _ = result.info["calibration"]["center"]["change"]
+    horizontal, _ = mapping(result.info["calibration"])["center"]["change"]
     assert horizontal == pytest.approx(0.25 / detector.du, abs=0.01)
 
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
+import ml_dtypes
 import numpy as np
 import pytest
 
+from tests._checks import number
 from tomojax import InvalidParameter, recon
 from tomojax.geometry import Detector, Grid, LaminographyGeometry, ParallelGeometry
 from tomojax.recon import FISTAConfig, SPDHGConfig, fista, spdhg
@@ -122,7 +124,7 @@ def test_spdhg_accepts_real_zero_weight_masks(dtype, device):
 
 
 @pytest.mark.parametrize(
-    "dtype", [jnp.float4_e2m1fn, jnp.float6_e2m3fn, jnp.float8_e4m3fn, jnp.float8_e5m2]
+    "dtype", [jnp.float4_e2m1fn, ml_dtypes.float6_e2m3fn, jnp.float8_e4m3fn, jnp.float8_e5m2]
 )
 def test_spdhg_rejects_extended_host_weight_formats_cleanly(dtype):
     grid, detector, geometry, data = _problem()
@@ -148,14 +150,10 @@ def test_zero_iteration_budget_keeps_initial_volume_and_logs_nothing(solver):
         config = FISTAConfig(iterations=0, tv_weight=0, lipschitz=10, tolerance=0)
     else:
         config = SPDHGConfig(iterations=0, tv_weight=0, tau=0.1, sigma_data=0.1, log_every=0)
-    volume, info = (fista if solver == "fista" else spdhg)(
-        geometry,
-        grid,
-        detector,
-        data,
-        init_x=initial,
-        config=config,
-    )
+    if isinstance(config, FISTAConfig):
+        volume, info = fista(geometry, grid, detector, data, init_x=initial, config=config)
+    else:
+        volume, info = spdhg(geometry, grid, detector, data, init_x=initial, config=config)
     np.testing.assert_array_equal(volume, initial)
     assert info["loss"] == []
 
@@ -179,8 +177,10 @@ def test_fista_auto_step_is_finite_for_zero_operator(warm_start):
         ),
     )
     np.testing.assert_array_equal(volume, np.zeros_like(initial))
-    np.testing.assert_allclose(info["loss"], np.full(3, 0.5 * np.sum(data**2)), rtol=2e-6)
-    assert np.isfinite(info["lipschitz"]) and info["lipschitz"] > 0
+    np.testing.assert_allclose(
+        np.asarray(info["loss"]), np.full(3, 0.5 * np.sum(data**2)), rtol=2e-6
+    )
+    assert np.isfinite(np.asarray(info["lipschitz"])) and number(info["lipschitz"]) > 0
 
 
 @pytest.mark.parametrize(

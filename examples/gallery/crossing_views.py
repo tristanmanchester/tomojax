@@ -213,7 +213,7 @@ def main() -> None:
     args = parser.parse_args()
 
     scan, noisy, true_poses, angles, affected = simulate_crossing(args.size, args.nz)
-    report = disturbed_views(scan.projections, scan.geometry)
+    report = disturbed_views(np.asarray(scan.projections), scan.geometry)
     ranges = tuple(map(tuple, report["ranges"]))
 
     base = AlignConfig(levels=(2, 1), iterations=6, image_iterations=12, refine_iterations=3)
@@ -235,8 +235,10 @@ def main() -> None:
 
     mid = args.nz // 2
     recon_all = np.asarray(tj.reconstruct(all_fit.scan, "cgls", iterations=15).volume)[mid]
+    fit_views = ex_fit.info["fit_views"]
+    assert isinstance(fit_views, list | tuple | np.ndarray)
     recon_ex = np.asarray(
-        tj.reconstruct(ex_fit.scan.selected(ex_fit.info["fit_views"]), "cgls", iterations=15).volume
+        tj.reconstruct(ex_fit.scan.selected(fit_views), "cgls", iterations=15).volume
     )[mid]
     recon_true = np.asarray(
         tj.reconstruct(
@@ -249,7 +251,7 @@ def main() -> None:
         np.asarray(scan.projections),
         angles,
         affected,
-        report,
+        dict(report),
         (dx_all, dx_ex),
         (recon_all, recon_ex),
         vmax,

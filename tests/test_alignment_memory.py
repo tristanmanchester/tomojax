@@ -9,6 +9,7 @@ of 0.47 GiB at 1441 views and 1.29 GiB at 4000 that the plan had counted as volu
 """
 
 import jax
+import jax.core
 import numpy as np
 import pytest
 

@@ -64,6 +64,7 @@ class HostFista:
         self.plan, self.xp = problem.plan, problem.engine.xp
         grid = self.plan.grid
         shape = (grid.nz, grid.ny, grid.nx)
+        assert isinstance(problem.data, np.ndarray)
         x = validate_host_arrays(problem.data, out, shape, "fista_tv", copies=3)
         directory = scratch_directory(x)
         arrays = [x, host_volume(shape, directory), host_volume(shape, directory)]

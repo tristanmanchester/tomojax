@@ -40,7 +40,9 @@ def test_compiled_masked_mad_matches_independent_medians_for_dynamic_masks(scale
     for mask in masks:
         actual = compiled(values, mask=mask)
         np.testing.assert_allclose(actual, _reference(values, mask), rtol=1e-6)
-    batched = jax.jit(jax.vmap(lambda mask: robust_residual_scale(values, mask=mask)))(masks)
+    batched = jax.jit(jax.vmap(lambda mask: robust_residual_scale(jnp.asarray(values), mask=mask)))(
+        masks
+    )
     expected = [_reference(values, mask) for mask in masks]
     np.testing.assert_allclose(batched, expected, rtol=1e-6)
 

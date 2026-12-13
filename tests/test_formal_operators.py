@@ -48,7 +48,7 @@ def test_opposed_ray_geometry():
 
     g = ParallelGeometry(grid, det, angles)
     axis = Rings(g).mirror_axis
-    assert axis == 3.5
+    assert axis is not None and axis == 3.5
     for i in range(6):
         a, b = line(g, i, 1)
         c, d = line(g, i + 6, int(2 * axis - 1))

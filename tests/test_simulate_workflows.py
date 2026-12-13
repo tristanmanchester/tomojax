@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import required
 from tomojax.datasets import (
     SimConfig,
     SimulationArtifacts,
@@ -220,7 +221,7 @@ def test_true_poses_reproduce_the_simulated_projections(tmp_path, geometry, suff
     assert (np.std(poses[:, 3:5], axis=0) > 0.1).all()
 
     nominal = tj.project(loaded.scan.geometry, loaded.phantom)
-    assert np.linalg.norm(nominal - loaded.scan.projections) > 0.5
+    assert np.linalg.norm(nominal - np.asarray(loaded.scan.projections)) > 0.5
     expected = tj.project(loaded.scan.with_poses(poses).geometry, loaded.phantom)
     np.testing.assert_allclose(loaded.scan.projections, expected, rtol=1e-5, atol=1e-5)
 
@@ -240,7 +241,7 @@ def test_selected_views_keep_their_own_true_poses(tmp_path):
     tj.save(path, selected)
     loaded = tj.load_simulation(path)
     assert sim.true_poses is not None
-    np.testing.assert_allclose(loaded.true_poses, sim.true_poses[kept], atol=1e-6)
+    np.testing.assert_allclose(required(loaded.true_poses), sim.true_poses[kept], atol=1e-6)
     expected = tj.project(loaded.scan.with_poses(loaded.true_poses).geometry, loaded.phantom)
     np.testing.assert_allclose(loaded.scan.projections, expected, rtol=1e-5, atol=1e-5)
 

@@ -85,6 +85,7 @@ def test_fourier_groups_repeated_exposures_at_the_same_precision_in_both_encodin
     poses[:, 2] = delta
     data = np.random.default_rng(21).normal(size=(len(angles), 3, 15)).astype(np.float32)
     direct = tj.Scan(data, tj.ParallelGeometry(grid, panel, angles))
+    assert isinstance(direct.geometry, tj.ParallelGeometry)
     fitted = tj.Scan(data, replace(direct.geometry, angles=angles - delta)).with_poses(poses)
     config = FourierConfig(backend="numpy", exterior="zero")
     expected = tj.reconstruct(direct, "fourier", config=config)

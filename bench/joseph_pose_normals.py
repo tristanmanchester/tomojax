@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import gc
 from pathlib import Path
+from typing import Literal
 
 from compare_projectors import make_case
 from compare_reconstructions import environment, write_result
@@ -22,7 +23,9 @@ from pose_recovery import poses_jax
 from tomojax.forward import joseph_pose_normal_equations, project_joseph
 
 
-def run_case(size: int, views: int, kind: str, interpolation: str, repeats: int) -> dict:
+def run_case(
+    size: int, views: int, kind: str, interpolation: Literal["linear", "cubic"], repeats: int
+) -> dict:
     """Compare all output blocks and an independent JAX directional computation."""
     case = make_case(size, views, kind)
     g, d = case.grid, case.detector

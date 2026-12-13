@@ -31,6 +31,8 @@ def check_last(path: Path, recon: tj.Reconstruction, axis: str) -> None:
     last = recon.volume[-1] if axis == "z" else recon.volume[:, :, -1]
     # Read the reference by offsets; touching a strided memmap here would measure the oracle.
     expected = []
+    assert isinstance(recon.volume, np.memmap)
+    assert recon.volume.filename is not None
     with Path(recon.volume.filename).open("rb") as stream:
         for y, x in [(0, 0), (1, 17), (last.shape[0] - 1, last.shape[1] - 1)]:
             i = (recon.volume.shape[0] - 1, y, x) if axis == "z" else (y, x, 1023)
@@ -39,7 +41,7 @@ def check_last(path: Path, recon: tj.Reconstruction, axis: str) -> None:
     if path.suffix == ".zarr":
         import zarr
 
-        actual = zarr.open_group(path, mode="r")["0"][-1]
+        actual = np.asarray(zarr.open_array(store=path, path="0", mode="r")[-1])
     elif path.suffix == ".h5":
         import h5py
 

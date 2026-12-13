@@ -302,7 +302,7 @@ class FISTAConfig:
     tolerance: float | None = None
     patience: int = 0
     power_iterations: int = 3
-    support: jnp.ndarray | None = None
+    support: jnp.ndarray | np.ndarray | None = None
     lower_bound: float | None = None
     upper_bound: float | None = None
     backend: ProjectorBackend = "auto"
@@ -330,7 +330,7 @@ def _prepare_fista_runtime(
     detector: Detector,
     projections: jnp.ndarray | np.ndarray,
     *,
-    init_x: jnp.ndarray | None,
+    init_x: jnp.ndarray | np.ndarray | None,
     config: FISTAConfig | None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     metric: TVMetric | None = None,
@@ -724,7 +724,7 @@ def fista(
     detector: Detector,
     projections: jnp.ndarray | np.ndarray,
     *,
-    init_x: jnp.ndarray | None = None,
+    init_x: jnp.ndarray | np.ndarray | None = None,
     config: FISTAConfig | None = None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
     out: np.ndarray | None = None,

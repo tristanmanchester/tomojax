@@ -14,7 +14,9 @@ import pytest
 def renderer():
     path = Path(__file__).resolve().parents[1] / "bench/phantoms/gvxr_transmission.py"
     spec = importlib.util.spec_from_file_location("gvxr_transmission_test", path)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 

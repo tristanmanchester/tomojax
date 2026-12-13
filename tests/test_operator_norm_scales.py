@@ -4,6 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import number
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 from tomojax.recon import FISTAConfig, fista
 
@@ -29,7 +30,7 @@ def test_auto_step_fista_recovers_same_one_voxel_image_in_any_length_units(scale
         ),
     )
     np.testing.assert_allclose(actual, 3.0, rtol=3e-6)
-    np.testing.assert_allclose(info["lipschitz"], scale**2, rtol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["lipschitz"]), scale**2, rtol=3e-6)
 
 
 @pytest.mark.numerical
@@ -47,8 +48,8 @@ def test_spdhg_auto_steps_use_the_physical_data_norm_without_floors(scale):
         config=SPDHGConfig(iterations=0, tv_weight=0.1, backend="jax"),
     )
     # One axis-aligned voxel has exact Schur bound A=[scale]; Lref=scale.
-    np.testing.assert_allclose(info["A_norm"], scale, rtol=3e-6)
-    np.testing.assert_allclose(info["sigma_data"], 0.99, rtol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["A_norm"]), scale, rtol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["sigma_data"]), 0.99, rtol=3e-6)
 
 
 @pytest.mark.numerical
@@ -68,7 +69,7 @@ def test_spdhg_uses_exact_active_gradient_norm_and_keeps_explicit_steps(shape, t
     )
     edges = difference_matrices(shape).reshape(-1, np.prod(shape))
     expected_norm = np.linalg.norm(edges, 2) if tv_weight else 0
-    np.testing.assert_allclose(info["grad_norm"], expected_norm, rtol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["grad_norm"]), expected_norm, rtol=3e-6)
     # Overriding both data steps must preserve the independent automatic TV step.
     _, automatic = spdhg(
         geometry,
@@ -77,7 +78,9 @@ def test_spdhg_uses_exact_active_gradient_norm_and_keeps_explicit_steps(shape, t
         jnp.zeros((1, 2, 3)),
         config=SPDHGConfig(iterations=0, tv_weight=tv_weight),
     )
-    np.testing.assert_allclose(info["sigma_tv"], automatic["sigma_tv"], rtol=3e-6)
+    np.testing.assert_allclose(
+        np.asarray(info["sigma_tv"]), np.asarray(automatic["sigma_tv"]), rtol=3e-6
+    )
     assert info["tau"] == 0.2
     assert info["sigma_data"] == 0.3
     assert info["A_norm"] == (automatic["A_norm"] if tv_weight else None)
@@ -102,5 +105,5 @@ def test_spdhg_zero_combined_operator_has_defined_auto_steps_and_retains_start(t
     assert info["A_norm"] == 0
     assert info["grad_norm"] == 0
     for name in ["tau", "sigma_data"]:
-        assert np.isfinite(info[name]) and info[name] > 0
-    assert np.isfinite(info["sigma_tv"]) and info["sigma_tv"] >= 0
+        assert np.isfinite(number(info[name])) and number(info[name]) > 0
+    assert np.isfinite(np.asarray(info["sigma_tv"])) and number(info["sigma_tv"]) >= 0

@@ -129,6 +129,7 @@ def prepare(path: Path, *, binning: int, every: int, center_px: float | None) ->
         det.dv,
         vol_center=(0.0, 0.0, det.center[1]),
     )
+    assert isinstance(scan.geometry, tj.ParallelGeometry)
     return replace(scan, geometry=replace(scan.geometry, grid=grid))
 
 

@@ -21,6 +21,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import time
+from typing import Any
 
 import numpy as np
 
@@ -35,7 +36,7 @@ FILTER, TV_WEIGHT, ITERATIONS = "hann", 3e-6, 200
 ZOOM = 276  # voxels on a side of the balance close-up (~11.2 mm)
 
 
-def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, object]]:
+def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """Simulate the scan, reconstruct it both ways and measure the errors."""
     meshes = _watch.case_meshes(args.blender)
     z = _watch.levels(meshes)["balance"]
@@ -98,7 +99,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, np.ndarray], dict[str, obje
     return slices, metrics
 
 
-def plot(slices: dict[str, np.ndarray], metrics: dict[str, object], path: Path) -> None:
+def plot(slices: dict[str, np.ndarray], metrics: dict[str, Any], path: Path) -> None:
     """Truth, FBP and FISTA-TV, full and close up, on one gray scale."""
     panel, gap, margin, top = 560, 30, 30, 158
     card = Card(3 * panel + 2 * gap + 2 * margin, top + 2 * panel + 100)

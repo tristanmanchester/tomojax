@@ -2,12 +2,13 @@
 
 from dataclasses import replace
 from itertools import combinations, pairwise, product
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 import z3 as z
 
+import tomojax as tj
 from tomojax.recon import _cone_slabs as slabs  # check-public-imports: allow-private
 
 from .formal_z3 import prove
@@ -130,7 +131,7 @@ def check_sweep(plan):
     def sink(k, accumulators, sources):
         result[k] = accumulators[0].item()
 
-    sweep = slabs.Sweep(plan, RowEngine(), np.zeros((1, 25)), 1)
+    sweep = slabs.Sweep(plan, Mock(wraps=RowEngine(), xp=np), np.zeros((1, 25)), 1)
     sweep.run(np.array([0]), source=lambda k: (x[k],), finish=finish, sink=sink)
     assert np.array_equal(seen, y > 0)
     assert np.array_equal(result, matrix.T @ (y + np.arange(len(y))))
@@ -138,8 +139,10 @@ def check_sweep(plan):
 
 def make_plan(monkeypatch, windows, common):
     monkeypatch.setattr(slabs, "slab_windows", lambda *_: list(windows))
-    grid = SimpleNamespace(nx=1, ny=1, nz=len(windows))
-    return slabs.plan_slabs(None, None, grid, SimpleNamespace(nv=4, nu=1), 1, common_height=common)
+    grid = tj.Grid(1, 1, len(windows), 1, 1, 1)
+    return slabs.plan_slabs(
+        np.empty(0), np.empty(0), grid, tj.Detector(1, 4, 1, 1), 1, common_height=common
+    )
 
 
 @pytest.mark.parametrize("common", [False, True])

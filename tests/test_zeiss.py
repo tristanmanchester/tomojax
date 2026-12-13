@@ -8,9 +8,12 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import required
 import tomojax as tj
-from tomojax.geometry import stack_view_poses
+from tomojax.geometry import ConeGeometry, ConeSegments, stack_view_poses
 from tomojax.io.api import format_inspection_report
+
+from ._options import LoadOptions
 
 
 def _regular_sectors(regular, entries, ids, start, fat):
@@ -38,7 +41,7 @@ def write_ole(path, streams):
         names.update("/".join(parts[:i]) for i in range(1, len(parts) + 1))
     paths = ["", *sorted(names - {""}, key=lambda p: (p.count("/"), p))]
     ids = {p: i for i, p in enumerate(paths)}
-    entries = [
+    entries: list[dict] = [
         dict(
             name=p.rsplit("/", 1)[-1],
             left=free,
@@ -93,7 +96,7 @@ def write_ole(path, streams):
     fat[mini_at], fat[fat_at] = end, fat_sector
     directory = bytearray()
     for e in entries:
-        name = (e["name"] + "\0").encode("utf-16le")
+        name = (str(e["name"]) + "\0").encode("utf-16le")
         directory.extend(
             struct.pack(
                 "<64sHBBIII16sIQQIII",
@@ -162,7 +165,7 @@ def _check_missing_zeiss_inputs(path, streams, frames, counts):
             with pytest.raises(ValueError, match="geometry="):
                 tj.load_frames(path, darks=0)
         else:  # the middle center, said; and pixel units only without the pixel size
-            meta = tj.load_frames(path, darks=0).source.geometry_metadata
+            meta = required(tj.load_frames(path, darks=0).source).geometry_metadata
             assert meta["detector_center_status"] == "not_recorded"
             assert (meta.get("length_unit") == "pixel") == (key == "ImageInfo/pixelsize")
         # geometry= replaces whatever shifts the file still records, and says so.
@@ -210,6 +213,7 @@ def test_zeiss_content_geometry_and_raw_calibration(tmp_path, declared_count):
     streams = _streams(counts, reference, declared_count)
     write_ole(path, streams)
     frames = tj.load_frames(path, darks=0)
+    assert frames.source is not None
     assert frames.source.geometry_metadata["zeiss"]["declared_view_count"] == declared_count
     assert not isinstance(frames.counts, np.ndarray)
     # Detector u runs against the stored columns, and a view's angle is 180 degrees
@@ -226,11 +230,13 @@ def test_zeiss_content_geometry_and_raw_calibration(tmp_path, declared_count):
     assert scan.detector.du == pytest.approx(0.015)
     # The view's center is -pitch x (x-shift + CenterShift) along u: -0.015 x (0.25 + 0.125).
     np.testing.assert_allclose(scan.detector.center, [-0.005625, -0.0075])
+    assert isinstance(scan.geometry, ConeGeometry)
     assert scan.geometry.beam.source_to_axis == 40
     assert scan.geometry.beam.source_to_detector == 60
     streams["alignment/x-shifts"] = np.array([0.25, 0.5, -0.25], "<f4").tobytes()
     write_ole(path, streams)
     geometry = tj.load_frames(path, darks=0).geometry
+    assert isinstance(geometry, ConeSegments)
     assert geometry.trajectory_lengths == (3,)
     segments = geometry.segments
     np.testing.assert_allclose(
@@ -268,6 +274,7 @@ def test_zeiss_beam_hardening_settings_come_from_the_scan_and_its_reconstruction
     write_ole(tmp_path / "scan_recon.txm", recon)
     geometry = tj.ParallelGeometry(tj.Grid(2, 2, 2, 1, 1, 1), tj.Detector(2, 2, 1, 1), [0.0])
     frames = tj.load_frames(tmp_path / "scan.txrm", darks=0, flats=1.0, geometry=geometry)
+    assert frames.source is not None
     hardening = frames.source.geometry_metadata["beam_hardening"]
     assert hardening == {"vendor": "zeiss", "kv": 140.0, "filter": "HE2", "constant": 0.05}
 
@@ -482,6 +489,7 @@ def test_zeiss_vendor_shifts_follow_the_poses_switch(tmp_path, cone):
     write_ole(path, streams)
     for poses in (True, False):
         scan = tj.load(path, darks=0, apply_poses=poses)
+        assert scan.source is not None
         vendor = scan.source.geometry_metadata["vendor_corrections"]
         assert vendor["source"] == "zeiss" and vendor["applied"] is poses
         assert set(vendor["fields"]) == {
@@ -512,6 +520,7 @@ def test_a_cone_scan_without_a_center_shift_loads_with_the_middle_as_its_center(
     del streams["AutoRecon/CenterShift"]
     write_ole(tmp_path / "without.txrm", streams)
     scan = tj.load(tmp_path / "without.txrm", darks=0)
+    assert scan.source is not None
     meta = scan.source.geometry_metadata
     assert meta["detector_center_status"] == "not_recorded"
     assert meta["zeiss"]["center_shift_pixels"] is None
@@ -552,7 +561,7 @@ def test_a_dark_the_instrument_removed_is_declared_by_the_file(tmp_path, flag):
     np.testing.assert_array_equal(scan.held().projections, zero.held().projections)
     (fields,) = [c for c in scan.corrections if c.name == "flat_dark"]
     assert fields.settings["darks"] == 0
-    assert "AcquisitionSettings/CameraStaticBackground" in fields.settings["dark_removed_by"]
+    assert "AcquisitionSettings/CameraStaticBackground" in str(fields.settings["dark_removed_by"])
     (given,) = [c for c in tj.load(path, darks=100).corrections if c.name == "flat_dark"]
     assert "dark_removed_by" not in given.settings and given.settings["darks"] == 1
 
@@ -601,7 +610,7 @@ def test_reconstructing_in_slabs_reports_the_same_counts_above_the_linear_range(
     ).tobytes()
     write_ole(tmp_path / "scan.txrm", streams)
     part = tj.reconstruct(tj.load_frames(tmp_path / "scan.txrm", darks=0).corrected(), "fbp")
-    (fields,) = [c for c in part.scan.corrections if c.name == "flat_dark"]
+    (fields,) = [c for c in required(part.scan).corrections if c.name == "flat_dark"]
     assert fields.settings["linear_limit"] == 700
     assert fields.found["counts_above_linear_limit"] == pytest.approx(87 / 288)
     assert fields.found["linear_limit_line_integral"] == pytest.approx(-np.log(700 / 2500))
@@ -618,10 +627,12 @@ def test_an_interrupted_scan_loads_its_stored_views_with_their_shifts(tmp_path):
     streams["alignment/y-shifts"] = np.r_[[-0.5] * 3, np.zeros(7)].astype("<f4").tobytes()
     write_ole(tmp_path / "scan.txrm", streams)
     frames = tj.load_frames(tmp_path / "scan.txrm", darks=0)
+    assert frames.source is not None
     zeiss = frames.source.geometry_metadata["zeiss"]
     assert (zeiss["declared_view_count"], zeiss["stored_view_count"]) == (10, 3)
     assert frames.views == 3
     np.testing.assert_array_equal(frames.geometry.angles, [180, 90, 0])
+    assert isinstance(frames.geometry, ConeSegments)
     centers = [s.detector.center for s in frames.geometry.segments]  # pitch 0.015, shift 0.125
     np.testing.assert_allclose([c[0] for c in centers], [-0.005625, -0.009375, 0.001875])
     # A shift table of any other length is not the planned one: say what the file holds.
@@ -639,6 +650,7 @@ def test_the_grid_derived_from_the_detector_follows_binning(tmp_path):
     write_ole(tmp_path / "scan.txrm", _streams(counts, np.full((8, 12), 2500, "<f4")))
     frames = tj.load_frames(tmp_path / "scan.txrm", darks=0)
     assert frames.geometry.grid == tj.Grid(12, 12, 8, 0.01, 0.01, 0.01)  # as before
+    assert frames.source is not None
     meta = frames.source.geometry_metadata
     assert meta["grid_status"] == "derived" and meta["voxel_size"] == pytest.approx([0.01] * 3)
     binned = frames.corrected(binning=4)
@@ -691,7 +703,7 @@ def test_detector_override_preserves_saved_rays_and_poses(tmp_path, shifted_zeis
     tj.save(path, before)
     after = tj.load(path, detector=before.detector)
     np.testing.assert_array_equal(after.held().projections, before.held().projections)
-    np.testing.assert_allclose(after.poses, before.poses, atol=1e-7)
+    np.testing.assert_allclose(required(after.poses), required(before.poses), atol=1e-7)
     assert after.grid == before.grid
     for i in range(len(before.angles)):
         np.testing.assert_allclose(after.geometry.pose_matrix(i), before.geometry.pose_matrix(i))
@@ -704,8 +716,10 @@ def test_detector_override_preserves_saved_rays_and_poses(tmp_path, shifted_zeis
     edited = replace(before.detector, du=0.04, dv=0.03, center=(0.03, -0.02))
     moved = tj.load(path, detector=edited)
     assert moved.detector == edited
-    np.testing.assert_allclose(moved.poses, before.poses, atol=1e-7)
+    np.testing.assert_allclose(required(moved.poses), required(before.poses), atol=1e-7)
     if cone:
+        assert isinstance(before.geometry, ConeSegments)
+        assert isinstance(moved.geometry, ConeSegments)
         for original, new in zip(before.geometry.segments, moved.geometry.segments, strict=True):
             expected = np.subtract(original.detector.center, before.detector.center) + edited.center
             np.testing.assert_allclose(new.detector.center, expected)
@@ -718,13 +732,14 @@ def test_fitted_zeiss_scan_reconstructs_after_reloading(tmp_path, shifted_zeiss)
     scan = shifted_zeiss(False)
     result = tj.align(scan, fit="translations", iterations=2, image_iterations=3)
     fitted = result.scan
+    assert fitted.poses is not None
     assert not np.allclose(fitted.poses, scan.poses)
     expected = np.asarray(tj.reconstruct(fitted, "cgls", iterations=3).volume)
     path = tmp_path / "fit.nxs"
     tj.save(path, result)
-    for overrides in ({}, {"detector": fitted.detector}):
+    for overrides in (LoadOptions(), LoadOptions(detector=fitted.detector)):
         loaded = tj.load(path, **overrides)
-        np.testing.assert_allclose(loaded.poses, fitted.poses, atol=1e-7)
+        np.testing.assert_allclose(required(loaded.poses), required(fitted.poses), atol=1e-7)
         actual = tj.reconstruct(loaded, "cgls", iterations=3).volume
         np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-5)
 
@@ -738,6 +753,7 @@ def test_saved_vendor_shifts_describe_the_original_acquisition(tmp_path, shifted
     restored = tj.load(path, detector=before.detector)
     assert restored.detector == before.detector
     if cone:
+        assert isinstance(restored.geometry, ConeSegments)
         assert [s.detector for s in restored.geometry.segments] == [
             s.detector for s in before.geometry.segments
         ]
@@ -752,6 +768,7 @@ def test_saved_vendor_shifts_describe_the_original_acquisition(tmp_path, shifted
     again = tj.load(selected, detector=nominal.detector)
     assert again.poses is None and again.detector.center == (0.0, 0.0)
     # Positions still index the original three views, in unbinned detector pixels.
+    assert again.source is not None
     np.testing.assert_array_equal(
         again.source.geometry_metadata["zeiss"]["detector_view_offsets_pixels"],
         [[-0.25, -0.5], [-0.5, -0.5], [0.25, -0.5]],
@@ -782,6 +799,7 @@ def test_legacy_vendor_tables_remain_acquisition_history(tmp_path, shifted_zeiss
         np.testing.assert_array_equal(
             loaded.geometry.pose_matrix(i), before.geometry.pose_matrix(i)
         )
+    assert loaded.source is not None
     zeiss = loaded.source.geometry_metadata["zeiss"]
     if applied:
         np.testing.assert_array_equal(zeiss["detector_view_offsets_pixels"], original)

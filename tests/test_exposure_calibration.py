@@ -1,5 +1,7 @@
 """Integrated counts with unequal exposures share one count-rate illumination model."""
 
+from typing import TypedDict
+
 import numpy as np
 
 import tomojax as tj
@@ -16,7 +18,19 @@ def test_exposure_dark_and_temporal_interpolation_match_physical_counts():
     view_times, at = np.array([2.0, 5.0, 3.0]), np.array([0.0, 4.0, 10.0])
     truth = np.array([0.2, 0.5, 0.8])[:, None, None] + np.zeros((3, 4, 6))
     counts = dark + view_times[:, None, None] * rate * (1 + at[:, None, None] / 10) * np.exp(-truth)
-    settings = dict(
+
+    class Settings(TypedDict):
+        flats: np.ndarray
+        flat_positions: np.ndarray
+        darks: np.ndarray
+        white_level: None
+        view_positions: np.ndarray
+        exposure_times: np.ndarray
+        flat_exposure_times: np.ndarray
+        steps: tuple[()]
+        epsilon: float
+
+    settings = Settings(
         flats=flats,
         flat_positions=positions,
         darks=dark[None],

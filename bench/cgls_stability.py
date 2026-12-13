@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from compare_reconstructions import environment
 import jax
@@ -32,7 +32,7 @@ def problem() -> tuple[Grid, Detector, LaminographyGeometry, np.ndarray]:
     return grid, detector, geometry, matrix
 
 
-def run(backends: list[str], seeds: int) -> list[dict[str, Any]]:
+def run(backends: list[Literal["jax", "cuda"]], seeds: int) -> list[dict[str, Any]]:
     """Retain every signed-data solve, including breakdowns and tolerance misses."""
     grid, detector, geometry, matrix = problem()
     records = []

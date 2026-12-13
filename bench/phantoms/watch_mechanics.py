@@ -102,7 +102,7 @@ def pair(a: str, b: str, first: str, second: str, n: int, m: int, z: tuple[float
     """Place a follower on the driven flank and propagate the signed speed ratio."""
     delta = AXES[second] - AXES[first]
     angle = atan2(delta[1], delta[0])
-    module = 2 * np.linalg.norm(delta) / (n + m)
+    module = float(2 * np.linalg.norm(delta) / (n + m))
     if a not in GEARS:
         GEARS[a] = Gear(first, n, module, z, angle)
     driver = GEARS[a]
@@ -153,11 +153,11 @@ class Indexer:
         offset = AXES[self.name + " drive"] - AXES[self.name]
         return atan2(offset[1], offset[0])
 
-    def pin_angle(self, time: float) -> float:
+    def pin_angle(self, time: float | np.ndarray) -> float | np.ndarray:
         """Azimuth of the crank pin about its own shaft."""
         return self.axis + (0 if self.inside else pi) + tau * (START + time) / 86400
 
-    def advance(self, time: float) -> float:
+    def advance(self, time: float | np.ndarray) -> float | np.ndarray:
         """Absolute disc angle from the pin's azimuth, held between engagements."""
         turns = (START + time) / 86400
         day = np.floor(turns + 0.5)
@@ -337,7 +337,7 @@ def bevel() -> np.ndarray:
     def roll(angle: float) -> float:
         return np.arccos(cos(angle) / cos(base))
 
-    def unwind(t: np.ndarray) -> np.ndarray:
+    def unwind(t: np.ndarray | float) -> np.ndarray:
         return t / sin(base) - np.arctan(np.tan(t) / sin(base))
 
     t = np.linspace(0, roll(pitch + scale), 32)

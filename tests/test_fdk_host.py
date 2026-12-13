@@ -139,7 +139,10 @@ def test_host_slabs_preserve_writable_output(layout, backend):
         grid,
         detector,
         data,
-        config=FDKHostConfig(slices_per_batch=np.int64(2), fdk=cfg),
+        config=FDKHostConfig(
+            slices_per_batch=np.int64(2),  # ty: ignore[invalid-argument-type]
+            fdk=cfg,
+        ),
         out=out,
     )
     assert result.flags.c_contiguous if out is None else result is out

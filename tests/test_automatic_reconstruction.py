@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.corrections import Rings
 from tomojax.geometry import RotationAxisGeometry
@@ -36,12 +37,14 @@ def test_default_reconstruction_matches_explicit_inverse_and_reports_coverage(
     np.testing.assert_array_equal(actual.volume, expected.volume)
     assert actual.scan is scan and actual.method == expected.method
     limited = raw is True or not complete
-    assert actual.info["automatic"]["status"] == ("limited" if limited else "ok")
-    assert bool(actual.info["automatic"]["reasons"]) == limited
+    assert mapping(actual.info["automatic"])["status"] == ("limited" if limited else "ok")
+    assert bool(mapping(actual.info["automatic"])["reasons"]) == limited
     if raw:
-        reasons = actual.info["automatic"]["reasons"]
+        reasons = mapping(actual.info["automatic"])["reasons"]
         assert any("Rings()" in reason for reason in reasons) == (raw is True)
-    assert actual.info["automatic"]["center_status"] is None  # nothing recorded it either way
+    assert (
+        mapping(actual.info["automatic"])["center_status"] is None
+    )  # nothing recorded it either way
     tj.save(tmp_path / "reconstruction.nxs", actual)
     loaded = tj.load_reconstruction(tmp_path / "reconstruction.nxs")
     assert loaded.info["automatic"] == actual.info["automatic"]
@@ -85,12 +88,12 @@ def test_automatic_reconstruction_keeps_the_given_center(status):
     geometry = tj.ParallelGeometry(grid, detector, angles)
     scan = tj.Frames(np.full((33, 2, 12), 0.5, np.float32), geometry, white_level=1).corrected()
     meta = {} if status is None else {"detector_center_status": status}
-    record = ProjectionDataset(scan.projections, angles, geometry_metadata=meta)
+    record = ProjectionDataset(None, angles, geometry_metadata=meta)
     scan = replace(scan, source=record)
     actual = tj.reconstruct(scan)
     assert actual.scan is scan and actual.scan.detector.center == (-2.2, 0)
-    assert actual.info["automatic"]["geometry"] == "preserved"
-    assert actual.info["automatic"]["center_status"] == status
+    assert mapping(actual.info["automatic"])["geometry"] == "preserved"
+    assert mapping(actual.info["automatic"])["center_status"] == status
     assert record.geometry_metadata == meta
 
 
@@ -109,8 +112,8 @@ def test_automatic_segmented_cone_preserves_calibration():
     actual = tj.reconstruct(scan)
     np.testing.assert_allclose(actual.volume, expected.volume, rtol=2e-6, atol=1e-7)
     assert actual.scan is scan and actual.method == "cgls"
-    assert actual.info["automatic"]["status"] == "ok"
-    assert actual.info["automatic"]["reasons"] == []
+    assert mapping(actual.info["automatic"])["status"] == "ok"
+    assert mapping(actual.info["automatic"])["reasons"] == []
 
 
 def _phantom(n=16):
@@ -155,7 +158,7 @@ def test_automatic_route_reconstructs_a_plain_cone_scan():
     volume = _phantom()
     geometry = _ROUTES["cone"]()
     result = tj.reconstruct(tj.Scan(np.asarray(tj.project(geometry, volume)), geometry))
-    assert result.method == "fbp" and result.info["automatic"]["status"] == "ok"
+    assert result.method == "fbp" and mapping(result.info["automatic"])["status"] == "ok"
     assert _error(result, volume) < 0.08  # FDK at 0.038 measured
 
 
@@ -168,7 +171,7 @@ def test_a_cone_arc_too_short_for_fdk_reconstructs_with_cgls():
     scan = tj.Scan(np.asarray(tj.project(short, volume)), short)
     result = tj.reconstruct(scan)
     assert result.method == "cgls"
-    assert "180 degrees plus the fan angle" in result.info["automatic"]["reason"]
+    assert "180 degrees plus the fan angle" in mapping(result.info["automatic"])["reason"]
     np.testing.assert_array_equal(result.volume, tj.reconstruct(scan, "cgls").volume)
     assert _error(result, volume) < 0.15  # 0.067 measured on this 120-degree arc
     # A short scan FDK can weight still goes to FDK.
@@ -190,7 +193,7 @@ def test_automatic_route_uses_a_scans_poses(kind, method, geometry, bound):
     volume = _phantom()
     result = tj.reconstruct(_moved(_ROUTES[kind](), volume))
     assert result.method == method
-    assert result.info["automatic"]["geometry"] == geometry
+    assert mapping(result.info["automatic"])["geometry"] == geometry
     assert _error(result, volume) < bound
 
 
@@ -237,7 +240,7 @@ def test_one_orbit_with_per_view_detector_offsets_reconstructs_with_fdk():
     plain = tj.ConeGeometry(_GRID, detector, _ANGLES, beam)
     shifted = tj.reconstruct(tj.Scan(np.asarray(tj.project(offset, volume)), offset))
     unshifted = tj.reconstruct(tj.Scan(np.asarray(tj.project(plain, volume)), plain))
-    assert shifted.method == "fbp" and shifted.info["automatic"]["status"] == "ok"
+    assert shifted.method == "fbp" and mapping(shifted.info["automatic"])["status"] == "ok"
     # 0.0589 against 0.0377 measured. The same orbit with one shared detector offset of these
     # sizes (a plain ConeGeometry, no segments) gives 0.043-0.068: the extra is FDK's own
     # behavior with an off-center detector on a 16^3 case, which per-view offsets do not worsen.
@@ -266,7 +269,7 @@ def test_automatic_reconstruction_of_a_posed_parallel_scan_is_ordinary(tmp_path,
     assert main(["reconstruct", str(path), "-o", str(out), "--progress", "none"]) == 0
     assert "Automatic workflow is limited" not in capsys.readouterr().err
     actual = tj.load_reconstruction(out)
-    assert actual.info["automatic"]["status"] == "ok"
+    assert mapping(actual.info["automatic"])["status"] == "ok"
     np.testing.assert_allclose(actual.volume, expected.volume, rtol=1e-6, atol=1e-6)
 
 
@@ -278,10 +281,10 @@ def test_automatic_reconstruction_flags_incomplete_or_sparse_views(posed, n_view
     scan = sim.scan.with_poses(np.zeros((n_views, 6))) if posed else sim.scan
     actual = tj.reconstruct(scan)
     assert actual.method == "fbp"
-    assert actual.info["automatic"]["status"] == "limited"
+    assert mapping(actual.info["automatic"])["status"] == "limited"
     assert any(
         "method='fista' with nonnegative=True" in reason
-        for reason in actual.info["automatic"]["reasons"]
+        for reason in mapping(actual.info["automatic"])["reasons"]
     )
 
 
@@ -290,11 +293,11 @@ def test_automatic_reconstruction_counts_saved_rotation_corrections_in_coverage(
     # degrees widen it to 28, past the 22.5 degree limit.
     sim = tj.simulate("sphere", size=8, n_views=33, rotation=165.0)
     nominal = tj.reconstruct(sim.scan)
-    assert nominal.info["automatic"]["status"] == "ok"
+    assert mapping(nominal.info["automatic"])["status"] == "ok"
     poses = np.zeros((33, 6))
     poses[:, 2] = np.linspace(4.0, -4.0, 33)
     posed = tj.reconstruct(sim.scan.with_poses(poses))
-    assert posed.info["automatic"]["status"] == "limited"
+    assert mapping(posed.info["automatic"])["status"] == "limited"
 
 
 def test_automatic_reconstruction_measures_coverage_along_the_rays():
@@ -303,13 +306,14 @@ def test_automatic_reconstruction_measures_coverage_along_the_rays():
     # limit, while the object's x axis still shows 22.4.
     angles = np.linspace(101.2, 258.8, 33)
     sim = tj.simulate("sphere", size=8, n_views=33)
+    assert isinstance(sim.scan.geometry, tj.ParallelGeometry)
     geometry = replace(sim.scan.geometry, angles=tuple(angles))
     scan = tj.Scan(np.asarray(sim.scan.projections), geometry)
-    assert tj.reconstruct(scan).info["automatic"]["status"] == "ok"
+    assert mapping(tj.reconstruct(scan).info["automatic"])["status"] == "ok"
     poses = np.zeros((33, 6))
     poses[:, 1] = 10.0
     posed = tj.reconstruct(scan.with_poses(poses))
-    assert posed.info["automatic"]["status"] == "limited"
+    assert mapping(posed.info["automatic"])["status"] == "limited"
 
 
 @pytest.mark.parametrize("posed", [False, True])
@@ -319,5 +323,5 @@ def test_automatic_reconstruction_counts_opposite_views_as_one_direction(posed):
     scan = sim.scan.with_poses(np.zeros((24, 6))) if posed else sim.scan
     actual = tj.reconstruct(scan)
     assert actual.method == "fbp"
-    assert actual.info["automatic"]["status"] == "limited"
-    assert any("measure 12 directions" in r for r in actual.info["automatic"]["reasons"])
+    assert mapping(actual.info["automatic"])["status"] == "limited"
+    assert any("measure 12 directions" in r for r in mapping(actual.info["automatic"])["reasons"])

@@ -11,6 +11,7 @@ import h5py
 import numpy as np
 import pytest
 
+from tests._checks import number
 import tomojax as tj
 from tomojax.geometry import Detector, Grid, LaminographyGeometry
 from tomojax.io import load_dataset, save_dataset
@@ -83,9 +84,9 @@ def test_cgls_judges_convergence_by_the_requested_tolerance(
         backend="jax",
     )
     _, info = cgls(geometry, grid, detector, data, config=config)
-    requested = absolute_tolerance + tolerance * info["initial_normal_residual_norm"]
+    requested = absolute_tolerance + tolerance * number(info["initial_normal_residual_norm"])
     assert info["normal_residual_tolerance"] == pytest.approx(requested, rel=1e-6)
-    met = info["normal_residual_norm"] <= requested
+    met = number(info["normal_residual_norm"]) <= requested
     assert info["converged"] is met
     assert info["termination"] == ("converged" if met else "roundoff_limit")
     assert met is (tolerance > 0)

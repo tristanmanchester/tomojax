@@ -18,7 +18,7 @@ def test_gzip_slices_preserve_compound_endian_fill_and_uncompressed_chunks(tmp_p
             compression="gzip",
             fillvalue=fill,
         )
-        block = np.zeros((20, 13, 256), dtype=dtype)
+        block: np.ndarray = np.zeros((20, 13, 256), dtype=dtype)
         block["real"] = np.arange(block.size).reshape(block.shape)
         block["imag"] = -block["real"]
         data[:, :13, :] = block

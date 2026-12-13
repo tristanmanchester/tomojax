@@ -107,7 +107,7 @@ def test_shapes_report_means_and_follow_into_orthogonal_planes(session):
     found = [m["panels"][0] for m in reply["structuredContent"]["marks"]]
     assert all(f["drawn"] for f in found), found
     for f, spec in zip(found, marks, strict=True):
-        assert colored_near(picture, f["pixel"], PALETTE[spec["color"]], reach=70), spec
+        assert colored_near(picture, f["pixel"], PALETTE[str(spec["color"])], reach=70), spec
     box, circle, arrow, polygon, _ = found
     assert box["mean"] == circle["mean"] == polygon["mean"] == 2
     assert arrow["value"] == 2  # the head sits on the block's corner

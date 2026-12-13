@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from tests._checks import mapping, sequence
 import tomojax as tj
 from tomojax.recon import FISTAConfig
 
@@ -56,17 +57,17 @@ def test_native_trial_reuses_the_whole_solves_depth_and_oblique_rays():
     assert np.shares_memory(trial.volume, out)
     np.testing.assert_allclose(out, np.asarray(full.volume)[list(selected)], rtol=0, atol=1e-5)
     assert np.min(full.volume) < 0
-    assert trial.info["solved_planes"][0] > 0
-    assert trial.info["solved_planes"][1] < grid.nz
-    assert trial.info["slab_stopping"] == full.info["slab_stopping"][1:2]
-    assert np.isfinite(trial.info["truncation"]["outside_grid"])
-    assert np.isfinite(trial.info["resolved_tv_weight"])
+    assert sequence(trial.info["solved_planes"])[0] > 0
+    assert sequence(trial.info["solved_planes"])[1] < grid.nz
+    assert trial.info["slab_stopping"] == sequence(full.info["slab_stopping"])[1:2]
+    assert np.isfinite(mapping(trial.info["truncation"])["outside_grid"])
+    assert np.isfinite(np.asarray(trial.info["resolved_tv_weight"]))
 
     # A one-plane request in the handover must use both neighbors, with the
     # same weights it had in the whole run even though it is the only output.
-    edge = full.info["slab_stopping"][1]["start"]
+    edge = sequence(full.info["slab_stopping"])[1]["start"]
     boundary = tj.reconstruct(scan, "fista", slices=range(edge, edge + 1), config=cfg)
-    assert len(boundary.info["slab_stopping"]) == 2
+    assert len(sequence(boundary.info["slab_stopping"])) == 2
     np.testing.assert_allclose(boundary.volume[0], full.volume[edge], rtol=0, atol=1e-5)
 
 

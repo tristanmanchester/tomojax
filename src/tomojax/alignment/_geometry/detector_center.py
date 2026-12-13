@@ -524,7 +524,7 @@ def opposite_samples(
 
 def estimate_center_report(
     geometry: Geometry,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSamples,
     *,
     views: slice | Sequence[int] | np.ndarray | None = None,
 ) -> CenterEstimate:
@@ -572,7 +572,7 @@ def estimate_center_report(
 
 def estimate_center(
     geometry: Geometry,
-    projections: np.ndarray | jax.Array,
+    projections: np.ndarray | jax.Array | ProjectionSamples,
     *,
     views: slice | Sequence[int] | np.ndarray | None = None,
 ) -> ParallelGeometry:

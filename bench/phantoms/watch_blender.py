@@ -33,6 +33,10 @@ The materials and their names are listed in ``MATERIALS``; the hero planes
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 import itertools
 import json
 import math
@@ -706,7 +710,7 @@ def gear(
     *,
     angle: float,
     bore: float,
-    holes: list[np.ndarray] = (),
+    holes: Sequence[np.ndarray] = (),
 ) -> Obj:
     """A wheel of ``outline`` turned by ``angle``, with openings ``holes`` and a ``bore``."""
     wheel = part(name, material, at(prism(outline, *z), xy, angle))
@@ -715,7 +719,7 @@ def gear(
     return wheel
 
 
-def spur(name: str, material: str, bore: float = 0, holes: list[np.ndarray] = ()) -> Obj:
+def spur(name: str, material: str, bore: float = 0, holes: Sequence[np.ndarray] = ()) -> Obj:
     """Build the exact profile, depth and loaded phase used in the contact calculation."""
     g = mech.GEARS[name]
     q = mech.AXES[g.shaft]

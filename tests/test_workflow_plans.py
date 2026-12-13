@@ -6,11 +6,15 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping, sequence
 import tomojax as tj
 from tomojax._workflow.planning import resolve_reconstruction
+from tomojax.cli import products
 from tomojax.cli._plans import plan_product  # check-public-imports: allow-private
 from tomojax.cli.main import main
 from tomojax.wire.resources import Snapshot
+
+from ._options import PlacementOptions
 
 
 def scan(angles):
@@ -37,9 +41,9 @@ def test_snapshot_controls_estimate_while_run_reports_actual():
     # The preflight's constrained sample has no effect on the allocator used by the run.
     out = np.empty(grid.shape, np.float32)
     actual = tj.reconstruct(source, devices=jax.devices()[:1], out=out)
-    assert actual.volume is out and actual.info["placement"]["strategy"] == "slabbed"
-    assert actual.info["placement"]["retries"] == {}
-    assert len(actual.info["placement"]["devices"]) == 1
+    assert actual.volume is out and mapping(actual.info["placement"])["strategy"] == "slabbed"
+    assert mapping(actual.info["placement"])["retries"] == {}
+    assert len(mapping(actual.info["placement"])["devices"]) == 1
 
 
 @pytest.mark.parametrize(("destination", "slices"), [("array", None), ("return", slice(1, 4, 2))])
@@ -52,7 +56,7 @@ def test_direct_plan_accounts_for_output_and_selected_planes(destination, slices
     plan = plan_product(source, work, snapshot=room)
     out = np.empty(source.grid.shape, np.float32) if destination == "array" else None
     actual = tj.reconstruct(source, "fbp", slices=slices, out=out, devices=jax.devices()[:1])
-    assert plan.placement.strategy == actual.info["placement"]["strategy"] == "slabbed"
+    assert plan.placement.strategy == mapping(actual.info["placement"])["strategy"] == "slabbed"
     assert actual.volume.shape == work.output_grid.shape
 
 
@@ -106,7 +110,7 @@ def test_cli_plan_matches_saved_direct_volume(tmp_path, capsys):
     strategy = _summary(capsys)["placement"]["strategy"]
     assert main(args) == 0
     actual = tj.load_reconstruction(output)
-    assert strategy == actual.info["placement"]["strategy"] == "slabbed"
+    assert strategy == mapping(actual.info["placement"])["strategy"] == "slabbed"
 
 
 def test_reconstruction_cli_plan_resolves_method_grid_and_budget(tmp_path, capsys):
@@ -175,11 +179,11 @@ def test_alignment_plan_budgets_and_padded_levels_match_run(tmp_path, capsys):
     result = tj.align(
         source, shape=source.grid.shape, fit="center", method="joint", config=settings
     )
-    for planned, actual in zip(levels, result.info["levels"], strict=True):
+    for planned, actual in zip(levels, sequence(result.info["levels"]), strict=True):
         assert planned["grid"]["nz"] == actual["grid"]["nz"]
         assert actual["iterations"] == planned["iterations"]
         assert actual["image_iterations"] == planned["image_iterations"]
-    assert result.info["placement"]["devices"]
+    assert mapping(result.info["placement"])["devices"]
     # A center fit calibrates the geometry; it publishes no per-view table.
     assert result.scan.poses is None and type(result.scan.geometry) is tj.ParallelGeometry
     center_args = ["align", str(path), "--method", "opposite-views", "--fit", "center"]
@@ -194,6 +198,7 @@ def test_default_plan_for_each_method(method, monkeypatch):
     source = scan(np.linspace(0, 180, 211, endpoint=False))
     snapshot = (Snapshot(0, "cpu:0", "host", None, None, 1),)
     plan = plan_product(source, resolve_reconstruction(source, method), snapshot=snapshot)
+    assert isinstance(plan, products.ReconPlan)
     assert plan.method == method and plan.grid.nz == 5
     if method == "fista":
         # CPU FISTA keeps its state resident, even under a constrained memory sample.
@@ -224,7 +229,7 @@ def test_low_memory_plan_and_run_agree_on_rolled_slab_eligibility(monkeypatch, m
         grid, tj.Detector(8, 5, 1, 1), np.arange(9) * 20.0, detector_roll=roll
     )
     subject = tj.Scan(np.ones((9, 5, 8), np.float32), geom)
-    options = {"iterations": 1} if method in ("mlem", "sirt") else {}
+    options: PlacementOptions = {"iterations": 1} if method in ("mlem", "sirt") else {}
     monkeypatch.setattr("tomojax.backends.device_free_memory_bytes", lambda **_: 1)
     snapshot = (Snapshot(0, "cpu:0", "host", None, None, 1),)
     planned = plan_product(
@@ -234,15 +239,15 @@ def test_low_memory_plan_and_run_agree_on_rolled_slab_eligibility(monkeypatch, m
         options["devices"] = jax.devices()[:1]
     actual = tj.reconstruct(subject, method, **options)
     expected = "slabbed" if method in ("fbp", "fourier") or not roll else "resident"
-    assert actual.info["placement"]["strategy"] == expected
+    assert mapping(actual.info["placement"])["strategy"] == expected
     assert planned.placement.strategy == expected
 
 
 @pytest.mark.parametrize(("bad", "path"), [("angle", "source"), ("pose", "source")])
 def test_preflight_rejects_invalid_projection_geometry(bad, path):
     class ScaledPose(tj.ParallelGeometry):
-        def pose_matrix(self, index):
-            matrix = np.array(super().pose_matrix(index))
+        def pose_matrix(self, i):
+            matrix = np.array(super().pose_matrix(i))
             matrix[2, 2] = 1.05
             return matrix
 
@@ -298,12 +303,12 @@ def test_fista_preflight_respects_host_solver_capabilities(monkeypatch, field):
     monkeypatch.setattr("tomojax.backends.device_free_memory_bytes", lambda: 2**30)
     resolve_reconstruction(source, "fista", config=cfg)
     monkeypatch.setattr("tomojax.backends.device_free_memory_bytes", lambda: 1)
-    for action, options in (
-        (resolve_reconstruction, {"metadata_only": True}),
-        (tj.reconstruct, {}),
+    for action in (
+        lambda: resolve_reconstruction(source, "fista", config=cfg, metadata_only=True),
+        lambda: tj.reconstruct(source, "fista", config=cfg),
     ):
         with pytest.raises(tj.InvalidParameter) as error:
-            action(source, "fista", config=cfg, **options)
+            action()
         assert error.value.path == f"config.{field}"
 
 
@@ -333,7 +338,7 @@ def test_plan_matches_execution_across_storage_threshold(monkeypatch, method, ro
     )
     scan = tj.Scan(np.ones((9, 5, 8), np.float32), geo)
     name = "fbp" if method == "fdk" else method
-    settings = {} if name in ("fbp", "fourier") else {"iterations": 1}
+    settings: PlacementOptions = {} if name in ("fbp", "fourier") else {"iterations": 1}
     if method in ("fista", "spdhg"):
         settings["tv_weight"] = 0.0
     if method == "cgls":
@@ -356,7 +361,7 @@ def test_plan_matches_execution_across_storage_threshold(monkeypatch, method, ro
             ),
         )
         plan = plan_product(scan, resolve_reconstruction(scan, name, **settings), snapshot=snapshot)
-        actual = tj.reconstruct(scan, name, **settings).info["placement"]["strategy"]
+        actual = mapping(tj.reconstruct(scan, name, **settings).info["placement"])["strategy"]
         if method in ("sirt", "mlem"):
             assert actual == (
                 "slabbed" if room < (17280 if method == "sirt" else 18720) else "resident"
@@ -377,6 +382,7 @@ def test_plan_matches_execution_across_cupy_pool_threshold(monkeypatch, method, 
     grid = tj.Grid(6, 6, 5, 1, 1, 1)
     detector = tj.Detector(8, 5, 1, 1)
     angles = np.arange(9) * 40.0
+    settings: PlacementOptions
     if method == "cgls":
         geometry = tj.ParallelGeometry(grid, detector, angles)
         settings = {"config": tj.recon.CGLSConfig(iterations=1, views_per_batch=1)}
@@ -396,7 +402,7 @@ def test_plan_matches_execution_across_cupy_pool_threshold(monkeypatch, method, 
             "jax": 1,
             "cupy": available,
         }
-        actual = tj.reconstruct(source, method, **settings).info["placement"]["strategy"]
+        actual = mapping(tj.reconstruct(source, method, **settings).info["placement"])["strategy"]
         assert plan.placement.strategy == actual == expected
 
 
@@ -444,12 +450,16 @@ def test_cone_method_and_output_grid_match_on_every_save_path(tmp_path, capsys):
     assert plan["grid"]["nz"] == 1 and plan["method"] == "fbp" and plan["solver"] == "fdk"
     scan = tj.load(path)
     full = tj.reconstruct(scan, plan["method"])
-    reference = tj.reconstruct(scan, plan["method"], slices=np.int64(5))
+    reference = tj.reconstruct(
+        scan,
+        plan["method"],
+        slices=np.int64(5),  # ty: ignore[invalid-argument-type]
+    )
     np.testing.assert_allclose(reference.volume, full.volume[5:6], atol=1e-5)
     native = tmp_path / "native.nxs"
     tj.save(native, reference)
     expected = tj.load_reconstruction(native)
-    assert len(expected.info["source"]["views_sha256"]) == 64
+    assert len(mapping(expected.info["source"])["views_sha256"]) == 64
     for extra in ([], ["--include-scan"]):
         output = tmp_path / f"result-{len(extra)}.nxs"
         assert main([*args, "--method", plan["method"], "-o", str(output), *extra]) == 0
@@ -495,5 +505,5 @@ def test_typed_grid_and_region_resampling_use_volume_order(tmp_path, capsys):
             op(source, grid=source.grid, shape=(3, 5, 6))
         for bad in ((2, 3), (0, 2, 5), (True, 1, 2), (1.5, 2, 5)):
             with pytest.raises(tj.InvalidParameter, match="shape|counts"):
-                op(source, shape=bad)
+                op(source, shape=bad)  # ty: ignore[invalid-argument-type]
     assert len(repr(result)) < 110 and "shape=(3, 5, 6)" in repr(result)

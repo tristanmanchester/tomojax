@@ -155,6 +155,7 @@ def test_region_overlay_registers_estimated_voxel_centers_and_edges():
         plane = overlay.images[axis]
         n = full.shape[dim]
         spacing = (grid.vz, grid.vy, grid.vx)[dim]
+        assert grid.vol_center is not None
         center = grid.vol_center[2 - dim]
         assert overlay.bounds[2 - dim] == pytest.approx(
             (center - n * spacing / 2, center + n * spacing / 2)
@@ -312,7 +313,7 @@ def test_axial_host_plane_checks_only_its_selected_slab(monkeypatch, sweep):
     source = tj.Scan(data, geo)
     monkeypatch.setattr("tomojax.backends.device_free_memory_bytes", lambda **kw: 1)
     expected = axial_fbp_plane(geo, grid, detector, data, tj.recon.FBPConfig(), 0)
-    assert np.isfinite(expected).all()
+    assert np.isfinite(np.asarray(expected)).all()
 
     def plane(index):
         return (

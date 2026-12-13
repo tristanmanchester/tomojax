@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests._checks import required
 from tomojax.core.cone import cone_backproject, cone_coefficients, cone_project, use_cuda_cone
 from tomojax.geometry import ConeBeam, ConeGeometry, Detector, Grid, grid_volume_origin
 from tomojax.io import build_geometry_from_dataset_metadata, load_dataset, save_dataset
@@ -126,14 +127,16 @@ def test_cone_projector_has_a_matched_transpose(kind, backend):
 
 def test_cone_grid_translation_moves_endpoints_without_changing_the_rays():
     geometry, grid, detector, poses = _scan("perturbed", n=8, views=3)
-    expected = np.asarray(cone_coefficients(poses, grid, detector, geometry.beam)).copy()
+    expected = np.asarray(
+        cone_coefficients(jnp.asarray(poses), grid, detector, geometry.beam)
+    ).copy()
     shift = np.array([0.24, -0.55, 0.18])
     moved = replace(
         grid, vol_origin=tuple(np.asarray(grid_volume_origin(grid)) + shift), vol_center=None
     )
     expected[:, :3] -= shift / [grid.vx, grid.vy, grid.vz]
     expected[:, 3:6] -= shift / [grid.vx, grid.vy, grid.vz]
-    actual = cone_coefficients(poses, moved, detector, geometry.beam)
+    actual = cone_coefficients(jnp.asarray(poses), moved, detector, geometry.beam)
     np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=1e-5)
 
 
@@ -166,7 +169,7 @@ def test_cone_projection_matches_analytic_line_integrals(backend):
         jnp.asarray(geometry.pose_matrices(), jnp.float32), grid, detector, geometry.beam
     )
     projected = np.asarray(
-        cone_project(_voxelize(grid, shapes), coeff, grid, detector, backend=backend)
+        cone_project(jnp.asarray(_voxelize(grid, shapes)), coeff, grid, detector, backend=backend)
     )
     truth = _analytic(shapes, geometry)
     # Partial-volume error of sharp edges on a 32-cubed grid; 2.3% at 64-cubed.
@@ -201,7 +204,7 @@ def test_cgls_solves_a_cone_beam_scan(backend):
     coeff = cone_coefficients(
         jnp.asarray(geometry.pose_matrices(), jnp.float32), grid, detector, geometry.beam
     )
-    data = cone_project(truth, coeff, grid, detector, backend="jax")
+    data = cone_project(jnp.asarray(truth), coeff, grid, detector, backend="jax")
     config = CGLSConfig(iterations=60, backend=backend)
     volume, _ = cgls(geometry, grid, detector, data, config=config)
     assert np.linalg.norm(np.asarray(volume) - truth) / np.linalg.norm(truth) < 0.05
@@ -450,7 +453,8 @@ def test_preprocess_reads_a_nikon_xtekct_scan(tmp_path: Path):
     assert ingested.grid.vx == pytest.approx(0.05)
     assert loaded.geometry_metadata["nikon_xtekct"]["volume"]["VoxelsX"] == n
     np.testing.assert_allclose(loaded.angles, angles, atol=1e-4)  # nominal XTekCT schedule
-    np.testing.assert_allclose(loaded.projections, data, atol=3e-4)
+    np.testing.assert_allclose(required(loaded.projections), data, atol=3e-4)
+    assert loaded.projections is not None
     volume = fdk(ingested, grid, ingested.detector, loaded.projections)
     truth = _voxelize(grid, shapes)
     assert np.linalg.norm(np.asarray(volume) - truth) / np.linalg.norm(truth) < 0.15
@@ -579,7 +583,9 @@ def test_cuda_cone_entry_can_lower_and_differentiate_on_cpu(monkeypatch):
     with jax.default_device(jax.devices("cpu")[0]):
         grid, detector = Grid(5, 4, 3, 0.7, 1.1, 0.9), Detector(7, 5, 1.3, 0.8)
         geometry = ConeGeometry(grid, detector, [0, 31], ConeBeam(30, 50), tilt=37)
-        coeff = cone_coefficients(geometry.pose_matrices(), grid, detector, geometry.beam)
+        coeff = cone_coefficients(
+            jnp.asarray(geometry.pose_matrices()), grid, detector, geometry.beam
+        )
         volume = jnp.arange(60, dtype=jnp.float32).reshape(3, 4, 5) / 60
 
         def project(c, x, backend):
@@ -652,9 +658,11 @@ def test_a_nikon_center_left_to_the_reconstructor_is_not_recorded(tmp_path: Path
         f"Projections={views}\nInitialAngle=0\nAngularStep=90\n"
     )
     frames = tj.load_frames(tmp_path / "part.xtekct", darks=0)
+    assert frames.source is not None
     status = frames.source.geometry_metadata["detector_center_status"]
     assert status == ("not_recorded" if automatic else "recorded")
     # Either way the axis passes through the detector middle.
+    assert isinstance(frames.geometry, ConeGeometry)
     assert frames.geometry.beam.axis_offset == 0.0
 
 
@@ -721,6 +729,7 @@ def test_a_rolled_cone_scan_saves_and_loads_to_the_same_detector_frame(tmp_path)
     geometry = tj.ConeGeometry(grid, detector, [0.0, 90.0], beam)
     tj.save(path, tj.Scan(np.ones((2, 2, 3), np.float32), geometry))
     loaded = tj.load(path).geometry
+    assert isinstance(loaded, ConeGeometry)
     pairs = zip(loaded.beam.detector_frame(detector), beam.detector_frame(detector), strict=True)
     for got, want in pairs:
         np.testing.assert_allclose(got, want, atol=1e-12)

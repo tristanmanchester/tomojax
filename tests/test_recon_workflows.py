@@ -73,13 +73,28 @@ def test_reconstruction_volume_roundtrips_through_dataset_contract(tmp_path: Pat
 class _CorrectedGeometry:
     """Independent pose wrapper, also applicable around a whole segmented scan."""
 
-    base: object
+    base: tj.geometry.ScanGeometry
     poses: np.ndarray
     frame: str
     detector_roll: float = 0.0
 
     def __getattr__(self, name):
         return getattr(self.base, name)
+
+    @property
+    def grid(self):
+        return self.base.grid
+
+    @property
+    def detector(self):
+        return self.base.detector
+
+    @property
+    def angles(self):
+        return self.base.angles
+
+    def rays_for_view(self, i):
+        raise AssertionError("Reconstruction must use the corrected poses")
 
     def pose_matrix(self, i):
         nominal = np.asarray(self.base.pose_matrix(i), dtype=np.float64)
@@ -128,7 +143,7 @@ def test_segmented_warm_start_uses_the_supplied_detector_and_solver_bounds(metho
         method, segments, segments.grid, detector, projections, config=config, warm_start=True
     )
     assert info["warm_start"]
-    np.testing.assert_allclose(volume, expected, atol=1e-6)
+    np.testing.assert_allclose(np.asarray(volume), expected, atol=1e-6)
 
 
 @pytest.mark.parametrize("frame", ["object", "detector"])
@@ -183,7 +198,7 @@ def test_segmented_start_matches_individual_fdk_with_all_pose_corrections(monkey
         )
         expected += np.asarray(image)
         offset += n
-    np.testing.assert_allclose(actual, expected, atol=2e-6, rtol=2e-6)
+    np.testing.assert_allclose(np.asarray(actual), expected, atol=2e-6, rtol=2e-6)
 
 
 @pytest.mark.parametrize(
@@ -248,7 +263,7 @@ def test_quicklook_transfers_only_the_central_slice_of_a_device_volume():
             return np.arange(42, dtype=np.float32).reshape(6, 7)
 
     volume = Volume()
-    assert extract_central_slice(volume).shape == (6, 7)
+    assert extract_central_slice(volume).shape == (6, 7)  # ty: ignore[invalid-argument-type]
     assert volume.selections == [2]
 
 
@@ -262,16 +277,13 @@ def test_iterative_axial_slabs_bound_the_warm_initializer(monkeypatch, method):
     scan = tj.Scan(np.asarray(tj.project(geometry, truth)), geometry)
     support = np.ones((5, 9, 8), bool)
     support[:, :, 0] = False
-    settings = (
-        {"support": support[:1]}
+    cfg = (
+        api.method_config(method, iterations=2, subsets=3, support=support[:1])
         if method == "mlem"
-        else {
-            "support": support,
-            "lower_bound": 0,
-            "upper_bound": 2,
-        }
+        else api.method_config(
+            method, iterations=2, subsets=3, support=support, lower_bound=0, upper_bound=2
+        )
     )
-    cfg = api.method_config(method, iterations=2, subsets=3, **settings)
     expected = np.asarray(tj.reconstruct(scan, method, config=cfg, warm_start=True).volume)
     per_row = 4 * (8 * 9 * 6 + 31 * 12 * 2)
     monkeypatch.setattr(tj.backends, "device_free_memory_bytes", lambda: 5 * per_row)
@@ -283,7 +295,8 @@ def test_iterative_axial_slabs_bound_the_warm_initializer(monkeypatch, method):
 
 @pytest.mark.parametrize("method", ["fista", "sirt", "spdhg"])
 def test_nonnegative_preserves_an_explicit_stricter_bound(method):
-    assert api.method_config(method, nonnegative=True, lower_bound=1.5).lower_bound == 1.5
+    config = api.method_config(method, nonnegative=True, lower_bound=1.5)
+    assert hasattr(config, "lower_bound") and config.lower_bound == 1.5
 
 
 @pytest.mark.parametrize(

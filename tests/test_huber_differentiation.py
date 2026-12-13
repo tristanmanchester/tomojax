@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import TypedDict
 
 import jax
 import jax.numpy as jnp
@@ -157,7 +158,7 @@ def test_box_constrained_tv_proximal_is_the_joint_minimizer():
         config=FISTAConfig(
             iterations=1,
             lipschitz=1,
-            tv_weight=lam / (2 * np.std(x)),
+            tv_weight=float(lam / (2 * np.std(x))),
             tv_prox_iterations=500,
             lower_bound=0.0,
         ),
@@ -206,9 +207,14 @@ def test_cuda_tv_slabs_preserve_boundaries_and_input_ownership(
                 if not donate:
                     np.testing.assert_array_equal(supplied, host)
     for radius in [0.0, -0.1]:
-        actual = jax.jit(partial(tv_proximal, lower_bound=-0.2, upper_bound=0.6, support=support))(
-            host, radius
-        )
+        actual = jax.jit(
+            partial(
+                tv_proximal,
+                lower_bound=-0.2,
+                upper_bound=0.6,
+                support=None if support is None else jnp.asarray(support),
+            )
+        )(host, radius)
         clipped = np.clip(host, -0.2, 0.6)
         np.testing.assert_array_equal(
             actual, clipped if support is None else np.where(support != 0, clipped, 0)
@@ -323,7 +329,14 @@ def test_huber_proximal_dispatch_preserves_threshold_derivative(monkeypatch, del
     x = jnp.asarray(rng.normal(size=(7, 5, 3)).astype(np.float32))
     args = (x, jnp.float32(0.13), jnp.float32(delta))
     directions = (jnp.ones_like(x) * 0.17, jnp.float32(0.07), jnp.float32(0.11))
-    options = dict(
+
+    class ProxOptions(TypedDict):
+        iterations: int
+        gradient_scale_xyz: tuple[float, float, float]
+        nonnegative: bool
+        support: jax.Array | None
+
+    options = ProxOptions(
         iterations=3,
         gradient_scale_xyz=(0.5, 1.2, 2.0),
         nonnegative=True,

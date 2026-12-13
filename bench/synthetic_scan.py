@@ -93,12 +93,12 @@ class Primitives:
     @staticmethod
     def of(
         kind: str,
-        center: np.ndarray,
+        center: np.ndarray | list[float],
         axes: np.ndarray,
         density: np.ndarray | float,
         *,
         frame: str = "sample",
-        velocity: np.ndarray | None = None,
+        velocity: np.ndarray | list[float] | None = None,
     ) -> Primitives:
         """Build ``len(center)`` objects of one kind and frame."""
         center = np.atleast_2d(np.asarray(center, np.float64))
@@ -596,6 +596,7 @@ class Truth:
             angles=self.acquisition.angles,
             poses=self.poses(),
             table=self.table(),
+            allow_pickle=False,
             **{f"track_{k}": v for k, v in self.tracks.items()},
         )
 

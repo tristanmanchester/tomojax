@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import jit_cache, number
 from tomojax import progress
 from tomojax.forward import project_joseph
 from tomojax.geometry import (
@@ -131,7 +132,7 @@ def test_cgls_matches_dense_lstsq_with_tail_batches(stream, damping, warm_start)
     )
     assert np.linalg.norm(normal_residual) < 2e-6 * np.linalg.norm(matrix.T @ data.ravel())
     assert info["termination"] in {"converged", "roundoff_limit"}
-    assert info["effective_iterations"] < 60
+    assert number(info["effective_iterations"]) < 60
 
 
 def test_unattainable_tolerance_stops_at_roundoff_without_diverging():
@@ -158,7 +159,7 @@ def test_unattainable_tolerance_stops_at_roundoff_without_diverging():
         )
         np.testing.assert_allclose(volume.ravel(), expected, rtol=2e-4, atol=3e-5)
         assert info["termination"] in {"converged", "roundoff_limit"}
-        assert info["effective_iterations"] < 160
+        assert number(info["effective_iterations"]) < 160
 
 
 def test_zero_data_and_zero_iteration_limit_preserve_valid_results():
@@ -185,7 +186,7 @@ def test_changed_data_geometry_and_budget_reuse_compiled_solver():
 
     programs = (_run_cgls.unwatched, _solve_initial, _solve)
     for program in programs:
-        program.clear_cache()
+        jit_cache(program).clear_cache()
     owner = get_ident()
     labels = []
 
@@ -221,9 +222,9 @@ def test_changed_data_geometry_and_budget_reuse_compiled_solver():
         np.testing.assert_allclose(result.ravel(), truth, rtol=2e-4, atol=2e-5)
         assert info["converged"]
         assert labels == (["initialize solver", "first update"] if watched else [])
-        assert [program._cache_size() for program in programs] == expected_sizes
+        assert [jit_cache(program)._cache_size() for program in programs] == expected_sizes
         outputs.append(np.asarray(result))
-    assert _run_cgls.unwatched._cache_size() == 1
+    assert jit_cache(_run_cgls.unwatched)._cache_size() == 1
     assert not np.allclose(outputs[0], outputs[-1])
 
 
@@ -324,7 +325,7 @@ def test_bright_region_does_not_hide_weak_region_updates(backend):
     np.testing.assert_allclose(np.asarray(actual)[1], truth[1], rtol=2e-4, atol=1e-7)
     assert info["converged"]
     assert info["normal_residual_is_recomputed"]
-    assert info["residual_recomputations"] >= 1
+    assert number(info["residual_recomputations"]) >= 1
 
 
 def test_cancellation_estimate_does_not_stop_decreasing_normal_residual():
@@ -358,12 +359,12 @@ def test_cancellation_estimate_does_not_stop_decreasing_normal_residual():
     np.testing.assert_allclose(np.asarray(actual)[1], truth[1], rtol=2e-4, atol=1e-7)
     assert info["normal_residual_is_recomputed"] and previous["normal_residual_is_recomputed"]
     if info["converged"]:
-        assert info["normal_residual_norm"] <= info["normal_residual_tolerance"]
+        assert number(info["normal_residual_norm"]) <= number(info["normal_residual_tolerance"])
     else:
         # FP32 reduction order can put the attainable floor on either side of
         # the tolerance. A decreasing verified norm must never count as stalled.
         assert info["termination"] == "roundoff_limit"
-        assert info["normal_residual_norm"] >= previous["normal_residual_norm"]
+        assert number(info["normal_residual_norm"]) >= number(previous["normal_residual_norm"])
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -377,7 +378,7 @@ def test_healthy_small_normal_residual_does_not_trigger_per_iteration_replacemen
     config = CGLSConfig(iterations=128, tolerance=0, stream=stream)
     _, info = cgls(scan.geometry, scan.grid, scan.detector, data, config=config)
     assert info["effective_iterations"] == 128
-    assert 0 < info["residual_recomputations"] < 128 // 4
+    assert 0 < number(info["residual_recomputations"]) < 128 // 4
 
 
 @pytest.mark.parametrize("damping", [0.0, 0.3])
@@ -482,7 +483,9 @@ def test_native_cuda_cgls_matches_independent_damped_system(tilt):
     data = rng.normal(size=(5, 5, 7)).astype(np.float32)
     matrix = np.asarray(
         jax.jacfwd(
-            lambda x: project_joseph(x.reshape(3, 4, 5), poses, g, d, backend="jax").ravel()
+            lambda x: project_joseph(
+                x.reshape(3, 4, 5), jnp.asarray(poses), g, d, backend="jax"
+            ).ravel()
         )(jnp.zeros(60))
     )
     expected = np.linalg.lstsq(
@@ -528,7 +531,9 @@ def test_native_cuda_clipped_planes_keep_the_matched_pair(narrow):
         cp.asnumpy(operators.forward(cp.asarray(x))),
         cp.asnumpy(operators.adjoint(cp.asarray(y))),
     )
-    expected = np.asarray(project_joseph(jnp.asarray(x), poses, grid, detector, backend="jax"))
+    expected = np.asarray(
+        project_joseph(jnp.asarray(x), jnp.asarray(poses), grid, detector, backend="jax")
+    )
     np.testing.assert_allclose(ax, expected, rtol=3e-5, atol=5e-5)
     lhs, rhs = np.vdot(ax.astype(float), y), np.vdot(x.astype(float), aty)
     assert abs(lhs - rhs) < 1e-6 * np.linalg.norm(ax) * np.linalg.norm(y)

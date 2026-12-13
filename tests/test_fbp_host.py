@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 import importlib
 import mmap
@@ -10,6 +11,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import jit_cache
 from tomojax.geometry import Detector, Grid, LaminographyGeometry, ParallelGeometry
 from tomojax.recon import FBPConfig, FBPHostConfig, fbp, fbp_host
 
@@ -61,7 +63,7 @@ def test_host_slabs_reuse_compilation_and_bound_device_shapes(monkeypatch, depth
     geometry = ParallelGeometry(grid, detector, geometry.angles)
     kernel = module._fbp_accumulate_batch
     calls = []
-    before = kernel._cache_size()
+    before = jit_cache(kernel)._cache_size()
 
     def record(accum, poses, projections, *args, **kwargs):
         calls.append((projections.shape, kwargs["grid"], kwargs["detector"]))
@@ -73,10 +75,10 @@ def test_host_slabs_reuse_compilation_and_bound_device_shapes(monkeypatch, depth
     assert calls and all(shape[0] == 2 and shape[1] <= row_bound for shape, _, _ in calls)
     assert all(slab.nz == (3 if depth is not None else 7) for _, slab, _ in calls)
     assert len({(slab, det) for _, slab, det in calls}) == 1
-    after = kernel._cache_size()
+    after = jit_cache(kernel)._cache_size()
     assert after - before <= 1
     repeated = fbp_host(geometry, grid, detector, data * 1.2, config=cfg)
-    assert kernel._cache_size() == after
+    assert jit_cache(kernel)._cache_size() == after
     np.testing.assert_allclose(repeated, actual * 1.2, atol=2e-6, rtol=2e-5)
 
 
@@ -341,7 +343,8 @@ def test_general_slabs_release_outputs_and_retry_only_unfinished_slab(monkeypatc
     geometry = LaminographyGeometry(grid, detector, base.angles, tilt=30)
     cfg = FBPHostConfig(slices_per_batch=4, views_per_batch=4)
     expected = fbp_host(geometry, grid, detector, data, config=cfg)
-    original, calls, previous = module.fbp_from_host, [], [lambda: None]
+    original, calls = module.fbp_from_host, []
+    previous: list[Callable[[], object]] = [lambda: None]
     origin = module.grid_volume_origin(grid)[2]
 
     def bounded(*args, **kwargs):

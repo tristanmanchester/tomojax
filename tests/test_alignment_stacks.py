@@ -10,15 +10,16 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping, sequence
 import tomojax as tj
 
 # check-public-imports: allow-private
 from tomojax.alignment._joint import _fit, _solver, _stacks
 from tomojax.geometry import stack_view_poses
 
-DEVICE = dict.fromkeys(_stacks.ORDER, "device")
-HOST = dict.fromkeys(_stacks.ORDER, "host")
-COLD = {**DEVICE, "y": "host", "precision": "host", "residual": "host"}
+DEVICE: dict[str, _stacks.Place] = dict.fromkeys(_stacks.ORDER, "device")
+HOST: dict[str, _stacks.Place] = dict.fromkeys(_stacks.ORDER, "host")
+COLD: dict[str, _stacks.Place] = {**DEVICE, "y": "host", "precision": "host", "residual": "host"}
 
 
 def _scan():
@@ -84,7 +85,10 @@ def test_shared_devices_read_their_own_batches_of_spilled_pose_columns():
         shared_image, _, shared_poses, _ = _fit.fit_poses(*inputs, placement=HOST)
     np.testing.assert_array_equal(shared_image, image)
     # Resident and spilled programs can round their FP64 pose sums differently.
-    np.testing.assert_allclose(shared_poses, poses, rtol=0, atol=4 * np.finfo(np.float64).eps)
+    assert shared_poses is not None and poses is not None
+    np.testing.assert_allclose(
+        shared_poses, poses, rtol=0, atol=float(4 * np.finfo(np.float64).eps)
+    )
 
 
 def _stacks_under(monkeypatch, *, limit, pool, largest_free, transient):
@@ -210,11 +214,11 @@ def test_align_reports_each_levels_placement_and_time():
         grid, detector, np.linspace(0, 360, len(projections), endpoint=False), tilt=-30
     )
     info = tj.align(tj.Scan(projections, geometry)).info
-    for level in [*info["levels"], info["refinement"]]:
-        stacks = level["stacks"]
+    for level in [*sequence(info["levels"]), info["refinement"]]:
+        stacks = mapping(level)["stacks"]
         assert set(stacks["placement"].values()) <= {"device", "host"}
         assert stacks["raised"] == []
-        assert level["seconds"] > 0
+        assert mapping(level)["seconds"] > 0
 
 
 _PEAK_PROBE = """

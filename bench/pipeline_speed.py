@@ -31,7 +31,7 @@ import numpy as np
 from synthetic_scan import Truth, scan_rays, score
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     import tomojax as tj
 
@@ -110,23 +110,23 @@ class Accuracy:
         self.rays = truth.rays()
         self.points = truth.landmarks()
 
-    def of(self, scan: tj.Scan, calibration: dict[str, Any] | None = None) -> dict[str, Any]:
+    def of(self, scan: tj.Scan, calibration: object = None) -> dict[str, Any]:
         """RMS and worst-view landmark error in pixels, and the center's error if fitted."""
         rms, worst, _ = score(scan_rays(scan), self.rays, self.points)
         row: dict[str, Any] = {"pose_rms_px": rms, "worst_view_px": worst}
-        if calibration and "center" in calibration:
+        if isinstance(calibration, dict) and "center" in calibration:
             value = calibration["center"]["value"]
             u = value[0] if isinstance(value, list | tuple) else value
             row["center_error_px"] = float(u) - self.truth.offsets["center_u"]
         for name in ("tilt", "roll"):
-            if calibration and name in calibration:
+            if isinstance(calibration, dict) and name in calibration:
                 value = float(calibration[name]["value"])
                 nominal = self.truth.acquisition.tilt if name == "tilt" else 0.0
                 row[f"{name}_error_deg"] = value - nominal - self.truth.offsets[name]
         return row
 
 
-def breakdown(info: dict[str, Any]) -> dict[str, Any]:
+def breakdown(info: Mapping[str, Any]) -> dict[str, Any]:
     """Where a joint fit spent its time: seconds and steps per level, and refinement."""
     levels = info.get("levels")
     if not levels:

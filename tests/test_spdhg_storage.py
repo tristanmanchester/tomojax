@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import jax
 import jax.numpy as jnp
@@ -27,7 +28,7 @@ def test_sweep_matches_whole_volume_update(regularizer):
     p = tuple(jnp.asarray(rng.normal(size=shape) * 0.02, jnp.float32) for _ in range(3))
     p = (p[0].at[:, :, -1].set(0), p[1].at[:, -1, :].set(0), p[2].at[-1, :, :].set(0))
     scales, sigma, weight, delta = (0.7, 1.3, 0.9), 0.37, 0.05, 0.11
-    runtime = SimpleNamespace(
+    runtime = Mock(
         config=SPDHGConfig(iterations=2, tv_weight=weight, theta=0.8),
         schedule=SimpleNamespace(selection_prob=0.25, block_ids=jnp.arange(2)),
         step_sizes=SimpleNamespace(sigma_tv=sigma, tau=0.3),
@@ -39,7 +40,7 @@ def test_sweep_matches_whole_volume_update(regularizer):
 
     @jax.jit
     def update(x, p, data):
-        return _sweep(SimpleNamespace(x=x, p=p, s_data=data), runtime, jnp.int32(1))
+        return _sweep(Mock(x=x, p=p, s_data=data), runtime, jnp.int32(1))
 
     actual, partial = update(x, p, data)
     gradients = tuple(
@@ -86,6 +87,7 @@ def test_compiled_solve_holds_its_state_and_bounded_scratch():
     volume = 4 * grid.nx * grid.ny * grid.nz
     # Five volumes of state (the iterate, the accumulated backprojection, the TV dual's three
     # components), the data dual, and scratch of a block's projections and a few planes.
+    assert mem is not None
     assert mem.temp_size_in_bytes <= 1.125 * volume + data.nbytes
     assert mem.temp_size_in_bytes + mem.output_size_in_bytes <= 5.125 * volume + 2 * data.nbytes
 

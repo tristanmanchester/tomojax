@@ -527,7 +527,7 @@ def indexer(index: mech.Indexer) -> None:
         b = (index.distance + index.throw + 0.10) * w.d(angle)
         slots.append(w.prism(w.bar(q + a, q + b, 2 * mech.FINGER + 0.003), -0.01, 0.12))
     w.part(index.name + " slots", "steel", w.cut(blank, *slots))
-    pin = centre + index.throw * w.d(index.pin_angle(0))
+    pin = centre + index.throw * w.d(float(index.pin_angle(0)))
     crank = w.prism(w.rounded_bar(centre, pin, 0.35), 0.13, 0.19)
     w.part(index.name + " crank", "steel", crank)
     w.part(index.name + " finger", "steel", w.cylinder(mech.FINGER, 0.025, 0.16, pin))

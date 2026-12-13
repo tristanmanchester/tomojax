@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from ._weights import mask_weights
 
@@ -26,7 +27,7 @@ class GainOffsetModel:
             offset=jnp.zeros(shape, dtype=jnp.float32),
         )
 
-    def apply(self, projections: jax.Array) -> jax.Array:
+    def apply(self, projections: jax.Array | np.ndarray) -> jax.Array:
         """Apply per-view gain and offset to a projection stack."""
         values = jnp.asarray(projections, dtype=jnp.float32)
         view_shape = (int(values.shape[0]),) + (1,) * (values.ndim - 1)
@@ -44,10 +45,10 @@ class GainOffsetModel:
 
 
 def estimate_gain_offset(
-    predicted: jax.Array,
-    observed: jax.Array,
+    predicted: jax.Array | np.ndarray,
+    observed: jax.Array | np.ndarray,
     *,
-    mask: jax.Array | None = None,
+    mask: jax.Array | np.ndarray | None = None,
     ridge: float = 1.0e-6,
 ) -> GainOffsetModel:
     """Fit per-view ``observed ~= gain * predicted + offset`` by weighted least squares.

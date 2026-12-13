@@ -212,9 +212,6 @@ ban-relative-imports = "parents"
     "TC",
 ]
 
-[tool.ty]
-baseline = "ty-baseline.json"
-
 [tool.ty.environment]
 # Standalone scripts import helpers from their own directories.
 extra-paths = ["bench", "bench/phantoms", "bench/beam_hardening", "examples", "examples/gallery"]

@@ -59,6 +59,7 @@ def test_eager_transpose_keeps_no_input_alive():
 def test_private_model_forward_and_pose_volume_pullbacks(fixture, projector_device):
     geometry, grid, detector, initial, images = fixture
     model = cone.cone_model(geometry)
+    assert model is not None
     private = replace(model, _z_fast=True)
     coeff = model.coefficients(geometry.pose_matrices(), grid)
     x, y = jnp.asarray(initial), jnp.asarray(images)
@@ -86,16 +87,29 @@ def test_private_model_forward_and_pose_volume_pullbacks(fixture, projector_devi
     np.testing.assert_allclose(lhs, rhs, rtol=2e-6)
 
     for layout, value in ((model, x), (private, xp)):
-        options = dict(grid=grid, detector=detector, backend="cuda")
         initial = jnp.zeros_like(value)
-        pair = layout.backproject_pair((y, y), coeff, accumulate=(initial, initial), **options)
-        expected = layout.backproject(y, coeff, accumulate=initial, **options)
+        pair = layout.backproject_pair(
+            (y, y),
+            coeff,
+            accumulate=(initial, initial),
+            grid=grid,
+            detector=detector,
+            backend="cuda",
+        )
+        expected = layout.backproject(
+            y, coeff, accumulate=initial, grid=grid, detector=detector, backend="cuda"
+        )
         for result in pair:
             assert result.devices() == {projector_device}
             np.testing.assert_allclose(result, expected, rtol=2e-6, atol=2e-6)
-        ones = layout.project_ones(coeff, **options)
+        ones = layout.project_ones(coeff, grid=grid, detector=detector, backend="cuda")
         np.testing.assert_allclose(
-            ones, layout.project(jnp.ones_like(value), coeff, **options), rtol=2e-6, atol=2e-6
+            ones,
+            layout.project(
+                jnp.ones_like(value), coeff, grid=grid, detector=detector, backend="cuda"
+            ),
+            rtol=2e-6,
+            atol=2e-6,
         )
         columns = cone.pose_columns_cuda(
             value,

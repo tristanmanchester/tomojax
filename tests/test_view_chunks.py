@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -14,7 +15,9 @@ def test_chunks_cover_every_view_once_through_the_mask(n_views: int, size: int) 
     assert b == min(size, n_views)
     counted = np.zeros(n_views, int)
     for i in range((n_views + b - 1) // b):
-        start, mask, idx = (np.asarray(x) for x in chunk_schedule(i, n_views=n_views, chunk_size=b))
+        start, mask, idx = (
+            np.asarray(x) for x in chunk_schedule(jnp.asarray(i), n_views=n_views, chunk_size=b)
+        )
         assert idx[0] == start and idx[-1] <= n_views - 1 and mask.dtype == np.float32
         assert set(np.unique(mask)) <= {0.0, 1.0}
         counted[idx[mask == 1.0]] += 1
@@ -22,7 +25,9 @@ def test_chunks_cover_every_view_once_through_the_mask(n_views: int, size: int) 
 
 
 def test_last_chunk_is_shifted_back_and_masks_the_views_it_repeats() -> None:
-    start, mask, idx = (np.asarray(x) for x in chunk_schedule(2, n_views=10, chunk_size=4))
+    start, mask, idx = (
+        np.asarray(x) for x in chunk_schedule(jnp.asarray(2), n_views=10, chunk_size=4)
+    )
     assert start == 6
     np.testing.assert_array_equal(idx, [6, 7, 8, 9])
     np.testing.assert_array_equal(mask, [0.0, 0.0, 1.0, 1.0])

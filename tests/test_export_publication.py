@@ -75,7 +75,10 @@ def test_interruption_never_pairs_one_generations_record_with_anothers_pixels(
             assert not (root / "volume.mhd.json").exists()
         else:
             record = tj.inspect(path)["record"]
-            generation = record["geometry"]["meta"]["reconstruction_info"]["generation"]
+            assert record is not None
+            geometry = record["geometry"]
+            assert isinstance(geometry, dict)
+            generation = geometry["meta"]["reconstruction_info"]["generation"]
             assert generation in (1, 2)
             if path.is_dir():
                 planes = sorted(path.glob("*.tif"))

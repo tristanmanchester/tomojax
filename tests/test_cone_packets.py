@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.core import cone
 from tomojax.geometry import stack_view_poses
@@ -22,7 +23,7 @@ def test_packet_paths_partition_pixels_and_match_individual_views(views, suffix,
         [np.arange(8) * 0.2, [0, 90, 180, 270, 0, 270, 180, 90], np.zeros(8), np.arange(9) * 0.2]
     )[:views]
     geometry = tj.ConeGeometry(grid, detector, angles, tj.ConeBeam(201, 301.5))
-    frames = cone.cone_model(geometry).frames(views).copy()
+    frames = required(cone.cone_model(geometry)).frames(views).copy()
     if rolled:
         horizontal, vertical = frames[:, 1, :].copy(), frames[:, 2, :].copy()
         frames[1::2, 1, :], frames[1::2, 2, :] = vertical[1::2], -horizontal[1::2]
@@ -92,7 +93,7 @@ def test_box_forward_covers_detectors_beyond_the_cuda_grid_y_limit():
     grid = tj.Grid(8, 8, 8, 1.0, 1.0, 1.0)
     detector = tj.Detector(4100, 2100, 0.01, 0.01)
     geometry = tj.ConeGeometry(grid, detector, [30.0], tj.ConeBeam(50.0, 75.0))
-    frames = cone.cone_model(geometry).frames(1)
+    frames = required(cone.cone_model(geometry)).frames(1)
     coeff = cp.from_dlpack(
         cone.frame_coefficients(stack_view_poses(geometry, 1), frames, grid, detector)
     )

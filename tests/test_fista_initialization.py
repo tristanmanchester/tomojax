@@ -37,8 +37,8 @@ def test_owned_zero_start_preserves_norm_first_step_and_stopping(steps, early):
     expected, limit, _ = module._run_fista_scan(grid, detector, data, runtime)
     actual, info = fista(geometry, grid, detector, data, config=config)
     np.testing.assert_allclose(actual, expected.x, rtol=3e-5, atol=2e-7)
-    np.testing.assert_allclose(info["loss"], expected.loss, rtol=3e-6)
-    np.testing.assert_allclose(info["lipschitz"], limit, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(info["loss"]), expected.loss, rtol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["lipschitz"]), limit, rtol=1e-6)
     np.testing.assert_array_equal(data, before)
     assert info["effective_iterations"] == int(expected.iters_done)
     assert info["early_stop"] == bool(expected.done)
@@ -85,7 +85,9 @@ def test_cached_first_step_matches_uncached_recurrence(iterations, tolerance):
         geometry, grid, detector, data, config=replace(cfg, lipschitz=info["lipschitz"])
     )
     np.testing.assert_allclose(cached, uncached, rtol=3e-6, atol=3e-7)
-    np.testing.assert_allclose(info["loss"], reference["loss"], rtol=3e-6, atol=3e-7)
+    np.testing.assert_allclose(
+        np.asarray(info["loss"]), np.asarray(reference["loss"]), rtol=3e-6, atol=3e-7
+    )
     assert info["effective_iterations"] == reference["effective_iterations"]
 
 
@@ -104,7 +106,7 @@ def test_public_fista_partial_view_batches_run_under_global_x64():
         actual, info = fista(geometry, grid, detector, data, config=config)
     assert actual.dtype == np.float32
     np.testing.assert_allclose(actual, 3.0, rtol=3e-6)
-    np.testing.assert_allclose(info["lipschitz"], 5.0, rtol=3e-6)
+    np.testing.assert_allclose(np.asarray(info["lipschitz"]), 5.0, rtol=3e-6)
 
 
 @pytest.mark.parametrize("watched", [False, True])

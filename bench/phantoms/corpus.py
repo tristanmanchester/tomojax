@@ -136,6 +136,7 @@ def prepare(config: dict, out: Path) -> None:
             raster_refinement=config.get("raster_refinement", 1),
             save_energy_transmission=config.get("save_energy_transmission", False),
             poses=poses,
+            allow_pickle=False,
             **beam,
             **({"photon_fractions": config["photon_fractions"]} if spectral else {}),
         )

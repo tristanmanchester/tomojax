@@ -51,6 +51,7 @@ def run_case(size: int, kind: str, method: str, args: argparse.Namespace) -> dic
         )
 
         def call() -> tuple:
+            assert isinstance(config, FISTAConfig)
             return fista(geometry, grid, detector, data, config=config)
     elif method == "spdhg":
         config = SPDHGConfig(

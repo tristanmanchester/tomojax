@@ -51,6 +51,7 @@ def test_fourier_translation_poses_recover_analytic_gaussian(backend, nx, angle_
     )
     truth = np.exp(-0.5 * ((x - 1.2) ** 2 + (y + 2) ** 2 + (z - 0.7) ** 2) / sigma**2)
     assert np.linalg.norm(result.volume - truth) / np.linalg.norm(truth) < 0.007
+    assert result.scan is not None
     assert result.scan.geometry is scan.geometry
 
 

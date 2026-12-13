@@ -48,7 +48,9 @@ def main() -> None:
     scan = frames.corrected(binning=args.binning)
     result = tj.align(scan, fit=tuple(args.fit))
     print(result.scan)
-    print("Final level:", result.info["levels"][-1]["status"])
+    levels = result.info["levels"]
+    assert isinstance(levels, list)
+    print("Final level:", levels[-1]["status"])
     if args.output is not None:
         tj.save(args.output, result)
         print(f"wrote {args.output}")

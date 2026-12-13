@@ -138,7 +138,7 @@ def main() -> None:
     start = time.perf_counter()
     with np.load(sys.argv[1]) as data:
         result = render(dict(data))
-    np.savez(sys.argv[2], **result)
+    np.savez(sys.argv[2], allow_pickle=False, **result)
     print(f"gVXR {result['gvxr']}: rendered in {time.perf_counter() - start:.1f} s")
 
 

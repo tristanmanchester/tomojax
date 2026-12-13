@@ -6,6 +6,7 @@ import msgspec
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax import progress
 from tomojax.recon import CGLSConfig, FISTAConfig, MLEMConfig, SIRTConfig, SPDHGConfig
@@ -41,7 +42,7 @@ def test_final_preview_matches_all_three_planes_and_physical_coordinates(method,
         ("y", 2, -1.04 + 2 * 1.21, result.volume[:, 2, :]),
         ("z", 1, -1.6 + 1.1, result.volume[1, :, :]),
     ]:
-        descriptor = record["arrays"][axis]
+        descriptor = mapping(record["arrays"])[axis]
         (fixed,) = descriptor["fixed"]
         assert (fixed["name"], fixed["index"], fixed["unit"]) == (axis, index, "scan_length")
         assert fixed["coordinate"] == pytest.approx(coordinate)
@@ -70,11 +71,13 @@ def test_preview_rate_final_cancellation_and_disabled_cost(monkeypatch):
             task = progress.current_task.get()
             for i, t in enumerate([0.0, 0.1, 1.01, 1.1], 1):
                 now[0] = t
+                assert task is not None
                 task.advance(i, {})
                 progress.preview(sample, final=i == 4)
             progress.preview(sample, final=True)
             if enabled:
                 control.cancel()
+                assert task is not None
                 task.advance(5, {})
                 progress.preview(sample, final=True)
         if not enabled:

@@ -42,7 +42,7 @@ from typing import Any
 
 from _procedural import Grid, WaveNoise, hash_uniform, main, voxelize
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
 FOV_MM = 12.0
 ENERGY_KEV = 100.0

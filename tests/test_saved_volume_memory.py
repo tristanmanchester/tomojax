@@ -24,6 +24,7 @@ def measure(mode: str, folder: str) -> None:
     else:
         result = tj.load_reconstruction(root / "volume.nxs")
         assert mapped_storage(result.volume) is not None
+        assert isinstance(result.volume, np.ndarray)
         assert not result.volume.flags.writeable
         np.testing.assert_array_equal(result.volume[511], 511.25)
     change = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before

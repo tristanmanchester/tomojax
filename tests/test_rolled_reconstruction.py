@@ -6,6 +6,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.recon import (
     CGLSConfig,
@@ -16,6 +17,8 @@ from tomojax.recon import (
     fdk,
     fdk_host,
 )
+
+from ._options import ReconOptions
 
 
 def gaussian(grid, detector, angles, roll):
@@ -130,14 +133,16 @@ def test_oblique_fdk_auto_and_warm_start_follow_the_same_measured_rays(method):
     data, truth = gaussian(grid, panel, angles, 15)
     swapped = replace(panel, nu=panel.nv, nv=panel.nu, du=panel.dv, dv=panel.du)
     rolled = replace(geometry, detector=swapped, beam=replace(geometry.beam, detector_roll=105))
-    options = {"iterations": 1, "warm_start": True} if method == "cgls" else {}
+    options: ReconOptions = {"iterations": 1, "warm_start": True} if method == "cgls" else {}
     direct = tj.reconstruct(tj.Scan(data, geometry), method, **options)
     same = tj.reconstruct(tj.Scan(np.rot90(data, axes=(1, 2)), rolled), method, **options)
     assert direct.method == same.method == ("fbp" if method == "auto" else "cgls")
     if method == "cgls":
-        assert direct.info["truncation"]["outside_grid"] > 0
-    for name, value in direct.info["truncation"].items():
-        assert same.info["truncation"][name] == pytest.approx(value, rel=2e-5, abs=1e-7)
+        assert mapping(direct.info["truncation"])["outside_grid"] > 0
+    for name, value in mapping(direct.info["truncation"]).items():
+        assert mapping(same.info["truncation"])[name] == (
+            pytest.approx(value, rel=2e-5, abs=1e-7) if isinstance(value, float | int) else value
+        )
     assert np.linalg.norm(direct.volume - truth) < 0.08 * np.linalg.norm(truth)
     assert np.linalg.norm(same.volume - direct.volume) < 0.001 * np.linalg.norm(direct.volume)
 
@@ -159,14 +164,16 @@ def test_rotating_some_exposures_in_storage_preserves_offset_chord_fits(method):
         (replace(native, angles=angles[:half]), turned), trajectory_lengths=(len(angles),)
     )
     reindexed = np.concatenate((data[:half], np.rot90(data[half:], axes=(1, 2))))
-    options = {"iterations": 2} if method == "cgls" else {}
+    options: ReconOptions = {"iterations": 2} if method == "cgls" else {}
     expected = tj.reconstruct(tj.Scan(data, native), method, **options)
     actual = tj.reconstruct(tj.Scan(reindexed, same), method, **options)
     assert actual.method == expected.method == method
     if method == "cgls":
-        assert expected.info["truncation"]["outside_grid"] > 0
-    for name, value in expected.info["truncation"].items():
-        assert actual.info["truncation"][name] == pytest.approx(value, rel=2e-5, abs=1e-7)
+        assert mapping(expected.info["truncation"])["outside_grid"] > 0
+    for name, value in mapping(expected.info["truncation"]).items():
+        assert mapping(actual.info["truncation"])[name] == (
+            pytest.approx(value, rel=2e-5, abs=1e-7) if isinstance(value, float | int) else value
+        )
     assert np.linalg.norm(actual.volume - expected.volume) < 3e-4 * np.linalg.norm(expected.volume)
 
 
@@ -184,8 +191,10 @@ def test_raw_oblique_cone_slabs_follow_reindexed_rays_and_share_the_whole_scan_r
     result = tj.reconstruct(frames.corrected(), "fbp", out=np.empty(grid.shape, np.float32))
     info = result.info
     assert np.linalg.norm(result.volume - expected.volume) < 0.001 * np.linalg.norm(expected.volume)
-    for name, value in expected.info["truncation"].items():
-        assert info["truncation"][name] == pytest.approx(value, rel=2e-5, abs=1e-7)
+    for name, value in mapping(expected.info["truncation"]).items():
+        assert mapping(info["truncation"])[name] == (
+            pytest.approx(value, rel=2e-5, abs=1e-7) if isinstance(value, float | int) else value
+        )
 
 
 @pytest.mark.parametrize("on_device", [False, True])

@@ -62,7 +62,7 @@ def _sample_cells(population: int) -> np.ndarray:
 def estimate_projection_noise(
     projections: _SampledStack | jax.Array | np.ndarray,
     *,
-    weights: jax.Array | np.ndarray | np.generic | float | None = None,
+    weights: jax.Array | ArrayLike | None = None,
 ) -> jax.Array | np.float64:
     """Estimate one measurement SD from at most 65536 sampled Haar cells.
 

@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.alignment import AlignConfig
 from tomojax.alignment.api import disturbed_views
@@ -32,7 +33,7 @@ def test_excluded_views_do_not_affect_fit_and_receive_interpolated_pose():
             fit.poses[held, column], np.interp(position[held], position[keep], ref.poses[:, column])
         )
     np.testing.assert_array_equal(fit.scan.projections, values)
-    assert fit.info["disturbed_views"]["score"][9:14] == [None] * 5
+    assert mapping(fit.info["disturbed_views"])["score"][9:14] == [None] * 5
     assert fit.info["fit_views"] == np.flatnonzero(keep).tolist()
 
 
@@ -57,14 +58,14 @@ def test_row_common_shadow_report_is_distinct_from_specimen_slip():
     report = disturbed_views(data.astype("f4"), geometry)
     assert report["ranges"] == [[61, 70]]
     assert report["angles"] == [[angles[61], angles[69]]]
-    assert "crosses the field of view" in report["message"]
-    assert "Inspect" in report["message"]
+    assert "crosses the field of view" in str(report["message"])
+    assert "Inspect" in str(report["message"])
 
     # With the entire upper band masked, the lower band alone supplies no evidence.
     data[:, : rows // 2] = np.nan
     masked = disturbed_views(data.astype("f4"), geometry)
     assert masked["ranges"] == [] and masked["score"] == [None] * n
-    assert "Too few" in masked["message"]
+    assert "Too few" in str(masked["message"])
 
 
 @pytest.mark.slow

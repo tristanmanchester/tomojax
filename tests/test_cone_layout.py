@@ -20,7 +20,9 @@ def test_cone_volume_indices_follow_physical_zyx_axes(backend):
     rows[:, :3] = rows[:, 3:6] = [3, 2, 1]
     for axis in range(3):
         rows[axis, axis], rows[axis, 3 + axis] = -100, 100
-    actual = cone.cone_project(volume, jnp.asarray(rows), grid, detector, backend=backend)
+    actual = cone.cone_project(
+        jnp.asarray(volume), jnp.asarray(rows), grid, detector, backend=backend
+    )
     expected = [volume[1, 2].sum() * 0.7, volume[1, :, 3].sum() * 1.1, volume[:, 2, 3].sum() * 0.9]
     np.testing.assert_allclose(np.asarray(actual).ravel(), expected, rtol=2e-6)
 
@@ -52,7 +54,9 @@ def test_native_cone_projection_and_subset_batching(tilt):
     updated = sirt(geometry, grid, detector, images, config=config)[0]
 
     def direct(x):
-        coeff = cone.cone_coefficients(geometry.pose_matrices(), grid, detector, geometry.beam)
+        coeff = cone.cone_coefficients(
+            jnp.asarray(geometry.pose_matrices()), grid, detector, geometry.beam
+        )
         return cone.cone_project(x, coeff, grid, detector, backend="cuda")
 
     expected = jax.jit(direct)(volume)

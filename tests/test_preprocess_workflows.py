@@ -9,6 +9,7 @@ import imageio.v3 as iio
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.cli.main import main
 from tomojax.io import load_dataset
@@ -76,13 +77,13 @@ def test_tiff_frames_with_flats_darks_and_angles(tmp_path: Path) -> None:
     ]
     assert _preprocess(tmp_path / "frames", "-o", out, *common, "--darks", tmp_path / "darks") == 0
     np.testing.assert_allclose(
-        load_dataset(out).projections[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
+        required(load_dataset(out).projections)[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
     )
     # Levels stand in for frames: a flat of 11 everywhere, darks of 1.
     assert _preprocess(tmp_path / "frames", "-o", out, "--force", "--flats", 11, "--darks", 1,
                        "--angles", tmp_path / "angles.csv", *DETECTOR) == 0  # fmt: skip
     np.testing.assert_allclose(
-        load_dataset(out).projections[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
+        required(load_dataset(out).projections)[:, 0, 0], -np.log([0.4, 0.8]), rtol=1e-6
     )
 
 
@@ -102,7 +103,9 @@ def test_another_scans_file_supplies_its_flats_and_darks(tmp_path: Path, suffix)
     )
     out = tmp_path / "corrected.nxs"
     assert _preprocess(tmp_path / "scan.nxs", "-o", out, "--flats", other, "--darks", other) == 0
-    np.testing.assert_allclose(load_dataset(out).projections[:, 0, 0], expected, rtol=1e-6)
+    np.testing.assert_allclose(
+        required(load_dataset(out).projections)[:, 0, 0], expected, rtol=1e-6
+    )
 
 
 @pytest.mark.parametrize(("role", "missing"), [("flats", "flat"), ("darks", "dark")])
@@ -185,7 +188,7 @@ def test_detector_comes_from_the_record_or_an_explicit_override(tmp_path: Path) 
         assert _preprocess(tmp_path / "raw.nxs", "-o", out) == 0
         du, dv = sizes or (1.0, 1.0)
         assert tj.load(out).detector == tj.Detector(2, 2, du, dv)
-        assert (tj.load(out).source.geometry_metadata.get("length_unit") == "pixel") == (
+        assert (required(tj.load(out).source).geometry_metadata.get("length_unit") == "pixel") == (
             sizes is None
         )
         out = tmp_path / f"configured{i}.nxs"

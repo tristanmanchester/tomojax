@@ -466,7 +466,7 @@ def _cgls_slabs(
     if host_output:
         return True
     host_initial = not warm_start or needs_fbp_slabs(grid, free)
-    if available(geometry, data, cfg, host_initial=host_initial, canonical=canonical):
+    if available(data, geometry, cfg, host_initial=host_initial, canonical=canonical):
         from .cgls import held_partitions
 
         partitions = held_partitions(cfg, data.shape[0])

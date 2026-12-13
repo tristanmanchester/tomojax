@@ -3,10 +3,13 @@
 import json
 from pathlib import Path
 import time
+from typing import Literal, TypedDict
 
 import h5py
+import jax.numpy as jnp
 import pytest
 
+from tests._checks import mapping
 from tests.mcp_client import connection
 import tomojax as tj
 
@@ -139,6 +142,13 @@ def test_joint_alignment_reports_disturbances_and_explicit_exclusions(tmp_path):
         np.testing.assert_array_equal(np.flatnonzero(scores > 0.5), np.arange(61, 69))
 
 
+class Acquisition(TypedDict):
+    phantom: Literal["shepp"]
+    size: int
+    n_views: int
+    rotation: int
+
+
 @pytest.mark.parametrize("size", [32, pytest.param(128, marks=pytest.mark.gpu)])
 @pytest.mark.slow
 def test_reconstruction_chain_matches_direct_api(tmp_path, size):
@@ -155,7 +165,7 @@ def test_reconstruction_chain_matches_direct_api(tmp_path, size):
         return reply["structuredContent"]
 
     with connection(tmp_path) as c:
-        acquisition = dict(phantom="shepp", size=size, n_views=size * 2, rotation=360)
+        acquisition = Acquisition(phantom="shepp", size=size, n_views=size * 2, rotation=360)
         simulated = data("simulate", **acquisition, dry_run=True)
         assert simulated["views"] == size * 2 and simulated["phantom_shape"] == [size] * 3
         sim = data("simulate", **acquisition)
@@ -273,13 +283,13 @@ def check_scores(phantom, candidates, table, size):
         )
         fitted_volume = tj.reconstruct(fit_scan, "cgls", config=cfg)
         predicted = project_joseph(
-            fitted_volume.volume,
+            jnp.asarray(fitted_volume.volume),
             stack_view_poses(phantom.scan.geometry, size * 2),
             phantom.scan.grid,
             detector,
             interpolation=cfg.interpolation,
         )
-        expected_score = split.score(predicted, phantom.scan.projections)
+        expected_score = split.score(np.asarray(predicted), np.asarray(phantom.scan.projections))
         assert row["count"] == expected_score.count
         assert row["relative_l2"] == pytest.approx(expected_score.relative_l2, rel=1e-6)
         assert row["mse"] == pytest.approx(expected_score.mse, rel=2e-6)
@@ -382,8 +392,8 @@ def test_slab_destination_over_stdio(tmp_path, contained, method):
             str(tmp_path / "slabs.nxs"),
         ]
         info = tj.load_reconstruction(tmp_path / "slabs.nxs").info
-        assert info["config"]["exterior"] == "zero"
-        fraction = info["truncation"]["outside_fraction"]
+        assert mapping(info["config"])["exterior"] == "zero"
+        fraction = mapping(info["truncation"])["outside_fraction"]
         assert saved["structuredContent"]["truncation"] == info["truncation"]
         assert (fraction == 0) == contained
         text = saved["content"][0]["text"]

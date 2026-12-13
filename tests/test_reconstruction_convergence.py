@@ -101,7 +101,7 @@ def test_tv_reconstruction_signal_scales_match_dense_solution(stream, regularize
         config = FISTAConfig(
             iterations=150,
             tv_prox_iterations=30,
-            lipschitz=np.linalg.norm(matrix, 2) ** 2,
+            lipschitz=float(np.linalg.norm(matrix, 2) ** 2),
             backend="jax",
             stream=stream,
             regularizer=regularizer,
@@ -124,14 +124,13 @@ def test_tv_reconstruction_signal_scales_match_dense_solution(stream, regularize
     config.tv_weight = lam * length * grid.vx / (contrast * data.size * h**3)
     config.huber_delta = delta * length**2 / (contrast * grid.vx)
     for scale in [0.01, 1.0, 100.0]:
-        actual, info = (fista if solver == "fista" else spdhg)(
-            geometry,
-            grid,
-            detector,
-            (data * scale).reshape((3, 3, 4)).astype(np.float32),
-            config=config,
-        )
+        scaled = (data * scale).reshape((3, 3, 4)).astype(np.float32)
+        if isinstance(config, FISTAConfig):
+            actual, info = fista(geometry, grid, detector, scaled, config=config)
+        else:
+            actual, info = spdhg(geometry, grid, detector, scaled, config=config)
         if solver == "fista":
+            assert isinstance(config, FISTAConfig)
             assert info["lipschitz"] == pytest.approx(config.lipschitz)
         # Check the reconstruction, not just a smaller objective or residual.
         np.testing.assert_allclose(

@@ -25,6 +25,7 @@ _ALL = slice(None)
 def complex_values(value: np.ndarray) -> np.ndarray:
     """View MATLAB's packed real/imag pairs without another full complex stack."""
     if value.dtype.names and {"real", "imag"} <= set(value.dtype.names):
+        assert value.dtype.fields is not None
         real, real_offset = value.dtype.fields["real"][:2]
         imag, imag_offset = value.dtype.fields["imag"][:2]
         if (

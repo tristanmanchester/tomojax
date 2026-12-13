@@ -9,6 +9,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.wire.progress import CORRECTION_TASKS
 
@@ -27,6 +28,7 @@ def worker():
         bufsize=1,
     ) as proc:
         try:
+            assert proc.stdout is not None
             assert json.loads(proc.stdout.readline())["type"] == "ready"
             while (row := json.loads(proc.stdout.readline()))["state"] != "ready":
                 assert row["state"] == "starting", row
@@ -42,8 +44,10 @@ def worker():
                 request += 1
                 rid = str(request)
                 message = {"id": rid, "command": {"type": command, **parameters}}
+                assert proc.stdin is not None
                 proc.stdin.write(json.dumps(message) + "\n")
                 proc.stdin.flush()
+                assert proc.stdout is not None
                 while line := proc.stdout.readline():
                     row = json.loads(line)
                     assert row["request"] == rid
@@ -132,13 +136,14 @@ def test_matched_operators_and_ordered_handle_lineage(worker, simulation, tmp_pa
 
 def test_save_reopen_plan_edit_and_export(worker, simulation, tmp_path):
     scan = simulation["value"]["scan"]
-    for operation in [
+    operations: list[dict] = [
         dict(type="select", views=[0, 2, 4, 7, 11]),
         dict(type="crop", rows=[1, 7], cols=[0, 6]),
         dict(type="bin", binning=2),
         dict(type="poses", poses=None),
         dict(type="correct"),
-    ]:
+    ]
+    for operation in operations:
         operation["source"] = scan
         assert output(worker("validate", operation=operation))["value"]["type"] == "validated"
         result = output(worker("run", operation=operation))
@@ -257,7 +262,7 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
     corrected = output(worker("run", operation=dict(type="correct", source=root)))["value"][
         "handle"
     ]
-    recipe = dict(
+    recipe: dict = dict(
         type="reconstruct",
         path=str(tmp_path / "slabs.nxs"),
         source={**root, "handle": corrected},
@@ -275,8 +280,8 @@ def test_raw_frames_stream_into_reopenable_slab_volume(worker, tmp_path, method)
     assert result == [recipe["path"]]
     saved = tj.load_reconstruction(result[0])
     assert saved.grid.vol_origin == (-5.0, -5.5, -2.0)
-    assert saved.info["source"]["path"] == str(raw)
-    assert saved.info["config"]["exterior"] == "zero"
+    assert mapping(saved.info["source"])["path"] == str(raw)
+    assert mapping(saved.info["config"])["exterior"] == "zero"
     with h5py.File(result[0]) as file:
         assert file.attrs["file_name"] == "slabs.nxs"
         provenance = json.loads(file["entry/record"][()])["provenance"]
@@ -310,11 +315,13 @@ def test_save_selected_rows_preserves_pixels_and_detector_coordinates(worker, si
         (dict(type="every", stride=3), range(0, 8, 3)),
         (dict(type="middle", count=4), range(2, 6)),
     ]:
-        path = tmp_path / (extent["type"] + ".nxs")
+        path = tmp_path / (str(extent["type"]) + ".nxs")
         operation = dict(type="save", source=source, slices=extent, path=str(path))
         assert output(worker("run", operation=operation))["value"]["paths"] == [str(path)]
         saved = tj.load(path)
-        np.testing.assert_array_equal(saved.projections, full.projections[:, list(rows)])
+        np.testing.assert_array_equal(
+            saved.projections, np.asarray(full.projections)[:, list(rows)]
+        )
         panel = saved.detector
         coordinates = panel.center[1] + (np.arange(panel.nv) - (panel.nv - 1) / 2) * panel.dv
         original = full.detector
@@ -918,7 +925,9 @@ def test_acquisition_array_paths_return_open_guidance(worker, simulation, tmp_pa
     path = tmp_path / "scan.nxs"
     tj.save(path, tj.simulate(size=8, n_views=12).scan)
     source = dict(type="path", path=str(path))
-    requests = [(op, dict(source=source), "source") for op in ("read", "statistics")]
+    requests: list[tuple[str, dict, str]] = [
+        (op, dict(source=source), "source") for op in ("read", "statistics")
+    ]
     for op, field in (("project", "volume"), ("backproject", "projections")):
         recipe = dict(type=op, source=simulation["value"]["scan"], **{field: source})
         requests.extend((cmd, dict(operation=recipe), field) for cmd in ("validate", "run"))

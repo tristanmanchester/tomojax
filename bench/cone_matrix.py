@@ -84,6 +84,7 @@ def astra_reconstruct(
             else:
                 initial += image
         if args.method == "fdk":
+            assert initial is not None
             return initial, {}
     if args.method in {"cgls", "sirt"} and args.storage == "native":
         image = native(
@@ -227,7 +228,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     from dataclasses import replace
 
     from _measure import GpuSampler
-    from cupy.cuda import nvtx
+    from cupy.cuda.nvtx import RangePop, RangePush
     import numpy as np
 
     sampler = GpuSampler(period=0.02)
@@ -250,7 +251,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "image_reference": "authors full_AGD_50" if args.case.startswith("walnut") else None,
         }
         for repeat in range(args.repeats + 1):
-            nvtx.RangePush(f"cone-solve-{repeat}")
+            RangePush(f"cone-solve-{repeat}")
             begin = time.perf_counter()
             try:
                 if args.library == "astra":
@@ -260,7 +261,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     image = tomojax_reconstruct(scan, grid, args)
                 record["seconds"].append(time.perf_counter() - begin)
             finally:
-                nvtx.RangePop()
+                RangePop()
             if repeat == 0:
                 record["cold_with_loading"] = time.perf_counter() - _STARTED
             if not np.isfinite(image).all():

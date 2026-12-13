@@ -40,16 +40,20 @@ def _geometry(kind: str, posed: bool = False):
         )
     if not posed:
         return geometry
+    meta: dict[str, object]
     # Public metadata builds pose wrappers, also for individual cone segments.
-    if kind == "segments":
+    if isinstance(geometry, tj.geometry.ConeSegments):
+        segments = []
+        for s in geometry.segments:
+            assert isinstance(s, tj.ConeGeometry)
+            segments.append(
+                {"views": len(s.angles), "detector": s.detector.to_dict(), **s.geometry_metadata()}
+            )
         meta = {
             "geometry_type": "cone",
-            "cone_segments": [
-                {"views": len(s.angles), "detector": s.detector.to_dict(), **s.geometry_metadata()}
-                for s in geometry.segments
-            ],
+            "cone_segments": segments,
         }
-    elif kind == "cone":
+    elif isinstance(geometry, tj.ConeGeometry):
         meta = {"geometry_type": "cone", **geometry.geometry_metadata()}
     elif kind == "axis":
         meta = {"geometry_type": "lamino", "axis_unit_lab": [0.2, -0.3, 0.93]}
@@ -83,6 +87,7 @@ def test_grid_override_keeps_original_angles_poses_and_projection_storage(kind, 
     original_poses = np.asarray([geometry.pose_matrix(i) for i in range(6)])
     region = tj.Grid(5, 4, 3, 1.1, 0.9, 1.3)
     result = tj.reconstruct(scan, "cgls", iterations=0, grid=region)
+    assert result.scan is not None
     assert result.scan.projections is projections
     assert result.scan.source is source and result.scan.name == scan.name
     assert result.grid == region and result.scan.geometry.detector == geometry.detector

@@ -5,11 +5,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Literal
 
 import h5py
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required
 from tomojax.cli.main import main
 from tomojax.geometry import Grid
 from tomojax.io import load_dataset, save_dataset
@@ -41,7 +43,7 @@ def test_recon_cli_defaults_defer_policy_and_report_limitations(monkeypatch, tmp
     assert main(["reconstruct", str(path), "-o", str(output)]) == 0
     assert load_dataset(output).volume is not None
     assert "Rotation axis metadata is missing" in caplog.text
-    record = tj.inspect(output)["record"]["provenance"]["resolved_config"]
+    record = mapping(required(tj.inspect(output)["record"])["provenance"])["resolved_config"]
     assert record["reconstruction"]["automatic"] == automatic
 
 
@@ -89,9 +91,9 @@ def test_raw_cli_streams_a_checkpointed_volume_without_procfs(tmp_path, capsys, 
         )
     actual = tj.load_reconstruction(out)
     np.testing.assert_allclose(actual.volume, expected.volume, atol=1e-6)
-    assert actual.method == actual.info["automatic"]["method"] == expected.method
-    assert actual.info["source"]["path"] == str(raw)
-    assert actual.info["source"]["views_sha256"] is None
+    assert actual.method == mapping(actual.info["automatic"])["method"] == expected.method
+    assert mapping(actual.info["source"])["path"] == str(raw)
+    assert mapping(actual.info["source"])["views_sha256"] is None
     assert "method" not in actual.info
     assert actual.info["host_slabs"] and "truncation" in actual.info
     assert not checkpoint.exists()
@@ -172,7 +174,7 @@ def test_reconstruct_cli_saves_selected_planes_at_their_world_positions(
     assert grid_volume_origin(selected.grid)[2] == pytest.approx(
         grid_volume_origin(grid)[2] + indices[0] * grid.vz
     )
-    resolved = tj.inspect(output)["record"]["provenance"]["resolved_config"]
+    resolved = mapping(required(tj.inspect(output)["record"])["provenance"])["resolved_config"]
     assert resolved["volume_shape"] == list(selected.volume.shape)
     assert resolved["reconstruction_grid"] == selected.grid.to_dict()
 
@@ -345,6 +347,7 @@ def test_correct_cli_writes_a_native_scan(tmp_path: Path) -> None:
     assert main(["correct", str(nxs_path), "-o", str(copy_path)]) == 0
 
     dataset = load_dataset(copy_path)
+    assert dataset.projections is not None
     assert dataset.projections.shape == (2, 2, 4)
     np.testing.assert_allclose(dataset.angles, [0.0, 90.0])
 
@@ -437,7 +440,7 @@ def test_recon_cli_executes_fbp_and_writes_volume_metadata(tmp_path: Path) -> No
 @pytest.mark.parametrize("warm_start", [False, True])
 @pytest.mark.parametrize("exterior", ["cylinder", "zero"])
 def test_recon_cli_runs_cgls_like_the_python_solver(
-    tmp_path: Path, exterior: str, *, warm_start: bool
+    tmp_path: Path, exterior: Literal["zero", "cylinder"], *, warm_start: bool
 ) -> None:
     scan = tmp_path / "scan.nxs"
     recon = tmp_path / "recon.nxs"
@@ -668,6 +671,7 @@ def test_simulate_cli_saves_the_selected_phantom_and_artifacts(tmp_path: Path) -
     expected[3:5, 2:4, 1:3] = 1
     np.testing.assert_array_equal(sim.phantom, expected)
     assert sim.scan.projections.shape == (8, 2, 2)
+    assert sim.scan.source is not None
     metadata = sim.scan.source.geometry_metadata["simulation_info"]["simulation"]
     assert metadata["artifacts"]["zinger_count"] == 8
     assert sim.scan.poses is None
@@ -1059,12 +1063,15 @@ def test_align_cli_prints_fitted_motion_and_stop_reason(tmp_path, capsys):
     assert "https://tomojax.dev/align-a-scan/#check-the-result" in warning
     info = tj.load_alignment(out).info
     # Nothing crossed the field of view, so the summary says nothing about it.
-    assert info["disturbed_views"]["ranges"] == [] and info["disturbed_views"]["message"] is None
+    assert (
+        mapping(info["disturbed_views"])["ranges"] == []
+        and mapping(info["disturbed_views"])["message"] is None
+    )
     assert "crossing" not in summary and "crosses" not in summary
-    assert info["disturbed_views"]["score"][2:4] == [None, None]
-    assert info["config"]["detector_columns"] == "fixed"
+    assert mapping(info["disturbed_views"])["score"][2:4] == [None, None]
+    assert mapping(info["config"])["detector_columns"] == "fixed"
     report = info["report"]
-    dx = report["poses"]["x"]
+    dx = mapping(report)["poses"]["x"]
     assert "Per-view shifts (RMS/max, native px)" in summary
     assert f"x {dx['rms']:.3g}/{dx['max']:.3g}" in summary
     assert "Per-view rotations (RMS/max, deg)" in summary
@@ -1112,6 +1119,7 @@ def test_export_cli_validates_flags_cleans_stale_tiffs_and_fails_without_volume(
         "slices_00001.tif",
     ]
     sidecar = json.loads((tiffs / "slices.json").read_text(encoding="utf-8"))
+    assert dataset.grid is not None
     assert sidecar["geometry"]["grid"] == dataset.grid.to_dict()
 
 

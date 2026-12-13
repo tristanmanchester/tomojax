@@ -93,7 +93,7 @@ def test_automatic_disk_output_is_owned_and_explicit_output_is_preserved(monkeyp
     mapped[2] = 7
     np.testing.assert_array_equal(mapped[2], 7)
     out = np.empty_like(mapped, subok=False)
-    assert arrays.validate_host_arrays(data, out, out.shape, "test", copies=4) is out
+    assert arrays.validate_host_arrays(data, out, (5, 4, 3), "test", copies=4) is out
 
 
 def test_owned_unlinked_output_can_be_reused_with_mapped_input(monkeypatch, tmp_path):
@@ -103,7 +103,7 @@ def test_owned_unlinked_output_can_be_reused_with_mapped_input(monkeypatch, tmp_
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
     data = np.memmap(tmp_path / "data", np.float32, "w+", shape=(2, 3, 4))
     out = arrays.validate_host_arrays(data, None, (5, 4, 3), "test", copies=4)
-    assert arrays.validate_host_arrays(data, out, out.shape, "test", copies=4) is out
+    assert arrays.validate_host_arrays(data, out, (5, 4, 3), "test", copies=4) is out
     view = out.view()
     assert arrays.validate_host_arrays(data, view, view.shape, "test", copies=4) is view
     import os

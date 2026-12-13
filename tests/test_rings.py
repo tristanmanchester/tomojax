@@ -88,7 +88,7 @@ def test_fit_on_angular_bins_still_removes_column_errors(turn: float) -> None:
     assert Rings(geometry, views=60).record().settings == {"mirror_axis": axis, "views": 60}
     for bad in (1, 2.5, True):
         with pytest.raises(ValueError, match="views"):
-            Rings(geometry, views=bad)
+            Rings(geometry, views=bad)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("turn", [180.0, 360.0])

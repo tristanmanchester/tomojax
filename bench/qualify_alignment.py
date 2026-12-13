@@ -24,7 +24,8 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
+from unittest.mock import patch
 
 import fit_alignment as analytic
 import jax
@@ -39,6 +40,8 @@ from tomojax.geometry import grid_volume_origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+type Fit = Literal["translations", "rotations", "tilt", "center", "roll"]
 
 PACK = Path("/home/tristan/Projects/lab-board/pro-align")
 WATCH = PACK / "pack7/data/watch-{}-bin2-fit.npz"
@@ -55,7 +58,7 @@ class Row:
     scan: tj.Scan
     true_scan: tj.Scan
     truth: analytic.Rays
-    fit: tuple[str, ...]
+    fit: tuple[Fit, ...]
     points: np.ndarray  # landmarks in object coordinates
     pixel: float  # scoring unit in detector u pitches
     grid: tj.Grid | None  # an explicit working grid, or None for tj.align's own
@@ -201,7 +204,7 @@ def watch_row(case: str) -> Row:
     )
 
 
-def plug_row(name: str, fit: tuple[str, ...], center_px: float = 0.0) -> Row:
+def plug_row(name: str, fit: tuple[Fit, ...], center_px: float = 0.0) -> Row:
     """Build a gVXR spark-plug case (parallel, 720 views of 384^2); roll and tilt are in its poses.
 
     ``center_px`` declares the detector center that many pixels off the true one.
@@ -290,10 +293,10 @@ def run(name: str, start: str) -> dict[str, Any]:
             steps.append(round(score(rays, row.truth, row.points, row.pixel)[0], 5))
         return result
 
-    level.step = step
     t = time.perf_counter()
     method = "joint" if row.grid is not None else None
-    result = tj.align(scan, fit=row.fit, method=method, grid=row.grid)
+    with patch.object(level, "step", step):
+        result = tj.align(scan, fit=row.fit, method=method, grid=row.grid)
     np.asarray(result.image)
     seconds = time.perf_counter() - t
     fitted, worst, bands = score_bands(
@@ -301,7 +304,10 @@ def run(name: str, start: str) -> dict[str, Any]:
     )
     stats = jax.devices()[0].memory_stats() or {}
     levels = result.info.get("levels", [])
-    calibration = {k: v["value"] for k, v in result.info.get("calibration", {}).items()}
+    records = result.info.get("calibration", {})
+    assert isinstance(records, dict)
+    assert isinstance(levels, list)
+    calibration = {k: v["value"] for k, v in records.items()}
     round_trip = (
         score(analytic.scan_rays(row.rebuild(calibration)), row.truth, row.points, row.pixel)[0]
         if row.rebuild and start == "nominal" and len(calibration) == 1

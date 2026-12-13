@@ -22,6 +22,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import time
+from typing import Any
 
 import numpy as np
 
@@ -87,7 +88,7 @@ CAMERA = _volume_render.Camera(
 )
 
 
-def run(args: argparse.Namespace) -> tuple[np.ndarray, dict[str, object]]:
+def run(args: argparse.Namespace) -> tuple[np.ndarray, dict[str, Any]]:
     meshes = _watch.case_meshes(args.blender)
     voxel = FIELD / SIZE
     grid = tj.Grid(SIZE, SIZE, LAYERS, voxel, voxel, voxel, vol_center=(0.0, 0.0, MIDDLE))
@@ -163,7 +164,7 @@ def run(args: argparse.Namespace) -> tuple[np.ndarray, dict[str, object]]:
     return rgb, metrics
 
 
-def plot(rgb: np.ndarray, metrics: dict[str, object], path: Path) -> None:
+def plot(rgb: np.ndarray, metrics: dict[str, Any], path: Path) -> None:
     """The render on the dark card, titled over its empty top left corner."""
     margin = 30
     h, w = rgb.shape[:2]

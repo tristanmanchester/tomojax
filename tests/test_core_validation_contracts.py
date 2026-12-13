@@ -56,7 +56,11 @@ def test_detector_grid_validation_requires_pair_of_flattened_vectors() -> None:
     detector = Detector(nu=2, nv=2, du=1.0, dv=1.0)
 
     with pytest.raises(ValueError, match="expected a pair of detector-grid vectors"):
-        validate_detector_grid(jnp.zeros((4,), dtype=jnp.float32), detector, context="ctx")  # type: ignore[arg-type]
+        validate_detector_grid(
+            jnp.zeros((4,), dtype=jnp.float32),  # ty: ignore[invalid-argument-type]
+            detector,
+            context="ctx",
+        )
 
     with pytest.raises(ValueError, match=r"det_grid\[1\].*expected .*\(4,\)"):
         validate_detector_grid(
@@ -69,16 +73,23 @@ def test_detector_grid_validation_requires_pair_of_flattened_vectors() -> None:
         )
 
 
-def test_grid_and_detector_hold_plain_numbers_from_numpy_metadata() -> None:
-    grid = Grid(nx=np.uint8(200), ny=np.int64(3), nz=2, vx=np.float32(0.5), vy=1, vz=1.0)
-    detector = Detector(nu=np.uint16(640), nv=np.int32(1), du=np.float32(0.25), dv=1)
-
+@pytest.mark.parametrize(
+    ("width", "height", "pitch"),
+    [
+        (np.uint8(200), np.int64(3), np.float32(0.5)),
+        (np.uint16(200), np.int32(3), np.float64(0.5)),
+    ],
+)
+def test_grid_and_detector_hold_plain_numbers_from_numpy_metadata(width, height, pitch) -> None:
+    grid = Grid(nx=width, ny=height, nz=2, vx=pitch, vy=1, vz=1.0)
+    detector = Detector(nu=width, nv=height, du=pitch, dv=1)
+    assert detector == Detector(nu=200, nv=3, du=0.5, dv=1.0)
     assert grid == Grid(nx=200, ny=3, nz=2, vx=0.5, vy=1.0, vz=1.0)
     assert hash(grid) == hash(Grid(nx=200, ny=3, nz=2, vx=0.5, vy=1.0, vz=1.0))
     assert grid.nx * grid.nx == 40_000  # an 8-bit count would wrap
     assert type(detector.nu) is int and type(detector.du) is float
     with pytest.raises(TypeError):
-        Grid(nx=64.5, ny=1, nz=1, vx=1.0, vy=1.0, vz=1.0)
+        Grid(nx=64.5, ny=1, nz=1, vx=1.0, vy=1.0, vz=1.0)  # ty: ignore[invalid-argument-type]
 
 
 def test_transfer_guard_context_blocks_implicit_transfers_unless_off() -> None:

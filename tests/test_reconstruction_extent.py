@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from tests._checks import sequence
 import tomojax as tj
 from tomojax.core.projections import ProjectionSource
 from tomojax.geometry import grid_volume_origin
@@ -165,7 +166,7 @@ def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_r
     pixels[:, depth // 2 :, :3] *= 3
     config = FISTAConfig(backend="jax", exterior="zero")
     expected = tj.reconstruct(tj.Scan(pixels, geometry), "fista", config=config)
-    assert min(r["stop"] - r["start"] for r in expected.info["slab_stopping"]) >= 16
+    assert min(r["stop"] - r["start"] for r in sequence(expected.info["slab_stopping"])) >= 16
     reads = set()
 
     def read(ids, first, stop):
@@ -179,14 +180,14 @@ def test_default_fista_trial_shares_calibration_and_band_boundaries_with_whole_r
         trial = tj.reconstruct(scan, "fista", config=config, slices=selection)
     starts = [event for event in events if isinstance(event, progress.Started)]
     (owner,) = [event for event in starts if event.name == "reconstruct_axial_bands"]
-    assert owner.unit == "bands" and owner.total == len(trial.info["slab_stopping"])
+    assert owner.unit == "bands" and owner.total == len(sequence(trial.info["slab_stopping"]))
     assert any(event.name == "reconstruct" and event.parent == owner.task for event in starts)
     assert len(reads) < depth and min(reads) < selection.start and max(reads) > selection.stop
     assert trial.info["lipschitz"] == pytest.approx(expected.info["lipschitz"])
     assert trial.info["effective_tv_weight"] == pytest.approx(expected.info["effective_tv_weight"])
     assert [
         r
-        for r in expected.info["slab_stopping"]
+        for r in sequence(expected.info["slab_stopping"])
         if any(r["start"] <= z < r["stop"] for z in selection)
     ] == trial.info["slab_stopping"]
     contrast = np.ptp(expected.volume)
@@ -228,4 +229,6 @@ def test_dense_axial_fista_uses_every_measurement_and_tracks_the_full_loss():
     assert fast.info["loss_full_view_interval"] == 2
     np.testing.assert_allclose(fast.volume, dense.volume, atol=1e-5 * truth.max(), rtol=0)
     steps = fast.info["effective_iterations"]
-    np.testing.assert_allclose(fast.info["loss"][:steps], dense.info["loss"], rtol=2e-5)
+    np.testing.assert_allclose(
+        np.asarray(fast.info["loss"])[:steps], np.asarray(dense.info["loss"]), rtol=2e-5
+    )

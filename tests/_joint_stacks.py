@@ -33,10 +33,12 @@ def level_stacks(ops, y, precision=None, placement=None):
     )
 
 
-def placed_level(ops, prior, y, precision=None, **options):
+def placed_level(ops, prior, y, precision=None, noise=0.0, **options):
     """A solver level placed on already padded ``y`` and ``precision`` (``_Level.place``)."""
-    level = _solver._Level(ops, prior, **{"noise": 0.0, **options})
-    level.place(*(None if a is None else np.asarray(a)[: ops.n] for a in (y, precision)))
+    level = _solver._Level(ops, prior, noise=noise, **options)
+    level.place(
+        np.asarray(y)[: ops.n], None if precision is None else np.asarray(precision)[: ops.n]
+    )
     return level
 
 

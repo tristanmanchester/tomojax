@@ -34,13 +34,15 @@ def test_fourier_workflow_preserves_geometry_and_recovers_independent_gaussian(b
     actual = tj.reconstruct(scan, "fourier", grid=grid, config=cfg)
     assert isinstance(actual.volume, np.ndarray)
     assert actual.method == "fourier" and actual.grid == grid
+    assert actual.scan is not None
     assert actual.scan.name == scan.name and actual.scan.detector == scan.detector
     if backend == "numpy":
         devices = ("cpu:0",)
     else:
         devices = tuple(f"gpu:{card.id}" for card in jax.local_devices()[: grid.nz])
-    truncation = actual.info.pop("truncation")
-    assert actual.info == {
+    info = dict(actual.info)
+    truncation = info.pop("truncation")
+    assert info == {
         "config": asdict(cfg),
         "solver": "fourier",
         "host_slabs": True,
@@ -48,6 +50,7 @@ def test_fourier_workflow_preserves_geometry_and_recovers_independent_gaussian(b
         "placement": {"devices": devices, "strategy": "slabbed", "retries": {}},
     }
     # The Gaussian's tails reach the detector's edges at under a thousandth of its peak.
+    assert isinstance(truncation, dict)
     assert abs(truncation["edge_ratio"]) < 1e-2 and truncation["outside_fraction"] < 1e-2
     expected = fourier(scan.geometry, grid, scan.detector, scan.projections, config=cfg)
     np.testing.assert_array_equal(actual.volume, expected)

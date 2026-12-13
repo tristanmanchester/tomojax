@@ -75,6 +75,7 @@ def _compare(name: str, recorded: object, current: object, problems: list[str]) 
         if removed:
             problems.append(f"{name} lost {removed}: well done; {UPDATE} to lock it in")
     elif current != recorded:
+        assert isinstance(current, int) and isinstance(recorded, int)
         verb = "rose" if current > recorded else "fell"
         advice = "bring it back down" if verb == "rose" else f"well done; {UPDATE} to lock it in"
         problems.append(f"{name} {verb} from {recorded} to {current}: {advice}")

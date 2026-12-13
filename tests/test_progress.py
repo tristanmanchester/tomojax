@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import mapping, required, sequence
 import tomojax as tj
 from tomojax import progress
 from tomojax.recon import CGLSConfig
@@ -137,6 +138,7 @@ def test_chunk_stops_at_completed_work(other_thread):
         )
     validate_tree(events)
     assert [int(s) for s in completed] == [1]
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == "canceled"
 
 
@@ -204,6 +206,7 @@ def test_streamed_cancellation_on_advance(final, previews):
             with pytest.raises(progress.Canceled):
                 tj.reconstruct(subject, "cgls", config=config)
     validate_tree(events)
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == ("done" if final else "canceled")
 
 
@@ -245,7 +248,7 @@ def test_cli_json_records_arrive_during_reconstruction(tmp_path, cancel):
     ]
     events = []
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
-        for line in process.stdout:
+        for line in required(process.stdout):
             record = json.loads(line)
             assert record.pop("schema") == 2
             if record["event"] == "error":
@@ -269,6 +272,7 @@ def test_cli_json_records_arrive_during_reconstruction(tmp_path, cancel):
     assert [e.name for e in work_events(events) if isinstance(e, progress.Started)] == (
         ["reconstruct"] if cancel else ["reconstruct", "save", "write"]
     )
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == ("canceled" if cancel else "done")
     assert output.exists() != cancel
 
@@ -329,10 +333,10 @@ def test_fixed_update_solvers_preserve_the_schedule(monkeypatch, method, seconds
     geometry = tj.ParallelGeometry(grid, detector, [0.0])
     data = np.linspace(0.2, 1.7, 18, dtype=np.float32).reshape(1, 3, 6)
     subject = tj.Scan(data, geometry)
-    options = {"iterations": 7, "backend": "jax"}
     if method.startswith("spdhg"):
         cfg = SPDHGConfig(
-            **options,
+            iterations=7,
+            backend="jax",
             views_per_block=2,
             log_every=2,
             tv_weight=0.03,
@@ -340,11 +344,15 @@ def test_fixed_update_solvers_preserve_the_schedule(monkeypatch, method, seconds
         )
         method = "spdhg"
     elif method == "mlem":
-        cfg = MLEMConfig(**options, views_per_batch=2)
+        cfg = MLEMConfig(iterations=7, backend="jax", views_per_batch=2)
     else:
         # One view is solved exactly by a unit step.
         cfg = SIRTConfig(
-            **options, views_per_batch=2, relaxation=1.0, acceleration=method == "accelerated"
+            iterations=7,
+            backend="jax",
+            views_per_batch=2,
+            relaxation=1.0,
+            acceleration=method == "accelerated",
         )
         method = "sirt"
     reference = tj.reconstruct(subject, method, config=cfg)
@@ -366,7 +374,9 @@ def test_fixed_update_solvers_preserve_the_schedule(monkeypatch, method, seconds
     if method == "spdhg":
         np.testing.assert_array_equal(result.info["loss"], reference.info["loss"])
         for event in updates:
-            expected = reference.info["loss"][event.done - 1] if event.done % 2 == 0 else None
+            expected = (
+                sequence(reference.info["loss"])[event.done - 1] if event.done % 2 == 0 else None
+            )
             assert event.metrics["loss"] == expected
     else:
         # A single view through independent one-voxel rays measures the volume itself.
@@ -429,6 +439,7 @@ def test_host_slab_exit_joins_workers_and_closes_work_files(tmp_path, failure):
         assert caught.value is failure_object
         assert isinstance(events[-1], progress.Advanced)
     else:
+        assert isinstance(events[-1], progress.Finished)
         assert events[-1].status == "canceled"
     validate_tree(events, interrupted=failure == "handler")
     assert unlinked_files() == before
@@ -455,13 +466,13 @@ def test_slab_advance_observes_successfully_written_output(method):
     angles = np.linspace(0, 360 if method == "fdk" else 180, 16, endpoint=False)
     if method == "fdk":
         geometry = ConeGeometry(grid, detector, angles, ConeBeam(40, 60))
-        solve, config = fdk_host, FDKHostConfig(slices_per_batch=1, fdk=FDKConfig(backend="jax"))
+        config = FDKHostConfig(slices_per_batch=1, fdk=FDKConfig(backend="jax"))
     else:
         geometry = tj.ParallelGeometry(grid, detector, angles)
-        solve, config = (
-            (fbp_host, FBPHostConfig(slices_per_batch=1, fbp=FBPConfig(backend="jax")))
+        config = (
+            FBPHostConfig(slices_per_batch=1, fbp=FBPConfig(backend="jax"))
             if method == "fbp"
-            else (fourier, FourierConfig(slices_per_batch=1, backend="numpy"))
+            else FourierConfig(slices_per_batch=1, backend="numpy")
         )
     out = np.full((5, 5, 7), np.nan, np.float32)
     data = np.random.default_rng(17).random((16, 5, 9), dtype=np.float32)
@@ -475,10 +486,19 @@ def test_slab_advance_observes_successfully_written_output(method):
             assert np.isfinite(out[0]).all()
             stop.cancel()
 
+    def run():
+        if isinstance(config, FBPHostConfig):
+            fbp_host(geometry, grid, detector, data, config=config, out=out)
+        elif isinstance(config, FDKHostConfig):
+            fdk_host(geometry, grid, detector, data, config=config, out=out)
+        else:
+            fourier(geometry, grid, detector, data, config=config, out=out)
+
     with progress.watch(handler, control=stop), pytest.raises(progress.Canceled):
-        solve(geometry, grid, detector, data, config=config, out=out)
+        run()
     validate_tree(events)
     assert events[0].label == method
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == "canceled"
     assert np.isnan(out[-1]).all()
 
@@ -491,12 +511,15 @@ def test_chunked_schedules_on_overlapping_rays(method, monkeypatch):
     from tomojax.recon import MLEMConfig, SIRTConfig, SPDHGConfig
 
     subject = scan()
-    options = {"iterations": 7, "backend": "jax"}
     config = {
-        "sirt": SIRTConfig(**options, subsets=3, views_per_batch=2),
-        "accelerated": SIRTConfig(**options, acceleration=True, views_per_batch=2),
-        "mlem": MLEMConfig(**options, subsets=3, views_per_batch=2),
-        "spdhg": SPDHGConfig(**options, views_per_block=2, tv_weight=0.03, log_every=2),
+        "sirt": SIRTConfig(iterations=7, backend="jax", subsets=3, views_per_batch=2),
+        "accelerated": SIRTConfig(
+            iterations=7, backend="jax", acceleration=True, views_per_batch=2
+        ),
+        "mlem": MLEMConfig(iterations=7, backend="jax", subsets=3, views_per_batch=2),
+        "spdhg": SPDHGConfig(
+            iterations=7, backend="jax", views_per_block=2, tv_weight=0.03, log_every=2
+        ),
     }[method]
     if method == "accelerated":
         method = "sirt"
@@ -589,7 +612,7 @@ def test_alignment_reports_the_completed_step_record(alignment_scan, end):
         e.done for e in events if isinstance(e, progress.Advanced) and e.task == image.task
     ]
     assert completed[0] == 1 and completed[-1] == 3
-    for task, level in zip(roots[:2], result.info["levels"], strict=True):
+    for task, level in zip(roots[:2], sequence(result.info["levels"]), strict=True):
         steps = [e for e in started if e.name == "step" and e.parent == task.task]
         assert len(steps) >= len(level["steps"])
         for i, step in enumerate(steps, start=1):
@@ -603,7 +626,9 @@ def test_alignment_reports_the_completed_step_record(alignment_scan, end):
         assert all("undamped_proposed_pose_step_rms" in e.metrics for e in updates)
         assert [dict(e.metrics) for e in updates] == level["steps"]
     refine = [e for e in events if isinstance(e, progress.Advanced) and e.task == roots[-1].task]
-    assert [e.done for e in refine] == list(range(1, 1 + len(result.info["refinement"]["steps"])))
+    assert [e.done for e in refine] == list(
+        range(1, 1 + len(mapping(result.info["refinement"])["steps"]))
+    )
 
 
 def test_align_json_distinguishes_usage_and_io_errors(tmp_path, capsys):
@@ -657,9 +682,9 @@ def test_alignment_keeps_image_poses_and_stops(alignment_scan, tolerance, counts
         result = tj.align(alignment_scan, grid=alignment_scan.grid, config=cfg)
     validate_tree(events)
     for sample in (reference, result):
-        levels = [*sample.info["levels"], sample.info["refinement"]]
-        assert [len(level["steps"]) for level in levels] == counts
-        assert [level["status"] for level in levels] == stops
+        levels = [*sequence(sample.info["levels"]), sample.info["refinement"]]
+        assert [len(mapping(level)["steps"]) for level in levels] == counts
+        assert [mapping(level)["status"] for level in levels] == stops
     np.testing.assert_array_equal(result.image, reference.image)
     np.testing.assert_array_equal(result.scan.poses, reference.scan.poses)
 
@@ -699,6 +724,7 @@ def test_holding_raw_projections_reports_completed_batches(tmp_path, monkeypatch
     assert [e.done for e in events if isinstance(e, progress.Advanced)] == (
         [1] if interrupt else [1, 2]
     )
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == ("canceled" if interrupt else "done")
     assert set(threading.enumerate()) <= workers
 
@@ -753,6 +779,7 @@ def test_psi_reads_report_written_batches_and_release_owned_mapping(
         [3, 6, 7] if interrupt == "no" else [3]
     )
     if interrupt != "key error":
+        assert isinstance(events[-1], progress.Finished)
         assert events[-1].status == ("done" if interrupt == "no" else "canceled")
 
 
@@ -950,6 +977,7 @@ def test_fused_row_correction_counts_completed_rows_and_joins_its_workers(monkey
     ][: 1 if at == "first row batch" else 2]
     done = [e.done for e in events if isinstance(e, progress.Advanced)]
     assert done == ([1] if at == "first row batch" else [1, 2, 3, 4, 1])
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == ("canceled" if at == "first row batch" else "done")
     assert set(threading.enumerate()) <= workers
 
@@ -998,6 +1026,7 @@ def test_canceling_a_correction_downloads_every_batch_already_corrected(monkeypa
     validate_tree(events)
     # Batches run on several workers: none left on a device, in whatever order.
     assert sorted(map(id, received)) == sorted(map(id, submitted))
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == "canceled"
 
 
@@ -1020,6 +1049,7 @@ def test_control_blocks_inside_task_and_discount_paused_time(monkeypatch, action
         with progress.watch(observe, control=control), progress.task("load", "test", 4, "views"):
             active = progress.current_task.get()
             clock[0] += 1
+            assert active is not None
             active.advance(1, {})
             control.pause()
             assert control.state == "pause-requested"
@@ -1048,6 +1078,7 @@ def test_control_blocks_inside_task_and_discount_paused_time(monkeypatch, action
         if action == "resume"
         else [progress.Paused]
     )
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == ("done" if action == "resume" else "canceled")
 
 
@@ -1216,7 +1247,7 @@ def test_metric_inventory_and_unknown_emission():
         progress.task("align", "test", 1, "steps"),
         pytest.raises(ValueError, match="undeclared.*typo"),
     ):
-        progress.current_task.get().advance(1, {"typo": 1})
+        required(progress.current_task.get()).advance(1, {"typo": 1})
 
 
 def test_load_counts_completed_storage_reads(tmp_path, monkeypatch):
@@ -1359,6 +1390,7 @@ def test_load_labels_describe_the_input_even_if_open_fails(tmp_path, read, name)
     assert [(e.name, e.label) for e in work_events(events) if isinstance(e, progress.Started)] == [
         (name, path.name)
     ]
+    assert isinstance(events[-1], progress.Finished)
     assert events[-1].status == "failed"
 
 

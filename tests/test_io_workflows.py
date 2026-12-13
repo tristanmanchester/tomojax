@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Never
 
 import h5py
 import imageio.v3 as iio
@@ -9,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import required
 import tomojax as tj
 from tomojax.geometry import Detector, Grid
 from tomojax.geometry.api import detector_grid_from_geometry_inputs
@@ -61,7 +63,7 @@ def test_projection_dataset_roundtrips_nxtomo_with_solver_metadata(tmp_path: Pat
     np.testing.assert_allclose(axis, [0, np.sin(np.deg2rad(55)), np.cos(np.deg2rad(55))])
 
     assert isinstance(loaded, ProjectionDataset)
-    np.testing.assert_allclose(loaded.projections, dataset.projections)
+    np.testing.assert_allclose(required(loaded.projections), required(dataset.projections))
     np.testing.assert_allclose(loaded.angles, dataset.angles)
     assert loaded.detector == detector
     assert loaded.grid == grid
@@ -78,7 +80,7 @@ def test_projection_dataset_roundtrips_nxtomo_with_solver_metadata(tmp_path: Pat
 def test_projection_payload_save_load_preserves_metadata_copy(tmp_path: Path) -> None:
     path = tmp_path / "payload.nxs"
     dataset = make_projection_dataset(geometry_metadata={"axis_unit_lab": [0.0, 0.0, 1.0]})
-    save_nxtomo(path, projections=dataset.projections, metadata=dataset.to_nxtomo_metadata())
+    save_nxtomo(str(path), projections=dataset.projections, metadata=dataset.to_nxtomo_metadata())
 
     payload = load_dataset(path)
 
@@ -93,7 +95,7 @@ def test_json_normalization_reports_array_conversion_failures() -> None:
     from tomojax.io.api import normalize_json
 
     class BrokenArray(np.ndarray):
-        def tolist(self) -> object:
+        def tolist(self) -> Never:
             raise RuntimeError("tolist failed")
 
     value = np.asarray([1.0], dtype=np.float32).view(BrokenArray)
@@ -149,8 +151,8 @@ def test_copy_metadata_preserves_canonical_volume_values(tmp_path: Path) -> None
     loaded = load_nxtomo(str(original_path))
 
     save_nxtomo(
-        resaved_path,
-        projections=loaded.projections,
+        str(resaved_path),
+        projections=np.asarray(loaded.projections),
         metadata=loaded.copy_metadata(),
     )
 
@@ -237,6 +239,7 @@ def test_load_tiff_stack_requires_explicit_angles_and_sorts_files(tmp_path: Path
     dataset = load_tiff_stack(stack_dir, angles=[0.0, 45.0, 90.0])
 
     assert dataset.source_format == "tiff_stack"
+    assert dataset.projections is not None
     assert dataset.projections.shape == (3, 2, 3)
     np.testing.assert_allclose(dataset.projections[:, 0, 0], [1.0, 2.0, 10.0])
     np.testing.assert_allclose(dataset.angles, [0.0, 45.0, 90.0])
@@ -467,7 +470,7 @@ def test_tiled_writes_read_the_source_one_bounded_tile_at_a_time(
     source = Source()
     with h5py.File(tmp_path / "tiles.h5", "w") as f:
         target = f.create_dataset("v", shape=volume.shape, dtype=np.float32, chunks=(5, 5, 10))
-        _format2.copy_pixels(target, source)
+        _format2.copy_pixels(target, source)  # ty: ignore[invalid-argument-type]
         np.testing.assert_array_equal(target[()], volume)
     assert len(source.reads) > 1 and max(source.reads) * 4 <= 4000
     assert sum(source.reads) == volume.size

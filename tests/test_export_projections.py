@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import mapping, sequence
 import tomojax as tj
 from tomojax.io import ProjectionDataset, build_geometry_from_dataset_metadata
 
@@ -30,12 +31,14 @@ def test_sinogram_pages_keep_the_actual_view_rows_without_physical_page_spacing(
     scan = measured()
     path = tmp_path / "sinograms.tif"
     receipt = tj.export(path, scan, axis="v")
-    assert [a["name"] for a in receipt["axes"]] == ["v", "view", "u"]
+    assert [a["name"] for a in sequence(receipt["axes"])] == ["v", "view", "u"]
     with tifffile.TiffFile(path) as file:
+        assert file.imagej_metadata is not None
         assert file.imagej_metadata["unit"] == "pixel"
         assert "spacing" not in file.imagej_metadata
         for v, page in enumerate(file.pages):
             np.testing.assert_array_equal(page.asarray(), scan.projections[:, v, :])
+            assert isinstance(page, tifffile.TiffPage)
             assert page.tags["ResolutionUnit"].value == 1
     for suffix in (".am", ".zarr"):
         with pytest.raises(tj.InvalidParameter, match="needs a spatial volume"):
@@ -51,31 +54,37 @@ def test_exported_cropped_views_rebuild_without_the_source(tmp_path):
     tj.export(path, tj.load(native), crop=crop, binning=2, axis="v")
     native.unlink()
     record = tj.inspect(path)["record"]
+    assert record is not None
     tables = record["tables"]
-    np.testing.assert_array_equal(tables["angles"]["values"], [0.0001, 24, 67, 95])
-    np.testing.assert_array_equal(tables["view_positions"]["values"], [4.5, 6.5, 8.5, 9.5])
-    np.testing.assert_array_equal(tables["poses"]["values"], scan.poses[1:])
+    np.testing.assert_array_equal(mapping(tables)["angles"]["values"], [0.0001, 24, 67, 95])
+    np.testing.assert_array_equal(mapping(tables)["view_positions"]["values"], [4.5, 6.5, 8.5, 9.5])
+    np.testing.assert_array_equal(mapping(tables)["poses"]["values"], scan.poses[1:])
     with h5py.File(path) as file:
         group = file["entry/data"]
         assert list(group.attrs["axes"]) == ["v", "rotation_angle", "u"]
-        np.testing.assert_array_equal(group["rotation_angle"][:], tables["angles"]["values"])
+        np.testing.assert_array_equal(
+            group["rotation_angle"][:], mapping(tables)["angles"]["values"]
+        )
         np.testing.assert_allclose(group["u"][:], [-0.9, -0.1, 0.7])
         np.testing.assert_allclose(group["v"][:], [-0.7, 0.3])
         pixels = np.moveaxis(group["data"][:], 1, 0)
+    assert record is not None
     g = record["geometry"]
     _, _, geometry = build_geometry_from_dataset_metadata(
         {
-            **g["meta"],
-            "geometry_type": g["type"],
-            "grid": g["grid"],
-            "detector": g["detector"],
-            "angles": tables["angles"]["values"],
-            "align_params": tables["poses"]["values"],
-            "align_gauge": {"pose_translation_frame": tables["poses"]["frame"]},
+            **mapping(g)["meta"],
+            "geometry_type": mapping(g)["type"],
+            "grid": mapping(g)["grid"],
+            "detector": mapping(g)["detector"],
+            "angles": mapping(tables)["angles"]["values"],
+            "align_params": mapping(tables)["poses"]["values"],
+            "align_gauge": {"pose_translation_frame": mapping(tables)["poses"]["frame"]},
         },
         apply_poses=True,
     )
-    rebuilt = tj.Scan(pixels, geometry, view_positions=np.array(tables["view_positions"]["values"]))
+    rebuilt = tj.Scan(
+        pixels, geometry, view_positions=np.array(mapping(tables)["view_positions"]["values"])
+    )
     expected = scan.selected(slice(1, 5)).cropped(slice(1, 6), slice(0, 7)).binned(2)
     np.testing.assert_array_equal(rebuilt.projections, expected.projections)
     for i in range(4):

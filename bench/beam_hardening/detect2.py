@@ -16,8 +16,12 @@ sample frames, and in mode 2 they drift within each batch of ten slices.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import tomojax as tj
 
 DATA = Path("~/data/2detect").expanduser()
 SOURCE_TO_AXIS = 431.019989
@@ -76,7 +80,7 @@ def frames(slice_id: int, mode: int) -> dict[str, np.ndarray]:
     }
 
 
-def geometry(slice_id: int, *, center_shift: float | None = None) -> object:
+def geometry(slice_id: int, *, center_shift: float | None = None) -> tj.ConeGeometry:
     """TomoJAX fan-beam geometry on the 1024 x 1024 grid of the published images.
 
     ``center_shift`` is the detector center in binned pixels; by default the

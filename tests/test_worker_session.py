@@ -7,6 +7,8 @@ import threading
 
 import pytest
 
+from tests._checks import required
+
 from .worker_process import command as worker_command
 
 pytestmark = pytest.mark.surface
@@ -24,12 +26,13 @@ def test_an_allocated_session_starts_on_need_and_stays_stopped(tmp_path):
         rows: queue.Queue[dict] = queue.Queue()
 
         def read():
-            for line in proc.stdout:
+            for line in required(proc.stdout):
                 rows.put(json.loads(line))
 
         threading.Thread(target=read, daemon=True).start()
 
         def send(rid, command):
+            assert proc.stdin is not None
             proc.stdin.write(json.dumps({"id": rid, "command": command}) + "\n")
             proc.stdin.flush()
 

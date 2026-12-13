@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from tests._checks import sequence
 from tests.mcp_client import connection
 from tests.worker_process import binary
 import tomojax as tj
@@ -492,7 +493,7 @@ def assert_drawers_match(client, path, pixels, marks):
     overlay = _marks.Overlay(frame, parsed, (), False)
     pictures, reports, _ = _marks.annotate([panel], [limits([panel])], [overlay], parsed)
     for report in reports:
-        for found in report["panels"]:
+        for found in sequence(report["panels"]):
             if "image" in found:
                 found["image"] = data["images"][found["image"]]["image"]
     assert data["marks"] == reports

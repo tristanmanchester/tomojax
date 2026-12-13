@@ -58,6 +58,7 @@ def test_contrast_cgls_dense_reference_and_constant_invariance(
     np.testing.assert_allclose(
         jnp.vdot(projected, data), jnp.vdot(probe, transpose.ravel()), rtol=2e-5
     )
+    assert backend in ("jax", "cuda")
     config = CGLSConfig(
         iterations=150,
         damping=0.2,

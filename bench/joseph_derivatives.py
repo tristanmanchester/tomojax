@@ -116,7 +116,7 @@ def run_case(
         (volume, poses, target),
         repeats,
     )
-    row = {
+    row: dict = {
         "case": case.name,
         "grid": g.to_dict(),
         "detector": d.to_dict(),

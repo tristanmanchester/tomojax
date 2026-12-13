@@ -215,11 +215,14 @@ def evaluate(n: int, fetched: dict[str, Any], args: argparse.Namespace) -> dict[
         for name, item in (("tomojax", aligned), ("authors", corrected))
     }
     summary["orbit_heights_mm"] = {k: [round(float(h), 4) for h in v] for k, v in heights.items()}
-    options = {"iterations": args.iterations, "tv_weight": 0.0, "nonnegative": True}
     volumes = {}
     for name, item in (("original", original), ("aligned", aligned), ("corrected", corrected)):
         start = time.perf_counter()
-        volumes[name] = np.asarray(tj.reconstruct(item, "fista", **options).volume)
+        volumes[name] = np.asarray(
+            tj.reconstruct(
+                item, "fista", iterations=args.iterations, tv_weight=0.0, nonnegative=True
+            ).volume
+        )
         summary[f"{name}_seconds"] = time.perf_counter() - start
     truth = fetched["reference"]
     if truth is not None:
@@ -289,7 +292,7 @@ def _save_slices(path: Path, volumes: dict[str, np.ndarray], poses: dict[str, np
         for name, volume in volumes.items()
         for plane, image in _slices(volume).items()
     }
-    np.savez_compressed(path, **arrays, **poses)
+    np.savez_compressed(path, allow_pickle=False, **arrays, **poses)
 
 
 def _preview(path: Path, volumes: dict[str, np.ndarray]) -> None:
