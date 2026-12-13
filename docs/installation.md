@@ -12,7 +12,7 @@ uv pip install --python .venv/bin/python "tomojax[cpu]"
 .venv/bin/tomojax --help
 ```
 
-With standard `venv` and `pip`, run `python -m venv .venv` followed by `.venv/bin/python -m pip install "tomojax[cpu]"`. Activate the environment with `source .venv/bin/activate` to invoke `tomojax` directly without the `.venv/bin/` prefix. When installing a release candidate alongside stable releases, add `--prerelease=allow` to `uv pip install` (or `--pre` to `pip`).
+With standard `venv` and `pip`, run `python -m venv .venv` followed by `.venv/bin/python -m pip install "tomojax[cpu]"`. Activate the environment with `source .venv/bin/activate` to invoke `tomojax` directly without the `.venv/bin/` prefix.
 
 ## Use CUDA 12
 
@@ -41,7 +41,7 @@ Combine extras in one install command, such as `tomojax[cuda12,spectra]`:
 To run the native desktop workspace ([TomoJAX Studio](../studio/README.md)), remote SSH sessions ([remote sessions](remote.md)), or the MCP server (`tomojax mcp`; [MCP guide](mcp.md)) on Linux `x86_64` or `aarch64`, or on an Apple silicon Mac, install the matching `tomojax-studio` wheel alongside `tomojax`:
 
 ```bash
-uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" tomojax-studio
+uv pip install --python .venv/bin/python "tomojax[cuda12]" tomojax-studio
 ```
 
 Use `tomojax[cpu]` on macOS or CPU-only Linux machines. On Linux, Studio also requires a Vulkan driver and `libxkbcommon` (plus `libxkbcommon-x11` on X11). On a Mac, Studio reconstructs local projects on the CPU and reaches a GPU on a Linux machine through a [connection](remote.md). The `tomojax-studio` wheel bundles both `tomojax-studio` and `tomojax-worker` with HDF5 statically linked. From a source checkout, build on Linux with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`), or see [build from source](../studio/README.md#build-from-source) for macOS and static-HDF5 Cargo commands.

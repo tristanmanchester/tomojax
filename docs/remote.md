@@ -21,7 +21,7 @@ The laptop needs Linux on x86-64 or Arm64 with a Vulkan driver, or macOS on Appl
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --pre tomojax tomojax-studio
+python -m pip install tomojax tomojax-studio
 ```
 
 Studio and the command-line tools share `$XDG_CONFIG_HOME/tomojax/connections.toml` (falling back to `~/.config/tomojax/connections.toml`). If that file or a connection's scheduler options cannot be read or parsed, Studio reports the error and where to fix it instead of opening with empty defaults. To configure a connection by hand, add an entry on the laptop. The example names the connection `cluster`. Replace the SSH destinations, partition, and writable results path with yours. List at most two SSH destinations in the order you reach them (gateway then submit host); with direct access to the submit host, give just that host.

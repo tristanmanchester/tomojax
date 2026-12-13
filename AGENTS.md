@@ -9,7 +9,6 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
 
 - Keep the backprojector the exact transpose of the forward projector.
 - Improvements must be general, not tuned to one benchmark, phantom or dataset.
-- Breaking changes are fine before 1.0. Omit compatibility shims.
 - A faster or lower-residual result only counts once the reconstruction or pose
   error has been checked too: `tools/check_numerical_equivalence.py` compares
   both with a baseline saved before the change.

@@ -11,7 +11,7 @@ What the agent sees after `reconstruct` on the FIPS walnut (three orbits, FISTA)
 Install TomoJAX and the matching `tomojax-studio` wheel in the environment your MCP client will start. The wheel includes the native worker. For local CUDA 12 and physical X-ray spectra, run:
 
 ```bash
-uv pip install --prerelease=allow "tomojax[cuda12,spectra]" tomojax-studio
+uv pip install "tomojax[cuda12,spectra]" tomojax-studio
 ```
 
 For a remote connection, install TomoJAX with the compute machine's CPU or CUDA dependencies there. On the laptop, `tomojax mcp --connection NAME` starts the native server for that connection. With the base package alone, `tomojax serve` runs the Python executor. If the launcher cannot find `tomojax-worker` in its environment or on `PATH`, `tomojax mcp` prints the install command for the matching Studio wheel. See [remote session setup](remote.md).

@@ -3749,7 +3749,7 @@ wheels = [
 
 [[package]]
 name = "tomojax"
-version = "1.0.0rc21"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "h5py" },

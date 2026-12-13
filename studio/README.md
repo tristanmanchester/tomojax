@@ -10,19 +10,19 @@ TomoJAX Studio runs on Linux `x86_64` and `aarch64` (for example an NVIDIA DGX S
 
 ### Install a prebuilt wheel
 
-Install `tomojax-studio` into the same environment as `tomojax` (use `cuda12` on an NVIDIA GPU, or `cpu` for CPU execution; `--prerelease=allow`, or `--pre` with `pip`, is needed while `1.0.0` is in release candidate):
+Install `tomojax-studio` in the same environment as `tomojax`. On Linux with an NVIDIA GPU, use the `cuda12` extra.
 
 ```sh
 uv venv --python 3.12
-uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" tomojax-studio
+uv pip install --python .venv/bin/python "tomojax[cuda12]" tomojax-studio
 .venv/bin/tomojax studio
 ```
 
-On a Mac, install the `cpu` extra:
+On a Mac or a CPU-only Linux machine, use the `cpu` extra.
 
 ```sh
 uv venv --python 3.12
-uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cpu]" tomojax-studio
+uv pip install --python .venv/bin/python "tomojax[cpu]" tomojax-studio
 .venv/bin/tomojax studio
 ```
 

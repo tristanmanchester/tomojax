@@ -146,7 +146,7 @@ def _metadata(version: str, platform_tag: str) -> str:
         "Project-URL: Documentation, https://tomojax.dev/studio/",
         "Project-URL: Repository, https://github.com/tristanmanchester/tomojax",
         "Project-URL: Issues, https://github.com/tristanmanchester/tomojax/issues",
-        "Classifier: Development Status :: 4 - Beta",
+        "Classifier: Development Status :: 5 - Production/Stable",
         "Classifier: Intended Audience :: Science/Research",
         "Classifier: Operating System :: MacOS"
         if platform_tag.startswith("macosx_")

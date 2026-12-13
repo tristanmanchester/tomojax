@@ -57,7 +57,7 @@ On Linux, the local gate uses bubblewrap to hide graphics devices from every sub
 
 ## Make a release
 
-1. Update the version in `pyproject.toml` and `src/tomojax/_version.py`, refresh `uv.lock`, and add a `## <version> (<date>)` heading to `CHANGELOG.md`.
+1. Update the version in `pyproject.toml` and `src/tomojax/_version.py`, then refresh `uv.lock`. Set the version and release date in `CITATION.cff` and add a matching `## <version> (<date>)` heading to `CHANGELOG.md`.
 2. Run `just merge-gate` and `just test-cuda HEAD` on that commit, then push to `main`.
 3. The push starts CI. Optionally run `gh workflow run Release --ref main` for TestPyPI. Release waits for CI on that commit and stages its tested distributions. If the artifacts have expired, rerun CI on that commit first.
 4. Tag the same commit with `git tag v<version> <commit> && git push origin v<version>`. Release checks the package version and requires a successful full CI run on that commit on `main`. It publishes the tested wheel and sdist and the Linux x86-64, Linux Arm64 and macOS Arm64 Studio wheels through the tag-restricted `pypi` environment. The GitHub release includes the Studio tarballs and the version's changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.

@@ -60,7 +60,7 @@ Full-volume reconstruction of Diamond K11 scan 52544 (8,000 views of 2,160 × 2,
 Install the prebuilt Linux (`x86_64`, `aarch64`) or Apple silicon macOS wheel alongside TomoJAX. `tomojax-studio` bundles both Studio and `tomojax-worker` (which also powers remote SSH sessions and `tomojax mcp`):
 
 ```bash
-uv pip install --python .venv/bin/python --prerelease=allow "tomojax[cuda12]" tomojax-studio
+uv pip install --python .venv/bin/python "tomojax[cuda12]" tomojax-studio
 .venv/bin/tomojax studio
 ```
 

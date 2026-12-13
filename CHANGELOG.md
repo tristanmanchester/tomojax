@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-13)
 
-### Python and CLI migration
+TomoJAX 1.0 is the first stable release of the Python library, command line and TomoJAX Studio. Reconstruct parallel-beam, cone-beam and laminography scans, fit the scan geometry and save results with their acquisition settings. Studio can run jobs locally or over SSH and reopen a project to compare reconstructions.
+
+[Install TomoJAX](https://tomojax.dev/installation/) · [Reconstruct a scan](https://tomojax.dev/quickstart/) · [Open a project in Studio](https://tomojax.dev/studio/)
+
+### Migrating from the release candidates
 
 - `slices=5` and `--slices 5` now select the single zero-based plane 5. The volume keeps its leading axis, with shape `(1, ny, nx)`. To keep the old stride of five, use `slices=slice(None, None, 5)` or `--slices ::5`.
 - `tj.align(scan, fit="center")` still chooses a direct measurement on eligible axial parallel scans and a joint fit elsewhere. For a center-only fit with a grid, region, shape or solver settings, specify `method="joint"` or `--method joint`. Use `method="direct"` to require a direct measurement. Alignment records now identify these methods as `direct` and `joint` in place of `sinogram-focus` and `joint_volume_pose`. Read the direct estimator from `info["diagnostics"]["estimator"]` and the working grid from `result.grid`.
@@ -15,6 +19,11 @@
 
 - `Rings` skips same-row mirror comparisons on rolled full-turn scans. Mirrored columns can sample different heights.
 - Cone-beam views near an axis tie now use per-ray axis selection. Rounding the last detector row in a different order could make the CUDA backprojector skip a ray.
+- The worker schema now distinguishes feature requests from feature results. Clients can validate masks registered from Python without changing the messages they send.
+
+### Verification
+
+The [formal verification guide](https://tomojax.dev/formal-verification/) describes which properties of the projectors, pose derivatives, iterative methods and multi-device reductions are proved, which depend on rounding assumptions and which are tested against the implementation.
 
 ## 1.0.0rc21 (2026-12-10)
 
