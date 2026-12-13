@@ -21,10 +21,12 @@ A working system NVIDIA driver is required. Install the `cuda12` extra and check
 ```bash
 uv venv --python 3.12
 uv pip install --python .venv/bin/python "tomojax[cuda12]"
-JAX_PLATFORMS=cuda .venv/bin/python -c "import jax; print(jax.devices()); assert jax.default_backend() == 'gpu'"
+JAX_PLATFORMS=cuda,cpu .venv/bin/python -c "import jax; print(jax.devices()); assert jax.default_backend() == 'gpu'"
 ```
 
-Setting `JAX_PLATFORMS=cuda` forces an immediate error if CUDA fails to initialize. The `cuda12` extra installs JAX's CUDA runtime, CuPy, and NVIDIA's runtime and NVRTC wheels for compiling TomoJAX's CUDA C kernels on first use (compiled kernels are cached on disk). These wheels do not replace the system NVIDIA driver. TomoJAX's CUDA kernels, cone beam and alignment included, run on Volta and newer NVIDIA GPUs (compute capability 7.0 and later) with the stock `cuda12` wheels.
+`JAX_PLATFORMS=cuda,cpu` makes CUDA the default and raises an error if it fails to initialize. Keep `cpu` in the list. Streamed reconstructions use JAX callbacks to read data on the host, and joint alignment uses the CPU for small geometry calculations.
+
+The `cuda12` extra installs JAX's CUDA runtime, CuPy, and NVIDIA's runtime and NVRTC wheels for compiling TomoJAX's CUDA C kernels on first use (compiled kernels are cached on disk). These wheels do not replace the system NVIDIA driver. TomoJAX's CUDA kernels, cone beam and alignment included, run on Volta and newer NVIDIA GPUs (compute capability 7.0 and later) with the stock `cuda12` wheels.
 
 ## Optional extras and Studio
 
@@ -76,7 +78,7 @@ Run a small synthetic reconstruction from the environment directory:
 .venv/bin/tomojax inspect recon.nxs --preview-dir previews
 ```
 
-`inspect` prints `Valid: yes` and writes three central slice previews to `previews/`. Commands refuse to overwrite existing files unless you pass `--force`. Prefix with `JAX_PLATFORMS=cpu` or `JAX_PLATFORMS=cuda` to pin the backend.
+`inspect` prints `Valid: yes` and writes three central slice previews to `previews/`. Commands refuse to overwrite existing files unless you pass `--force`. Prefix a command with `JAX_PLATFORMS=cpu` to use only the CPU or `JAX_PLATFORMS=cuda,cpu` to require CUDA.
 
 If `tomojax` is not found, check your virtual environment path or activate it with `source .venv/bin/activate`. If CUDA fails to initialize, verify your NVIDIA driver and JAX GPU installation first. If a reconstruction fails with `The CUDA context is lost. Restart the process.`, restart the Python process or worker; a lost CUDA context cannot be recovered in place.
 

@@ -49,7 +49,7 @@ def test_installed_package_smoke_isolated_and_uncached(tmp_path, monkeypatch, ex
     assert install[-1] == f"{artifact}[{extra}]"
     for _, kwargs in calls:
         assert "PYTHONPATH" not in kwargs["env"] and "PYTHONHOME" not in kwargs["env"]
-        assert kwargs["env"]["JAX_PLATFORMS"] == ("cuda" if extra == "cuda12" else "cpu")
+        assert kwargs["env"]["JAX_PLATFORMS"] == ("cuda,cpu" if extra == "cuda12" else "cpu")
         assert kwargs["cwd"] != tools.parent
     commands = [args[1:] for args, _ in calls if str(args[0]).endswith("/tomojax")]
     assert commands[1][3:] == ["--size", "32", "--n-views", "60"]

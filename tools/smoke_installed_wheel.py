@@ -66,7 +66,7 @@ def _clean_env(*, extra: str, root: Path) -> dict[str, str]:
         PYTHONNOUSERSITE="1",
         XDG_STATE_HOME=str(root / "state"),
         XDG_CACHE_HOME=str(root / "cache"),
-        JAX_PLATFORMS="cuda" if extra == "cuda12" else "cpu",
+        JAX_PLATFORMS="cuda,cpu" if extra == "cuda12" else "cpu",
         TOMOJAX_JAX_CACHE_DIR=str(root / "jax-cache"),
         JAX_COMPILATION_CACHE_DIR=str(root / "jax-cache"),
         CUPY_CACHE_DIR=str(root / "cupy-cache"),
@@ -141,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"venv = Path({str(venv)!r}).resolve(); "
                 "assert venv in Path(tomojax.__file__).resolve().parents; "
                 f"assert jax.default_backend() == {'gpu' if args.extra == 'cuda12' else 'cpu'!r}; "
+                "assert jax.local_devices(backend='cpu'), 'Host callbacks require a CPU device'; "
                 "print('Installed:', tomojax.__file__); print('Devices:', jax.devices())",
             ],
             cwd=work,

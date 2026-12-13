@@ -424,7 +424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the cases, print the summary table and return the exit status."""
     options, baseline, parser = _parse(argv)
     if options.device is not None:
-        os.environ["JAX_PLATFORMS"] = "cpu" if options.device == "cpu" else "cuda"
+        os.environ["JAX_PLATFORMS"] = "cpu" if options.device == "cpu" else "cuda,cpu"
     import jax
 
     device: Device = "cpu" if jax.default_backend() == "cpu" else "gpu"

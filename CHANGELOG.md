@@ -8,6 +8,7 @@ TomoJAX 1.0 is the first stable release of the Python library, command line and 
 
 ### Migrating from the release candidates
 
+- If you pin JAX to CUDA, use `JAX_PLATFORMS=cuda,cpu`. This requires CUDA and keeps the CPU available for streamed reconstruction and joint alignment.
 - `slices=5` and `--slices 5` now select the single zero-based plane 5. The volume keeps its leading axis, with shape `(1, ny, nx)`. To keep the old stride of five, use `slices=slice(None, None, 5)` or `--slices ::5`.
 - `tj.align(scan, fit="center")` still chooses a direct measurement on eligible axial parallel scans and a joint fit elsewhere. For a center-only fit with a grid, region, shape or solver settings, specify `method="joint"` or `--method joint`. Use `method="direct"` to require a direct measurement. Alignment records now identify these methods as `direct` and `joint` in place of `sinogram-focus` and `joint_volume_pose`. Read the direct estimator from `info["diagnostics"]["estimator"]` and the working grid from `result.grid`.
 - `tj.reconstruct` and `tj.align` accept `shape=(nz, ny, nx)` with `region=` to change sampling within the selected field of view. The CLI takes `--grid NX NY NZ`. Geometry declarations now reject fields the chosen geometry cannot use.

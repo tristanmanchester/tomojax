@@ -814,7 +814,7 @@ exec "$@"
     executable(
         &interpreter,
         r#"#!/bin/sh
-if test -n "$SLURM_JOB_ID" && test -n "$TOMOJAX_TEST_BATCH_GPU"; then export JAX_PLATFORMS=cuda; fi
+if test -n "$SLURM_JOB_ID" && test -n "$TOMOJAX_TEST_BATCH_GPU"; then export JAX_PLATFORMS=cuda,cpu; fi
 exec "$TOMOJAX_TEST_PYTHON" "$@"
 "#,
     );
