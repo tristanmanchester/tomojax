@@ -416,6 +416,12 @@ jobs:
       - name: Sync locked CPU environment
         run: uv sync --locked --extra cpu --dev
 
+      # Let the disposable Linux runner buffer the multi-GB Cargo cache during extraction.
+      - name: Defer disk writes for the Studio build
+        run: |
+          sudo sysctl -w vm.dirty_background_ratio=50 vm.dirty_ratio=80 \
+            vm.dirty_expire_centisecs=60000 vm.dirty_writeback_centisecs=60000
+
       - name: Cache Rust dependencies
         uses: ./.github/actions/cargo-cache
 
