@@ -70,6 +70,8 @@ def test_the_native_detector_window_is_released_after_binning(tmp_path, sparse_c
                 total += int(line.split()[1]) * 1024
         return total
 
+    # Fault the whole mapping back in after writeback, before measuring what binning releases.
+    np.count_nonzero(projections)
     assert resident_bytes() >= projections.nbytes
     _fit._read(projections[:, :256, :256], [4, 8], views_per_batch=3)
     assert resident_bytes() < projections[0].nbytes

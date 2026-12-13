@@ -549,7 +549,8 @@ def test_kills_at_any_moment_resume_to_the_uninterrupted_volume(tmp_path: Path) 
 
     def run(checkpoint_path: Path, output: Path, stop: str = "finish") -> list[int]:
         child = subprocess.run(
-            [sys.executable, __file__, str(checkpoint_path), str(output), stop],
+            [sys.executable, "-m", __name__, str(checkpoint_path), str(output), stop],
+            cwd=Path(__file__).resolve().parents[1],
             env={**os.environ, "JAX_PLATFORMS": "cpu"},
             check=False,
             capture_output=True,
