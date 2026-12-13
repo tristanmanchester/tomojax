@@ -212,8 +212,15 @@ ban-relative-imports = "parents"
     "TC",
 ]
 
+[tool.ty]
+baseline = "ty-baseline.json"
+
+[tool.ty.environment]
+# Standalone scripts import helpers from their own directories.
+extra-paths = ["bench", "bench/phantoms", "bench/beam_hardening", "examples", "examples/gallery"]
+
 [tool.ty.src]
-include = ["src/tomojax", "tools"]
+include = ["src/tomojax", "tools", "tests", "bench", "examples"]
 exclude = ["**/__pycache__", ".venv", "build", "dist"]
 
 [tool.ty.analysis]
@@ -240,6 +247,17 @@ allowed-unresolved-imports = [
 
 [tool.ty.terminal]
 error-on-warning = true
+
+[[tool.ty.overrides]]
+include = ["bench", "examples"]
+
+[tool.ty.overrides.analysis]
+# Reference projectors, Blender, plotting and simulation tools are optional.
+allowed-unresolved-imports = [
+    "astra", "astra.experimental", "bmesh", "bpy", "gvxrPython3", "mathutils",
+    "matplotlib", "matplotlib.**", "modal", "skimage.measure", "spekpy",
+    "tigre", "tigre.**", "tomopy", "trimesh", "xpecgen",
+]
 
 [[tool.ty.overrides]]
 include = [

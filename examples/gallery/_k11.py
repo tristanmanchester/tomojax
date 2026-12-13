@@ -7,7 +7,7 @@ grid; reconstructions for the figures are single planes at the detector pitch.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypedDict, Unpack
 
 import h5py
 import numpy as np
@@ -35,19 +35,25 @@ def load(path: Path, tilt: float) -> tj.Scan:
     return tj.load_frames(path, geometry=geometry).corrected()
 
 
+class ReconstructionOptions(TypedDict, total=False):
+    iterations: int
+    nonnegative: bool
+    tv_weight: float
+
+
 def plane(
     scan: tj.Scan,
     center: tuple[float, float, float],
     shape: tuple[int, int, int],
-    method: str = "fbp",
-    **options: float,
+    method: Literal["fbp", "fista"] = "fbp",
+    **options: Unpack[ReconstructionOptions],
 ) -> np.ndarray:
     """One plane of 2.16 um voxels about ``center`` (x, y, z in um), as (rows, columns).
 
     ``shape`` is (nx, ny, nz) with exactly one entry 1: an xy plane has rows along y,
     an xz plane rows along z, a yz plane rows along z.
     """
-    grid = tj.Grid(*shape, PITCH_UM, PITCH_UM, PITCH_UM, vol_center=list(center))
+    grid = tj.Grid(*shape, PITCH_UM, PITCH_UM, PITCH_UM, vol_center=center)
     volume = np.asarray(tj.reconstruct(scan, method, grid=grid, **options).volume, np.float32)
     flat = shape.index(1)
     return volume[(slice(None),) * (2 - flat) + (0,)]

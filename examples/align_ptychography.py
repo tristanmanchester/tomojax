@@ -137,7 +137,7 @@ def run_example(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=cast("str", __doc__).split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("path", type=Path, help="PSI example_data.mat or porous_glass_dataset.mat")
     parser.add_argument(
         "-o", "--output", type=Path, help="Optional NPZ of central slices and poses"

@@ -44,7 +44,12 @@ SIZE, LAYERS, FIELD, MIDDLE = 960, 224, 52.0, 1.85  # voxels, z layers, field (m
 VIEWS, PHOTONS = 600, 2e5
 CENTER_PX, ROTATION_DEG = 5.3, 0.25
 # Light TV and 200 iterations keep every coil of the hairspring crisp inside the steel case.
-RECONSTRUCTION = {"iterations": 200, "tv_weight": 3e-6, "nonnegative": True, "warm_start": True}
+RECONSTRUCTION: _watch.ReconstructionOptions = {
+    "iterations": 200,
+    "tv_weight": 3e-6,
+    "nonnegative": True,
+    "warm_start": True,
+}
 ZOOM = 204  # voxels on a side of the balance close-up (~11.1 mm)
 
 

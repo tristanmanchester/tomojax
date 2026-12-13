@@ -51,7 +51,7 @@ def planes(scan: tj.Scan) -> list[np.ndarray]:
     images = []
     for _, height, _ in SLICES:
         grid = tj.Grid(
-            SIDE, SIDE, 1, PITCH_UM, PITCH_UM, PITCH_UM, vol_center=[CENTER_UM, CENTER_UM, height]
+            SIDE, SIDE, 1, PITCH_UM, PITCH_UM, PITCH_UM, vol_center=(CENTER_UM, CENTER_UM, height)
         )
         images.append(np.asarray(tj.reconstruct(scan, "fbp", grid=grid).volume, np.float32)[0])
     return images

@@ -19,7 +19,7 @@ from pathlib import Path
 import time
 
 from _common import panel, save, style
-from _k11 import load
+from _k11 import ReconstructionOptions, load
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -39,8 +39,12 @@ def main() -> None:
     scan = tj.load(args.aligned) if args.aligned else tj.align(load(args.input, 35.0)).scan
     volumes = {}
     for name, method, options in (
-        ("FBP", "fbp", {}),
-        ("FISTA-TV, 100 iterations", "fista", {"iterations": 100, "nonnegative": True}),
+        ("FBP", "fbp", ReconstructionOptions()),
+        (
+            "FISTA-TV, 100 iterations",
+            "fista",
+            ReconstructionOptions(iterations=100, nonnegative=True),
+        ),
     ):
         start = time.perf_counter()
         volumes[name] = np.asarray(tj.reconstruct(scan, method, **options).volume)

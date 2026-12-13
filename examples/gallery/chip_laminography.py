@@ -32,8 +32,10 @@ import numpy as np
 import tomojax as tj
 from tomojax.geometry import stack_view_poses
 
-# Total variation keeps the metal's streaks down at laminography's limited angles.
-RECONSTRUCTION = {"iterations": 100, "nonnegative": True}
+
+def reconstruct(scan: tj.Scan) -> np.ndarray:
+    """Use total variation to reduce metal streaks at limited angles."""
+    return np.asarray(tj.reconstruct(scan, "fista", iterations=100, nonnegative=True).volume)
 
 
 def matched_shifts(poses: np.ndarray, true_poses: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -58,8 +60,8 @@ def main() -> None:
     start = time.perf_counter()
     result = tj.align(scan, fit=("center", "translations", "rotations"))
     seconds = time.perf_counter() - start
-    nominal = np.asarray(tj.reconstruct(scan, "fista", **RECONSTRUCTION).volume)
-    aligned = np.asarray(tj.reconstruct(result.scan, "fista", **RECONSTRUCTION).volume)
+    nominal = reconstruct(scan)
+    aligned = reconstruct(result.scan)
 
     style()
     pixel = scan.geometry.detector.du

@@ -1,6 +1,7 @@
 """All consumers of a load request use its selected measurements and acquisition state."""
 
 import inspect
+from typing import TypedDict
 
 import h5py
 import numpy as np
@@ -20,6 +21,15 @@ from .test_zeiss import _streams, write_ole
 pytestmark = pytest.mark.surface
 
 HDF = {"saved.nxs", "nxtomo", "nexus", "data_exchange"}
+
+
+class LoadOptions(TypedDict, total=False):
+    flats: float
+    darks: float
+    data_path: str | None
+    angles_path: str | None
+    image_key_path: str | None
+    detector: tj.Detector
 
 
 def write_scan(path, *, views=3, pixels=1):
@@ -49,7 +59,7 @@ def test_explicit_calibration_has_the_same_domain_in_every_storage_dtype(tmp_pat
     for dtype in (np.float32, np.uint16):
         path = tmp_path / "counts.nxs"
         counts_file(path, dtype)
-        options = {"flats": 101.0, "darks": 1.0}
+        options: LoadOptions = {"flats": 101.0, "darks": 1.0}
         lazy, raw = projection_frames(path, **options)
         assert raw
         for scan in (
@@ -84,7 +94,7 @@ def test_saved_selections_control_eager_and_lazy_pixels_angles_and_views(
 ):
     path = tmp_path / "selected.nxs"
     selected_file(path)
-    options = {
+    options: LoadOptions = {
         "data_path": "/alternative/data" if data else None,
         "angles_path": "/alternative/angles" if angles else None,
         "image_key_path": "/alternative/key" if key else None,
@@ -118,7 +128,7 @@ def test_selected_saved_zeiss_views_keep_effective_geometry(tmp_path):
         file["alternate/data"] = np.broadcast_to(np.arange(3)[:, None, None], counts.shape)
         file["alternate/key"] = [0, 3, 0]
 
-    options = {
+    options: LoadOptions = {
         "detector": before.detector,
         "data_path": "/alternate/data",
         "image_key_path": "/alternate/key",

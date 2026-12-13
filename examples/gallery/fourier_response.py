@@ -39,12 +39,11 @@ def main() -> None:
     frames = tj.load_frames(args.input).cropped(slice(ROW, ROW + 1), slice(None))
     scan = tj.align(frames.corrected(Rings()), fit="center").scan
     slices = {
-        title: np.asarray(tj.reconstruct(scan, method, **options).volume, np.float32)[0]
-        for title, method, options in (
-            ("FBP", "fbp", {}),
-            ("Fourier, default", "fourier", {}),
-            ('Fourier, filter="ramp"', "fourier", {"filter": "ramp"}),
-        )
+        "FBP": np.asarray(tj.reconstruct(scan, "fbp").volume, np.float32)[0],
+        "Fourier, default": np.asarray(tj.reconstruct(scan, "fourier").volume, np.float32)[0],
+        'Fourier, filter="ramp"': np.asarray(
+            tj.reconstruct(scan, "fourier", filter="ramp").volume, np.float32
+        )[0],
     }
     fbp = slices["FBP"]
     row0, column0, side = CROP

@@ -36,7 +36,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just docstrings` | Validate NumPy-style public API docstrings |
 | `just docs` | Build the Python reference HTML into `.artifacts/docs/` and generate the site's API pages |
 | `just site` | Sync Markdown guides, generate API pages with `griffe`, and build `tomojax.dev` in `site/`. The Site workflow runs the same steps and deploys on a push to `main` that changes a guide, an image, the package source or `site/` |
-| `just typecheck` | Run `ty check` on `src/tomojax/` and `tools/`, failing on any warning |
+| `just typecheck` | Run `ty check` on `src/tomojax/`, `tools/`, `tests/`, `bench/` and `examples/`. New warnings fail the check. |
 | `just imports` | Check dependency layers, cross-module private-name imports, and public-import guardrails |
 | `just examples` | Run the public projection and reconstruction example |
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
@@ -45,6 +45,8 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
 | `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, workspace tests, and live-worker workflows on Rust 1.99.1 (with GPUs hidden) |
 | `just studio-verify` | Build Studio and capture each workspace headless into `.artifacts/studio-snap/`, failing on a missing or blank image |
+
+[The ty baseline](ty-baseline.json) records existing diagnostics in tests, benchmarks and examples. Keep `src/tomojax/` and `tools/` free of baseline entries. After fixing a recorded diagnostic, run `uv run --no-sync ty check --update-baseline` with the examples group and CUDA 12 extra installed. Review the diff and keep only removals explained by your changes. Optional dependencies can affect which diagnostics appear.
 
 `just check` formats files before running checks; use `just ci` for read-only validation. To verify a numerical change against a baseline before and after editing, run `python tools/check_numerical_equivalence.py --save-baseline before.npz` and then `--compare-baseline before.npz` (add `--quick` when saving a CPU baseline; comparison reuses its case sizes). Outputs match when volume RMS difference is at most `1e-3` of the baseline's, no voxel differs by more than `2e-3` of the phantom's contrast, and no fitted translation differs by more than `0.01` voxel; ground-truth error may not grow past `--tolerance` plus what a difference within those limits can add. Mark a test that takes more than about 10 s on a CPU `slow`: it starts first in a parallel run, and `just ci` leaves it to `just test-cuda`, where the same fit takes seconds. Package recipes overwrite `dist/`, so store release artifacts elsewhere. Run `just test-cuda HEAD` for changes to GPU kernels or accelerator paths. The two batch-mode SSH hops through `diamond` and `wilson.diamond.ac.uk` must already authenticate. The runner sends a Git bundle for unpublished commits and prints the remote directory containing each shard’s log and JUnit results. The persistent checkout, caches and locked environment archive live under `/dls/tmp/$USER/tomojax-gate/`. Each job extracts its environment onto node-local XFS. A missing or unreadable archive is rebuilt with `uv sync --locked`. Slurm queue time is separate from execution time.
 

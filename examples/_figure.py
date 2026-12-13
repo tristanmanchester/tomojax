@@ -65,8 +65,8 @@ class Card:
             figsize=(width / self.dpi, height / self.dpi), dpi=self.dpi, facecolor=BACKGROUND
         )
 
-    def _box(self, x: float, y: float, w: float, h: float) -> list[float]:
-        return [x / self.width, 1 - (y + h) / self.height, w / self.width, h / self.height]
+    def _box(self, x: float, y: float, w: float, h: float) -> tuple[float, float, float, float]:
+        return x / self.width, 1 - (y + h) / self.height, w / self.width, h / self.height
 
     def image(
         self,

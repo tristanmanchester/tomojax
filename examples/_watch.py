@@ -23,6 +23,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from typing import TypedDict
 
 import numpy as np
 
@@ -50,6 +51,13 @@ MU = {  # mm^-1 at 120 keV; composition (mass fractions) and density in g/cm^3
     "lume": 0.1140,  # SrAl2O4, 3.6
     "rubber": 0.0156,  # nitrile, about C10H13N, 1.0
 }
+
+
+class ReconstructionOptions(TypedDict):
+    iterations: int
+    tv_weight: float
+    nonnegative: bool
+    warm_start: bool
 
 
 def present(mesh_dir: Path) -> dict[str, float]:

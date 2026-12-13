@@ -99,7 +99,8 @@ class Denoiser(nn.Module):
 def split_views(scan: tj.Scan) -> tuple[tj.Scan, tj.Scan, tj.Scan]:
     """Disjoint angle-interleaved input, target and final-test views."""
     order = np.argsort(np.asarray(scan.geometry.angles), kind="stable")
-    return tuple(scan.selected(np.sort(order[k::3])) for k in range(3))
+    first, second, third = (scan.selected(np.sort(order[k::3])) for k in range(3))
+    return first, second, third
 
 
 def prepare(path: Path, *, binning: int, every: int, center_px: float | None) -> tj.Scan:

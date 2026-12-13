@@ -71,8 +71,8 @@ class PtychographyData:
 
     def _shape(self, name: str) -> tuple[int, int, int]:
         shape = self.file[name].shape
-        order = (0, 2, 1) if self.hdf5 else (2, 0, 1)
-        return tuple(int(shape[axis]) for axis in order)
+        a, b, c = map(int, shape)
+        return (a, c, b) if self.hdf5 else (c, a, b)
 
     def __enter__(self) -> PtychographyData:
         return self

@@ -34,7 +34,12 @@ from tomojax.geometry import stack_view_poses
 SIZE, LAYERS, FIELD, MIDDLE = 896, 212, 52.0, 1.85
 Z_CLIP_MM = (0.15, 6.45)  # clip dial and caseback to reveal the movement inside the case
 VIEWS, PHOTONS = 600, 2e5
-RECONSTRUCTION = {"iterations": 60, "tv_weight": 3e-6, "nonnegative": True, "warm_start": True}
+RECONSTRUCTION: _watch.ReconstructionOptions = {
+    "iterations": 60,
+    "tv_weight": 3e-6,
+    "nonnegative": True,
+    "warm_start": True,
+}
 TRANSFER = _volume_render.Transfer(  # attenuation in mm^-1 at 120 keV
     stops=(
         0.0,
