@@ -35,11 +35,9 @@ measurements and progress come from actual data and events.
 
 ## Brand Commitments
 
-The supplied Terrarium brief pins an image-led light interface, warm whites,
-restrained sage and forest greens, excellent typography, contextual controls,
-and calm, purposeful motion. Scientific images may use dark neutral canvases.
-The visual reference is inspiration; the user delegated composition and
-interaction decisions.
+[Studio’s design guide](DESIGN.md) defines the Terrarium palette, typography
+and controls. Keep the workspace light and use neutral, dark canvases for
+scientific images.
 
 ## Product Principles
 
@@ -54,9 +52,3 @@ interaction decisions.
 The complete workflow needs keyboard navigation, visible focus, discoverable and
 customizable shortcuts, labeled controls and states that do not rely on color.
 Windows should remain useful at the supported minimum size.
-
-## Evidence on Hand
-
-The current TomoJAX source, its public APIs and tests, the v0.1 design brief,
-the Terrarium reference image, and actual generated or loaded scientific data.
-Screenshots of attractive data are not substitutes for a working renderer.

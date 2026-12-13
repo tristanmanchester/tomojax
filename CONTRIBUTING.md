@@ -100,7 +100,7 @@ Write public API docstrings in NumPy style with `Parameters`, `Returns` (or `Yie
 
 Keep user guides in `docs/` (using US English consistently across code, CLI, schemas, and prose) and module-level interfaces in each package's `README.md`. Check commands against the actual CLI and public API.
 
-The README watch figures come from [examples/reconstruct_watch.py](examples/reconstruct_watch.py), [examples/align_watch.py](examples/align_watch.py), and [examples/render_watch.py](examples/render_watch.py). Keep image scales explicit with their JSON records, and note provenance for archived assets in [images/README.md](images/README.md).
+The README watch figures come from [examples/reconstruct_watch.py](examples/reconstruct_watch.py), [examples/align_watch.py](examples/align_watch.py), and [examples/render_watch.py](examples/render_watch.py). Record the image scales in the accompanying JSON files and describe how to reproduce the figures in [images/README.md](images/README.md).
 
 ## Repository layout and benchmark records
 
@@ -117,7 +117,6 @@ The README watch figures come from [examples/reconstruct_watch.py](examples/reco
 | `docs/` | User guides and measured benchmarks |
 | `bench/` | Comparison drivers (not part of the installed package) |
 | `images/` | Presentation figures |
-| `reports/`, `research_notes/` | Research notes and literature reviews |
 | `.artifacts/` | Ignored local runs, logs, and build outputs |
 
 Keep raw benchmark records out of the repository. Benchmark scripts write under `bench/results/` (gitignored); attach any raw JSON files a reviewer needs to the PR or issue. [Measurements](docs/measurements.md) summarizes published speed, accuracy, scaling, and memory results with their conditions (full runner commands are in [bench/README.md](bench/README.md)). When adding new performance numbers, report reconstruction quality alongside cold time, warm time, and peak GPU memory.

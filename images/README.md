@@ -56,19 +56,6 @@ every panel shares one gray scale. A rigid registration brings the reference vol
 and poses into the fitted frame. [alignment-example.json](alignment-example.json)
 records that transform and the errors.
 
-## Archived real-data illustrations
+## Earlier illustrations
 
-![Archived DIAD laminography slices showing original, COR-only, and full-correction reconstructions of a layer of ruby spheres.](figure_minimal_original_cor_full.png)
-
-Qualitative DIAD beamline slices of 100 µm ruby spheres (original, COR-only, and full correction) with their accompanying [per-projection pose-adjustment plot](projection_pose_corrections_3d_zoomed.png). The raw acquisition is not bundled.
-
-## Other archived assets
-
-| Group | Files |
-| --- | --- |
-| Synthetic alignment panels | [Canonical misalignments](tomojax-canonical-misalignment-grid.png), [before/after alignment](tomojax-alignment-before-after.png), [phantom orthoslices](tomojax-phantom94-orthoslices.png) |
-| Static phantom and reconstruction | [Phantom slice](phantom_slice.png), [phantom volume](phantom_volume.png), [reconstruction slice](recon_slice.png), [reconstruction volume](recon_volume.png) |
-| Sinograms | [Original](sinogram.png), [misaligned](misaligned_sinogram.png), [noisy](noisy_sinogram.png) |
-| Alignment animations | [Misaligned](alignment_process_misaligned.gif), [noisy](alignment_process_noisy.gif) |
-| Projection animations | [Projections](projections.gif), [misaligned spin](spin_projections_misaligned.gif), [noisy spin](spin_projections_noisy.gif) |
-| Slice animation | [Montage](montage_scroll.gif) |
+The [archived illustrations](https://github.com/tristanmanchester/tomojax/blob/v1.0.0rc21/images/README.md#archived-real-data-illustrations) include the DIAD ruby-sphere slices, synthetic alignment panels, sinograms and animations.

@@ -2,10 +2,6 @@ misaligned-alignment/
 misaligned_recon/
 noisy_misaligned_recon/
 
-# pixi environments
-.pixi
-*.egg-info
-
 # Large test data files and output directories
 *.tiff
 *.npy
@@ -58,7 +54,7 @@ parts/
 sdist/
 var/
 wheels/
-*.egg-info/
+*.egg-info
 .installed.cfg
 *.egg
 MANIFEST
