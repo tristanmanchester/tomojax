@@ -30,6 +30,9 @@ docs:
 typecheck:
     uv run --no-sync ty check --output-format concise
 
+audit:
+    uv audit --locked
+
 lock-check:
     uv lock --check
 

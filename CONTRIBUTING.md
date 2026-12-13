@@ -22,6 +22,8 @@ To install optional groups, run `uv sync --locked --extra cpu --dev --group exam
 
 The [just](https://github.com/casey/just) recipes below run with `uv run --no-sync` so they keep your chosen CPU or CUDA extra. `uv sync` removes manually installed packages such as a locally built TIGRE; keep comparison builds in a separate environment or reinstall them afterwards. You can also run the underlying commands directly from [justfile](justfile).
 
+To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run the hooks on every tracked file with `uv run --no-sync prek run --all-files`.
+
 ## Run checks
 
 | Command | Purpose |
@@ -36,6 +38,7 @@ The [just](https://github.com/casey/just) recipes below run with `uv run --no-sy
 | `just docstrings` | Validate NumPy-style public API docstrings |
 | `just docs` | Build the Python reference HTML into `.artifacts/docs/` and generate the site's API pages |
 | `just site` | Sync Markdown guides, generate API pages with `griffe`, and build `tomojax.dev` in `site/`. The Site workflow runs the same steps and deploys on a push to `main` that changes a guide, an image, the package source or `site/` |
+| `just audit` | Check the locked dependencies against OSV for known vulnerabilities and adverse project statuses. Requires network access. |
 | `just typecheck` | Run `ty check` on `src/tomojax/`, `tools/`, `tests/`, `bench/` and `examples/`. New warnings fail the check. |
 | `just imports` | Check dependency layers, cross-module private-name imports, and public-import guardrails |
 | `just examples` | Run the public projection and reconstruction example |

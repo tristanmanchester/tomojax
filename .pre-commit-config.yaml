@@ -22,19 +22,19 @@ repos:
     hooks:
       - id: ty
         name: ty
-        entry: uv run ty check
+        entry: uv run --no-sync ty check
         language: system
         pass_filenames: false
 
       - id: import-linter
         name: import-linter
-        entry: uv run lint-imports
+        entry: uv run --no-sync lint-imports
         language: system
         pass_filenames: false
 
       - id: public-import-boundaries
         name: public import boundaries
-        entry: uv run python tools/check_public_imports.py
+        entry: uv run --no-sync python tools/check_public_imports.py
         language: system
         pass_filenames: false
 

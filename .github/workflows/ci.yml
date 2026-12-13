@@ -47,6 +47,12 @@ jobs:
       - name: Lockfile check
         run: uv lock --check
 
+      - name: Audit locked dependencies
+        run: uv audit --locked
+
+      - name: Validate Git hooks
+        run: uv run --no-sync prek validate-config .pre-commit-config.yaml
+
       - name: Format check
         run: uv run --no-sync ruff format --check src tests tools examples bench
 
