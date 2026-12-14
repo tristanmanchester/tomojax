@@ -57,33 +57,42 @@ Full-volume reconstruction of Diamond K11 scan 52544 (8,000 views of 2,160 × 2,
 
 ![Studio in 3D mode on the simulated Calibre 11.5 watch scan. A clip box cuts away the dial and upper bridges to show the balance wheel with its timing screws, the gear train and the mainspring barrel inside the steel case.](https://github.com/tristanmanchester/tomojax/raw/main/docs/images/studio-explore-3d.webp)
 
-Install the prebuilt Linux (`x86_64`, `aarch64`) or Apple silicon macOS wheel alongside TomoJAX. `tomojax-studio` bundles both Studio and `tomojax-worker` (which also powers remote SSH sessions and `tomojax mcp`):
+Use **Python 3.12–3.14**. Specify the version because `uv venv` can select Python 3.15, which lacks a compatible CuPy wheel for CUDA 12.
+
+On Linux (`x86_64` or `aarch64`) with an NVIDIA GPU, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands in a new directory.
 
 ```bash
-uv pip install --python .venv/bin/python "tomojax[cuda12]" tomojax-studio
-.venv/bin/tomojax studio
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "tomojax[cuda12]" tomojax-studio
+tomojax studio
 ```
 
-Use `tomojax[cpu]` on macOS or CPU-only Linux machines, or build from source with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`). Launch with `tomojax studio --demo` to generate and reconstruct a sample project right away, or reopen a saved project with `tomojax studio /path/to/project`.
+On Apple silicon macOS or CPU-only Linux, replace `tomojax[cuda12]` with `tomojax[cpu]`. The Studio wheel includes `tomojax-worker` for SSH sessions and `tomojax mcp`. Run `tomojax studio --demo` to try a sample project or `tomojax studio /path/to/project` to reopen a saved project.
 
 See the [Studio guide](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) and [studio/ARCHITECTURE.md](https://github.com/tristanmanchester/tomojax/blob/main/studio/ARCHITECTURE.md).
 
 ## First reconstruction
 
-On Linux or Apple silicon macOS, install [uv](https://docs.astral.sh/uv/getting-started/installation/), create a Python 3.12 environment, and run a CPU reconstruction in three commands:
+If you installed Studio above, skip this setup and use the same environment. To try TomoJAX on the CPU without Studio, run these commands in a new directory on Linux or Apple silicon macOS.
 
 ```bash
-uv venv --python 3.12
-uv pip install --python .venv/bin/python "tomojax[cpu]"
-
-.venv/bin/tomojax simulate -o synthetic.nxs --size 32 --n-views 60
-.venv/bin/tomojax reconstruct synthetic.nxs -o recon.nxs
-.venv/bin/tomojax inspect recon.nxs --preview-dir previews
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "tomojax[cpu]"
 ```
 
-Activate the environment (`source .venv/bin/activate`) to drop the `.venv/bin/` prefix. `reconstruct` selects the Fourier-slice inverse automatically and writes the volume, geometry, and processing record to `recon.nxs`; `inspect` validates the file (`Valid: yes`) and writes central-slice PNGs to `previews/`.
+Simulate a scan, reconstruct it, and check the saved volume.
 
-For CUDA 12 setup, see [installation](https://tomojax.dev/installation/); for real beamline and lab data, start with the [quickstart](https://tomojax.dev/quickstart/). Run `tomojax <command> --help` or see the [CLI overview](https://github.com/tristanmanchester/tomojax/blob/main/src/tomojax/cli/README.md).
+```bash
+tomojax simulate -o synthetic.nxs --size 32 --n-views 60
+tomojax reconstruct synthetic.nxs -o recon.nxs
+tomojax inspect recon.nxs --preview-dir previews
+```
+
+`reconstruct` selects the Fourier-slice inverse automatically and writes the volume, geometry, and processing record to `recon.nxs`. `inspect` validates the file (`Valid: yes`) and writes central-slice PNGs to `previews/`.
+
+See [installation](https://tomojax.dev/installation/) for CUDA 12 setup and the [quickstart](https://tomojax.dev/quickstart/) for real beamline and lab data. Run `tomojax <command> --help` or see the [CLI overview](https://github.com/tristanmanchester/tomojax/blob/main/src/tomojax/cli/README.md).
 
 ## Python API
 

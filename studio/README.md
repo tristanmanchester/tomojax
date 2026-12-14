@@ -10,20 +10,24 @@ TomoJAX Studio runs on Linux `x86_64` and `aarch64` (for example an NVIDIA DGX S
 
 ### Install a prebuilt wheel
 
-Install `tomojax-studio` in the same environment as `tomojax`. On Linux with an NVIDIA GPU, use the `cuda12` extra.
+Install Studio and TomoJAX together with [uv](https://docs.astral.sh/uv/getting-started/installation/) and **Python 3.12–3.14**. The examples select 3.14 because Python 3.15 lacks a compatible CuPy wheel for CUDA 12.
 
-```sh
-uv venv --python 3.12
-uv pip install --python .venv/bin/python "tomojax[cuda12]" tomojax-studio
-.venv/bin/tomojax studio
+On Linux with an NVIDIA GPU, run these commands in a new directory.
+
+```bash
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "tomojax[cuda12]" tomojax-studio
+tomojax studio
 ```
 
 On a Mac or a CPU-only Linux machine, use the `cpu` extra.
 
-```sh
-uv venv --python 3.12
-uv pip install --python .venv/bin/python "tomojax[cpu]" tomojax-studio
-.venv/bin/tomojax studio
+```bash
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "tomojax[cpu]" tomojax-studio
+tomojax studio
 ```
 
 The `tomojax-studio` wheels (`manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` and `macosx_13_0_arm64`) bundle `tomojax-studio` and `tomojax-worker` with HDF5 and `zlib-ng` statically linked, so they require no Rust toolchain or system `libhdf5` package. The macOS wheel uses only libraries that come with macOS. Prebuilt wheels and standalone tarballs are also attached to each GitHub Release.
@@ -33,7 +37,7 @@ The `tomojax-studio` wheels (`manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` a
 To verify your installation without scan files on disk, click **Try a demo project** on the start screen or run:
 
 ```sh
-.venv/bin/tomojax studio --demo
+tomojax studio --demo
 ```
 
 Studio creates a demo project, simulates a phantom scan with ground truth, and opens its page under **Scans**. Click **Run** (or press `Ctrl+Enter` / `⌘Enter`) to run the default recipe, then click **Open** on the finished row in **Results** to inspect the volume.

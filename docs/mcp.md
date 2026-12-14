@@ -8,9 +8,11 @@ What the agent sees after `reconstruct` on the FIPS walnut (three orbits, FISTA)
 
 ## Install and connect
 
-Install TomoJAX and the matching `tomojax-studio` wheel in the environment your MCP client will start. The wheel includes the native worker. For local CUDA 12 and physical X-ray spectra, run:
+Install TomoJAX and the matching `tomojax-studio` wheel in the Python 3.12–3.14 environment your MCP client will start. The wheel includes the native worker. For local CUDA 12 and physical X-ray spectra on Linux, start in a new directory and use [uv](installation.md#use-cuda-12).
 
 ```bash
+uv venv --python 3.14
+source .venv/bin/activate
 uv pip install "tomojax[cuda12,spectra]" tomojax-studio
 ```
 

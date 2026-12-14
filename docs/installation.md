@@ -1,27 +1,34 @@
 # Install TomoJAX
 
-TomoJAX runs on Linux (Python 3.12–3.14, CPU or NVIDIA CUDA 12) and Apple silicon macOS 13+ (CPU). Both CPU and CUDA installs bundle `imagecodecs` for compressed TIFFs, including LZW-compressed beamline stacks. (Python 3.15 awaits `h5py` and `CuPy` wheels.)
+TomoJAX supports Python **3.12, 3.13, and 3.14** on Linux (CPU or NVIDIA CUDA 12) and Apple silicon macOS 13+ (CPU). Both CPU and CUDA installs include `imagecodecs` for compressed TIFFs, including LZW-compressed beamline stacks.
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and choose the CPU or [CUDA 12](#use-cuda-12) instructions below. Start in a new directory. If you already have a supported environment, activate it and start at `uv pip install`.
 
 ## Install a published release
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), create a fresh environment, and install the CPU extra:
+These commands install TomoJAX for CPU use. Add `tomojax-studio` to the install command if you also want the desktop app.
 
 ```bash
-uv venv --python 3.12
-uv pip install --python .venv/bin/python "tomojax[cpu]"
-.venv/bin/tomojax --help
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "tomojax[cpu]"
+tomojax --help
 ```
 
-With standard `venv` and `pip`, run `python -m venv .venv` followed by `.venv/bin/python -m pip install "tomojax[cpu]"`. Activate the environment with `source .venv/bin/activate` to invoke `tomojax` directly without the `.venv/bin/` prefix.
+With standard `venv` and `pip`, create the environment with `python3.14 -m venv .venv`, activate it with `source .venv/bin/activate`, and use `python -m pip install` in place of `uv pip install`.
 
 ## Use CUDA 12
 
-A working system NVIDIA driver is required. Install the `cuda12` extra and check that JAX sees the GPU:
+On Linux with a working NVIDIA driver, the following commands install TomoJAX and Studio together. Omit `tomojax-studio` if you only need the Python library and CLI.
+
+**Specify the Python version.** Plain `uv venv` can select Python 3.15. TomoJAX 1.0.0 uses CuPy 14.2, which has no wheel for Python 3.15. If `uv` reports that `cupy-cuda12x` has no wheel matching `cp315`, run the commands below in a new directory.
 
 ```bash
-uv venv --python 3.12
-uv pip install --python .venv/bin/python "tomojax[cuda12]"
-JAX_PLATFORMS=cuda,cpu .venv/bin/python -c "import jax; print(jax.devices()); assert jax.default_backend() == 'gpu'"
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "tomojax[cuda12]" tomojax-studio
+uv pip check
+JAX_PLATFORMS=cuda,cpu python -c "import jax; print(jax.devices()); assert jax.default_backend() == 'gpu'"
 ```
 
 `JAX_PLATFORMS=cuda,cpu` makes CUDA the default and raises an error if it fails to initialize. Keep `cpu` in the list. Streamed reconstructions use JAX callbacks to read data on the host, and joint alignment uses the CPU for small geometry calculations.
@@ -40,13 +47,9 @@ Combine extras in one install command, such as `tomojax[cuda12,spectra]`:
 | `fourier-cuda12` | CuPy alone for GPU-accelerated Fourier-slice inversion (`method="fourier"`) alongside `cpu` (automatic backend selection uses NumPy when JAX is on CPU; pass `FourierConfig(backend="cupy")` with a working NVIDIA driver and CUDA runtime) |
 | `spectra` | `xraylib` for physical X-ray tube spectra (`corrections.tube_spectrum`) and beam-hardening curves |
 
-To run the native desktop workspace ([TomoJAX Studio](../studio/README.md)), remote SSH sessions ([remote sessions](remote.md)), or the MCP server (`tomojax mcp`; [MCP guide](mcp.md)) on Linux `x86_64` or `aarch64`, or on an Apple silicon Mac, install the matching `tomojax-studio` wheel alongside `tomojax`:
+The `tomojax-studio` wheel includes [TomoJAX Studio](../studio/README.md) and the worker for [remote sessions](remote.md) and [MCP](mcp.md). If you skipped Studio above, run `uv pip install tomojax-studio` in the same environment. To open the desktop app, run `tomojax studio`.
 
-```bash
-uv pip install --python .venv/bin/python "tomojax[cuda12]" tomojax-studio
-```
-
-Use `tomojax[cpu]` on macOS or CPU-only Linux machines. On Linux, Studio also requires a Vulkan driver and `libxkbcommon` (plus `libxkbcommon-x11` on X11). On a Mac, Studio reconstructs local projects on the CPU and reaches a GPU on a Linux machine through a [connection](remote.md). The `tomojax-studio` wheel bundles both `tomojax-studio` and `tomojax-worker` with HDF5 statically linked. From a source checkout, build on Linux with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`), or see [build from source](../studio/README.md#build-from-source) for macOS and static-HDF5 Cargo commands.
+On Linux (`x86_64` or `aarch64`), Studio requires a Vulkan driver and `libxkbcommon` (plus `libxkbcommon-x11` on X11). On an Apple silicon Mac, Studio reconstructs local projects on the CPU and reaches a GPU on a Linux machine through a [connection](remote.md). The wheel bundles both `tomojax-studio` and `tomojax-worker` with HDF5 statically linked. From a source checkout, build on Linux with Rust **1.99.1** (`uv run --no-sync tomojax studio --build`), or see [build from source](../studio/README.md#build-from-source) for macOS and static-HDF5 Cargo commands.
 
 ## Build and install an unreleased wheel
 
@@ -61,21 +64,22 @@ Then install the built wheel from `dist/` into a fresh environment outside the c
 ```bash
 mkdir /tmp/tomojax-user
 cd /tmp/tomojax-user
-uv venv --python 3.12
-uv pip install --python .venv/bin/python "/absolute/path/to/tomojax/dist/tomojax-*.whl[cpu]"
-.venv/bin/tomojax --help
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install "/absolute/path/to/tomojax/dist/tomojax-VERSION-py3-none-any.whl[cpu]"
+tomojax --help
 ```
 
-Replace `[cpu]` with `[cuda12]` for CUDA, or point `uv pip install` at the `.tar.gz` sdist to build in an isolated environment. Both distributions include the GPL-3.0 license; the wheel bundles the CUDA C sources and typing marker. For development setup, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+Replace the example path and `VERSION` with the path and version from `uv build`. Use `[cuda12]` for CUDA, or point `uv pip install` at the `.tar.gz` sdist to build in an isolated environment. Both distributions include the GPL-3.0 license. The wheel bundles the CUDA C sources and typing marker. For development setup, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Verify the installation
 
-Run a small synthetic reconstruction from the environment directory:
+Run a small synthetic reconstruction in the activated environment.
 
 ```bash
-.venv/bin/tomojax simulate -o synthetic.nxs --size 32 --n-views 60
-.venv/bin/tomojax reconstruct synthetic.nxs -o recon.nxs
-.venv/bin/tomojax inspect recon.nxs --preview-dir previews
+tomojax simulate -o synthetic.nxs --size 32 --n-views 60
+tomojax reconstruct synthetic.nxs -o recon.nxs
+tomojax inspect recon.nxs --preview-dir previews
 ```
 
 `inspect` prints `Valid: yes` and writes three central slice previews to `previews/`. Commands refuse to overwrite existing files unless you pass `--force`. Prefix a command with `JAX_PLATFORMS=cpu` to use only the CPU or `JAX_PLATFORMS=cuda,cpu` to require CUDA.
