@@ -49,10 +49,11 @@ function htmlMarkdownTwinPath(pathname) {
 }
 
 // Count document landings only. Never store referrer URLs, query strings or IDs.
-function recordLanding({ request, env }, url) {
+function recordLanding(context, url) {
+  const { request, env } = context;
   const headers = request.headers;
   if (
-    !env.DOCS_TRAFFIC ||
+    (!env.DOCS_TRAFFIC && !env.POSTHOG_API_TOKEN) ||
     url.origin !== SITE_URL ||
     request.method !== "GET" ||
     (headers.has("sec-fetch-dest")
@@ -75,14 +76,49 @@ function recordLanding({ request, env }, url) {
   const source = tagged || linkedin ? "linkedin" : host ? "other" : "direct";
   const campaign = url.searchParams.get("utm_campaign")?.toLowerCase();
   const launch = campaign === "tomojax_v1" ? campaign : "";
+  const country = request.cf?.country || "XX";
+  if (env.POSTHOG_API_TOKEN && env.POSTHOG_API_HOST) {
+    context.waitUntil(
+      sendLanding(env, {
+        source,
+        country,
+        landing_page: url.pathname,
+        campaign: launch,
+      }),
+    );
+  }
   try {
-    env.DOCS_TRAFFIC.writeDataPoint({
-      blobs: [source, url.pathname, request.cf?.country || "XX", launch],
+    env.DOCS_TRAFFIC?.writeDataPoint({
+      blobs: [source, url.pathname, country, launch],
       doubles: [1],
     });
   } catch {
     // Metrics must never interrupt a documentation request.
     console.warn("Could not record docs traffic");
+  }
+}
+
+// A fresh ID per event prevents linking separate visits to the same person.
+async function sendLanding(env, properties) {
+  try {
+    const response = await fetch(new URL("/i/v0/e/", env.POSTHOG_API_HOST), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        api_key: env.POSTHOG_API_TOKEN,
+        event: "docs_landing",
+        properties: {
+          ...properties,
+          distinct_id: crypto.randomUUID(),
+          $process_person_profile: false,
+          $geoip_disable: true,
+          $ip: null,
+        },
+      }),
+    });
+    if (!response.ok) console.warn("PostHog rejected landing", response.status);
+  } catch {
+    console.warn("Could not send docs landing");
   }
 }
 

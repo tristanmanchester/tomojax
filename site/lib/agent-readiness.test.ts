@@ -303,7 +303,7 @@ describe("Cloudflare Pages middleware", () => {
     const points: unknown[] = [];
     async function visit(query: string, extra: Record<string, string> = {}) {
       const ctx = makeContext(
-        "https://tomojax.dev/quickstart/" + query,
+        `https://tomojax.dev/quickstart/${query}`,
         { accept: "text/html", ...extra },
         new Response("Docs", { headers: { "content-type": "text/html" } }),
       );
@@ -332,6 +332,56 @@ describe("Cloudflare Pages middleware", () => {
       { blobs: ["linkedin", "/quickstart/", "GB", ""], doubles: [1] },
       { blobs: ["other", "/quickstart/", "GB", ""], doubles: [1] },
     ]);
+  });
+
+  it("sends a minimal PostHog event without forwarding visitor headers", async (t) => {
+    const sent: Request[] = [];
+    t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+      sent.push(new Request(url, init));
+      return new Response("ok");
+    });
+    const jobs: Promise<void>[] = [];
+    for (let i = 0; i < 2; i++) {
+      const ctx = makeContext(
+        "https://tomojax.dev/?utm_source=linkedin&private=secret",
+        {
+          accept: "text/html",
+          cookie: "secret",
+          referer: "https://lnkd.in/secret",
+        },
+        new Response("Docs", { headers: { "content-type": "text/html" } }),
+      );
+      Object.assign(ctx.env, {
+        POSTHOG_API_HOST: "https://example.test",
+        POSTHOG_API_TOKEN: "test",
+      });
+      await onRequest({
+        ...ctx,
+        waitUntil: (job: Promise<void>) => jobs.push(job),
+      });
+    }
+    await Promise.all(jobs);
+    assert.equal(sent.length, 2);
+    const ids = new Set();
+    for (const request of sent) {
+      assert.equal(request.url, "https://example.test/i/v0/e/");
+      assert.equal(request.headers.get("cookie"), null);
+      const event = await request.json();
+      const { distinct_id, ...properties } = event.properties;
+      assert.equal(event.event, "docs_landing");
+      assert.ok(distinct_id);
+      ids.add(distinct_id);
+      assert.deepEqual(properties, {
+        landing_page: "/",
+        source: "linkedin",
+        country: "XX",
+        campaign: "",
+        $process_person_profile: false,
+        $geoip_disable: true,
+        $ip: null,
+      });
+    }
+    assert.equal(ids.size, 2);
   });
 
   it("appends Link rel=alternate type=text/markdown on HTML doc responses", async () => {
