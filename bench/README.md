@@ -1,11 +1,12 @@
 # Numerical and performance benchmarks
 
-These development scripts compare TomoJAX with ASTRA and TIGRE and check
-physical accuracy as well as speed. They are not installed with the `tomojax`
-package. Published rc20 results and reproduction commands live in
-[measurements](../docs/measurements.md) and the
-[tomojax-diamond rc20 report](https://github.com/tristanmanchester/tomojax-diamond/blob/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/report.md);
-this page documents the local development drivers under `bench/`.
+The scripts in `bench/` compare TomoJAX with ASTRA and TIGRE on speed and
+physical accuracy. They run from a source checkout and are excluded from
+the `tomojax` package.
+
+See [measurements](../docs/measurements.md) for the published comparisons
+and the [rc20 benchmark report](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/rc20/report.md)
+for individual runs and reproduction commands.
 
 The complete reconstruction comparison loads fixtures through the lightweight
 `physical_case` container, so external workers do not import JAX or CUDA

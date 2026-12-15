@@ -5,9 +5,11 @@
 Each point is the median of three fresh launches with 40 CPU cores on the same
 node shared with a TomoJAX configuration in its trial. Times include the final flush. Libraries
 using a row-chunked copy needed 96.0 s of one-time input preparation. The
-calibrated TomoJAX runs used a NumPy output memmap. Source: the rc20 evidence
-repository, results/2026-12-08/rc20. The chart takes the fastest complete
-configuration of each method and shows the range of its three launches.
+calibrated TomoJAX runs used a NumPy output memmap. The chart takes the fastest
+complete configuration of each method and shows the range of its three launches.
+
+The timings and phantom scores come from results/rc20/speed.json in
+tristanmanchester/tomojax-benchmarks at 1ac267267.
 """
 
 from __future__ import annotations

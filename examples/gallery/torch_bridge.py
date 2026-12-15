@@ -2,7 +2,8 @@
 
     uv run python examples/gallery/torch_bridge.py speed.json torch-jax-times.png
 
-Source: tomojax-diamond@cd941f14, results/2026-12-08/rc20/pose-and-torch.md.
+Use results/rc20/comparisons/json/torch/speed.json from
+tristanmanchester/tomojax-benchmarks at 1ac267267.
 Warm medians of three five-call means on one Tesla V100S.
 """
 

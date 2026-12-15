@@ -4,11 +4,11 @@ Speed, accuracy, scaling, and memory of TomoJAX across nine tomography libraries
 
 - **Full-volume synchrotron speed:** 56.62 GB Diamond K11 scan (8,000 views) in **17.6 s** on one Blackwell GPU — **3.62× faster than tomocupy** at matched sharpness and **10× faster than ASTRA and TIGRE**, reading the beamline layout directly with no 96-second reformatting copy.
 - **Cone-beam & iterative:** **9.95× faster than TIGRE** on 512³ cone-beam FISTA-TV at equal error (**0.0164** error in 117 s vs CIL's **0.0241** in 2,087 s); **2.06× faster than LEAP** on three-orbit Walnut FDK and **1.50× faster than ASTRA** on CGLS with an exact transpose.
-- **Alignment & center finding:** Direct axial center finding hits **0.029 px** median error (`119/120` within 1 px vs Algotom default `9/120`) in 0.30 s; joint alignment runs **8.40× faster** with **75× lower pose error** than TomoPy (36 s, 0.025 px RMS vs 302 s, 1.89 px) and registers all 42 three-orbit FIPS walnuts within **0.014–0.022 mm** of published geometry.
+- **Alignment & center finding:** Direct axial center finding hits **0.029 px** median error (`119/120` within 1 px vs Algotom default `9/120`) in 0.30 s; joint alignment runs **8.40× faster** with **75× lower pose error** than TomoPy (36 s, 0.025 px RMS vs 302 s, 1.89 px). Across 42 FIPS walnuts, median absolute orbit-height errors were **0.014 mm** for orbit 2 and **0.022 mm** for orbit 3.
 - **Out-of-core memory:** Reconstructs a **56.6 GB** Diamond I12 volume with iterative SIRT on an 8 GB laptop GPU using **1.41 GB VRAM**.
 - **PyTorch bridge:** Matches JAX autodiff speed via zero-copy DLPack with **7.2 × 10⁻⁸ – 7.3 × 10⁻⁷** relative gradient agreement.
 
-The rc20 comparisons include fresh-process timings, reconstruction and pose errors, and per-run memory measurements. [Evidence, scripts and per-library results](https://github.com/tristanmanchester/tomojax-diamond/blob/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/report.md)
+The [rc20 benchmark report](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/rc20/report.md) includes fresh-process timings, reconstruction and pose errors, and per-run memory measurements. You can [rebuild the tables and plots on CPU](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/README.md#rebuild-the-tables-and-plots-on-cpu) from the saved runs.
 
 ## Full-volume speed on a synchrotron scan
 
@@ -56,7 +56,7 @@ The table below pairs TomoJAX against the fastest competing library at **matched
 
 ![The same K11 crop reconstructed with TomoJAX Fourier, tomocupy fourierrec and tomocupy Parzen. Under the crops, full-volume timings and measured phantom edge profiles show how Parzen broadens the edge.](images/k11-speed-quality.png)
 
-On one V100S, TomoJAX Fourier and tomocupy fourierrec took 50.9 and 103.9 s for the full scan. Both resolved the phantom edge in 1.25 px. Tomocupy’s Parzen filter took 101.6 s and broadened the edge to 5.75 px while reducing relative noise from 0.196 to 0.022. The crops show the same 192 × 192 pixels of real detector row 1080, divided by each crop’s mean and displayed with a common gray window. The points and lines show medians and ranges from three launches in the same job. [Print figure, caption and plot inputs](https://github.com/tristanmanchester/tomojax-diamond/blob/5fcdefb/paper/figures/README.md#k11-throughput-and-sharpness)
+On one V100S, TomoJAX Fourier and tomocupy fourierrec took 50.9 and 103.9 s for the full scan. Both resolved the phantom edge in 1.25 px. Tomocupy’s Parzen filter took 101.6 s and broadened the edge to 5.75 px while reducing relative noise from 0.196 to 0.022. The crops show the same 192 × 192 pixels of real detector row 1080, divided by each crop’s mean and displayed with a common gray window. The points and lines show medians and ranges from three launches in the same job. [K11 timings and phantom quality measurements](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/rc20/speed-tables.md)
 
 ## Reconstruction accuracy
 
@@ -103,7 +103,7 @@ TIGRE's and ASTRA's SIRT were timed both at their default relaxation of 1 and at
 
 ![First and repeat FDK calls on one V100S for two synthetic cones and Walnut 1. TomoJAX compiles once on the first call and beats every other library on repeat calls.](images/fdk-first-repeat.png)
 
-First-call bars include one-time compilation in a fresh process; repeat-call medians show steady-state throughput. On Walnut 1, TomoJAX takes 4.49 s cold and 1.46 s warm versus LEAP's 3.12 s cold and 3.01 s warm at matching error against the published reference. [Print figure, caption and per-call sources](https://github.com/tristanmanchester/tomojax-diamond/blob/5fcdefb/paper/figures/README.md#first-and-repeat-fdk-calls)
+The first call in a fresh process includes compilation. The median of repeat calls shows steady-state performance. On Walnut 1, TomoJAX takes 4.49 s cold and 1.46 s warm versus LEAP's 3.12 s cold and 3.01 s warm at matching error against the published reference. [First-call and repeat FDK timings](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/rc20/comparison-tables.md)
 
 ![Walnut SIRT error against the authors’ AGD reference versus elapsed seconds for TomoJAX (exact transpose) and ASTRA at relaxation 1.75.](images/equal-error-sirt-walnut.png)
 
@@ -191,7 +191,7 @@ On a separate rc20 translation-only twin (720 views, 256 × 256 pixels), TomoJAX
 Across the FIPS walnut collection (separate walnut studies):
 
 - On Walnut 1, alignment lowered FDK support error from 0.26 to 0.11, matching the authors' geometry (0.11).
-- Across all 42 FIPS walnuts (20 nonnegative FISTA iterations), alignment lowered median error inside the walnut from 0.276 to 0.159 (authors' geometry: 0.157), with median orbit-height disagreement of 0.014 mm on orbit 2 and 0.022 mm on orbit 3 (0.14 and 0.22 of a 0.1 mm voxel).
+- Across [all 42 FIPS walnuts](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/supplement/README.md#fips-walnut-collection), alignment lowered the median relative L2 error inside the walnut from 0.276 to 0.160 after 20 nonnegative FISTA iterations. The authors’ calibration gave 0.157. Median absolute orbit-height errors were 0.14 and 0.22 voxels for orbits 2 and 3 at a voxel pitch of 0.1 mm.
 
 The two Walnut 1 figures below show 20-iteration nonnegative least-squares slices (errors 0.280 nominal, 0.155 aligned, 0.154 authors' geometry) and recovered orbit heights (−0.381 and −0.755 mm).
 

@@ -50,10 +50,10 @@ Full-volume reconstruction of Diamond K11 scan 52544 (8,000 views of 2,160 × 2,
 - **Zero reformatting tax:** TomoJAX reads the beamline HDF5 layout directly. Seven competing libraries (including tomocupy, ASTRA, TIGRE, LEAP, CIL, and Nabu) required a **96.0 s** row-chunked copy beforehand, excluded from their times above.
 - **Full sharpness, no blur tricks:** tomocupy's default Parzen preset blurs edges 4.6× (to 5.75 px vs 1.25 px for TomoJAX Fourier); TomoJAX still finishes ahead of even that blurred preset on every GPU count.
 - **Cone-beam & iterative:** On 512³ cone-beam FISTA-TV, TomoJAX reaches equal error **10× faster than TIGRE** (40.2 s vs 399.4 s) and hits **0.0164** relative error in 117 s vs CIL's **0.0241** in 2,087 s. On three-orbit FIPS Walnut 1, TomoJAX runs **2.06× faster than LEAP** on FDK and **1.50× faster than ASTRA** on CGLS — with an exact transpose.
-- **Alignment & center finding:** Direct axial center finding achieves **0.029 px** median error (`119/120` within 1 px vs Algotom default `9/120`) in 0.30 s. Joint alignment runs **8.4× faster** with **75× lower pose error** than TomoPy (36 s, 0.025 px RMS vs 302 s, 1.89 px) and registers all 42 three-orbit FIPS walnuts to within **0.014–0.022 mm** of published geometry.
+- **Alignment & center finding:** Direct axial center finding achieves **0.029 px** median error (`119/120` within 1 px vs Algotom default `9/120`) in 0.30 s. Joint alignment runs **8.4× faster** with **75× lower pose error** than TomoPy (36 s, 0.025 px RMS vs 302 s, 1.89 px). Across 42 FIPS walnuts, median absolute orbit-height errors were **0.014 mm** for orbit 2 and **0.022 mm** for orbit 3.
 - **Out-of-core on 8 GB VRAM:** Slabbed SIRT reconstructed a full 56.6 GB Diamond I12 scan on an 8 GB RTX 4070 Laptop GPU using **1.41 GB of VRAM** at 1.13× the per-voxel time of an in-core run.
 
-[Full measurements across 9 libraries](https://tomojax.dev/measurements/) · [Full-volume chart](https://github.com/tristanmanchester/tomojax/blob/main/docs/images/speed-comparison.png)
+[Full measurements across 9 libraries](https://tomojax.dev/measurements/) · [Full-volume chart](https://github.com/tristanmanchester/tomojax/blob/main/docs/images/speed-comparison.png) · [Reproduce the benchmarks](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/README.md#rebuild-the-tables-and-plots-on-cpu)
 
 ## Studio
 
