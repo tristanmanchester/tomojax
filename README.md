@@ -14,9 +14,11 @@ Full documentation is at [tomojax.dev](https://tomojax.dev).
 
 ## Why TomoJAX
 
+![Overview of TomoJAX: unified differentiable CUDA/JAX engine across parallel beam, laminography, and cone beam with Python, CLI, Studio, and MCP surfaces and Lean 4/Z3 formal verification, beside Blackwell synchrotron throughput, missing-cone FISTA-TV, and Diamond K11 TEM joint alignment.](https://github.com/tristanmanchester/tomojax/raw/main/images/tomojax-overview.png)
+
 - **Fastest full-volume synchrotron reconstruction.** Reconstructs an 8,000-view, 56.6 GB Diamond K11 scan directly from raw beamline files in **17.6 s** on one Blackwell GPU — **3.6× faster than tomocupy** at matched sharpness and **10× faster than ASTRA and TIGRE**, without their 96-second reformatting copy. Cone-beam FISTA-TV runs **10× faster than TIGRE** at equal error.
 - **One exact-transpose CUDA engine for JAX and PyTorch.** Unified Joseph plane-sampling projectors for parallel beam, tilted laminography, and multi-orbit cone beam, with gather-based exact transposes (no scattered atomics), first-order volume and pose autodiff in JAX, and a zero-copy DLPack [PyTorch autograd operator](https://tomojax.dev/pytorch/).
-- **Alignment that recovers real geometry and motion.** Direct full-width axial center finding hits **0.029 px** median error in **0.3 s** without reconstructing a volume. Joint Gauss–Newton/Schur alignment solves for the volume alongside center, tilt, roll, per-view drift and slips, and wobble — **8.4× faster and 75× more accurate than TomoPy**.
+- **Alignment that recovers real geometry and motion.** Direct full-width axial center finding hits **0.029 px** median error in **0.3 s** without reconstructing a volume. Joint Gauss–Newton/Schur alignment solves for the volume alongside center, tilt, roll, per-view drift and slips, and wobble — **8.4× faster with 75× lower pose error than TomoPy**.
 - **Real beamline and lab files, self-calibrating defaults.** Opens NXtomo, NeXus, Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray, ESRF Bliss/EDF/PyHST, SkyScan, PSI cSAXS, and TIFF stacks directly and streams raw counts on demand. Automatic solver selection, noise-calibrated TV weights, split-half CGLS stopping, zero-parameter ring removal, view-weighted flats, and cylinder-exterior truncation modeling work out of the box.
 - **8 GB laptops to multi-GPU Slurm clusters.** Automatic host-slab streaming reconstructs a **56.6 GB** synchrotron volume with iterative SIRT on an 8 GB laptop GPU in **1.4 GB of VRAM**. Scales across multiple GPUs and checkpoints cleanly on `SIGTERM` or Slurm preemption for exact resume.
 - **Native Studio desktop app and MCP server.** [TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) gives you persistent projects, multi-way recipes, side-by-side comparison, GPU 3D ray casting, Slurm job arrays, remote SSH execution from a laptop, and an embedded agent panel. `tomojax mcp` exposes the full workflow to Claude Code, Codex, and other MCP clients.
@@ -42,6 +44,8 @@ Full-volume reconstruction of Diamond K11 scan 52544 (8,000 views of 2,160 × 2,
 | 4 × V100S | **45.95** | 50.71 | 197.6 | 161.2 | **1.10×** |
 | 1 × Blackwell | **17.59** | 64.94 | 175.4 | 176.2 | **3.62×** |
 | 8 × Blackwell | **19.28** | 39.34 | 44.23 | 49.06 | **2.04×** |
+
+*Each timing column shows the fastest three-launch median across rc20 jobs; on one Blackwell GPU, the `3.62×` speedup is the same-job paired ratio (`64.94 s / 17.96 s`, shown in panel **b** of the overview figure above).*
 
 - **Zero reformatting tax:** TomoJAX reads the beamline HDF5 layout directly. Seven competing libraries (including tomocupy, ASTRA, TIGRE, LEAP, CIL, and Nabu) required a **96.0 s** row-chunked copy beforehand, excluded from their times above.
 - **Full sharpness, no blur tricks:** tomocupy's default Parzen preset blurs edges 4.6× (to 5.75 px vs 1.25 px for TomoJAX Fourier); TomoJAX still finishes ahead of even that blurred preset on every GPU count.

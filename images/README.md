@@ -8,6 +8,10 @@ The right panel shows the [bare movement](../bench/phantoms/watch_blender.py), r
 
 The [examples](../examples/README.md#reproduce-the-readme-figures) reconstruct the movement and generate the two comparison figures below. gVXR traces the rays through the Blender meshes independently of TomoJAX’s projector.
 
+## Overview figure
+
+[tomojax-overview.png](tomojax-overview.png) summarizes the TomoJAX architecture and headline results across four panels: **(a)** parallel-beam, laminography, and cone-beam geometries over the unified CUDA/JAX engine, four surfaces (Python/PyTorch, CLI/Slurm, TomoJAX Studio, and MCP), and Lean 4 / Z3 formal verification counts; **(b)** full-volume Diamond K11 (`k11-52544`) throughput on one Blackwell GPU using the same-job paired TomoJAX Fourier median (`17.96 s`, `3.62×` faster than tomocupy's `64.94 s`, with `0 s` input preparation); **(c)** 35° laminography missing-cone FISTA-TV vs FBP on the sandstone slab with Haar-MAD auto TV; and **(d)** joint pose alignment (`tj.align`) on the real Diamond K11 TEM mesh (`k11-67208`).
+
 ## Guide figures
 
 The six rc20 plots in the cone-beam, TV and axial-center sections of [measurements](../docs/measurements.md) come from the [Diamond figures at cd941f14](https://github.com/tristanmanchester/tomojax-diamond/tree/cd941f14fb0bc52d2bd7be6948faf3274f288b77/results/2026-12-08/rc20/figures). The 512 × 512 × 128 laminography SIRT plot uses the same `comparisons/scripts/report20.py` curves and target, with elapsed-time labels at 20, 50, 100, 200 and 300 seconds to fit the guide. The [PyTorch chart script](../examples/gallery/torch_bridge.py) reads `comparisons/json/torch/speed.json` from the same revision.

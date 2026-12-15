@@ -1,3 +1,7 @@
+import {
+  ImageZoom,
+  type ImageZoomProps,
+} from "fumadocs-ui/components/image-zoom";
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import type { MDXComponents } from "mdx/types";
 import type { StaticImageData } from "next/image";
@@ -15,6 +19,12 @@ export function getMDXComponents(components?: MDXComponents) {
       const src = props.src as StaticImageData | string | undefined;
       if (typeof src === "object" && src.src === watch.src)
         return <WatchScan />;
+      if (typeof src === "string" || typeof src === "object") {
+        const { src: _src, ...rest } = props;
+        return (
+          <ImageZoom {...(rest as Omit<ImageZoomProps, "src">)} src={src} />
+        );
+      }
       return <MarkdownImage {...props} />;
     },
     ...components,
