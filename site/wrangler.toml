@@ -1,0 +1,7 @@
+name = "tomojax"
+pages_build_output_dir = "./out"
+compatibility_date = "2026-04-01"
+
+[[analytics_engine_datasets]]
+binding = "DOCS_TRAFFIC"
+dataset = "tomojax_docs"

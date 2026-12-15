@@ -299,6 +299,41 @@ describe("Cloudflare Pages middleware", () => {
     );
   });
 
+  it("counts LinkedIn landings once without recording URLs or identifiers", async () => {
+    const points: unknown[] = [];
+    async function visit(query: string, extra: Record<string, string> = {}) {
+      const ctx = makeContext(
+        "https://tomojax.dev/quickstart/" + query,
+        { accept: "text/html", ...extra },
+        new Response("Docs", { headers: { "content-type": "text/html" } }),
+      );
+      Object.assign(ctx.request, { cf: { country: "GB" } });
+      Object.assign(ctx.env, {
+        DOCS_TRAFFIC: {
+          writeDataPoint: (point: unknown) => points.push(point),
+        },
+      });
+      const res = await onRequest(ctx);
+      assert.equal(await res.text(), "Docs");
+    }
+    await visit(
+      "?utm_source=LinkedIn&utm_campaign=tomojax_v1&li_fat_id=private",
+    );
+    await visit("", { referer: "https://www.linkedin.com/in/private/" });
+    await visit("?utm_source=linkedin", { referer: "https://lnkd.in/test" });
+    await visit("", { referer: "https://notlinkedin.com/" });
+    await visit("", { referer: "https://tomojax.dev/" });
+    await visit("?utm_source=linkedin", { "user-agent": "LinkedInBot/1.0" });
+    await visit("?utm_source=linkedin", { "sec-purpose": "prefetch" });
+    await visit("?utm_source=linkedin", { "sec-fetch-dest": "empty" });
+    assert.deepEqual(points, [
+      { blobs: ["linkedin", "/quickstart/", "GB", "tomojax_v1"], doubles: [1] },
+      { blobs: ["linkedin", "/quickstart/", "GB", ""], doubles: [1] },
+      { blobs: ["linkedin", "/quickstart/", "GB", ""], doubles: [1] },
+      { blobs: ["other", "/quickstart/", "GB", ""], doubles: [1] },
+    ]);
+  });
+
   it("appends Link rel=alternate type=text/markdown on HTML doc responses", async () => {
     const html = await onRequest(
       makeContext(

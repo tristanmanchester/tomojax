@@ -48,6 +48,44 @@ function htmlMarkdownTwinPath(pathname) {
   return trimmed === "" ? "/index.md" : `${trimmed}.md`;
 }
 
+// Count document landings only. Never store referrer URLs, query strings or IDs.
+function recordLanding({ request, env }, url) {
+  const headers = request.headers;
+  if (
+    !env.DOCS_TRAFFIC ||
+    url.origin !== SITE_URL ||
+    request.method !== "GET" ||
+    (headers.has("sec-fetch-dest")
+      ? headers.get("sec-fetch-dest") !== "document"
+      : !headers.get("accept")?.includes("text/html")) ||
+    headers.get("sec-fetch-site") === "same-origin" ||
+    headers.has("purpose") ||
+    headers.has("sec-purpose") ||
+    /bot|crawler|spider|preview/i.test(headers.get("user-agent") || "")
+  ) {
+    return;
+  }
+
+  const ref = headers.get("referer");
+  const host = ref && URL.canParse(ref) ? new URL(ref).hostname : "";
+  if (host === url.hostname) return;
+  const tagged =
+    url.searchParams.get("utm_source")?.toLowerCase() === "linkedin";
+  const linkedin = /(^|\.)(linkedin\.com|lnkd\.in)$/.test(host);
+  const source = tagged || linkedin ? "linkedin" : host ? "other" : "direct";
+  const campaign = url.searchParams.get("utm_campaign")?.toLowerCase();
+  const launch = campaign === "tomojax_v1" ? campaign : "";
+  try {
+    env.DOCS_TRAFFIC.writeDataPoint({
+      blobs: [source, url.pathname, request.cf?.country || "XX", launch],
+      doubles: [1],
+    });
+  } catch {
+    // Metrics must never interrupt a documentation request.
+    console.warn("Could not record docs traffic");
+  }
+}
+
 // Markdown for agents:
 // - Explicit `.md` twin URLs (`/index.md`, `/<slug>.md`) return the page's Markdown.
 // - Requests with `Accept: text/markdown` receive the page's Markdown (or a 404 Markdown body).
@@ -114,6 +152,7 @@ export async function onRequest(context) {
     !pathname.startsWith("/llms") &&
     !pathname.startsWith("/_next")
   ) {
+    recordLanding(context, url);
     const headers = new Headers(response.headers);
     headers.append(
       "link",
