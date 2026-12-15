@@ -138,6 +138,16 @@ export async function onRequest(context) {
   }
 
   const pathname = url.pathname;
+  // Only the destination records a landing, even when LinkedIn strips Referer.
+  if (pathname === "/ln" || pathname === "/ln/") {
+    return Response.redirect(
+      new URL(
+        "/?utm_source=linkedin&utm_medium=social&utm_campaign=tomojax_v1",
+        url,
+      ),
+      302,
+    );
+  }
   const accept = context.request.headers.get("accept") || "";
   const wantsMarkdown = /\btext\/markdown\b/i.test(accept);
 

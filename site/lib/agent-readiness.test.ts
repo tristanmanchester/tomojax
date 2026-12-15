@@ -299,6 +299,37 @@ describe("Cloudflare Pages middleware", () => {
     );
   });
 
+  it("redirects /ln to the launch campaign and counts only the homepage", async () => {
+    const points: unknown[] = [];
+    const traffic = { writeDataPoint: (point: unknown) => points.push(point) };
+    const headers = { accept: "text/html", "sec-fetch-dest": "document" };
+    const destination =
+      "https://tomojax.dev/?utm_source=linkedin&utm_medium=social&utm_campaign=tomojax_v1";
+    for (const path of ["/ln", "/ln/?utm_source=other&private=discard"]) {
+      const ctx = makeContext(
+        new URL(path, "https://tomojax.dev").href,
+        headers,
+      );
+      Object.assign(ctx.env, { DOCS_TRAFFIC: traffic });
+      const res = await onRequest(ctx);
+      assert.equal(res.status, 302);
+      assert.equal(res.headers.get("location"), destination);
+    }
+    assert.equal(points.length, 0);
+    const home = makeContext(
+      destination,
+      headers,
+      new Response("Home", {
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    Object.assign(home.env, { DOCS_TRAFFIC: traffic });
+    assert.equal((await onRequest(home)).status, 200);
+    assert.deepEqual(points, [
+      { blobs: ["linkedin", "/", "XX", "tomojax_v1"], doubles: [1] },
+    ]);
+  });
+
   it("counts LinkedIn landings once without recording URLs or identifiers", async () => {
     const points: unknown[] = [];
     async function visit(query: string, extra: Record<string, string> = {}) {
