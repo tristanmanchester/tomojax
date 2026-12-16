@@ -16,6 +16,8 @@ import tomojax as tj
 
 from ._options import ReconOptions
 
+pytestmark = pytest.mark.multi_device
+
 if len(jax.devices()) < 2:
     pytest.skip("needs two or more devices", allow_module_level=True)
 

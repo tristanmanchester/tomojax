@@ -41,9 +41,10 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
   then `uv run python tools/build_wire_schemas.py`; `--check` on either reports
   drift without writing.
 - Run the tests your change touches, on GPU for GPU changes. The maintainer runs
-  the local CPU merge gate (`just merge-gate`, hiding GPUs) and the GPU suite at
-  Diamond (`just test-cuda COMMIT`, including slow alignment fits) when merging
-  into main. Hand off a ready commit.
+  the local CPU merge gate (`just merge-gate`, hiding GPUs) and the local GPU suite
+  (`just test-cuda COMMIT`, including slow alignment fits and CPU sharding) when
+  merging into main. Use `just test-cuda-multi COMMIT` on a host with at least
+  two GPUs to check transfers between cards. Hand off a ready commit.
 
 ## Studio
 

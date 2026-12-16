@@ -308,6 +308,7 @@ def test_raw_path_and_frames_handle_use_the_same_transmission_pipeline(tmp_path)
         assert path_score["mse"] == pytest.approx(handle_score["mse"], rel=2e-6)
 
 
+@pytest.mark.multi_device
 def test_cgls_predicts_odd_held_out_views_on_two_devices(tmp_path, predictions):
     import jax
 

@@ -307,6 +307,7 @@ markers = [
     "surface: public API/CLI/import-boundary tests for the production feedback loop",
     "numerical: CPU numerical reconstruction/alignment tests that may compile JAX kernels",
     "gpu: requires GPU",
+    "multi_device: exercises sharding or placement across devices",
     "fresh_gpu: needs a GPU no other process holds; run in its own pytest process",
     "cuda: requires Cuda-capable backend",
     "slow: takes over about 10 s on a CPU; starts first, and the CPU gate leaves it to the GPU suite",

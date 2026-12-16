@@ -16,7 +16,7 @@ from tomojax.recon import FBPConfig, FDKConfig, fbp, fdk
 
 @pytest.mark.parametrize("method", ["fbp", "fdk"])
 @pytest.mark.parametrize("host", [False, True])
-@pytest.mark.parametrize("devices", [1, 2])
+@pytest.mark.parametrize("devices", [1, pytest.param(2, marks=pytest.mark.multi_device)])
 @pytest.mark.parametrize("cancel", [False, True])
 def test_nondivisible_view_batches(method, host, devices, cancel, monkeypatch):
     if len(jax.devices()) < devices:

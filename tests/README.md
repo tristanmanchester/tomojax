@@ -3,11 +3,15 @@
 Run the CPU suite with `just test` and the local CPU merge gate with
 `just merge-gate` (which hides GPUs via bubblewrap on Linux and renders Studio
 screenshots through Mesa lavapipe).
-Run `just test-cuda COMMIT` from the checkout to submit the GPU suite to Diamond.
-Each shard first runs its `fresh_gpu` cases on an exclusive card. The shared
-pass sees all allocated devices for multi-GPU operations. The default request
-uses two V100S cards and twelve CPUs. `just test-cuda COMMIT 4` requests a whole
-node. The command prints test failures and returns the job's exit status.
+
+Run `just test-cuda` with an idle local GPU. It checks the CUDA backend, runs
+the memory probes on the first visible card, then runs the remaining tests in
+one process with all selected cards visible. The JUnit reports go in
+`.artifacts/cuda/`. The final pass runs `just test-sharding`, so a single-card
+machine still exercises the slow alignment fits across four logical CPU devices.
+
+On a host with two or more GPUs, `just test-cuda-multi` runs the device sharing
+tests alone. Both CUDA commands accept a commit to check against a clean checkout.
 See [contributor checks](../CONTRIBUTING.md#run-checks).
 
 ## Select a focused check
@@ -21,7 +25,9 @@ See [contributor checks](../CONTRIBUTING.md#run-checks).
   (`not gpu and not slow`).
 - `gpu` requires real accelerator execution; ordinary CPU runs cannot validate it.
 - `fresh_gpu` marks GPU tests that need an exclusive card and a clean allocator
-  state; `just test-cuda` runs them before the shared multi-GPU pass.
+  state. They run before the rest of the CUDA suite.
+- `multi_device` marks tests that distribute work or check placement across devices.
+  Add `gpu` too when the test requires physical GPUs.
 - `cuda` and `slow` further describe applicable tests; use the full suite before
   inferring that a focused selection covers an implementation change.
 

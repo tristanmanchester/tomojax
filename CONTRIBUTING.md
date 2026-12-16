@@ -45,24 +45,39 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
 | `just ci` | CPU gate: static checks, package build and smoke test, example, the CPU tests except those marked `slow`, and small analytic benchmarks |
 | `just qualify-gpu` | Check one local CUDA GPU against physical ray matrices, analytic data, and ASTRA. Requires the [benchmark dependencies](bench/README.md#repeat-the-single-gpu-checks). |
-| `just test-cuda [COMMIT]` | Send a committed revision to Diamond and return the exit status from the GPU suite on two V100S cards. Defaults to `HEAD`. Use `just test-cuda HEAD 4` for a whole node |
+| `just test-cuda [COMMIT]` | Run the full suite on local CUDA hardware, then check sharding on four CPU devices |
+| `just test-sharding` | Check how the solvers divide views and combine results on four logical CPU devices |
+| `just test-cuda-multi [COMMIT]` | Run the device sharing tests on two or more local GPUs |
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
 | `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, workspace tests, and live-worker workflows on Rust 1.99.1 (with GPUs hidden) |
 | `just studio-verify` | Build Studio and capture each workspace headless into `.artifacts/studio-snap/`, failing on a missing or blank image |
 
-`just check` formats files before running checks; use `just ci` for read-only validation. To verify a numerical change against a baseline before and after editing, run `python tools/check_numerical_equivalence.py --save-baseline before.npz` and then `--compare-baseline before.npz` (add `--quick` when saving a CPU baseline; comparison reuses its case sizes). Outputs match when volume RMS difference is at most `1e-3` of the baseline's, no voxel differs by more than `2e-3` of the phantom's contrast, and no fitted translation differs by more than `0.01` voxel; ground-truth error may not grow past `--tolerance` plus what a difference within those limits can add. Mark a test that takes more than about 10 s on a CPU `slow`: it starts first in a parallel run, and `just ci` leaves it to `just test-cuda`, where the same fit takes seconds. Package recipes overwrite `dist/`, so store release artifacts elsewhere. Run `just test-cuda HEAD` for changes to GPU kernels or accelerator paths. The two batch-mode SSH hops through `diamond` and `wilson.diamond.ac.uk` must already authenticate. The runner sends a Git bundle for unpublished commits and prints the remote directory containing each shard’s log and JUnit results. The persistent checkout, caches and locked environment archive live under `/dls/tmp/$USER/tomojax-gate/`. Each job extracts its environment onto node-local XFS. A missing or unreadable archive is rebuilt with `uv sync --locked`. Slurm queue time is separate from execution time.
+`just check` formats files before running checks. Use `just ci` for read-only validation. Mark tests that take more than about 10 seconds on a CPU as `slow`. The parallel runner starts them first, and `just ci` leaves them to `just test-cuda`. Package recipes overwrite `dist/`, so store release artifacts elsewhere.
 
-On Linux, the local gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
+For numerical changes, save a baseline before editing and compare the same cases afterwards. Add `--quick` to the first command for smaller CPU cases.
+
+```bash
+python tools/check_numerical_equivalence.py --save-baseline before.npz
+python tools/check_numerical_equivalence.py --compare-baseline before.npz
+```
+
+The check limits the RMS difference to `1e-3` of the baseline volume's RMS, each voxel difference to `2e-3` of the phantom's contrast and each fitted translation difference to `0.01` voxel. It also checks the error against ground truth, allowing `--tolerance` plus the error those differences could add.
+
+`just merge-gate` syncs its CPU dependencies into `.venv-cpu` so you can keep CUDA in `.venv`. On Linux, the CPU gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
 
 `tools/smoke_installed_wheel.py` creates a disposable environment outside the repository, installs the built wheel without a package cache (requiring a real GPU under `--extra cuda12`), and runs `simulate`, `reconstruct`, and `inspect --preview-dir` (checking the three central PNG previews).
 
 ## Check GPU results for a release
 
-Use the commit you plan to tag for the CPU and Diamond runs. Keep the commit ID, GPU models, driver version, and test summaries with the release evidence. If a change affects numerical results, include the baseline commit and the reconstruction and pose errors from the equivalence check.
+Run `just merge-gate` and `just test-cuda HEAD` on the commit you plan to tag. The CUDA command checks that the working tree is clean and matches the named revision. Omit `HEAD` to test local edits. Leave the first visible GPU idle for the memory measurements. Set `CUDA_VISIBLE_DEVICES` to select the cards.
+
+For changes to device sharing, run `just test-cuda-multi HEAD` on a machine with at least two NVIDIA GPUs. On a fresh host, check out the same commit and run `just setup --cuda` first. The CPU tests check how work is divided. The hardware run also checks transfers between cards and CUDA kernels on each card.
+
+Keep the commit ID, GPU models, driver version, and test summaries with the release evidence. If a change affects numerical results, include the baseline commit and the reconstruction and pose errors from the equivalence check.
 
 The [GPU qualification workflow](.github/workflows/gpu.yml) runs a smaller comparison on one GPU. To enable it, set the repository variable `TOMOJAX_GPU_RUNNER` to the label of an isolated Linux x86-64 runner with an NVIDIA driver for CUDA 12. The job runs on pushes to `main` and manual dispatches on `main`. It skips when the variable is unset. Check the commit ID and download the JUnit and benchmark records from the run. A skipped job supplies no GPU evidence.
 
-For an independent check, give a reviewer the revision and the [reproduction commands](bench/README.md#repeat-the-single-gpu-checks). Record the hardware, versions, errors, and timing samples they report. Keep full-scan and multi-device coverage in the Diamond run.
+For an independent check, give a reviewer the revision and the [reproduction commands](bench/README.md#repeat-the-single-gpu-checks). Record the hardware, versions, errors, and timing samples they report.
 
 ## Make a release
 

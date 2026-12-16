@@ -148,6 +148,7 @@ def test_a_truncated_cone_phantom_keeps_its_rows_where_little_lies_outside() -> 
 
 
 @pytest.mark.parametrize("method", ["cgls", "fista"])
+@pytest.mark.multi_device
 def test_view_sharing_uses_the_same_exterior_on_each_device(method) -> None:
     import jax
 

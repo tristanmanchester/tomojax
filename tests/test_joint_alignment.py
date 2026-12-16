@@ -685,6 +685,7 @@ def test_a_half_turn_of_a_flat_sharp_object_recovers_its_motion_without_a_pedest
         (20, 35, 0.5, ("translations", "roll"), 4),
     ],
 )
+@pytest.mark.multi_device
 def test_sharing_uneven_view_batches_preserves_the_fit(size, views, shift, fit, count):
     from tomojax.core.devices import sharing
 

@@ -69,6 +69,7 @@ def test_every_placement_gives_the_same_result_bit_for_bit(fit):
 
 
 @pytest.mark.slow
+@pytest.mark.multi_device
 def test_shared_devices_read_their_own_batches_of_spilled_pose_columns():
     from tomojax.core.devices import sharing
 

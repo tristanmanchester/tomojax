@@ -904,6 +904,7 @@ def test_observer_oom_during_fourier_slabs_reaches_caller_without_retry():
 
 
 @pytest.mark.gpu
+@pytest.mark.multi_device
 def test_fourier_reads_each_gpus_slabs_on_that_gpu_and_reports_them_on_the_caller():
     from tomojax.core.projections import ProjectionSource
     from tomojax.recon import FourierConfig
@@ -1323,6 +1324,7 @@ def test_public_operations_report_at_the_work(tmp_path):
     np.testing.assert_array_equal(np.fromfile(raw, "<f4").reshape(8, 8, 8), synthetic.phantom)
 
 
+@pytest.mark.multi_device
 def test_device_placement_survives_projector_cache_and_gather():
     import msgspec
 
@@ -1367,6 +1369,7 @@ def test_numpy_fourier_placement_uses_the_host():
     ] == [("cpu:0",)]
 
 
+@pytest.mark.multi_device
 def test_direct_bands_report_devices_with_assigned_planes():
     machines = jax.local_devices()
     if len(machines) < 2:

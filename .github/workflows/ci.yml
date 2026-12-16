@@ -1,6 +1,6 @@
 name: CI
 
-# The local CPU gate and the Diamond CUDA gate run before each push.
+# The local CPU and CUDA gates run before each push.
 # CI runs the Lean proofs once and splits the CPU tests, including Z3, across the matrix.
 # Release publishes artifacts from a successful full run on the release commit.
 # The alignment fits marked `slow` run only in `just test-cuda`.

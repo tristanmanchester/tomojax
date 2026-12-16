@@ -81,6 +81,7 @@ Thumbs.db
 # Environment files
 .env
 .venv
+.venv-cpu
 env/
 venv/
 ENV/

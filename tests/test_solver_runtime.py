@@ -927,6 +927,7 @@ def test_spdhg_automatic_weight_replays_weighted_masked_streaming(stream, data_t
 
 
 @pytest.mark.skipif(jax.device_count() < 2, reason="requires two devices")
+@pytest.mark.multi_device
 def test_uneven_device_reduction_with_weights_and_one_penalty():
     from tomojax.core.devices import view_split
     from tomojax.geometry import stack_view_poses

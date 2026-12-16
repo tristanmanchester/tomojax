@@ -106,9 +106,9 @@ studio-test-build:
 studio-tests: studio-test-build
     cargo test --locked --manifest-path studio/Cargo.toml --workspace
 
-# The worker and application workflows hosted CI runs against the real worker and .venv.
+# Run the worker and application workflows with the selected project interpreter.
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]
-[env("TOMOJAX_TEST_PYTHON", justfile_directory() / ".venv/bin/python")]
+[env("TOMOJAX_TEST_PYTHON", absolute_path(env("UV_PROJECT_ENVIRONMENT", ".venv")) / "bin/python")]
 studio-workflows: studio-test-build
     cargo test --locked --manifest-path studio/Cargo.toml --workspace --test inline_executor -- --ignored
     cargo test --locked --manifest-path studio/Cargo.toml --workspace --test jobs -- --ignored --test-threads=1
@@ -148,9 +148,17 @@ accelerator-smoke:
 qualify-gpu:
     ./tools/qualify_gpu.sh
 
-# Submit the named commit, including unpublished local commits, to Diamond.
-test-cuda commit="HEAD" gpus="2":
-    python3 tools/diamond_gate.py {{quote(commit)}} --gpus {{quote(gpus)}}
+# Run the full suite locally. A revision requires a clean checkout at that commit.
+test-cuda commit="":
+    ./tools/cuda_gate.sh full {{quote(commit)}}
+
+# Run the hardware sharing checks on a host with at least two visible GPUs.
+test-cuda-multi commit="":
+    ./tools/cuda_gate.sh multi {{quote(commit)}}
+
+# Exercise sharding on four logical CPU devices, including slow fits.
+test-sharding:
+    JAX_PLATFORMS=cpu JAX_NUM_CPU_DEVICES=4 uv run --no-sync pytest -q -rfEs -m "multi_device and not gpu" --junitxml=.artifacts/cuda/sharding.xml
 
 benchmark-smoke:
     JAX_PLATFORMS=cpu uv run --no-sync python bench/compare_projectors.py --libraries tomojax --sizes 32 --views 30 --repeats 1
@@ -194,7 +202,8 @@ ci-smokes: smoke examples accelerator-smoke
 ci-tests:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu and not slow" {{parallel}}
 
-# Local CPU merge gate. Run test-cuda separately for the same commit at Diamond.
+# Local CPU merge gate. Run test-cuda separately for the same commit.
+[env("UV_PROJECT_ENVIRONMENT", justfile_directory() / ".venv-cpu")]
 merge-gate:
     ./tools/cpu_gate.sh just merge-sync-cpu
 
