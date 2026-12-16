@@ -1,8 +1,8 @@
 # Gallery
 
-The scripts in [examples/gallery](../examples/gallery) reproduce these figures. The synthetic chip, sandstone, battery, and lattice reconstructions below used TomoJAX 1.0.0rc20 on one RTX PRO 6000 Blackwell GPU at Diamond. The other figures used an RTX 4070 Laptop GPU (8 GB).
+The scripts in [examples/gallery](../examples/gallery) reproduce these figures. The synthetic sandstone, battery, and lattice reconstructions below used TomoJAX 1.0.0rc20 on one RTX PRO 6000 Blackwell GPU at Diamond. The other figures used an RTX 4070 Laptop GPU (8 GB).
 
-Synthetic phantoms come from [bench/phantoms](../bench/phantoms): the parallel half-acquisition figure computes analytic line integrals, the chip package is rendered from STL meshes with gVXR, and the sandstone, battery, and lattice phantoms are voxelized on a 1.5× finer grid than the reconstruction grid and projected with `tj.project`. For these three voxelized phantoms, the reference value in each reconstruction voxel is the volume-weighted average of the fine voxels it overlaps. Reconstruction errors are relative L2 over each script's mask.
+Synthetic phantoms come from [bench/phantoms](../bench/phantoms): the parallel half-acquisition figure computes analytic line integrals, the chip simulator integrates X-ray paths through closed meshes and checks two views against gVXR, and the sandstone, battery, and lattice phantoms are voxelized on a 1.5× finer grid than the reconstruction grid and projected with `tj.project`. For these three voxelized phantoms, the reference value in each reconstruction voxel is the volume-weighted average of the fine voxels it overlaps. Reconstruction errors are relative L2 over each script's mask.
 
 Install Matplotlib and CUDA dependencies with `uv sync --locked --extra cuda12 --group examples --no-dev` (or `--extra cpu` for CPU-only scripts). Real-scan scripts take local acquisition files (Diamond K11, Zeiss Xradia, and Diamond I12) that are not bundled in the repository.
 
@@ -52,15 +52,26 @@ uv run python examples/gallery/zeiss_shell.py S_1_tomo-A.txrm zeiss-shell.png
 
 ## Laminography alignment of a chip package
 
-![Solder-ball and die slices of the phantom, a nominal-geometry reconstruction and an aligned one, above recovered and true per-view shifts.](../images/gallery/chip-laminography.png)
+![The TXJ100 package with its cap removed and its layers separated, showing the gold wire bonds, silicon die, copper routing and solder balls.](../images/gallery/chip-package.webp)
 
-In this 25 keV, 30° laminography scan, gVXR simulates phase contrast, detector blur, Poisson noise, and flat fields. The detector is offset 3.20 px from the rotation axis. The sample wobbles once per turn along detector x, with added jitter and rotations of about 0.1°. `tj.align` took 86 s and found a center of 3.18 px. After matching the reconstructed object's origin to the phantom with one shared 3D translation, the RMS shift errors were 0.04 px in detector x and 0.06 px in detector z. The scatter plots show the full simulated shifts, including the wobble.
+The [TXJ100 phantom](../bench/phantoms/bga100/README.md) models a 5 mm package with 100 gold bond wires and 100 solder balls. The Blender views above and the simulated X-rays use the same meshes. The 54 keV scan has 960 views, a 35° tilt and 6.25 µm detector pixels.
 
-The aligned FISTA-TV reconstruction resolves all three solder-ball voids cleanly. Display intensity is clipped at 1.2 mm⁻¹, saturating copper and gold (16 and 85 mm⁻¹); the faint copper bleed into the die slice is the physical laminography missing cone along the plate normal. Reproducing the gVXR build requires Blender and the gVXR environment with `xraylib` described in [bench/README.md](../bench/README.md#multi-material-chip-package-phantom).
+![Three FBP crops of solder balls and wire bonds at nominal geometry, after fitting the center and after correcting motion. Two plots compare fitted and simulated shifts over a full turn.](../images/gallery/chip-laminography.png)
+
+The first `tj.align` call recovers a center offset of 3.67 px against a simulated 3.65 px. The wire bonds still look blurred. The specimen slipped near 205°, so the second call fits per-view translations. After matching the object origin with one shared 3D translation, the RMS shift errors are 0.028 px horizontally and 0.046 px vertically. Each row uses the same slice and display limits across the three FBP reconstructions.
+
+### Measuring voids in the solder balls
+
+![A reconstructed solder layer with seven affected balls circled, measured diameters against mesh diameters, and the number of enclosed voids at five thresholds.](../images/gallery/chip-voids.png)
+
+A 20-iteration CGLS reconstruction uses every fourth view to fit on an 8 GB GPU. The circles mark balls with enclosed voids detected in 3D. At 2.0 mm⁻¹ the segmentation recovers all ten voids in the correct seven balls. The larger pocket in H6 measures 117.1 µm in equivalent sphere diameter, compared with 117.0 µm in the model.
+
+We calibrated the thresholds on this phantom. At higher cutoffs, thin walls disappear and some pockets connect to the exterior. The count drops from ten to one even though the reconstruction stays the same.
+
+Follow the [scan generation and verification steps](../bench/phantoms/bga100/README.md#reproduce-the-scan), then run the gallery script. Only the package illustration needs Blender.
 
 ```bash
-uv run python bench/phantoms/chip_package.py build DATA   # gVXR environment, ~20 minutes
-uv run python examples/gallery/chip_laminography.py DATA chip-laminography.png
+uv run --no-sync examples/gallery/chip_laminography.py .artifacts/txj100 images/gallery
 ```
 
 ## Ring removal on a real synchrotron scan

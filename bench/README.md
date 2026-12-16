@@ -637,46 +637,16 @@ now records that shift and both comparisons with it removed
 
 ## Multi-material chip-package phantom
 
-[`phantoms/`](phantoms) builds a laminography phantom closer to a real DIAD
-sample: a 1.8 mm chip package with eight materials. A Blender script models a
-glass-epoxy substrate, an internal copper ground plane with clearance rings,
-copper vias and traces, a silicon die, gold bond wires, a silica-filled epoxy
-mold and solder balls of tin-silver-copper, three with gas voids. Every mesh is
-closed and the meshes are disjoint, apart from the die, wires and traces
-nested inside the mold. gVXR traces each mesh's path length; a simulator turns
-these into 25 keV measurements with xraylib attenuation and refraction
-coefficients, Fresnel propagation over 50 mm, a 0.7 px Gaussian detector blur,
-3× supersampled pixel integration, Poisson noise at 20,000 flat-field counts,
-a 1% fixed-pattern gain and 20 noisy flats. It writes static and moving scans
-(720 views at 30° tilt, 344×264 px at 8 µm, a 3.2 px center-of-rotation offset,
-about 2 px of per-view shift and 0.1° of tilt), each as exact line integrals
-(`-ideal`) and as measured data (`-realistic`). The truth volume, 240×240×88 at
-8 µm, comes from an exact voxelizer that integrates each voxel's z overlap
-along vertical rays; its material masses match the meshes within 0.03–0.9%.
+The [TXJ100 generator](phantoms/bga100/README.md) builds a 5 mm wire-bonded
+package with 100 solder balls, an editable Blender scene and a 960-view
+laminography scan. The same meshes supply the model and the X-ray paths.
+An independent gVXR check compares attenuation and phase at two angles.
 
-```bash
-# Blender 4.5 LTS from https://download.blender.org/release/Blender4.5/,
-# unpacked under .artifacts/tools/blender
-uv pip install --python .artifacts/gvxr-env/bin/python xraylib==4.3.0
-uv run --no-sync python bench/phantoms/chip_package.py build /tmp/chip
-```
-
-The build runs Blender headless if the meshes are missing, then the TomoJAX
-planning step, the gVXR render in its own environment and the final noise and
-NeXus step; it takes about 12 minutes on the laptop GPU. `summary.json`
-records a projector check: TomoJAX's Joseph projection of the truth volume
-differs from gVXR's line integrals by 6.7% relative L2, from the partial-volume
-error of 20–25 µm copper and gold features on 8 µm voxels.
-
-At these settings the phase-contrast fringe width, √(λz) ≈ 1.6 µm, is a fifth
-of a pixel, so pixel integration and blur average the fringes away; smaller
-pixels or longer distances make them visible. Scattering, harmonics, beam
-drift and partial coherence are not modeled. The laminography missing cone
-removes structure such as the thin ground plane parallel to the plate, so even
-an inverse-crime reconstruction stays about 0.5 relative L2 from the truth;
-score alignment against a reconstruction of the same data with the true
-geometry instead. For current alignment accuracy on this phantom, see the
-[chip laminography gallery entry](../docs/gallery.md#laminography-alignment-of-a-chip-package).
+Give the analyst only `inspection/L0042.nxs`. The simulation keeps the
+rotation center, specimen motion and cavity sizes in `truth/`. The
+[gallery](../docs/gallery.md#laminography-alignment-of-a-chip-package)
+compares the wire bonds before and after each fit and shows how the
+segmentation threshold changes the number of enclosed voids.
 
 ## Watch-movement phantom
 

@@ -252,7 +252,7 @@ include = ["bench", "examples"]
 # Reference projectors, Blender, plotting and simulation tools are optional.
 allowed-unresolved-imports = [
     "astra", "astra.experimental", "bmesh", "bpy", "gvxrPython3", "mathutils",
-    "matplotlib", "matplotlib.**", "modal", "skimage.measure", "spekpy",
+    "matplotlib", "matplotlib.**", "modal", "moderngl", "shapely", "shapely.**", "skimage.measure", "spekpy",
     "tigre", "tigre.**", "tomopy", "trimesh", "xpecgen",
 ]
 

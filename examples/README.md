@@ -126,7 +126,9 @@ uv run --no-sync python examples/align_walnut_orbits.py ~/data/walnuts/Walnut1 -
 
 ## Gallery figures
 
-The scripts in [gallery/](gallery) generate the figures shown in [docs/gallery.md](../docs/gallery.md) and the topic guides. Most take an output PNG path (`alignment_ladder.py` takes an output directory and writes six figures); synthetic-phantom scripts cache generated phantoms under `.artifacts/figures`. Install Matplotlib with `uv sync --locked --extra cuda12 --group examples --no-dev` (or `--extra cpu`).
+The scripts in [gallery/](gallery) generate the figures shown in [docs/gallery.md](../docs/gallery.md) and the topic guides. Most take an output PNG path. `alignment_ladder.py` takes an output directory and writes six figures. The procedural generators cache phantoms under `.artifacts/figures`. Install Matplotlib with `uv sync --locked --extra cuda12 --group examples --no-dev` (or `--extra cpu`).
+
+[chip_laminography.py](gallery/chip_laminography.py) takes the [TXJ100 generator](../bench/phantoms/bga100/README.md) output and a destination directory. It plots the alignment and solder inspection after `verify.py` finishes. Render the `open` and `stack` views in Blender to include the package illustration.
 
 ## Train a denoiser through the PyTorch projector
 
