@@ -22,7 +22,7 @@ Full documentation is at [tomojax.dev](https://tomojax.dev).
 - **Real beamline and lab files, self-calibrating defaults.** Opens NXtomo, NeXus, Data Exchange, Nikon `.xtekct`, Zeiss `.txrm`, CWI FleX-ray, ESRF Bliss/EDF/PyHST, SkyScan, PSI cSAXS, and TIFF stacks directly and streams raw counts on demand. Automatic solver selection, noise-calibrated TV weights, split-half CGLS stopping, zero-parameter ring removal, view-weighted flats, and cylinder-exterior truncation modeling work out of the box.
 - **8 GB laptops to multi-GPU Slurm clusters.** Automatic host-slab streaming reconstructs a **56.6 GB** synchrotron volume with iterative SIRT on an 8 GB laptop GPU in **1.4 GB of VRAM**. Scales across multiple GPUs and checkpoints cleanly on `SIGTERM` or Slurm preemption for exact resume.
 - **Native Studio desktop app and MCP server.** [TomoJAX Studio](https://github.com/tristanmanchester/tomojax/blob/main/studio/README.md) gives you persistent projects, multi-way recipes, side-by-side comparison, GPU 3D ray casting, Slurm job arrays, remote SSH execution from a laptop, and an embedded agent panel. `tomojax mcp` exposes the full workflow to Claude Code, Codex, and other MCP clients.
-- **Formally verified numerical core.** 18 components checked with [Lean 4 proofs](https://tomojax.dev/formal-verification/) (zero `sorry`) and Z3 floating-point models covering projector adjointness, pose derivatives, slab coverage, `floor_split` across all 2.5 billion binary32 inputs, SPDHG step bounds, and multi-GPU view sharding — mutation-tested in CI.
+- **Formally verified models, tested kernels.** [Lean proofs and Z3 checks](https://tomojax.dev/formal-verification/) cover 18 components, including projector adjointness, pose derivatives, and slab coverage. Some results require explicit rounding bounds. For example, Z3 checks `floor_split` for every binary32 input with magnitude below 2²². CI compares production code with independent calculations and tests deliberate changes to proofs and kernel code.
 
 ## Reconstruction and alignment in action
 
@@ -96,7 +96,7 @@ tomojax inspect recon.nxs --preview-dir previews
 
 `reconstruct` selects the Fourier-slice inverse automatically and writes the volume, geometry, and processing record to `recon.nxs`. `inspect` validates the file (`Valid: yes`) and writes central-slice PNGs to `previews/`.
 
-See [installation](https://tomojax.dev/installation/) for CUDA 12 setup and the [quickstart](https://tomojax.dev/quickstart/) for real beamline and lab data. Run `tomojax <command> --help` or see the [CLI overview](https://github.com/tristanmanchester/tomojax/blob/main/src/tomojax/cli/README.md).
+Try the [ten-minute tutorial](https://tomojax.dev/tutorial/) to see how a misplaced rotation center changes a slice and how to recover it. See [installation](https://tomojax.dev/installation/) for CUDA 12 setup and the [quickstart](https://tomojax.dev/quickstart/) for real beamline and lab data. Run `tomojax <command> --help` or see the [CLI overview](https://github.com/tristanmanchester/tomojax/blob/main/src/tomojax/cli/README.md).
 
 ## Python API
 

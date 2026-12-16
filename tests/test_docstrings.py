@@ -58,6 +58,10 @@ def test_site_reference_documents_named_tuple_fields_and_public_aliases():
     package = loader.load("tomojax")
     loader.resolve_aliases(implicit=False, external=None)
     pages = Pages(package)
+    assert (
+        "[FISTA weights and stopping](https://tomojax.dev/reconstruction/#fista-weights-and-stopping)"
+        in pages.page("tomojax.recon")
+    )
     assert "class Simulation(scan: Scan, phantom: np.ndarray)" in pages.page("tomojax")
     for public, prose in PUBLIC_DATA.items():
         module, name = public.rsplit(".", 1)

@@ -150,68 +150,13 @@ class FistaRuntime:
 
 @dataclass(kw_only=True)
 class FISTAConfig:
-    """Configuration for public FISTA/TV reconstruction.
+    """Reconstruct with FISTA and a TV or Huber-TV penalty.
 
-    ``backend`` follows :class:`CGLSConfig`: ``"auto"`` projects with CUDA on
-    CUDA. ``views_per_batch=None`` batches 64 views.
-
-    ``stream`` reads NumPy or memmap projections from host memory
-    one view batch at a time, so they never occupy the device whole. ``None``
-    streams when they would take more than 40% of free device memory; ``True``
-    always streams host arrays. Streaming needs the batched operators and can
-    reduce device memory at the cost of slower execution than host-volume slabs.
-
-    ``lipschitz`` is the data term's Lipschitz constant; ``None`` estimates it
-    with ``power_iterations`` power iterations, started from the backprojected data.
-    TV and Huber-TV use the proximal step without changing this data-only bound.
-
-    TV uses physical voxel differences and a global data-contrast scale. Thus
-    ``tv_weight`` does not change when switching length units or multiplying all
-    line integrals by a constant. It weights an integral, not a mean over the ROI;
-    padding the volume does not dilute an explicit weight. Automatic noise
-    scaling uses RMS over the support and can change with volume padding.
-    ``info`` reports ``resolved_tv_weight`` (dimensionless),
-    ``effective_tv_weight`` (dimensional), ``noise_score_rms`` (estimated voxel
-    noise-score SD in data-gradient units, or ``None`` for an explicit weight),
-    ``effective_iterations``, ``early_stop`` and ``termination``. For the expert array solver, pass
-    ``resolved_tv_weight`` and ``effective_iterations`` to replay an automatic run.
-
-    Through :func:`tomojax.reconstruct` on an unposed, unrolled axial parallel
-    scan whose grid matches the detector rows one-to-one, an explicit
-    ``tv_weight`` (positive or ``0``) with ``data_term="absolute"`` and no
-    objective-tolerance stopping (``tolerance`` is ``None`` or ``0``, or
-    ``patience == 0``) calibrates TV contrast and starts the step-size bound
-    from one fixed acquisition-wide sample (midpoints of up to 16 equal row
-    intervals and up to 256 equal view intervals across all detector columns).
-    Whole volumes and ``slices=`` trials share that calibration, and a trial
-    holds only the selected span plus ``iterations * tv_prox_iterations``
-    neighboring rows on each side (``0`` when ``tv_weight == 0``). With automatic
-    weight, native detector neighborhoods calibrate the noise. Each requested
-    plane comes from a 32-plane band with extra TV neighbors and a common
-    stopping test. The acquisition fixes the bands for trial and whole runs.
-    On a full-turn laminography scan, default automatic FISTA fits a coarse
-    background through the full depth and refines only the native-resolution
-    bands containing requested slices, extending each band sideways by the
-    distance a ray travels across it (up to the edge of the coarse model) and
-    writing only the requested field.
-
-    Against synthetic truth FISTA-TV is more accurate than FBP. On phase-contrast
-    data it renders propagation fringes as smooth bands where FBP keeps them.
-    Apply alignment poses before comparing methods on a real scan.
-
-    Unmasked resident nonnegative Joseph volumes larger than the data reuse two
-    owned buffers; this changes FP32 summation order.
-
-    ``devices`` (two or more JAX devices) splits views across them, each
-    holding the whole volume, shares automatic TV noise-probe calibration
-    across devices, and reduces view gradients across devices; one device, or
-    ``None``, runs on the default device. For resident float32 CUDA volumes of
-    at least 64 MiB whose longest axis gives each device an interior of at
-    least ``2 * tv_prox_iterations`` voxels and a haloed slab smaller than the
-    axis, the gradient reduction (``psum_scatter``) and CUDA TV proximal run in
-    overlapping slabs with a ``tv_prox_iterations`` halo per side and gather
-    disjoint interiors (``all_gather``). It needs the batched operators and
-    projections held in device memory (no streaming).
+    By default, FISTA estimates the weight from the projections and stops
+    at the estimated noise level or after 200 updates. Set ``tv_weight``
+    to fix the strength and ``iterations`` to set the update budget.
+    See `FISTA weights and stopping <https://tomojax.dev/reconstruction/#fista-weights-and-stopping>`_
+    for calibration, slice trials, and multi-GPU execution.
 
     Parameters
     ----------
@@ -229,16 +174,10 @@ class FISTAConfig:
         Absolute least squares fits line integrals. "per_view_contrast" removes
         one constant per detector view and leaves the absolute level undetermined.
     tv_weight : float | None, optional
-        Dimensionless physical-TV weight. None (default) estimates detector
-        noise from Haar differences and RMS linear interpolation error from
-        detector second differences (including both the cell mean and
-        within-cell variation). A centered Gaussian backprojection propagates
-        that scale into the data gradient, and the TV cost of an isolated
-        voxel on a flat interior balances the upper bound on the expected
-        largest absolute noise score. This calibration assumes approximately
-        uniform coverage and independent errors; rings and other coherent
-        errors can survive. Huber-TV uses the same strength on its linear
-        branch. Pass a positive number to fix the weight, or 0 to disable TV.
+        Dimensionless TV weight. None estimates it from detector noise and
+        interpolation error, assuming roughly uniform coverage and independent
+        errors. Coherent artifacts such as rings can survive. A positive value
+        fixes the strength. Zero disables TV.
     regularizer : Regularizer, optional
         Regularization model: "tv" or "huber_tv". Both use a constrained proximal
         solve after each data-gradient step. Default is 'tv'.
@@ -282,7 +221,7 @@ class FISTAConfig:
         request never silently falls back. Default is 'auto'.
     stream : bool | None, optional
         Read host projections one view batch at a time. None selects streaming from
-        available device memory; False keeps them resident.
+        available device memory. False keeps them resident.
     devices : jax.Device or sequence of jax.Device or None, optional
         JAX device or sequence of devices. None uses the current default; multiple
         devices divide the views and each hold the full volume.

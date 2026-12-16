@@ -33,6 +33,12 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "laminography, and cone-beam CT reconstruction, joint alignment, Studio, and MCP.",
             ),
             ("docs/installation.md", "installation", None, "CPU or CUDA dependencies."),
+            (
+                "docs/tutorial.md",
+                "tutorial",
+                None,
+                "Find and correct a rotation center on the CPU.",
+            ),
             ("docs/quickstart.md", "quickstart", None, "From a scan file to inspected slices."),
             (
                 "docs/synthetic-tomography.md",

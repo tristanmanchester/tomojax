@@ -1,12 +1,23 @@
 # Reconstruct your first scan
 
-This guide walks through inspecting, correcting, reconstructing, and exporting a real scan with the CLI and Python API. If you have not activated your virtual environment (`source .venv/bin/activate`), prefix `tomojax` commands with `.venv/bin/`. If you do not have scan data yet, start with the [synthetic example](../README.md#first-reconstruction).
+To work through a simulated scan without any files, start with the [ten-minute tutorial](tutorial.md).
 
-## Inspect the data and geometry
+For a real scan, activate your environment with `source .venv/bin/activate`. Replace `raw.nxs` with your file and check the detector pitch and rotation center.
 
 ```bash
 tomojax inspect raw.nxs
 ```
+
+If the file omits the center, TomoJAX uses the detector middle. [Fit the center](align-a-scan.md) before interpreting the slices. If the file contains line integrals or identifies its raw frames, flats, and darks, you can reconstruct it directly. Choose a directory with room for the volume.
+
+```bash
+tomojax reconstruct raw.nxs -o first.nxs
+tomojax inspect first.nxs --preview-dir first-slices
+```
+
+Open the three central slices in `first-slices/`. If `inspect` reported missing metadata or you need extra corrections, follow the steps below.
+
+## Inspect the data and geometry
 
 `inspect` prints a `Loading` section showing whether the file loads as-is or needs arguments listed under `Issues`. It reports full-turn parallel orbit dimensions when applicable, cone-vector geometry tables and omitted closing views for CWI FleX-ray scans, pixel units when no pixel size is recorded, an unrecorded rotation center or rotation axis, and the common frame prefix used when a scan stopped early.
 
@@ -181,6 +192,8 @@ The default `--method auto` chooses a solver from the geometry:
 - Multi-orbit `ConeSegments` -> `cgls`
 
 Pass `--method` explicitly to fix a solver (`fourier`, `fbp`, `cgls`, `fista`, `spdhg`, `sirt`, `mlem`); method-specific options such as `--filter` or `--iterations` require an explicit `--method`. Add `--dry-run` to inspect the resolved method, grid, and memory estimate before running, `--watch-dir DIR` to rewrite central-slice PNGs as a supported iterative solve progresses, or `--checkpoint DIR` to save state on disk so a canceled or killed run resumes when repeated ([resume a run after a kill](large-scans.md#resume-a-run-after-a-kill)). For iterative solvers, `tomojax reconstruct` ends by printing how many updates ran, why the solve stopped, and any automatic TV weight. `recon.nxs` stores the volume, geometry, and record (add `--include-scan` to keep projections too), `tomojax inspect recon.nxs --json` shows the resolved method and settings in the record, and `inspect --preview-dir` writes display-scaled PNGs of the central slices (such as `slice_z_64.png`, plus `projection.png` when the file holds projections). Use the floating-point volume in `recon.nxs` for quantitative analysis.
+
+In Python, `result.automatic` explains the choice. Read `result.automatic.reason` for the selection rule and `result.automatic.reasons` for any limitations. Explicit method selection leaves `result.automatic` as `None`. The full record remains in `result.info`.
 
 ### Region, grid, and slice options
 

@@ -67,6 +67,13 @@ can lose genuine broad density even for a contained object.
 
 ## FISTA weights and stopping
 
+With `lipschitz=None`, power iteration starts from the backprojected data.
+Both TV and Huber-TV use the resulting data term bound. The automatic
+weight depends on the RMS signal over the support, so padding the volume
+can change it. When comparing methods on phase-contrast data, apply the
+same alignment poses first. TV can smooth propagation fringes into bands
+that remain distinct in FBP.
+
 FISTA's `tv_weight` is dimensionless. An explicit value's effective weight for
 the summed data loss is `alpha * s * W * dV / (L * h)`: `s` is the global
 per-view-centered RMS of measured data, `W` the number of detector samples,
@@ -113,7 +120,8 @@ noise-score SD, or after `iterations` updates (default `200`). The mapping uses
 the configured finite proximal solve. With an explicit `tv_weight`, or with
 `tolerance=0`, FISTA runs to the `iterations` cap; positive `tolerance` with
 positive `patience` selects relative objective-change stopping. `info` reports
-`resolved_tv_weight`, `effective_tv_weight`, `noise_score_rms`,
+`resolved_tv_weight` (dimensionless), `effective_tv_weight` (in the units of
+the objective), `noise_score_rms` (in data-gradient units, or `None` with an explicit weight),
 `effective_iterations`, `early_stop` (`True` for early stopping, `False`
 when the budget was exhausted), and `termination` (`"noise_score"`,
 `"objective_tolerance"`, or `"iteration_limit"`). The expert array solver can replay an automatic run with
@@ -533,6 +541,14 @@ Each new level shape can require compilation. A numerical breakdown at any
 level raises `FloatingPointError`.
 
 ## CUDA FISTA storage
+
+With `stream=None`, FISTA streams host projections in batches when they
+would occupy more than 40% of free device memory. Set `stream=True` to
+stream host arrays regardless of size. Streaming requires batched operators
+and can be slower than keeping the volume in host slabs. Multi-device FISTA
+requires batched operators with resident projections. For unmasked,
+nonnegative Joseph volumes larger than the data, the resident solver reuses
+two buffers. This can change the order of float32 sums.
 
 CUDA Joseph `fista` uses host slabs automatically when resident state
 would exceed device memory; its `out=` argument explicitly selects host output.

@@ -7,6 +7,7 @@ TomoJAX loads, calibrates, aligns, and reconstructs parallel-beam tomography, la
 | Task | Guide |
 | --- | --- |
 | Install CPU, CUDA 12, Studio, or worker dependencies | [Installation](installation.md) |
+| Correct a three-pixel center error on a simulated scan | [Ten-minute tutorial](tutorial.md) |
 | Manage persistent projects, multi-way recipes, Slurm arrays, and 3D viewing in the native GUI | [TomoJAX Studio](../studio/README.md) |
 | Load, correct, and reconstruct NXtomo, Data Exchange, Nikon, or TIFF scans | [Quickstart](quickstart.md) |
 | Run first-slice recipes for ESRF, TOMCAT, SYRMEP, cSAXS, Diamond I13, and offset-detector half-acquisition | [Beamline exports](beamline-exports.md) |

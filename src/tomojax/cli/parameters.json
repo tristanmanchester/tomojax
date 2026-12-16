@@ -1601,7 +1601,7 @@
     },
     "FISTAConfig": {
       "title": "FISTAConfig",
-      "description": "Configuration for public FISTA/TV reconstruction.",
+      "description": "Reconstruct with FISTA and a TV or Huber-TV penalty.",
       "type": "object",
       "properties": {
         "type": {
@@ -1648,7 +1648,7 @@
             }
           ],
           "default": null,
-          "description": "Dimensionless physical-TV weight. None (default) estimates detector noise from Haar differences and RMS linear interpolation error from detector second differences (including both the cell mean and within-cell variation). A centered Gaussian backprojection propagates that scale into the data gradient, and the TV cost of an isolated voxel on a flat interior balances the upper bound on the expected largest absolute noise score. This calibration assumes approximately uniform coverage and independent errors; rings and other coherent errors can survive. Huber-TV uses the same strength on its linear branch. Pass a positive number to fix the weight, or 0 to disable TV."
+          "description": "Dimensionless TV weight. None estimates it from detector noise and interpolation error, assuming roughly uniform coverage and independent errors. Coherent artifacts such as rings can survive. A positive value fixes the strength. Zero disables TV."
         },
         "regularizer": {
           "enum": [
@@ -1796,7 +1796,7 @@
             }
           ],
           "default": null,
-          "description": "Read host projections one view batch at a time. None selects streaming from available device memory; False keeps them resident."
+          "description": "Read host projections one view batch at a time. None selects streaming from available device memory. False keeps them resident."
         },
         "devices": {
           "anyOf": [

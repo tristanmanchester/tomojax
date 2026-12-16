@@ -149,6 +149,7 @@ class Pages:
 
     def inline(self, text: str, context: list[str]) -> str:
         """Convert reST inline markup to Markdown and escape it for MDX."""
+        text = re.sub(r"`([^`<>]+) <(https?://[^> ]+)>`_", r"[\1](\2)", text)
         text = ROLE.sub(lambda m: self.link(m[1], m[3], context, short=bool(m[2])), text)
         text = re.sub(r"``(.+?)``", r"`\1`", text, flags=re.DOTALL)
         return escape_mdx(text)
