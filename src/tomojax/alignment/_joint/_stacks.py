@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from numpy.typing import DTypeLike
 
     from ._operators import Operators
-    from ._pose import FactorShape, PoseFactor
+    from ._pose import FactorShape, MotionPrior, PoseFactor
 
 Place = Literal["device", "host"]
 type StackSpec = tuple[tuple[int, ...], DTypeLike]
@@ -407,10 +407,34 @@ def temporaries(compiled: Wrapped, *args: object) -> int:
     return int(analysis.temp_size_in_bytes)
 
 
-def linearization_workspace(
-    ops: Operators, specs: Mapping[str, StackSpec], delta: float
+def pose_workspace(prior: MotionPrior) -> dict[str, int]:
+    """Compile the reductions shared by the joint fit and refinement.
+
+    Even a scalar reduction can need several GPU buffers during autotuning.
+    Compile it here, before the stacks occupy those blocks.
+    """
+    state = jax.ShapeDtypeStruct((prior.size,), np.float64)
+    rows = jax.ShapeDtypeStruct((prior.n, prior.k), np.float64)
+    gram = jax.ShapeDtypeStruct((prior.n, prior.k, prior.k), np.float64)
+    return {
+        **prior.penalty_workspace(),
+        "pose_dot": temporaries(_common.pose_dot, state, state),
+        "pose_rms": temporaries(_common.pose_rms, rows),
+        "pose_curvature": temporaries(_common.pose_curvature, rows, gram),
+        "fisher": temporaries(_common.median_fisher, gram),
+    }
+
+
+def level_workspace(
+    ops: Operators,
+    specs: Mapping[str, StackSpec],
+    delta: float,
+    held: Wrapped,
+    advance: Wrapped | None,
+    resize: Wrapped,
+    x0: jax.Array | np.ndarray | None,
 ) -> dict[str, int]:
-    """Compile the resident linearization and its shared pose solve before placing stacks.
+    """Compile the image and pose updates before placing the detector stacks.
 
     On a cold GPU, tuning these contractions allocates working memory beyond that of
     the finished programs. Only their execution workspace must coexist with the stacks.
@@ -425,11 +449,50 @@ def linearization_workspace(
     out = (volume, volume, stack("sw"), stack("j"), stack("residual"))
     gram = jax.ShapeDtypeStruct((2, 2), np.float64)
     poses = jax.ShapeDtypeStruct((2, ops.parameters.size), np.float64)
-    return {
+    images = jax.ShapeDtypeStruct((2, *ops.shape), np.float32)
+    moments = jax.ShapeDtypeStruct((2,), np.float64)
+    work = {
+        "sensitivity": temporaries(ops.sensitivity, q, jax.ShapeDtypeStruct(ops.shape, np.bool_)),
+        "common_images": temporaries(ops.common_images, q, precision, images),
+        "pose_adjoint": temporaries(_common.pose_adjoint, poses, moments),
+        "pose_moments": temporaries(
+            _common.moments_of_poses,
+            poses,
+            jax.ShapeDtypeStruct((ops.parameters.size,), np.float64),
+        ),
+        "shared_value": temporaries(_common.shared_value, gram, moments),
+        "objective": temporaries(ops.objective, q, volume, stack("y"), precision, delta),
+        "held": temporaries(
+            held,
+            stack("residual"),
+            stack("r"),
+            stack("sw"),
+            precision,
+            jax.ShapeDtypeStruct((), np.float32),
+            moments,
+            gram,
+        ),
         "linearize": temporaries(ops.linearize, q, volume, stack("y"), precision, delta, out),
         "shared_inverse": temporaries(_common.inverse, gram),
         "woodbury": temporaries(_common.woodbury_inverse, gram, poses, poses),
     }
+    if x0 is not None:
+        work["start"] = temporaries(resize, volume, x0)
+    elif advance is not None:
+        work["start"] = temporaries(_common.image_curvature, gram, images)
+        work["fista"] = temporaries(
+            advance,
+            (volume, volume, jax.ShapeDtypeStruct((), np.float64)),
+            1,
+            jax.eval_shape(ops.prepare, q),
+            stack("y"),
+            precision,
+            jax.ShapeDtypeStruct((), np.float32),
+            images,
+            gram,
+            moments,
+        )
+    return work
 
 
 def device_room() -> int | None:

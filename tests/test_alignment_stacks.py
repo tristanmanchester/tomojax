@@ -221,6 +221,23 @@ def test_align_reports_each_levels_placement_and_time():
         assert mapping(level)["seconds"] > 0
 
 
+@pytest.mark.parametrize("initial", [0, 2])
+def test_the_plan_omits_disabled_image_and_pose_updates(initial):
+    from tomojax.alignment import AlignConfig
+
+    scan = tj.simulate("shepp", size=12, n_views=24).scan
+    config = AlignConfig(
+        levels=(1,), iterations=1, initial_image_iterations=initial, refine_iterations=0
+    )
+    info = tj.align(scan, config=config).info
+    level = mapping(sequence(info["levels"])[0])["stacks"]
+    assert {"sensitivity", "held", "prior_value"} <= level["transients"].keys()
+    assert ("fista" in level["transients"]) == bool(initial)
+    refinement = mapping(info["refinement"])["stacks"]
+    assert set(refinement["transients"]) == {"summary"}
+    assert refinement["reserve_parts"]["transient"] == refinement["transients"]["summary"]
+
+
 _PEAK_PROBE = """
 import json, sys
 from pathlib import Path

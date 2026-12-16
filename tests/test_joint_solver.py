@@ -495,7 +495,15 @@ def test_the_shared_terms_and_the_prior_scale_are_formed_one_view_batch_at_a_tim
         level = js.placed_level(ops, prior, y, lam=0.0, eps=0.0, scales=None, delta=1.0, inner=1)
         out = level.linearize(jnp.zeros(prior.size), jnp.zeros(ops.shape, jnp.float32))
         sw, residual, common = out[2], out[8], out[9]
-        level.held(residual, residual, sw, level.precision, jnp.float32(0.5), common.moments)
+        level.held(
+            residual,
+            residual,
+            sw,
+            level.precision,
+            jnp.float32(0.5),
+            common.moments,
+            common.inverse,
+        )
         _solver._pose_weight(level, (*out[:6], residual, common), 0.01)
     assert ops.batch == 4 and ops.padded_n == 12
     assert seen and max(seen) <= ops.batch, seen

@@ -95,9 +95,6 @@ class _AcceptedStep(NamedTuple):
 
 
 type _FistaState = tuple[jax.Array, jax.Array, jax.Array]
-type _StartOperands = tuple[
-    Coefficients, ArrayStack, ArrayStack | None, float | jax.Array, jax.Array, jax.Array, jax.Array
-]
 type _Shape = jax.ShapeDtypeStruct
 type _SchurShapes = tuple[
     tuple[_Shape, _Shape],
@@ -281,6 +278,38 @@ class _Proposal(NamedTuple):
     linear_step: KrylovResult
 
 
+def _initial_update(ops: Operators, delta: float) -> jax.stages.Wrapped:
+    """Compile one FISTA loop for both uninterrupted and chunked image updates."""
+
+    # The shared images are an argument: captured, the program would hold them as a constant.
+    def advance(
+        state: _FistaState,
+        count: int | jax.Array,
+        q: Coefficients,
+        y: ArrayStack,
+        precision: ArrayStack | None,
+        lipschitz: float | jax.Array,
+        images: jax.Array,
+        inverse: jax.Array,
+        data_moments: jax.Array,
+    ) -> _FistaState:
+        def fista(_: jax.Array, state: _FistaState) -> _FistaState:
+            old, z, t = state
+            shared = inverse @ (
+                jnp.einsum("i...,...->i", images, z).astype(jnp.float64) - data_moments
+            )
+            gradient = ops.initial_gradient(q, z, y, precision, delta) + (
+                shared[0] * images[0] + shared[1] * images[1]
+            ).astype(jnp.float32)
+            new = jnp.maximum(z - gradient / lipschitz, 0)
+            tn = (1 + jnp.sqrt(1 + 4 * t * t)) / 2
+            return new, new + ((t - 1) / tn).astype(jnp.float32) * (new - old), tn
+
+        return jax.lax.fori_loop(0, count, fista, state)
+
+    return jax.jit(advance, donate_argnums=(0,), keep_unused=True)
+
+
 class _Level:
     """One level's data, compiled operators and damped Gauss-Newton step."""
 
@@ -326,6 +355,7 @@ class _Level:
             w: ArrayStack | None,
             a: jax.Array,
             moments: jax.Array,
+            inverse: jax.Array,
         ) -> jax.Array:
             def batch(total: jax.Array, z: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, None]:
                 i, valid = z
@@ -336,7 +366,7 @@ class _Level:
 
             parts = (jnp.arange(ops.nb), ops.batches(ops.valid))
             value = jax.lax.scan(batch, jnp.asarray(0.0, jnp.float64), parts)[0]
-            return value + 0.5 * jnp.vdot(moments, self.inverse_gram @ moments)
+            return value + _common.shared_value(inverse, moments)
 
         self.held = jax.jit(held)
 
@@ -367,6 +397,7 @@ class _Level:
             )
         )
 
+        self.advance = _initial_update(ops, delta)
         self.image_solve = ImageSolve(ops, prior, lam, scales, inner, image_tolerance)
 
     def place(
@@ -376,6 +407,7 @@ class _Level:
         placement: Mapping[str, Place] | None = None,
         *,
         x0: jax.Array | np.ndarray | None = None,
+        initialize: bool = True,
     ) -> LevelStacks:
         """Allocate the level's volumes and place and allocate its stacks (``_stacks``).
 
@@ -386,20 +418,15 @@ class _Level:
         ops, prior = self.ops, self.prior
         specs = ops.stack_specs(precision)
         shapes = self._schur_shapes(specs, precision is not None)
+        advance = self.advance if initialize else None
         self.transients = {
             "schur": temporaries(self.image_solve.single, *shapes),
             "prior": prior.temporaries(),
-            **_stacks.linearization_workspace(ops, specs, self.delta),
+            **_stacks.pose_workspace(prior),
+            **_stacks.level_workspace(
+                ops, specs, self.delta, self.held, advance, _Volumes.start, x0
+            ),
         }
-        if x0 is None:
-            start = temporaries(
-                _common.image_curvature,
-                jax.ShapeDtypeStruct((2, 2), np.float64),
-                jax.ShapeDtypeStruct((2, *ops.shape), np.float32),
-            )
-        else:
-            start = temporaries(_Volumes.start, jax.ShapeDtypeStruct(ops.shape, np.float32), x0)
-        self.transients["start"] = start
         reserve = transient_reserve(self.transients)
         volumes = level_volumes(ops, prior, self.lam)
         self.stacks = level_stacks(
@@ -464,69 +491,29 @@ class _Level:
         self, q: jax.Array, lipschitz: float | jax.Array, iterations: int
     ) -> jax.Array:
         """FISTA from zero on the Huber initialization data term and the shared term, no TV."""
-        ops, y, precision, delta = self.ops, self.y, self.precision, self.delta
+        ops, y, precision = self.ops, self.y, self.precision
         images = ops.common_images(q, precision, self.stacks["images"])
         self.stacks.update([("images", images)])
         inverse, data_moments = self.inverse_gram, self.data_moments
         # The shared term's Hessian B^T G^-1 B has rank two; its largest eigenvalue is G^-1 B B^T's.
         lipschitz = lipschitz + float(_common.image_curvature(inverse, images))
 
-        # The shared images are an argument: captured, the program would hold them as a constant.
-        def advance(
-            state: _FistaState,
-            count: int | jax.Array,
-            q: Coefficients,
-            y: ArrayStack,
-            precision: ArrayStack | None,
-            lipschitz: float | jax.Array,
-            images: jax.Array,
-            inverse: jax.Array,
-            data_moments: jax.Array,
-        ) -> _FistaState:
-            def fista(_: jax.Array, state: _FistaState) -> _FistaState:
-                old, z, t = state
-                shared = inverse @ (
-                    jnp.einsum("i...,...->i", images, z).astype(jnp.float64) - data_moments
-                )
-                gradient = ops.initial_gradient(q, z, y, precision, delta) + (
-                    shared[0] * images[0] + shared[1] * images[1]
-                ).astype(jnp.float32)
-                new = jnp.maximum(z - gradient / lipschitz, 0)
-                tn = (1 + jnp.sqrt(1 + 4 * t * t)) / 2
-                return new, new + ((t - 1) / tn).astype(jnp.float32) * (new - old), tn
-
-            return jax.lax.fori_loop(0, count, fista, state)
-
-        def first(x: jax.Array, count: int | jax.Array, *args: *_StartOperands) -> _FistaState:
-            return advance((x, x, jnp.asarray(1.0, jnp.float64)), count, *args)
-
-        self._write("x", _Volumes.start, 0.0)  # an argument: a constant zero could be folded
+        # Both buffers start at zero. The line search only needs "other" after FISTA.
+        state = (self.stacks["x"], self.stacks["other"], jnp.asarray(1.0, jnp.float64))
         args = (ops.prepare(q), y, precision, lipschitz, images, inverse, data_moments)
         task = progress.for_unit("iterations")
-        if task is None or not iterations:
-
-            @into_buffer
-            def run(x: jax.Array, *operands: *_StartOperands) -> jax.Array:
-                return first(x, iterations, *operands)[0]
-
-            return self._write("x", run, *args)
-        # Only x is donated on the first dispatch: old and z both start from x.
-        start_chunk, next_chunk = into_buffer(first), into_buffer(advance)
-        state = None
         for low, high in progress.chunks(iterations):
             with progress.preparing("initial_image_update", max(0, low - 1)):
-                state = (
-                    start_chunk(self.stacks["x"], high, *args)
-                    if state is None
-                    else next_chunk(state, high - low, *args)
+                state = self.advance(state, high - low, *args)
+                if task is not None:
+                    jax.block_until_ready(state)
+            self.stacks.update([("x", state[0]), ("other", state[1])])
+            if task is not None:
+                task.advance(high, {})
+                progress.preview(
+                    lambda state=state: planes(state[0], self.ops.grid), final=high == iterations
                 )
-                jax.block_until_ready(state)
-            self.stacks.update([("x", state[0])])
-            task.advance(high, {})
-            progress.preview(
-                lambda state=state: planes(state[0], self.ops.grid), final=high == iterations
-            )
-            progress.check_canceled()
+                progress.check_canceled()
         return self.stacks["x"]
 
     def start(self, c: jax.Array, x0: jax.Array | np.ndarray | None, iterations: int) -> jax.Array:
@@ -536,7 +523,8 @@ class _Level:
         self.stacks.update([("free", observed)])
         if x0 is None:
             with progress.task("image", "initial image", iterations, "iterations"):
-                self.initial_volume(q, lipschitz, iterations)
+                if iterations:
+                    self.initial_volume(q, lipschitz, iterations)
         else:
             self._write("x", _Volumes.start, x0)
         # Prolongation can populate voxels invisible to every ray at this level.
@@ -628,7 +616,13 @@ class _Level:
         if beta == 0:
             residual, step, sw, moments, change = held
             data = self.held(
-                residual, step, sw, self.precision, jnp.float32(a), moments + a * change
+                residual,
+                step,
+                sw,
+                self.precision,
+                jnp.float32(a),
+                moments + a * change,
+                self.inverse_gram,
             )
         else:
             q = self.ops.pad_poses(cc)
@@ -636,7 +630,7 @@ class _Level:
                 value, moments = self.companion.evaluate(self.ops.objective, q, xt, self.delta)
             else:
                 value, moments = self.ops.objective(q, xt, self.y, self.precision, self.delta)
-            data = value + 0.5 * jnp.vdot(moments, self.inverse_gram @ moments)
+            data = value + _common.shared_value(self.inverse_gram, moments)
         total: jax.Array = data + self.image_penalty(xt) + self.prior.value(cc, pose_weight)
         # One card reuses the same workspace across trials. Only independent
         # devices have room to enqueue overlapping objective evaluations.
@@ -706,7 +700,7 @@ class _Level:
         r, jadx = ops.weighted_forward(k.q, dx, k.sw, k.j, self.precision, self.stacks["r"])
         self.stacks.update([("r", r)])
         bdx = common.of_image(dx)
-        jadx = jadx + common.poses.T @ (common.inverse @ bdx)
+        jadx = jadx + common.pose_score(bdx)
         dc = -poses(prior.solve, factor, common, k.gp + jadx)
         return _Proposal(dx, dc, r, jadx, bdx, linear_step)
 
@@ -719,7 +713,7 @@ class _Level:
         if step is None:
             return None
         dp = self.prior.expand(step.dc)
-        return float(jnp.sqrt(jnp.mean(jnp.sum(dp**2, axis=1))))
+        return float(_common.pose_rms(dp))
 
     def step(
         self,
@@ -768,7 +762,7 @@ class _Level:
         dx, dc, r, jadx, bdx = proposed.dx, proposed.dc, proposed.r, proposed.jadx, proposed.bdx
         linear_step = proposed.linear_step
         cg_steps, cg_residual = linear_step.iterations, linear_step.relative_residual
-        gx_dx, gp_dc = float(self.norm(k.gx, dx)), float(jnp.vdot(k.gp, dc))
+        gx_dx, gp_dc = float(self.norm(k.gx, dx)), float(_common.pose_dot(k.gp, dc))
         accepted = None
         if gx_dx + gp_dc < 0:
             held = (k.residual, r, k.sw, common.moments, bdx)
@@ -781,17 +775,20 @@ class _Level:
             curvature = float(self.energy(r))
             if k.d is not None:
                 curvature += self.lam * float(self.norm(dx, self.diffuse(dx, k.d)))
-            curvature += beta * 2 * float(jnp.vdot(dc, jadx))
-            pose = jnp.einsum("ni,nij,nj->", dp, k.gram, dp) + jnp.vdot(
+            curvature += beta * 2 * float(_common.pose_dot(dc, jadx))
+            pose = _common.pose_curvature(dp, k.gram) + _common.pose_dot(
                 dc, prior.apply(dc, k.wpose)
             )
             curvature += beta**2 * float(pose)
             # The shared rows; their cross term is already in jadx.
-            curvature += 2 * float(common.value(bdx) + beta**2 * common.value(common.poses @ dc))
+            curvature += 2 * float(
+                common.value(bdx)
+                + beta**2 * common.value(_common.moments_of_poses(common.poses, dc))
+            )
             predicted = -a * (gx_dx + beta * gp_dc) - 0.5 * a * a * curvature
-            change = float(jnp.sqrt(jnp.mean(jnp.sum((a * beta * dp) ** 2, axis=1))))
+            change = float(_common.pose_rms(a * beta * dp))
             explicit = bool(linear_step.residual_is_explicit)
-            proposed_rms = float(jnp.sqrt(jnp.mean(jnp.sum(dp**2, axis=1))))
+            proposed_rms = float(_common.pose_rms(dp))
             linear_record = {
                 Metric.cg_residual_kind.name: "explicit" if explicit else "recursive",
                 Metric.cg_status.name: "converged"
@@ -863,7 +860,7 @@ def _pose_weight(
     ops = level.ops
     _, _, sw, j, _, gram, residual, _ = linear
     n, local = ops.n, ops.parameters.local
-    fisher = float(jnp.median(jnp.trace(gram, axis1=1, axis2=2)))
+    fisher = float(_common.median_fisher(gram))
     photon = float(sigma * np.sqrt(fisher) * np.sqrt(2 * np.log(n)))
     translations = ops.parameters.translation_columns
     if not translations or n < 3:
@@ -931,7 +928,9 @@ def solve(
             image_tolerance=budget.image_tolerance,
             noise=pose_sigma,
         )
-        stacks = level.place(y, precision, placement, x0=x0)
+        stacks = level.place(
+            y, precision, placement, x0=x0, initialize=budget.initial_image_iterations > 0
+        )
         try:
             _, c, descent = _descend(level, c, x0, budget, pose_sigma, weight)
             x = stacks.take("x")  # the caller's now: the level's other storage is released

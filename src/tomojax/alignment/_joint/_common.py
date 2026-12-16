@@ -42,6 +42,43 @@ def woodbury_inverse(gram: jax.Array, poses: jax.Array, solved: jax.Array) -> ja
 
 
 @jax.jit
+def shared_value(inverse: jax.Array, moments: jax.Array) -> jax.Array:
+    """The contribution of the two shared rows to the objective."""
+    return 0.5 * jnp.vdot(moments, inverse @ moments)
+
+
+pose_dot = jax.jit(jnp.vdot)
+
+
+@jax.jit
+def pose_rms(steps: jax.Array) -> jax.Array:
+    """Root mean square length of a view's pose step."""
+    return jnp.sqrt(jnp.mean(jnp.sum(steps**2, axis=1)))
+
+
+@jax.jit
+def median_fisher(gram: jax.Array) -> jax.Array:
+    """Median trace of the views' information matrices."""
+    return jnp.median(jnp.trace(gram, axis1=1, axis2=2))
+
+
+@jax.jit
+def pose_curvature(dp: jax.Array, gram: jax.Array) -> jax.Array:
+    """Sum the per-view quadratic forms at a pose step."""
+    return jnp.einsum("vi,vij,vj->", dp, gram, dp)
+
+
+@jax.jit
+def moments_of_poses(rows: jax.Array, step: jax.Array) -> jax.Array:
+    return rows @ step
+
+
+@jax.jit
+def pose_adjoint(rows: jax.Array, moments: jax.Array) -> jax.Array:
+    return rows.T @ moments
+
+
+@jax.jit
 def image_curvature(inverse: jax.Array, images: jax.Array) -> jax.Array:
     """Largest eigenvalue of the rank-two image Hessian, from its two shared rows."""
     rows = images.astype(jnp.float64)
@@ -110,7 +147,7 @@ class Common(NamedTuple):
     def value(self, b: jax.Array | None = None) -> jax.Array:
         """0.5 b^T G^-1 b, at the state or at moments ``b``."""
         b = self.moments if b is None else b
-        return 0.5 * jnp.vdot(b, self.inverse @ b)
+        return shared_value(self.inverse, b)
 
     def image(self, m: jax.Array) -> jax.Array:
         """sum_i m_i B_i, a volume."""
@@ -122,8 +159,8 @@ class Common(NamedTuple):
             jnp.float64
         )
 
-    def pose_score(self) -> jax.Array:
-        return self.poses.T @ (self.inverse @ self.moments)
+    def pose_score(self, b: jax.Array | None = None) -> jax.Array:
+        return pose_adjoint(self.poses, self.inverse @ (self.moments if b is None else b))
 
 
 class PoseSolve(NamedTuple):
@@ -150,7 +187,7 @@ class PoseSolve(NamedTuple):
         g: jax.Array,
     ) -> jax.Array:
         h = solve(factor, g)
-        return h - self.z.T @ (self.m @ (common.poses @ h))
+        return h - pose_adjoint(self.z, self.m @ moments_of_poses(common.poses, h))
 
 
 def summarize(out: jax.Array) -> tuple[jax.Array, jax.Array]:

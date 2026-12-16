@@ -39,6 +39,11 @@ type _PCRFactor = tuple[tuple[tuple[jax.Array, jax.Array], ...], jax.Array]
 ROTATION_SIGMA_DEG = 0.5
 
 
+def _weight_pair(weight: PoseWeight) -> tuple[float, float]:
+    """Keep the compiled signature fixed when translation and rotation share a weight."""
+    return weight if isinstance(weight, tuple) else (weight, weight)
+
+
 def _shift(a: jax.Array, offset: int) -> jax.Array:
     """out[i] = a[i + offset], zero filled."""
     n = a.shape[0]
@@ -416,7 +421,7 @@ class MotionPrior:
         """The factor's arguments but the matrices, and its result, as shapes."""
         m = self.matrices
         p = jax.ShapeDtypeStruct((self.size,), m.U.dtype)
-        w = jax.eval_shape(self._weights, m, p, 1.0)
+        w = jax.eval_shape(self._weights, m, p, (1.0, 1.0))
         blocks = jax.ShapeDtypeStruct((self.n, self.k, self.k), m.U.dtype)
         return blocks, w, jax.eval_shape(self._factor, m, blocks, w)
 
@@ -434,6 +439,17 @@ class MotionPrior:
             blocks, w, out = self._factor_arguments()
             last = out if name == "factor" else jax.ShapeDtypeStruct((self.size,), blocks.dtype)
             return temporaries(self._compiled[name], self.matrices, blocks, w, last)
+
+    def penalty_workspace(self) -> dict[str, int]:
+        """Compile the loss, weights and gradient for the level's motion model."""
+        p = jax.ShapeDtypeStruct((self.size,), self.matrices.U.dtype)
+        weight = (1.0, 1.0)
+        w = jax.eval_shape(self._weights, self.matrices, p, weight)
+        return {
+            "prior_value": temporaries(self._compiled["value"], self.matrices, p, weight),
+            "prior_weights": temporaries(self._compiled["weights"], self.matrices, p, weight),
+            "prior_apply": temporaries(self._compiled["apply"], self.matrices, p, w),
+        }
 
     def step_workspace(self) -> int:
         """Device bytes for factoring and solving one full measured-pose system.
@@ -470,11 +486,11 @@ class MotionPrior:
 
     def value(self, p: jax.Array, weight: PoseWeight) -> jax.Array:
         """The prior's value at compact poses ``p`` with motion weight ``weight``."""
-        return self._compiled["value"](self.matrices, p, weight)
+        return self._compiled["value"](self.matrices, p, _weight_pair(weight))
 
     def weights(self, p: jax.Array, weight: PoseWeight) -> jax.Array:
         """Per link and local column, the IRLS weights at ``p``."""
-        return self._compiled["weights"](self.matrices, p, weight)
+        return self._compiled["weights"](self.matrices, p, _weight_pair(weight))
 
     def apply(self, p: jax.Array, w: jax.Array) -> jax.Array:
         """The prior's quadratic form at weights ``w`` applied to ``p``."""
@@ -535,20 +551,20 @@ class MotionPrior:
         jumps = jnp.diff(residual, axis=0) * self.translation_mask * self.order.jump_scale[:, None]
         return jnp.sum(jumps**2, axis=1)
 
-    def _weights(self, m: PriorMatrices, p: jax.Array, weight: PoseWeight) -> jax.Array:
+    def _weights(self, m: PriorMatrices, p: jax.Array, weights: tuple[float, float]) -> jax.Array:
         """Per link and local column: robust for translations, constant for rotations."""
         if self.independent:  # no term ties a view to its neighbors
             return jnp.zeros_like(jnp.asarray(self.order.edge_scale)[:, None] * self.rotation_mask)
-        weight, turn_weight = weight if isinstance(weight, tuple) else (weight, weight)
+        weight, turn_weight = weights
         edge = jnp.asarray(self.order.edge_scale)[:, None]
         robust = (2 * weight * self.delta / (self.delta**2 + self._squared_jumps(m, p)))[:, None]
         rotation = turn_weight / self.delta * self.rotation_mask
         return edge * (robust * self.translation_mask + rotation)
 
-    def _value(self, m: PriorMatrices, p: jax.Array, weight: PoseWeight) -> jax.Array:
+    def _value(self, m: PriorMatrices, p: jax.Array, weights: tuple[float, float]) -> jax.Array:
         if self.independent:  # the rotations' size prior alone
             return 0.5 * jnp.sum(m.rotation_precision * p[: self.local_size] ** 2)
-        weight, turn_weight = weight if isinstance(weight, tuple) else (weight, weight)
+        weight, turn_weight = weights
         jumps = weight * self.delta * jnp.sum(jnp.log1p(self._squared_jumps(m, p) / self.delta**2))
         local = p[: self.local_size].reshape(self.n, self.nlocal)
         turns = jnp.diff(local, axis=0) * self.rotation_mask * self.order.jump_scale[:, None]

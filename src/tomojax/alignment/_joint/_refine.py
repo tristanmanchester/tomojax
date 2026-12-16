@@ -25,10 +25,11 @@ from tomojax.alignment._config import AlignConfig
 from tomojax.core import checkpoint
 from tomojax.core.robust import MAD_TO_SD
 
+from . import _common
 from ._operators import column_gram, column_score, profiled_residual
 from ._passes import DetectorPasses
 from ._robust import LOG_TAIL, RobustLoss
-from ._stacks import Stack, level_stacks, temporaries, transient_reserve, unplaced
+from ._stacks import Stack, level_stacks, pose_workspace, temporaries, transient_reserve, unplaced
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -333,9 +334,8 @@ class ViewObjective:
 
 
 @jax.jit
-def _anchor_energy(d: jax.Array, anchor: jax.Array) -> jax.Array:
-    """Quadratic penalty for moving away from the joint fit, summed over views."""
-    return jnp.einsum("vi,vij,vj->", d, anchor, d)
+def _anchor_gradient(anchor: jax.Array, step: jax.Array) -> jax.Array:
+    return jnp.einsum("vij,vj->vi", anchor, step)
 
 
 class _Refinement:
@@ -367,7 +367,7 @@ class _Refinement:
         self.delta = max(loss_width * float(sigma), loss_width * model_sigma, 1e-8)
         self.first = self.objective.stats(q, x, y, precision, self.delta)
         gram = self.first[1]
-        fisher = jnp.median(jnp.trace(gram, axis1=1, axis2=2))
+        fisher = _common.median_fisher(gram)
         self.photon_weight = float(sigma * jnp.sqrt(fisher) * np.sqrt(2 * np.log(ops.n)))
         self.weight: float | tuple[float, float] = self.photon_weight
         self.anchor = relative_precision(energy, float(sigma), neighbors)[:, None, None] * gram
@@ -375,7 +375,7 @@ class _Refinement:
     def penalty(self, c: jax.Array) -> jax.Array:
         """Motion prior plus the anchor towards the joint fit's poses."""
         d = self.prior.expand(c - self.c0)
-        return self.prior.value(c, self.weight) + 0.5 * _anchor_energy(d, self.anchor)
+        return self.prior.value(c, self.weight) + 0.5 * _common.pose_curvature(d, self.anchor)
 
     def value(self, c: jax.Array) -> float:
         """The objective at pose parameters ``c``."""
@@ -398,14 +398,14 @@ class _Refinement:
         prior, anchor = self.prior, self.anchor
         g, gram, _ = stats
         wpose = prior.weights(c, self.weight)
-        change = prior.reduce_score(jnp.einsum("vij,vj->vi", anchor, prior.expand(c - self.c0)))
+        change = prior.reduce_score(_anchor_gradient(anchor, prior.expand(c - self.c0)))
         gp = g + prior.apply(c, wpose) + change
         pd = jnp.diagonal(gram, axis1=1, axis2=2)
         pd = jnp.maximum(pd, jnp.maximum(jnp.max(gram), 1e-8) * 0.01)
         for attempt in range(4):
             damped = gram + anchor + jax.vmap(jnp.diag)(lm * pd + 1e-10)
             dc = -prior.innovation_solve(damped, wpose, gp)
-            slope = float(jnp.vdot(gp, dc))
+            slope = float(_common.pose_dot(gp, dc))
             if not np.isfinite(slope):
                 raise FloatingPointError("non-finite pose refinement slope")
             if slope >= 0:
@@ -428,7 +428,7 @@ class _Refinement:
 
 
 def _rms(steps: jax.Array) -> float:
-    return float(jnp.sqrt(jnp.mean(jnp.sum(steps**2, axis=1))))
+    return float(_common.pose_rms(steps))
 
 
 def refine(
@@ -462,7 +462,12 @@ def refine(
     start = time.perf_counter()
     config = AlignConfig() if config is None else config
     iterations = config.refine_iterations
-    objective = ViewObjective(ops, edge_filter(ops, config.refine_smoothing))
+    # The first gauge projection can tune matrix products on the GPU. Release
+    # that workspace before the detector stacks compete for the same memory.
+    objective = None
+    if prior.nlocal and iterations:
+        p = prior.project_gauge(jnp.asarray(p, jnp.float64).reshape(-1))
+        objective = ViewObjective(ops, edge_filter(ops, config.refine_smoothing))
     transients = _transients(objective, x, prior, ops, precision)
     reserve = transient_reserve(transients)
     names = ("y", "precision")
@@ -470,9 +475,9 @@ def refine(
     try:
         data, weights = stacks["y"], stacks.get("precision")
         record: RefinementRecord
-        if prior.nlocal == 0 or iterations == 0:
-            status = "no_local_parameters" if prior.nlocal == 0 else "off"
+        if objective is None:
             c = p
+            status = "no_local_parameters" if prior.nlocal == 0 else "off"
             record = {"status": status, "steps": []}
         else:
             settings: _RefinementSettings = {
@@ -481,7 +486,16 @@ def refine(
             }
             settings["loss_width"] = config.loss_width
             c, record = _refine(
-                x, p, data, weights, prior, objective, ops=ops, sigma=sigma, last=last, **settings
+                x,
+                jnp.asarray(p),
+                data,
+                weights,
+                prior,
+                objective,
+                ops=ops,
+                sigma=sigma,
+                last=last,
+                **settings,
             )
         summary = ops.view_summary(ops.pad_poses(c), x, data, weights)
         offsets, energy = (np.asarray(a) for a in summary)
@@ -497,7 +511,7 @@ def refine(
 
 
 def _transients(
-    objective: ViewObjective,
+    objective: ViewObjective | None,
     x: jax.Array,
     prior: MotionPrior,
     ops: Operators,
@@ -511,19 +525,21 @@ def _transients(
     weights = None if precision is None else Stack.shaped(specs["precision"], ops.batch)
     q = jax.eval_shape(ops.pad_poses, jax.ShapeDtypeStruct((prior.size,), jnp.float64))
     data = (q, x, Stack.shaped(specs["y"], ops.batch), weights)
-    out = {
+    summary = temporaries(ops.view_summary, *data)
+    if objective is None:
+        return {"summary": summary}
+    pose = jax.ShapeDtypeStruct((prior.n, prior.k), jnp.float64)
+    anchor = jax.ShapeDtypeStruct((prior.n, prior.k, prior.k), jnp.float64)
+    return {
+        "summary": summary,
         "stats": temporaries(objective.stats, *data, 1.0),
         "value": temporaries(objective.value, *data, 1.0),
         "consistency": temporaries(objective.consistency, *data),
         "scale": temporaries(objective.scales, *data),
-        "summary": temporaries(ops.view_summary, *data),
+        **pose_workspace(prior),
+        "anchor": temporaries(_anchor_gradient, anchor, pose),
+        "innovation_solve": prior.temporaries("innovation_solve"),
     }
-    if prior.nlocal:
-        pose = jax.ShapeDtypeStruct((prior.n, prior.k), jnp.float64)
-        anchor = jax.ShapeDtypeStruct((prior.n, prior.k, prior.k), jnp.float64)
-        out["anchor"] = temporaries(_anchor_energy, pose, anchor)
-        out["innovation_solve"] = prior.temporaries("innovation_solve")
-    return out
 
 
 class _Refined(NamedTuple):
@@ -536,7 +552,7 @@ class _Refined(NamedTuple):
 
 def _refine(
     x: jax.Array,
-    p: jax.Array | np.ndarray,
+    c: jax.Array,
     y: ArrayStack,
     precision: ArrayStack | None,
     prior: MotionPrior,
@@ -549,12 +565,11 @@ def _refine(
     neighbors: int,
     loss_width: float,
 ) -> tuple[jax.Array, RefinementRecord]:
-    c = prior.project_gauge(jnp.asarray(p, jnp.float64).reshape(-1))
     problem = _Refinement(
         x, y, precision, prior, objective, ops, sigma, c, loss_width=loss_width, neighbors=neighbors
     )
     if last is not None and last["translation_noise"] is not None:
-        fisher = float(jnp.median(jnp.trace(problem.first[1], axis1=1, axis2=2)))
+        fisher = float(_common.median_fisher(problem.first[1]))
         scale = float(np.sqrt(fisher * last["pose_fisher"] * 2 * np.log(ops.n)))
         problem.weight = (last["translation_noise"] * scale, problem.photon_weight)
     stats, status = problem.first, "step_budget_reached"

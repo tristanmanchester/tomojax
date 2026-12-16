@@ -39,7 +39,7 @@ from ._projection import (
     cone_parameter_scales,
 )
 from ._robust import robust_batch, robust_value
-from ._stacks import Stack, into_buffer
+from ._stacks import Stack
 
 if TYPE_CHECKING:
     from tomojax.alignment._config import Interpolation
@@ -232,12 +232,12 @@ class Operators:
         self._geometry = jit(self._geometry)
         # A level's outputs are written into buffers it owns, donated (``_stacks``); a buffer
         # the program does not read must still be kept as an argument to receive its output.
-        self.sensitivity = into_buffer(self._sensitivity, 1)
+        self.sensitivity = jax.jit(self._sensitivity, donate_argnums=(1,), keep_unused=True)
         self._initial_gradient = jit(self._initial_gradient)
         self._score_inputs = jit(self._score_inputs)
         self.linearize = jax.jit(self._linearize, donate_argnums=(5,), keep_unused=True)
         self.objective = jit(self._objective)
-        self.common_images = into_buffer(self._common_images, 2)
+        self.common_images = jax.jit(self._common_images, donate_argnums=(2,), keep_unused=True)
         self.shared_data = jit(self._shared_data)
         self.forward_scores = jit(self.forward_scores, donate_argnums=(5,))
         self.view_summary = jit(
