@@ -4,6 +4,9 @@ The scripts in `bench/` compare TomoJAX with ASTRA and TIGRE on speed and
 physical accuracy. They run from a source checkout and are excluded from
 the `tomojax` package.
 
+The [phantom generators](phantoms/README.md) use the MIT License. You can
+redistribute their synthetic meshes, volumes and projections under CC0 1.0.
+
 See [measurements](../docs/measurements.md) for the published comparisons
 and the [rc20 benchmark report](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/rc20/report.md)
 for individual runs and reproduction commands.
