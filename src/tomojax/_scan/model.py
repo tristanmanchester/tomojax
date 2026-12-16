@@ -18,6 +18,7 @@ import numpy as np
 from tomojax._data import views_of
 from tomojax._data.geometry_meta import describe
 from tomojax._parameters import AnnotationModule
+from tomojax._scan.diagnostics import AutomaticSelection, CenterDiagnostics
 from tomojax._typed_arrays import object_mapping
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.host_volume import selected_stack
@@ -1075,10 +1076,8 @@ class Reconstruction:
     )
 
     def __repr__(self) -> str:
-        return (
-            f"Reconstruction(method={self.method!r}, shape={self.volume.shape}, "
-            f"dtype={self.volume.dtype})"
-        )
+        shape, dtype = self.volume.shape, self.volume.dtype
+        return f"Reconstruction(method={self.method!r}, shape={shape}, dtype={dtype})"
 
     def __post_init__(self) -> None:
         from tomojax.errors import InvalidParameter
@@ -1090,6 +1089,20 @@ class Reconstruction:
             if self.length_unit is not None and self.length_unit != unit:
                 raise InvalidParameter("length_unit", f"the scan's recorded length unit is {unit}")
             object.__setattr__(self, "length_unit", unit)
+
+    @property
+    def automatic(self) -> AutomaticSelection | None:
+        """Explain the automatic choice of reconstruction method.
+
+        Returns
+        -------
+        AutomaticSelection or None
+            The selected ``method``, its ``reason``, and the recorded
+            ``center_status``. If ``status`` is "limited", read ``reasons``
+            for the limitations. A status of "ok" does not validate the
+            geometry. Explicit choices have no automatic record.
+        """
+        return AutomaticSelection.from_record(self.info.get("automatic"))
 
     @property
     def grid(self) -> Grid:
@@ -1138,6 +1151,21 @@ class Alignment:
     def __repr__(self) -> str:
         method, fit = self.info.get("method"), self.info.get("fit")
         return f"Alignment(method={method!r}, fit={fit!r}, views={len(self.scan.angles)})"
+
+    @property
+    def diagnostics(self) -> CenterDiagnostics | None:
+        """Read the measurements behind a direct or opposing-view center fit.
+
+        Returns
+        -------
+        CenterDiagnostics or None
+            Direct fits report the ``estimator`` and either ``focus_px`` or
+            ``agreement`` and ``overlap_px``. Pair-only fits report
+            ``pair_scatter_px``, ``row_slope_px_per_row`` and
+            ``consistency_pvalue`` when available. Missing measurements
+            are None. Joint fits have no separate center diagnostics.
+        """
+        return CenterDiagnostics.from_record(self.info.get("diagnostics"))
 
     @property
     def poses(self) -> np.ndarray:

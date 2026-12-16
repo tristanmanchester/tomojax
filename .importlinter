@@ -53,13 +53,13 @@ layers =
     geometry
 
 [importlinter:contract:scan-layers]
-name = The scan model builds only on ASTRA conversion
+name = The scan model builds on ASTRA conversion and result diagnostics
 type = layers
 containers = tomojax._scan
 layers =
     simulation
     model
-    astra
+    astra | diagnostics
 
 [importlinter:contract:cli-uses-align-facade]
 name = CLI uses alignment facade instead of nested alignment internals

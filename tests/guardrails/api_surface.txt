@@ -5,6 +5,7 @@ class tomojax.Alignment(
         image: 'np.ndarray | jax.Array | None' = None,
         grid: 'Grid | None' = None,
     ) -> None
+    .diagnostics
     .poses
 class tomojax.ConeBeam(
         source_to_axis: 'float',
@@ -98,6 +99,7 @@ class tomojax.Grid(
         vol_center: 'Vec3 | None' = None,
     ) -> None
     .from_dict(cls, data: 'Mapping[str, Any]') -> 'Grid'
+    .from_shape(cls, *, shape: 'tuple[int, int, int]', spacing: 'Vec3') -> 'Grid'
     .resampled(self, *, shape: 'tuple[int, int, int]') -> 'Grid'
     .shape
     .to_dict(self) -> 'GridDict'
@@ -141,6 +143,7 @@ class tomojax.Reconstruction(
         input_files: 'tuple[InputFiles, ...]' = <factory>,
         source_record: 'ProjectionDataset | None' = None,
     ) -> None
+    .automatic
     .grid
 class tomojax.RegionEstimate(scan: 'Scan', info: 'Mapping[str, object]') -> None
     .grid
@@ -371,6 +374,7 @@ class tomojax.geometry.Grid(
         vol_center: 'Vec3 | None' = None,
     ) -> None
     .from_dict(cls, data: 'Mapping[str, Any]') -> 'Grid'
+    .from_shape(cls, *, shape: 'tuple[int, int, int]', spacing: 'Vec3') -> 'Grid'
     .resampled(self, *, shape: 'tuple[int, int, int]') -> 'Grid'
     .shape
     .to_dict(self) -> 'GridDict'

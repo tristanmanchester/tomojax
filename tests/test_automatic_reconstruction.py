@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from tests._checks import mapping
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.corrections import Rings
 from tomojax.geometry import RotationAxisGeometry
@@ -48,6 +48,12 @@ def test_default_reconstruction_matches_explicit_inverse_and_reports_coverage(
     tj.save(tmp_path / "reconstruction.nxs", actual)
     loaded = tj.load_reconstruction(tmp_path / "reconstruction.nxs")
     assert loaded.info["automatic"] == actual.info["automatic"]
+    choice = actual.automatic
+    assert choice is not None and loaded.automatic == choice
+    assert choice.method == actual.method
+    assert choice.reason == mapping(actual.info["automatic"])["reason"]
+    assert bool(choice.reasons) == limited
+    assert choice.status == ("limited" if limited else "ok")
 
 
 def test_explicit_method_bypasses_automatic_geometry_policy():
@@ -57,6 +63,7 @@ def test_explicit_method_bypasses_automatic_geometry_policy():
     scan = tj.Scan(np.ones((12, 3, 8), np.float32), geometry)
     result = tj.reconstruct(scan, "fbp", config=FBPConfig())
     assert "automatic" not in result.info and result.scan is scan
+    assert result.automatic is None
 
 
 @pytest.mark.parametrize(
@@ -94,6 +101,7 @@ def test_automatic_reconstruction_keeps_the_given_center(status):
     assert actual.scan is scan and actual.scan.detector.center == (-2.2, 0)
     assert mapping(actual.info["automatic"])["geometry"] == "preserved"
     assert mapping(actual.info["automatic"])["center_status"] == status
+    assert required(actual.automatic).center_status == status
     assert record.geometry_metadata == meta
 
 

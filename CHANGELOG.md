@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `Grid.from_shape(shape=..., spacing=...)` takes both triples in NumPy `(z, y, x)` order. The `Grid` constructor keeps its physical `(x, y, z)` order.
+- `Reconstruction.automatic` explains automatic method selection. `Alignment.diagnostics` exposes center measurements. Both read the existing `info` records, including after reload.
+
 ## 1.0.0 (2026-12-13)
 
 TomoJAX 1.0 is the first stable release of the Python library, command line and TomoJAX Studio. Reconstruct parallel-beam, cone-beam and laminography scans, fit the scan geometry and save results with their acquisition settings. Studio can run jobs locally or over SSH and reopen a project to compare reconstructions.

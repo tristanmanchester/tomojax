@@ -10,13 +10,26 @@ axis poses and detector grids.
 
 Import from these two modules, not from private implementation files.
 
+## Start with a volume array
+
+Use `Grid.from_shape` for a centered grid when you know the array shape and voxel pitches. Give both in array order, from the first axis to the last.
+
+```python
+import tomojax as tj
+
+grid = tj.Grid.from_shape(shape=(8, 64, 96), spacing=(0.5, 0.2, 0.1))
+assert grid == tj.Grid(96, 64, 8, 0.1, 0.2, 0.5)
+```
+
+This volume has eight slices spaced 0.5 units apart. Use the same length unit for detector pixels and voxels. To place the grid off center, use the constructor with `vol_origin` or `vol_center` in physical order.
+
 ## Frames and positive angles
 
 Physical coordinates are `(x, y, z)`, independent of array storage order.
 In the fixed detector frame, the unrotated detector columns (`u`) point along
 `+x`, rows (`v`) along `+z`, and the beam travels towards `+y`. The cone source
 is at `(0, -source_to_axis, source_height)` before detector/axis offsets.
-`Grid(nx, ny, nz)` names physical dimensions; projection arrays are
+`Grid(nx, ny, nz, vx, vy, vz)` takes counts and pitches in physical order. Projection arrays are
 `(view, v, u)`.
 
 Angles are in degrees and rotate the **object**, not the source/detector.

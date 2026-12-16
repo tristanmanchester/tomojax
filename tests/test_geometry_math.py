@@ -21,6 +21,14 @@ from tomojax.geometry import (
 from tomojax.geometry.api import axis_pose_stack
 
 
+def test_grid_from_shape_pairs_each_array_axis_with_its_pitch():
+    grid = Grid.from_shape(shape=(8, 64, 96), spacing=(0.5, 0.2, 0.1))
+    assert grid == Grid(96, 64, 8, 0.1, 0.2, 0.5)
+    assert grid.shape == (8, 64, 96)
+    with pytest.raises(ValueError, match="vz"):
+        Grid.from_shape(shape=grid.shape, spacing=(0.0, 0.2, 0.1))
+
+
 def test_align_u_to_v_handles_exact_antiparallel_vectors() -> None:
     u = np.asarray([0.0, 0.0, 1.0])
     v = np.asarray([0.0, 0.0, -1.0])

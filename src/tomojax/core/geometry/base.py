@@ -106,6 +106,9 @@ def _restore(obj: object, state: _State) -> None:
 class Grid:
     """Regular voxel grid metadata.
 
+    Use :meth:`from_shape` for counts and pitches in NumPy array order
+    ``(z, y, x)``. The constructor takes both triples in ``(x, y, z)`` order.
+
     TomoJAX treats ``vol_origin`` as the physical location of voxel ``(0, 0, 0)``'s
     center. When ``vol_origin`` is omitted, the default centered convention places
     voxel centers on coordinates ``(i - (n/2 - 0.5)) * v`` along each axis.
@@ -166,6 +169,32 @@ class Grid:
         # already initialized, and a subclass's own initialization need not repeat.
         _restore(self, state)
         Grid.__post_init__(self)
+
+    @classmethod
+    def from_shape(cls, *, shape: tuple[int, int, int], spacing: Vec3) -> Grid:
+        """Build a centered grid in NumPy volume order.
+
+        Parameters
+        ----------
+        shape : tuple of int
+            Voxel counts ``(nz, ny, nx)``, as in ``volume.shape``.
+        spacing : tuple of float
+            Voxel pitches ``(vz, vy, vx)`` in the detector's length unit.
+
+        Returns
+        -------
+        Grid
+            Grid centered at the origin with the given array shape.
+
+        Examples
+        --------
+        >>> grid = Grid.from_shape(shape=(8, 64, 96), spacing=(0.5, 0.2, 0.1))
+        >>> grid.nx, grid.vx
+        (96, 0.1)
+        """
+        nz, ny, nx = shape
+        vz, vy, vx = spacing
+        return cls(nx, ny, nz, vx, vy, vz)
 
     @property
     def shape(self) -> tuple[int, int, int]:

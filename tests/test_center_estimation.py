@@ -468,6 +468,8 @@ def test_center_fit_methods_are_replayable_and_settings_require_joint():
     direct = tj.align(scan, method=method)
     assert direct.info["method"] == "direct" and direct.info["fit"] == ["center"]
     assert mapping(direct.info["diagnostics"])["estimator"] == "sinogram-focus"
+    assert required(direct.diagnostics).estimator == "sinogram-focus"
+    assert required(direct.diagnostics).focus_px == mapping(direct.info["diagnostics"])["focus_px"]
     assert direct.scan.detector.center == default.scan.detector.center
     assert len(repr(direct)) < 110 and "direct" in repr(direct)
     sparse = scan.selected(slice(None, None, 18))
@@ -483,3 +485,24 @@ def test_center_fit_methods_are_replayable_and_settings_require_joint():
                 align()
     with pytest.raises(tj.InvalidParameter, match="center"):
         tj.align(scan, method="direct", fit="tilt")
+
+
+@pytest.mark.parametrize("method", ["direct", "opposite-views"])
+def test_center_diagnostics_survive_reload(method, tmp_path):
+    scan, *_ = _scan(views=180, span=360)
+    result = tj.align(scan, method=method)
+    diagnostics = required(result.diagnostics)
+    record = mapping(result.info["diagnostics"])
+    if method == "direct":
+        assert diagnostics.estimator == "opposing-ray correlation"
+        assert diagnostics.agreement == record["agreement"]
+        assert diagnostics.overlap_px == record["overlap_px"]
+        assert diagnostics.pair_scatter_px is None
+    else:
+        assert diagnostics.estimator is None
+        assert diagnostics.pair_scatter_px == record["pair_scatter_px"]
+        assert diagnostics.consistency_pvalue == record["consistency_pvalue"]
+    path = tmp_path / "fit.nxs"
+    tj.save(path, result)
+    assert tj.load_alignment(path).diagnostics == diagnostics
+    assert tj.Alignment(scan, {"method": "joint"}).diagnostics is None
