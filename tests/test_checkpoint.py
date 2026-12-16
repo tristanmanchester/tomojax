@@ -118,9 +118,17 @@ def _scan(geometry: Literal["parallel", "lamino", "cone"] = "parallel", views: i
 
 SOLVES = [
     pytest.param("cgls", {"iterations": 64}, id="cgls"),
-    pytest.param("cgls", {"iterations": 64, "devices": "all"}, id="shared-cgls"),
     pytest.param(
-        "fista", {"iterations": 12, "devices": "all", "tv_weight": 1e-3}, id="shared-fista"
+        "cgls",
+        {"iterations": 64, "devices": "all"},
+        id="shared-cgls",
+        marks=pytest.mark.multi_device,
+    ),
+    pytest.param(
+        "fista",
+        {"iterations": 12, "devices": "all", "tv_weight": 1e-3},
+        id="shared-fista",
+        marks=pytest.mark.multi_device,
     ),
     pytest.param("fista", {"iterations": 12, "tv_weight": 1e-3}, id="fista"),
     pytest.param("sirt", {"iterations": 12}, id="sirt"),
