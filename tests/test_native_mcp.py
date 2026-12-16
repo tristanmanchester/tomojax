@@ -325,6 +325,9 @@ def test_workstation_job_uses_the_selected_gpu_uuid(tmp_path, monkeypatch, nativ
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    # The worker must forward the selected UUID. Neither fixture card exists,
+    # so the simulation in its child process needs the CPU backend.
+    monkeypatch.setenv("JAX_PLATFORMS", "cpu")
     observed = tmp_path / "selected-device"
     python = tmp_path / "python"
     python.write_text(
