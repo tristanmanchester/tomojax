@@ -1021,3 +1021,19 @@ def test_two_axial_transposes_match_both_separate_accumulations(nz, monkeypatch)
             coeff, image, start, grid=grid, interpolation="linear", z_fast=True
         )
         np.testing.assert_array_equal(result, separate)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(("offset", "voxel", "row"), [(-0.9, 1, 9), (-0.9000001, 0, 19)])
+def test_cuda_rounded_crossing_matches_forward_tap(offset, voxel, row):
+    # March along y so each z run has one voxel. A longer run would
+    # widen the support interval and hide the upper crossing.
+    grid = Grid(2, 1, 1, 1, 1, 1)
+    detector = Detector(1, 32, 1, 1)
+    coeff = jnp.array([[1, 1, 0, 0, 0, 0.25, 0.1, 0, offset, 1, 1, 0, -2.5, 10]], jnp.float32)
+    image = jnp.zeros((1, 32, 1), jnp.float32).at[0, row, 0].set(1)
+    volume = jnp.zeros(grid.shape, jnp.float32).at[0, 0, voxel].set(1)
+    expected = forward_cuda(coeff, volume, grid, detector)[0, row, 0]
+    actual = adjoint_cuda(coeff, image, grid, detector)[0, 0, voxel]
+    assert expected > 0
+    np.testing.assert_array_equal(actual, expected)

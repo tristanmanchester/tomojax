@@ -1,6 +1,7 @@
 """Arithmetic linking the real proofs to the rounded programs."""
 
 from fractions import Fraction
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +49,34 @@ def test_products_sums_and_shared_offsets():
         z.Abs(e) <= a * _gamma(2),
         z.Abs(r) <= z.Abs(x + e + y) * EPS,
         z.Abs(e + r) > a * _gamma(3) + b * EPS,
+    )
+
+
+def supported_error(products, offset, coordinate):
+    # Work backwards from a contributing coordinate. Before rounding, a
+    # value has magnitude at most |rounded value| / (1 - EPS).
+    last = coordinate / (1 - EPS)
+    previous = (last + offset) / (1 - EPS)
+    return EPS * (products + previous + last)
+
+
+def test_forward_error_inside_support():
+    # x and y are the exact products. Both paths use the same stored h.
+    x, y, h, t, r, a, H, T = z.Reals("x y h t r a H T")
+    dx, dy, ds, dq = z.Reals("dx dy ds dq")
+    s = x + dx + y + dy
+    p = s + ds + h
+    q = p + dq
+    prove(
+        z.Abs(x) + z.Abs(y) <= a,
+        z.Abs(h) <= H,
+        z.Abs(t) <= T,
+        z.Abs(q - t) < r,
+        z.Abs(dx) <= EPS * z.Abs(x),
+        z.Abs(dy) <= EPS * z.Abs(y),
+        z.Abs(ds) <= EPS * z.Abs(s),
+        z.Abs(dq) <= EPS * z.Abs(p),
+        z.Abs(q - (x + y + h)) > supported_error(a, H, T + r),
     )
 
 
@@ -196,46 +225,58 @@ def test_tail_blocks_and_uneven_partitions():
     _sat(*shape, i == n - 1, n < total, i >= (width - 1) * devices)
 
 
-def test_inverse_residual_budget_on_production_shears():
+@pytest.mark.parametrize("start", range(0, 360, 90))
+def test_inverse_residual_budget_on_production_shears(start):
     import jax.numpy as jnp
 
     from tomojax.core.joseph import plane_coefficients
     from tomojax.geometry import Detector, Grid, LaminographyGeometry, stack_view_poses
 
-    # Certify a four-lane gather run from stored numbers, without sampling
-    # pixels. The two absolute matrices bound all 4096 x 3072 pixels.
     grid = Grid(2048, 2048, 2048, 1.0, 1.1, 0.9)
     det = Detector(4096, 3072, 0.65, 0.8)
-    geometry = LaminographyGeometry(grid, det, [17.0, 61.0, 105.0], tilt=23.0)
+    angles = list(range(start, start + 90))
+    geometry = LaminographyGeometry(grid, det, angles, tilt=23.0)
     rotation = np.array([[0.96, 0, 0.28, 0], [0, 1, 0, 0], [-0.28, 0, 0.96, 0], [0, 0, 0, 1]])
-    poses = rotation @ np.asarray(stack_view_poses(geometry, 3))
+    poses = rotation @ np.asarray(stack_view_poses(geometry, len(angles)))
     coeff = np.asarray(plane_coefficients(jnp.asarray(poses), grid, det))
     limits = np.array([det.nu - 1, det.nv - 1], dtype=object)
 
     def exact(a):
         return np.vectorize(lambda x: Fraction(float(x)), otypes=[object])(a)
 
-    def error(A, B, H, pixels):
-        E = _gamma(3) * (abs(A) @ pixels) + EPS * H
-        return abs(np.eye(2, dtype=int) - B @ A) @ pixels + abs(B) @ E
-
-    for row in coeff:
-        axis = int(row[0])
+    # Check four consecutive voxels at corners, edges, faces and the center.
+    # Each certificate covers the full detector without sampling pixels.
+    runs = np.array(
+        [
+            [[x, y, z + j] for j in range(4)]
+            for x, y, z in product((0, 1024, 2047), (0, 1024, 2047), (0, 1024, 2044))
+        ],
+        "f",
+    )
+    for angle, row in zip(angles, coeff, strict=True):
         A = exact(row[[1, 2, 5, 6]].reshape(2, 2))
+        assert np.all(A != 0), angle
         B = exact(row[10:].reshape(2, 2))
-        assert np.all(A != 0)
-        xyz = np.array([[1024, 1024, z] for z in range(1024, 1028)], "f")
-        k, b, c = np.roll(xyz, -axis, axis=1).T
-        offsets = k[:, None] * row[[3, 7]] + row[[4, 8]]
-        H = exact(abs(offsets).max(axis=0))
-        M = abs(B) @ (exact(np.stack([b, c]).max(axis=1)) + H)
-
+        residual = abs(np.eye(2, dtype=int) - B @ A)
+        k, b, c = np.roll(runs, -int(row[0]), axis=2).transpose(2, 0, 1)
+        offsets = k[..., None] * row[[3, 7]] + row[[4, 8]]
+        H = exact(abs(offsets).max(axis=1).T)
+        T = exact(np.stack([b, c]).max(axis=2))
+        M = abs(B) @ (T + H)
+        # Bound all possible hits first, then use their support to bound
+        # cancellation in the two additions. Each column represents one run.
+        full = residual @ limits[:, None] + abs(B) @ (
+            _gamma(3) * (abs(A) @ limits[:, None]) + EPS * H
+        )
         for radius in (1, 2):
-            width = radius * abs(B).sum(axis=1)
-            # Apply the triangle inequality before any pruning. Every hit
-            # has |pixel| <= M + width + the full-detector error.
-            candidates = np.minimum(limits, M + width + error(A, B, H, limits))
-            assert np.all(error(A, B, H, candidates) <= 10 * EPS * (M + width + 1))
+            width = radius * abs(B).sum(axis=1, keepdims=True)
+            candidates = np.minimum(limits[:, None], M + width + full)
+            products = abs(A) @ candidates
+            error = np.minimum(
+                _gamma(3) * products + EPS * H, supported_error(products, H, T + radius)
+            )
+            loss = residual @ candidates + abs(B) @ error
+            assert np.all(loss <= 10 * EPS * (M + width + 1)), (angle, radius)
 
 
 def test_step_casts_fit_the_safety_factor():

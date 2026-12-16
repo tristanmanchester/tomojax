@@ -214,3 +214,28 @@ def test_inverse_only_misses_a_ray(gather_host):
     first, stop = gather_host.clip(case, bounds)[0]
     assert solver.model().eval(z.fpToSBV(z.RTZ(), i, z.BitVecSort(32))).as_long() == 9
     assert first == 9 and stop == 16
+
+
+@pytest.mark.parametrize(
+    ("condition", "offset", "voxel", "row", "interval"),
+    [("at>first", -0.9, 1, 9, (9, 29)), ("at<stop", -0.9000001, 0, 19, (0, 20))],
+)
+def test_crossing_loop_mutations(tmp_path_factory, condition, offset, voxel, row, interval):
+    # The shear keeps the outer box wide enough to exercise both crossings.
+    header = (Path(__file__).parents[1] / "src/tomojax/core/joseph_gather.cuh").read_text()
+    loop = f"while({condition})"
+    assert header.count(loop) == 1
+    original = compile_gather(tmp_path_factory, 0)
+    mutant = compile_gather(tmp_path_factory, 0, header=header.replace(loop, "while(false)"))
+    case = np.array([[0, 0.1, offset, offset, voxel - 1, voxel + 1]], "f")
+    bounds = np.array([[0, 32]], np.int32)
+    np.testing.assert_array_equal(original.clip(case, bounds)[0], interval)
+
+    coeff = np.array([[0, 1, 0, 0, 0, 0.25, 0.1, 0, offset, 1, 1, 0, -2.5, 10]], "f")
+    image = np.zeros((1, 32, 1), "f")
+    image[0, row, 0] = 1
+    sample = np.array([[0, 0, 0, voxel]], np.int32)
+    expected = original.evaluate(coeff, image, sample, 1, dense=True).item()
+    assert expected > 0
+    assert original.evaluate(coeff, image, sample, 1).item() == expected
+    assert mutant.evaluate(coeff, image, sample, 1).item() == 0

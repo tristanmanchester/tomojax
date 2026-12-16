@@ -147,12 +147,22 @@ Use componentwise absolute values and inequalities, `ε = 2⁻²⁴`, `gₙ = (1
 - The inverse residual is at most `L(P) = |I−BA| P + |B| E(P)`. The off-diagonal terms include leakage between detector axes.
 - Set `M = |B| (T+H)` and `W = r |B| (1,1)ᵀ`. Any contributing pixel must already satisfy `p ≤ M+W+L(P)`. This gives a tighter input `P′ = min(P, M+W+L(P))` for the same bound.
 
-**Sufficient condition and limits.** On each axis, check `L(P′) ≤ 10 ε (M + W + 1)`.
+A contributing coordinate lies within `r` of the voxel, so its rounded magnitude is at most `Q = T + r`.
+Work backwards through the two additions. Before the final rounding the magnitude is at most `D = Q / (1−ε)`.
+Removing the shared offset and undoing the previous rounding bounds the sum of the two rounded products by `S = (D + H) / (1−ε)`.
+The products contribute at most `ε |A| P′` of error. The additions contribute at most `ε (S + D)`.
+This gives a tighter bound when large terms cancel near the edge of the volume.
+
+**Sufficient condition and limits.** In `L(P′)`, use the smaller of `E(P′)` and `ε (|A| P′ + S + D)` in each plane coordinate.
+On each detector axis, check `L(P′) ≤ 10 ε (M + W + 1)`.
 The center error is at most `g₃ M` and the width error at most `ε W`.
 The [Z3 models](../tests/test_formal_rounding.py) account for roundoff in the positive sum used for the `16 ε` padding and in the two final additions or subtractions, so the outer bounds cover the center error, support width, and inverse residual before integer conversion.
 These real error bounds assume round-to-nearest with finite, normal or exact results, exactly represented indices, and in-range integer conversions. The certificate is a sufficient condition: any lattice passing it is guaranteed complete pixel coverage.
 
-**Z3 and CPU replay.** The same test module checks exact rational bounds for four consecutive voxels in each of three production views on a 4096 × 3072 detector.
+**Z3 and CPU replay.** Z3 checks the error bound for a contributing coordinate under the rounding assumptions above.
+The test evaluates the condition with exact rational arithmetic on stored float32 coefficients for a 4096 × 3072 detector.
+It checks four consecutive voxels at 27 positions on a 2048³ grid, for each integer view angle from 0° through 359° and both interpolation radii.
+These tests sample one laminography geometry. TomoJAX does not evaluate this condition when loading a scan.
 A separate IEEE binary32 model enumerates both coordinates symbolically on a fixed sheared 16 × 16 lattice, including the determinant, reciprocal divisions, offsets, centers, widths, and padding.
 Removing the cross-axis width loses a pixel on each axis for both radii, and the tests replay those witnesses through the compiled gather header.
 
@@ -418,6 +428,14 @@ JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_formal_cuda.py -k test_i
 
 The header uses 10 as a starting point. The first loop evaluates row 9 with the forward arithmetic and moves the start back one row.
 The test expects `[9, 16)` in all four host builds.
+
+#### Why the second loop matters
+
+With the same slope, offset `-0.9000001f`, and support `(-1, 1)`, row 19 lands just below 1.
+The inverse estimate gives an exclusive stop of 19. The second loop moves it to 20.
+`test_crossing_loop_mutations` compiles two temporary copies of the production header, disabling one correction loop in each.
+Each copy must drop the corresponding single-pixel contribution while the original must match the exhaustive sum.
+On CUDA, `test_cuda_rounded_crossing_matches_forward_tap` compares the forward and transpose weights at both edges.
 
 ### Cone-beam slab ring buffer
 
