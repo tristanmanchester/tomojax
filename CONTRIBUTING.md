@@ -44,6 +44,7 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 | `just examples` | Run the public projection and reconstruction example |
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
 | `just ci` | CPU gate: static checks, package build and smoke test, example, the CPU tests except those marked `slow`, and small analytic benchmarks |
+| `just qualify-gpu` | Check one local CUDA GPU against physical ray matrices, analytic data, and ASTRA. Requires the [benchmark dependencies](bench/README.md#repeat-the-single-gpu-checks). |
 | `just test-cuda [COMMIT]` | Send a committed revision to Diamond and return the exit status from the GPU suite on two V100S cards. Defaults to `HEAD`. Use `just test-cuda HEAD 4` for a whole node |
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
 | `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, workspace tests, and live-worker workflows on Rust 1.99.1 (with GPUs hidden) |
@@ -54,6 +55,14 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 On Linux, the local gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
 
 `tools/smoke_installed_wheel.py` creates a disposable environment outside the repository, installs the built wheel without a package cache (requiring a real GPU under `--extra cuda12`), and runs `simulate`, `reconstruct`, and `inspect --preview-dir` (checking the three central PNG previews).
+
+## Check GPU results for a release
+
+Use the commit you plan to tag for the CPU and Diamond runs. Keep the commit ID, GPU models, driver version, and test summaries with the release evidence. If a change affects numerical results, include the baseline commit and the reconstruction and pose errors from the equivalence check.
+
+The [GPU qualification workflow](.github/workflows/gpu.yml) runs a smaller comparison on one GPU. To enable it, set the repository variable `TOMOJAX_GPU_RUNNER` to the label of an isolated Linux x86-64 runner with an NVIDIA driver for CUDA 12. The job runs on pushes to `main` and manual dispatches on `main`. It skips when the variable is unset. Check the commit ID and download the JUnit and benchmark records from the run. A skipped job supplies no GPU evidence.
+
+For an independent check, give a reviewer the revision and the [reproduction commands](bench/README.md#repeat-the-single-gpu-checks). Record the hardware, versions, errors, and timing samples they report. Keep full-scan and multi-device coverage in the Diamond run.
 
 ## Make a release
 

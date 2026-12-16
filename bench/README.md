@@ -17,6 +17,28 @@ Methods that miss the fixed quality gate retain seven warm attempts at their
 last tested budget, reporting attempted latency and quality with undefined
 time-to-quality.
 
+## Repeat the single-GPU checks
+
+Start at the root of a clean checkout of the revision under review. Use Linux x86-64 with an NVIDIA GPU, a CUDA 12 driver, Python 3.12, and `uv`. The inputs are synthetic. No beamline files or cluster access are needed.
+
+```bash
+git rev-parse HEAD
+uv sync --locked --python 3.12 --extra cuda12 --group benchmark --dev
+./tools/qualify_gpu.sh
+```
+
+The script requires a GPU. It writes the following files under `.artifacts/gpu-qualification/`.
+
+| File | What to check |
+| --- | --- |
+| `tests.xml` | Check for failures and skips. The tests cover the two rounded row crossings, the projector and its transpose, a CGLS solve, and pose derivatives. |
+| `fbp.json` | Compare the reconstructed volume with the analytic Gaussian. The maximum relative L2 error is 0.02. |
+| `projectors.json` | Compare TomoJAX and ASTRA with analytic line integrals for parallel, tilted, and anisotropic cases. The maximum relative L2 error is 0.06. |
+
+Both JSON files record the revision, working tree status, software versions, and GPU. Check that `failed` is false and that the revision matches. Where the driver compares CUDA with JAX, the relative L2 limit is 0.00005. Report the individual timing samples and compare like scopes. A host-to-host measurement includes transfers that a device-resident measurement omits.
+
+These small cases check the installation and numerical behavior. To repeat a published speed comparison, use the hardware, data, and quality criteria in the [benchmark report](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/README.md#rebuild-the-tables-and-plots-on-cpu). Rebuilding a table from saved measurements only checks the analysis.
+
 ## Pipeline speed on synthetic raw scans
 
 `synthetic_scan.py` writes a raw scan with known motion, and `pipeline_speed.py`

@@ -144,6 +144,10 @@ examples:
 accelerator-smoke:
     uv run --no-sync python tools/smoke_accelerator.py
 
+# Check CUDA against independent references and compare projectors with ASTRA.
+qualify-gpu:
+    ./tools/qualify_gpu.sh
+
 # Submit the named commit, including unpublished local commits, to Diamond.
 test-cuda commit="HEAD" gpus="2":
     python3 tools/diamond_gate.py {{quote(commit)}} --gpus {{quote(gpus)}}

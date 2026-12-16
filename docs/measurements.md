@@ -10,6 +10,8 @@ Speed, accuracy, scaling, and memory of TomoJAX across nine tomography libraries
 
 The [rc20 benchmark report](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/results/rc20/report.md) includes fresh-process timings, reconstruction and pose errors, and per-run memory measurements. You can [rebuild the tables and plots on CPU](https://github.com/tristanmanchester/tomojax-benchmarks/blob/1ac267267437768b57f09364e65a1f2b94b0fdcd/README.md#rebuild-the-tables-and-plots-on-cpu) from the saved runs.
 
+The project team ran the benchmarks reported here. You can [repeat a smaller comparison with ASTRA](../bench/README.md#repeat-the-single-gpu-checks) on one CUDA GPU using synthetic inputs. It checks projection and reconstruction errors without access to Diamond data.
+
 ## Full-volume speed on a synchrotron scan
 
 Diamond K11 (DIAD) scan 52544 has 8,000 views of 2,160 × 2,560 pixels at 0.54 µm pitch. Its full reconstruction occupies 56.62 GB in float32. Each column used an exclusive Diamond node, 40 CPU cores, and either Tesla V100S 32 GB or RTX PRO 6000 Blackwell 96 GB cards. Times include startup, correction, reconstruction, and the final disk flush. Input files were prewarmed and workers started with fresh compilation caches.
