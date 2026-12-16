@@ -142,3 +142,4 @@ Construct scans from arrays with `tj.Scan(projections, geometry)` and simulate p
 See [CONTRIBUTING.md](https://github.com/tristanmanchester/tomojax/blob/main/CONTRIBUTING.md) for development setup, conventions, and test commands, and [CHANGELOG.md](https://github.com/tristanmanchester/tomojax/blob/main/CHANGELOG.md) for release notes.
 
 TomoJAX is licensed under [GPL-3.0-only](https://github.com/tristanmanchester/tomojax/blob/main/LICENSE).
+The [phantom generators](https://github.com/tristanmanchester/tomojax/tree/main/bench/phantoms) use the MIT License. Their synthetic data are available under CC0 1.0.
