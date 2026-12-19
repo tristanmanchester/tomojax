@@ -58,11 +58,10 @@ def _view_batch_size(
     *,
     axial_cuda: bool,
 ) -> int:
-    """Use one axial CUDA batch only when its whole workspace is bounded.
+    """Batch all CUDA views for bounded axial stacks and single-row fans.
 
-    Count both the detector images and the vertically resampled stack. Larger
-    problems retain the existing cap rather than introduce overlapping large
-    tails; CPU and non-axial projectors retain their existing batching too.
+    Count the detector images plus a vertically resampled stack for axial
+    projection or a second sinogram for the fan transpose reduction.
     """
     batch = max(1, min(PROJECTOR_BLOCK_VIEWS, n_views))
     workspace = 4 * n_views * detector.nu * (detector.nv + grid.nz)
@@ -94,7 +93,10 @@ def matched_operators(
     )
     n_views = len(geometry.angles)
     poses = stack_view_poses(geometry, n_views)
-    axial_cuda = backend == "cuda" and model == "joseph" and isinstance(geometry, ParallelGeometry)
+    axial_cuda = backend == "cuda" and (
+        (model == "joseph" and isinstance(geometry, ParallelGeometry))
+        or (is_cone_beam(geometry) and grid.nz == detector.nv == 1)
+    )
     batch = _view_batch_size(grid, detector, n_views, axial_cuda=axial_cuda)
     split = view_split(devices, n_views)
     build = functools.partial(

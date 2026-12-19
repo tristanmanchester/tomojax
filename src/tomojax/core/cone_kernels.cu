@@ -9,7 +9,6 @@ __device__ __forceinline__ long volume_index(int x,int y,int z,int nx,int ny,int
 // CUDA kernels for cone-beam Joseph projection; see tomojax/core/cone.py.
 #define NC 25
 #define TB 64
-#define TC 64
 #define ULEN 112
 #define PB 32
 #define VRUN 8
@@ -167,6 +166,113 @@ __device__ __forceinline__ void write_projection(float* out, float value,
     }
     long pixel = ((long)view * out_nv + row) * nu + u;
     out[pixel] = first >= 0 ? __fadd_rn(out[pixel], value) : value;
+}
+
+// One slice and one detector row. Assign adjacent columns to lanes and keep
+// both xy layouts, so taps are contiguous for either lateral marching axis.
+using FanSum = unsigned long long;
+
+// A ray touches any given voxel at most once. The host reserves exponent
+// bits for the ray count and path length. Power-of-two scaling then bounds
+// the sum of absolute contributions by 2^62 before integer rounding.
+// Unsigned atomic addition preserves negative terms modulo 2^64.
+__device__ __forceinline__ int fan_shift(const float* peak, int budget) {
+    int exponent;
+    frexpf(*peak, &exponent);
+    return budget - exponent;
+}
+
+template<bool TRANSPOSE>
+__device__ __forceinline__ void fan_rays(
+    const float* coeff, const float* input, const float* swapped, float* out,
+    int nx, int ny, int nu, float sx, float sy, float sz, int out_nv, int first,
+    FanSum* sums, const float* peak, int budget)
+{
+    int view = blockIdx.x, u = blockIdx.y * blockDim.x + threadIdx.x;
+    if (u >= nu) return;
+    const float* c = coeff + (long)view * NC;
+    float rx, ry, rz;
+    ray_of(c, u, 0.f, rx, ry, rz);
+    int a = ray_axis(rx, ry, rz);
+    float ra = SEL(a, rx, ry, rz), inv = reciprocal(ra);
+    float weight = path_w(rx, ry, rz, ra, sx, sy, sz);
+    float sum = 0.f, value = 0.f;
+    if (TRANSPOSE) {
+        float pixel = input[(long)view * nu + u];
+        if (pixel == 0.f) return;
+        value = ldexpf(pixel * weight, fan_shift(peak, budget));
+    }
+    if (a == 2) {
+        // A steep, posed ray samples just the xy plane at z = 0.
+        float t = __fmul_rn(-c[2], inv);
+        float x = __fmaf_rn(t, rx, c[0]), y = __fmaf_rn(t, ry, c[1]);
+        int i = __float2int_rd(x), j = __float2int_rd(y);
+        float fx = x - i, fy = y - j;
+        if (TRANSPOSE) {
+            for (int p = 0; p < 2; ++p) for (int q = 0; q < 2; ++q)
+                if ((unsigned)(i+p) < nx && (unsigned)(j+q) < ny)
+                    atomicAdd(sums + volume_index(i+p, j+q, 0, nx, ny, 1),
+                              (FanSum)__float2ll_rn(value * (p ? fx : 1-fx) * (q ? fy : 1-fy)));
+        } else {
+            sum = bilinear(input + volume_index(i, j, 0, nx, ny, 1), VOLUME_Z_FAST ? ny : 1,
+                           VOLUME_Z_FAST ? 1 : nx, i, j, nx, ny, 1-fx, fx, 1-fy, fy);
+        }
+    } else {
+        int b = 1 - a, na = a ? ny : nx, nb = a ? nx : ny;
+        float rb = a ? rx : ry;
+        // Marching along the contiguous axis needs the other layout.
+        if (a == VOLUME_Z_FAST) {
+            if (TRANSPOSE) sums += nx * ny;
+            else input = swapped;
+        }
+        #pragma unroll 4
+        for (int k = 0; k < na; ++k) {
+            float t = __fmul_rn(__fsub_rn((float)k, c[a]), inv);
+            float f = __fmaf_rn(t, rb, c[b]);
+            int j = __float2int_rd(f);
+            if (j < -1 || j >= nb) continue;
+            float w = f - j;
+            // Only the z = 0 tap survives zero extension, including for a tilted fan.
+            float wz = trif(__fmaf_rn(t, rz, c[2]), 0.f);
+            int i = k * nb + j;
+            if (TRANSPOSE) {
+                float v = value * wz;
+                if (j >= 0) atomicAdd(sums + i, (FanSum)__float2ll_rn(v * (1-w)));
+                if (j+1 < nb) atomicAdd(sums + i+1, (FanSum)__float2ll_rn(v * w));
+            } else {
+                float l = j >= 0 ? __ldg(input + i) * wz : 0.f;
+                float r = j+1 < nb ? __ldg(input + i+1) * wz : 0.f;
+                sum = __fadd_rn(sum, __fmaf_rn(r, w, __fmul_rn(l, 1-w)));
+            }
+        }
+    }
+    if (!TRANSPOSE) write_projection(out, sum * weight, view, u, 0, nu, out_nv, first);
+}
+
+extern "C" __global__ void fan_forward(
+    const float* coeff, const float* input, const float* swapped, float* out,
+    int nx, int ny, int nu, float sx, float sy, float sz, int out_nv, int first)
+{
+    fan_rays<false>(coeff, input, swapped, out, nx, ny, nu, sx, sy, sz, out_nv, first,
+                    nullptr, nullptr, 0);
+}
+
+extern "C" __global__ void fan_adjoint(
+    const float* coeff, const float* images, FanSum* sums, int nx, int ny, int nu,
+    float sx, float sy, float sz, const float* peak, int budget)
+{
+    fan_rays<true>(coeff, images, nullptr, nullptr, nx, ny, nu, sx, sy, sz, 0, 0, sums, peak, budget);
+}
+
+extern "C" __global__ void fan_finish(
+    float* out, const long long* sums, int nx, int ny, const float* peak, int budget)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int pitch = VOLUME_Z_FAST ? ny : nx;
+    if (i < nx * ny) {
+        int j = (i % pitch) * (VOLUME_Z_FAST ? nx : ny) + i / pitch;
+        out[i] += ldexpf(__ll2float_rn(sums[i] + sums[nx * ny + j]), -fan_shift(peak, budget));
+    }
 }
 
 #if VOLUME_Z_FAST
@@ -788,7 +894,7 @@ extern "C" __global__ void cone_box_forward(const float* coeff, float* out, int 
 // tile u, 2), receives the bits of each right-hand side's largest weighted magnitude in
 // the tile; as unsigned integers these order like the magnitudes, NaN above all.
 template <int RHS>
-__device__ __forceinline__ void weight_images_boxes(
+__global__ void weight_images_boxes(
     const float* __restrict__ coeff, const float* __restrict__ img, const float* __restrict__ img1, float* __restrict__ out,
     int nviews, int nu, int nv, float sx, float sy, float sz, int* __restrict__ partial,
     unsigned* __restrict__ peak)
@@ -875,20 +981,6 @@ __device__ __forceinline__ void weight_images_boxes(
         }
     }
 }
-extern "C" __global__ void weight_images_boxes_tiled(
-    const float* __restrict__ coeff, const float* __restrict__ img, float* __restrict__ out,
-    int nviews, int nu, int nv, float sx, float sy, float sz, int* __restrict__ partial,
-    unsigned* __restrict__ peak)
-{
-    weight_images_boxes<1>(coeff, img, nullptr, out, nviews, nu, nv, sx, sy, sz, partial, peak);
-}
-extern "C" __global__ void pair_weight_images_boxes_tiled(
-    const float* __restrict__ coeff, const float* __restrict__ img, const float* __restrict__ img1, float* __restrict__ out,
-    int nviews, int nu, int nv, float sx, float sy, float sz, int* __restrict__ partial,
-    unsigned* __restrict__ peak)
-{
-    weight_images_boxes<2>(coeff, img, img1, out, nviews, nu, nv, sx, sy, sz, partial, peak);
-}
 extern "C" __global__ void reduce_axis_boxes_tiled(
     const int* __restrict__ partial, int* __restrict__ boxes, int ntiles, int nu, int nv)
 {
@@ -907,7 +999,7 @@ extern "C" __global__ void reduce_axis_boxes_tiled(
 // tiles, planes). img is path-weighted; axis_box holds each plane axis's nonzero pixel
 // bounds. Every voxel's sum runs in the same order whatever ZT is.
 template <int ZT>
-__device__ __forceinline__ void sep_adjoint_tile(
+__global__ void sep_adjoint(
     const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
     const float* __restrict__ img, float* __restrict__ vol,
     int nx, int ny, int nz, int nu, int nv)
@@ -1042,23 +1134,6 @@ __device__ __forceinline__ void sep_adjoint_tile(
         #pragma unroll
         for (int j = 0; j < ZT / 4; ++j) if (c0 + my_c + j < nz) vol[base + j * (VOLUME_Z_FAST ? 1L : (long)nx * ny)] += acc[j];
     }
-}
-
-extern "C" __global__ void sep_adjoint(
-    const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
-    const float* __restrict__ img, float* __restrict__ vol,
-    int nx, int ny, int nz, int nu, int nv)
-{
-    sep_adjoint_tile<TC>(coeff, axis_box, nviews, a, img, vol, nx, ny, nz, nu, nv);
-}
-
-// At most 32 planes: one 32-plane tile instead of a half-idle 64-plane one.
-extern "C" __global__ void sep_adjoint_thin(
-    const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
-    const float* __restrict__ img, float* __restrict__ vol,
-    int nx, int ny, int nz, int nu, int nv)
-{
-    sep_adjoint_tile<32>(coeff, axis_box, nviews, a, img, vol, nx, ny, nz, nu, nv);
 }
 
 // Adds x, in units of 1/scale, to a two-word fixed-point cell: the whole units to p[0]
@@ -1659,7 +1734,7 @@ extern "C" __global__ void cone_pose_vjp(
 // different banks.
 #define CACHED_ROW 68
 template <int ZT>
-__device__ __forceinline__ void sep_adjoint_cached_tile(
+__global__ void __launch_bounds__(256, 4) sep_adjoint_cached(
     const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
     const float* __restrict__ img, float* __restrict__ vol,
     int nx, int ny, int nz, int nu, int nv)
@@ -1850,24 +1925,6 @@ __device__ __forceinline__ void sep_adjoint_cached_tile(
             if (c0 + my_c + offset < nz) vol[base + offset * (VOLUME_Z_FAST ? 1L : (long)nx * ny)] += acc[j];
         }
     }
-}
-
-// Four 24 KiB blocks fill an SM's shared memory; registers must not admit fewer.
-extern "C" __global__ void __launch_bounds__(256, 4) sep_adjoint_cached(
-    const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
-    const float* __restrict__ img, float* __restrict__ vol,
-    int nx, int ny, int nz, int nu, int nv)
-{
-    sep_adjoint_cached_tile<TC>(coeff, axis_box, nviews, a, img, vol, nx, ny, nz, nu, nv);
-}
-
-// At most 32 planes, as sep_adjoint_thin.
-extern "C" __global__ void __launch_bounds__(256, 4) sep_adjoint_cached_thin(
-    const float* __restrict__ coeff, const int* __restrict__ axis_box, int nviews, int a,
-    const float* __restrict__ img, float* __restrict__ vol,
-    int nx, int ny, int nz, int nu, int nv)
-{
-    sep_adjoint_cached_tile<32>(coeff, axis_box, nviews, a, img, vol, nx, ny, nz, nu, nv);
 }
 
 // Two independent right-hand sides share ray coordinates. Their two-word tiles allow

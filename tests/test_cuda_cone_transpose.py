@@ -86,6 +86,14 @@ def _check_dense_transpose(grid, detector, frames, poses=None):
 
 
 @pytest.mark.gpu
+def test_single_slice_dense_transpose_across_marching_axes():
+    grid = Grid(7, 5, 1, 0.8, 1.1, 0.95, vol_center=(0.2, -0.3, 0.1))
+    detector = Detector(19, 1, 1.3, 0.75, center=(0.3, -0.4))
+    frames = [_frame(axis, 0.21) for axis in [(1, 2, 0), (3, 1, 1), (-1, 1, 3)]]
+    _check_dense_transpose(grid, detector, frames)
+
+
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "direction", [(1, 1, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1), (-1, 1, -1), (-1, -1, 0)]
 )
@@ -248,8 +256,8 @@ def test_cuda_cone_dense_transpose_on_separable_turntable_views(yaw):
 @pytest.mark.gpu
 @pytest.mark.parametrize(
     ("kernel", "nz"),
-    [(k, nz) for k in ("sep_adjoint", "sep_adjoint_cached") for nz in (3, 67)]
-    + [("sep_adjoint_thin", 3), ("sep_adjoint_cached_thin", 3)],  # thin tiles: 32 planes
+    [(k, nz) for k in ("sep_adjoint<64>", "sep_adjoint_cached<64>") for nz in (3, 67)]
+    + [("sep_adjoint<32>", 3), ("sep_adjoint_cached<32>", 3)],  # thin tiles: 32 planes
 )
 @pytest.mark.parametrize("pitch", [0.4, 2.0])
 def test_cuda_separable_transpose_kernels_with_wide_support_and_view_tail(
@@ -281,8 +289,8 @@ def test_cuda_separable_transpose_kernels_with_wide_support_and_view_tail(
     )
     assert kernel in calls
     expected = "sep_adjoint" if nz == 3 and pitch < 1 else "sep_adjoint_cached"
-    assert selected and set(selected) == {expected + "_thin" * (nz == 3)}
-    if kernel.endswith("_thin"):
+    assert selected and set(selected) == {expected + ("<32>" if nz == 3 else "<64>")}
+    if kernel.endswith("<32>"):
         return  # the case below has 64 planes; thin tiles share its arithmetic
 
     # The inverse vertical bound rounds past a tiny positive forward weight.

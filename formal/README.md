@@ -190,6 +190,12 @@ Z3 then bounds the corner error below 0.25 pixel. This condition excludes unreso
 **Assumptions and empirical checks.** [The compiled host test](../tests/test_formal_cone.py) checks these conditions on tilted views, evaluates every ray against the tile decision, and verifies both inverse coordinates against sampled pixels within `0.001` pixel; it also exercises sign changes, adjacent floats at ties, partial tiles, and the source-plane fallback.
 The host replay substitutes a rounded reciprocal for device assembly and assumes the initial per-axis box contains all contributing pixels; compiled GPU execution and fixed-point accumulation are exercised directly by the [CUDA cone transpose tests](../tests/test_cuda_cone_transpose.py).
 
+**Single-slice fan beams.** When a single detector row projects one slice and the two accumulator planes fit the scratch limit, [the CUDA kernel](../src/tomojax/core/cone_kernels.cu) visits every ray directly.
+It uses the same per-ray axis and path length in both directions. For a lateral marching axis, zero extension leaves one vertical weight `max(1 − |z|, 0)`. A z-dominant ray samples one xy plane.
+The real-arithmetic [adjoint identity](#joseph-adjointness) applies to these weights.
+The [dense transpose test](../tests/test_cuda_cone_transpose.py) and [boundary and accumulation tests](../tests/test_cone_packets.py) check the compiled kernels, including signed sums and ties.
+Integer accumulation is deterministic. Its scaling uses the fact that each ray contributes at most once to each voxel and its step length is at most √3 times the largest voxel pitch. The proof does not cover rounding to fixed point.
+
 **Deliberate mutation.** Change the lower inclusive bound in `Coverage.footprint` from `⌊lo⌋ ≤ pixel` to strict `⌊lo⌋ < pixel`.
 
 ### Cone-beam slab geometry

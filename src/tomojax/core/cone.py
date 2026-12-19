@@ -24,7 +24,10 @@ Two implementations agree to FP32 rounding:
   forward for every view, and a plane-tile scatter transpose plus a two-pass
   separable one for views whose detector v axis is parallel to the volume's z
   axis (unperturbed turntable scans), where the bilinear weight factors into a
-  column and a z part. Forward and transpose use identical coordinate arithmetic.
+  column and a z part. A single detector row projecting one slice instead
+  walks across detector columns and accumulates the transpose in two 2D
+  layouts, one for each lateral marching axis. Forward and transpose use
+  identical coordinate arithmetic.
 """
 
 from __future__ import annotations
@@ -39,7 +42,16 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax.core._cone_coefficients import coefficients as _coefficients
-from tomojax.core._cone_runtime import PLANE_THREADS, cuda_module, plane_kernel, use_cuda_cone
+from tomojax.core._cone_runtime import (
+    PLANE_THREADS,
+    cuda_module,
+    fan_adjoint,
+    fan_dims,
+    fan_fits,
+    plane_kernel,
+    separable_kernel,
+    use_cuda_cone,
+)
 from tomojax.core._cuda_joseph import xla_stream
 from tomojax.core.geometry.base import grid_volume_origin
 from tomojax.core.volume_layout import swap_private_axes
@@ -354,6 +366,14 @@ def forward_into(
         np.int32(out.shape[1]),
         np.int32(-1 if ring_start is None else ring_start % out.shape[1]),
     )
+    if fan_fits(grid, det):
+        c, x, y = args[:3]
+        cuda_module(z_fast=z_fast).get_function("fan_forward")(
+            (views, -(-det.nu // 128)),
+            (128,),
+            (c, x, cp.ascontiguousarray(x.T), y, *fan_dims(grid, det), *destination),
+        )
+        return
     if z_fast:
         cuda_module(z_fast=True).get_function("cone_forward_z_fast")(
             (views, -(-det.nu // 8), -(-det.nv // 32)), (256,), (*args[:-1], *destination)
@@ -398,20 +418,6 @@ def _launch_box_forward(context: Any, out: Any, *args: Any, **options: Any) -> N
         box_forward_into(out, *args, **options)
 
 
-def _separable_adjoint_kernel(grid: Grid, detector: Detector) -> str:
-    """Keep the wider tile for densely sampled detector-row stacks.
-
-    The compact tile's two-cell lanes save work on ordinary row stacks, but
-    cost more for wide resampling support. Use a conservative stack-size
-    threshold, tighter on small volumes where geometry caching amortizes less.
-    Both tiles span 64 planes; up to 32 planes use their 32-plane versions
-    (one tile either way), so no lanes compute planes outside the volume.
-    """
-    row_ratio = 2 if grid.nx * grid.ny * grid.nz < 2**21 else 4
-    name = "sep_adjoint" if detector.nv > row_ratio * grid.nz else "sep_adjoint_cached"
-    return name + "_thin" if grid.nz <= 32 else name
-
-
 def _weighted_images(
     module: Any, coeff: Any, images: tuple[Any, ...], grid: Grid, det: Detector
 ) -> tuple[Any, Any, Any]:
@@ -434,12 +440,12 @@ def _weighted_images(
     boxes = cp.empty((views * (ntiles + 1 if ntiles > 1 else 1), 3, 4), cp.int32)
     partial = boxes[views:] if ntiles > 1 else boxes
     peak = cp.empty((views, tiles_v, tiles_u, 2), cp.uint32)
-    kernel = "pair_weight_images_boxes_tiled" if paired else "weight_images_boxes_tiled"
-    module.get_function(kernel)(
+    second = cp.asarray(images[1]) if paired else np.uint64(0)
+    module.get_function(f"weight_images_boxes<{len(images)}>")(
         (views, tiles_u, tiles_v),
         (32, 8),
         (
-            coeff, *(cp.asarray(image) for image in images), weighted,
+            coeff, cp.asarray(images[0]), second, weighted,
             np.int32(views), np.int32(det.nu), np.int32(det.nv),
             np.float32(grid.vx), np.float32(grid.vy), np.float32(grid.vz), partial, peak,
         ),
@@ -473,11 +479,14 @@ def adjoint_into(
 
     views = int(coeff.shape[0])
     module = cuda_module(z_fast=True) if z_fast else cuda_module()
-    separable_adjoint = module.get_function(_separable_adjoint_kernel(grid, det))
     target, initial = cp.asarray(out), cp.asarray(accumulate)
     if target.data.ptr != initial.data.ptr:
         target[...] = initial
     coeff, images = cp.asarray(coeff), cp.asarray(images)
+    if fan_fits(grid, det):
+        fan_adjoint(module, target, coeff, images, grid, det)
+        return
+    separable_adjoint = module.get_function(separable_kernel(grid, det))
     weighted, boxes, peak = _weighted_images(module, coeff, (images,), grid, det)
     extent = (grid.nx, grid.ny, grid.nz)
     dims = tuple(np.int32(x) for x in (*extent, det.nu, det.nv))
@@ -539,6 +548,10 @@ def adjoint_pair_into(
     import cupy as cp
 
     module = cuda_module(z_fast=True) if z_fast else cuda_module()
+    if fan_fits(grid, det):
+        adjoint_into(out[0], coeff, images0, initial0, grid=grid, det=det, z_fast=z_fast)
+        adjoint_into(out[1], coeff, images1, initial1, grid=grid, det=det, z_fast=z_fast)
+        return
     targets = tuple(cp.asarray(value) for value in out)
     for target, value in zip(targets, (initial0, initial1), strict=True):
         initial = cp.asarray(value)
@@ -548,7 +561,7 @@ def adjoint_pair_into(
     weighted, boxes, peak = _weighted_images(module, coeff, (images0, images1), grid, det)
     # Channel-major planes also feed the separable kernel without copies.
     separate = (weighted[0], weighted[1])
-    separable = module.get_function(_separable_adjoint_kernel(grid, det))
+    separable = module.get_function(separable_kernel(grid, det))
     dims = tuple(np.int32(x) for x in (grid.nx, grid.ny, grid.nz, det.nu, det.nv))
     extent = (grid.nx, grid.ny, grid.nz)
     views = int(coeff.shape[0])
