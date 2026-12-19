@@ -29,6 +29,11 @@ def _parameters(path: Path) -> configparser.ConfigParser | None:
 
 def _acquisition_log(path: Path) -> tuple[Path, configparser.ConfigParser] | None:
     candidates = sorted(metadata_candidates(path))
+    if path.is_dir():
+        # NRecon copies the acquisition header into its reconstruction logs.
+        candidates = [
+            p for p in candidates if not p.name.lower().endswith(("_rectmp.log", "_rec.log"))
+        ]
     found = [(p, params) for p in candidates if (params := _parameters(p)) is not None]
     if not found:
         return None
@@ -52,12 +57,16 @@ def _projection_files(file: Path, params: configparser.ConfigParser) -> tuple[li
         if p.stem.startswith(prefix) and p.stem[len(prefix) :].isdecimal()
     ]
     files.sort(key=lambda p: int(p.stem[len(prefix) :]))
-    # SkyScan counts the separate arc/scout image, not an additional angular view.
+    # Older exports count the separate arc/scout image as one file.
     arc = file.parent / f"{prefix}_arc.tif"
-    has_arc = arc.is_file()
-    if has_arc:
+    expected = int(acquisition["Number of Files"])
+    if arc.is_file():
         _ = input_path(arc)
-    expected = int(acquisition["Number of Files"]) - int(has_arc)
+        expected -= 1
+    # Some logs count rotation steps. Keep both endpoints of a complete
+    # zero-based sequence, even when the last step falls short of a full turn.
+    elif len(files) == expected + 1:
+        return files, all(int(p.stem[len(prefix) :]) == i for i, p in enumerate(files))
     return files, len(files) == expected
 
 
@@ -96,9 +105,9 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
     vertically. The log does not record the horizontal rotation axis, so the
     center starts at the detector middle (``detector_center_status``
     "not_recorded"); pass ``detector=`` or fit it with ``tj.align(scan,
-    fit="center")``. Flat-field correction does not establish the incident
-    white level or dark offset; supply ``flats=`` and ``darks=`` explicitly.
-    Storage bit depth is not an intensity calibration.
+    fit="center")``. Corrected counts use the log's Reference Intensity
+    and zero dark offset. Without that reference, supply ``flats=`` and
+    ``darks=`` explicitly.
     """
     found = _acquisition_log(path)
     if found is None:
@@ -111,7 +120,11 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
     prefix = acquisition["Filename Prefix"].strip()
     files, complete = _projection_files(file, params)
     if not complete:
-        raise ValueError(f"{file}: numbered TIFF count disagrees with acquisition metadata")
+        span = f" ({files[0].name} to {files[-1].name})" if files else ""
+        raise ValueError(
+            f"{file}: Number of Files={acquisition['Number of Files']}, "
+            f"found {len(files)} numbered TIFFs{span}"
+        )
     counts = TiffFrames.from_files(files, flip_rows=True)
     nv, nu = counts.shape[1:]
     if (nv, nu) != (int(acquisition["Number of Rows"]), int(acquisition["Number of Columns"])):
@@ -161,6 +174,7 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
             **({} if stated is None else {"grid_status": "derived", "voxel_size": stated}),
             "cone_beam": None if beam is None else beam.to_dict(),
             "ingest_source": "skyscan",
+            "length_unit": "mm",
             "detector_center_status": "not_recorded",
             "acquisition": {
                 "detector_pixel_size": pitches,
@@ -176,5 +190,15 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
         source_path=str(file),
         source_format="skyscan",
     )
-    # Bit depth describes storage, not the calibrated incident-beam level.
-    return RawAcquisition(record, counts)
+    # The scanner has already subtracted the dark and scaled open beam to
+    # Reference Intensity. Storage bit depth is not a substitute for that level.
+    white = acquisition.getfloat("Reference Intensity", fallback=None)
+    if white is None:
+        return RawAcquisition(record, counts)
+    return RawAcquisition(
+        record,
+        counts,
+        white_level=white,
+        darks=np.broadcast_to(np.float32(0), (1, nv, nu)),
+        dark_source="the instrument (SkyScan Flat Field Correction=ON)",
+    )

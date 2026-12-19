@@ -1500,6 +1500,49 @@ fn what_was_read_shows_the_recorded_pixel_size_or_says_there_is_none() {
 }
 
 #[test]
+fn a_cone_scan_uses_the_files_distances_until_both_are_overridden() {
+    use crate::app::scan_facts::geometry_missing;
+    let (_dir, mut state) = scans_state();
+    let id = state.model.active_asset.clone().unwrap();
+    let doc = &mut state.project.as_mut().unwrap().document;
+    let asset = doc.asset_mut(&id).unwrap();
+    asset.inspection = serde_json::json!({"geometry": {"type": "cone"},
+        "loading": {"message": "Missing source distances"}});
+    assert!(geometry_missing(asset).is_some());
+    asset.inspection["loading"]["message"] = serde_json::Value::Null;
+    let mut rt = runtime(state, (1540., 1100.));
+    let scan = |rt: &Runtime<AppState>| rt.state.page_scan().unwrap().clone();
+    rt.update(|s, _| {
+        s.poll();
+    });
+    rt.frame(1. / 60.);
+    assert!(geometry_missing(&scan(&rt)).is_none());
+    assert!(scan(&rt).opened()["geometry"].is_null());
+    click(&mut rt, "geometry-cone");
+    rt.state.ui.geometry.source_to_axis = rune::TextEdit::new("50");
+    rt.update(|s, _| {
+        s.poll();
+    });
+    assert!(geometry_missing(&scan(&rt)).is_some());
+    rt.state.ui.geometry.source_to_detector = rune::TextEdit::new("310");
+    rt.update(|s, _| {
+        s.poll();
+    });
+    assert!(geometry_missing(&scan(&rt)).is_none());
+    assert_eq!(
+        scan(&rt).opened()["geometry"],
+        serde_json::json!({"kind":"cone", "source_to_axis":50.0, "source_to_detector":310.0})
+    );
+    rt.state.ui.geometry.source_to_axis = rune::TextEdit::default();
+    rt.state.ui.geometry.source_to_detector = rune::TextEdit::default();
+    rt.update(|s, _| {
+        s.poll();
+    });
+    assert!(geometry_missing(&scan(&rt)).is_none());
+    assert!(scan(&rt).opened()["geometry"].is_null());
+}
+
+#[test]
 fn a_laminography_scan_needs_its_tilt_before_it_runs() {
     use crate::app::scan_facts::geometry_missing;
     let (_dir, mut state) = scans_state();

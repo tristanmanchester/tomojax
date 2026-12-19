@@ -836,8 +836,9 @@ def load_frames(
     detector distances, pixel pitch (camera pixel times binning and any resize),
     and the vertical optical-axis line, starting the horizontal center at the
     detector middle (``detector_center_status="not_recorded"``); they require
-    geometrically and flat-field corrected TIFF exports and explicit ``flats=``
-    and ``darks=`` because storage bit depth is not a measured white level.
+    geometrically and flat-field corrected TIFF exports. These use the logged
+    Reference Intensity and zero dark offset. Without that reference, pass
+    ``flats=`` and ``darks=`` explicitly.
     Zeiss Xradia projection files keep their embedded reference images,
     physical calibration and per-view image shifts in the geometry.
     A GDA NXtomo entry that omits its angles reads the SmarAct z-rotation or

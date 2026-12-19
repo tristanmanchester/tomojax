@@ -138,11 +138,11 @@ impl AppState {
         for key in ["kind", "tilt", "source_to_axis", "source_to_detector"] {
             fields.remove(key);
         }
-        if !edit.kind.is_empty() && Some(edit.kind.as_str()) != recorded_geometry(scan) {
-            fields.insert("kind".into(), edit.kind.clone().into());
-        }
+        let recorded = recorded_geometry(scan);
+        let shown = edit.shown(recorded);
+        let mut declare = !shown.is_empty() && Some(shown) != recorded;
         let number = |text: &rune::TextEdit| text.text.trim().parse::<f64>().ok();
-        let values: &[(&str, &rune::TextEdit)] = match edit.shown(recorded_geometry(scan)) {
+        let values: &[(&str, &rune::TextEdit)] = match shown {
             "lamino" => &[("tilt", &edit.tilt)],
             "cone" => &[
                 ("source_to_axis", &edit.source_to_axis),
@@ -152,8 +152,14 @@ impl AppState {
         };
         for (key, text) in values {
             if let Some(value) = number(text) {
+                // Overriding a distance or tilt declares a geometry, even
+                // when its kind is the same as the file's.
+                declare = true;
                 fields.insert((*key).into(), value.into());
             }
+        }
+        if declare {
+            fields.insert("kind".into(), shown.into());
         }
         Value::Object(fields)
     }
@@ -171,6 +177,16 @@ pub(crate) fn geometry_missing(scan: &Asset) -> Option<&'static str> {
             "Choose the scan's geometry under Geometry in What was read. Its file does not record one, and aligning and reconstructing need it.",
         );
     };
+    // A successful load during inspection resolved the file's geometry.
+    // A pinned centre alone leaves that geometry in place.
+    if geometry["kind"].is_null()
+        && scan
+            .inspection
+            .pointer("/loading/message")
+            .is_some_and(Value::is_null)
+    {
+        return None;
+    }
     let declared = |key: &str| !geometry[key].is_null();
     match kind {
         "lamino" if !declared("tilt") => {

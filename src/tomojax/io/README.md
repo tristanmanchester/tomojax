@@ -229,7 +229,9 @@ omitted. See [Load a CWI FleX-ray scan](../../../docs/lab-ct.md#load-a-cwi-flex-
 
 `tomojax.load_frames` and `tomojax.load` recognize a SkyScan acquisition log by
 content, either explicitly or in its folder. Numbered sample TIFFs are read
-lazily; scout images and the separate drift-reference acquisition are excluded.
+lazily. The reader skips scouts, drift references and NRecon sidecars. When
+the log counts steps and the TIFFs run from 0 through the logged count, the
+reader keeps the last view at its angle from the logged rotation step.
 Distances and the detector come from the log in millimeters, with detector v
 pointing up: the pitch is the camera pixel times its binning (and resize, when
 logged), and the optical-axis line places the detector vertically. Geometric
@@ -241,9 +243,10 @@ The log does not record the horizontal rotation center, so it starts at the
 detector middle (`detector_center_status="not_recorded"`): fit it with
 `tj.align(scan, fit="center")` or supply `detector=`. A log without the camera
 pixel size or binning needs `detector=` (or a complete `geometry=`). Keep the
-log beside its numbered TIFFs. Supply measured flats/white level and
-darks explicitly: storage bit depth does not establish calibration. The example
-below chooses white 65536 and dark 0; use the actual levels for your export.
+log beside its numbered TIFFs. For corrected exports with a logged
+`Reference Intensity`, TomoJAX uses that open-beam level and assumes zero
+remaining dark offset. Without it, supply both levels explicitly. The example
+below uses white 65536 and dark 0 for an export without a logged reference.
 For a modest preview, bin the corrected line integrals and independently choose
 a smaller reconstruction grid, preserving the metadata's physical extent:
 

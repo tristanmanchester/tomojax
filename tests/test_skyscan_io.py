@@ -118,3 +118,60 @@ def test_skyscan_quarter_turn_ray_passes_through_marker(tmp_path, direction, row
         np.testing.assert_allclose(
             displacement / np.linalg.norm(displacement), ray(int(u), int(v)), atol=1e-12
         )
+
+
+@pytest.fixture
+def corrected_stack(tmp_path: Path) -> Path:
+    path = tmp_path / "sample.log"
+    path.write_text(
+        "[System]\nScanner=SkyScan2214\nCamera Pixel Size (um)=74.8\n"
+        "[Acquisition]\nFilename Prefix=sample\nNumber Of Files= 3\n"
+        "Number Of Rows=4\nNumber Of Columns=6\nCamera binning=1x1\n"
+        "Object to Source (mm)=50.302\nCamera to Source (mm)=313.563\n"
+        "Rotation Step (deg)=0.325\nRotation Direction=CW\nDepth (bits)=16\n"
+        "Geometrical Correction=ON\nFlat Field Correction=ON\nReference Intensity=58000\n"
+    )
+    for i, count in enumerate([58000, 29000, 14500]):
+        tifffile.imwrite(tmp_path / f"sample{i:08d}.tif", np.full((4, 6), count, np.uint16))
+    return path
+
+
+def test_skyscan_folder_uses_logged_reference_and_skips_nrecon_files(corrected_stack: Path):
+    folder = corrected_stack.parent
+    (folder / "sample_rectmp.log").write_text(corrected_stack.read_text())
+    for name in ("sample_pp1.tif", "sample_ar0001.tif"):
+        (folder / name).touch()
+    report = tj.inspect(folder)
+    assert report["valid"]
+    assert report["loading"] is not None and report["loading"]["message"] is None
+    assert report["loading"]["length_unit"] == "mm"
+    scan = tj.load(folder)
+    assert isinstance(scan.geometry, ConeGeometry)
+    assert scan.geometry.beam == tj.ConeBeam(50.302, 313.563)
+    np.testing.assert_allclose(scan.held().projections[:, 0, 0], np.log([1, 2, 4]), atol=1e-6)
+    frames = tj.load_frames(corrected_stack, flats=60000, darks=100)
+    assert frames.white_level == 60000 and frames.dark_source is None
+    np.testing.assert_allclose(
+        frames.corrected().held().projections[1], -np.log(28900 / 59900), rtol=1e-6
+    )
+
+
+def test_skyscan_requires_calibration_without_reference_intensity(corrected_stack: Path):
+    corrected_stack.write_text(corrected_stack.read_text().replace("Reference Intensity=58000", ""))
+    with pytest.raises(ValueError, match="flats="):
+        tj.load_frames(corrected_stack)
+
+
+def test_skyscan_keeps_the_extra_endpoint_and_reports_wrong_counts(corrected_stack: Path):
+    folder = corrected_stack.parent
+    last = folder / "sample00000003.tif"
+    tifffile.imwrite(last, np.full((4, 6), 7250, np.uint16))
+    frames = tj.load_frames(corrected_stack)
+    np.testing.assert_allclose(frames.geometry.angles, [0, 0.325, 0.65, 0.975])
+    np.testing.assert_allclose(frames.corrected().held().projections[-1], np.log(8), rtol=1e-6)
+    last.rename(folder / "sample00000004.tif")
+    with pytest.raises(ValueError, match=r"Files=3, found 4 .*00000000.*00000004"):
+        tj.load_frames(folder)
+    last.touch()
+    with pytest.raises(ValueError, match=r"Files=3, found 5 .*00000000.*00000004"):
+        tj.load_frames(folder)

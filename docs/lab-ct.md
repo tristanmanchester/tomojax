@@ -19,7 +19,11 @@ TomoJAX reverses Nikon's top-right panel origin and converts angles and offsets 
 
 ### SkyScan (Bruker)
 
-Export the acquisition with both geometric and flat-field corrections enabled in the scanner log (`ON`), keeping the numbered TIFFs beside the `.log` file. SkyScan logs omit flat and dark frames, so supply both explicitly (for example `--flats 65535 --darks 0` for 16-bit already-flat-corrected transmission exports). The reader reads source/detector distances, pixel pitch and binning (using the log's object-plane voxel size when recorded), and the vertical optical-axis line; the horizontal center starts at the detector middle (`--detector-center` or `align --fit center`).
+Export the acquisition with both geometric and flat-field corrections enabled in the scanner log (`ON`), keeping the numbered TIFFs beside the `.log` file. You can leave NRecon previews, ring-correction TIFFs and temporary reconstruction logs in the folder. When the TIFFs run from 0 through `Number Of Files`, TomoJAX keeps the extra end view and calculates its angle from the logged step.
+
+For corrected TIFFs, TomoJAX uses `Reference Intensity` as the open-beam level and assumes the scanner has removed the dark offset. If the log omits that value, supply `--flats` and `--darks` with the levels for your export. Bit depth alone does not determine the open-beam level.
+
+TomoJAX reads source/detector distances, pixel pitch and binning (using the log's object-plane voxel size when recorded), and the vertical optical-axis line; the horizontal center starts at the detector middle (`--detector-center` or `align --fit center`).
 
 ### Generic TIFF cone scans
 
