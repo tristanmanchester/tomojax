@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { onRequest } from "../functions/_middleware.js";
 import {
   formatMarkdownDocument,
@@ -460,6 +461,21 @@ describe("built site output (site/out)", {
       "calibre-115/lagoon.webp",
     ]) {
       assert.ok(fs.statSync(path.join(OUT_DIR, asset)).size > 0, asset);
+    }
+  });
+
+  it("ships the gallery viewer, paired volumes and Markdown rendering", () => {
+    const read = (file: string) => fs.readFileSync(path.join(OUT_DIR, file));
+    assert.match(read("gallery/index.html").toString(), /Explore in 3D/);
+    assert.match(
+      read("llms.mdx/docs/gallery/content.md").toString(),
+      /https:\/\/tomojax\.dev\/images\/microstructure-atlas\.webp/,
+    );
+    assert.ok(read("images/microstructure-atlas.webp").length);
+    assert.ok(read("microstructures/volume.glsl").length);
+    for (const id of ["gyroid", "tree", "foam", "fibers"]) {
+      const data = gunzipSync(read(`microstructures/${id}.bin`));
+      assert.equal(data.length, 2 * 192 ** 3, id);
     }
   });
 

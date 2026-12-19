@@ -86,9 +86,14 @@ uv run python examples/gallery/diamond_rings.py full_rows1048-1111.nxs Before_co
 
 ## Microstructures from morphoGen
 
-![Three FISTA-TV volume renderings. A cyan gyroid sheet folds around repeating channels, gold struts meet at the nodes of an open foam, and pale blue fibers curve through a tangled bundle.](../images/gallery/microstructures.webp)
+![Four FISTA-TV reconstructions. A gold cut crosses a teal gyroid, orange branches pass in front of blue ones, gold struts form an open foam and violet fibers curl around one another.](../images/gallery/microstructure-atlas.webp)
 
-Each cube is 1.92 mm across. Justin Dirrenberger’s [morphoGen](https://github.com/jdirr/morphoGen) generated the three specimens. These renderings show what TomoJAX recovered from 90 noisy parallel-beam views after fitting the rotation center. The colors distinguish the specimens.
+Each cube is 1.92 mm across. [Justin Dirrenberger’s morphoGen](https://github.com/jdirr/morphoGen) generated the specimens. TomoJAX fitted the rotation center and reconstructed each volume from 90 noisy parallel-beam views. The colors help you follow the shapes through the volume.
+
+On the [interactive gallery](https://tomojax.dev/gallery/#microstructures-from-morphogen), select **Explore in 3D**. Drag or use the arrow keys to rotate. Try these two views.
+
+- **Gyroid** — Move the slice through the sheet. Gold marks the cut face. Compare the section with the reference using **Swap**. Blue marks where the reconstruction underestimates attenuation and orange where it overestimates it.
+- **Branches** — Follow an orange branch as you rotate it away from you. In **Depth** it turns blue, then violet. Switch to **X-ray** to see how branches at different depths overlap in a projection of the reconstruction.
 
 [Reproduce the scans and compare FBP, CGLS and FISTA-TV](synthetic-tomography.md#reconstruct-microstructures-from-morphogen). The example also shows what happens to a thin sheet when you increase the TV weight.
 

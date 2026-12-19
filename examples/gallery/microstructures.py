@@ -32,9 +32,11 @@ LAYER = 102
 TV_WEIGHT = 2e-5
 
 
-def simulate(model: mg.models.Model) -> tuple[tj.Scan, np.ndarray]:
+def simulate(
+    model: mg.models.Model, *, periodic: bool = True, seed: int = 3
+) -> tuple[tj.Scan, np.ndarray]:
     """Sample a unit cube and assign it a physical side length of N * PITCH mm."""
-    specimen = model.generate(mg.Domain.cube(1.0), seed=3)
+    specimen = model.generate(mg.Domain.cube(1.0, periodic=periodic), seed=seed)
     # morphoGen indexes x, y, z. TomoJAX indexes z, y, x.
     fine = specimen.voxelize(shape=2 * N).data.T.astype(np.float32) * MU
     truth = fine.reshape(N, 2, N, 2, N, 2).mean(axis=(1, 3, 5))
@@ -144,11 +146,8 @@ def profile(volumes: dict[str, np.ndarray], output: Path) -> None:
     save(fig, output / "microstructure-profile.png")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
-    args = parser.parse_args()
-    specimens = (
+def specimens() -> tuple[tuple[str, mg.models.Model, tuple[float, float, float]], ...]:
+    return (
         (
             "Gyroid",
             mg.models.TPMS(surface="gyroid", variant="sheet", cell_size=0.25, volume_fraction=0.18),
@@ -169,13 +168,20 @@ def main() -> None:
             (0.65, 0.72, 1.0),
         ),
     )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    samples = specimens()
     style()
     plt.rcParams.update({"axes.titlesize": 12, "font.size": 11})
     labels = ("Reference", "FBP", "CGLS", "FISTA-TV")
-    fig, axes = plt.subplots(len(specimens), len(labels), figsize=(9.6, 7.2))
+    fig, axes = plt.subplots(len(samples), len(labels), figsize=(9.6, 7.2))
     fig.subplots_adjust(left=0.05, right=1, top=0.95, bottom=0, wspace=0.025, hspace=0.025)
     views = []
-    for index, (name, model, color) in enumerate(specimens):
+    for index, (name, model, color) in enumerate(samples):
         row = axes[index]
         print(name)
         volumes = compare(*simulate(model))

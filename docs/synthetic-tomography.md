@@ -97,11 +97,13 @@ and reload the phantom and true poses with `tj.load_simulation("moving.nxs")`.
 
 A thin fiber can look like an arc when the rotation center is wrong. A thin sheet can look thicker when the regularization is too strong. With a known specimen you can tell which step changed the shape.
 
-[Justin Dirrenberger’s morphoGen](https://github.com/jdirr/morphoGen) supplies three specimens for this example. The [gallery](gallery.md#microstructures-from-morphogen) shows volume renderings of the reconstructed gyroid, open-cell foam and curved fibers.
+[Justin Dirrenberger’s morphoGen](https://github.com/jdirr/morphoGen) supplies three specimens for this example. The [interactive gallery](gallery.md#microstructures-from-morphogen) adds a fourth specimen, a branching network.
+
+![FISTA-TV reconstructions of the gyroid sheet, open-cell foam and curved fibers, viewed from the same angle.](../images/gallery/microstructures.webp)
 
 ### Run the example
 
-From a TomoJAX checkout on Linux with an NVIDIA GPU, install the example in a separate environment. Only this script needs morphoGen.
+From a TomoJAX checkout on Linux with an NVIDIA GPU, install the example in a separate environment. Only the microstructure examples need morphoGen.
 
 ```bash
 uv venv --python 3.12 .artifacts/morphogen
@@ -140,6 +142,7 @@ All three solvers use the same fitted geometry for each specimen. The slices sho
 | Gyroid | +3.246 | 0.258 | 0.228 | 0.082 | 0.330 |
 | Foam | +3.200 | 0.223 | 0.200 | 0.065 | 0.151 |
 | Fibers | +3.255 | 0.294 | 0.258 | 0.080 | 0.208 |
+| [Branches](#rebuild-the-interactive-volumes) | +3.266 | 0.382 | 0.345 | 0.086 | 0.206 |
 
 CGLS used 20 iterations. Both FISTA-TV runs started from FBP and used 70 iterations with nonnegativity. The fourth column of images uses `tv_weight=2e-5`. Increasing it to `1.5e-4` left the foam and fibers closer to the reference than FBP, but made the gyroid worse than FBP.
 
@@ -148,3 +151,16 @@ CGLS used 20 iterations. Both FISTA-TV runs started from FBP and used 70 iterati
 The orange line crosses the same sheet twice. At the higher weight both peaks spread into the surrounding air. The reconstruction still shows two distinct crossings, but it underestimates the attenuation inside the sheet.
 
 We tried several weights on these phantoms. For a real scan without a reference, [compare settings on held-out views](held-out-evaluation.md) and check a feature you need to measure.
+
+### Rebuild the interactive volumes
+
+The [volume script](../examples/gallery/microstructure_volumes.py) repeats the three scans above and grows a branching network toward 4,800 points in a nonperiodic cube. Its thinnest tips are about 15 µm across, only 1.5 reconstruction voxels. A gap in a thresholded surface can therefore reflect partial volume averaging. Check the slice against the reference before interpreting a break.
+
+To regenerate the site's four volume files and the static gallery image, run these commands from the same checkout on a Linux host with EGL and OpenGL 3.3.
+
+```bash
+uv pip install --python "$python_bin" moderngl
+"$python_bin" examples/gallery/microstructure_volumes.py
+```
+
+The viewer loads one 192³ reconstruction and its reference at a time. Both use 8-bit display values with 128 representing 1.5 mm⁻¹. **Surface** draws the first crossing of 0.75 mm⁻¹. **Depth** blends colors along the viewing ray. **X-ray** integrates the visible volume along parallel rays, so changing the cut changes the projection. The difference image subtracts the reference from the reconstruction and uses a square-root scale that saturates at ±0.375 mm⁻¹. The table above uses the original floating-point volumes.
