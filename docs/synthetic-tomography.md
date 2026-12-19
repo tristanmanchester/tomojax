@@ -92,3 +92,59 @@ print("after:", np.linalg.norm(after - sim.phantom) / norm)
 `sim.true_poses` uses the same column order and units as `Scan.poses`.
 It is `None` when motion is disabled. Save with `tj.save("moving.nxs", sim)`
 and reload the phantom and true poses with `tj.load_simulation("moving.nxs")`.
+
+## Reconstruct microstructures from morphoGen
+
+A thin fiber can look like an arc when the rotation center is wrong. A thin sheet can look thicker when the regularization is too strong. With a known specimen you can tell which step changed the shape.
+
+[Justin Dirrenberger’s morphoGen](https://github.com/jdirr/morphoGen) supplies three specimens for this example. The [gallery](gallery.md#microstructures-from-morphogen) shows volume renderings of the reconstructed gyroid, open-cell foam and curved fibers.
+
+### Run the example
+
+From a TomoJAX checkout on Linux with an NVIDIA GPU, install the example in a separate environment. Only this script needs morphoGen.
+
+```bash
+uv venv --python 3.12 .artifacts/morphogen
+python_bin=.artifacts/morphogen/bin/python
+uv pip install --python "$python_bin" '.[cuda12]' 'morphogen==1.4.0' matplotlib
+"$python_bin" examples/gallery/microstructures.py .artifacts/figures
+```
+
+[The script](../examples/gallery/microstructures.py) prints the fitted centers and whole-volume errors and writes four figures. To try another binary specimen, replace a model in `specimens`. The script reads phase 1 as solid (1.5 mm⁻¹) and phase 0 as air (0 mm⁻¹). It transposes morphoGen’s `(x, y, z)` array to TomoJAX’s `(z, y, x)` order.
+
+Each scan covers 180° in 90 parallel-beam views. To simulate a 1.92 mm cube, the script projects a 384³ volume at 5 µm pitch with `tj.project`. It averages transmission over 2 × 2 subpixels, draws Poisson counts with 100,000 incident photons per detector pixel and takes the negative log. The reconstruction uses 192³ voxels at 10 µm pitch. Each reference voxel averages the eight fine voxels it contains.
+
+### Fit the center before comparing solvers
+
+The simulation sets the detector’s horizontal center to +3.25 pixels and hands the reconstruction a scan with that offset set to zero. Keep the projections fixed and change only the geometry.
+
+```python
+before = tj.reconstruct(scan, "fbp")
+aligned = tj.align(scan, fit="center").scan
+print(aligned.detector.center[0] / aligned.detector.du)  # detector pixels
+after = tj.reconstruct(aligned, "fbp")
+```
+
+![A 0.96 mm crop of the fiber reference, FBP at zero offset and FBP at the fitted center. The bright arcs in the middle panel resolve into individual fiber cross-sections on the right.](../images/gallery/microstructure-center.png)
+
+Look at the pair of small bright spots near the bottom center. Their arcs overlap in the unaligned reconstruction. Fitting the center separates them and reduces the fiber volume’s relative L2 error from 1.347 to 0.294.
+
+### Compare reconstruction methods
+
+![Axial slices of the gyroid, foam and fibers. Each row shows the reference, FBP, CGLS and FISTA-TV on the same gray scale. Streaks between the structures fade from left to right across the three reconstructions.](../images/gallery/microstructure-solvers.png)
+
+All three solvers use the same fitted geometry for each specimen. The slices show 0 to 1.5 mm⁻¹. The table gives relative L2 error over the entire cube, including the air between features. Lower is better.
+
+| Specimen | Fitted center (px) | FBP | CGLS | FISTA-TV | FISTA-TV, stronger TV |
+|---|---:|---:|---:|---:|---:|
+| Gyroid | +3.246 | 0.258 | 0.228 | 0.082 | 0.330 |
+| Foam | +3.200 | 0.223 | 0.200 | 0.065 | 0.151 |
+| Fibers | +3.255 | 0.294 | 0.258 | 0.080 | 0.208 |
+
+CGLS used 20 iterations. Both FISTA-TV runs started from FBP and used 70 iterations with nonnegativity. The fourth column of images uses `tv_weight=2e-5`. Increasing it to `1.5e-4` left the foam and fibers closer to the reference than FBP, but made the gyroid worse than FBP.
+
+![A line across two folds in the reference gyroid and their attenuation profiles. Stronger TV broadens both peaks and lowers their height to about 1.1 mm⁻¹.](../images/gallery/microstructure-profile.png)
+
+The orange line crosses the same sheet twice. At the higher weight both peaks spread into the surrounding air. The reconstruction still shows two distinct crossings, but it underestimates the attenuation inside the sheet.
+
+We tried several weights on these phantoms. For a real scan without a reference, [compare settings on held-out views](held-out-evaluation.md) and check a feature you need to measure.

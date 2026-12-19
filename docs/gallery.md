@@ -2,7 +2,7 @@
 
 The scripts in [examples/gallery](../examples/gallery) reproduce these figures. The synthetic sandstone, battery, and lattice reconstructions below used TomoJAX 1.0.0rc20 on one RTX PRO 6000 Blackwell GPU at Diamond. The other figures used an RTX 4070 Laptop GPU (8 GB).
 
-Synthetic phantoms come from [bench/phantoms](../bench/phantoms): the parallel half-acquisition figure computes analytic line integrals, the chip simulator integrates X-ray paths through closed meshes and checks two views against gVXR, and the sandstone, battery, and lattice phantoms are voxelized on a 1.5× finer grid than the reconstruction grid and projected with `tj.project`. For these three voxelized phantoms, the reference value in each reconstruction voxel is the volume-weighted average of the fine voxels it overlaps. Reconstruction errors are relative L2 over each script's mask.
+The [built-in benchmark phantoms](../bench/phantoms) use several simulation methods. The parallel half-acquisition figure uses analytic line integrals. The chip simulator integrates X-ray paths through closed meshes and checks two views against gVXR. The sandstone, battery, and lattice phantoms are voxelized on a grid 1.5× finer than the reconstruction grid and projected with `tj.project`. Their reference voxels are volume-weighted averages of the fine voxels they overlap. Reconstruction errors are relative L2 over each script's mask.
 
 Install Matplotlib and CUDA dependencies with `uv sync --locked --extra cuda12 --group examples --no-dev` (or `--extra cpu` for CPU-only scripts). Real-scan scripts take local acquisition files (Diamond K11, Zeiss Xradia, and Diamond I12) that are not bundled in the repository.
 
@@ -83,6 +83,14 @@ Diamond I12 scan of Vo et al. (Zenodo 3339629, 1801 views on a 2560-pixel detect
 ```bash
 uv run python examples/gallery/diamond_rings.py full_rows1048-1111.nxs Before_correction/rec_01050.tif diamond-rings.png
 ```
+
+## Microstructures from morphoGen
+
+![Three FISTA-TV volume renderings. A cyan gyroid sheet folds around repeating channels, gold struts meet at the nodes of an open foam, and pale blue fibers curve through a tangled bundle.](../images/gallery/microstructures.webp)
+
+Each cube is 1.92 mm across. Justin Dirrenberger’s [morphoGen](https://github.com/jdirr/morphoGen) generated the three specimens. These renderings show what TomoJAX recovered from 90 noisy parallel-beam views after fitting the rotation center. The colors distinguish the specimens.
+
+[Reproduce the scans and compare FBP, CGLS and FISTA-TV](synthetic-tomography.md#reconstruct-microstructures-from-morphogen). The example also shows what happens to a thin sheet when you increase the TV weight.
 
 ## Few-view micro-CT of sandstone
 
