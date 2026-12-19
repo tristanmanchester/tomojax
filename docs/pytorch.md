@@ -30,3 +30,37 @@ Inputs must be contiguous CUDA `float32` tensors with 16-byte-aligned storage on
 Both frameworks use the same TomoJAX kernels. Relative gradient differences ranged from 7.2 × 10⁻⁸ to 7.3 × 10⁻⁷. [rc20 timings and gradients](measurements.md#pytorch-bridge)
 
 Because JAX and PyTorch share GPU memory, importing `tomojax` sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` (unless already set) so JAX allocates on demand instead of reserving 75% of the GPU up front. Import `tomojax` before JAX runs its first operation; see [GPU allocator](large-scans.md#gpu-allocator) and [PyTorch bridge measurements](measurements.md#pytorch-bridge) for details.
+
+## Use a TomoJAX projector in DeepInverse
+
+Install [DeepInverse](https://github.com/deepinv/deepinv) alongside PyTorch.
+Call `as_deepinv()` to get a `deepinv.physics.LinearPhysics` object.
+For example, given the `operator` and `volume` above, add batch and channel axes
+to apply the normal operator.
+
+```python
+physics = operator.as_deepinv()
+x = volume[None, None]
+y = physics.A(x)                 # (1, 1, 64, 90, 64)
+normal = physics.A_adjoint(y)    # same shape as x
+```
+
+| Geometry | Image | Measurements |
+| --- | --- | --- |
+| One slice and one detector row | `(B, C, y, x)` | `(B, C, views, u)` |
+| All other cases | `(B, C, z, y, x)` | `(B, C, v, views, u)` |
+
+The measurement axes follow DeepInverse's `TomographyWithAstra` convention.
+DeepInverse's 2D `Tomography` uses the opposite order for the last two axes.
+Check the angle convention and scaling before reusing sinograms. TomoJAX
+keeps physical line integrals and does not normalise the operator.
+
+Each batch member and channel runs separately on the same geometry. The
+adapter packs strided or misaligned inputs on the GPU when needed. For
+simulated measurements, pass a DeepInverse noise model to
+`as_deepinv(noise_model=...)` and call `physics(x)`. The methods `A` and
+`A_adjoint` always use the noise-free operator.
+
+For a real-data example, the
+[RAM 2 benchmark](https://github.com/tristanmanchester/tomojax/blob/main/bench/deepinv_ram.py)
+passes measured 2DeteCT fan-beam sinograms to a pretrained 2D reconstructor.

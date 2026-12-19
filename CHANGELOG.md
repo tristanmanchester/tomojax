@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tomojax.torch.Projector.as_deepinv()` wraps a CUDA projector and its matched transpose as a batched DeepInverse linear operator.
 - `Grid.from_shape(shape=..., spacing=...)` takes both triples in NumPy `(z, y, x)` order. The `Grid` constructor keeps its physical `(x, y, z)` order.
 - `Reconstruction.automatic` explains automatic method selection. `Alignment.diagnostics` exposes center measurements. Both read the existing `info` records, including after reload.
 

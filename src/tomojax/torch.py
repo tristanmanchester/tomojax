@@ -17,9 +17,30 @@ from tomojax.recon.api import Projector as _Projector
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from deepinv.physics import LinearPhysics, NoiseModel
+
     from tomojax.geometry import Grid, ScanGeometry
 
 __all__ = ["Projector"]
+
+
+def _batch(
+    op: Callable[[torch.Tensor], torch.Tensor], values: torch.Tensor, ndim: int
+) -> torch.Tensor:
+    """Apply one fixed geometry independently across batch and channel axes."""
+    if values.ndim != ndim + 2 or not values.size(0) or not values.size(1):
+        raise ValueError(f"Expected nonempty batch and channel axes before {ndim} spatial axes")
+    flat = values.flatten(0, 1)
+    if len(flat) == 1:
+        return op(_aligned(flat[0]))[None, None]
+    return torch.stack([op(_aligned(item)) for item in flat]).unflatten(0, values.shape[:2])
+
+
+def _aligned(item: torch.Tensor) -> torch.Tensor:
+    # Even a contiguous batch can have unaligned members at odd strides.
+    if item.data_ptr() % 16:
+        return item.clone(memory_format=torch.contiguous_format)
+    return item.contiguous()
 
 
 class _Projection(torch.autograd.Function):
@@ -42,9 +63,8 @@ class _Projection(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx: Any, gradient: torch.Tensor) -> tuple[torch.Tensor, None, None]:
-        # Autograd can supply broadcast/strided gradients (e.g. y.sum()). These
-        # alone need materializing; contiguous data cross DLPack without copies.
-        result = _Projection.apply(gradient.contiguous(), ctx.transpose, ctx.forward)
+        # Autograd can supply strided gradients or unaligned views of a batch.
+        result = _Projection.apply(_aligned(gradient), ctx.transpose, ctx.forward)
         return result, None, None
 
 
@@ -133,6 +153,49 @@ class Projector(torch.nn.Module):
         """
         self._validate(projections)
         return _Projection.apply(projections, self._operator.adjoint, self._operator)
+
+    def as_deepinv(
+        self, *, noise_model: NoiseModel | None = None, device: torch.device | str = "cuda"
+    ) -> LinearPhysics:
+        """Wrap this projector as an unnormalised DeepInverse linear operator.
+
+        For a single slice and detector row, map (B, C, y, x) to (B, C, views, u).
+        Otherwise map (B, C, z, y, x) to (B, C, v, views, u), matching DeepInverse's
+        ASTRA layout. Batch members and channels share the same fixed geometry.
+        Both directions accept CUDA float32 tensors, including noncontiguous views.
+
+        Parameters
+        ----------
+        noise_model : deepinv.physics.NoiseModel or None, optional
+            Noise applied by the returned module after projection. Defaults to no noise.
+        device : torch.device or str, optional
+            CUDA device for DeepInverse buffers and the noise model.
+
+        Returns
+        -------
+        deepinv.physics.LinearPhysics
+            The noise-free projector ``A`` and its exact transpose ``A_adjoint``,
+            with no change to physical units.
+        """
+        from deepinv.physics import LinearPhysics
+
+        single = self.volume_shape[0] == self.projection_shape[1] == 1
+        ndim = 2 if single else 3
+
+        def forward(x: torch.Tensor, **_kwargs: object) -> torch.Tensor:
+            y = _batch(self, x, ndim)
+            return y if single else y.transpose(-3, -2)
+
+        def adjoint(y: torch.Tensor, **_kwargs: object) -> torch.Tensor:
+            return _batch(self.adjoint, y if single else y.transpose(-3, -2), ndim)
+
+        return LinearPhysics(
+            A=forward,
+            A_adjoint=adjoint,
+            img_size=(1, *self.volume_shape[-ndim:]),
+            noise_model=noise_model,
+            device=device,
+        )
 
     @staticmethod
     def _validate(values: torch.Tensor) -> None:

@@ -1014,3 +1014,39 @@ separately applied subvoxel cracks. Keep the meshes fixed across reconstruction
 resolutions; obtain truth from `mesh_voxels.occupancy`, not by sampling the
 original procedural object again. The meshes can be rendered with
 `gvxr_transmission.py` using the coefficients in `rock.json`.
+
+## Pretrained RAM 2 on 2DeteCT
+
+[deepinv_ram.py](deepinv_ram.py) runs the same [Blur Labs RAM 2](https://huggingface.co/blurlabs/ram2)
+checkpoint with TomoJAX and DeepInverse's `TomographyWithAstra`. Request
+access to the weights and run `hf auth login`, or pass `--weights /path/to/ram2.pth`.
+Use a CUDA PyTorch environment with TomoJAX, ASTRA Toolbox, DeepInverse and
+[blurlabs](https://github.com/BlurLabsAI/blurlabs) installed. The tested
+versions are PyTorch 2.10.0, ASTRA 2.5.0, DeepInverse
+`79efc850` and blurlabs `0c965c86`.
+
+Use the [2DeteCT](https://www.nature.com/articles/s41597-023-02484-6) [reader](beam_hardening/detect2.py) layout under
+`~/data/2detect`. Place the mode 2 sinogram, dark and flats in
+`raw/sliceNNNNN/mode2/` and the corresponding
+published reconstruction in `reference/sliceNNNNN/mode2/`. From the project root, run each backend in a
+separate process on an otherwise idle GPU.
+
+```sh
+python -m bench.deepinv_ram astra /tmp/ram2
+python -m bench.deepinv_ram tomojax /tmp/ram2
+```
+
+Both runs use 360 views, either every tenth view over a full turn or every
+third view over the first 108 degrees. The single detector row is as tall as
+the voxel depth so ASTRA's 3D backprojector has the correct 2D scale. The
+source and all ray centres stay fixed. The benchmark records the ratio of
+the two inner products on the reference and the measured data as a scale check.
+
+RAM 2 uses its default iteration budget, a fixed noise estimate of 0.008 in
+line-integral units and an image scale of 0.025 mm⁻¹. Each JSON file records
+three warm, synchronised model calls with the same seed, ten calls per
+projection direction, and the peak **PyTorch** allocation. JAX and ASTRA
+allocate outside PyTorch as well. Loading and compilation are excluded.
+The NPZ files contain the final output and the area-averaged full-view
+reconstruction for comparison. This reference shares data with the input
+and is not independent ground truth.

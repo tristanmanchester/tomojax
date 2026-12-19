@@ -230,6 +230,7 @@ allowed-unresolved-imports = [
     "cupy.**",
     "cupy_backends.**",
     "cupyx.**",
+    "deepinv.physics",
     "griffe",
     "jpype",
     "nxtomo.**",
@@ -251,7 +252,7 @@ include = ["bench", "examples"]
 [tool.ty.overrides.analysis]
 # Reference projectors, Blender, plotting and simulation tools are optional.
 allowed-unresolved-imports = [
-    "astra", "astra.experimental", "bmesh", "bpy", "gvxrPython3", "mathutils",
+    "astra", "astra.experimental", "blurlabs.models", "bmesh", "bpy", "gvxrPython3", "mathutils",
     "matplotlib", "matplotlib.**", "modal", "moderngl", "morphogen", "shapely", "shapely.**", "skimage.measure", "spekpy",
     "tigre", "tigre.**", "tomopy", "trimesh", "xpecgen",
 ]
