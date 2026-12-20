@@ -4,7 +4,7 @@
 
 ``DATA`` holds ``full_rows1048-1111.nxs`` (Diamond I12, Zenodo 3339629, parallel
 beam), ``k11-54286.nxs`` (Diamond K11, laminography),
-``CuO_2_tomo-B.txrm`` (Zeiss Xradia, cone beam) and ``Walnut1`` (the FIPS
+``CuO_2_tomo-B.txrm`` (Zeiss Xradia, cone beam) and ``Walnut1`` (the CWI
 walnut, cone beam on three orbits). Each slice is at the detector's own
 resolution and cropped to the largest bright region:
 
@@ -75,7 +75,7 @@ def slices(data: Path) -> dict[str, np.ndarray]:
         "Cone beam · Zeiss Xradia CuO_2": central_slice(tj.load_frames(data / "CuO_2_tomo-B.txrm"))[
             0
         ],
-        "Three cone orbits · FIPS walnut 1": np.asarray(tj.reconstruct(walnut).volume)[250],
+        "Three cone orbits · CWI walnut 1": np.asarray(tj.reconstruct(walnut).volume)[250],
     }
 
 

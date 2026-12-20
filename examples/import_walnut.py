@@ -1,4 +1,4 @@
-"""Import one FIPS cone-beam walnut orbit as a small scan, without ASTRA or CUDA.
+"""Import one CWI cone-beam walnut orbit as a small scan, without ASTRA or CUDA.
 
 Run from the checkout root; the result is ready for Python or CLI reconstruction:
 
@@ -25,7 +25,7 @@ import tomojax as tj
 def main() -> None:
     """Write a corrected, binned single-orbit dataset."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("walnut", type=Path, help="A WalnutN directory from the FIPS collection")
+    parser.add_argument("walnut", type=Path, help="A WalnutN directory from the CWI collection")
     parser.add_argument("-o", "--output", type=Path, required=True, help="Output scan (.nxs)")
     parser.add_argument("--force", action="store_true", help="Replace an existing output")
     parser.add_argument("--orbit", type=int, choices=(1, 2, 3), default=2)

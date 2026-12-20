@@ -61,7 +61,7 @@ Naive fixed-budget held-out projection MSE is a poor selector for iteration coun
 | Scan and image metric | MSE-selected iteration / error | Best tested iteration / error | Error ratio |
 | --- | ---: | ---: | ---: |
 | 2DeteCT 00001 mode 1 (128²), against mode-2 reference | 16 / 0.2247 | 8 / 0.1592 | 1.41× |
-| FIPS Walnut 1, 3 orbits, binned 8×8 (64³), against authors' reference | 64 / 0.2825 | 8 / 0.2027 | 1.39× |
+| CWI Walnut 1, 3 orbits, binned 8×8 (64³), against authors' reference | 64 / 0.2825 | 8 / 0.2027 | 1.39× |
 | Diamond I13 159815, row 1080, every 8th view (256²), injected Gaussian increment | 16 / 0.5607 | 32 / 0.2599 | 2.16× |
 
 Errors are relative image L2 norms. Shared calibration noise, detector truncation, and forward-model mismatch violate the independent-noise assumption behind view cross-validation, causing projection MSE to systematically over- or under-iterate relative to image quality.

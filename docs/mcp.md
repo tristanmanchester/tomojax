@@ -2,9 +2,9 @@
 
 `tomojax mcp` exposes the full TomoJAX workflow as a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio—locally or over SSH to a GPU workstation or Slurm cluster. An agent can inspect, load, calibrate, align, reconstruct, visually inspect labeled slices, point at and segment 3D features, submit durable Slurm jobs, export volumes, run Python directly beside loaded data, and even drive a live TomoJAX Studio window. Every tool is non-interactive so an agent can take a scan from raw counts to a verified reconstruction unattended.
 
-![Three central planes of FIPS walnut 1 as an agent receives them from the reconstruct tool, each labeled with its handle, plane index, physical extent and display limits.](images/mcp-walnut-panels.png)
+![Three central planes of CWI walnut 1 as an agent receives them from the reconstruct tool, each labeled with its handle, plane index, physical extent and display limits.](images/mcp-walnut-panels.png)
 
-What the agent sees after `reconstruct` on the FIPS walnut (three orbits, FISTA): the central planes, labeled with the result's handle, the plane, its extent and the display limits, beside a short text summary.
+What the agent sees after `reconstruct` on the CWI walnut (three orbits, FISTA): the central planes, labeled with the result's handle, the plane, its extent and the display limits, beside a short text summary.
 
 ## Install and connect
 
@@ -189,7 +189,7 @@ An agent can show you exactly what it means instead of describing it. `view` tak
 
 ![A click below the walnut shell resolves to axial slice 250, row 101.15, column 250. Snapping to a nearby peak moves the seed to row 94, column 249.](images/mcp-walnut-point.png)
 
-FIPS Walnut 1, authors’ AGD reference. The pixel belongs to the original MCP render. The enlargement shows the two marks returned by `view` for the same click.
+CWI Walnut 1, authors’ AGD reference. The pixel belongs to the original MCP render. The enlargement shows the two marks returned by `view` for the same click.
 
 `view` images stay within 1568 pixels on the long edge and 1.15 megapixels, so a model sees them unscaled and its pixel positions match the server's. Give `source` a list to show several candidates side by side on the same planes, with the same marks and outlines, and `limits` to fix the display range.
 

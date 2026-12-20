@@ -2,7 +2,7 @@
 
     uv run python examples/gallery/sirt_momentum.py Walnut1 sirt-momentum.png
 
-The input is FIPS walnut 1 (Der Sarkissian et al. 2019, Zenodo 2686726), read with the
+The input is CWI walnut 1 (Der Sarkissian et al. 2019, Zenodo 2686726), read with the
 authors' recorded geometry: all 1200 views of its middle cone orbit, the
 detector binned 2 x 2, on the authors' 501³ grid of 0.1 mm. Every method
 reconstructs with ``region="cyl"``, the cylinder that every view sees:
@@ -75,7 +75,7 @@ def main() -> None:
         )
         panel(bottom, image[row0 : row0 + side, column0 : column0 + side], "", low, high)
     fig.suptitle(
-        "FIPS walnut 1, central slice · middle orbit, 1200 cone-beam views · 0.1 mm voxels",
+        "CWI walnut 1, central slice · middle orbit, 1200 cone-beam views · 0.1 mm voxels",
         y=0.995,
     )
     fig.tight_layout()

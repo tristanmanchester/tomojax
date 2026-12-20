@@ -104,11 +104,11 @@ tomojax inspect phase-recon.nxs --preview-dir phase-previews
 
 ## Preview a real cone-beam orbit on a CPU
 
-[import_walnut.py](import_walnut.py) prepares a single-orbit FIPS walnut scan for CPU FDK or CGLS without ASTRA; follow [try one FIPS walnut orbit on a CPU](../docs/lab-ct.md#try-one-fips-walnut-orbit-on-a-cpu).
+[import_walnut.py](import_walnut.py) prepares a single-orbit CWI walnut scan for CPU FDK or CGLS without ASTRA; follow [try one CWI walnut orbit on a CPU](../docs/lab-ct.md#try-one-cwi-walnut-orbit-on-a-cpu).
 
 ## Bring a real multi-orbit scan into register
 
-Download and unzip a walnut from the FIPS collection (Der Sarkissian et al., Scientific Data 6, 215, 2019; [Zenodo 2686726](https://zenodo.org/records/2686726)):
+Download and unzip a walnut from the CWI FleX-ray collection (Der Sarkissian et al., Scientific Data 6, 215, 2019; [Zenodo 2686726](https://zenodo.org/records/2686726)):
 
 ```bash
 uv run --no-sync python examples/align_walnut_orbits.py ~/data/walnuts/Walnut1 -o walnut.nxs

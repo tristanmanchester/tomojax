@@ -108,7 +108,7 @@ On a rolled detector (`ConeBeam(..., detector_roll=...)`), FDK filters along phy
 
 FDK computes each view's angular weight and short-scan coverage from the effective source position in the object frame, not only from `geometry.angles`. Per-view rotations about the rotation axis supplied through `Scan.with_poses` (column 2, `phi` in degrees) enter repeated-view grouping, short-scan coverage checks (including `--method auto`'s choice between FDK and CGLS), angular quadrature, and Parker weights in the same way as a corrected encoder angle.
 
-For region-of-interest scans where the specimen extends past the detector edges, both FDK and iterative cone solvers (`cgls`, `sirt`, `fista`, `spdhg`, `mlem`, including multi-orbit `ConeSegments`) model material outside the detector by default (`exterior="cylinder"`). FDK continues each detector row past both edges after angular weighting (an offset-detector edge covered by opposing views continues as zero) as a uniform cylinder about the rotation axis: on FIPS Walnut 1 cropped to the middle half of its detector (192 columns), FDK's rim error fell from 548% to 23% of the mean attenuation and its bowl fell from 91% to 14%. Iterative cone solvers run a coarse fit to the completed rows to estimate the exterior contribution. Read `recon.info["truncation"]` (`outside_fraction` is a model estimate; `tomojax reconstruct` appends a rounded share from `0.005` upward). See [truncated scans](quickstart.md#truncated-and-region-of-interest-scans) for `exterior="zero"`, config classes, and full truncation fields.
+For region-of-interest scans where the specimen extends past the detector edges, both FDK and iterative cone solvers (`cgls`, `sirt`, `fista`, `spdhg`, `mlem`, including multi-orbit `ConeSegments`) model material outside the detector by default (`exterior="cylinder"`). FDK continues each detector row past both edges after angular weighting (an offset-detector edge covered by opposing views continues as zero) as a uniform cylinder about the rotation axis: on CWI Walnut 1 cropped to the middle half of its detector (192 columns), FDK's rim error fell from 548% to 23% of the mean attenuation and its bowl fell from 91% to 14%. Iterative cone solvers run a coarse fit to the completed rows to estimate the exterior contribution. Read `recon.info["truncation"]` (`outside_fraction` is a model estimate; `tomojax reconstruct` appends a rounded share from `0.005` upward). See [truncated scans](quickstart.md#truncated-and-region-of-interest-scans) for `exterior="zero"`, config classes, and full truncation fields.
 
 ![FDK central slices of three lab scans, each above an enlarged region: a copper oxide specimen from a Zeiss Xradia at 1.13 µm, a box of seeds from a Nikon X-Tek at 94 µm and grains in a SkyScan 1172 at 14.1 µm.](images/lab-cone-slices.png)
 
@@ -200,11 +200,11 @@ ASTRA rotates the source and detector around a fixed object (and its scalar `con
 
 ## Load a CWI FleX-ray scan
 
-Unpack the scan and pass its directory to `tj.load`. For the FIPS walnuts, each
+Unpack the scan and pass its directory to `tj.load`. For the CWI walnuts, each
 numbered `Projections/tubeV*` folder holds one turn at one source height.
 Opening the walnut or its `Projections` directory joins the turns in numerical
 order on a shared grid. Each turn keeps its own source height, detector
-position, flats and darks. [FIPS walnut data](https://doi.org/10.5281/zenodo.2686726)
+position, flats and darks. [CWI walnut data](https://doi.org/10.5281/zenodo.2686726)
 
 ```python
 import tomojax as tj
@@ -246,7 +246,7 @@ pass `grid=` for another field of view or sampling. `tj.inspect(path)` (and
 views kept, omitted closing views, and calibration frame counts.
 [Acquisition and reconstruction methods](https://doi.org/10.1038/s41597-019-0235-y)
 
-## Try one FIPS walnut orbit on a CPU
+## Try one CWI walnut orbit on a CPU
 
 For a quick reconstruction, take every twentieth view of the middle orbit,
 average 12 × 12 detector pixels and reconstruct on a 64³ grid over the same
@@ -265,7 +265,7 @@ tj.save("walnut-fdk.nxs", tj.reconstruct(preview, "fbp"))
 
 Scans whose source/detector arrangement changes between orbits or stacked sections use `ConeSegments` (created by `tj.load` on a multi-orbit FleX-ray directory, `tj.Scan.from_astra`, or `tj.Scan.combine([a, b, c])`). Iterative solvers reconstruct all segments jointly; `warm_start=True` computes FDK across the complete scan using each view's calibrated arrangement when the scan's overall angular coverage supports FDK. FDK is an approximate inverse for multiple source heights.
 
-Because recorded orbit heights often drift slightly, run `tj.align(scan)` to register all segments jointly (only relative orbit heights are observable, so the combined object can shift slightly in absolute z). [examples/align_walnut_orbits.py](../examples/align_walnut_orbits.py) runs the three-orbit FIPS walnut workflow at 2 × 2 binning on every fourth view, recovering orbit heights within about 0.04 mm (0.041 mm on orbit 3) of the authors' calibration ([walnut alignment measurements](measurements.md#known-pose-twins-and-real-scans)).
+Because recorded orbit heights often drift slightly, run `tj.align(scan)` to register all segments jointly (only relative orbit heights are observable, so the combined object can shift slightly in absolute z). [examples/align_walnut_orbits.py](../examples/align_walnut_orbits.py) runs the three-orbit CWI walnut workflow at 2 × 2 binning on every fourth view, recovering orbit heights within about 0.04 mm (0.041 mm on orbit 3) of the authors' calibration ([walnut alignment measurements](measurements.md#known-pose-twins-and-real-scans)).
 
 ## Scope
 

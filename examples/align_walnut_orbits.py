@@ -1,6 +1,6 @@
 """Bring a real three-orbit lab CT scan into register with ``tomojax.align``.
 
-The FIPS walnut collection (Der Sarkissian et al., Scientific Data 6, 215,
+The CWI walnut collection (Der Sarkissian et al., Scientific Data 6, 215,
 2019; CC BY 4.0; Zenodo record 2686726) scans each walnut on a FleX-ray
 scanner in three circular orbits with the source at three heights. The
 scanner's recorded geometry (``scan_geom_original.geom``) places orbits 2 and

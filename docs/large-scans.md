@@ -274,7 +274,7 @@ TomoJAX format 2 stores native projection and volume arrays contiguously, so loa
 
 ## Bin detectors finer than the grid
 
-When the detector pixel pitch (divided by magnification in cone beam) is finer than the reconstruction voxel pitch, projectors trace more rays than the grid can resolve. `scan.binned(factor)` averages `factor × factor` pixel blocks, reducing detector samples by up to `factor²` and adjusting the detector center to match (remainder edge pixels are dropped). Iterative `tj.reconstruct` warns with the suggested factor whenever the detector is at least twice as fine as the grid. On the CLI, pass `--binning` to `tomojax correct`. On an unbinned FIPS walnut orbit in a November 2026 study, 2 × 2 binning made iterative reconstruction 3.5× faster with matching accuracy ([cone-beam and laminography measurements](measurements.md#cone-beam-ct-and-laminography)).
+When the detector pixel pitch (divided by magnification in cone beam) is finer than the reconstruction voxel pitch, projectors trace more rays than the grid can resolve. `scan.binned(factor)` averages `factor × factor` pixel blocks, reducing detector samples by up to `factor²` and adjusting the detector center to match (remainder edge pixels are dropped). Iterative `tj.reconstruct` warns with the suggested factor whenever the detector is at least twice as fine as the grid. On the CLI, pass `--binning` to `tomojax correct`. On an unbinned CWI walnut orbit in a November 2026 study, 2 × 2 binning made iterative reconstruction 3.5× faster with matching accuracy ([cone-beam and laminography measurements](measurements.md#cone-beam-ct-and-laminography)).
 
 ## Use several GPUs
 

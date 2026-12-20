@@ -25,7 +25,7 @@ def power_start(backprojection: jax.Array) -> jax.Array:
     """Where power iteration for ``||A^T A||`` starts: ``|A^T y|``, plus a little constant.
 
     The backprojected data overlap the leading eigenvector (a smooth, positive
-    volume) far more than a constant does: on the FIPS walnut three iterations from
+    volume) far more than a constant does: on the CWI walnut three iterations from
     it come closer than five from a constant. The constant keeps every voxel in play
     and covers zero data.
     """

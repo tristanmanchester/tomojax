@@ -28,9 +28,9 @@ TomoJAX loads, calibrates, aligns, and reconstructs parallel-beam tomography, la
 
 ## Example reconstructions
 
-![Four reconstructed slices, one per geometry: a sandstone plug from Diamond I12 in parallel beam, a layer of glass spheres from Diamond K11 laminography, a copper oxide specimen from a Zeiss Xradia cone-beam scan, and a FIPS walnut from three cone-beam orbits.](images/geometry-montage.png)
+![Four reconstructed slices, one per geometry: a sandstone plug from Diamond I12 in parallel beam, a layer of glass spheres from Diamond K11 laminography, a copper oxide specimen from a Zeiss Xradia cone-beam scan, and a CWI walnut from three cone-beam orbits.](images/geometry-montage.png)
 
-Four real scans cropped to the sample: Diamond I12 sandstone (parallel beam, ring-corrected, FBP at native detector resolution), Diamond K11 scan 54286 (laminography, aligned with `tj.align(scan)`, FBP at 2.16 µm), Zeiss Xradia CuO_2 tomo-B (cone beam, FDK at 1.13 µm using recorded center and shifts), and FIPS walnut 1 (three cone orbits, 2×2 binned detector, CGLS on the authors' 0.1 mm grid).
+Four real scans cropped to the sample: Diamond I12 sandstone (parallel beam, ring-corrected, FBP at native detector resolution), Diamond K11 scan 54286 (laminography, aligned with `tj.align(scan)`, FBP at 2.16 µm), Zeiss Xradia CuO_2 tomo-B (cone beam, FDK at 1.13 µm using recorded center and shifts), and CWI walnut 1 (three cone orbits, 2×2 binned detector, CGLS on the authors' 0.1 mm grid).
 
 ```bash
 # Requires a checkout with the examples dependency group (Matplotlib) and local scan files in DATA

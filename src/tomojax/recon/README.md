@@ -245,9 +245,9 @@ the median across bands, so a single global budget/weight does not reproduce
 bands that stopped with different counts or weights; `slab_stopping` records
 each band).
 
-![The central slice of FIPS walnut 1 and an enlarged region, reconstructed by FDK, CGLS, plain SIRT and the default SIRT with momentum, each after 50 updates. Plain SIRT is still blurred; SIRT with momentum is as sharp as CGLS and FDK.](../../../docs/images/sirt-momentum.png)
+![The central slice of CWI walnut 1 and an enlarged region, reconstructed by FDK, CGLS, plain SIRT and the default SIRT with momentum, each after 50 updates. Plain SIRT is still blurred; SIRT with momentum is as sharp as CGLS and FDK.](../../../docs/images/sirt-momentum.png)
 
-FIPS walnut 1 (Der Sarkissian et al. 2019, Zenodo 2686726): all 1200 views of the middle
+CWI walnut 1 (Der Sarkissian et al. 2019, Zenodo 2686726): all 1200 views of the middle
 cone orbit, the detector binned 2 × 2, on the authors' 501³ grid of 0.1 mm,
 with `region="cyl"`. Default CGLS and default SIRT both reached the 50-update
 cap on this scan; plain SIRT ran the same 50 updates with
