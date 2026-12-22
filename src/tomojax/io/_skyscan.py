@@ -132,7 +132,6 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
     binning = acquisition.get("Camera binning")
     resize = acquisition.getfloat("Resized in image", fallback=None)
     camera_pitch = system.getfloat("Camera Pixel Size (um)", fallback=None)
-    # Optical Axis is the TIFF row the central ray meets; TIFF rows run down, v up.
     axis = acquisition.getfloat("Optical Axis (line)", fallback=None)
     pitches: list[float | None] = [None, None]
     detector = None
@@ -140,7 +139,10 @@ def read_skyscan(path: Path) -> RawAcquisition | None:
         scale = camera_pitch * 1e-3 * (1.0 if resize is None else resize)
         du, dv = (scale * float(v) for v in binning.split("x"))
         pitches = [du, dv]
-        detector = Detector(nu, nv, du, dv, (0.0, 0.0 if axis is None else (axis - nv / 2) * dv))
+        # SkyScan measures the optical-axis line up from the bottom. Detector.center
+        # locates the panel midpoint relative to that line, in the same v-up frame.
+        center_v = 0.0 if axis is None else (nv / 2 - axis) * dv
+        detector = Detector(nu, nv, du, dv, (0.0, center_v))
     sod = acquisition.getfloat("Object to Source (mm)", fallback=None)
     sdd = acquisition.getfloat("Camera to Source (mm)", fallback=None)
     beam = ConeBeam(sod, sdd) if sod is not None and sdd is not None else None

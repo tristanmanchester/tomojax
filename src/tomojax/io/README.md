@@ -232,10 +232,11 @@ content, either explicitly or in its folder. Numbered sample TIFFs are read
 lazily. The reader skips scouts, drift references and NRecon sidecars. When
 the log counts steps and the TIFFs run from 0 through the logged count, the
 reader keeps the last view at its angle from the logged rotation step.
-Distances and the detector come from the log in millimeters, with detector v
-pointing up: the pitch is the camera pixel times its binning (and resize, when
-logged), and the optical-axis line places the detector vertically. Geometric
-and flat-field corrections must be enabled in the export. Camera rotation,
+TomoJAX reads distances in millimeters and scales the camera pixel pitch by
+binning and any logged resize. Detector v points up. SkyScan measures
+`Optical Axis (line)` from the bottom, so the vertical detector center is
+`(rows / 2 - optical_axis_line) * dv`. It defaults to zero if the line is absent.
+Geometric and flat-field corrections must be enabled in the export. Camera rotation,
 aspect, and random-movement settings stay in source metadata without being
 reapplied.
 

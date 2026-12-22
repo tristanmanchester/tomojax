@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed the sign of the vertical detector offset for SkyScan acquisitions with an off-center optical axis. Reload the original log and TIFFs to get the corrected geometry. Previously saved scans keep their stored geometry.
 - CUDA fan-beam projection and its matched transpose now process detector columns together for scans with one detector row and one slice. The new path uses up to 256 MiB for two accumulator planes. Larger slices use the existing tiled kernels.
 - `tomojax.torch.Projector.as_deepinv()` wraps a CUDA projector and its matched transpose as a batched DeepInverse linear operator.
 - `Grid.from_shape(shape=..., spacing=...)` takes both triples in NumPy `(z, y, x)` order. The `Grid` constructor keeps its physical `(x, y, z)` order.
