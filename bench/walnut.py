@@ -251,7 +251,7 @@ def _astra(
     def theirs_now() -> np.ndarray:
         # ASTRA gets the same (binned) data and geometry back from the scan.
         data, geometry, volume = scan.to_astra()
-        return astra_reconstruct(data, geometry, volume, args.method, iterations)
+        return astra_reconstruct(data, dict(geometry), dict(volume), args.method, iterations)
 
     theirs, times = _timed(theirs_now, args.repeats)
     return theirs, {"method": _ASTRA_METHODS[args.method], **times}

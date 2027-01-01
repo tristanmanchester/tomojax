@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
     import tomojax as tj
+    from tomojax.geometry import ScanGeometry
 
 STAGES = ("load", "correct", "center", "align", "reconstruct", "save")
 FITS = ("center", "translations", "translations+rotations", "center+tilt+roll")
@@ -55,7 +56,7 @@ def declared(truth: Truth) -> dict[str, Any]:
     )
 
 
-def python_geometry(truth: Truth) -> tj.ScanGeometry | None:
+def python_geometry(truth: Truth) -> ScanGeometry | None:
     """``declared`` as a TomoJAX geometry for ``tj.load_frames``."""
     import tomojax as tj
 
@@ -70,7 +71,7 @@ def python_geometry(truth: Truth) -> tj.ScanGeometry | None:
     return tj.ConeGeometry(grid, detector, a.angles, beam)
 
 
-def true_geometry(truth: Truth, grid: tj.Grid | None = None) -> tj.ScanGeometry:
+def true_geometry(truth: Truth, grid: tj.Grid | None = None) -> ScanGeometry:
     """The true global geometry (center, tilt, roll) with the true per-view poses.
 
     A cone geometry has no tilt, so there the true tilt is part of the poses.

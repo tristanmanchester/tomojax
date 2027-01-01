@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import operator
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -27,6 +27,7 @@ from ._pinned import PinnedPool
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    import cupy as cp
     import jax
 
     from tomojax._typed_arrays import Device, Float64Array
@@ -47,7 +48,7 @@ def _cupy_device() -> int:
 
 
 def resolve_fourier_backend(
-    backend: str, *, devices: Sequence[Device] | None = None
+    backend: Literal["auto", "numpy", "cupy"], *, devices: Sequence[Device] | None = None
 ) -> Literal["numpy", "cupy"]:
     """Resolve auto once, without falling back after reconstruction has started."""
     if backend == "cupy":
@@ -86,7 +87,7 @@ def fourier_slab_depth(
     grid: Grid,
     detector: Detector,
     requested: int | None,
-    backend: str,
+    backend: Literal["numpy", "cupy"],
     *,
     available: int | None = None,
 ) -> int:
@@ -286,7 +287,7 @@ def _cached_geometry(
     device: int,
     filter: Filter | None,
     exterior: Exterior,
-) -> tuple[_Geometry, CuPyValue]:
+) -> tuple[_Geometry, cp.cuda.Event]:
     """Retain small immutable geometry arrays; no mutable slab buffers."""
     import cupy
 
@@ -331,7 +332,7 @@ _STREAMS_LOCK = Lock()
 
 
 @lru_cache(maxsize=8)
-def _cached_transfer_streams(device: int) -> tuple[CuPyValue, ...]:
+def _cached_transfer_streams(device: int) -> tuple[cp.cuda.Stream, ...]:
     """Reuse device queues so repeated calls reuse CuPy's stream-local arenas."""
     import cupy
 
@@ -339,13 +340,15 @@ def _cached_transfer_streams(device: int) -> tuple[CuPyValue, ...]:
         return tuple(cupy.cuda.Stream(non_blocking=True) for _ in range(3))
 
 
-def _transfer_streams(device: int) -> tuple[CuPyValue, ...]:
+def _transfer_streams(device: int) -> tuple[cp.cuda.Stream, ...]:
     # lru_cache alone can create duplicate queues on simultaneous first calls.
     with _STREAMS_LOCK:
         return _cached_transfer_streams(device)
 
 
-def _fft_plan(queue: CuPyValue | None, shape: tuple[int, ...], batch: int) -> CuPyValue:
+def _fft_plan(
+    queue: cp.cuda.Stream | None, shape: tuple[int, ...], batch: int
+) -> cp.cuda.cufft.Plan1d | cp.cuda.cufft.PlanNd:
     """A batched R2C plan over rows (``shape`` of one length) or C2R plan over planes.
 
     Plans are kept per device queue for later reconstructions: making and
@@ -360,10 +363,12 @@ def _fft_plan(queue: CuPyValue | None, shape: tuple[int, ...], batch: int) -> Cu
 
 
 @lru_cache(maxsize=4)
-def _cached_fft_plan(_device: int, _queue: int, shape: tuple[int, ...], batch: int) -> CuPyValue:
+def _cached_fft_plan(
+    _device: int, _queue: int, shape: tuple[int, ...], batch: int
+) -> cp.cuda.cufft.Plan1d | cp.cuda.cufft.PlanNd:
     from cupy.cuda import cufft
 
-    cuda_fft = cast("Any", cufft)
+    cuda_fft = cufft
     if len(shape) == 1:
         return cuda_fft.Plan1d(shape[0], cuda_fft.CUFFT_R2C, batch)
     py, px = shape
@@ -391,8 +396,8 @@ _NONFINITE = "fourier reconstruction must be finite in FP32"
 class PendingSlab:
     output: np.ndarray
     finite: np.ndarray  # whether every value of output is finite, downloaded with it
-    event: Any
-    owners: tuple[Any, ...]
+    event: cp.cuda.Event
+    owners: tuple[object, ...]
 
     def synchronize(self) -> None:
         """Wait until the slab and its finite flag are on the host."""
@@ -732,9 +737,9 @@ class FourierPlan:
         self, data: jax.Array | np.ndarray, order: np.ndarray, positions: np.ndarray
     ) -> PendingSlab:
         """Borrow device source rows, making an owned FFT slab and output download."""
+        import cupy as xp
         import jax
 
-        xp: Any = self.xp
         assert self.compute is not None
         assert self.download is not None
         try:
@@ -768,9 +773,10 @@ class FourierPlan:
 
     def _download_slab(self, volume: CuPyValue, owners: tuple[object, ...]) -> PendingSlab:
         """Queue copies from the active compute stream and retain cross-stream inputs."""
+        import cupy as xp
+
         from ._fourier_cuda import finite_kernel
 
-        xp: CuPyValue = self.xp
         assert self._pinned is not None
         assert self.download is not None
         count = min(1024, (volume.size + 255) // 256)

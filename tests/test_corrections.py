@@ -23,6 +23,7 @@ from tomojax.corrections import (
 )
 from tomojax.geometry import ConeGeometry, ConeSegments
 from tomojax.io.api import locate_frames, read_tiff_frames
+from tomojax.io.projection_layout import FrameStack, Hdf5Frames
 
 from ._helpers import tiny_detector, tiny_grid, write_projection_dataset, write_raw_nxtomo
 from ._options import LoadOptions
@@ -461,6 +462,27 @@ def test_selected_views_keep_their_geometry_and_flats(tmp_path: Path) -> None:
         whole.selected([3, 0])
 
 
+def test_view_selection_respects_a_custom_lazy_frame_source():
+    data = np.arange(64, dtype=np.float32).reshape(4, 4, 4)
+
+    class Source:
+        shape = data.shape
+        dtype = data.dtype
+
+        def __len__(self) -> int:
+            return len(data)
+
+        def __getitem__(self, key):
+            pytest.fail(f"unexpected read of {key}")
+
+        def frames_at(self, which: np.ndarray) -> np.ndarray:
+            return data[which]
+
+    geometry = tj.ParallelGeometry(tiny_grid(), tiny_detector(nu=4, nv=4), np.arange(4))
+    selected = tj.Frames(Source(), geometry, white_level=80).selected([0, 3])
+    np.testing.assert_array_equal(selected.counts, data[[0, 3]])
+
+
 def test_selected_views_of_a_posed_multi_orbit_scan() -> None:
     from tomojax.geometry import ConeBeam, ConeGeometry
 
@@ -536,7 +558,7 @@ def test_cropping_reads_a_block_and_moves_the_detector(tmp_path: Path) -> None:
     _write_frames(tmp_path / "scan.nxs", stack, [1, 0, 0, 0], [0, 0, 60, 120])
     frames = tj.load_frames(tmp_path / "scan.nxs", darks=0)
     part = frames.cropped(slice(1, 4), slice(2, 7))
-    assert part.counts.shape == (3, 3, 5) and part.flats.shape == (1, 3, 5)
+    assert part.counts.shape == (3, 3, 5) and required(part.flats).shape == (1, 3, 5)
     np.testing.assert_array_equal(np.asarray(part.counts[0:3]), stack[1:, 1:4, 2:7])
     # The block's center, in the detector's units: columns 2..6 of 8, rows 1..3 of 6.
     assert part.geometry.detector.center == (0.5, -0.5)
@@ -571,7 +593,7 @@ def test_frames_are_found_in_other_hdf5_layouts(tmp_path: Path) -> None:
         angles=[0, 45],
         detector=tiny_detector(nu=3),
     )
-    assert named.views == 2 and len(named.flats) == 2  # the file's one image_key fits it
+    assert named.views == 2 and len(required(named.flats)) == 2  # the file's one image_key fits it
     np.testing.assert_allclose(named.geometry.angles, [0, 45])
     with pytest.raises(KeyError, match="no dataset"):
         tj.load_frames(tmp_path / "beamline.nxs", data_path="/missing")
@@ -592,18 +614,21 @@ def test_gda_frames_use_paired_rotation_and_key(tmp_path, caplog, command):
         handle.create_dataset("other/data", data=stack)
         handle.create_dataset("other/image_key", data=[0, 0, 0, 0])
     frames = tj.load_frames(path, detector=tiny_detector(nu=3))
-    assert frames.views == 2 and len(frames.flats) == len(frames.darks) == 1
+    assert frames.views == 2 and len(required(frames.flats)) == len(required(frames.darks)) == 1
+    assert isinstance(frames.counts, Hdf5Frames)
     assert frames.counts.dataset == "/entry7/imaging/data"
     np.testing.assert_array_equal(frames.geometry.angles, [0, 90])
     assert frames.source is not None
-    acquisition = frames.source.geometry_metadata["acquisition"]
+    acquisition = mapping(frames.source.geometry_metadata["acquisition"])
     assert acquisition["geometry_status"] == "not_recorded"
     assert frames.source.geometry_metadata["detector_center_status"] == "provided"
     assert ("interpreting it as degrees" in caplog.text) == command
     np.testing.assert_allclose(frames.corrected().projections[:, 0, 0], -np.log([0.5, 0.25]))
     explicit = tj.load_frames(path, geometry=frames.geometry)
     assert explicit.source is not None
-    assert explicit.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
+    assert (
+        mapping(explicit.source.geometry_metadata["acquisition"])["geometry_status"] == "provided"
+    )
 
 
 def test_gda_rotation_without_a_unit_label_is_read_in_degrees(tmp_path):
@@ -619,7 +644,7 @@ def test_gda_rotation_without_a_unit_label_is_read_in_degrees(tmp_path):
     scan = tj.load(path, detector=tiny_detector(nu=3))
     np.testing.assert_array_equal(scan.angles, [0, 90])
     assert scan.source is not None
-    acquisition = scan.source.geometry_metadata["acquisition"]
+    acquisition = mapping(scan.source.geometry_metadata["acquisition"])
     assert acquisition["angles_path"] == "/entry/imaging_sum/smaract_zrot"
     assert acquisition["image_key_path"] == "/entry/instrument/EtherCAT/image_key"
     assert acquisition["angle_units_recorded"] == "" and acquisition["angle_units"] == "degree"
@@ -660,7 +685,7 @@ def test_an_nxtomo_entry_without_angles_takes_the_gda_command_for_the_same_frame
     scan = tj.load(path, detector=tiny_detector(nu=3))
     np.testing.assert_array_equal(scan.angles, [0, 90])
     assert scan.source is not None
-    acquisition = scan.source.geometry_metadata["acquisition"]
+    acquisition = mapping(scan.source.geometry_metadata["acquisition"])
     assert acquisition["angles_path"] == f"/entry/imaging/{command_name}"
     assert acquisition["nxtomo_angles"] == "not_recorded"
     assert acquisition["angle_units_recorded"] == "mm"
@@ -960,7 +985,7 @@ def test_nikon_calibrated_axis_and_closing_turn_are_physical_metadata(
     chosen = tj.load_frames(path, darks=0, grid=custom)
     assert chosen.geometry.grid == custom
     assert chosen.source is not None
-    assert chosen.source.geometry_metadata["nikon_xtekct"]["volume"]["OffsetX"] == 1
+    assert mapping(chosen.source.geometry_metadata["nikon_xtekct"])["volume"]["OffsetX"] == 1
 
 
 @pytest.mark.parametrize("suffix", [".nxs", ".tif"])
@@ -976,6 +1001,7 @@ def test_lazy_selections_compose_without_reading_storage(tmp_path, suffix):
         path, angles=angles, detector=tiny_detector(nu=9, nv=6), flats=1000, darks=0
     ).counts
     moved = path.rename(tmp_path / "unavailable")
+    assert isinstance(counts, FrameStack)
     selected = counts.frames_at(np.array([True, False, True, True, False]))
     selected = selected.window(slice(1, 6), slice(2, 9)).window(slice(1, 4), slice(1, 5))
     selected = selected.frames_at(slice(1, None))

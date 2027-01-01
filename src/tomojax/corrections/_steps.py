@@ -30,7 +30,7 @@ DOMAINS: tuple[Domain, ...] = ("counts", "transmission", "line integrals")
 
 
 @dataclass(frozen=True)
-class Step:
+class Step[F: Fit]:
     """A correction: the data it acts on, and what it does to a batch of it.
 
     Subclasses are frozen dataclasses of their settings with a ``domain`` and an
@@ -69,7 +69,7 @@ class Step:
             return self.apply_fit(batch, self.fit(batch))
         raise NotImplementedError
 
-    def fit(self, rows: jax.Array) -> Fit:
+    def fit(self, rows: jax.Array) -> F:
         """Find what a whole-row step needs to correct each view of a slab of rows.
 
         Parameters
@@ -91,7 +91,7 @@ class Step:
         """
         raise NotImplementedError
 
-    def apply_fit(self, batch: jax.Array, fit: Fit) -> jax.Array:
+    def apply_fit(self, batch: jax.Array, fit: F) -> jax.Array:
         """Correct a batch of views of the rows that ``fit`` describes.
 
         Parameters

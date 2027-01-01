@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
+
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
 import jax.numpy as jnp
 import numpy as np
 
-from tomojax.core.cuda import launch_kernel
+from tomojax.core.cuda import Offset, launch_kernel
 
 _REVERSE = r"""
 // Planes z0..z0+depth-1 of a C-order (nz, ny, nx) array, axes reversed into (nx, ny, depth);
@@ -48,7 +52,13 @@ extern "C" __global__ void swap_axes(const float* input,float* output,int nu,int
 """
 
 
-def swap_last_axes(source: Any, target: Any, shape: tuple[int, int, int], *, stream: int) -> None:
+def swap_last_axes(
+    source: CallbackBuffer | Offset,
+    target: CallbackBuffer | Offset,
+    shape: tuple[int, int, int],
+    *,
+    stream: int,
+) -> None:
     """Launch the transpose of each (rows, columns) matrix of a C-order (n, rows, columns) array."""
     n, rows, columns = shape
     launch_kernel(
@@ -62,7 +72,13 @@ def swap_last_axes(source: Any, target: Any, shape: tuple[int, int, int], *, str
 
 
 def reverse_axes(
-    source: Any, target: Any, shape: tuple[int, int, int], *, stream: int, z0: int = 0, depth: int
+    source: CallbackBuffer | Offset,
+    target: CallbackBuffer | Offset,
+    shape: tuple[int, int, int],
+    *,
+    stream: int,
+    z0: int = 0,
+    depth: int,
 ) -> None:
     """Launch the permutation of ``depth`` planes from ``z0`` of a C-order ``shape`` array."""
     nz, ny, nx = shape
@@ -93,7 +109,7 @@ def transpose_volume(volume: jax.Array) -> jax.Array:
     volume = jnp.asarray(volume, jnp.float32)
     nz, ny, nx = volume.shape
 
-    def launch(context: Any, out: Any, x: Any) -> None:
+    def launch(context: CallbackContext, out: CallbackBuffer, x: CallbackBuffer) -> None:
         reverse_axes(x, out, (nz, ny, nx), stream=context.stream, depth=nz)
 
     call = buffer_callback(

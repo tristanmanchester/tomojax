@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
     import jax
 
+    from tomojax._parameters import ReconMethod
     from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Geometry, Grid
 
@@ -54,7 +55,9 @@ class ProjectionRows:
         return data
 
 
-def check_measurements(projections: np.ndarray | jax.Array | ProjectionSource, method: str) -> None:
+def check_measurements(
+    projections: np.ndarray | jax.Array | ProjectionSource, method: ReconMethod
+) -> None:
     """Check measured line integrals on their own device or in bounded host blocks."""
     from tomojax.core.host_volume import check_rows
     from tomojax.errors import InvalidParameter
@@ -134,7 +137,7 @@ def iterative_outputs(
     data: np.ndarray | jax.Array | ProjectionSource,
     geometry: Geometry,
     grid: Grid,
-    method: str,
+    method: ReconMethod,
     out: np.ndarray | None,
     planes: range | None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import pairwise
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import ClassVar
 
 import jax
 import jax.numpy as jnp
@@ -25,6 +25,7 @@ from tomojax.geometry import (
     LaminographyGeometry,
     ParallelGeometry,
     RotationAxisGeometry,
+    ScanGeometry,
 )
 
 from ._records import Correction
@@ -33,9 +34,6 @@ from ._ring_parity import PairedViews, regularize
 from ._ring_reference_cuda import reference as cuda_reference
 from ._ring_turn import turn_response
 from ._steps import Domain, Step, bitonic_median
-
-if TYPE_CHECKING:
-    from tomojax.geometry import ScanGeometry
 
 WINDOWS = (30, 20, 14, 9, 6)
 
@@ -581,7 +579,7 @@ def mirror_axis(geometry: object) -> float | None:
 
 
 @dataclass(frozen=True)
-class Rings(Step):
+class Rings(Step[tuple[jax.Array, jax.Array]]):
     """Correct ring artifacts from each detector column's own response.
 
     A column whose gain or response the flat field does not describe reports
@@ -684,7 +682,7 @@ class Rings(Step):
 
     domain: ClassVar[Domain] = "line integrals"
     whole_rows: ClassVar[bool] = True
-    geometry: object = field(default=None, repr=False, compare=False)
+    geometry: ScanGeometry | None = field(default=None, repr=False, compare=False)
     views: int | None = field(default=512, kw_only=True, metadata={"unit": "view"})
     # what the geometry decides, compared and hashed so compiled kernels are not shared
     _axis: float | None = field(default=None, init=False, repr=False)
@@ -721,7 +719,7 @@ class Rings(Step):
         """
         if self.geometry is None:
             return self
-        return replace(self, geometry=views_of(cast("ScanGeometry", self.geometry), kept))
+        return replace(self, geometry=views_of(self.geometry, kept))
 
     @property
     def mirror_axis(self) -> float | None:

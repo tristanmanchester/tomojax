@@ -74,3 +74,6 @@ class FrameStack(ABC):
     @abstractmethod
     def _read(self, indices: np.ndarray, rows: slice, cols: slice) -> np.ndarray:
         """Read one requested batch; all resources are opened and closed here."""
+
+
+type FramePixels = np.ndarray | FrameStack

@@ -11,6 +11,8 @@ import numpy as np
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from typing_extensions import TypeIs
+
 
 class _FrameWindow(Protocol):
     def __getitem__(self, key: slice, /) -> np.ndarray: ...
@@ -49,7 +51,7 @@ class _BlockFrames(WindowedFrames, Protocol):
 
 # Dispatch by attribute with hasattr, which, unlike a runtime Protocol check, sees
 # attributes a proxy stack delegates through __getattr__.
-def windowed(data: object) -> TypeGuard[WindowedFrames]:
+def windowed(data: object) -> TypeIs[WindowedFrames]:
     """Whether ``data`` reads detector windows lazily rather than by indexing."""
     return hasattr(data, "window")
 

@@ -425,7 +425,7 @@ def test_recon_cli_executes_fbp_and_writes_volume_metadata(tmp_path: Path) -> No
         resolved = json.loads(file["entry/record"][()])["provenance"]["resolved_config"]
     assert resolved["method"] == "fbp"
     assert resolved["settings"] == {"scale": 0.5, "exterior": "zero"}
-    assert loaded.geometry_metadata["reconstruction_info"]["config"]["exterior"] == "zero"
+    assert mapping(loaded.geometry_metadata["reconstruction_info"])["config"]["exterior"] == "zero"
     settings = resolved["reconstruction"]["config"]
     assert (settings["filter"], settings["scale"]) == ("ramp", 0.5)
     assert resolved["reconstruction_grid"]["nx"] == 4
@@ -554,7 +554,7 @@ def test_recon_cli_applies_method_settings_from_config(tmp_path: Path) -> None:
     assert main([*args, "--config", str(config)]) == 0
 
     loaded = load_dataset(tmp_path / "out.nxs")
-    cfg = loaded.geometry_metadata["reconstruction_info"]["config"]
+    cfg = mapping(loaded.geometry_metadata["reconstruction_info"])["config"]
     assert (cfg["regularizer"], cfg["huber_delta"], cfg["iterations"]) == ("huber_tv", 0.05, 200)
     assert cfg["tv_weight"] == 0.01
 
@@ -672,7 +672,7 @@ def test_simulate_cli_saves_the_selected_phantom_and_artifacts(tmp_path: Path) -
     np.testing.assert_array_equal(sim.phantom, expected)
     assert sim.scan.projections.shape == (8, 2, 2)
     assert sim.scan.source is not None
-    metadata = sim.scan.source.geometry_metadata["simulation_info"]["simulation"]
+    metadata = mapping(sim.scan.source.geometry_metadata["simulation_info"])["simulation"]
     assert metadata["artifacts"]["zinger_count"] == 8
     assert sim.scan.poses is None
     assert sim.true_poses is not None and np.any(sim.true_poses)
@@ -941,7 +941,7 @@ def test_reconstruct_help_defaults_config_keys_and_boolean_overrides(
         )
         == 0
     )
-    info = load_dataset(tmp_path / "r.nxs").geometry_metadata["reconstruction_info"]
+    info = mapping(load_dataset(tmp_path / "r.nxs").geometry_metadata["reconstruction_info"])
     assert info["config"]["lower_bound"] is None
     assert not info["warm_start"]
 

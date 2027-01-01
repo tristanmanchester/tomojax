@@ -14,6 +14,7 @@ from tomojax.alignment._joint._background import sample_workspace
 from tomojax.alignment._joint._disturbance import disturbed_report
 from tomojax.alignment._joint._fit import FitSchedule, fit_poses, fit_schedule
 from tomojax.alignment._joint._parameters import parse_fit
+from tomojax.alignment._joint._report import AlignmentReport
 from tomojax.core.geometry.cone import cone_parts, segments_of
 from tomojax.core.projections import ProjectionSource
 from tomojax.geometry import ParallelGeometry
@@ -83,6 +84,7 @@ def cone_frames(geometry: ScanGeometry) -> np.ndarray | None:
 
 
 __all__ = [
+    "AlignmentReport",
     "CenterSelection",
     "FitSchedule",
     "FitSupport",

@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import msgspec
 import numpy as np
@@ -493,7 +493,7 @@ def plan_export(
                 name, f"{fmt.name} does not support {name}; choose from {choices}"
             )
     record = source.record
-    metadata = cast("Document", record(selection.bounds, binning) if callable(record) else record)
+    metadata = record(selection.bounds, binning) if not isinstance(record, dict) else record
     resume_request = _resume_request(
         selection, fmt, metadata, dtype, value_range, binning, compress
     )

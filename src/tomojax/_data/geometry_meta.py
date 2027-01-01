@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, is_dataclass, replace
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, runtime_checkable
 
 import numpy as np
 
@@ -20,7 +21,8 @@ from tomojax.core.geometry import (
 from tomojax.core.geometry.transforms import rot_x, rot_y, rot_z
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping
+    from typing import TypeGuard
 
     from tomojax.core.geometry import ConeSegments
     from tomojax.core.geometry.base import (
@@ -43,9 +45,18 @@ class LoadedGeometryMetaRequired(TypedDict):
     angles: Sequence[float] | np.ndarray
 
 
+class ConeSegmentMeta(TypedDict):
+    """Per-arrangement metadata of a segmented scan."""
+
+    views: int
+    detector: DetectorDict
+    cone_beam: dict[str, float]
+
+
 class LoadedGeometryMeta(LoadedGeometryMetaRequired, total=False):
     """Optional persisted geometry metadata fields."""
 
+    views: int
     grid: GridDict
     geometry_type: str
     tilt: float
@@ -57,11 +68,29 @@ class LoadedGeometryMeta(LoadedGeometryMetaRequired, total=False):
     align_params: np.ndarray
     align_gauge: dict[str, JsonValue]
     cone_beam: dict[str, float]
-    cone_segments: list[dict[str, object]]
+    cone_segments: list[ConeSegmentMeta]
     trajectory_lengths: Sequence[int]
 
 
 GridOverride = Grid | tuple[int, int, int] | list[int] | None
+
+
+def loaded_geometry(meta: Mapping[str, object]) -> LoadedGeometryMeta:
+    """Check the required geometry records at the public mapping boundary."""
+    payload = dict(meta)
+    if not _has_geometry(payload):
+        raise ValueError("Missing detector or angles in geometry metadata")
+    return payload
+
+
+def _has_geometry(data: Mapping[str, object]) -> TypeGuard[LoadedGeometryMeta]:
+    detector = data.get("detector")
+    angles = data.get("angles")
+    if not isinstance(detector, dict) or not isinstance(angles, Sequence | np.ndarray):
+        return False
+    if isinstance(angles, str | bytes):
+        return False
+    return "nu" in detector and "nv" in detector
 
 
 def _volume_shape_nxyz(volume_shape: Sequence[int] | None) -> tuple[int, int, int] | None:
@@ -85,6 +114,19 @@ def normalize_geometry_type(geometry_type: str | None) -> str:
     raise ValueError(
         f"Unsupported geometry_type {geometry_type!r}; expected 'parallel', 'lamino' or 'cone'"
     )
+
+
+@runtime_checkable
+class _WithBase(Protocol):
+    @property
+    def base(self) -> ScanGeometry: ...
+
+
+def physical_geometry(geometry: ScanGeometry) -> ScanGeometry:
+    """Follow pose wrappers to the physical geometry, leaving segments intact."""
+    while isinstance(geometry, _WithBase):
+        geometry = geometry.base
+    return geometry
 
 
 @dataclass
@@ -179,11 +221,11 @@ def _grid_from_meta(
             nz = int(detector.nv)
         stated = meta.get("voxel_size")
         if stated is not None:  # the file states the voxel; the shape follows the detector
-            vx, vy, vz = (float(v) for v in cast("Sequence[float]", stated))
+            vx, vy, vz = (float(v) for v in stated)
             return Grid(nx=nx, ny=ny, nz=nz, vx=vx, vy=vy, vz=vz)
         # A cone beam magnifies the axis plane: one voxel per detector pixel there.
         # Segmented scans sample at their most magnified arrangement.
-        segments = cast("list[dict[str, Any]]", meta.get("cone_segments") or [])
+        segments = meta.get("cone_segments") or []
         beams = [e.get("cone_beam") for e in segments] or [meta.get("cone_beam")]
         beams = [b for b in beams if isinstance(b, dict)]
         scale = 1.0
@@ -249,6 +291,9 @@ def _base_geometry(
         if not isinstance(beam_meta, dict):
             raise ValueError("Missing cone-beam distances: pass geometry=...")
         axis = meta.get("axis_unit_lab")
+        if axis is not None:
+            x, y, z = axis
+            axis = (float(x), float(y), float(z))
         return ConeGeometry(
             grid=grid,
             detector=detector,
@@ -256,11 +301,7 @@ def _base_geometry(
             beam=ConeBeam.from_dict(beam_meta),
             tilt=float(meta.get("tilt", 0.0)),
             tilt_about=str(meta.get("tilt_about", "x")),
-            axis_unit=(
-                None
-                if axis is None
-                else cast("tuple[float, float, float]", tuple(float(x) for x in axis))
-            ),
+            axis_unit=axis,
         )
     if meta.get("axis_unit_lab") is not None:
         axis = normalize_axis_unit(meta["axis_unit_lab"])
@@ -296,13 +337,17 @@ def _segments_from_meta(
     """A ``ConeSegments`` geometry from saved ``cone_segments`` metadata."""
     from tomojax.core.geometry.cone import ConeSegments
 
-    entries = cast("list[dict[str, Any]]", meta.get("cone_segments", []))
+    entries = meta.get("cone_segments", [])
     saved = _saved_poses(meta, len(angles), default_frame="detector") if apply_poses else None
     segments: list[ScanGeometry] = []
     start = 0
     for entry in entries:
         views = int(entry["views"])
-        piece = cast("LoadedGeometryMeta", {**entry, "geometry_type": "cone"})
+        piece: LoadedGeometryMeta = {
+            **entry,
+            "geometry_type": "cone",
+            "angles": angles[start : start + views],
+        }
         segment = _base_geometry(
             meta=piece,
             grid=grid,
@@ -478,10 +523,9 @@ def views_of(geometry: ScanGeometry, kept: np.ndarray) -> ScanGeometry:
         )
     if not is_dataclass(geometry) or isinstance(geometry, type):
         raise TypeError(f"cannot select views of a {type(geometry).__name__} geometry")
-    fields: dict[str, Any] = vars(geometry)  # a wrapper's base, or a geometry's own angles
-    if "base" in fields:
-        return replace(geometry, base=views_of(fields["base"], kept))
-    return replace(geometry, angles=np.asarray(fields["angles"])[kept])
+    if isinstance(geometry, _WithBase):
+        return replace(geometry, base=views_of(geometry.base, kept))
+    return replace(geometry, angles=np.asarray(geometry.angles)[kept])
 
 
 def describe(

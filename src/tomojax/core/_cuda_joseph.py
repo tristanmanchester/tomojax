@@ -30,8 +30,10 @@ from tomojax.core._joseph_cuda_kernels import RUN, THREADS, forward_kernel, gath
 from tomojax.core.backend_policy import cuda_backend
 
 if TYPE_CHECKING:
+    import cupy as cp
+
     from tomojax.core.cuda import Offset
-    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext, CuPyValue
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
     from tomojax.core.geometry.base import Detector, Grid
 
 # Keep tiny grids on the allocator-free path. Kernel loading and callback setup
@@ -77,7 +79,7 @@ class _XlaStream:
 
 
 @contextmanager
-def xla_stream(context: CallbackContext, buffer: CallbackBuffer) -> Generator[CuPyValue]:
+def xla_stream(context: CallbackContext, buffer: CallbackBuffer) -> Generator[cp.cuda.Stream]:
     """Make ``buffer``'s GPU current and XLA's stream for ``context`` CuPy's stream.
 
     A ``buffer_callback`` context names its stream but not its device; on several

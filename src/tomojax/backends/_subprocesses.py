@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 import shutil
 import subprocess
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, TypedDict, Unpack
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -23,8 +24,23 @@ def _normalize_command(cmd: Sequence[str]) -> list[str]:
     return args
 
 
+class _RunOptions(TypedDict, total=False):
+    check: bool
+    capture_output: bool
+    stdout: int | IO[bytes] | None
+    stderr: int | IO[bytes] | None
+    stdin: int | IO[bytes] | None
+    timeout: float | None
+    env: Mapping[str, str] | None
+    cwd: str | Path | None
+    text: bool
+    encoding: str | None
+    errors: str | None
+    input: str | bytes | None
+
+
 def run_resolved_command(
-    cmd: Sequence[str], **kwargs: Any
+    cmd: Sequence[str], **kwargs: Unpack[_RunOptions]
 ) -> subprocess.CompletedProcess[bytes | str]:
     """Run a resolved command with shell disabled."""
     normalized = _normalize_command(cmd)

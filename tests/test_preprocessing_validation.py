@@ -21,6 +21,9 @@ class _UnreadFrames:
     shape = (6, 4, 4)
     dtype = np.dtype(np.float32)
 
+    def __len__(self) -> int:
+        return self.shape[0]
+
     def __getitem__(self, key):
         raise AssertionError("invalid settings must fail before reading any counts")
 

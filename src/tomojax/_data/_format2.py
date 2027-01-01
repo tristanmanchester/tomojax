@@ -11,7 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import h5py
 from h5py._objects import phil
@@ -184,7 +184,7 @@ def nxdata(
 
 
 def saved_volume_grid(
-    scan_grid: Grid | Mapping[str, Any] | None, geometry_meta: Mapping[str, Any] | None
+    scan_grid: Grid | Mapping[str, object] | None, geometry_meta: Mapping[str, object] | None
 ) -> Grid | None:
     """Resolve the voxel grid of a saved reconstruction, phantom or working image.
 
@@ -208,7 +208,9 @@ def saved_volume_grid(
             raw = alignment.get("working_grid") or raw
     if isinstance(raw, Grid):
         return raw
-    return Grid.from_dict(raw) if raw else None
+    if raw and not isinstance(raw, Mapping):
+        raise TypeError("saved volume grid must be a mapping")
+    return Grid.from_dict(raw) if isinstance(raw, Mapping) and raw else None
 
 
 def spatial_axes(meta: NXTomoMetadata, shape: tuple[int, ...], unit: str) -> tuple[Axis, ...]:
@@ -221,7 +223,7 @@ def spatial_axes(meta: NXTomoMetadata, shape: tuple[int, ...], unit: str) -> tup
 
 
 def write_tables(
-    record: dict[str, Any],
+    record: dict[str, object],
     meta: NXTomoMetadata,
     sample: h5py.Group,
     det: h5py.Group,
@@ -229,6 +231,7 @@ def write_tables(
 ) -> None:
     """Replace inline tables with references to the numerical datasets."""
     tables = record["tables"]
+    assert isinstance(tables, dict)
     for key, value, group, name in (
         ("angles", meta.angles, sample, "rotation_angle"),
         ("image_key", meta.image_key, det, "image_key"),
@@ -397,7 +400,9 @@ def write_record(
             path,
         )
         if meta.streamed_corrections is not None:
-            record["geometry"]["meta"]["corrections"] = meta.streamed_corrections()
+            geometry = record["geometry"]
+            assert isinstance(geometry, dict)
+            geometry["meta"]["corrections"] = meta.streamed_corrections()
     if volume is not None:
         value_unit, domain = volume_values(volume.dtype, unit, geom)
         axes = spatial_axes(meta, tuple(volume.shape), unit)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -13,6 +14,7 @@ from tomojax.core.projections import ProjectionSource
 from ._fourier_grid import check_samples, gather_per_view_rows, sample_projection_rows
 
 if TYPE_CHECKING:
+    import cupy
     import jax
 
     from tomojax.core.cuda_types import CuPyValue
@@ -63,7 +65,7 @@ def prepare_projection_rows(
 
 
 @lru_cache(maxsize=4)
-def _row_kernel(*, per_view: bool = False, reorder: bool = False) -> CuPyValue:
+def _row_kernel(*, per_view: bool = False, reorder: bool = False) -> cupy.ElementwiseKernel:
     import cupy
 
     return cupy.ElementwiseKernel(
@@ -105,7 +107,7 @@ def interpolate_projection_rows(
     rows: ProjectionRows,
     source: CuPyValue,
     depth: int,
-    xp: CuPyValue,
+    xp: ModuleType,
     *,
     order: CuPyValue | None = None,
 ) -> tuple[CuPyValue, tuple[CuPyValue, ...]]:

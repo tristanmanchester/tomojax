@@ -5,13 +5,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 import importlib
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from tomojax.cli import _console
 from tomojax.cli.api import PRODUCT_COMMANDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Generator, Sequence
 
     from tomojax.cli._progress import ProgressParser
 
@@ -35,7 +35,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         hint = f"did you mean {close}?" if close else "tomojax --help lists the commands"
         _build_parser().fail(f"unknown command {command!r}", hint=hint)
     module = importlib.import_module(f"tomojax.cli.{_MODULES[command]}")
-    run_module = cast("Callable[[], int | None]", module.main)
+    run_module = module.main
     with _temporary_argv([f"tomojax {command}", *tail]):
         try:
             return int(run_module() or 0)

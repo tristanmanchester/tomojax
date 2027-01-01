@@ -132,7 +132,7 @@ def test_a_set_center_is_recorded_as_provided(tmp_path, capsys):
 
     detector = tj.Detector(10, 6, 1.0, 1.0)
     geometry = tj.ParallelGeometry(_GRID, detector, _ANGLES)
-    meta = {"detector_center_status": "not_recorded"}
+    meta: dict[str, object] = {"detector_center_status": "not_recorded"}
     record = ProjectionDataset(np.ones((8, 6, 10), np.float32), _ANGLES, geometry_metadata=meta)
     source = tj.Scan(np.ones((8, 6, 10), np.float32), geometry, source=record)
     centered = _centered(tmp_path, source, "--detector-center", "0.5", "0")

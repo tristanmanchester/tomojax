@@ -9,7 +9,7 @@ per subset; a zero start is neither stored nor projected.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import jax
 
     from tomojax.core.cone import ConeModel
+    from tomojax.core.cuda_types import SlabArray
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .sirt import SIRTConfig
@@ -167,21 +168,21 @@ class _HostSIRT:
         )  # fmt: skip
         self.zero = False
 
-    def source(self, k: int) -> tuple[Any, ...]:
+    def source(self, k: int) -> tuple[SlabArray, ...]:
         """Slab ``k`` of the point (and support) on the device; see :attr:`ConeProblem.keep`."""
         if self.zero:
             return (None, *self._support(k))
         point = self.point.get(*self.plan.planes(k), retain=not self.problem.keep)
         return (point, *self._support(k))
 
-    def _support(self, k: int) -> tuple[Any, ...]:
+    def _support(self, k: int) -> tuple[SlabArray, ...]:
         if self.support is None:
             return ()
         z0, z1 = self.plan.planes(k)
         mask = np.ascontiguousarray(self.support[z0:z1, :, :], np.float32)
         return (self.point.kernel(self.problem.engine.upload(mask)),)
 
-    def finish(self, batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
+    def finish(self, batch: Batch, first: int, stop: int, rows: tuple[SlabArray, ...]) -> None:
         """Rows become ``R (y - A x)`` with ``R = 1 / (A support)``; zero sums weigh zero."""
         xp, problem = self.xp, self.problem
         if self.support is None:
@@ -196,7 +197,9 @@ class _HostSIRT:
             self.energy += problem.engine.norm2(rows[0])
         rows[0][...] *= weights
 
-    def sink(self, k: int, accumulated: tuple[Any, ...], sources: tuple[Any, ...]) -> None:
+    def sink(
+        self, k: int, accumulated: tuple[SlabArray, ...], sources: tuple[SlabArray, ...]
+    ) -> None:
         """Update slab ``k`` in place, starting from the slab projected in this sweep."""
         xp, (z0, z1) = self.xp, self.plan.planes(k)
         if not sources:  # unkept slabs are fetched again

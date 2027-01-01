@@ -20,8 +20,13 @@ class ConstantViews:
         self.levels = np.linspace(400.0, 800.0, self.shape[0], dtype=np.float32)
         self.requests: list[int] = []
 
-    def __getitem__(self, views: slice) -> np.ndarray:
+    def __len__(self) -> int:
+        return self.shape[0]
+
+    def __getitem__(self, views: slice | int | np.ndarray) -> np.ndarray:
         levels = self.levels[views]
+        if np.isscalar(levels):
+            return np.full(self.shape[1:], levels, self.dtype)
         self.requests.append(len(levels))
         return np.broadcast_to(levels[:, None, None], (len(levels), *self.shape[1:]))
 

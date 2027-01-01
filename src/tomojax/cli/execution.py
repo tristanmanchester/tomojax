@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, fields, is_dataclass
 import secrets
 from time import time_ns
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Protocol
 
 import msgspec
 import numpy as np
@@ -23,12 +23,13 @@ from tomojax.wire.progress import INFO_BYTES, Event, Info
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from numpy.typing import ArrayLike
+    from numpy.typing import DTypeLike
 
-    from tomojax._typed_arrays import Device
+    from tomojax._typed_arrays import FrameReader
     from tomojax.core.fit_store import FitStore
     from tomojax.corrections.calibration import Calibration
     from tomojax.io.api import ExportPlan
+    from tomojax.progress import Control
 
 
 def new_reference(kind: str) -> str:
@@ -36,33 +37,25 @@ def new_reference(kind: str) -> str:
     return f"@{kind}-{secrets.token_hex(4)}"
 
 
-class Control(Protocol):
-    """Thread-safe job control, owned by the session and shared with the watch."""
-
-    @property
-    def state(self) -> Literal["running", "pause-requested", "paused"]:
-        """Report the last observed cooperative state while the job is active."""
-        ...
-
-    def pause(self) -> None:
-        """Request pause."""
-
-    def resume(self) -> None:
-        """Wake a paused job."""
-
-    def cancel(self) -> None:
-        """Cancel and wake the job."""
-
-    def boundary(self) -> None:
-        """Raise Canceled or block while paused, otherwise return."""
-
-
-class Readable(Protocol):
+class _Indexed(Protocol):
     """Disk and device arrays can supply a plane without loading the volume."""
 
-    def __getitem__(self, key: tuple[int | slice, ...], /) -> ArrayLike:
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """Dimensions in storage order."""
+        ...
+
+    @property
+    def dtype(self) -> np.dtype:
+        """Storage element type."""
+        ...
+
+    def __getitem__(self, key: slice | tuple[int | slice, ...], /) -> object:
         """Read only the indexed region."""
         ...
+
+
+type Readable = _Indexed | FrameReader
 
 
 @dataclass(frozen=True)
@@ -88,7 +81,7 @@ class Feature:
     inside: np.ndarray
     box: tuple[slice, ...]
     registration: Array
-    recipe: dict[str, Any]
+    recipe: dict[str, object]
     history: list[dict] = field(default_factory=list)
 
     @property
@@ -113,7 +106,7 @@ class Feature:
         whole[self.box] = self.inside
         return whole
 
-    def __array__(self, dtype: Any = None, copy: bool | None = None) -> np.ndarray:
+    def __array__(self, dtype: DTypeLike | None = None, copy: bool | None = None) -> np.ndarray:
         """The whole mask, for NumPy functions."""
         return self.mask if dtype is None else self.mask.astype(dtype)
 
@@ -199,7 +192,7 @@ class ExecutionContext:
     event: Callable[[Event], None]
     snapshot: Callable[[Snapshot], None]
     staging: Staging
-    namespace: dict[str, Any]
+    namespace: dict[str, object]
     measure: Callable[[int], None]
 
     def __init__[K: Member | Npy](
@@ -209,7 +202,7 @@ class ExecutionContext:
         event: Callable[[Event], None],
         snapshot: Callable[[Snapshot], None],
         staging: Staging,
-        namespace: dict[str, Any] | None = None,
+        namespace: dict[str, object] | None = None,
         measure: Callable[[int], None] = lambda _: None,
     ) -> None:
         object.__setattr__(self, "leases", MappingProxyType(dict(leases)))
@@ -301,8 +294,13 @@ def browse_plane(operation: Plane, context: ExecutionContext) -> Success:
     context.control.boundary()
     registered, dimension, fixed = plane_source(operation, context)
     array = registered.metadata
-    key = tuple(operation.index if i == dimension else slice(None) for i in range(3))
-    pixels = np.asarray(registered.data[key])
+    from tomojax.cli._browse import pixels as read_pixels
+
+    ranges = tuple(
+        range(operation.index, operation.index + 1) if i == dimension else range(n)
+        for i, n in enumerate(array.shape)
+    )
+    pixels = np.squeeze(read_pixels(registered.data, ranges), axis=dimension)
     stage = context.staging.array()
     with stage.path.open("wb") as stream:
         np.save(stream, pixels, allow_pickle=False)
@@ -399,7 +397,7 @@ def _config_value(value: object) -> object:
     if is_dataclass(value) and not isinstance(value, type):
         return {field.name: getattr(value, field.name) for field in fields(value)}
     if isinstance(value, jax.Device):
-        return device_id(cast("Device", value))
+        return device_id(value)
     return value
 
 

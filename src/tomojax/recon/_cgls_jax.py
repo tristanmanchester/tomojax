@@ -71,7 +71,7 @@ type _Verifying = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]
 
 
 def _normal_residual(
-    adjoint: Callable[..., jax.Array],
+    adjoint: Callable[[jax.Array, Callable[[jax.Array], jax.Array]], jax.Array],
     penalty_gradient: Callable[[jax.Array], jax.Array],
     data_term: DataTerm,
 ) -> Callable[[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]:
@@ -564,6 +564,7 @@ class _Options(TypedDict):
 
 
 def _cgls_program(
+    drive: Drive,
     poses: PoseStack,
     data: ProjectionStack | StreamKey,
     initial: Volume | None,
@@ -582,7 +583,6 @@ def _cgls_program(
     gradient_damping: jax.Array | None,
     data_term: DataTerm,
     split: ViewSplit | None,
-    drive: Drive,
     held: HeldViews | None = None,
 ) -> tuple[CGLSState, jax.Array, jax.Array, jax.Array]:
     options: _Options = {
@@ -741,6 +741,7 @@ def cgls(
     """
     cfg = config
     iterations, batch = cfg.iterations, cfg.views_per_batch
+    assert iterations is not None
     model, backend = resolve_geometry_projector(
         geometry, cfg.backend,
         detector=detector, det_grid=det_grid, context="cgls",

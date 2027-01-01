@@ -5,9 +5,11 @@ arrays remain on that device and use CuPy's current stream; callers own their
 lifetimes. Transpose scratch space is bounded by the chosen view batch size.
 """
 
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
+
+from tomojax.core.cuda_types import CuPyValue
 
 from ._axial_kernels import (
     aligned_axial,
@@ -70,7 +72,7 @@ class JosephCUDA:
             self.forward_kernel = forward_kernel(narrow=narrow, z_fast=z_fast)
             self.gather_kernel = gather_kernel(z_fast=z_fast)
 
-    def forward(self, volume: Any) -> Any:
+    def forward(self, volume: CuPyValue) -> CuPyValue:
         """Project a device volume; return (view, v, u) CuPy storage."""
         cp = self.cp
         volume = cp.ascontiguousarray(volume, dtype=cp.float32)
@@ -110,7 +112,7 @@ class JosephCUDA:
             )
         return out
 
-    def adjoint(self, images: Any) -> Any:
+    def adjoint(self, images: CuPyValue) -> CuPyValue:
         """Apply the exact transpose, using bounded per-batch detector scratch."""
         cp = self.cp
         out = cp.zeros(self.shape, cp.float32)
@@ -150,8 +152,8 @@ class JosephCUDA:
 
 
 def slab_forward(
-    volume: Any, coeff: Any, *, grid: Grid, detector: Detector, z0: int, mode: Sampling
-) -> Any:
+    volume: CuPyValue, coeff: CuPyValue, *, grid: Grid, detector: Detector, z0: int, mode: Sampling
+) -> CuPyValue:
     """Project locally stored z planes using unchanged global-coordinate weights."""
     import cupy as cp
 
@@ -188,7 +190,14 @@ def slab_forward(
 
 
 def slab_adjoint_into(
-    images: Any, coeff: Any, *, out: Any, grid: Grid, detector: Detector, z0: int, axial: bool
+    images: CuPyValue,
+    coeff: CuPyValue,
+    *,
+    out: CuPyValue,
+    grid: Grid,
+    detector: Detector,
+    z0: int,
+    axial: bool,
 ) -> None:
     """Add the matched transpose to a local z slab of ``out``."""
     import cupy as cp

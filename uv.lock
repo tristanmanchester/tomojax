@@ -3764,6 +3764,7 @@ dependencies = [
     { name = "rich-argparse" },
     { name = "scipy" },
     { name = "tifffile" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -3837,6 +3838,7 @@ requires-dist = [
     { name = "rich-argparse", specifier = ">=1.7,<2" },
     { name = "scipy", specifier = ">=1.16.1,<2" },
     { name = "tifffile", specifier = ">=2026.9.20" },
+    { name = "typing-extensions", specifier = ">=4.15" },
     { name = "xraylib", marker = "extra == 'spectra'", specifier = ">=4.1,<5" },
     { name = "zarr", marker = "extra == 'zarr'", specifier = ">=3.1,<4" },
 ]

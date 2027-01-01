@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from ._tv_metric import TVMetric
     from ._volume_storage import Model
     from .spdhg_tv import SPDHGConfig
+    from .types import Backend
 
 _SPDHGProjectChunk = Callable[[jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
 _SPDHGBackprojectChunk = Callable[[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
@@ -48,7 +49,7 @@ def make_spdhg_chunk_operators(
     poses: jnp.ndarray,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     *,
-    projector: tuple[Model, str],
+    projector: tuple[Model, Backend],
     views_per_batch: int,
 ) -> tuple[_SPDHGProjectChunk, _SPDHGBackprojectChunk]:
     """Slice full-scan coefficients along with poses, retaining each arrangement."""
@@ -68,7 +69,7 @@ def _block_row_column_bounds(
     *,
     grid: Grid,
     detector: Detector,
-    projector: tuple[Model, str],
+    projector: tuple[Model, Backend],
     views_per_batch: int,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     n = poses.shape[0]
@@ -112,7 +113,7 @@ def resolve_spdhg_step_sizes(
     poses: jnp.ndarray,
     config: SPDHGConfig,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
-    projector: tuple[Model, str],
+    projector: tuple[Model, Backend],
     *,
     metric: TVMetric,
 ) -> SPDHGStepSizes:

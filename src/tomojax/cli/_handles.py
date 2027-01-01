@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import partial
 import math
-from typing import Any
 
 import msgspec
 import numpy as np
@@ -52,7 +51,7 @@ def handle(item: Root, *, volume_storage: Storage | None = None) -> ex.NewHandle
     """Prepare registrations on the executor; binding only assigns the owner's id."""
     source = item if isinstance(item, tj.Scan | tj.Frames) else item.scan
     unit = unit_of(item if isinstance(item, tj.Reconstruction) else source)
-    pixels: dict[str, Any] = {}
+    pixels: dict[str, ex.Readable] = {}
     if source is not None:
         pixels["angles"] = np.asarray(source.geometry.angles)
         key = "counts" if isinstance(source, tj.Frames) else "projections"
@@ -75,7 +74,7 @@ def handle(item: Root, *, volume_storage: Storage | None = None) -> ex.NewHandle
                 source.flat_positions,
                 source.view_positions,
             )
-            if hasattr(v, "shape")
+            if v is not None and not isinstance(v, int | float)
         )
     nbytes = sum(
         math.prod(v.shape) * np.dtype(v.dtype).itemsize
@@ -104,7 +103,7 @@ def bind_result(
     volume: RegisteredMember | None,
     volume_storage: Storage | None,
     unit: str,
-    pixels: dict[str, Any],
+    pixels: dict[str, ex.Readable],
     method: str,
 ) -> ex.BoundHandle:
     members: dict[str, ex.HandleValue] = {"self": item}

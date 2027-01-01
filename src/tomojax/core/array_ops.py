@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, overload
 
 import numpy as np
 
@@ -22,7 +22,15 @@ def check_binning(factor: int, rows: int, cols: int) -> None:
         raise InvalidParameter("binning", f"binning {factor} leaves no complete detector block")
 
 
-def mean_detector_pixels[T: (np.ndarray, jax.Array)](data: T, factor: int) -> T:
+@overload
+def mean_detector_pixels(data: np.ndarray, factor: int) -> np.ndarray: ...
+
+
+@overload
+def mean_detector_pixels(data: jax.Array, factor: int) -> jax.Array: ...
+
+
+def mean_detector_pixels(data: np.ndarray | jax.Array, factor: int) -> np.ndarray | jax.Array:
     """Average full detector blocks in FP32, dropping incomplete edge blocks.
 
     ``data`` is ``(views, rows, columns)`` and ``factor`` is positive. The
@@ -53,6 +61,6 @@ def mean_detector_pixels[T: (np.ndarray, jax.Array)](data: T, factor: int) -> T:
             for row in range(1, factor):
                 result += sum_columns(row)
         result /= factor * factor
-        return cast("T", result)
+        return result
     blocks = values[:, : rows * factor, : cols * factor].reshape(views, rows, factor, cols, factor)
-    return cast("T", blocks.mean(axis=(2, 4)))
+    return blocks.mean(axis=(2, 4))

@@ -16,6 +16,7 @@ from ._cgls_cuda import array_module, native_device, update_kernels
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    import cupy
     import jax
     from numpy.typing import NDArray
 
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
 
 @cache
-def _detector_means() -> CuPyValue:
+def _detector_means() -> cupy.ElementwiseKernel:
     # A contiguous NumPy float32 reduction accumulates eight lanes per leaf of
     # up to 128 elements. Changing this order changes the coarse CGLS directions.
     return array_module().ElementwiseKernel(
@@ -278,7 +279,7 @@ def axial_fit(
 
 
 @cache
-def _lift() -> CuPyValue:
+def _lift() -> cupy.ElementwiseKernel:
     cp = array_module()
     return cp.ElementwiseKernel(
         "float32 projected, raw float32 residual, raw float32 amplitude, "

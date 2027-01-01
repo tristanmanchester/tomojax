@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from tomojax.core.host_volume import HostStack
 
     from ._device_slabs import Landed
+    from .types import Backend
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -153,7 +154,7 @@ def _device_rows(projections: jax.Array, start: int, rows: int) -> jax.Array:
 
 
 def _stage_rows(
-    window: ProjectionRows, device: Device, views: int, backend: str
+    window: ProjectionRows, device: Device, views: int, backend: Backend
 ) -> ProjectionRows | jax.Array:
     """Stage a bounded axial window on ``device`` when it saves many CUDA host submissions.
 
@@ -370,7 +371,7 @@ def _axial_slabs(
     projections: np.ndarray | jax.Array | ProjectionSource,
     fbp_cfg: FBPConfig,
     output: HostStack,
-    backend: str,
+    backend: Backend,
     slices: int | None,
     views: int,
     *,
@@ -477,7 +478,7 @@ def _general_slabs(
     projections: np.ndarray | jax.Array | ProjectionSource,
     cfg: FBPConfig,
     output: HostStack,
-    backend: str,
+    backend: Backend,
     slices: int | None,
     views: int,
     *,

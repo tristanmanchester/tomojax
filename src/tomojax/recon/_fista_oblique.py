@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .types import BandReport, ReconstructionReport
+
 from dataclasses import dataclass, replace
 import math
 from typing import NamedTuple
@@ -269,7 +274,7 @@ _BAND_SCORES = ("effective_tv_weight", "resolved_tv_weight", "noise_score_rms", 
 
 
 class _Finished(NamedTuple):
-    diagnostics: dict[str, object]
+    diagnostics: ReconstructionReport
 
 
 def _fit_band(
@@ -284,7 +289,7 @@ def _fit_band(
     cfg: FISTAConfig,
     *,
     warm_start: bool,
-) -> tuple[np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, ReconstructionReport]:
     """Refine the local contrast using the coarse prediction along the rest of each ray."""
     nx, ny = local.nx, local.ny
     mx, my = orbit.lateral_margin(local, local.nz)
@@ -346,7 +351,7 @@ def _fit_band(
     info["resolved_tv_weight"] = float(metric.weight_over_contrast) / (
         float(nominal.weight_over_contrast) or 1
     )
-    return np.asarray(volume[selected, my : my + ny, mx : mx + nx]), dict(info)
+    return np.asarray(volume[selected, my : my + ny, mx : mx + nx]), {**info}
 
 
 def oblique_bands(
@@ -359,7 +364,7 @@ def oblique_bands(
     out: np.ndarray | None,
     *,
     warm_start: bool,
-) -> tuple[np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, ReconstructionReport]:
     """Refine the same overlapping native domains for a trial and a whole volume."""
     _ = validate_fista_config(cfg)
     requested = range(grid.nz) if planes is None else planes
@@ -372,11 +377,11 @@ def oblique_bands(
         orbit = Orbit.for_scan(geometry, grid, detector, exterior=cfg.exterior == "cylinder")
         reference = _reference(orbit, angles, data, cfg, grid)
         cal = _calibrate(orbit, angles, cfg, reference, grid, data)
-    records = []
+    records: list[BandReport] = []
     count = 0
     sections = orbit.sections(cfg, grid.nz, requested)
     loss = np.zeros(cfg.iterations)
-    info: dict[str, object] = {}
+    info: ReconstructionReport = {}
     with (
         progress.task(
             "reconstruct_axial_bands", "laminography FISTA bands", len(sections), "bands"
@@ -416,11 +421,13 @@ def oblique_bands(
                 previous = band.write(result, pixels, previous)
                 loss += history
                 steps = info["effective_iterations"]
-                assert isinstance(steps, int)
                 count = max(count, steps)
                 records.append(
-                    {k: info[k] for k in _BAND_SCORES}
-                    | {
+                    {
+                        "effective_tv_weight": info["effective_tv_weight"],
+                        "resolved_tv_weight": info["resolved_tv_weight"],
+                        "noise_score_rms": info["noise_score_rms"],
+                        "lipschitz": info["lipschitz"],
                         "effective_iterations": steps,
                         "termination": info["termination"],
                         "start": core.start,
@@ -446,7 +453,7 @@ def oblique_bands(
     return result, _summarize(info, records)
 
 
-def _summarize(info: dict[str, object], records: list[dict[str, object]]) -> dict[str, object]:
+def _summarize(info: ReconstructionReport, records: list[BandReport]) -> ReconstructionReport:
     """Report each fitted weight alongside a median across the returned bands."""
     stopped = all(r["termination"] != "iteration_limit" for r in records)
     for key in _BAND_SCORES:

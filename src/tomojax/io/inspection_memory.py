@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from ._inspection_types import MemoryEstimatesReport, ProjectionReport, WorkingSetEstimate
+    from .inspection_types import MemoryEstimatesReport, ProjectionReport, WorkingSetEstimate
 
 
 def memory_estimates(

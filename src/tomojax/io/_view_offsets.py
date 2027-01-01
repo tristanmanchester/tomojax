@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax._typed_arrays import object_mapping
 from tomojax.geometry import ConeBeam, Detector
 
 if TYPE_CHECKING:
@@ -59,7 +60,10 @@ class ViewOffsets:
         from ._datasets import replace_dataset
 
         meta = dict(record.geometry_metadata)
-        meta["vendor_corrections"] = {**meta["vendor_corrections"], "applied": applied}
+        meta["vendor_corrections"] = {
+            **object_mapping(meta["vendor_corrections"]),
+            "applied": applied,
+        }
         if detector is None:
             detector = record.detector
             if detector is not None and applied:
@@ -111,7 +115,9 @@ class ViewOffsets:
         )
 
 
-def _cone_segments(arrangements: NDArray[np.float64], detector: Detector) -> list[dict[str, Any]]:
+def _cone_segments(
+    arrangements: NDArray[np.float64], detector: Detector
+) -> list[dict[str, object]]:
     """One entry per run of identical (source, detector distance, u, v) arrangements."""
     boundaries = np.r_[0, np.flatnonzero(np.any(np.diff(arrangements, axis=0), axis=1)) + 1]
     stops = np.r_[boundaries[1:], len(arrangements)]

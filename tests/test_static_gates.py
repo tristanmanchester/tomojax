@@ -117,7 +117,14 @@ def test_solver_contracts_reject_mutations(tmp_path: Path) -> None:
         """from tomojax.recon._cgls_host import _Flags
 from tomojax.recon._cgls_jax import PoseStack, ProjectionStack, Volume, _laid_out
 from tomojax.recon.mlem import _Static
-from tomojax.recon.types import CGLSReport
+from tomojax.recon.types import CGLSReport, ReconstructionReport
+from tomojax.recon.api import method_config
+def invalid_config(report: ReconstructionReport) -> None:
+    method_config("cgls", iteratons=3)
+    method_config("sirt", backend="gpu")
+    report["slab_stoping"] = []
+    report["termination"] = "limit_reached"
+
 def bad(flags: _Flags, report: CGLSReport, poses: PoseStack, data: ProjectionStack, start: Volume) -> None:
     flags.verifed = True
     report["termination"] = "convergd"
@@ -136,6 +143,10 @@ def configure(settings: _Static) -> None:
         ("invalid-typed-dict-key", "effective_iters"),
         ("invalid-argument-type", "PoseStack"),
         ("invalid-typed-dict-key", "batchsize"),
+        ("unknown-argument", "iteratons"),
+        ("invalid-argument-type", "gpu"),
+        ("invalid-typed-dict-key", "slab_stoping"),
+        ("invalid-assignment", "limit_reached"),
     ):
         assert any(
             f"error[{error}]" in line and name in line for line in result.stdout.splitlines()

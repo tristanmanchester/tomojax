@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, is_dataclass, replace
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -19,6 +19,7 @@ from tomojax._data import views_of
 from tomojax._data.geometry_meta import describe
 from tomojax._parameters import AnnotationModule
 from tomojax._scan.diagnostics import AutomaticSelection, CenterDiagnostics
+from tomojax._scan.history import combined_corrections, cropped_record, cut
 from tomojax._typed_arrays import object_mapping
 from tomojax.core.array_ops import check_binning, mean_detector_pixels
 from tomojax.core.host_volume import selected_stack
@@ -37,6 +38,8 @@ if TYPE_CHECKING:
 
     import jax
 
+    from tomojax._scan.astra import AstraProjection, AstraVolume
+    from tomojax._scan.diagnostics import ScanFields
     import tomojax.corrections
     from tomojax.corrections import Correction
     from tomojax.geometry import ConeBeam, ConeSegments, Detector, ScanGeometry
@@ -378,8 +381,8 @@ class Scan:
     def from_astra(
         cls,
         projections: np.ndarray,
-        proj_geom: Mapping[str, Any],
-        vol_geom: Mapping[str, Any],
+        proj_geom: Mapping[str, object],
+        vol_geom: Mapping[str, object],
         *,
         name: str = "sample",
     ) -> Scan:
@@ -522,7 +525,7 @@ class Scan:
         corrections = (*self.corrections, cut("binned", binning=binning))
         return replace(self, projections=binned, geometry=geometry, corrections=corrections)
 
-    def to_astra(self) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+    def to_astra(self) -> tuple[np.ndarray, AstraProjection, AstraVolume]:
         """Export projections and cone-beam geometry for ASTRA.
 
         The inverse of :meth:`from_astra`, for cone-beam scans. Both libraries
@@ -631,7 +634,7 @@ def _calibration_parts(geometry: ScanGeometry) -> tuple[ScanGeometry, ...]:
     wrapped, start = [], 0
     for part in parts:
         stop = start + len(part.angles)
-        fields: dict[str, Any] = {"base": part}
+        fields: dict[str, object] = {"base": part}
         if isinstance(geometry, AugmentedGeometry):
             fields["align_params"] = np.asarray(geometry.align_params)[start:stop]
         wrapped.append(replace(geometry, **fields))
@@ -720,11 +723,13 @@ def projection_record(
     positions = _positions(scan)[first:stop].tolist()
     dataset.geometry_metadata.pop("view_positions", None)
     result = metadata_record(dataset.to_nxtomo_metadata())
-    result["tables"]["view_positions"] = {"values": positions, "unit": "frame"}
+    tables = result["tables"]
+    assert isinstance(tables, dict)
+    tables["view_positions"] = {"values": positions, "unit": "frame"}
     return result
 
 
-def source_of(scan: Scan) -> dict[str, Any]:
+def source_of(scan: Scan) -> dict[str, object]:
     """Identify the projections by path, shape, byte count and an optional hash.
 
     Hash the first, middle and last views as FP32 for materialized data.
@@ -770,7 +775,7 @@ def geometry_record(
     gauge = dict(source.align_gauge or {}) if source is not None else {}
     if poses is not None:
         gauge["pose_translation_frame"] = poses[1]
-    fields: dict[str, Any] = {
+    fields: ScanFields = {
         "projections": None,
         "angles": np.asarray(geometry.angles),
         "volume": None,
@@ -797,6 +802,7 @@ def scan_from_record(
     saved = record.geometry_metadata.get("corrections") or ()
     positions = record.geometry_metadata.get("view_positions")
     assert record.projections is not None  # tj.load refuses a file without them
+    assert isinstance(saved, list | tuple)
     return Scan(
         projections=record.projections,
         geometry=geometry if geometry is not None else geometry_of(record, apply_poses=apply_poses),
@@ -811,7 +817,9 @@ def _acquisition_origins(record: ProjectionDataset) -> list[dict[str, object]]:
     """Original acquisition metadata, in input order for a combined scan."""
     meta = record.geometry_metadata
     if "original_acquisitions" in meta:
-        return meta["original_acquisitions"]
+        originals = meta["original_acquisitions"]
+        assert isinstance(originals, list)
+        return originals
     original = {
         k: v
         for k, v in meta.items()
@@ -904,37 +912,6 @@ def _windowed_cone_detector(geometry: ConeGeometry, mapped: Detector) -> tuple[D
         ),
         replace(beam, source_to_detector=float(beam.source_to_detector + shift[1])),
     )
-
-
-def cut(name: str, **settings: Any) -> Correction:
-    """The record of a scan or its frames cut down: which views, which window, which binning."""
-    from tomojax.corrections import Correction  # imports JAX: only when needed
-
-    return Correction(name, settings)
-
-
-def cropped_record(rows: slice, cols: slice, detector: Detector) -> Correction:
-    """The record of a crop to detector ``rows`` and ``cols``, as [start, stop) pixel bounds."""
-    r, c = range(*rows.indices(detector.nv)), range(*cols.indices(detector.nu))
-    return cut("cropped", rows=[r.start, r.stop], cols=[c.start, c.stop])
-
-
-def combined_corrections(
-    histories: Sequence[tuple[Correction, ...]], views: list[int]
-) -> tuple[Correction, ...]:
-    """The corrections every scan shares; differing histories kept per input in order."""
-    first = histories[0]
-    if all(history == first for history in histories):
-        return first
-    from tomojax.corrections import Correction  # imports JAX: only when needed
-
-    shared = tuple(c for c in first if all(c in history for history in histories))
-    record = Correction(
-        "combine",
-        {"views": [*views]},
-        {"inputs": [[c.to_dict() for c in history] for history in histories]},
-    )
-    return (*shared, record)
 
 
 def grid_follows_detector(source: ProjectionDataset | None) -> bool:
@@ -1193,7 +1170,7 @@ def selected_scan(scan: Scan, kept: np.ndarray, projections: np.ndarray | Projec
     )
 
 
-def _view_fields(scan: Scan, kept: np.ndarray) -> dict[str, Any]:
+def _view_fields(scan: Scan, kept: np.ndarray) -> dict[str, object]:
     """The per-view fields of ``scan`` (geometry, positions, simulated truth) cut to ``kept``.
 
     Every way of keeping some views replaces these together with the projections.
@@ -1205,7 +1182,7 @@ def _view_fields(scan: Scan, kept: np.ndarray) -> dict[str, Any]:
     }
 
 
-def simulated_poses(source: ProjectionDataset | None) -> Any:
+def simulated_poses(source: ProjectionDataset | None) -> object:
     """The per-view true poses a simulation recorded in ``source``, or None."""
     info = None if source is None else source.geometry_metadata.get("simulation_info")
     simulation = info.get("simulation") if isinstance(info, dict) else None
@@ -1219,6 +1196,7 @@ def _selected_truth(source: ProjectionDataset | None, kept: np.ndarray) -> Proje
     from tomojax.io.api import replace_dataset
 
     info = source.geometry_metadata["simulation_info"]
+    assert isinstance(info, dict)
     simulation = {**info["simulation"], "true_poses": np.asarray(rows)[kept].tolist()}
     metadata = {**source.geometry_metadata, "simulation_info": {**info, "simulation": simulation}}
     return replace_dataset(source, geometry_metadata=metadata)

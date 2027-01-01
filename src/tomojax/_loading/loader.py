@@ -17,12 +17,12 @@ import numbers
 import os
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, TypedDict, Unpack
+from typing import TYPE_CHECKING, Annotated, Unpack
 
 import numpy as np
 
 from tomojax import progress
-from tomojax._data import Hdf5Frames, calibration_issues, read_projections, views_of
+from tomojax._data import FrameStack, Hdf5Frames, calibration_issues, read_projections, views_of
 from tomojax._loading.frame_sources import (
     acquisition_parts,
     line_integral_frames,
@@ -37,14 +37,12 @@ from tomojax._parameters import (
     flat_weighting,
     geometry_name,
 )
+from tomojax._scan.history import combined_corrections, cropped_record, cut
 from tomojax._scan.model import (
     Scan,
     bind_step_geometry,
     binned_geometry,
     check_shape,
-    combined_corrections,
-    cropped_record,
-    cut,
     detector_window,
     frame_output_grid,
     rebuild,
@@ -52,6 +50,7 @@ from tomojax._scan.model import (
     scan_from_record,
     selected_scan,
 )
+from tomojax._typed_arrays import has_frame_selection, has_window
 from tomojax.core.cuda import open_devices
 from tomojax.core.host_volume import discard_failed_outputs
 from tomojax.core.input_files import InputFiles, current_inputs, reading
@@ -61,6 +60,9 @@ from tomojax.geometry import Detector, Grid, ScanGeometry
 from tomojax.io.projection_layout import ProjectionStorage, select_storage
 
 if TYPE_CHECKING:
+    from tomojax._data import FramePixels
+    from tomojax._loading.frame_sources import FrameOverrides, InputOptions
+    from tomojax._typed_arrays import FrameReader
     from tomojax.core.projections import ProjectionSource
     import tomojax.corrections
     from tomojax.corrections import Correction
@@ -68,16 +70,6 @@ if TYPE_CHECKING:
     from tomojax.io.projection_layout import ProjectionPixels, SelectedStorage
 else:
     tomojax = AnnotationModule("tomojax")
-
-if TYPE_CHECKING:
-
-    class _FrameOverrides(TypedDict, total=False):
-        detector: Detector | None
-        pixel_size: float | tuple[float, float] | None
-        grid: Grid | None
-        geometry: ScanGeometry | None
-        declared: DeclaredGeometry | None
-
 
 LOG = logging.getLogger(__name__)
 
@@ -205,7 +197,7 @@ def _split_geometry(
     return geometry, None
 
 
-def load_scan_with_declaration(path: str | PathLike[str], **options: Any) -> Scan:
+def load_scan_with_declaration(path: str | PathLike[str], **options: Unpack[InputOptions]) -> Scan:
     with reading(owner="result"), discard_failed_outputs() as outputs:
         item = load_native(path, **options)
         scan = _corrected_on_load(item, Path(path)) if isinstance(item, Frames) else item
@@ -244,7 +236,7 @@ def scan_in_result(path: Path, record: ProjectionDataset) -> Scan:
     return _corrected_on_load(item, path) if isinstance(item, Frames) else item.materialize()
 
 
-def load_native(path: str | PathLike[str], **options: Any) -> Scan | Frames:
+def load_native(path: str | PathLike[str], **options: Unpack[InputOptions]) -> Scan | Frames:
     """Open the selected measurements in their resolved domain."""
     file = Path(path)
     progress.check_canceled()
@@ -261,7 +253,7 @@ def load_native(path: str | PathLike[str], **options: Any) -> Scan | Frames:
 
 
 def projection_frames(
-    file: Path, *, require_raw: bool = False, **options: Any
+    file: Path, *, require_raw: bool = False, **options: Unpack[InputOptions]
 ) -> tuple[Frames, bool]:
     """Resolve the same scan as an eager load, keeping its detector storage lazy."""
     item = resolve_input(file, layout_only=True, require_raw=require_raw, **options)
@@ -273,7 +265,7 @@ def projection_frames(
 def check_geometry_options(
     angles_path: str | None,
     angles: Sequence[float] | np.ndarray | None,
-    overrides: _FrameOverrides,
+    overrides: FrameOverrides,
 ) -> None:
     """Check every supplied description of the same part of the geometry for agreement."""
     geometry = overrides.get("geometry")
@@ -312,7 +304,7 @@ def resolve_input(
     angles_path: str | None = None,
     angles: Sequence[float] | np.ndarray | None = None,
     apply_poses: bool = True,
-    **overrides: Unpack[_FrameOverrides],
+    **overrides: Unpack[FrameOverrides],
 ) -> Frames | _StoredScan:
     """Resolve the file selection, geometry and measurement domain for all consumers."""
     check_geometry_options(angles_path, angles, overrides)
@@ -355,7 +347,7 @@ def resolve_measurements(
     check_calibration: bool = True,
     angles: Sequence[float] | np.ndarray | None = None,
     apply_poses: bool = True,
-    **overrides: Unpack[_FrameOverrides],
+    **overrides: Unpack[FrameOverrides],
 ) -> Frames | _StoredScan:
     """Bind the requested geometry and calibration to the selected measurements."""
     center, overrides["declared"] = center_of(overrides.get("declared"))
@@ -383,7 +375,9 @@ def resolve_measurements(
             counts=selected.counts,
             geometry=resolved,
             flats=selected.flats,
-            darks=selected.darks,
+            darks=selected.darks
+            if not isinstance(selected.darks, int | float)
+            else np.broadcast_to(np.float32(selected.darks), (1, *selected.counts.shape[1:])),
             flat_positions=selected.flat_positions,
             white_level=selected.white_level,
             view_positions=selected.view_positions,
@@ -472,11 +466,11 @@ class Frames:
         if the geometry has no views.
     """
 
-    counts: Any
+    counts: FramePixels | FrameReader
     geometry: ScanGeometry
     _: KW_ONLY
-    flats: Any = None
-    darks: Any = None
+    flats: FramePixels | None = None
+    darks: FramePixels | None = None
     flat_positions: np.ndarray | None = None
     white_level: float | None = None
     view_positions: np.ndarray | None = None
@@ -633,8 +627,8 @@ class Frames:
         """
         window = detector_window(rows, cols, self.geometry.detector)
 
-        def crop(frames: Any) -> Any:
-            if frames is None or hasattr(frames, "window"):
+        def crop(frames: FrameReader | np.ndarray | None) -> FrameReader | np.ndarray | None:
+            if frames is None or has_window(frames):
                 return None if frames is None else frames.window(rows, cols)
             return np.asarray(frames)[:, rows, cols]
 
@@ -672,9 +666,7 @@ class Frames:
         """
         kept = view_indices(views, self.views)
         counts = self.counts
-        counts = (
-            counts.frames_at(kept) if hasattr(counts, "frames_at") else np.asarray(counts)[kept]
-        )
+        counts = counts.frames_at(kept) if has_frame_selection(counts) else counts[kept]
         return selected_frames(self, kept, counts)
 
 
@@ -693,11 +685,10 @@ def corrected_source(
     sources, selections, histories = [], [], []
     store = fit_store.current()
     for indices, part in acquisition_parts(frames):
-        branch = (
-            store.step(["acquisition_views", part.counts.frames])
-            if store and indices is not None
-            else store
-        )
+        branch = store
+        if store and indices is not None:
+            assert isinstance(part.counts, FrameStack)
+            branch = store.step(["acquisition_views", part.counts.frames])
         with fit_store.using(branch):
             source, kept, history = calibrated_source(
                 part, steps, epsilon, views_per_batch, binning, flat_weights
@@ -973,7 +964,9 @@ def load_frames(
     )
 
 
-def load_raw_frames_with_declaration(path: str | PathLike[str], **options: Any) -> Frames:
+def load_raw_frames_with_declaration(
+    path: str | PathLike[str], **options: Unpack[InputOptions]
+) -> Frames:
     open_devices()  # while the frames are read and corrected
     with (
         reading(owner="result"),
@@ -996,7 +989,9 @@ class _Calibration:
         """Resolve count-domain requests against the file's measurement record."""
         explicit = next((f.name for f in fields(self) if getattr(self, f.name) is not None), None)
         meta = storage.record.geometry_metadata
-        logged = any(step["name"] == "log" for step in meta.get("corrections", ()))
+        corrections = meta.get("corrections", ())
+        assert isinstance(corrections, tuple | list)
+        logged = any(step["name"] == "log" for step in corrections)
         if storage.domain == "line_integrals" or (
             storage.record.source_format != "tomojax"
             and (logged or meta.get("quantity") == "phase")
@@ -1020,7 +1015,7 @@ class _Calibration:
         """Replace the supplied fields and require the calibration the selected counts need."""
         flats, darks = self.flats, self.darks
         exposure_times, flat_exposure_times = self.exposure_times, self.flat_exposure_times
-        changes: dict[str, Any] = {}
+        changes: dict[str, object] = {}
         shape = tuple(int(n) for n in frames.counts.shape[1:])
         if isinstance(flats, numbers.Real):  # one level for every pixel: a white level
             changes |= {"flats": None, "flat_positions": None, "white_level": float(flats)}
@@ -1055,7 +1050,9 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}{'s' * (n != 1)}"
 
 
-def _frames_of(value: np.ndarray | float | str | PathLike[str], name: str, counts: Any) -> Any:
+def _frames_of(
+    value: np.ndarray | float | str | PathLike[str], name: str, counts: FramePixels | FrameReader
+) -> FramePixels:
     if isinstance(value, str | os.PathLike):
         from tomojax.io.api import read_calibration_frames
 
@@ -1075,7 +1072,7 @@ def stored_scan(
     *,
     angles: Sequence[float] | np.ndarray | None,
     apply_poses: bool,
-    **overrides: Unpack[_FrameOverrides],
+    **overrides: Unpack[FrameOverrides],
 ) -> Scan:
     """Resolve geometry on the saved view axis, then select the complete scan state."""
     record, sample = storage.record, storage.key == 0
@@ -1102,7 +1099,7 @@ def _sample_scan(
     raw: bool,
     apply_poses: bool,
     angles: Sequence[float] | np.ndarray | None,
-    **overrides: Unpack[_FrameOverrides],
+    **overrides: Unpack[FrameOverrides],
 ) -> tuple[Scan, ProjectionPixels]:
     """Select per-view records on the same axis as the pixels before resolving geometry."""
     record, stack, key = selected.record, selected.stack, selected.key
@@ -1131,7 +1128,7 @@ def _sample_scan(
         positions = meta.get("view_positions")
         if positions is None and selected.domain != "counts":
             positions = np.arange(frames) + 0.5
-        if positions is not None and len(positions) == frames:
+        if positions is not None and len(np.asarray(positions)) == frames:
             meta["view_positions"] = np.asarray(positions)[sample].tolist()
         metadata = record.to_nxtomo_metadata()
         metadata.image_key = None
@@ -1157,7 +1154,7 @@ def _calibration_frames(
 ) -> Frames:
     key = selected.key
 
-    def labeled(label: int) -> ProjectionPixels | None:
+    def labeled(label: int) -> FramePixels | None:
         mask = key == label
         if not mask.any():
             return None

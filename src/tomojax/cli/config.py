@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 import sys
 import tomllib
-from typing import TYPE_CHECKING, TypedDict, cast, overload
+from typing import TYPE_CHECKING, TypedDict, overload
 
 from tomojax._typed_arrays import object_list
 from tomojax.cli import _console
@@ -14,7 +14,7 @@ from tomojax.cli._options import config_settings, options
 from tomojax.cli._progress import ProgressParser
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
 
 ConfigValue = object
@@ -275,8 +275,10 @@ def _coerce_scalar(action: argparse.Action, value: ConfigValue) -> ConfigValue:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise TypeError(f"expected a number, got {type(value).__name__}")
         return float(value)
-    coercer = cast("Callable[[ConfigValue], ConfigValue]", action.type)
-    return coercer(value)
+    coercer = action.type
+    if not callable(coercer):
+        raise TypeError(f"unknown argument type {coercer!r}")
+    return coercer(str(value))
 
 
 def _validate_choices(
@@ -289,7 +291,7 @@ def _validate_choices(
     if action.choices is None:
         return
 
-    choices = cast("Iterable[ConfigValue]", action.choices)
+    choices = action.choices
     list_value = object_list(value)
     values = list_value if isinstance(value, list) else [value]
     invalid: list[ConfigValue] = [item for item in values if item not in choices]

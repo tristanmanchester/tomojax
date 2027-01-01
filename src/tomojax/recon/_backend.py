@@ -12,11 +12,12 @@ from tomojax.errors import HardwareUnavailable
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from tomojax._parameters import ProjectorBackend
     from tomojax._typed_arrays import Device
 
 
 def reconstruction_backend(
-    backend: str,
+    backend: ProjectorBackend,
     *,
     cone: bool,
     context: str,

@@ -55,7 +55,7 @@ from ._tv_ops import (
     validate_regularizer,
 )
 from ._volume_storage import Model, pack_volume, resident_model, restore_volume, volume_shape
-from .types import DataTerm, Regularizer, SPDHGReport
+from .types import Backend, DataTerm, Regularizer, SPDHGReport
 
 _SINGLE_BLOCK_UPDATES = 600
 
@@ -225,7 +225,7 @@ class _SPDHGRuntime:
     # None starts from zeros created inside the compiled solve.
     init_x: jnp.ndarray | None
     # (model, backend) of the batched operators.
-    projector: tuple[Model, str] = field(metadata={"static": True})
+    projector: tuple[Model, Backend] = field(metadata={"static": True})
     data_shape: tuple[int, int, int] = field(metadata={"static": True})
     weighted: bool = field(default=False, metadata={"static": True})
     # Host keys (measured views, duals, weights) when streaming.
@@ -320,7 +320,7 @@ def _batched_projector(
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     geometry: object,
     detector: Detector,
-) -> tuple[Model, str]:
+) -> tuple[Model, Backend]:
     """The batched operators and their volume layout."""
     model, backend = resolve_geometry_projector(
         geometry, config.backend, detector=detector, det_grid=det_grid, context="spdhg_tv"
@@ -382,7 +382,7 @@ def _spdhg_noise_rms(
     weights_key: jax.Array | None,
     support: jnp.ndarray | None,
     *,
-    projector: tuple[Model, str],
+    projector: tuple[Model, Backend],
     views_per_batch: int,
 ) -> jnp.ndarray:
     """A bounded noise transpose through the same weighted data operator."""
@@ -776,7 +776,7 @@ def _advance_spdhg(
 
 
 def _spdhg_program(
-    grid: Grid, detector: Detector, runtime: _SPDHGRuntime, *, drive: Drive
+    drive: Drive, grid: Grid, detector: Detector, runtime: _SPDHGRuntime
 ) -> tuple[jax.Array, jax.Array, tuple[jax.Array, ...], jax.Array]:
     cfg = runtime.config
     initial = _initial_spdhg_state(runtime, volume_shape(runtime.projector[0], grid))

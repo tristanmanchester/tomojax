@@ -166,6 +166,9 @@ def test_structure_in_one_region_does_not_transfer_a_beam_wide_decay(unlit_margi
             frames.geometry.angles,
         )
         padding = ((0, 0), (0, 0), (0, unlit_margin))
+        assert isinstance(frames.counts, np.ndarray)
+        assert isinstance(frames.flats, np.ndarray)
+        assert isinstance(frames.darks, np.ndarray)
         frames = tj.Frames(
             np.pad(frames.counts, padding, constant_values=DARK),
             geometry,

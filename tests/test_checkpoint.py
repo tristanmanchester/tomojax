@@ -400,12 +400,14 @@ def test_dense_fista_resumes_its_angular_quadrature(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("every_boundary")
+@pytest.mark.parametrize("after", [2, 4])
 @pytest.mark.parametrize(("method", "iterations"), [("sirt", 6), ("mlem", 6), ("sirt", None)])
 def test_independent_plane_slabs_resume_from_the_first_unfinished_slab(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     method: Literal["auto", "fbp", "fourier", "cgls", "fista", "spdhg", "sirt", "mlem"],
     iterations: int | None,
+    after: int,
 ) -> None:
     from tomojax.recon import _axial_slabs  # check-public-imports: allow-private
 
@@ -417,7 +419,7 @@ def test_independent_plane_slabs_resume_from_the_first_unfinished_slab(
     whole = tj.reconstruct(scan, method, iterations=iterations, checkpoint=path)
     assert whole.info["host_slabs"]
     with monkeypatch.context() as patched:
-        _terminate_after(patched, 2)
+        _terminate_after(patched, after)
         with pytest.raises(Canceled):
             tj.reconstruct(scan, method, iterations=iterations, checkpoint=path)
     if iterations is None:
@@ -425,7 +427,8 @@ def test_independent_plane_slabs_resume_from_the_first_unfinished_slab(
     saved = _terminate_after(monkeypatch, -1)
     resumed = tj.reconstruct(scan, method, iterations=iterations, checkpoint=path)
 
-    assert [key for key in saved if "/z" in key] == ["slabs-0/z8-12", "slabs-0/z12-16"]
+    assert [key for key in saved if "/z" in key] == ["slabs-0/z8-12", "slabs-0/z12-16"][after - 2 :]
+    assert resumed.info["effective_iterations"] == whole.info["effective_iterations"]
     np.testing.assert_array_equal(np.asarray(resumed.volume), np.asarray(whole.volume))
 
     if iterations is None:

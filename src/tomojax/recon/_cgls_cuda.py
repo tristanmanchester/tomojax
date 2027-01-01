@@ -37,6 +37,7 @@ from .cgls import CGLSConfig, resident_bytes
 if TYPE_CHECKING:
     from types import ModuleType
 
+    import cupy
     import jax
 
     from tomojax.core.cuda_types import CuPyValue
@@ -95,7 +96,7 @@ def array_module() -> ModuleType:
     return cp
 
 
-def native_device(cp: ModuleType) -> CuPyValue:
+def native_device(cp: ModuleType) -> cupy.cuda.Device:
     """CuPy device matching the active reconstruction placement."""
     if "jax" in sys.modules:
         import jax
@@ -193,7 +194,7 @@ def solve(
 
 
 @functools.cache
-def update_kernels(cp: CuPyValue) -> dict[str, CuPyValue]:
+def update_kernels(cp: ModuleType) -> dict[str, cupy.ElementwiseKernel]:
     """Fused updates and tests: no volume-sized temporaries beside the iterate.
 
     The solve's device memory is then the iterate, the direction and two
@@ -229,7 +230,7 @@ class _Held:
     """
 
     def __init__(
-        self, cp: CuPyValue, ops: JosephCUDA, data: np.ndarray | jax.Array, data_term: DataTerm
+        self, cp: ModuleType, ops: JosephCUDA, data: np.ndarray | jax.Array, data_term: DataTerm
     ) -> None:
         self.cp, self.ops, self.data_term = cp, ops, data_term
         self.data = cp.asarray(data, dtype=cp.float32)
@@ -263,12 +264,12 @@ class _Held:
         return self.margin > 0
 
 
-def _dot(cp: CuPyValue, u: CuPyValue, v: CuPyValue) -> CuPyValue:
+def _dot(cp: ModuleType, u: CuPyValue, v: CuPyValue) -> CuPyValue:
     """The inner product of two arrays as a device scalar, without a product array."""
     return cp.dot(u.ravel(), v.ravel())
 
 
-def _all(cp: CuPyValue, kernel: CuPyValue, *args: object) -> CuPyValue:
+def _all(cp: ModuleType, kernel: cupy.ElementwiseKernel, *args: object) -> CuPyValue:
     """Whether ``kernel``'s condition holds at every element, as a device boolean."""
     flag = cp.ones(1, cp.int32)
     kernel(*args, flag)
@@ -276,7 +277,7 @@ def _all(cp: CuPyValue, kernel: CuPyValue, *args: object) -> CuPyValue:
 
 
 def _initial(
-    cp: CuPyValue,
+    cp: ModuleType,
     ops: JosephCUDA,
     data: CuPyValue,
     x: CuPyValue,
@@ -326,7 +327,7 @@ class _Scalars(NamedTuple):
 
 
 def _resumed(
-    cp: CuPyValue, x: CuPyValue, saved: checkpoint.Saved, held: _Held | None
+    cp: ModuleType, x: CuPyValue, saved: checkpoint.Saved, held: _Held | None
 ) -> tuple[CuPyValue, CuPyValue, CuPyValue, CuPyValue, CuPyValue, _Scalars]:
     """The residual, gradient, its norm², direction, previous norm² and scalars ``saved`` kept.
 
@@ -341,7 +342,7 @@ def _resumed(
 
 
 def _iterate(
-    cp: CuPyValue,
+    cp: ModuleType,
     ops: JosephCUDA,
     data: CuPyValue,
     x: CuPyValue,
@@ -438,7 +439,7 @@ def _iterate(
 
 
 def _step(
-    cp: CuPyValue,
+    cp: ModuleType,
     ops: JosephCUDA,
     x: CuPyValue,
     direction: CuPyValue,
@@ -488,7 +489,7 @@ def _step(
 
 
 def _verify(
-    cp: CuPyValue,
+    cp: ModuleType,
     ops: JosephCUDA,
     data: CuPyValue,
     x: CuPyValue,

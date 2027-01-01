@@ -520,3 +520,23 @@ def test_wire_reconstruction_choices_match_dispatch():
     }
     for cls in types:
         assert type(method_config(cls.method)) is cls
+
+
+def test_solver_keyword_and_report_fields_match_implementations():
+    from dataclasses import fields
+    from typing import get_args
+
+    from tomojax.recon import types
+    from tomojax.recon.api import MethodConfig
+
+    configs = get_args(MethodConfig.__value__)
+    names = {field.name for config in configs for field in fields(config) if field.init}
+    assert set(types.MethodSettings.__annotations__) == names | {"nonnegative"}
+    for report in (
+        types.CGLSReport,
+        types.FISTAReport,
+        types.MLEMReport,
+        types.SIRTReport,
+        types.SPDHGReport,
+    ):
+        assert report.__annotations__.keys() <= types.ReconstructionReport.__annotations__.keys()

@@ -12,6 +12,7 @@ import msgspec
 import numpy as np
 
 from tomojax import progress
+from tomojax._typed_arrays import object_mapping
 from tomojax.core.files import replaced_when_complete
 from tomojax.core.host_volume import mapped_storage
 from tomojax.core.input_files import open_input_hdf5, reading
@@ -195,7 +196,9 @@ def save_mask(
                 vector.attrs["units"] = axis.unit
                 vectors[axis.name] = vector
                 table = f"mask_{axis.name}"
-                record["tables"][table] = {"path": vector.name, "unit": axis.unit}
+                tables = record["tables"]
+                assert isinstance(tables, dict)
+                tables[table] = {"path": vector.name, "unit": axis.unit}
                 description["coordinates"] = {"table": table}
         nxdata(group, mask, registration.axes, unit="1", domain="mask", coordinates=vectors)
         record.update(
@@ -208,7 +211,7 @@ def save_mask(
                     "fixed": msgspec.to_builtins(registration.fixed),
                 }
             },
-            feature={**record["feature"], "box": [[b.start, b.stop] for b in box]},
+            feature={**object_mapping(record["feature"]), "box": [[b.start, b.stop] for b in box]},
         )
         masks.attrs["default"] = encoded
         finish_record(file, entry, path, record, default="masks")

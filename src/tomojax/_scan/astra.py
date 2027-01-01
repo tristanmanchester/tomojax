@@ -17,11 +17,13 @@ per-view departures from the fitted orbit are editable pose corrections.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 import numpy as np
 
 from tomojax._data.cone_vectors import geometry_from_vectors
+from tomojax._typed_arrays import scalar_number
 from tomojax.geometry import (
     Detector,
     Grid,
@@ -30,12 +32,10 @@ from tomojax.geometry import (
 from tomojax.geometry.api import view_frames
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from tomojax.geometry import ScanGeometry
 
 
-def cone_vectors(proj_geom: Mapping[str, Any]) -> np.ndarray:
+def cone_vectors(proj_geom: Mapping[str, object]) -> np.ndarray:
     """ASTRA ``cone`` or ``cone_vec`` geometry as ``(views, 12)`` vectors."""
     kind = str(proj_geom["type"])
     if kind == "cone_vec":
@@ -44,10 +44,13 @@ def cone_vectors(proj_geom: Mapping[str, Any]) -> np.ndarray:
         raise ValueError(f"from_astra reads cone and cone_vec geometries, not {kind!r}")
     angles = np.asarray(proj_geom["ProjectionAngles"], np.float64)
     source, detector = (
-        float(proj_geom["DistanceOriginSource"]),
-        float(proj_geom["DistanceOriginDetector"]),
+        float(scalar_number(proj_geom["DistanceOriginSource"])),
+        float(scalar_number(proj_geom["DistanceOriginDetector"])),
     )
-    du, dv = float(proj_geom["DetectorSpacingX"]), float(proj_geom["DetectorSpacingY"])
+    du, dv = (
+        float(scalar_number(proj_geom["DetectorSpacingX"])),
+        float(scalar_number(proj_geom["DetectorSpacingY"])),
+    )
     s, c, zero = np.sin(angles), np.cos(angles), np.zeros_like(angles)
     return np.stack(
         [
@@ -60,10 +63,14 @@ def cone_vectors(proj_geom: Mapping[str, Any]) -> np.ndarray:
     )  # fmt: skip
 
 
-def grid_from_astra(vol_geom: Mapping[str, Any]) -> Grid:
+def grid_from_astra(vol_geom: Mapping[str, object]) -> Grid:
     """Read ASTRA window edges, which default to half the axis count either side of zero."""
-    nx, ny, nz = (int(vol_geom[k]) for k in ("GridColCount", "GridRowCount", "GridSliceCount"))
+    nx, ny, nz = (
+        int(scalar_number(vol_geom[k])) for k in ("GridColCount", "GridRowCount", "GridSliceCount")
+    )
     window = vol_geom.get("option", vol_geom)
+    if not isinstance(window, Mapping):
+        raise TypeError("ASTRA option must be a mapping")
     half = np.array([nx, ny, nz]) / 2
     low = np.array(
         [float(window.get(f"WindowMin{a}", -h)) for a, h in zip("XYZ", half, strict=True)]
@@ -77,7 +84,7 @@ def grid_from_astra(vol_geom: Mapping[str, Any]) -> Grid:
 
 
 def from_astra(
-    projections: np.ndarray, proj_geom: Mapping[str, Any], vol_geom: Mapping[str, Any]
+    projections: np.ndarray, proj_geom: Mapping[str, object], vol_geom: Mapping[str, object]
 ) -> tuple[np.ndarray, ScanGeometry]:
     """Projections ``(view, v, u)`` and each segment's circle and per-view poses.
 
@@ -86,7 +93,10 @@ def from_astra(
     changes.
     """
     vectors = cone_vectors(proj_geom)
-    rows, cols = int(proj_geom["DetectorRowCount"]), int(proj_geom["DetectorColCount"])
+    rows, cols = (
+        int(scalar_number(proj_geom["DetectorRowCount"])),
+        int(scalar_number(proj_geom["DetectorColCount"])),
+    )
     data = np.asarray(projections, np.float32)
     if data.shape != (rows, len(vectors), cols):
         raise ValueError(
@@ -98,11 +108,29 @@ def from_astra(
     return (data[:, :, ::-1] if reverse else data), geometry
 
 
+class AstraProjection(TypedDict):
+    """ASTRA cone vectors in detector storage order."""
+
+    type: Literal["cone_vec"]
+    DetectorRowCount: int
+    DetectorColCount: int
+    Vectors: np.ndarray
+
+
+class AstraVolume(TypedDict):
+    """ASTRA voxel counts and physical window edges."""
+
+    GridColCount: int
+    GridRowCount: int
+    GridSliceCount: int
+    option: dict[str, float]
+
+
 def to_astra(
     projections: np.ndarray, geometry: ScanGeometry, grid: Grid, detector: Detector
-) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+) -> tuple[np.ndarray, AstraProjection, AstraVolume]:
     """ASTRA ``(rows, views, columns)`` projections, ``cone_vec`` geometry and volume."""
-    proj_geom = {
+    proj_geom: AstraProjection = {
         "type": "cone_vec",
         "DetectorRowCount": int(detector.nv),
         "DetectorColCount": int(detector.nu),
@@ -114,7 +142,7 @@ def to_astra(
     high = low + spacing * np.array([grid.nx, grid.ny, grid.nz])
     window = {f"WindowMin{a}": float(lo) for a, lo in zip("XYZ", low, strict=True)}
     window |= {f"WindowMax{a}": float(hi) for a, hi in zip("XYZ", high, strict=True)}
-    vol_geom = {
+    vol_geom: AstraVolume = {
         "GridColCount": int(grid.nx),
         "GridRowCount": int(grid.ny),
         "GridSliceCount": int(grid.nz),

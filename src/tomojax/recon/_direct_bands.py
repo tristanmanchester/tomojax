@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     from tomojax.geometry import Detector, Grid, ScanGeometry
     from tomojax.recon.fbp import FBPConfig
 
+    from .types import ReconstructionReport
+
 type Samples = np.ndarray | jax.Array | ProjectionSource
 
 
@@ -62,7 +64,7 @@ def _solve(
     data: Samples,
     cfg: FBPConfig | FourierConfig,
     out: HostStack | None,
-) -> tuple[jax.Array | HostStack, dict[str, object]]:
+) -> tuple[jax.Array | HostStack, ReconstructionReport]:
     if cfg.method == "fbp":
         volume = host_fbp(geometry, grid, detector, data, cfg, out=out)
         return volume, {"config": cfg, "host_slabs": True}
@@ -137,7 +139,7 @@ def direct_volume(
     *,
     planes: range | None,
     devices: Sequence[Device] | None,
-) -> tuple[jax.Array | HostStack, dict[str, object]]:
+) -> tuple[jax.Array | HostStack, ReconstructionReport]:
     """Schedule disjoint bands for each worker and sample diagnostics over their native rows."""
     workers = direct_devices(cfg, devices)
     from tomojax.backends import device_free_memory_bytes
@@ -171,7 +173,7 @@ def direct_volume(
 
         volume = device_volume(geometry, grid, detector, data, cfg, out, workers, planes)
         _, rows, _, _ = _bands(geometry, grid, detector, planes, len(workers))
-        record: dict[str, object] = {
+        record: ReconstructionReport = {
             "host_slabs": True,
             "backend": "cupy",
             "truncation": truncation_record(geometry, detector, data, rows=rows),
@@ -217,7 +219,7 @@ def _scheduled_volume(
     out: HostStack | None,
     planes: range | None,
     workers: tuple[Device, ...],
-) -> tuple[jax.Array | HostStack, dict[str, object]]:
+) -> tuple[jax.Array | HostStack, ReconstructionReport]:
     """Fill independent slabs in output order and retain the acquisition's row coordinates."""
     count = max(1, len(workers))
     primary = workers[0] if workers else None
@@ -267,7 +269,7 @@ def _axial_fbp(
     output: HostStack,
     workers: tuple[Device, ...],
     rows: np.ndarray,
-) -> tuple[HostStack, dict[str, object]]:
+) -> tuple[HostStack, ReconstructionReport]:
     """Stream contiguous axial FBP planes from the measured rows they read, on every worker."""
     lo, hi = int(rows[0]), int(rows[-1]) + 1
     panel, pixels = detector, data
@@ -307,11 +309,11 @@ def _run_bands(
     rows: np.ndarray,
     *,
     axial: bool,
-) -> tuple[HostStack, dict[str, object]]:
+) -> tuple[HostStack, ReconstructionReport]:
     """Schedule disjoint detector or output bands and checkpoint completed groups."""
     count = max(1, len(workers))
 
-    def solve(index: int) -> dict[str, object]:
+    def solve(index: int) -> ReconstructionReport:
         z, stop, slab, lo, hi = bands[index]
         device = workers[index % count] if workers else None
         panel, pixels = detector, data
@@ -330,7 +332,7 @@ def _run_bands(
             _, info = _solve(geometry, slab, panel, pixels, config, output[z:stop])
         return info
 
-    info: dict[str, object] = {"host_slabs": True}
+    info: ReconstructionReport = {"host_slabs": True}
     parallel = len(workers) > 1 and len(bands) > 1
     with (
         progress.task("reconstruct", cfg.method, len(bands), "slabs")

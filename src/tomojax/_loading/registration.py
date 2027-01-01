@@ -23,13 +23,14 @@ from tomojax.wire.arrays import Array, Axis, Storage
 if TYPE_CHECKING:
     import jax
 
+    from tomojax._typed_arrays import FrameReader
     from tomojax.io import ProjectionDataset
 
 
 @dataclass(frozen=True)
 class RegisteredMember:
     name: str
-    pixels: np.ndarray | jax.Array | ProjectionSource
+    pixels: np.ndarray | jax.Array | ProjectionSource | FrameReader
     axes: tuple[Axis, ...]
     unit: str
     domain: str

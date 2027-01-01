@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import cache
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -15,6 +15,7 @@ import numpy as np
 from tomojax.core.cuda import broadcast_offset, launch_kernel
 
 if TYPE_CHECKING:
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
     from tomojax.core.geometry.base import Detector, Grid
 
 
@@ -83,10 +84,18 @@ def _run(
     views = coeff.shape[0]
     tiles = (detector.nu * detector.nv + 127) // 128
 
-    def launch(context: Any, outputs: Any, cf: Any, x: Any, y: Any, ds: Any, dx: Any) -> None:
+    def launch(
+        context: CallbackContext,
+        outputs: CallbackBuffer | tuple[CallbackBuffer, CallbackBuffer],
+        cf: CallbackBuffer,
+        x: CallbackBuffer,
+        y: CallbackBuffer,
+        ds: CallbackBuffer,
+        dx: CallbackBuffer,
+    ) -> None:
         # Unused pointer arguments alias existing inputs/outputs, not allocated
         # zero arrays. Compile-time mode flags ensure they are never read.
-        partials, residual = outputs if mode in (1, 3) else (outputs, outputs)
+        partials, residual = outputs if isinstance(outputs, tuple) else (outputs, outputs)
         batch_shape = tuple(partials.shape[:-3])
         batches = math.prod(batch_shape)
         if not batches:

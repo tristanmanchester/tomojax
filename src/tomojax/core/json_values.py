@@ -7,7 +7,7 @@ from dataclasses import asdict, is_dataclass
 import json
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -58,23 +58,23 @@ def normalize_json(
         "catch_to_dict_errors": catch_to_dict_errors,
     }
     scalar = _scalar_json(value)
-    if scalar is not _UNHANDLED:
-        return cast("JsonValue", scalar)
+    if not isinstance(scalar, _Unhandled):
+        return scalar
     plain = _plain_container(value, namespace=namespace)
     if plain is not _UNHANDLED:
         return normalize_json(plain, **options)
     if isinstance(value, Mapping):
-        items: Iterable[tuple[object, object]] = cast("Mapping[object, object]", value).items()
+        items: Iterable[tuple[object, object]] = value.items()
         if sort_mapping_keys:
             items = sorted(items, key=lambda item: str(item[0]))
         return {str(k): normalize_json(v, **options) for k, v in items}
     if isinstance(value, tuple | list | set | frozenset):
-        return [normalize_json(v, **options) for v in cast("Iterable[object]", value)]
+        return [normalize_json(v, **options) for v in value]
     leaf = _leaf_container(value, catch_to_dict_errors=catch_to_dict_errors)
     return str(value) if leaf is _UNHANDLED else normalize_json(leaf, **options)
 
 
-def _scalar_json(value: object) -> object:
+def _scalar_json(value: object) -> JsonValue | _Unhandled:
     """``value`` when JSON holds it as is, text for a path or a nonfinite float."""
     if value is None or isinstance(value, bool | int | str):
         return value
@@ -150,12 +150,12 @@ def read_json_object(path: Path) -> dict[str, JsonValue]:
     if not path.exists():
         raise FileNotFoundError(path)
     try:
-        data = cast("object", json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"invalid JSON in {path}: {exc.msg}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"expected JSON object in {path}")
-    return cast("dict[str, JsonValue]", data)
+    return data
 
 
 def _is_argparse_namespace(value: object) -> bool:
@@ -178,22 +178,21 @@ def _normalize_array(value: object) -> object:
     try:
         import numpy as np
     except ImportError:
-        np = None  # type: ignore[assignment]
-
-    if np is not None:
+        pass
+    else:
         if isinstance(value, np.generic):
             try:
-                return cast("object", value.item())
+                return value.item()
             except Exception as exc:
-                scalar = cast("object", value)
+                scalar = value
                 raise TypeError(
                     f"could not normalize NumPy scalar {type(scalar).__name__} to JSON"
                 ) from exc
         if isinstance(value, np.ndarray):
             try:
-                return cast("object", value.tolist())
+                return value.tolist()
             except Exception as exc:
-                shape = cast("object", value.shape)
+                shape = value.shape
                 raise TypeError(
                     f"could not normalize NumPy array with shape {shape} to JSON"
                 ) from exc
@@ -201,11 +200,11 @@ def _normalize_array(value: object) -> object:
     try:
         import jax
     except ImportError:
-        jax = None  # type: ignore[assignment]
+        return _UNHANDLED
 
-    if jax is not None and isinstance(value, jax.Array):
+    if isinstance(value, jax.Array):
         try:
-            return cast("object", value.tolist())
+            return value.tolist()
         except Exception as exc:
             raise TypeError(
                 f"could not normalize JAX array with shape {getattr(value, 'shape', None)} to JSON"

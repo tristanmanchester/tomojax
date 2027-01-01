@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 import msgspec
 
 from tomojax.cli.operations import ExecutionInput, Window
 from tomojax.cli.products import Output, Snapshot
 from tomojax.wire.arrays import Count, Hdf5, Id, Npy, Positive, Record
-from tomojax.wire.progress import Error, Event
+from tomojax.wire.progress import Error, Event, JsonObject
 
 INLINE_LIMIT = 8 << 20  # Leave space in the worker outbox for framing and queued replies.
 
@@ -203,7 +203,7 @@ class EventReply(Reply, tag="progress"):
 class Description(Record, tag="description"):
     """Parameter description document."""
 
-    parameters: dict[str, Any]
+    parameters: JsonObject
 
 
 class DeviceList(Record, tag="devices"):

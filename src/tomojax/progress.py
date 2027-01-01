@@ -16,7 +16,7 @@ import tempfile
 from threading import Condition, RLock
 from time import monotonic
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 import warnings
 
 import msgspec
@@ -857,12 +857,12 @@ def task(name: TaskName, label: str, total: int | None, unit: str) -> Generator[
         current_task.reset(token)
 
 
-def reports_iterations[F: Callable[..., Any]](default: int) -> Callable[[F], F]:
+def reports_iterations[**P, R](default: int) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Start an expert solver's task when it is called directly."""
 
-    def decorate(solve: F) -> F:
+    def decorate(solve: Callable[P, R]) -> Callable[P, R]:
         @wraps(solve)
-        def run(*args: Any, **kwargs: Any) -> Any:
+        def run(*args: P.args, **kwargs: P.kwargs) -> R:
             iterations = getattr(kwargs.get("config"), "iterations", default)
             with task(
                 "reconstruct",
@@ -872,7 +872,7 @@ def reports_iterations[F: Callable[..., Any]](default: int) -> Callable[[F], F]:
             ):
                 return solve(*args, **kwargs)
 
-        return cast("F", run)
+        return run
 
     return decorate
 

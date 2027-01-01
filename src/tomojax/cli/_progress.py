@@ -12,7 +12,7 @@ from pathlib import Path
 import signal
 import sys
 from types import FrameType
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, NoReturn
 import warnings
 
 import msgspec
@@ -27,9 +27,19 @@ from tomojax.wire.progress import Error, Result
 if TYPE_CHECKING:
     from collections.abc import Generator
     from contextlib import AbstractContextManager
-    from typing import TextIO
+    from typing import TextIO, TypedDict, Unpack
 
     from tomojax.cli._watch import WatchDirectory
+
+    class _ParserOptions(TypedDict, total=False):
+        prog: str
+        usage: str
+        description: str
+        epilog: str
+        formatter_class: type[argparse.HelpFormatter]
+        add_help: bool
+        allow_abbrev: bool
+
 
 _PACKAGE = Path(progress.__file__).resolve().parent
 
@@ -48,14 +58,14 @@ class ProgressParser(argparse.ArgumentParser):
 
     invocation: list[str] | None = None
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, **kwargs: Unpack[_ParserOptions]) -> None:
         from rich_argparse import RawDescriptionRichHelpFormatter
 
         kwargs["formatter_class"] = RawDescriptionRichHelpFormatter
         prog = kwargs.get("prog")
         if isinstance(prog, str) and "usage" not in kwargs:
             kwargs["usage"] = _console.usage_line(prog)
-        super().__init__(*args, **kwargs)
+        super().__init__(**kwargs)
         self._hint: str | None = None
         self._display: str | None = None
 

@@ -6,9 +6,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial, singledispatchmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import msgspec
+import numpy as np
 
 import tomojax as tj
 from tomojax import interactive, progress
@@ -20,6 +21,7 @@ from tomojax._loading.loader import (
 from tomojax._loading.registration import unit_of
 from tomojax._scan.model import combined_geometry, selected_rows
 from tomojax._scan.simulation import build_sim_config, simulate_config
+from tomojax._workflow.evaluation import alignment_options
 from tomojax._workflow.operations import (
     align_resolved,
     alignment_from_record,
@@ -52,7 +54,13 @@ from tomojax.cli._interactive import (
 from tomojax.cli._kept_fits import alignment_work, fit_prefix
 from tomojax.cli._options import check_destinations, checkpointed
 from tomojax.cli._plans import plan_product
-from tomojax.cli._raw_previews import NOT_OPTIONS, alignment_plan, fit_scan, reconstruction_plan
+from tomojax.cli._raw_previews import (
+    NOT_OPTIONS,
+    alignment_plan,
+    correction_steps,
+    fit_scan,
+    reconstruction_plan,
+)
 from tomojax.cli._result_record import (
     geometry_summary,
     native_record,
@@ -112,7 +120,7 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
         progress.runtime() as runtime,
         progress.watch(
             partial(report_event, context),
-            control=cast("progress.Control", context.control),
+            control=context.control,
             previews=isinstance(command, op.Run | op.Inspect) and command.previews,
         ),
     ):
@@ -204,7 +212,7 @@ class Admission:
     validating: bool
     runtime: progress.Runtime
     fits: fit_store.FitStore | None = None
-    details: dict[str, Any] = field(default_factory=dict)
+    details: dict[str, object] = field(default_factory=dict)
     facts: ex.BranchFacts = field(default_factory=ex.BranchFacts)
 
     @singledispatchmethod
@@ -343,6 +351,7 @@ class Admission:
         steps = arguments(
             operation, self.context, omit=("source", "split", "reference", "candidates")
         )["corrections"]
+        assert isinstance(steps, tuple)
         split = operation.split
         spec: SplitSettings
         if isinstance(split, op.Angular):
@@ -379,14 +388,15 @@ class Admission:
         for setting in operation.candidates:
             config = setting.config
             settings = arguments(setting, self.context, layout_only=True)
-            if isinstance(setting, op.AlignSettings):
+            if alignment_options(settings):
                 from tomojax._workflow.smooth_alignment import resolve_alignment
 
                 local_motion(settings)
                 resolve_alignment(train, **settings)
                 config = operation.reference.config
                 settings = reference(layout_only=True)
-            resolved = resolve_reconstruction(train, metadata_only=self.validating, **settings)
+            settings["metadata_only"] = self.validating
+            resolved = resolve_reconstruction(train, **settings)
             self.check_support(config, resolved.scan.grid, unit_of(train))
         self.details.update(
             split_fingerprint=domain[0].fingerprint,
@@ -399,7 +409,6 @@ class Admission:
             tuple(
                 score_candidate(
                     domain,
-                    setting.__struct_config__.tag,
                     arguments(setting, self.context),
                     msgspec.to_builtins(setting),
                     reference,
@@ -425,9 +434,8 @@ class Admission:
             operation.checkpoint if isinstance(operation, op.Reconstruct | op.Align) else None
         )
         check_checkpoint(checkpoint)
-        if not isinstance(operation, op.Align | op.AlignPreview):
-            options["metadata_only"] = layout_only
-        if isinstance(operation, op.Align | op.AlignPreview):
+        if alignment_options(options):
+            assert isinstance(operation, op.Align | op.AlignPreview)
             alignment = alignment_plan(scan, options)
 
             def apply_alignment() -> tj.Alignment:
@@ -441,6 +449,7 @@ class Admission:
             )
             work = alignment
         elif isinstance(operation, op.Slice):
+            options["metadata_only"] = layout_only
             if isinstance(operation, op.CenterSweep):
                 plans = interactive.resolve_sweep(
                     scan, operation.axis, operation.index, operation.centers, **options
@@ -454,6 +463,8 @@ class Admission:
             compute = partial(slice_product, operation, plans, self.context, registered=registered)
             work = plans[0]
         else:
+            assert isinstance(operation, op.Reconstruct)
+            options["metadata_only"] = layout_only
             work = reconstruction_plan(scan, operation, options)
             compute = self.reconstruct(operation, work)
         if isinstance(work, ResolvedReconstruction):
@@ -507,12 +518,14 @@ class Admission:
                 lo, hi, _ = rows.indices(detector.nv)
                 raise InvalidParameter("rows" if lo >= hi else "cols", str(err)) from err
             return partial(item.cropped, rows, cols)
+        assert isinstance(item, tj.Scan)
         if isinstance(operation, op.Bin):
             check_binning(operation.binning, detector.nv, detector.nu)
             return partial(item.binned, operation.binning)
         poses = arguments(operation, self.context, omit=("source",), layout_only=self.validating)[
             "poses"
         ]
+        assert poses is None or isinstance(poses, np.ndarray)
         try:
             posed = item.with_poses(poses)
         except ValueError as err:
@@ -586,10 +599,7 @@ class Admission:
             raw=None,
             layout_only=self.validating,
         )
-        settings = arguments(
-            operation, self.context, omit=("source", "rows", "paired", "reconstruct_slice", "view")
-        )
-        steps = settings.pop("corrections")
+        steps = correction_steps(operation, self.context)
         validated_views_per_batch(operation.views_per_batch)
         if (
             isinstance(operation, op.CorrectionPreview)
@@ -603,8 +613,6 @@ class Admission:
             check_scan_calibration(operation.epsilon, operation.flat_weights)
             check_binning(operation.binning, *item.projections.shape[1:])
             check_rows(operation.rows, item.projections.shape[1], operation.binning)
-            settings.pop("epsilon", None)
-            settings.pop("flat_weights", None)
             return partial(correction_product, operation, item, steps, self.context)
         if isinstance(item, tj.Scan):
             check_scan_steps(steps)
@@ -617,7 +625,14 @@ class Admission:
         if isinstance(operation, op.CorrectionPreview):
             check_rows(operation.rows, item.counts.shape[1], operation.binning)
             return partial(correction_product, operation, item, steps, self.context)
-        return partial(item.corrected, *steps, **settings)
+        return partial(
+            item.corrected,
+            *steps,
+            epsilon=operation.epsilon,
+            flat_weights=operation.flat_weights,
+            binning=operation.binning,
+            views_per_batch=operation.views_per_batch,
+        )
 
     @prepare.register
     def save(self, operation: op.Save) -> Work:

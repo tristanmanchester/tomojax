@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 import operator
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict, Unpack
+from typing import TYPE_CHECKING, ClassVar, Literal, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -213,7 +213,7 @@ def _segment(
     axial: bool,
     sensitivities: jax.Array | None = None,
     background: jax.Array | None = None,
-) -> Any:
+) -> tuple[jax.Array, jax.Array] | tuple[tuple[jax.Array, jax.Array], jax.Array, jax.Array | None]:
     initial, support = pack_volume(initial, model), pack_volume(support, model)
     sensitivity, correction = poisson_operators(
         poses,
@@ -288,6 +288,7 @@ def _segment(
 
 
 def _mlem_program(
+    drive: Drive,
     poses: jax.Array,
     data: jax.Array,
     initial: jax.Array | None,
@@ -299,7 +300,6 @@ def _mlem_program(
     *,
     sensitivities: jax.Array | None = None,
     background: jax.Array | None = None,
-    drive: Drive,
     **options: Unpack[_Static],
 ) -> tuple[jax.Array, jax.Array]:
     segment = partial(

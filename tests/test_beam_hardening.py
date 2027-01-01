@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.core import hardening
 from tomojax.corrections import BeamHardening, tube_spectrum
@@ -77,7 +78,7 @@ def test_nikon_records_unapplied_hardening_and_tube_settings(tmp_path, polynomia
     )
     scan = tj.load_frames(tmp_path / "part.xtekct", darks=0).corrected()
     assert scan.source is not None
-    assert scan.source.geometry_metadata["nikon_xtekct"]["parameters"]["Scale"] == "139"
+    assert mapping(scan.source.geometry_metadata["nikon_xtekct"])["parameters"]["Scale"] == "139"
     settings = scan.source.geometry_metadata["beam_hardening"]
     assert settings == {
         "vendor": "nikon", "scale": 139, "scaling": 1000, "preset": 2, "kv": 100.0,

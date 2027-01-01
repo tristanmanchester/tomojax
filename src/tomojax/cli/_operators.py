@@ -13,6 +13,7 @@ from tomojax.cli._arguments import arguments, scan_source
 from tomojax.cli._browse import operator_input
 from tomojax.cli._handles import stage_array
 from tomojax.core.array_grid import Grid
+from tomojax.core.projections import ProjectionSource
 from tomojax.core.registration import scan_axes
 from tomojax.errors import InvalidParameter
 from tomojax.wire.arrays import Array, Axis, Coordinates, Member
@@ -43,13 +44,18 @@ def project_work(
             read_grid=lambda _: np.asarray(scan.angles),
         )
     expected = layout.shape
-    if grid.nz == scan.detector.nv == 1 and data.ndim == 2:
+    if (
+        grid.nz == scan.detector.nv == 1
+        and not isinstance(data, ProjectionSource)
+        and data.ndim == 2
+    ):
         data = data[None, :, :] if forward else data[:, None, :]
     if tuple(data.shape) != expected:
         raise InvalidParameter(name, f"{name} shape {data.shape} does not match {expected}")
 
     def apply() -> p.Projections | p.Volume:
         if forward:
+            assert not isinstance(data, ProjectionSource)
             pixels = np.asarray(tj.project(scan.geometry, data, **options))
             view = Axis(
                 "view",

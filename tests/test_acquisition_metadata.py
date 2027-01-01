@@ -6,7 +6,7 @@ import h5py
 import numpy as np
 import pytest
 
-from tests._checks import required
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.io import load_dataset
 from tomojax.io.api import inspect_dataset, load_nxtomo, locate_frames, validate_nxtomo
@@ -352,7 +352,7 @@ def test_ambiguous_beamline_metadata_requires_an_explicit_path(tmp_path, name, m
     np.testing.assert_allclose(scan.projections[:, 0, 0], -np.log([0.5, 0.25]))
     if not matching:  # the record a caller names may outrun the frames: it covers all three
         assert frames.source is not None
-        records = frames.source.geometry_metadata["acquisition"]["frame_records"]
+        records = mapping(frames.source.geometry_metadata["acquisition"])["frame_records"]
         assert (
             records["data"] == 3 and records["image_key" if name == "image_key" else "angles"] == 4
         )

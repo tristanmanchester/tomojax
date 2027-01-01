@@ -9,7 +9,7 @@ from __future__ import annotations
 from importlib import import_module
 import sys
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from tomojax.recon.cgls import CGLSConfig, cgls
@@ -84,7 +84,7 @@ class _Facade(ModuleType):
         super().__setattr__(name, value)
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     source = _SOURCES.get(name)
     if source is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

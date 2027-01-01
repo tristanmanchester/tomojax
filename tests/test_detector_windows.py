@@ -132,6 +132,9 @@ def test_raw_frame_crop_moves_counts_flat_dark_and_geometry_together():
         view_positions=np.array([0.5, 1.5, 3.5, 4.5, 6.5, 7.5]),
     )
     actual = frames.cropped(slice(1, 8), slice(2, 10))
+    assert isinstance(frames.counts, np.ndarray)
+    assert isinstance(frames.flats, np.ndarray)
+    assert isinstance(frames.darks, np.ndarray)
     np.testing.assert_array_equal(actual.counts, frames.counts[:, 1:8, 2:10])
     np.testing.assert_array_equal(actual.flats, frames.flats[:, 1:8, 2:10])
     np.testing.assert_array_equal(actual.darks, frames.darks[:, 1:8, 2:10])

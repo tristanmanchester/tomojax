@@ -7,8 +7,11 @@ The solvers and their configuration classes are exported by
 from __future__ import annotations
 
 from dataclasses import fields, replace
+from functools import partial
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, assert_never, cast
+from typing import TYPE_CHECKING, assert_never
+
+import numpy as np
 
 from tomojax import recon
 from tomojax.core.projections import ProjectionSource
@@ -16,10 +19,14 @@ from tomojax.errors import InvalidParameter
 from tomojax.recon._fbp_storage import fdk_config
 
 if TYPE_CHECKING:
-    import jax.numpy as jnp
-    import numpy as np
+    from collections.abc import Mapping
+    from typing import Unpack
 
+    import jax.numpy as jnp
+
+    from tomojax._parameters import ReconMethod
     from tomojax._typed_arrays import Device
+    from tomojax.core import checkpoint
     from tomojax.core.host_volume import HostStack
     from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry, ScanGeometry
     from tomojax.recon._operators import Projector, backproject, project
@@ -33,6 +40,7 @@ if TYPE_CHECKING:
 
     from ._fista_axial import PreparedFista
     from .sirt import SIRTCall
+    from .types import MethodSettings, ReconstructionReport
 
 type MethodConfig = (
     recon.FBPConfig
@@ -63,7 +71,7 @@ _SOURCES = {
 }
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     source = _SOURCES.get(name)
     if source is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -77,11 +85,11 @@ def __dir__() -> list[str]:
 
 
 def method_config(
-    method: str,
+    method: ReconMethod,
     *,
     config: MethodConfig | None = None,
     warm_start: bool | None = None,
-    **settings: object,
+    **settings: Unpack[MethodSettings],
 ) -> MethodConfig:
     """Build a method configuration from defaults or named replacements.
 
@@ -127,6 +135,16 @@ def method_config(
     >>> method_config("cgls", iterations=20).iterations
     20
     """
+    return configured_method(method, config, warm_start, settings)
+
+
+def configured_method(
+    method: ReconMethod,
+    config: MethodConfig | None,
+    warm_start: bool | None,
+    settings: Mapping[str, object],
+) -> MethodConfig:
+    """Check a decoded settings mapping and construct the selected solver configuration."""
     name = _CONFIGS.get(method)
     if name is None:
         raise InvalidParameter(
@@ -140,6 +158,22 @@ def method_config(
             "config", f"method {method!r} takes a {kind.__name__}, not a {type(config).__name__}"
         )
     resolved_settings = dict(settings)
+    _apply_nonnegative(method, config, resolved_settings)
+    names = sorted(item.name for item in fields(kind) if item.init)
+    unknown = sorted(set(resolved_settings) - set(names))
+    if unknown:
+        raise InvalidParameter(
+            unknown[0],
+            f"method {method!r} does not take {', '.join(unknown)} "
+            f"({kind.__name__} has {', '.join(names)})",
+        )
+    base = kind() if config is None else config
+    return _replace_settings(base, resolved_settings) if resolved_settings else base
+
+
+def _apply_nonnegative(
+    method: ReconMethod, config: MethodConfig | None, resolved_settings: dict[str, object]
+) -> None:
     if "nonnegative" in resolved_settings:
         nonnegative = resolved_settings.pop("nonnegative")
         if method not in {"fista", "spdhg", "sirt"}:
@@ -156,21 +190,11 @@ def method_config(
         if nonnegative is not None:
             current = resolved_settings.get("lower_bound", getattr(config, "lower_bound", None))
             if nonnegative:
-                resolved_settings["lower_bound"] = (
-                    0.0 if current is None else max(cast("float", current), 0.0)
-                )
+                if current is not None and not isinstance(current, int | float | np.number):
+                    raise InvalidParameter("lower_bound", "expected a number")
+                resolved_settings["lower_bound"] = 0.0 if current is None else max(current, 0.0)
             elif "lower_bound" not in resolved_settings and current == 0.0:
                 resolved_settings["lower_bound"] = None
-    names = sorted(item.name for item in fields(kind) if item.init)
-    unknown = sorted(set(resolved_settings) - set(names))
-    if unknown:
-        raise InvalidParameter(
-            unknown[0],
-            f"method {method!r} does not take {', '.join(unknown)} "
-            f"({kind.__name__} has {', '.join(names)})",
-        )
-    base = kind() if config is None else config
-    return _replace_settings(base, resolved_settings) if resolved_settings else base
 
 
 def _replace_settings(base: MethodConfig, settings: dict[str, object]) -> MethodConfig:
@@ -183,7 +207,7 @@ def _replace_settings(base: MethodConfig, settings: dict[str, object]) -> Method
         raise type(err)(f"config.{err.path}", str(err)) from err
 
 
-def solver_name(method: str, geometry: Geometry) -> str:
+def solver_name(method: ReconMethod, geometry: Geometry) -> str:
     """Name the numerical solver implementing a public reconstruction method.
 
     Parameters
@@ -364,7 +388,7 @@ def _check_solver_inputs(
 
 
 def reconstruct_arrays(
-    method: str,
+    method: ReconMethod,
     geometry: ScanGeometry,
     grid: Grid,
     detector: Detector,
@@ -375,7 +399,7 @@ def reconstruct_arrays(
     out: HostStack | None = None,
     planes: range | None = None,
     devices: tuple[Device, ...] | None = None,
-) -> tuple[jnp.ndarray | HostStack, dict[str, object]]:
+) -> tuple[jnp.ndarray | HostStack, ReconstructionReport]:
     """Reconstruct projection arrays and return their solver record.
 
     ``config`` is the method's configuration (see :func:`method_config`).
@@ -565,7 +589,7 @@ def _solve_band(
     out: np.ndarray | None,
     prepared: PreparedFista | None,
     reported: slice | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, ReconstructionReport]:
     """Read, correct the exterior and solve one iterative domain."""
     from ._truncation import truncation_record
     from .planning import hold_measurements
@@ -625,6 +649,22 @@ def _solve_band(
         return volume, {**record, **totals, "truncation": {**truncation, **treatment._asdict()}}
 
 
+def _restore_slab(
+    config: SIRTConfig | MLEMConfig, finished: checkpoint.Slabs
+) -> ReconstructionReport:
+    import msgspec
+
+    from ._discrepancy import restored_sirt
+    from .types import MLEMReport
+
+    if not finished.reports:  # Older fixed-budget checkpoints saved only planes.
+        return {}
+    if config.method == "sirt":
+        return {**restored_sirt(finished)}
+    record = finished.reports[max(finished.reports)]
+    return {**msgspec.convert(record, type=MLEMReport)}
+
+
 def _iterative_result(
     geometry: ScanGeometry,
     grid: Grid,
@@ -638,21 +678,15 @@ def _iterative_result(
     warm_data: np.ndarray | jnp.ndarray | None = None,
     out: np.ndarray | None = None,
     prepared: PreparedFista | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, ReconstructionReport]:
     """Plan independent axial slabs before allocating a full warm initializer."""
-    match cfg.method:
-        case "sirt" | "mlem":
-            algebraic = cfg
-        case _:
-            algebraic = None
-    if algebraic is not None:
+    if isinstance(cfg, recon.SIRTConfig | recon.MLEMConfig):
+        algebraic = cfg
         from tomojax.recon._axial_slabs import axial_slabs, independent_planes
 
         if det_grid is None and independent_planes(geometry, grid, detector):
             support = algebraic.support
             if support is not None:
-                import numpy as np
-
                 if algebraic.method == "sirt":
                     from tomojax.core.validation import validate_volume
 
@@ -667,7 +701,9 @@ def _iterative_result(
 
                 sirt_call = SIRTCall()
                 if algebraic.iterations is None and algebraic.subsets == 1:
-                    summary = sirt_slab_report
+
+                    def summary(finished: checkpoint.Slabs) -> ReconstructionReport:
+                        return {**sirt_slab_report(finished)}
 
             def solve(
                 local: ParallelGeometry,
@@ -675,7 +711,7 @@ def _iterative_result(
                 _initial: jnp.ndarray | np.ndarray | None,
                 local_support: jnp.ndarray | np.ndarray | None,
                 section: slice,
-            ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+            ) -> tuple[jnp.ndarray | np.ndarray, ReconstructionReport]:
                 return _iterative_incore(
                     local, local.grid, local.detector, data,
                     replace(algebraic, support=local_support), None,
@@ -687,7 +723,8 @@ def _iterative_result(
             result = axial_slabs(
                 geometry, grid, detector, projections, initial=None, support=support,
                 config=algebraic,
-                solve=solve, summarize=summary, additive=background is not None,
+                solve=solve, restore=partial(_restore_slab, algebraic),
+                summarize=summary, additive=background is not None,
             )  # fmt: skip
             if result is not None:
                 volume, record = result
@@ -721,7 +758,7 @@ def _iterative_incore(
     prepared: PreparedFista | None = None,
     sirt_call: SIRTCall | None = None,
     out: np.ndarray | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, ReconstructionReport]:
     """Initialize and dispatch an iterative solve with its method's data model."""
     if cfg.method == "mlem":
         from .mlem import run_mlem
@@ -750,11 +787,14 @@ def _iterative_incore(
     match cfg.method:
         case "cgls":
             volume, record = recon.cgls(*args, init_x=start, config=cfg, det_grid=det_grid, out=out)
+            return volume, {"config": cfg, "warm_start": warm_start, **record}
         case "sirt":
             solve = recon.sirt if sirt_call is None else sirt_call.solve
             volume, record = solve(*args, init_x=start, config=cfg, det_grid=det_grid, out=out)
+            return volume, {"config": cfg, "warm_start": warm_start, **record}
         case "spdhg":
             volume, record = recon.spdhg(*args, init_x=start, config=cfg, det_grid=det_grid)
+            return volume, {"config": cfg, "warm_start": warm_start, **record}
         case "fista":
             from .fista_tv import calibrated_fista, fista_planes
 
@@ -775,9 +815,9 @@ def _iterative_incore(
                 volume, record = recon.fista(
                     *args, init_x=start, config=cfg, det_grid=det_grid, out=out
                 )
+            return volume, {"config": cfg, "warm_start": warm_start, **record}
         case _:
             assert_never(cfg.method)
-    return volume, {"config": cfg, "warm_start": warm_start, **record}
 
 
 def axial_fbp_plane(
@@ -810,8 +850,6 @@ def axial_fbp_plane(
     array or None
         Requested attenuation plane, or None when other rows can contribute.
     """
-    import numpy as np
-
     from tomojax.geometry import grid_volume_origin
 
     from ._axial_slabs import independent_planes
@@ -871,7 +909,6 @@ def predict_projections(
         Predicted line integrals in (view, v, u) order.
     """
     import jax.numpy as jnp
-    import numpy as np
 
     from tomojax.recon._fbp_storage import first_device
     from tomojax.recon._operators import matched_operators

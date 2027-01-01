@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping
+from typing import TYPE_CHECKING
+
+import msgspec
+
+from tomojax.io.inspection_types import LoadingReport
+
+if TYPE_CHECKING:
+    pass
+
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
 import hashlib
 import os
 from os import PathLike
 from pathlib import Path
-from typing import cast
 
 import h5py
 from h5py import h5o
@@ -105,16 +113,18 @@ def inspect(path: str | PathLike[str]) -> Inspection:
     from tomojax.io.inspection_memory import memory_estimates
 
     with progress.task("inspect", Path(path).name, None, ""):
-        report: Mapping[str, object]
+        report: Inspection
         if (record := inspect_export(Path(path))) is not None:
+            arrays = record["arrays"]
+            assert isinstance(arrays, dict)
             report = {
                 **_no_dataset(path),
                 "record": record,
-                "contents": record["arrays"],
+                "contents": arrays,
                 "checkpoint": None,
             }
         elif Path(path).is_dir() and (saved := describe(path)) is not None:
-            report = {**_no_dataset(path), "checkpoint": saved}
+            report = {**_no_dataset(path), "checkpoint": dict(saved)}
         else:
             dataset = inspect_dataset(Path(path))
             issues = validate_dataset(Path(path))["issues"]
@@ -123,38 +133,41 @@ def inspect(path: str | PathLike[str]) -> Inspection:
                 dataset["memory_estimates"] = memory_estimates(
                     [grid.nx, grid.ny, grid.nz], dataset["projection"]
                 )
-            checked: dict[str, object] = {
+            report = {
+                **dataset,
                 "loading": loading,
                 "checkpoint": None,
                 "valid": not issues,
                 "issues": issues,
             }
-            report = {**dataset, **checked}
-        return cast("Inspection", {"record": None, "contents": {}, **report, "schema_version": 2})
+        report.setdefault("record", None)
+        report.setdefault("contents", {})
+        report["schema_version"] = 2
+        return report
 
 
-def _no_dataset(path: str | PathLike[str]) -> dict[str, object]:
+def _no_dataset(path: str | PathLike[str]) -> Inspection:
     """The dataset sections of a report on a path that holds none (a checkpoint)."""
-    absent = {"found": False}
     return {
         "schema_version": 2,
         "input_path": str(path),
-        "projection": {**absent, "path": None, "shape": None, "dtype": None, "n_views": None},
-        "angles": {**absent, "path": None, "count": None, "units": None, "coverage": None},
-        "geometry": {**absent, "type": None, "meta_found": False, "meta_keys": []},
-        "detector_metadata": {**absent, "nu": None, "nv": None, "du": None, "dv": None},
+        "projection": {"found": False, "path": None, "shape": None, "dtype": None, "n_views": None},
+        "angles": {"found": False, "path": None, "count": None, "units": None, "coverage": None},
+        "geometry": {"found": False, "type": None, "meta_found": False, "meta_keys": []},
+        "detector_metadata": {"found": False, "nu": None, "nv": None, "du": None, "dv": None},
         "flats_darks": {"image_key_found": False, "flat_count": 0, "dark_count": 0},
         "corrections": [],
-        "alignment": {**absent, "params_found": False},
+        "alignment": {"found": False, "params_found": False},
         "memory_estimates": {"feasible": False, "modes": {}, "notes": "not a dataset"},
-        "volume": {**absent, "shape": None, "axes": None, "method": None},
+        "volume": {"found": False, "shape": None, "axes": None, "method": None},
         "loading": None,
+        "checkpoint": None,
         "valid": True,
         "issues": [],
     }
 
 
-def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
+def _loading(path: Path) -> tuple[LoadingReport, Grid | None]:
     """What :func:`tomojax.load` reads from ``path`` alone, or why it needs more.
 
     Calibration (flats and darks) is the dataset check's to report, in ``issues``.
@@ -187,19 +200,22 @@ def _loading(path: Path) -> tuple[dict[str, object], Grid | None]:
             )
             if near < 0:
                 coverage["central_gap_px"] = -2 * near
-    return {
-        **coverage,
-        **{
-            key: acquisition[key]
-            for key in ("geometry_files", "grid_source", "repeated_endpoints")
-            if key in acquisition
+    return msgspec.convert(
+        {
+            **coverage,
+            **{
+                key: acquisition[key]
+                for key in ("geometry_files", "grid_source", "repeated_endpoints")
+                if key in acquisition
+            },
+            "message": None,
+            "length_unit": recorded_length_unit(metadata),
+            "center": metadata.get("detector_center_status"),
+            "geometry": acquisition.get("geometry_status"),
+            "frame_records": acquisition.get("frame_records"),
         },
-        "message": None,
-        "length_unit": recorded_length_unit(metadata),
-        "center": metadata.get("detector_center_status"),
-        "geometry": acquisition.get("geometry_status"),
-        "frame_records": acquisition.get("frame_records"),
-    }, geometry.grid
+        type=LoadingReport,
+    ), geometry.grid
 
 
 def mapped_identity(pixels: object) -> tuple[int, ...] | None:
@@ -291,9 +307,16 @@ def export_source(
         _ = input_path(Path(storage.path), container=True)
 
     def read(region: tuple[slice, ...]) -> np.ndarray:
+        import jax
+
+        from tomojax.core.projections import ProjectionSource
+
         if isinstance(pixels, FrameStack | MatlabFrames):
             views, rows, cols = region
             return pixels.frames_at(views).window(rows, cols)[:]
+        if not isinstance(pixels, np.ndarray | jax.Array | ProjectionSource):
+            views, rows, cols = region
+            return pixels[views][:, rows, cols]
         data = np.asarray(pixels[region])
         if mapped is not None and isinstance(pixels, np.ndarray):
             # Read the live mapping, including private edits made after a rename.
@@ -331,7 +354,9 @@ def mask_export_source(
         for axis, (lo, hi) in zip(registration.axes, bounds, strict=True):
             if isinstance(axis.coordinates, Coordinates):
                 key = "angles" if axis.name == "view" else axis.name
-                record["tables"][key] = {
+                tables = record["tables"]
+                assert isinstance(tables, dict)
+                tables[key] = {
                     "values": coordinate(axis.coordinates.values)[lo:hi].tolist(),
                     "unit": axis.unit,
                 }

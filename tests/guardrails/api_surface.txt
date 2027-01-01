@@ -55,14 +55,14 @@ class tomojax.Detector(
         dv: 'float',
         center: 'Vec2' = <factory>,
     ) -> None
-    .from_dict(cls, data: 'Mapping[str, Any]') -> 'Detector'
+    .from_dict(cls, data: 'Mapping[str, object]') -> 'Detector'
     .to_dict(self) -> 'DetectorDict'
 class tomojax.Frames(
-        counts: 'Any',
+        counts: 'FramePixels | FrameReader',
         geometry: 'ScanGeometry',
         *,
-        flats: 'Any' = None,
-        darks: 'Any' = None,
+        flats: 'FramePixels | None' = None,
+        darks: 'FramePixels | None' = None,
         flat_positions: 'np.ndarray | None' = None,
         white_level: 'float | None' = None,
         view_positions: 'np.ndarray | None' = None,
@@ -98,7 +98,7 @@ class tomojax.Grid(
         vol_origin: 'Vec3 | None' = None,
         vol_center: 'Vec3 | None' = None,
     ) -> None
-    .from_dict(cls, data: 'Mapping[str, Any]') -> 'Grid'
+    .from_dict(cls, data: 'Mapping[str, object]') -> 'Grid'
     .from_shape(cls, *, shape: 'tuple[int, int, int]', spacing: 'Vec3') -> 'Grid'
     .resampled(self, *, shape: 'tuple[int, int, int]') -> 'Grid'
     .shape
@@ -171,8 +171,8 @@ class tomojax.Scan(
     .from_astra(
         cls,
         projections: 'np.ndarray',
-        proj_geom: 'Mapping[str, Any]',
-        vol_geom: 'Mapping[str, Any]',
+        proj_geom: 'Mapping[str, object]',
+        vol_geom: 'Mapping[str, object]',
         *,
         name: 'str' = 'sample',
     ) -> 'Scan'
@@ -180,7 +180,7 @@ class tomojax.Scan(
     .held(self) -> 'Scan'
     .poses
     .selected(self, views: 'slice | Sequence[int] | np.ndarray') -> 'Scan'
-    .to_astra(self) -> 'tuple[np.ndarray, dict[str, Any], dict[str, Any]]'
+    .to_astra(self) -> 'tuple[np.ndarray, AstraProjection, AstraVolume]'
     .with_poses(self, poses: 'np.ndarray | None') -> 'Scan'
 class tomojax.Simulation(scan: ForwardRef('Scan'), phantom: ForwardRef('np.ndarray'))
     .true_poses
@@ -358,7 +358,7 @@ class tomojax.geometry.Detector(
         dv: 'float',
         center: 'Vec2' = <factory>,
     ) -> None
-    .from_dict(cls, data: 'Mapping[str, Any]') -> 'Detector'
+    .from_dict(cls, data: 'Mapping[str, object]') -> 'Detector'
     .to_dict(self) -> 'DetectorDict'
 class tomojax.geometry.Geometry(*args, **kwargs)
     .pose_matrix(self, i: 'int') -> 'PoseMatrix'
@@ -373,7 +373,7 @@ class tomojax.geometry.Grid(
         vol_origin: 'Vec3 | None' = None,
         vol_center: 'Vec3 | None' = None,
     ) -> None
-    .from_dict(cls, data: 'Mapping[str, Any]') -> 'Grid'
+    .from_dict(cls, data: 'Mapping[str, object]') -> 'Grid'
     .from_shape(cls, *, shape: 'tuple[int, int, int]', spacing: 'Vec3') -> 'Grid'
     .resampled(self, *, shape: 'tuple[int, int, int]') -> 'Grid'
     .shape
@@ -540,8 +540,8 @@ def tomojax.interactive.center_sweep(
         centers: 'Sequence[float]',
         *,
         method: 'Method' = 'auto',
-        **options: 'Any',
-    ) -> 'Any'
+        **options: 'Unpack[PreviewOptions]',
+    ) -> 'np.ndarray | jax.Array'
 def tomojax.interactive.correction_preview(
         source: 'Frames | Scan',
         rows: 'tuple[int, int]',
@@ -558,15 +558,15 @@ def tomojax.interactive.reconstruct_slice(
         index: 'int',
         *,
         method: 'Method' = 'auto',
-        **options: 'Any',
-    ) -> 'Any'
+        **options: 'Unpack[PreviewOptions]',
+    ) -> 'np.ndarray | jax.Array'
 def tomojax.interactive.reconstruct_slices(
         scan: 'Scan',
         requests: 'Sequence[tuple[Axis, int]]',
         *,
         method: 'Method' = 'auto',
-        **options: 'Any',
-    ) -> 'list[Any]'
+        **options: 'Unpack[PreviewOptions]',
+    ) -> 'list[np.ndarray | jax.Array]'
 def tomojax.interactive.region_preview(scan: 'Scan') -> 'RegionOverlay'
 
 # tomojax.corrections
@@ -598,7 +598,7 @@ class tomojax.corrections.Correction(
         settings: 'dict[str, Json]' = <factory>,
         found: 'dict[str, Json]' = <factory>,
     ) -> None
-    .from_dict(cls, value: 'dict[str, Any]') -> 'Correction'
+    .from_dict(cls, value: 'dict[str, object]') -> 'Correction'
     .to_dict(self) -> 'dict[str, Json]'
 class tomojax.corrections.Paganin(
         delta_beta: 'float',
@@ -618,7 +618,7 @@ class tomojax.corrections.RejectViews(z: 'float' = 6.0) -> None
         views: 'np.ndarray',
     ) -> 'tuple[np.ndarray, dict[str, Json]]'
     .statistic(self, batch: 'jax.Array') -> 'jax.Array'
-class tomojax.corrections.Rings(geometry: 'object' = None, *, views: 'int | None' = 512) -> None
+class tomojax.corrections.Rings(geometry: 'ScanGeometry | None' = None, *, views: 'int | None' = 512) -> None
     .apply_fit(self, batch: 'jax.Array', fit: 'tuple[jax.Array, jax.Array]') -> 'jax.Array'
     .fit(self, rows: 'jax.Array') -> 'tuple[jax.Array, jax.Array]'
     .fit_settings(self) -> 'object'
@@ -627,8 +627,8 @@ class tomojax.corrections.Rings(geometry: 'object' = None, *, views: 'int | None
     .retained(self, kept: 'np.ndarray') -> 'Rings'
 class tomojax.corrections.Step() -> None
     .apply(self, batch: 'jax.Array') -> 'jax.Array'
-    .apply_fit(self, batch: 'jax.Array', fit: 'Fit') -> 'jax.Array'
-    .fit(self, rows: 'jax.Array') -> 'Fit'
+    .apply_fit(self, batch: 'jax.Array', fit: 'F') -> 'jax.Array'
+    .fit(self, rows: 'jax.Array') -> 'F'
     .fit_settings(self) -> 'object'
     .record(self) -> 'Correction'
     .retained(self, kept: 'np.ndarray') -> 'Step'
@@ -663,7 +663,7 @@ def tomojax.corrections.correct_frames(
         flat_weights: 'FlatWeighting' = 'views',
     ) -> 'Corrected'
 def tomojax.corrections.correct_projections(
-        projections: 'Any',
+        projections: 'np.ndarray | jax.Array | ProjectionSource',
         steps: 'Sequence[Step]',
         *,
         views_per_batch: 'int | None' = None,
@@ -844,7 +844,7 @@ def tomojax.recon.cgls_multires(
         init_x: 'jnp.ndarray | None' = None,
         config: 'CGLSConfig | None' = None,
         det_grid: 'tuple[jnp.ndarray, jnp.ndarray] | None' = None,
-    ) -> 'tuple[jnp.ndarray | np.ndarray, dict[str, object]]'
+    ) -> 'tuple[jnp.ndarray | np.ndarray, MultiresReport]'
 def tomojax.recon.fbp(
         geometry: tomojax.core.geometry.base.Geometry,
         grid: tomojax.core.geometry.base.Grid,
@@ -921,7 +921,7 @@ def tomojax.recon.sirt(
         config: 'SIRTConfig | None' = None,
         det_grid: 'tuple[jax.Array, jax.Array] | None' = None,
         out: 'np.ndarray | None' = None,
-    ) -> 'tuple[jax.Array | np.ndarray, dict[str, object]]'
+    ) -> 'tuple[jax.Array | np.ndarray, SIRTReport]'
 def tomojax.recon.spdhg(
         geometry: tomojax.core.geometry.base.Geometry,
         grid: tomojax.core.geometry.base.Grid,
@@ -943,7 +943,7 @@ class tomojax.io.ProjectionDataset(
         detector: 'Detector | None' = None,
         grid: 'Grid | None' = None,
         geometry_type: 'str' = 'parallel',
-        geometry_metadata: 'dict[str, Any]' = <factory>,
+        geometry_metadata: 'dict[str, object]' = <factory>,
         angle_offset: 'np.ndarray | None' = None,
         align_params: 'np.ndarray | None' = None,
         align_gauge: 'dict[str, JsonValue] | None' = None,
@@ -965,7 +965,7 @@ class tomojax.io.ProjectionDataset(
         *,
         source_path: 'PathLike | None' = None,
     ) -> 'ProjectionDataset'
-    .geometry_inputs(self) -> 'dict[str, Any]'
+    .geometry_inputs(self) -> 'dict[str, object]'
     .image_key
     .projection_domain
     .to_nxtomo_metadata(self) -> 'NXTomoMetadata'
@@ -973,7 +973,7 @@ class tomojax.io.ProjectionDataset(
     .with_parallel_detector(self) -> 'ProjectionDataset'
 class tomojax.io.ValidationReport
 def tomojax.io.build_geometry_from_dataset_metadata(
-        meta: 'Mapping[str, Any]',
+        meta: 'Mapping[str, object]',
         *,
         grid_override: 'Grid | tuple[int, int, int] | list[int] | None' = None,
         apply_poses: 'bool' = False,
@@ -987,7 +987,7 @@ def tomojax.io.load_tiff_stack(
         detector: 'Detector | None' = None,
         grid: 'Grid | None' = None,
         geometry_type: 'str' = 'parallel',
-        geometry_metadata: 'Mapping[str, Any] | None' = None,
+        geometry_metadata: 'Mapping[str, object] | None' = None,
     ) -> 'ProjectionDataset'
 def tomojax.io.save_dataset(path: 'PathLike', dataset: 'ProjectionDataset') -> 'None'
 def tomojax.io.validate_dataset(path: 'PathLike') -> 'ValidationReport'

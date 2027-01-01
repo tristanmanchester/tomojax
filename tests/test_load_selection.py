@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import required
 import tomojax as tj
 
 # check-public-imports: allow-private
@@ -288,8 +289,8 @@ def test_load_arguments_by_input_family(tmp_path, family):
         if raw:
             frames = tj.load_frames(path, **fields, **options)
             np.testing.assert_array_equal(frames.counts[:], counts)
-            np.testing.assert_array_equal(frames.flats[0], fields["flats"])
-            np.testing.assert_array_equal(frames.darks[0], 1)
+            np.testing.assert_array_equal(required(frames.flats)[0], fields["flats"])
+            np.testing.assert_array_equal(required(frames.darks)[0], 1)
             assert frames.exposure_times == 2 and frames.flat_exposure_times == 1
             geometries.append(frames.geometry)
         for geom in geometries:

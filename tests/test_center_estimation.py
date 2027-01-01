@@ -174,7 +174,7 @@ def test_recon_says_when_the_file_recorded_no_center(tmp_path, caplog):
     from tomojax.io import ProjectionDataset
 
     scan, _, _ = _scan()
-    meta = {"detector_center_status": "not_recorded"}
+    meta: dict[str, object] = {"detector_center_status": "not_recorded"}
     record = ProjectionDataset(scan.projections, scan.angles, geometry_metadata=meta)
     path, out = tmp_path / "scan.nxs", tmp_path / "recon.nxs"
     tj.save(path, replace(scan, source=record))

@@ -70,7 +70,8 @@ def _coefficient_vjp(
 class _ConeProjector(FirstOrderProjector):
     z_fast: bool
 
-    def expand(self, coeff: jax.Array, volume: jax.Array) -> jax.Array:
+    def expand(self, *operands: jax.Array) -> jax.Array:
+        coeff, volume = operands
         return forward_cuda(volume, coeff, self.grid, self.detector, z_fast=self.z_fast)
 
     def coefficient_jvp(

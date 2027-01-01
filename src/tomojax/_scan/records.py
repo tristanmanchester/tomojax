@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import fields, is_dataclass
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from tomojax._scan.model import (
     Alignment,
@@ -83,7 +83,7 @@ def result_dataset(
 
 def saved_info(info: dict[str, object]) -> dict[str, JsonValue]:
     """Convert result metadata to JSON, recording dataclass settings by field."""
-    return cast("dict[str, JsonValue]", json.loads(json.dumps(info, default=_json_value)))
+    return json.loads(json.dumps(info, default=_json_value))
 
 
 def _json_value(value: object) -> object:

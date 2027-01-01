@@ -13,6 +13,8 @@ from tomojax.core.geometry.base import grid_volume_origin
 from tomojax.core.geometry.cone import cone_parts
 from tomojax.core.robust import MAD_TO_SD
 
+from .types import CalibratedSweep, SIRTReport
+
 if TYPE_CHECKING:
     import jax
 
@@ -180,31 +182,36 @@ def sirt_stopping(
     }
 
 
-def sirt_slab_report(finished: checkpoint.Slabs) -> dict[str, object]:
+def restored_sirt(finished: checkpoint.Slabs) -> SIRTReport:
+    """Recover the last fixed-budget sweep after the final slab was saved."""
+    import msgspec
+
+    return msgspec.convert(finished.reports[max(finished.reports)], type=SIRTReport)
+
+
+def sirt_slab_report(finished: checkpoint.Slabs) -> SIRTReport:
     """Summarize independent solves using a voxel-depth-weighted RMS."""
-    blocks = sorted(finished.reports.items())
-    info: dict[str, object] = dict(blocks[0][1])
+    import msgspec
+
+    blocks = [
+        (bounds, msgspec.convert(report, type=CalibratedSweep))
+        for bounds, report in sorted(finished.reports.items())
+    ]
+    info: SIRTReport = {**blocks[0][1]}
     info["slab_stopping"] = [
         {"start": start, "stop": stop, **record} for (start, stop), record in blocks
     ]
     depth = sum(stop - start for (start, stop), _ in blocks)
-    counts = [
-        value for _, record in blocks if isinstance(value := record["effective_iterations"], int)
-    ]
-    info["effective_iterations"] = max(counts)
-    info["subset_updates"] = max(
-        value for _, record in blocks if isinstance(value := record.get("subset_updates"), int)
-    )
+    info["effective_iterations"] = max(record["effective_iterations"] for _, record in blocks)
+    info["subset_updates"] = max(record["subset_updates"] for _, record in blocks)
     info["early_stop"] = all(record["early_stop"] for _, record in blocks)
     if any(record["termination"] == "iteration_limit" for _, record in blocks):
         info["termination"] = "iteration_limit"
     for name in ("projection_error_rms", "measurement_noise_rms", "pre_update_residual_rms"):
-        if name not in info:
-            continue
         energy = 0.0
         for (start, stop), record in blocks:
             value = record[name]
-            if not isinstance(value, float):
+            if value is None:
                 info[name] = None
                 break
             energy += (stop - start) * value**2

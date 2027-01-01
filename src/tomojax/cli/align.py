@@ -51,7 +51,7 @@ class _Args(argparse.Namespace):
     force: bool
     progress: str
     fit: list[Fit] | None
-    method: str | None
+    method: AlignMethod | None
     motion: str | None
     iterations: int | None
     image_iterations: int | None

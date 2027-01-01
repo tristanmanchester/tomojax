@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict
 
+import msgspec
 import numpy as np
 
 from tomojax.core.geometry.base import Detector, DetectorDict, Grid, GridDict
@@ -53,17 +54,20 @@ type DatasetValue = (
 type LoadedDataset = dict[str, DatasetValue]
 
 
-def _json_object(data: Mapping[str, DatasetValue], key: str) -> JsonObject | None:
-    """A saved JSON-object field, checked as it leaves the generic loaded mapping."""
-    value = data.get(key)
-    if value is None:
-        return None
+def copied_object(value: object, key: str = "geometry_meta") -> JsonObject:
+    """Copy an external JSON object, preserving its extra acquisition fields."""
     if not isinstance(value, dict):
         raise TypeError(f"saved {key} must be a JSON object, not {type(value).__name__}")
-    return deepcopy(cast("JsonObject", value))
+    return deepcopy(value)
 
 
-def _source_record(value: DatasetValue | None) -> SourceInfo | None:
+def _json_object(data: Mapping[str, object], key: str) -> JsonObject | None:
+    """A saved JSON-object field, checked as it leaves the generic loaded mapping."""
+    value = data.get(key)
+    return None if value is None else copied_object(value, key)
+
+
+def _source_record(value: object) -> SourceInfo | None:
     if not isinstance(value, dict):
         return None
     fields: Mapping[str, object] = value
@@ -180,7 +184,7 @@ class NXTomoMetadata:
     source_probe: str | None = "x-ray"
 
     @classmethod
-    def from_dataset(cls, data: Mapping[str, DatasetValue]) -> NXTomoMetadata:
+    def from_dataset(cls, data: Mapping[str, object]) -> NXTomoMetadata:
         """Build metadata from a generic loaded dataset mapping.
 
         Parameters
@@ -206,16 +210,19 @@ class NXTomoMetadata:
                 source_probe = source_info.get("probe")
 
         geometry_type = data.get("geometry_type")
+        history = data.get("history") or []
+        if not isinstance(history, list):
+            raise TypeError("saved history must be a list")
         return cls(
-            history=deepcopy(cast("list[JsonObject]", data.get("history") or [])),
+            history=deepcopy(history),
             projection_domain=str(data["projection_domain"])
             if "projection_domain" in data
             else None,
             angles=_copy_array_metadata(data.get("angles")),
             image_key=_copy_array_metadata(data.get("image_key")),
-            grid=cast("GridDict | None", _json_object(data, "grid")),
+            grid=msgspec.convert(data.get("grid"), type=GridDict | None),
             # An incomplete saved detector stays a mapping: load_frames may complete it.
-            detector=cast("DetectorDict | None", _json_object(data, "detector")),
+            detector=msgspec.convert(data.get("detector"), type=_RecordedDetector | None),
             geometry_type="parallel" if geometry_type is None else str(geometry_type),
             geometry_meta=_json_object(data, "geometry_meta"),
             volume=_copy_array_metadata(data.get("volume")),
@@ -260,7 +267,7 @@ class LoadedNXTomo:
     file_record: dict | None = None
 
     @classmethod
-    def from_dataset(cls, data: Mapping[str, DatasetValue]) -> LoadedNXTomo:
+    def from_dataset(cls, data: Mapping[str, object]) -> LoadedNXTomo:
         """Build a loaded payload from a generic dataset mapping.
 
         Parameters

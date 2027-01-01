@@ -19,7 +19,7 @@ no projection-sized vector is retained. Absolute mode needs no additional sweep.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     import jax
     from numpy.typing import NDArray
 
-    from tomojax.core.cuda_types import CuPyValue
+    from tomojax.core.cuda_types import CuPyValue, SlabArray
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .cgls import CGLSConfig
@@ -328,7 +328,9 @@ class _HostCGLS:
             ViewStatistics(problem, self.views) if cfg.data_term == "per_view_contrast" else None
         )
 
-    def _block(self, k: int, center: Any, halo: Callable[[int], Any], *, below: bool) -> Any:
+    def _block(
+        self, k: int, center: SlabArray, halo: Callable[[int], SlabArray], *, below: bool
+    ) -> SlabArray:
         """Slab ``k`` with the next plane above (and, with ``below``, the one below)."""
         (z0, z1), nz = self.plan.planes(k), self.plan.grid.nz
         parts = [halo(z0 - 1)] if below and z0 > 0 else []
@@ -336,8 +338,8 @@ class _HostCGLS:
         return self.xp.concatenate(parts, axis=0)
 
     def smoothing(
-        self, k: int, center: Any, halo: Callable[[int], Any], *, absolute: bool = False
-    ) -> Any:
+        self, k: int, center: SlabArray, halo: Callable[[int], SlabArray], *, absolute: bool = False
+    ) -> SlabArray:
         """``gradient_damping^2 D^T D`` (or its absolute weights) on slab ``k``'s planes."""
         block = self._block(k, center, halo, below=True)
         if absolute:
@@ -348,7 +350,7 @@ class _HostCGLS:
         low = int(z0 > 0)
         return self.smooth2 * applied[low : low + z1 - z0, :, :]
 
-    def edges(self, k: int, center: Any, halo: Callable[[int], Any]) -> float:
+    def edges(self, k: int, center: SlabArray, halo: Callable[[int], SlabArray]) -> float:
         """``||D d||²`` over the edges from slab ``k``'s planes, the z edge above included."""
         grid, (z0, z1) = self.plan.grid, self.plan.planes(k)
         planes = center[: z1 - z0, :, :]
@@ -375,7 +377,7 @@ class _HostCGLS:
             )
             mean = self.statistics.mean - predicted
 
-        def finish(batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
+        def finish(batch: Batch, first: int, stop: int, rows: tuple[SlabArray, ...]) -> None:
             rows[0][...] = self.problem.measured(batch, first, stop) - rows[0]
             self.held.take(batch, first, stop, rows[0], residual=True)
             if mean is not None:
@@ -391,12 +393,14 @@ class _HostCGLS:
         plan, stats = self.plan, {"gamma": 0.0, "gap": 0.0}
         self.held.start()
 
-        def source(k: int) -> tuple[Any, ...]:
+        def source(k: int) -> tuple[SlabArray, ...]:
             if self.zero:
                 return ()
             return (self.X.get(*plan.planes(k), retain=not self.keep and self.penalized),)
 
-        def sink(k: int, accumulated: tuple[Any, ...], sources: tuple[Any, ...]) -> None:
+        def sink(
+            k: int, accumulated: tuple[SlabArray, ...], sources: tuple[SlabArray, ...]
+        ) -> None:
             z0, z1 = plan.planes(k)
             value = accumulated[0][: z1 - z0, :, :]
             if not self.zero and self.penalized:
@@ -424,12 +428,14 @@ class _HostCGLS:
         """Whether every voxel of G lies within the FP32 cancellation estimate of x."""
         plan, xp, within = self.plan, self.xp, [True]
 
-        def finish(batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
+        def finish(batch: Batch, first: int, stop: int, rows: tuple[SlabArray, ...]) -> None:
             rows[0][...] = xp.abs(self.problem.measured(batch, first, stop)) + xp.abs(rows[0])
             if mean is not None:
                 rows[0][...] += mean[batch.index, None, None]
 
-        def sink(k: int, accumulated: tuple[Any, ...], sources: tuple[Any, ...]) -> None:
+        def sink(
+            k: int, accumulated: tuple[SlabArray, ...], sources: tuple[SlabArray, ...]
+        ) -> None:
             z0, z1 = plan.planes(k)
             cancellation = accumulated[0][: z1 - z0, :, :]
             if self.penalized:
@@ -443,7 +449,7 @@ class _HostCGLS:
             cancellation *= np.float32(8 * _EPS)
             within[0] &= not bool(xp.any(xp.abs(self.G.view(z0, z1)) > cancellation))
 
-        def source(k: int) -> tuple[Any, ...]:
+        def source(k: int) -> tuple[SlabArray, ...]:
             return (self.X.get(*plan.planes(k), retain=not self.keep and self.penalized),)
 
         mean = None
@@ -469,7 +475,7 @@ class _HostCGLS:
         updated: set[int] = set()
         self.edge_energy = 0.0
 
-        def halo(z: int) -> Any:
+        def halo(z: int) -> SlabArray:
             # A plane of the new direction, whether or not its slab is updated yet.
             plane = self.D.view(z, z + 1)
             if z // plan.depth in updated:
@@ -480,7 +486,7 @@ class _HostCGLS:
             plane += self.G.view(z, z + 1)
             return plane
 
-        def source(k: int) -> tuple[Any, ...]:
+        def source(k: int) -> tuple[SlabArray, ...]:
             updated.add(k)
             z0, z1 = plan.planes(k)
             direction = self.G.view(z0, z1)
@@ -493,13 +499,15 @@ class _HostCGLS:
             stats["direction"] += self.total(direction)
             return (self.D.kernel(direction),)
 
-        def finish(batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
+        def finish(batch: Batch, first: int, stop: int, rows: tuple[SlabArray, ...]) -> None:
             self.held.take(batch, first, stop, rows[0], residual=False)
             if mean is not None:
                 rows[0][...] -= mean[batch.index, None, None]
             stats["energy"] += self.total(rows[0])
 
-        def sink(k: int, accumulated: tuple[Any, ...], sources: tuple[Any, ...]) -> None:
+        def sink(
+            k: int, accumulated: tuple[SlabArray, ...], sources: tuple[SlabArray, ...]
+        ) -> None:
             if final:
                 if self.smooth2:
                     direction = (sources or (self.D.get(*plan.planes(k)),))[0]
@@ -534,7 +542,7 @@ class _HostCGLS:
         )  # fmt: skip
         return stats["energy"], stats["direction"]
 
-    def iterate_plane(self, z: int) -> Any:
+    def iterate_plane(self, z: int) -> SlabArray:
         """Plane ``z`` of the iterate on the device."""
         return self.X.view(z, z + 1)
 

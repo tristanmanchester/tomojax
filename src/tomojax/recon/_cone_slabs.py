@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from functools import cache
 import math
 import os
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, overload
 
 import jax
 import numpy as np
@@ -48,11 +48,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from tomojax import progress
+    from tomojax.core.cuda_types import SlabArray
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .cgls import CGLSConfig
     from .mlem import MLEMConfig
     from .sirt import SIRTConfig
+    from .types import Backend
 
 
 ROW_BAND = 64  # rows are finished in bands of [k ROW_BAND, (k + 1) ROW_BAND)
@@ -127,7 +129,7 @@ class RowReader:
         Shape ``(views, nv, nu)`` of the whole projection stack.
     """
 
-    def __init__(self, read: Callable[[int, int], Any], shape: tuple[int, int, int]) -> None:
+    def __init__(self, read: Callable[[int, int], SlabArray], shape: tuple[int, int, int]) -> None:
         self.read, self.shape, self.ndim, self.dtype = read, tuple(shape), 3, np.dtype(np.float32)
         self._band: tuple[int, np.ndarray] | None = None
         self._ahead: tuple[int, Future[np.ndarray]] | None = None
@@ -189,7 +191,7 @@ def host_projections(
     return data
 
 
-def window_coefficients(coefficients: Any, row: int, z: int) -> Any:
+def window_coefficients(coefficients: SlabArray, row: int, z: int) -> SlabArray:
     """Coefficients of the window starting at detector ``row`` on the slab starting at ``z``.
 
     ``coefficients`` is a NumPy or CuPy ``(views, 25)`` FP32 array; the result is a new one.
@@ -351,7 +353,7 @@ class HostVolume:
                 os.close(self._file[0])
                 self._file = None
 
-    def view(self, z0: int, z1: int) -> Any:
+    def view(self, z0: int, z1: int) -> SlabArray:
         """Planes ``[z0, z1)`` on the device as a contiguous ``(z1 - z0, ny, nx)`` array.
 
         It holds one copy of the slab, for elementwise use; kernels need :meth:`get`.
@@ -367,7 +369,7 @@ class HostVolume:
             block = self._read(z0, z1) if read is None else read.result()
         return block
 
-    def get(self, z0: int, z1: int, *, retain: bool = False) -> Any:
+    def get(self, z0: int, z1: int, *, retain: bool = False) -> SlabArray:
         """Planes ``[z0, z1)`` on the device in kernel layout, zero-padded to the slab depth.
 
         With ``retain`` the host copy is held for the next read of these planes.
@@ -377,7 +379,7 @@ class HostVolume:
             self._held[z0, z1] = block
         return self.kernel(self.engine.upload(block))
 
-    def kernel(self, value: Any) -> Any:
+    def kernel(self, value: SlabArray) -> SlabArray:
         """A device slab view in kernel layout, zero-padded to the slab depth."""
         xp = self.engine.xp
         volume = xp.ascontiguousarray(value)
@@ -385,7 +387,7 @@ class HostVolume:
             volume = xp.pad(volume, ((0, self.depth - volume.shape[0]), (0, 0), (0, 0)))
         return volume
 
-    def put(self, z0: int, z1: int, value: Any) -> None:
+    def put(self, z0: int, z1: int, value: SlabArray) -> None:
         """Store the first ``z1 - z0`` planes of a contiguous device slab."""
         for key in [key for key in self._held if key[0] < z1 and z0 < key[1]]:
             del self._held[key]
@@ -405,16 +407,16 @@ class HostVolume:
 class DeviceVolume(HostVolume):
     """Slab access to a volume kept on the device in kernel layout ``(nz, ny, nx)``."""
 
-    def view(self, z0: int, z1: int) -> Any:
+    def view(self, z0: int, z1: int) -> SlabArray:
         """A writable copy of planes ``[z0, z1)``."""
         return self.array[z0:z1, :, :].copy()
 
-    def get(self, z0: int, z1: int, *, retain: bool = False) -> Any:
+    def get(self, z0: int, z1: int, *, retain: bool = False) -> SlabArray:
         """A contiguous copy of planes ``[z0, z1)``; copies are cheap, so none is held."""
         del retain
         return self.view(z0, z1)
 
-    def put(self, z0: int, z1: int, value: Any) -> None:
+    def put(self, z0: int, z1: int, value: SlabArray) -> None:
         """Store the first ``z1 - z0`` planes of a device slab."""
         self.array[z0:z1, :, :] = value[: z1 - z0, :, :]
 
@@ -424,26 +426,26 @@ class Batch:
     """A batch of a sweep's views: their indices on the host and on the device."""
 
     views: np.ndarray
-    index: Any
+    index: np.ndarray | slice
 
 
 @dataclass
-class Sweep:
+class Sweep[C]:
     """One pass over the slabs for a set of views, with the ring of detector rows.
 
     ``coefficients`` are the full-grid, full-detector rows of every view.
     """
 
     plan: SlabPlan
-    engine: Engine
+    engine: Engine[C]
     coefficients: np.ndarray
     batch: int
-    _slab_coefficients: dict[int, Any] = field(default_factory=dict)
+    _slab_coefficients: dict[int, SlabArray] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._device_coefficients = self.engine.upload(self.coefficients)
 
-    def slab_coefficients(self, k: int) -> Any:
+    def slab_coefficients(self, k: int) -> SlabArray:
         """Device coefficients of slab ``k``'s window, for every view."""
         if k not in self._slab_coefficients:
             first, _ = self.plan.windows[k]
@@ -452,7 +454,7 @@ class Sweep:
             self._slab_coefficients[k] = coeff
         return self._slab_coefficients[k]
 
-    def row_coefficients(self, batch: Batch, row: int) -> Any:
+    def row_coefficients(self, batch: Batch, row: int) -> SlabArray:
         """Full-grid coefficients of a batch's views for a band starting at detector ``row``."""
         return window_coefficients(self._device_coefficients[batch.index], row, 0)
 
@@ -460,15 +462,15 @@ class Sweep:
         self,
         views: np.ndarray,
         *,
-        source: Callable[[int], tuple[Any, ...]],
-        finish: Callable[[Batch, int, int, tuple[Any, ...]], None],
-        sink: Callable[[int, tuple[Any, ...], tuple[Any, ...]], None],
+        source: Callable[[int], tuple[SlabArray, ...]],
+        finish: Callable[[Batch, int, int, tuple[SlabArray, ...]], None],
+        sink: Callable[[int, tuple[SlabArray, ...], tuple[SlabArray, ...]], None],
         channels: int = 1,
         transposed: int | None = None,
         ones: bool = False,
         keep: bool = True,
         prefetch: Callable[[int], None] | None = None,
-        prepare: Callable[[tuple[Any, ...]], None] | None = None,
+        prepare: Callable[[tuple[SlabArray, ...]], None] | None = None,
     ) -> None:
         """Project ``source(k)``, finish each row once, transpose and ``sink`` every slab.
 
@@ -511,7 +513,7 @@ class _Ring:
         self.rows = xp.zeros((channels, len(views), plan.ring, plan.detector.nu), xp.float32)
         self.top = self.finished = plan.windows[plan.order[0]][0]
         self.projected, self.keep = 0, keep
-        self.sources: dict[int, tuple[Any, ...]] = {}
+        self.sources: dict[int, tuple[SlabArray, ...]] = {}
         index, size = xp.asarray(views), sweep.batch
         self.batches = [
             (b, min(b + size, len(views)), Batch(views[b : b + size], index[b : b + size]))
@@ -531,7 +533,7 @@ class _Ring:
     def project_through(
         self,
         stop: int,
-        source: Callable[[int], tuple[Any, ...]],
+        source: Callable[[int], tuple[SlabArray, ...]],
         prefetch: Callable[[int], None] | None,
     ) -> None:
         """Project every slab whose window starts before row ``stop``, in order."""
@@ -542,7 +544,7 @@ class _Ring:
             self.project(plan.order[self.projected], source)
             self.projected += 1
 
-    def project(self, j: int, source: Callable[[int], tuple[Any, ...]]) -> None:
+    def project(self, j: int, source: Callable[[int], tuple[SlabArray, ...]]) -> None:
         first, stop = self.plan.windows[j]
         for _, slot, length in self.spans(max(self.top, first), stop):
             self.rows[:, :, slot : slot + length] = 0
@@ -560,7 +562,11 @@ class _Ring:
                     row_start=first,
                 )
 
-    def finish(self, window: tuple[int, int], finish: Callable[..., None]) -> None:
+    def finish(
+        self,
+        window: tuple[int, int],
+        finish: Callable[[Batch, int, int, tuple[SlabArray, ...]], None],
+    ) -> None:
         """Finish the rows of ``window`` not finished yet: every slab reaching them is in."""
         first, stop = window
         for row, slot, length in self.spans(max(self.finished, first), stop):
@@ -572,12 +578,12 @@ class _Ring:
                     finish(batch, start, end, tuple(part[:, b0:b1]))
         self.finished = max(self.finished, stop)
 
-    def window(self, channel: int, b0: int, b1: int, first: int, stop: int) -> Any:
+    def window(self, channel: int, b0: int, b1: int, first: int, stop: int) -> SlabArray:
         """A contiguous copy of rows ``[first, stop)`` of a batch."""
         parts = [self.rows[channel, b0:b1, s : s + n] for _, s, n in self.spans(first, stop)]
         return self.xp.concatenate(parts, axis=1) if len(parts) > 1 else parts[0].copy()
 
-    def transpose(self, k: int, count: int, *, ones: bool) -> tuple[Any, ...]:
+    def transpose(self, k: int, count: int, *, ones: bool) -> tuple[SlabArray, ...]:
         """Slab ``k``'s transposes of the first ``count`` channels, then of unit images."""
         xp, plan, (first, stop) = self.xp, self.plan, self.plan.windows[k]
         z0, z1 = plan.planes(k)
@@ -604,7 +610,7 @@ class _Ring:
 def host_volumes(
     grid: Grid,
     cfg: CGLSConfig | SIRTConfig | MLEMConfig,
-    backend: str,
+    backend: Backend,
     *,
     required: bool = False,
     available: Callable[[], int | None] | None = None,
@@ -705,13 +711,13 @@ class ConeProblem:
 
     def iterate(
         self,
-        initial: Any,
+        initial: SlabArray,
         out: np.ndarray | None,
         context: str,
         *,
         written: bool = False,
         copies: int = 1,
-    ) -> Any:
+    ) -> SlabArray:
         """The solver's iterate holding ``initial`` (zero for None): ``out``, device or host.
 
         With ``written`` the solver writes every voxel before reading any, so
@@ -734,7 +740,7 @@ class ConeProblem:
                 target[z0:z1] = xp.asarray(np.asarray(initial[z0:z1], np.float32))
         return target
 
-    def work(self, iterate: Any) -> Any:
+    def work(self, iterate: SlabArray) -> SlabArray:
         """A zeroed work volume beside ``iterate``: on the device, or in its host storage."""
         grid = self.plan.grid
         shape = (grid.nz, grid.ny, grid.nx)
@@ -745,7 +751,7 @@ class ConeProblem:
     @contextmanager
     def using(
         self,
-        out: Any,
+        out: SlabArray,
         iterate: HostVolume,
         *work: HostVolume,
     ) -> Generator[None]:
@@ -773,7 +779,7 @@ class ConeProblem:
             self.engine.xp.cuda.get_current_stream().synchronize()
         publish(done, metrics)
 
-    def result(self, volume: Any) -> Any:
+    def result(self, volume: SlabArray) -> SlabArray:
         """The returned volume: a JAX array for a device volume, otherwise ``volume``.
 
         Device scratch the solve no longer uses goes back to the driver, so
@@ -794,12 +800,12 @@ class ConeProblem:
         """The device engine."""
         return self.sweep.engine
 
-    def volume(self, array: Any) -> HostVolume:
+    def volume(self, array: SlabArray) -> HostVolume:
         """Slab access to a host or device volume."""
         kind = HostVolume if isinstance(array, np.ndarray) else DeviceVolume
         return kind(array, self.engine, self.plan.depth, retain=self.retain)
 
-    def measured(self, batch: Batch, first: int, stop: int) -> Any:
+    def measured(self, batch: Batch, first: int, stop: int) -> SlabArray:
         """Measured rows ``[first, stop)`` of a batch's views on the device."""
         views, data = batch.views, self.data
         if isinstance(data, RowReader):
@@ -866,7 +872,7 @@ def cone_problem(
     data: np.ndarray | RowReader,
     *,
     model: ConeModel,
-    backend: str,
+    backend: Backend,
     poses: jax.Array,
     batch: int,
     channels: int,

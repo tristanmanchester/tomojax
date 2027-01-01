@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from tests._checks import required
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.geometry import ConeGeometry, ConeSegments, stack_view_poses
 from tomojax.io.api import format_inspection_report
@@ -214,7 +214,9 @@ def test_zeiss_content_geometry_and_raw_calibration(tmp_path, declared_count):
     write_ole(path, streams)
     frames = tj.load_frames(path, darks=0)
     assert frames.source is not None
-    assert frames.source.geometry_metadata["zeiss"]["declared_view_count"] == declared_count
+    assert (
+        mapping(frames.source.geometry_metadata["zeiss"])["declared_view_count"] == declared_count
+    )
     assert not isinstance(frames.counts, np.ndarray)
     # Detector u runs against the stored columns, and a view's angle is 180 degrees
     # less the recorded one: the orientation of Xradia's own reconstruction.
@@ -361,7 +363,7 @@ def test_external_zeiss_reference_is_lazy_and_needs_no_sample_geometry(tmp_path,
     )
     assert not any(str(name).startswith("ImageData") for name in opened)
     assert not isinstance(frames.flats, np.ndarray)
-    np.testing.assert_array_equal(frames.flats[:], reference)
+    np.testing.assert_array_equal(required(frames.flats)[:], reference)
     small = frames.selected([1]).cropped(slice(2, 6), slice(3, 9)).corrected()
     np.testing.assert_allclose(
         small.held().projections, -np.log(counts[1:, 2:6, 3:9] / 2500), rtol=2e-6
@@ -490,7 +492,7 @@ def test_zeiss_vendor_shifts_follow_the_poses_switch(tmp_path, cone):
     for poses in (True, False):
         scan = tj.load(path, darks=0, apply_poses=poses)
         assert scan.source is not None
-        vendor = scan.source.geometry_metadata["vendor_corrections"]
+        vendor = mapping(scan.source.geometry_metadata["vendor_corrections"])
         assert vendor["source"] == "zeiss" and vendor["applied"] is poses
         assert set(vendor["fields"]) == {
             "alignment/x-shifts",
@@ -523,7 +525,7 @@ def test_a_cone_scan_without_a_center_shift_loads_with_the_middle_as_its_center(
     assert scan.source is not None
     meta = scan.source.geometry_metadata
     assert meta["detector_center_status"] == "not_recorded"
-    assert meta["zeiss"]["center_shift_pixels"] is None
+    assert mapping(meta["zeiss"])["center_shift_pixels"] is None
     assert scan.detector.du == pytest.approx(0.015)  # 10 um at the sample, magnified 1.5
     # The recorded shifts (0.25, -0.5 px) are applied from the middle: -0.25 x 0.015 mm along u.
     np.testing.assert_allclose(scan.detector.center, [-0.00375, -0.0075])
@@ -628,7 +630,7 @@ def test_an_interrupted_scan_loads_its_stored_views_with_their_shifts(tmp_path):
     write_ole(tmp_path / "scan.txrm", streams)
     frames = tj.load_frames(tmp_path / "scan.txrm", darks=0)
     assert frames.source is not None
-    zeiss = frames.source.geometry_metadata["zeiss"]
+    zeiss = mapping(frames.source.geometry_metadata["zeiss"])
     assert (zeiss["declared_view_count"], zeiss["stored_view_count"]) == (10, 3)
     assert frames.views == 3
     np.testing.assert_array_equal(frames.geometry.angles, [180, 90, 0])
@@ -770,7 +772,7 @@ def test_saved_vendor_shifts_describe_the_original_acquisition(tmp_path, shifted
     # Positions still index the original three views, in unbinned detector pixels.
     assert again.source is not None
     np.testing.assert_array_equal(
-        again.source.geometry_metadata["zeiss"]["detector_view_offsets_pixels"],
+        mapping(again.source.geometry_metadata["zeiss"])["detector_view_offsets_pixels"],
         [[-0.25, -0.5], [-0.5, -0.5], [0.25, -0.5]],
     )
 
@@ -788,7 +790,9 @@ def test_legacy_vendor_tables_remain_acquisition_history(tmp_path, shifted_zeiss
     record = load_dataset(current)
     # Older files placed the three original rows beside two effective poses.
     # Importing with corrections disabled had already zeroed every offset.
-    original = record.geometry_metadata["zeiss"].pop("detector_view_offsets_pixels")
+    saved = record.geometry_metadata["zeiss"]
+    assert isinstance(saved, dict)
+    original = saved.pop("detector_view_offsets_pixels")
     record.geometry_metadata["detector_view_offsets_pixels"] = (
         original if applied else np.zeros((3, 2)).tolist()
     )
@@ -800,7 +804,7 @@ def test_legacy_vendor_tables_remain_acquisition_history(tmp_path, shifted_zeiss
             loaded.geometry.pose_matrix(i), before.geometry.pose_matrix(i)
         )
     assert loaded.source is not None
-    zeiss = loaded.source.geometry_metadata["zeiss"]
+    zeiss = mapping(loaded.source.geometry_metadata["zeiss"])
     if applied:
         np.testing.assert_array_equal(zeiss["detector_view_offsets_pixels"], original)
     else:

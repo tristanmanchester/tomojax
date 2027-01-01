@@ -3,7 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields, replace
 import functools
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, Protocol
 
 import jax
 from jax.lax import convert_element_type
@@ -49,7 +49,7 @@ from ._tv_ops import (
     validate_regularizer,
 )
 from ._volume_storage import Model, pack_volume, resident_model, volume_shape
-from .types import DataTerm, FISTAIterations, FISTAReport, Regularizer
+from .types import Backend, DataTerm, FISTAIterations, FISTAReport, Regularizer
 
 
 @functools.partial(
@@ -83,7 +83,7 @@ class FistaRuntime:
     volume_mask: jnp.ndarray | None
     detector_grid: tuple[jnp.ndarray, jnp.ndarray] | None
     # (model, backend, views per batch) for the batched operators.
-    projector: tuple[Model, str, int] = field(metadata={"static": True})
+    projector: tuple[Model, Backend, int] = field(metadata={"static": True})
     # The data argument is then a host_source key, read one batch at a time.
     stream: bool = field(default=False, metadata={"static": True})
     # The views shared among devices, the data placed accordingly; None for one.
@@ -393,7 +393,7 @@ def batched_projector(
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
     geometry: object,
     detector: Detector,
-) -> tuple[str | ConeModel, str, int]:
+) -> tuple[str | ConeModel, Backend, int]:
     """The batched operators' model, backend and views per batch."""
     model, backend = resolve_geometry_projector(
         geometry, cfg.backend, detector=detector, det_grid=det_grid, context="fista_tv"
@@ -490,9 +490,17 @@ def _resident_runtime(runtime: FistaRuntime) -> FistaRuntime:
     return replace(runtime, projector=(storage, backend, batch), metric=metric)
 
 
+class _FistaStep(Protocol):
+    def __call__(
+        self,
+        state: FistaScanState,
+        initial_data: tuple[jax.Array, jax.Array] | None = None,
+    ) -> FistaScanState: ...
+
+
 def _fista_step(
     grid: Grid, detector: Detector, projections: jax.Array, runtime: FistaRuntime, L: jax.Array
-) -> Callable[..., FistaScanState]:
+) -> _FistaStep:
     cfg = runtime.config
     proximal = _fista_proximal(runtime, L)
     update = _fista_update(grid, detector, projections, runtime, L, proximal)
@@ -607,12 +615,11 @@ def _advance_fista(
 
 
 def _fista_program(
+    drive: Drive,
     grid: Grid,
     detector: Detector,
     projections: jnp.ndarray,
     runtime: FistaRuntime,
-    *,
-    drive: Drive,
 ) -> tuple[FistaResult, jax.Array, TVMetric | None]:
     """Return the final state, Lipschitz constant and resolved regularization metric."""
     public_model = runtime.projector[0]

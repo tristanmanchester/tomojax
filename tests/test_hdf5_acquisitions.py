@@ -6,11 +6,11 @@ import h5py
 import numpy as np
 import pytest
 
-from tests._checks import required
+from tests._checks import mapping, required
 import tomojax as tj
 from tomojax.io.api import format_inspection_report, locate_frames, read_acquisition
 
-from ._options import Calibration, LoadOptions
+from ._options import Calibration, DeclaredOptions
 
 
 @pytest.mark.parametrize("recorded", [False, True])
@@ -36,7 +36,7 @@ def test_data_exchange_preserves_syrmep_units_and_leaves_an_unrecorded_center_at
     raw = read_acquisition(path)
     assert raw is not None
     assert raw.record.source_format == "data_exchange" and raw.record.detector is None
-    meta = raw.record.geometry_metadata["acquisition"]
+    meta = mapping(raw.record.geometry_metadata["acquisition"])
     np.testing.assert_allclose(meta["detector_pixel_size"], [0.00204, 0.00306])
     assert required(tj.inspect(path)["loading"])["geometry"] == "not_recorded"
     # The recorded pitches show even though the file records no whole detector.
@@ -238,7 +238,7 @@ def test_nxtomo_length_unit_survives_center_override_and_save(
                 ds.attrs["units"] = "um"
     center = (0.25, -0.5)
     detector = tj.Detector(1, 1, pitch, pitch, center)
-    options: dict[str, LoadOptions] = {
+    options: dict[str, DeclaredOptions] = {
         "detector": {"detector": detector},
         "geometry": {
             "geometry": tj.ParallelGeometry(
@@ -355,11 +355,13 @@ def test_a_gda_scan_loads_from_its_nexus_structure(tmp_path, nxtomo):
     # detector (not the monitor's), and the angles from the encoder: the plot's one coordinate
     # with angular units, taken from the stage's recorded field of the same name.
     frames = tj.load_frames(_gda_scan(tmp_path, nxtomo=nxtomo))
-    assert frames.views == 4 and len(frames.flats) == 3 and len(frames.darks) == 2
+    assert (
+        frames.views == 4 and len(required(frames.flats)) == 3 and len(required(frames.darks)) == 2
+    )
     np.testing.assert_allclose(frames.geometry.angles, [0.01, 45.01, 90.01, 135.01], atol=1e-5)
     assert frames.source is not None
     record = frames.source.geometry_metadata
-    acquisition = record["acquisition"]
+    acquisition = mapping(record["acquisition"])
     assert acquisition["angles_path"] == "/entry/imaging/stage_theta"
     assert acquisition["angle_units_path"] == "/entry/instrument/stage/stage_theta"
     assert acquisition["image_key_path"] in (
@@ -381,10 +383,10 @@ def test_a_scan_stopped_early_reads_the_frames_every_record_covers(
     # The planned key and demand outrun the frames written; the encoder may stop a frame short.
     frames = tj.load_frames(_gda_scan(tmp_path, written=written, encoder=encoder, nxtomo=nxtomo))
     read = written if encoder is None else encoder
-    assert frames.views == views and len(frames.flats) == 2 + (read > 7)
+    assert frames.views == views and len(required(frames.flats)) == 2 + (read > 7)
     np.testing.assert_allclose(frames.geometry.angles, np.asarray(_DEMAND[3 : 3 + views]) + 0.01)
     assert frames.source is not None
-    records = frames.source.geometry_metadata["acquisition"]["frame_records"]
+    records = mapping(frames.source.geometry_metadata["acquisition"])["frame_records"]
     assert records == {"data": written, "image_key": 9, "angles": read}
     assert f"reading the first {read} frames" in caplog.text
     corrected = frames.corrected().projections[:, 0, 0]
@@ -416,7 +418,7 @@ def test_fixed_nxtomo_reads_the_common_frame_prefix(tmp_path, written, keys, ang
     np.testing.assert_allclose(scan.projections[:, 0, 0], -np.log([0.5, 0.25]))
     records = {"data": written, "image_key": keys, "angles": angles}
     assert scan.source is not None
-    assert scan.source.geometry_metadata["acquisition"]["frame_records"] == records
+    assert mapping(scan.source.geometry_metadata["acquisition"])["frame_records"] == records
     assert required(tj.inspect(path)["loading"])["frame_records"] == records
 
 
@@ -442,14 +444,18 @@ def test_raw_detector_frames_without_acquisition_notes_require_a_declared_axis(t
         geometry=tj.ParallelGeometry(scan.grid, scan.detector, scan.angles),
     )
     assert explicit.source is not None
-    assert explicit.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
+    assert (
+        mapping(explicit.source.geometry_metadata["acquisition"])["geometry_status"] == "provided"
+    )
     # Declaring only the kind completes it from the file, as --geometry parallel does.
     declared = tj.load(path, flats=2.0, darks=0.0, geometry="parallel")
     assert isinstance(declared.geometry, tj.ParallelGeometry)
     assert (declared.grid, declared.detector) == (explicit.grid, explicit.detector)
     np.testing.assert_array_equal(declared.angles, explicit.angles)
     assert declared.source is not None
-    assert declared.source.geometry_metadata["acquisition"]["geometry_status"] == "provided"
+    assert (
+        mapping(declared.source.geometry_metadata["acquisition"])["geometry_status"] == "provided"
+    )
     np.testing.assert_array_equal(
         tj.reconstruct(declared, method="fbp").volume,
         tj.reconstruct(explicit, method="fbp").volume,
@@ -475,7 +481,7 @@ def test_selected_frame_stack_cannot_inherit_the_axis_of_another_dataset(tmp_pat
         file["entry/link"] = detector["data"]
     for name in ("camera", "link"):
         frames = tj.load_frames(path, data_path=f"/entry/{name}", flats=2.0, darks=0.0)
-        metadata = required(frames.corrected().source).geometry_metadata["acquisition"]
+        metadata = mapping(required(frames.corrected().source).geometry_metadata["acquisition"])
         assert (metadata.get("geometry_status") == "not_recorded") == (name == "camera")
 
 

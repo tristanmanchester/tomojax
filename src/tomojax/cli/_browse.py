@@ -9,7 +9,7 @@ from itertools import product
 import math
 from pathlib import Path
 import tempfile
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import h5py
 import msgspec
@@ -30,12 +30,13 @@ if TYPE_CHECKING:
     import jax
 
     from tomojax.cli._frame_reads import WindowedFrames
+    from tomojax.core.projections import ProjectionSource
 
 
 @contextmanager
 def source_array(
     source: Storage | op.PathInput, context: ex.ExecutionContext, *, field: str = "source"
-) -> Generator[tuple[Any, Array]]:
+) -> Generator[tuple[ex.Readable, Array]]:
     """Keep HDF5 open only while its selected datasets are in use."""
     if isinstance(source, Member):
         registered = context.leases[source].value
@@ -93,7 +94,7 @@ def check_input_grid(
 
 
 @contextmanager
-def saved_volume(path: Path, field: str) -> Generator[tuple[Any, Array]]:
+def saved_volume(path: Path, field: str) -> Generator[tuple[ex.Readable, Array]]:
     """Open only the volume and its registration in logical voxel order."""
     if h5py.is_hdf5(path):
         with h5py.File(path, "r") as file:
@@ -114,8 +115,12 @@ def operator_input(
     field: str,
     shape_only: bool,
     read_grid: Callable[[Storage], np.ndarray] = published,
-) -> Any:
+) -> np.ndarray | jax.Array | ProjectionSource:
     """Resolve and check the registration before reading input samples."""
+    import jax
+
+    from tomojax.core.projections import ProjectionSource
+
     if isinstance(ref, op.PathInput) and field != "volume":
         raise InvalidParameter(field, op.ACQUISITION_ARRAY_ERROR)
     with source_array(ref, context, field=field) as (data, meta):
@@ -123,7 +128,11 @@ def operator_input(
         if shape_only:
             return np.broadcast_to(np.zeros((), meta.dtype), meta.shape)
         if not isinstance(ref, op.PathInput):
-            return np.asarray(data) if isinstance(data, h5py.Dataset) else data
+            return (
+                data
+                if isinstance(data, np.ndarray | jax.Array | ProjectionSource)
+                else np.asarray(data)
+            )
         # The projector consumes the full array. Stage it in bounded reads,
         # using the library's file-backed allocation for volumes larger than RAM.
         volume = host_array(meta.shape, dtype=meta.dtype)
@@ -131,17 +140,19 @@ def operator_input(
         for tile in ordered_tiles(ranges, READ_BYTES // volume.itemsize):
             context.control.boundary()
             key = tuple(slice(r.start, r.stop) for r in tile)
-            volume[key] = data[key]
+            volume[key] = pixels(data, tile)
             release(volume)
         return volume
 
 
-def indexed(storage: Storage, data: Any) -> Array:
+def indexed(storage: Storage, data: np.ndarray | h5py.Dataset) -> Array:
     axes = tuple(Axis(f"axis{i}", "array", "index", Uniform(0, 1)) for i in range(data.ndim))
     return Array(storage, data.shape, data.dtype.str, axes, "unspecified", "samples")
 
 
-def pixels(data: Any, ranges: tuple[range, ...]) -> np.ndarray:
+def pixels(data: ex.Readable | WindowedFrames, ranges: tuple[range, ...]) -> np.ndarray:
+    import jax
+
     from tomojax.core.projections import ProjectionSource
 
     if isinstance(data, ProjectionSource):
@@ -161,7 +172,9 @@ def pixels(data: Any, ranges: tuple[range, ...]) -> np.ndarray:
     if windowed(data):
         return frame_pixels(data, ranges, READ_BYTES)
     keys = tuple(slice(r.start, r[-1] + 1, r.step) for r in ranges)
-    return np.asarray(data[keys])
+    if isinstance(data, np.ndarray | h5py.Dataset | jax.Array | ex.Feature):
+        return np.asarray(data[keys])
+    return np.asarray(data[keys[0]])[(slice(None), *keys[1:])]
 
 
 def browse(

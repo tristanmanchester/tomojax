@@ -33,18 +33,18 @@ if TYPE_CHECKING:
         status: str
 
 
-# The report is passed to callers that consume its ordinary dictionary interface.
-type AlignmentReport = dict[
-    str,
-    list[dict[str, str | int]]
-    | str
-    | None
-    | CalibrationCorrections
-    | dict[str, dict[str, str | float]]
-    | dict[str, list[float]]
-    | list[int]
-    | list[str],
-]
+class AlignmentReport(TypedDict):
+    """Measured calibration, pose errors and per-view advisories."""
+
+    levels: list[dict[str, str | int]]
+    refinement: str | None
+    calibration: CalibrationCorrections
+    poses: dict[str, dict[str, str | float]]
+    offsets: dict[str, list[float]]
+    isolated_views: list[int]
+    unusual_views: list[int]
+    advisories: list[str]
+
 
 # An isolated view leaves both neighbors by this many robust standard deviations
 # of the scan's view-to-view change.

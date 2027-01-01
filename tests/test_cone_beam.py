@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from tests._checks import required
+from tests._checks import mapping, required
 from tomojax.core.cone import cone_backproject, cone_coefficients, cone_project, use_cuda_cone
 from tomojax.geometry import ConeBeam, ConeGeometry, Detector, Grid, grid_volume_origin
 from tomojax.io import build_geometry_from_dataset_metadata, load_dataset, save_dataset
@@ -451,7 +451,7 @@ def test_preprocess_reads_a_nikon_xtekct_scan(tmp_path: Path):
     assert ingested.detector.du == 0.075 and loaded.grid == ingested.grid
     assert (ingested.grid.nx, ingested.grid.ny, ingested.grid.nz) == (40, 40, 36)
     assert ingested.grid.vx == pytest.approx(0.05)
-    assert loaded.geometry_metadata["nikon_xtekct"]["volume"]["VoxelsX"] == n
+    assert mapping(loaded.geometry_metadata["nikon_xtekct"])["volume"]["VoxelsX"] == n
     np.testing.assert_allclose(loaded.angles, angles, atol=1e-4)  # nominal XTekCT schedule
     np.testing.assert_allclose(required(loaded.projections), data, atol=3e-4)
     assert loaded.projections is not None

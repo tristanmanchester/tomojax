@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from tomojax import Scan
+    from tomojax._parameters import Method
     from tomojax._workflow.operations import Region
     from tomojax._workflow.planning import ResolvedReconstruction
     from tomojax.cli._watch import WatchDirectory
@@ -212,7 +213,7 @@ def _settings(*, method: str | None = None) -> dict[str, object]:
     from tomojax.recon.api import method_config
 
     if method is not None and method != "auto" and method in _METHODS:
-        config = method_config(method)
+        config = method_config(next(name for name in _METHODS if name == method))
         selected: dict[str, object] = {}
         for item in fields(config):
             if item.init and item.name not in _NOT_SETTINGS:
@@ -289,7 +290,7 @@ class _Args(argparse.Namespace):
         The options are checked against it too, so one the method does not
         take is a usage error before the scan loads.
         """
-        from tomojax.recon.api import method_config
+        from tomojax.recon.api import configured_method
 
         options: dict[str, object] = {}
         for key in ("filter", "iterations", "tv_weight", "nonnegative", "seed"):
@@ -304,12 +305,8 @@ class _Args(argparse.Namespace):
                     f"({', '.join(method_specific)}); pass an explicit --method"
                 )
             return None
-        base = (
-            method_config(self.method, config=None, warm_start=self.warm_start, **settings)
-            if settings
-            else None
-        )
-        return method_config(self.method, config=base, warm_start=self.warm_start, **options)
+        base = configured_method(self.method, None, self.warm_start, settings) if settings else None
+        return configured_method(self.method, base, self.warm_start, options)
 
 
 def _resolved_settings(

@@ -11,15 +11,16 @@ success, 1 on operational failure, 2 on usage errors and 130 on interruption.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, Protocol, cast
+from typing import TYPE_CHECKING, NoReturn, Protocol
 
 from tomojax._typed_arrays import object_list
 from tomojax.core.input_files import check_output, reading
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from tomojax.cli._progress import ProgressParser
     from tomojax.cli._watch import WatchDirectory
@@ -148,8 +149,8 @@ class _ConfigKeys(argparse.Action):
     def settings(self) -> Mapping[str, object]:
         """Resolve method defaults only for config validation or listing."""
         settings = self._settings
-        if callable(settings):
-            return cast("Mapping[str, object]", settings() or {})
+        if not isinstance(settings, Mapping) and settings is not None:
+            return settings() or {}
         return settings or {}
 
     def _setting_entries(self, namespace: argparse.Namespace) -> dict[str, str]:

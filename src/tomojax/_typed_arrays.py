@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable
 import os
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, TypeGuard
 
 import numpy as np
 from numpy.typing import NDArray
@@ -19,6 +19,48 @@ else:
 type JaxArray = jax.Array
 type Float32Array = NDArray[np.float32]
 type Float64Array = NDArray[np.float64]
+
+
+class FrameReader(Protocol):
+    """A detector stack readable by view without materializing the acquisition."""
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        """View, row and column counts."""
+        ...
+
+    @property
+    def dtype(self) -> np.dtype:
+        """Detector sample type."""
+        ...
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, views: slice | int | np.ndarray, /) -> np.ndarray: ...
+
+
+class SelectableFrames(Protocol):
+    """A frame source that can keep view selections lazy."""
+
+    def frames_at(self, which: np.ndarray, /) -> FrameReader | np.ndarray: ...
+
+
+def has_frame_selection(value: object) -> TypeGuard[SelectableFrames]:
+    """Whether a frame source can select views without reading the full stack."""
+    return callable(getattr(value, "frames_at", None))
+
+
+class WindowReader(Protocol):
+    """A lazy stack that can restrict reads to a detector window."""
+
+    def window(self, rows: slice, cols: slice) -> FrameReader:
+        """Restrict the detector area without reading the whole stack."""
+        ...
+
+
+def has_window(value: object) -> TypeGuard[WindowReader]:
+    """Whether a frame source offers bounded detector reads."""
+    return callable(getattr(value, "window", None))
 
 
 class ProjectionSamples(Protocol):
@@ -50,9 +92,9 @@ def device_id(device: Device) -> str:
     return f"{device.platform}:{device.id}"
 
 
-def numpy_array(value: object) -> NDArray[np.object_]:
+def numpy_array(value: object) -> np.ndarray:
     """Convert an array-like value to a NumPy array at an untrusted IO boundary."""
-    return cast("NDArray[np.object_]", np.asarray(value))
+    return np.asarray(value)
 
 
 def numpy_float32_array(value: object) -> Float32Array:
@@ -68,7 +110,7 @@ def numpy_float64_array(value: object) -> Float64Array:
 def object_list(value: object) -> list[object]:
     """Copy a runtime sequence into a typed object list."""
     if isinstance(value, list | tuple):
-        return [cast("object", item) for item in value]
+        return list(value)
     return []
 
 
@@ -76,7 +118,7 @@ def object_mapping(value: object) -> dict[str, object]:
     """Copy a runtime mapping into a string-keyed object mapping."""
     if not isinstance(value, dict):
         return {}
-    return {str(key): cast("object", item) for key, item in value.items()}
+    return {str(key): item for key, item in value.items()}
 
 
 def write_image(path: str | os.PathLike[str], image: np.ndarray) -> None:
@@ -121,3 +163,10 @@ def unique_int_count_map(values: object) -> dict[str, int]:
     """Return string-keyed counts for integer values."""
     unique, counts = np.unique(np.asarray(values, dtype=np.int64), return_counts=True)
     return {str(int(key)): int(count) for key, count in zip(unique, counts, strict=True)}
+
+
+def scalar_number(value: object) -> int | float | str | np.number:
+    """Narrow a numeric field from an external geometry mapping before conversion."""
+    if isinstance(value, int | float | str | np.number):
+        return value
+    raise TypeError(f"Expected a number, got {value!r}")

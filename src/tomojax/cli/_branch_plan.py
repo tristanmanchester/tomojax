@@ -11,6 +11,7 @@ import numpy as np
 
 from tomojax import Frames, Scan
 from tomojax._loading.loader import projection_frames
+from tomojax._workflow.evaluation import alignment_options
 from tomojax._workflow.resources import estimate, sample
 from tomojax._workflow.smooth_alignment import JointSelection
 from tomojax.cli import operations as op, products as p
@@ -135,9 +136,10 @@ def _memory(
             device = max(device, working if gpu else 0)
             continue
         options = arguments(step, ctx, omit=NOT_OPTIONS, layout_only=True)
-        if isinstance(step, op.Align):
+        if alignment_options(options):
             work = alignment_plan(scan, options)
         else:
+            assert isinstance(step, op.Reconstruct)
             options["metadata_only"] = True
             work = reconstruction_plan(scan, step, options)
         placement = estimate(scan, work, sample(work))

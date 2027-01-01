@@ -36,6 +36,7 @@ dependencies = [
     "rich>=15,<16",
     "rich-argparse>=1.7,<2",
     "pillow>=13",
+    "typing-extensions>=4.15",
 ]
 
 [project.optional-dependencies]
@@ -262,24 +263,6 @@ include = ["src/tomojax"]
 
 [tool.ty.overrides.rules]
 possibly-unresolved-reference = "error"
-
-[[tool.ty.overrides]]
-include = [
-    "src/tomojax/core/_cone_autodiff.py",
-    "src/tomojax/core/cuda_projector/_joseph_autodiff.py",
-    "src/tomojax/core/projector_autodiff.py",
-]
-
-[tool.ty.overrides.rules]
-# JAX HiPrim hooks specialize their signatures to the primitive's operands.
-incompatible-method-override = "ignore"
-
-[[tool.ty.overrides]]
-include = ["src/tomojax/corrections/_rings.py"]
-
-[tool.ty.overrides.rules]
-# The correction engine pairs fit() and apply_fit() on the same step.
-incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/tomojax/cli/_progress.py"]

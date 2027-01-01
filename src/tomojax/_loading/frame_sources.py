@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -12,15 +12,37 @@ from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
+    from os import PathLike
     from pathlib import Path
+    from typing import TypedDict
 
     from tomojax._loading.geometry import DeclaredGeometry
     from tomojax._loading.loader import Frames
     from tomojax._scan.model import Scan
+    from tomojax._typed_arrays import FrameReader
     from tomojax.geometry import Detector, Grid, ScanGeometry
+    from tomojax.io.projection_layout import ProjectionPixels
+
+    class FrameOverrides(TypedDict, total=False):
+        detector: Detector | None
+        pixel_size: float | tuple[float, float] | None
+        grid: Grid | None
+        geometry: ScanGeometry | None
+        declared: DeclaredGeometry | None
+
+    class InputOptions(FrameOverrides, total=False):
+        flats: np.ndarray | float | str | PathLike[str] | None
+        darks: np.ndarray | float | str | PathLike[str] | None
+        exposure_times: np.ndarray | float | None
+        flat_exposure_times: np.ndarray | float | None
+        data_path: str | None
+        image_key_path: str | None
+        angles_path: str | None
+        angles: Sequence[float] | np.ndarray | None
+        apply_poses: bool
 
 
-def line_integral_frames(scan: Scan, stack: Any) -> Frames:
+def line_integral_frames(scan: Scan, stack: ProjectionPixels) -> Frames:
     """Pair lazy sample storage with the saved scan's geometry and acquisition positions."""
     from tomojax._loading.loader import Frames
 
@@ -50,7 +72,7 @@ def tiff_frames(
     from tomojax.io.api import read_tiff_frames
 
     if geometry is not None and angles is None:
-        angles = np.asarray(cast("Any", geometry).angles)
+        angles = np.asarray(geometry.angles)
     if angles is None:
         raise InvalidParameter(
             "angles", f"{file} is a TIFF stack, which holds no angles: pass angles=... (degrees)"
@@ -77,10 +99,10 @@ def tiff_frames(
     return Frames(counts, resolved, source=record)
 
 
-def selected_frames(frames: Frames, kept: np.ndarray, counts: Any) -> Frames:
+def selected_frames(frames: Frames, kept: np.ndarray, counts: FrameReader | np.ndarray) -> Frames:
     """Attach selected sample storage while preserving calibration coordinates."""
     from tomojax._data import views_of
-    from tomojax._scan.model import cut
+    from tomojax._scan.history import cut
 
     at = np.arange(frames.views) + 0.5 if frames.view_positions is None else frames.view_positions
     return replace(

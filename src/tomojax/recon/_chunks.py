@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from contextvars import ContextVar
 from functools import partial
 from time import monotonic
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Concatenate, Protocol
 
 import jax
 import jax.numpy as jnp
@@ -153,16 +153,18 @@ def claim_working_memory(compiled: jax.stages.Compiled) -> bool:
     return True
 
 
-class Chunked[R]:
+class Chunked[**P, R]:
     """Fuse all phases when unwatched. Watched or checkpointed solves materialize chunk state."""
 
-    def __init__(self, program: Callable[..., R], *, static_argnames: tuple[str, ...]) -> None:
+    def __init__(
+        self, program: Callable[Concatenate[Drive, P], R], *, static_argnames: tuple[str, ...]
+    ) -> None:
         self.program = program
         self.unwatched = jax.jit(
-            partial(program, drive=partial(run_chunks, task=None)), static_argnames=static_argnames
+            partial(program, partial(run_chunks, task=None)), static_argnames=static_argnames
         )
 
-    def __call__(self, *args: object, **kwargs: object) -> R:
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
         task = progress.for_unit("iterations")
         if task is None and not checkpoint.active():
             claim_working_memory(self.unwatched.lower(*args, **kwargs).compile())
@@ -192,7 +194,7 @@ class Chunked[R]:
                     checkpoint_array=checkpoint_array,
                 )
 
-            return self.program(*args, **kwargs, drive=drive)
+            return self.program(drive, *args, **kwargs)
 
 
 def fixed_updates[S](

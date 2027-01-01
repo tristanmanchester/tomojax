@@ -10,7 +10,8 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
-from typing import TYPE_CHECKING, Any, Protocol
+from types import ModuleType
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import jax
 import jax.numpy as jnp
@@ -24,36 +25,51 @@ from tomojax.core.cone import (
 )
 
 if TYPE_CHECKING:
+    import cupy as cp
+
+    from tomojax.core.cuda_types import CuPyValue, SlabArray
     from tomojax.geometry import Detector, Grid
 
+    from .types import Backend
 
-class Engine(Protocol):
+
+class _Shapes(TypedDict):
+    grid: Grid
+    detector: Detector
+    backend: Backend
+
+
+class Engine[C](Protocol):
     """Device arrays and the slab kernels of one execution backend."""
 
-    xp: Any
+    @property
+    def xp(self) -> ModuleType: ...
+
     traffic: dict[str, int]
     grid: Grid
     detector: Detector
 
-    def upload(self, array: np.ndarray) -> Any: ...
+    def upload(self, array: np.ndarray) -> SlabArray: ...
 
-    def download(self, array: Any, out: np.ndarray) -> None: ...
+    def download(self, array: SlabArray, out: np.ndarray) -> None: ...
 
-    def project(self, volume: Any, coeff: Any, rows: int, *, out: Any, row_start: int) -> None: ...
+    def project(
+        self, volume: SlabArray, coeff: C, rows: int, *, out: SlabArray, row_start: int
+    ) -> None: ...
 
     def transpose(
-        self, images: tuple[Any, ...], coeff: Any, accumulate: tuple[Any, ...]
-    ) -> tuple[Any, ...]: ...
+        self, images: tuple[SlabArray, ...], coeff: C, accumulate: tuple[SlabArray, ...]
+    ) -> tuple[SlabArray, ...]: ...
 
-    def project_ones(self, coeff: Any, rows: int) -> Any: ...
+    def project_ones(self, coeff: C, rows: int) -> SlabArray: ...
 
-    def norm2(self, value: Any) -> float: ...
+    def norm2(self, value: SlabArray) -> float: ...
 
-    def moves(self, step: Any, current: Any) -> bool:
+    def moves(self, step: SlabArray, current: SlabArray) -> bool:
         """Whether any ``|step|`` exceeds FP32 roundoff of ``current``, without temporaries."""
         ...
 
-    def max_ratio(self, numerator: Any, denominator: Any) -> float:
+    def max_ratio(self, numerator: SlabArray, denominator: SlabArray) -> float:
         """``max(numerator / denominator)`` over positive denominators, without temporaries."""
         ...
 
@@ -63,7 +79,7 @@ _TINY = float(np.finfo(np.float32).tiny)
 
 
 @cache
-def _squares() -> Any:
+def _squares() -> cp.ReductionKernel:
     import cupy as cp
 
     return cp.ReductionKernel(
@@ -72,7 +88,7 @@ def _squares() -> Any:
 
 
 @cache
-def _moves() -> Any:
+def _moves() -> cp.ReductionKernel:
     import cupy as cp
 
     return cp.ReductionKernel(
@@ -87,7 +103,7 @@ def _moves() -> Any:
 
 
 @cache
-def _max_ratio() -> Any:
+def _max_ratio() -> cp.ReductionKernel:
     import cupy as cp
 
     return cp.ReductionKernel(
@@ -115,7 +131,7 @@ class CudaEngine:
         self.xp = cp
         self._grids: dict[int, Grid] = {}
         self._detectors: dict[int, Detector] = {}
-        self._uploads: deque[tuple[Any, np.ndarray]] = deque()
+        self._uploads: deque[tuple[cp.cuda.Event, np.ndarray]] = deque()
         self._upload_bytes = 0
 
     def _grid(self, nz: int) -> Grid:
@@ -128,7 +144,7 @@ class CudaEngine:
             self._detectors[rows] = replace(self.detector, nv=rows)
         return self._detectors[rows]
 
-    def upload(self, array: np.ndarray) -> Any:
+    def upload(self, array: np.ndarray) -> CuPyValue:
         """Upload with at most 256 MiB of pending payload, or one larger slab.
 
         Keep source storage until its copy completes. Small transfers retain
@@ -150,14 +166,16 @@ class CudaEngine:
         self._upload_bytes += array.nbytes
         return value
 
-    def download(self, array: Any, out: np.ndarray) -> None:
+    def download(self, array: CuPyValue, out: np.ndarray) -> None:
         self.traffic["to_host"] += out.nbytes
         if out.flags.c_contiguous:
             array.get(out=out)
         else:
             out[...] = array.get()
 
-    def project(self, volume: Any, coeff: Any, rows: int, *, out: Any, row_start: int) -> None:
+    def project(
+        self, volume: CuPyValue, coeff: CuPyValue, rows: int, *, out: CuPyValue, row_start: int
+    ) -> None:
         """Add a slab's projection directly to circular rows of ``out``."""
         from tomojax.core.cone import forward_into
 
@@ -171,8 +189,8 @@ class CudaEngine:
         )
 
     def transpose(
-        self, images: tuple[Any, ...], coeff: Any, accumulate: tuple[Any, ...]
-    ) -> tuple[Any, ...]:
+        self, images: tuple[CuPyValue, ...], coeff: CuPyValue, accumulate: tuple[CuPyValue, ...]
+    ) -> tuple[CuPyValue, ...]:
         from tomojax.core.cone import adjoint_into, adjoint_pair_into
 
         grid = self._grid(accumulate[0].shape[0])
@@ -180,25 +198,34 @@ class CudaEngine:
         if len(images) == 1:
             adjoint_into(accumulate[0], coeff, images[0], accumulate[0], grid=grid, det=detector)
         else:
-            adjoint_pair_into(accumulate, coeff, *images, *accumulate, grid=grid, det=detector)
+            adjoint_pair_into(
+                (accumulate[0], accumulate[1]),
+                coeff,
+                images[0],
+                images[1],
+                accumulate[0],
+                accumulate[1],
+                grid=grid,
+                det=detector,
+            )
         return accumulate
 
-    def project_ones(self, coeff: Any, rows: int) -> Any:
+    def project_ones(self, coeff: CuPyValue, rows: int) -> CuPyValue:
         from tomojax.core.cone import box_forward_into
 
         out = self.xp.empty((coeff.shape[0], rows, self.detector.nu), self.xp.float32)
         box_forward_into(out, coeff, grid=self.grid, det=self._detector(rows))
         return out
 
-    def norm2(self, value: Any) -> float:
+    def norm2(self, value: CuPyValue) -> float:
         """The FP64 sum of squares, without a squared temporary."""
         return float(_squares()(value))
 
-    def moves(self, step: Any, current: Any) -> bool:
+    def moves(self, step: CuPyValue, current: CuPyValue) -> bool:
         """Whether any ``|step|`` exceeds FP32 roundoff of ``current``, in one fused pass."""
         return bool(_moves()(step, current))
 
-    def max_ratio(self, numerator: Any, denominator: Any) -> float:
+    def max_ratio(self, numerator: CuPyValue, denominator: CuPyValue) -> float:
         """``max(numerator / denominator)`` over positive denominators, in one fused pass."""
         return float(_max_ratio()(numerator, denominator))
 
@@ -210,14 +237,14 @@ def _project(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
 ) -> jax.Array:
     return cone_project(jnp.asarray(volume), jnp.asarray(coeff), grid, detector, backend=backend)
 
 
 @partial(jax.jit, static_argnames=("grid", "detector", "backend"))
 def _project_ones(
-    coeff: jax.Array | np.ndarray, *, grid: Grid, detector: Detector, backend: str
+    coeff: jax.Array | np.ndarray, *, grid: Grid, detector: Detector, backend: Backend
 ) -> jax.Array:
     return cone_project_ones(jnp.asarray(coeff), grid, detector, backend=backend)
 
@@ -230,7 +257,7 @@ def _transpose(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
 ) -> jax.Array:
     return cone_backproject(
         jnp.asarray(images),
@@ -250,7 +277,7 @@ def _transpose_pair(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
 ) -> tuple[jax.Array, jax.Array]:
     return cone_backproject_pair(
         (jnp.asarray(images[0]), jnp.asarray(images[1])),
@@ -268,13 +295,13 @@ class JaxEngine:
 
     grid: Grid
     detector: Detector
-    backend: str
+    backend: Backend
     traffic: dict[str, int] = field(default_factory=lambda: {"to_device": 0, "to_host": 0})
 
     def __post_init__(self) -> None:
         self.xp = np
 
-    def _shapes(self, nz: int, rows: int) -> dict[str, Any]:
+    def _shapes(self, nz: int, rows: int) -> _Shapes:
         grid = replace(self.grid, nz=nz, vol_origin=None, vol_center=None)
         return {"grid": grid, "detector": replace(self.detector, nv=rows), "backend": self.backend}
 
@@ -332,7 +359,7 @@ class JaxEngine:
         return float(np.max(numerator[positive] / denominator[positive], initial=0.0))
 
 
-def engine_for(grid: Grid, detector: Detector, backend: str) -> CudaEngine | JaxEngine:
+def engine_for(grid: Grid, detector: Detector, backend: Backend) -> CudaEngine | JaxEngine:
     """The CUDA engine for the CUDA backend, otherwise the JAX projector on NumPy arrays."""
     if backend == "cuda":
         return CudaEngine(grid, detector)

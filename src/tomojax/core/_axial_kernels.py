@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import cache
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -291,7 +292,7 @@ def tile_grid(views: int, tiles: int) -> tuple[int, int, int]:
 
 
 def axial_forward(
-    cp: CuPyValue,
+    cp: ModuleType,
     coeff: CuPyValue,
     volume: CuPyValue,
     *,
@@ -361,7 +362,7 @@ def transpose_source(
 
 
 def transpose_into(
-    cp: CuPyValue,
+    cp: ModuleType,
     coeff: CuPyValue,
     images: CuPyValue,
     target: CuPyValue,

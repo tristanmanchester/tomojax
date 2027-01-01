@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import math
-from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Annotated, NamedTuple
 
 import numpy as np
 
@@ -173,7 +173,7 @@ def build_sim_config(
         translation_sigma=translation_sigma,
     )
     if phantom_settings:
-        cfg = replace(cfg, **cast("dict[str, Any]", dict(phantom_settings)))
+        cfg = replace(cfg, **dict(phantom_settings))
     return resolved_grid, resolved_detector, cfg
 
 
@@ -193,11 +193,11 @@ def simulate_config(
     with progress.task("simulate", cfg.phantom, None, ""):
         announce()
         data = _datasets.simulate(cfg, grid=grid, detector=detector)
-        metadata = NXTomoMetadata.from_dataset(cast("Mapping[str, Any]", data))
+        metadata = NXTomoMetadata.from_dataset(data)
         metadata.volume = None
         metadata.sample_name, metadata.source_name = cfg.phantom, "TomoJAX simulator"
         metadata.source_type, metadata.source_probe = "simulation", "x-ray"
-        meta: dict[str, Any] = dict(metadata.geometry_meta or {})
+        meta = dict(metadata.geometry_meta or {})
         meta["simulation_info"] = {
             "phantom": cfg.phantom,
             "seed": cfg.seed,

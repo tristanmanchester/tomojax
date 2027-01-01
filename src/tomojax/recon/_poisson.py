@@ -8,18 +8,24 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from tomojax.core.cuda_types import SlabArray
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     import jax
 
+    from tomojax.core.cuda_types import CuPyValue
 
-def background_multiplier(
-    score: jax.Array,
-    sensitivity: jax.Array,
-    curvature: jax.Array,
-    where: Callable[[jax.Array, jax.Array | float, jax.Array | float], jax.Array],
-) -> jax.Array:
+
+def background_multiplier[A: (jax.Array, np.ndarray, CuPyValue)](
+    score: A,
+    sensitivity: A,
+    curvature: A,
+    where: Callable[
+        [jax.Array | SlabArray, jax.Array | SlabArray | float, jax.Array | SlabArray | float], A
+    ],
+) -> A:
     """Advance toward the minimum of each voxel's convex Jensen surrogate.
 
     With interior signal s, mean p = s + b and counts y, the score is A.T(y/p)
@@ -40,10 +46,10 @@ def background_multiplier(
 
 
 @cache
-def slab_multiplier(xp: ModuleType) -> Callable[[jax.Array, jax.Array, jax.Array], None]:
+def slab_multiplier(xp: ModuleType) -> Callable[[SlabArray, SlabArray, SlabArray], None]:
     """Write the multiplier over the slab's score, fusing device arithmetic into one kernel."""
 
-    def update(score: jax.Array, sensitivity: jax.Array, curvature: jax.Array) -> None:
+    def update(score: SlabArray, sensitivity: SlabArray, curvature: SlabArray) -> None:
         score[...] = background_multiplier(score, sensitivity, curvature, xp.where)
 
     return update if xp is np else xp.fuse(kernel_name="tomojax_poisson_background")(update)

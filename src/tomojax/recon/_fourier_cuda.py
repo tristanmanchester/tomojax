@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 import cupy
 
 if TYPE_CHECKING:
-    from tomojax.core.cuda_types import CuPyValue
+    import cupy
+
 
 _SOURCE = r"""
 __device__ float radial_weight(float distance, const float* table) {
@@ -225,7 +226,7 @@ def interpolation_kernel(
     repeats: bool = False,
     translated: bool = False,
     exterior: bool = False,
-) -> CuPyValue:
+) -> cupy.RawKernel:
     options = (
         ("--fmad=false", f"-DEXTERIOR={int(exterior)}")
         + (("-DFUSE_Y_BOUNDARY",) if y_boundary else ())
@@ -236,7 +237,7 @@ def interpolation_kernel(
 
 
 @functools.lru_cache(maxsize=1)
-def finite_kernel() -> CuPyValue:
+def finite_kernel() -> cupy.RawKernel:
     """Reduce the packed float32 slab to one finite flag per CUDA block."""
     return cupy.RawKernel(
         r"""
@@ -254,7 +255,7 @@ extern "C" __global__ void finite_blocks(const float *values, long long n, bool 
 
 
 @functools.lru_cache(maxsize=1)
-def mass_deapod_kernel() -> CuPyValue:
+def mass_deapod_kernel() -> cupy.RawKernel:
     """Sum each profile in FP64 while writing its tapered, zero-padded FP32 transform input."""
     return cupy.RawKernel(_MASS_SOURCE, "mass_deapod", options=("--fmad=false",))
 
@@ -305,6 +306,6 @@ extern "C" __global__ void coordinates(
 
 
 @functools.lru_cache(maxsize=1)
-def coordinates_kernel() -> CuPyValue:
+def coordinates_kernel() -> cupy.RawKernel:
     """Build immutable physical Fourier coordinates in one FP64 device pass."""
     return cupy.RawKernel(_COORDINATE_SOURCE, "coordinates", options=("--fmad=false",))

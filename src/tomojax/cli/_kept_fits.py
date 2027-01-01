@@ -45,7 +45,7 @@ def _reference(ref: Member | Npy, ctx: ex.ExecutionContext) -> object:
     batch = max(1, (8 << 20) // max(1, dtype.itemsize * math.prod(shape[1:])))
     for start in range(0, shape[0] if shape else 1, batch):
         key = (slice(start, start + batch),) if shape else ()
-        block = data[key]
+        block = data[key[0]] if key else np.asarray(data)
         digest.update(np.ascontiguousarray(block).view(np.uint8))
     return {"shape": shape, "dtype": dtype.str, "sha256": digest.hexdigest()}
 

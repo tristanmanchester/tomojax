@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import jax
 import numpy as np
@@ -270,7 +271,7 @@ def test_cuda_fdk_waits_for_queued_kernel_when_event_record_fails(monkeypatch):
             # Run the actual launch on real device buffers, without adding a
             # deliberately failed effect token to JAX's process-global state.
             module._launch(
-                None,
+                SimpleNamespace(stream=0),
                 (target, half),
                 coeff,
                 images,

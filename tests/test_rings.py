@@ -6,7 +6,7 @@ import pytest
 
 import tomojax as tj
 from tomojax.corrections import Rings
-from tomojax.geometry import ConeSegments
+from tomojax.geometry import ConeSegments, ScanGeometry
 from tomojax.geometry.api import view_frames
 
 N = 256
@@ -141,7 +141,7 @@ def test_scan_corrected_records_the_step() -> None:
 
 
 @pytest.mark.parametrize("geometry", [None, _geometry(180.0, 180)])
-def test_unsorted_fit_preserves_smooth_ring_free_data(geometry: object) -> None:
+def test_unsorted_fit_preserves_smooth_ring_free_data(geometry: tj.ParallelGeometry | None) -> None:
     clean = _sinogram(180.0, 180).astype(np.float32)
     fixed = np.asarray(Rings(geometry).apply(jnp.asarray(clean[:, None])))[:, 0]
     assert np.linalg.norm(fixed - clean) < 1e-5 * np.linalg.norm(clean)
@@ -164,7 +164,7 @@ def test_irregular_view_order_and_separate_trajectories(segmented: bool) -> None
     base = _geometry(180.0, 180)
     q = _errors(_sinogram(180.0, 180)[selected]).astype(np.float32)
 
-    def geometry(a: np.ndarray) -> object:
+    def geometry(a: np.ndarray) -> ScanGeometry:
         if not segmented:
             return tj.ParallelGeometry(base.grid, base.detector, a)
         return ConeSegments(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, TypedDict, overload
 
 import h5py
 import jax
@@ -22,15 +22,124 @@ from tomojax.errors import HardwareUnavailable, InvalidParameter, within
 from tomojax.wire.arrays import Hdf5, Member, Npy, Record
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from tomojax._loading.frame_sources import InputOptions
+    from tomojax._parameters import GeometryName, Phantom
     from tomojax._typed_arrays import Device
+    from tomojax._workflow.evaluation import AlignmentOptions, ReconstructionOptions
+    from tomojax.datasets import SimulationArtifacts
+
+    class _OpenOptions(TypedDict, total=False):
+        flats: np.ndarray | float | str | None
+        darks: np.ndarray | float | str | None
+        detector: tj.Detector | None
+        pixel_size: float | tuple[float, float] | None
+        grid: tj.Grid | None
+        geometry: tj.DeclaredGeometry | None
+        exposure_times: np.ndarray | float | None
+        flat_exposure_times: np.ndarray | float | None
+        data_path: str | None
+        image_key_path: str | None
+        angles_path: str | None
+        apply_poses: bool
 
 
-type Arguments = dict[str, Any]
+class _ProjectOptions(TypedDict):
+    grid: tj.Grid | None
+    devices: tuple[Device, ...] | None
+
+
+class _SimulationOptions(TypedDict):
+    phantom: Phantom
+    size: int
+    n_views: int | None
+    geometry: GeometryName
+    rotation: float | None
+    tilt: float | None
+    source_to_axis: float | None
+    source_to_detector: float | None
+    poisson_scale: float
+    translation_sigma: float
+    artifacts: SimulationArtifacts | None
+    grid: tj.Grid | None
+    detector: tj.Detector | None
+    seed: int
 
 
 @cache
 def _constructors() -> dict[str, type]:
     return {cls.__name__: cls for cls in option_types()}
+
+
+@overload
+def arguments(
+    record: op.AlignSettings,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> AlignmentOptions: ...
+
+
+@overload
+def arguments(
+    record: op.ReconstructSettings,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> ReconstructionOptions: ...
+
+
+@overload
+def arguments(
+    record: op.Simulate,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> _SimulationOptions: ...
+
+
+@overload
+def arguments(
+    record: op.Project | op.Backproject,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> _ProjectOptions: ...
+
+
+@overload
+def arguments(
+    record: op.AlignSettings | op.ReconstructSettings,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> AlignmentOptions | ReconstructionOptions: ...
+
+
+@overload
+def arguments(
+    record: op.Open,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> _OpenOptions: ...
+
+
+@overload
+def arguments(
+    record: Record,
+    context: ex.ExecutionContext,
+    *,
+    omit: tuple[str, ...] = (),
+    layout_only: bool = False,
+) -> Mapping[str, object]: ...
 
 
 def arguments(
@@ -39,7 +148,7 @@ def arguments(
     *,
     omit: tuple[str, ...] = (),
     layout_only: bool = False,
-) -> Arguments:
+) -> Mapping[str, object]:
     """Construct option objects at their enclosing field and resolve bulk inputs."""
     return {
         field.name: _decode_argument(
@@ -58,7 +167,7 @@ def open_arguments(
     context: ex.ExecutionContext,
     *,
     purpose: Literal["load", "validate", "plan"],
-) -> Arguments:
+) -> InputOptions:
     """Resolve the same acquisition declaration for loading, validation and planning."""
     options = arguments(
         operation,
@@ -67,16 +176,32 @@ def open_arguments(
         layout_only=purpose != "load",
     )
     # An alignment plan uses the measured orbit. Open validation checks only the table shape.
-    options["angles"] = _decode_argument(
+    angles = _decode_argument(
         "angles", operation.angles, context, layout_only=purpose == "validate"
     )
-    options["declared"] = options.pop("geometry")
-    return options
+    assert angles is None or isinstance(angles, np.ndarray)
+    result: InputOptions = {
+        "angles": angles,
+        "declared": options["geometry"],
+        "grid": options["grid"],
+        "detector": options["detector"],
+        "pixel_size": options["pixel_size"],
+        "flats": options["flats"],
+        "darks": options["darks"],
+        "exposure_times": options["exposure_times"],
+        "flat_exposure_times": options["flat_exposure_times"],
+        "data_path": options["data_path"],
+        "image_key_path": options["image_key_path"],
+        "angles_path": options["angles_path"],
+    }
+    if "apply_poses" in options:
+        result["apply_poses"] = options["apply_poses"]
+    return result
 
 
 def _decode_argument(
-    name: str, value: Any, context: ex.ExecutionContext, *, layout_only: bool
-) -> Any:
+    name: str, value: object, context: ex.ExecutionContext, *, layout_only: bool
+) -> object:
     if value is None:
         return None
     if isinstance(value, Member | Npy | Hdf5 | op.PathInput):
@@ -87,6 +212,8 @@ def _decode_argument(
                 **arguments(value, context, layout_only=layout_only)
             )
     if name == "devices":
+        if not isinstance(value, tuple):
+            raise InvalidParameter(name, "expected a tuple of device IDs")
         return _resolve_devices(value)
     if isinstance(value, tuple):
         return tuple(
@@ -127,7 +254,7 @@ def _resolve_devices(ids: tuple[str, ...]) -> tuple[Device, ...] | None:
 
 def handle_member(
     name: str, value: Member, context: ex.ExecutionContext, *, shape_only: bool
-) -> Any:
+) -> object:
     """Resolve a handle member in the domain expected by the operation field."""
     member = context.leases[value].value
     if name == "geometry" and isinstance(member, tj.Frames | tj.Scan):
@@ -145,7 +272,7 @@ def read_reference(
     context: ex.ExecutionContext,
     *,
     shape_only: bool,
-) -> Any:
+) -> object:
     """Resolve stored pixels, a scan geometry, or a region estimate at execution."""
     if isinstance(value, Member):
         return handle_member(name, value, context, shape_only=shape_only)
@@ -173,7 +300,7 @@ def explicit_dataset(file: h5py.File, ref: Hdf5, field: str) -> h5py.Dataset:
     return data
 
 
-def array_layout(data: Any) -> np.ndarray:
+def array_layout(data: ex.Readable) -> np.ndarray:
     """Represent dimensions and dtype without accessing samples, including positive exposures."""
     return np.broadcast_to(np.ones((), data.dtype), data.shape)
 
@@ -207,26 +334,28 @@ def scan_source(
             raise TypeError(f"expected a scan, got {type(other).__name__}")
 
 
-def source(
+def source[T](
     ref: op.Source,
     context: ex.ExecutionContext,
     *,
-    kinds: tuple[type, ...],
+    kinds: tuple[type[T], ...],
     field: str = "source",
     raw: bool | None = False,
     layout_only: bool = False,
-) -> Any:
+) -> T:
     """Resolve a pinned input or file. With raw=None keep the file's native domain."""
     if isinstance(ref, op.PathInput):
         if layout_only:
             frames, is_raw = projection_frames(Path(ref.path), require_raw=raw is True)
-            return frames if raw or (raw is None and is_raw) else scan_layout(frames, raw=is_raw)
-        if raw is None:
+            item = frames if raw or (raw is None and is_raw) else scan_layout(frames, raw=is_raw)
+        elif raw is None:
             from tomojax._loading.loader import load_native
 
-            return load_native(ref.path)
-        return tj.load_frames(ref.path) if raw else tj.load(ref.path)
-    item = context.leases[ref].value
+            item = load_native(ref.path)
+        else:
+            item = tj.load_frames(ref.path) if raw else tj.load(ref.path)
+    else:
+        item = context.leases[ref].value
     if not isinstance(item, kinds):
         if isinstance(item, tj.Frames) and tj.Scan in kinds:
             raise InvalidParameter(

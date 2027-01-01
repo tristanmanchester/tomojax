@@ -14,7 +14,7 @@ from tomojax.io._datasets import (
     save_dataset,
     validate_dataset,
 )
-from tomojax.io._inspection_types import Inspection
+from tomojax.io.inspection_types import Inspection
 
 __all__ = [
     "Inspection",

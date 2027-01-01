@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -41,7 +41,7 @@ def stack_view_poses(
     """
     stack = getattr(type(geometry), "stack_poses", None)
     if callable(stack):
-        return cast("jnp.ndarray", stack(geometry, int(n_views), dtype))
+        return stack(geometry, int(n_views), dtype)
 
     import jax
     import jax.numpy as jnp

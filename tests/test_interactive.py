@@ -202,6 +202,9 @@ def test_raw_preview_reads_only_required_native_rows(step, expected):
             windows.append((rows.start, rows.stop))
             return data[:, rows, cols]
 
+        def __len__(self) -> int:
+            return self.shape[0]
+
         def __getitem__(self, key):
             pytest.fail(f"unbounded access {key}")
 

@@ -14,18 +14,19 @@ results can be reconstructed, aligned again or saved without restating it::
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, fields, replace
 import logging
 import os
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast, overload
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 
 from tomojax import _typed_arrays, progress
+from tomojax._data.geometry_meta import physical_geometry
 from tomojax._loading.loader import load
 from tomojax._parameters import (
     AlignMethod,
@@ -938,7 +939,7 @@ def align(
 
 
 def alignment_task(
-    method: str | None, fit: str | tuple[str, ...] | None
+    method: AlignMethod | None, fit: str | tuple[str, ...] | None
 ) -> AbstractContextManager[None]:
     """The outer progress task of one alignment, around its resolution and its fit."""
     label = ", ".join(map(str, method_fit(method, fit)))
@@ -978,10 +979,9 @@ def align_resolved(
         radius = None if plan.cylinder is None else plan.cylinder.radius
         with registration(scan, cylinder_radius=radius), progress.runtime() as actual:
             result = align_poses(scan, plan)
-        slabbed = any(
-            "host" in level["stacks"]["placement"].values()
-            for level in cast("Sequence[dict[str, Any]]", result.info.get("levels", ()))
-        )
+        levels = result.info.get("levels", ())
+        assert isinstance(levels, list | tuple)
+        slabbed = any("host" in level["stacks"]["placement"].values() for level in levels)
         cylinder = plan.cylinder
         assert result.scan is not None  # the alignment's corrected scan
         image = result.volume
@@ -1017,9 +1017,7 @@ def _oversampling(scan: Scan) -> float:
 
     detector, grid, geometry = scan.detector, scan.grid, scan.geometry
     # Only the physical base matters here, not serialized poses or file metadata.
-    base: Any = geometry
-    while hasattr(base, "base"):
-        base = base.base
+    base = physical_geometry(geometry)
     parts = base.segments if isinstance(base, ConeSegments) else (base,)
     beams = [beam_of(part) for part in parts]
     magnification = min(1.0 if beam is None else float(beam.magnification) for beam in beams)
@@ -1050,7 +1048,9 @@ def _detector(value: object) -> Detector:
 
     if isinstance(value, Detector):
         return value
-    return Detector.from_dict(cast("dict[str, Any]", value))
+    if not isinstance(value, Mapping):
+        raise TypeError("expected a detector mapping")
+    return Detector.from_dict(value)
 
 
 __all__ = [

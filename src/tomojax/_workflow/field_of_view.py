@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import logging
-from typing import TYPE_CHECKING, Any, cast, get_args
+from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
@@ -192,7 +192,7 @@ def _seen_voxels(scan: Scan) -> tuple[np.ndarray, np.ndarray, Cylinder]:
     ]
     mesh = np.meshgrid(*(origin[a] + indices[a] * pitch[a] for a in range(3)), indexing="ij")
     points = np.stack(mesh, axis=-1).reshape(-1, 3)
-    n_views = len(cast("Any", scan.geometry).angles)
+    n_views = len(scan.geometry.angles)
     views = np.unique(np.linspace(0, n_views - 1, min(n_views, _VIEWS)).round().astype(int))
     seen = np.ones(len(points), bool)
     slack = 1e-6  # pixels: a voxel center on the outermost pixel center is seen
@@ -243,7 +243,7 @@ def _pixel_coordinates(
     roll = np.deg2rad(float(getattr(geometry, "detector_roll", 0.0) or 0.0))
     c, s = np.cos(roll), np.sin(roll)
     for view in views:
-        pose = np.asarray(cast("Any", geometry).pose_matrix(int(view)), np.float64)
+        pose = np.asarray(geometry.pose_matrix(int(view)), np.float64)
         lab = points @ pose[:3, :3].T + pose[:3, 3]
         x, z = lab[:, 0] - detector.center[0], lab[:, 2] - detector.center[1]
         # The rolled lattice sits at R(roll) @ (x', z') from the detector center.

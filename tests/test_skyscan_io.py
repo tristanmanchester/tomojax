@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.geometry import ConeGeometry
 
@@ -32,7 +33,7 @@ def test_skyscan_log_drives_geometry_and_selects_only_sample_tiffs(tmp_path: Pat
     assert frames.source is not None
     assert frames.source.geometry_metadata["detector_center_status"] == "not_recorded"
     assert frames.source is not None and frames.source.source_format == "skyscan"
-    metadata = frames.source.geometry_metadata["skyscan"]
+    metadata = mapping(frames.source.geometry_metadata["skyscan"])
     assert metadata["System"]["cameraxyratio"] == ".998"
     assert metadata["Acquisition"]["image rotation"] == "-.11"
     assert metadata["Acquisition"]["random movement"] == "ON (10)"
@@ -54,7 +55,7 @@ def test_skyscan_log_drives_geometry_and_selects_only_sample_tiffs(tmp_path: Pat
     scan = frames.corrected()
     np.testing.assert_allclose(scan.held().projections, -np.log(counts[:, ::-1] / 65536), rtol=2e-6)
 
-    assert frames.source.geometry_metadata["acquisition"]["resize"] is None
+    assert mapping(frames.source.geometry_metadata["acquisition"])["resize"] is None
     path.write_text(path.read_text().replace("Rotation Direction=CC\n", ""))
     with pytest.raises(ValueError, match="angles="):
         tj.load_frames(path, detector=detector, flats=65536, darks=0)

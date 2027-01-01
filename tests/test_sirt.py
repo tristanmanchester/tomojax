@@ -11,6 +11,7 @@ import pytest
 
 from tests._checks import required
 import tomojax as tj
+from tomojax import progress
 from tomojax.geometry import ConeSegments
 from tomojax.recon import SIRTConfig, sirt
 
@@ -224,7 +225,7 @@ def test_axial_memory_slabs_preserve_the_full_constrained_solve(
     initial = truth * 0.1
     full, _ = sirt(geometry, grid, detector, data, init_x=initial, config=cfg)
     monkeypatch.setattr(tomojax.backends, "device_free_memory_bytes", lambda: 1)
-    with tj.progress.watch(lambda _: None) if watched else nullcontext():
+    with progress.watch(lambda _: None) if watched else nullcontext():
         slabs, info = sirt(geometry, grid, detector, data, init_x=initial, config=cfg)
     assert info["host_slabs"] and isinstance(slabs, np.ndarray)
     np.testing.assert_allclose(slabs, full, atol=3e-6, rtol=3e-5)
@@ -257,6 +258,7 @@ def test_axial_slabs_release_each_result_before_solving_the_next(monkeypatch):
         support=None,
         config=SIRTConfig(),
         solve=solve,
+        restore=lambda _: pytest.fail("unexpected checkpoint restore"),
     )
     assert result is not None and len(previous) == 3 and previous[-1]() is None
 

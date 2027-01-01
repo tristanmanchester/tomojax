@@ -7,9 +7,11 @@ import h5py
 import numpy as np
 import pytest
 
+from tests._checks import mapping
 import tomojax as tj
 from tomojax.cli.main import main
 from tomojax.io import validate_dataset
+from tomojax.io.projection_layout import FrameStack
 
 from ._options import LoadOptions
 
@@ -84,6 +86,7 @@ def test_edf_acquisition_metadata_calibration_and_lazy_windows(tmp_path, capsys,
     assert frames.counts.shape == (4, 3, 5)
     np.testing.assert_array_equal(frames.flat_positions, [0, 4])
     np.testing.assert_array_equal(frames.darks, dark[None])
+    assert isinstance(frames.counts, FrameStack)
     np.testing.assert_array_equal(
         frames.counts.frames_at(np.array([3, 1])).window(slice(1, 3), slice(2, 5))[:],
         np.asarray(frames.counts)[[3, 1], 1:3, 2:5],
@@ -165,6 +168,7 @@ def test_bliss_raw_sequence_units_keys_and_virtual_pixels(tmp_path, capsys, rota
     assert tj.load_frames(path).geometry.detector == detector  # the recorded pitches, middle
     frames = tj.load_frames(path, detector=detector)
     np.testing.assert_array_equal(frames.flat_positions, [0, 0, 2, 2])
+    assert isinstance(frames.counts, FrameStack)
     np.testing.assert_array_equal(
         frames.counts.frames_at(np.array([3, 0, 2])).window(slice(1, 3), slice(2, 4))[:],
         pixels[[3, 0, 2], 1:3, 2:4],
@@ -175,7 +179,7 @@ def test_bliss_raw_sequence_units_keys_and_virtual_pixels(tmp_path, capsys, rota
     np.testing.assert_allclose(scan.held().projections, -np.log((pixels - 10) / 100), rtol=1e-6)
     np.testing.assert_array_equal(scan.angles, [0, -45, -90, -135])
     assert frames.source is not None
-    meta = frames.source.geometry_metadata["acquisition"]
+    meta = mapping(frames.source.geometry_metadata["acquisition"])
     assert meta["sample_detector_distance"] == 130
     assert meta["source_sample_distance"] == 145000
     with h5py.File(path, "a") as file:

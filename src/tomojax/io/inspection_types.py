@@ -40,10 +40,11 @@ class ProjectionReport(TypedDict):
     shape: list[int] | None
     dtype: str | None
     n_views: int | None
-    detector_shape: DetectorShapeReport | None
-    storage_bytes: int | None
-    stats: ProjectionStatsReport
-    nonfinite: NonfiniteReport
+    # Checkpoints and exports have no dataset statistics.
+    detector_shape: NotRequired[DetectorShapeReport | None]
+    storage_bytes: NotRequired[int | None]
+    stats: NotRequired[ProjectionStatsReport]
+    nonfinite: NotRequired[NonfiniteReport]
 
 
 class DetectorMetadataReport(TypedDict):
@@ -54,7 +55,7 @@ class DetectorMetadataReport(TypedDict):
     nv: object
     du: object
     dv: object
-    center: object
+    center: NotRequired[object]
 
 
 class AlignmentReport(TypedDict):
@@ -62,11 +63,11 @@ class AlignmentReport(TypedDict):
 
     found: bool
     params_found: bool
-    params_shape: list[int] | None
-    angle_offset_found: bool
-    angle_offset_shape: list[int] | None
-    misalign_spec_found: bool
-    gauge_fix_found: bool
+    params_shape: NotRequired[list[int] | None]
+    angle_offset_found: NotRequired[bool]
+    angle_offset_shape: NotRequired[list[int] | None]
+    misalign_spec_found: NotRequired[bool]
+    gauge_fix_found: NotRequired[bool]
 
 
 class VolumeReport(TypedDict):
@@ -86,8 +87,8 @@ class AnglesReport(TypedDict):
     path: str | None
     count: int | None
     units: str | None
-    min: float | None
-    max: float | None
+    min: NotRequired[float | None]
+    max: NotRequired[float | None]
     coverage: float | None
 
 
@@ -104,11 +105,11 @@ class FlatsDarksReport(TypedDict):
     """Flat/dark frame discovery report."""
 
     image_key_found: bool
-    image_key_path: str | None
-    image_key_counts: dict[str, int]
-    sample_count: int
-    flats_present: bool
-    darks_present: bool
+    image_key_path: NotRequired[str | None]
+    image_key_counts: NotRequired[dict[str, int]]
+    sample_count: NotRequired[int]
+    flats_present: NotRequired[bool]
+    darks_present: NotRequired[bool]
     flat_count: int
     dark_count: int
 
@@ -123,8 +124,8 @@ class MemoryEstimatesReport(TypedDict):
     """Heuristic memory estimate report."""
 
     feasible: bool
-    reconstruction_grid_shape: list[int] | None
-    input_projection_bytes: int | None
+    reconstruction_grid_shape: NotRequired[list[int] | None]
+    input_projection_bytes: NotRequired[int | None]
     modes: dict[str, WorkingSetEstimate]
     notes: str
 

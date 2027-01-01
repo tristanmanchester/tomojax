@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 import msgspec
 
 from tomojax.cli.wire_options import Grid
 from tomojax.wire import resources
 from tomojax.wire.arrays import Array, Count, Id, Member, Npy, Record
-from tomojax.wire.progress import Info
+from tomojax.wire.progress import Info, JsonField, JsonObject
 from tomojax.wire.results import ResultRecord
 
 Placement = resources.Placement
@@ -59,7 +59,7 @@ class Simulation(Record, tag="simulation"):
 class Layout(Record, tag="layout"):
     """Dimensions, units and coordinate sampling, without allocating or issuing pixels."""
 
-    array: dict[str, Any]
+    array: JsonObject
 
 
 class ArrayResult(Record, tag="array"):
@@ -169,7 +169,7 @@ class FeatureResult(Record, tag="feature"):
     bounds: tuple[tuple[int, int], ...]
     mean: float | None
     std: float | None
-    recipe: dict[str, Any]
+    recipe: JsonObject
 
 
 class Files(Record, tag="files"):
@@ -184,7 +184,7 @@ class PythonResult(Record, tag="python"):
 
     stdout: str
     stderr: str
-    value: Any
+    value: JsonField
     handles: dict[str, HandleProduct | ArrayResult]
     images: tuple[Npy, ...]
 
@@ -193,14 +193,14 @@ class Evaluation(Record, tag="evaluation"):
     """Additive held-out scores on a frozen native detector split."""
 
     split_fingerprint: str
-    reference: dict[str, Any]
-    scores: tuple[dict[str, Any], ...]
+    reference: JsonObject
+    scores: tuple[JsonObject, ...]
 
 
 class Inspection(Record, tag="inspection"):
     """The public inspection report."""
 
-    report: dict[str, Any]
+    report: JsonObject
 
 
 class ReconPlan(Record, tag="reconstruction_plan"):
@@ -267,14 +267,14 @@ class BranchPlan(Memory, tag="branches"):
 class Validated(Record, tag="validated"):
     """Successful shared preflight, including resolved inputs and destinations."""
 
-    details: dict[str, Any] = msgspec.field(default_factory=dict)
+    details: JsonObject = msgspec.field(default_factory=dict)
 
 
 class Provenance(Record):
     """Ordered input tree, preserving repeated inputs to combine and their histories."""
 
     operation: Id
-    parameters: dict[str, Any]
+    parameters: JsonObject
     inputs: tuple[Provenance, ...]
 
 

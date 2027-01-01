@@ -7,7 +7,7 @@ those slabs with the same global-coordinate weights, without recentering geometr
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -25,6 +25,9 @@ from ._cone_slabs import ConeProblem, SlabPlan, Sweep, slab_depth
 from ._slab_engines import CudaEngine
 
 if TYPE_CHECKING:
+    import jax
+
+    from tomojax.core.cuda_types import CuPyValue
     from tomojax.geometry import Detector, Geometry, Grid
 
     from ._cone_slabs import RowReader
@@ -34,10 +37,10 @@ if TYPE_CHECKING:
 class SlabCoefficients:
     """Global affine maps and the integer first plane of locally addressed storage."""
 
-    values: Any
+    values: CuPyValue
     z0: int
 
-    def __getitem__(self, index: Any) -> SlabCoefficients:
+    def __getitem__(self, index: np.ndarray | slice) -> SlabCoefficients:
         return SlabCoefficients(self.values[index], self.z0)
 
 
@@ -47,7 +50,15 @@ class ParallelEngine(CudaEngine):
 
     sampling: Sampling
 
-    def project(self, volume: Any, coeff: Any, rows: int, *, out: Any, row_start: int) -> None:
+    def project(
+        self,
+        volume: CuPyValue,
+        coeff: SlabCoefficients,
+        rows: int,
+        *,
+        out: CuPyValue,
+        row_start: int,
+    ) -> None:
         """Add a global-coordinate slab into its full-detector projection window."""
         del row_start, rows
         out += slab_forward(
@@ -60,8 +71,11 @@ class ParallelEngine(CudaEngine):
         )
 
     def transpose(
-        self, images: tuple[Any, ...], coeff: Any, accumulate: tuple[Any, ...]
-    ) -> tuple[Any, ...]:
+        self,
+        images: tuple[CuPyValue, ...],
+        coeff: SlabCoefficients,
+        accumulate: tuple[CuPyValue, ...],
+    ) -> tuple[CuPyValue, ...]:
         """Accumulate each RHS using the resident gather's global z coordinate."""
         for image, target in zip(images, accumulate, strict=True):
             slab_adjoint_into(
@@ -76,7 +90,7 @@ class ParallelEngine(CudaEngine):
         return accumulate
 
 
-class ParallelSweep(Sweep):
+class ParallelSweep(Sweep[SlabCoefficients]):
     """The common row-ring sweep with global affine maps instead of cone coefficients."""
 
     def slab_coefficients(self, k: int) -> SlabCoefficients:
@@ -89,7 +103,7 @@ def parallel_problem(
     detector: Detector,
     data: np.ndarray | RowReader,
     *,
-    poses: Any,
+    poses: jax.Array | np.ndarray,
     batch: int,
     channels: int = 1,
 ) -> ConeProblem:

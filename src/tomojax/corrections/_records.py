@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 
@@ -48,7 +47,7 @@ class Correction:
         return {"name": self.name, "settings": dict(self.settings), "found": dict(self.found)}
 
     @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> Correction:
+    def from_dict(cls, value: dict[str, object]) -> Correction:
         """Restore a correction record from a dictionary.
 
         Parameters
@@ -66,9 +65,7 @@ class Correction:
         KeyError
             If the name is absent.
         """
-        return cls(
-            str(value["name"]), dict(value.get("settings") or {}), dict(value.get("found") or {})
-        )
+        return cls(str(value["name"]), _fields(value.get("settings")), _fields(value.get("found")))
 
 
 def _short(value: Json) -> str:
@@ -76,3 +73,11 @@ def _short(value: Json) -> str:
     if isinstance(value, list) and len(value) > 6:
         return f"[{', '.join(map(str, value[:3]))}, ..., {value[-1]}] ({len(value)})"
     return str(value)
+
+
+def _fields(value: object) -> dict[str, Json]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise TypeError("correction fields must be a mapping")
+    return dict(value)

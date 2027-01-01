@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -48,6 +48,7 @@ from tomojax.core._cone_runtime import (
     fan_adjoint,
     fan_dims,
     fan_fits,
+    launch_pose_columns,
     plane_kernel,
     separable_kernel,
     use_cuda_cone,
@@ -57,10 +58,11 @@ from tomojax.core.geometry.base import grid_volume_origin
 from tomojax.core.volume_layout import swap_private_axes
 
 if TYPE_CHECKING:
+    import cupy as cp
+
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
     from tomojax.core.geometry.base import Detector, Grid
     from tomojax.core.geometry.cone import ConeBeam
-
-NC = 25
 
 
 def cone_coefficients(
@@ -332,9 +334,9 @@ def _adjoint_jax(
 
 
 def forward_into(
-    out: Any,
-    coeff: Any,
-    volume: Any,
+    out: CallbackBuffer,
+    coeff: CallbackBuffer,
+    volume: CallbackBuffer,
     *,
     grid: Grid,
     det: Detector,
@@ -389,13 +391,20 @@ def forward_into(
     )
 
 
-def _launch_forward(context: Any, out: Any, *args: Any, **options: Any) -> None:
+def _launch_forward(
+    context: CallbackContext,
+    out: CallbackBuffer,
+    *args: CallbackBuffer,
+    grid: Grid,
+    det: Detector,
+    z_fast: bool = False,
+) -> None:
     with xla_stream(context, out):
-        forward_into(out, *args, **options)
+        forward_into(out, *args, grid=grid, det=det, z_fast=z_fast)
 
 
 def box_forward_into(
-    out: Any, coeff: Any, *, grid: Grid, det: Detector, z_fast: bool = False
+    out: CallbackBuffer, coeff: CallbackBuffer, *, grid: Grid, det: Detector, z_fast: bool = False
 ) -> None:
     """Launch the uniform-support forward on CuPy's current stream (see :func:`forward_into`)."""
     import cupy as cp
@@ -413,14 +422,25 @@ def box_forward_into(
     )  # fmt: skip
 
 
-def _launch_box_forward(context: Any, out: Any, *args: Any, **options: Any) -> None:
+def _launch_box_forward(
+    context: CallbackContext,
+    out: CallbackBuffer,
+    *args: CallbackBuffer,
+    grid: Grid,
+    det: Detector,
+    z_fast: bool = False,
+) -> None:
     with xla_stream(context, out):
-        box_forward_into(out, *args, **options)
+        box_forward_into(out, *args, grid=grid, det=det, z_fast=z_fast)
 
 
 def _weighted_images(
-    module: Any, coeff: Any, images: tuple[Any, ...], grid: Grid, det: Detector
-) -> tuple[Any, Any, Any]:
+    module: cp.RawModule,
+    coeff: CallbackBuffer,
+    images: tuple[CallbackBuffer, ...],
+    grid: Grid,
+    det: Detector,
+) -> tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
     """Path-weighted ``(view, u, v)`` images, their nonzero boxes and peak magnitudes.
 
     ``peak`` is ``(views, tiles v, tiles u, 2)`` uint32: the FP32 bits of each
@@ -460,10 +480,10 @@ def _weighted_images(
 
 
 def adjoint_into(
-    out: Any,
-    coeff: Any,
-    images: Any,
-    accumulate: Any,
+    out: CallbackBuffer,
+    coeff: CallbackBuffer,
+    images: CallbackBuffer,
+    accumulate: CallbackBuffer,
     *,
     grid: Grid,
     det: Detector,
@@ -524,18 +544,25 @@ def adjoint_into(
         )
 
 
-def _launch_adjoint(context: Any, out: Any, *args: Any, **options: Any) -> None:
+def _launch_adjoint(
+    context: CallbackContext,
+    out: CallbackBuffer,
+    *args: CallbackBuffer,
+    grid: Grid,
+    det: Detector,
+    z_fast: bool = False,
+) -> None:
     with xla_stream(context, out):
-        adjoint_into(out, *args, **options)
+        adjoint_into(out, *args, grid=grid, det=det, z_fast=z_fast)
 
 
 def adjoint_pair_into(
-    out: tuple[Any, Any],
-    coeff: Any,
-    images0: Any,
-    images1: Any,
-    initial0: Any,
-    initial1: Any,
+    out: tuple[CallbackBuffer, CallbackBuffer],
+    coeff: CallbackBuffer,
+    images0: CallbackBuffer,
+    images1: CallbackBuffer,
+    initial0: CallbackBuffer,
+    initial1: CallbackBuffer,
     *,
     grid: Grid,
     det: Detector,
@@ -590,9 +617,16 @@ def adjoint_pair_into(
         )
 
 
-def _launch_adjoint_pair(context: Any, out: Any, *args: Any, **options: Any) -> None:
+def _launch_adjoint_pair(
+    context: CallbackContext,
+    out: tuple[CallbackBuffer, CallbackBuffer],
+    *args: CallbackBuffer,
+    grid: Grid,
+    det: Detector,
+    z_fast: bool = False,
+) -> None:
     with xla_stream(context, out[0]):
-        adjoint_pair_into(out, *args, **options)
+        adjoint_pair_into(out, *args, grid=grid, det=det, z_fast=z_fast)
 
 
 def forward_cuda(
@@ -611,55 +645,6 @@ def forward_cuda(
     )
     args = (coeff, volume.astype(jnp.float32))
     return call(*args)
-
-
-def _launch_pose_columns(
-    context: Any,
-    out: Any,
-    coeff: Any,
-    tangent: Any,
-    volume: Any,
-    *,
-    grid: Grid,
-    det: Detector,
-    z_fast: bool = False,
-) -> None:
-    import cupy as cp
-
-    with xla_stream(context, out):
-        coeff, tangent, volume, target = (cp.asarray(x) for x in (coeff, tangent, volume, out))
-        batch = np.broadcast_shapes(coeff.shape[:-2], tangent.shape[:-3], volume.shape[:-3])
-        views, width = coeff.shape[-2], tangent.shape[-2]
-        coeff = cp.broadcast_to(coeff, (*batch, views, NC))
-        tangent = cp.broadcast_to(tangent, (*batch, views, width, 12))
-        module = cuda_module(z_fast=True) if z_fast else cuda_module()
-        kernel = module.get_function("cone_pose_columns")
-        shape = (grid.nx, grid.ny, grid.nz) if z_fast else (grid.nz, grid.ny, grid.nx)
-        dimensions = (
-            np.int32(grid.nx), np.int32(grid.ny), np.int32(grid.nz),
-            np.int32(det.nu), np.int32(det.nv), np.int32(width),
-            np.float32(grid.vx), np.float32(grid.vy), np.float32(grid.vz),
-        )  # fmt: skip
-
-        def launch(c: Any, d: Any, x: Any, y: Any) -> None:
-            kernel(
-                (c.shape[0], -(-det.nu // 16), -(-det.nv // 8)),
-                (128,),
-                (c, d, x, y, *dimensions),
-            )
-
-        if volume.size == grid.nx * grid.ny * grid.nz:
-            # vmap over views or directions shares the volume: concatenate only
-            # the tiny geometry arrays and launch all rays together.
-            launch(
-                coeff.reshape(-1, NC), tangent.reshape(-1, width, 12), volume.reshape(shape), target
-            )
-        else:
-            # Independently mapped volumes must not be broadcast/materialized.
-            # Their batches share a callback, retaining ordinary vmap semantics.
-            volume = cp.broadcast_to(volume, (*batch, *shape))
-            for index in np.ndindex(batch):
-                launch(coeff[index], tangent[index], volume[index], target[index])
 
 
 def cone_pose_columns(
@@ -685,7 +670,7 @@ def pose_columns_cuda(
     z_fast: bool = False,
 ) -> jax.Array:
     call = buffer_callback(
-        partial(_launch_pose_columns, grid=grid, det=detector, z_fast=z_fast),
+        partial(launch_pose_columns, grid=grid, det=detector, z_fast=z_fast),
         jax.ShapeDtypeStruct(
             (coeff.shape[0], 1 + tangent.shape[1], detector.nv, detector.nu), jnp.float32
         ),

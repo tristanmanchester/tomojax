@@ -10,7 +10,7 @@ slices. Caller inputs are never modified.
 from __future__ import annotations
 
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     import jax
 
     from tomojax.core.cone import ConeModel
+    from tomojax.core.cuda_types import SlabArray
     from tomojax.geometry import Detector, Geometry, Grid
 
     from ._cone_slabs import Batch, ConeProblem
@@ -49,7 +50,7 @@ def solve(
     warm_start: bool = False,
     background: np.ndarray | jax.Array | None = None,
     out: np.ndarray | None = None,
-) -> tuple[Any, SlabStorage]:
+) -> tuple[SlabArray, SlabStorage]:
     """Run validated EM settings; return the volume (``out`` if given) and its storage record.
 
     Voxels no subset sees are zero; zero initial voxels stay zero.
@@ -101,7 +102,12 @@ def solve(
 
 
 def _constrain(
-    x: Any, support: np.ndarray | jax.Array | None, depth: int, *, nonnegative: bool, xp: ModuleType
+    x: SlabArray,
+    support: np.ndarray | jax.Array | None,
+    depth: int,
+    *,
+    nonnegative: bool,
+    xp: ModuleType,
 ) -> None:
     """Clip a warm start at zero and zero voxels outside the support; check the start."""
     mask = None if support is None else np.broadcast_to(np.asarray(support, bool), x.shape)
@@ -158,11 +164,11 @@ class _HostEM:
             if saves.due():
                 saves.save((self.volume.contents(), self.seen), Completed(step))
 
-    def source(self, k: int) -> tuple[Any, ...]:
+    def source(self, k: int) -> tuple[SlabArray, ...]:
         retain = not self.problem.keep
         return (self.volume.get(*self.plan.planes(k), retain=retain),) if self.updating else ()
 
-    def finish(self, batch: Batch, first: int, stop: int, rows: tuple[Any, ...]) -> None:
+    def finish(self, batch: Batch, first: int, stop: int, rows: tuple[SlabArray, ...]) -> None:
         """Rows become measured / predicted ratios, zero where nothing is predicted."""
         if self.updating:
             xp, predicted = self.xp, rows[0]
@@ -179,12 +185,14 @@ class _HostEM:
             if self.background is not None:
                 rows[1][...] *= predicted
 
-    def sink(self, k: int, accumulated: tuple[Any, ...], sources: tuple[Any, ...]) -> None:
+    def sink(
+        self, k: int, accumulated: tuple[SlabArray, ...], sources: tuple[SlabArray, ...]
+    ) -> None:
         """Multiply slab ``k`` by its correction; unseen voxels keep their values until masked."""
         xp, (z0, z1) = self.xp, self.plan.planes(k)
         norm = accumulated[-1][: z1 - z0, :, :]
         visible = norm > 0
-        visible = visible.get() if hasattr(visible, "get") else visible
+        visible = visible if isinstance(visible, np.ndarray) else visible.get()
         self.seen[z0:z1, :, :] |= np.packbits(visible, axis=2)
         if self.updating:
             updated = accumulated[0][: z1 - z0, :, :]

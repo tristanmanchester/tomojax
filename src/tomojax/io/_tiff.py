@@ -8,7 +8,7 @@ from itertools import groupby
 import logging
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Literal, cast, overload
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 from tifffile import TiffFile
@@ -17,7 +17,7 @@ from tomojax._data import FrameStack
 from tomojax.core.input_files import input_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Sequence
 
     from tifffile import TiffFrame, TiffPage
 
@@ -74,7 +74,8 @@ def tiff_files(path: Path) -> list[Path]:
 
 def _decoded_window(page: TiffPage | TiffFrame, rows: slice, cols: slice) -> np.ndarray:
     """Decode only strips/tiles intersecting a contiguous grayscale window."""
-    key = cast("TiffPage", page.keyframe)
+    key = page.keyframe
+    assert key is not None
     height, width = key.imagelength, key.imagewidth
     r0, r1, _ = rows.indices(height)
     c0, c1, _ = cols.indices(width)
@@ -90,10 +91,7 @@ def _decoded_window(page: TiffPage | TiffFrame, rows: slice, cols: slice) -> np.
     ]
     offsets = [page.dataoffsets[i] for i in indices]
     counts = [page.databytecounts[i] for i in indices]
-    encoded = cast(
-        "Iterator[tuple[bytes | None, int]]",
-        page.parent.filehandle.read_segments(offsets, counts, indices, flat=True),
-    )
+    encoded = page.parent.filehandle.read_segments(offsets, counts, indices, flat=True)
     options = {}
     if key.compression in {6, 7, 34892, 33007}:
         options = {"jpegtables": page.jpegtables, "jpegheader": key.jpegheader}
@@ -162,7 +160,8 @@ class TiffFrames(FrameStack):
                 for index, page in enumerate(tiff.pages):
                     pages.append((file, index))
                     layouts.append((page.shape, page.dtype))
-                    key = cast("TiffPage", page.keyframe)
+                    key = page.keyframe
+                    assert key is not None
                     segment_rows.append(key.tilelength if key.is_tiled else key.rowsperstrip)
                     if key.is_memmappable:
                         dtype = np.dtype(key.dtype).newbyteorder(tiff.byteorder)

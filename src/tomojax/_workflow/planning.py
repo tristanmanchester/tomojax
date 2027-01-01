@@ -4,24 +4,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import operator
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 import numpy as np
 
+from tomojax._data.geometry_meta import physical_geometry
 from tomojax._parameters import Method, ReconMethod
 from tomojax._scan.model import Scan, with_grid
 from tomojax.core.registration import selected_grid
 from tomojax.errors import InvalidParameter
-from tomojax.recon.api import MethodConfig, method_config, solver_name, validate_reconstruction
+from tomojax.recon.api import (
+    MethodConfig,
+    configured_method,
+    solver_name,
+    validate_reconstruction,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
+    from typing import Unpack
 
     from tomojax._parameters import RegionName
     from tomojax._typed_arrays import Device
     from tomojax._workflow.field_of_view import Cylinder
     from tomojax._workflow.region import RegionEstimate
     from tomojax.geometry import Grid
+    from tomojax.recon.types import MethodSettings
 
 
 def require_geometry(scan: Scan, operation: str) -> None:
@@ -45,7 +53,7 @@ class ResolvedReconstruction:
     config: MethodConfig
     cylinder: Cylinder | None
     reasons: tuple[str, ...]
-    info: dict[str, Any]
+    info: dict[str, object]
     warm_start: bool
     planes: range | None = None
     devices: tuple[Device, ...] | None = None
@@ -111,7 +119,7 @@ def resolve_grid(
     region: RegionName | RegionEstimate | None,
     *,
     shape: tuple[int, int, int] | None = None,
-) -> tuple[Grid | None, Cylinder | None, dict[str, Any]]:
+) -> tuple[Grid | None, Cylinder | None, dict[str, object]]:
     """Resolve the support and keep its physical mask and provenance together.
 
     ``shape`` (``(nz, ny, nx)``) resamples the chosen region, or the scan's grid, to
@@ -137,7 +145,7 @@ def resolve_grid(
     if region is None:
         return (grid if shape is None else scan.grid.resampled(shape=shape)), None, {}
     chosen, cylinder = region_grid(scan, region, shape=shape)
-    info: dict[str, Any] = {"region": region if isinstance(region, str) else "estimate"}
+    info: dict[str, object] = {"region": region if isinstance(region, str) else "estimate"}
     if not isinstance(region, str):
         info["region_estimate"] = dict(region.info)
     return chosen, cylinder, info
@@ -151,20 +159,20 @@ def resolve_reconstruction(
     region: RegionName | RegionEstimate | None = None,
     config: MethodConfig | None = None,
     warm_start: bool | None = None,
-    devices: Any = None,
     plane: tuple[str, int] | None = None,
     slices: range | slice | int | Callable[[int], slice | None] | None = None,
     output: Literal["return", "array", "file"] = "return",
     metadata_only: bool = False,
     shape: tuple[int, int, int] | None = None,
-    **settings: Any,
+    **overrides: Unpack[MethodSettings],
 ) -> ResolvedReconstruction:
     """Select the inverse, its grid and all solver settings once for plan and run."""
     require_geometry(scan, "reconstruction")
     grid, cylinder, info = resolve_grid(scan, grid, region, shape=shape)
     if cylinder is not None:
         info["cylindrical_output_mask"] = True
-    settings = {k: v for k, v in settings.items() if v is not None}
+    devices = overrides.pop("devices", None)
+    settings = {k: v for k, v in overrides.items() if v is not None}
     if method == "auto":
         method, reason, recommendation = _select_automatic_method(scan)
         reasons = [] if recommendation is None else [recommendation]
@@ -174,7 +182,7 @@ def resolve_reconstruction(
             if v is not None
         }
         if options:
-            taking = _methods_taking(options)
+            taking = _methods_taking(settings, config, warm_start)
             suggestion = f"pass an explicit method that takes them: {', '.join(taking)}"
             raise InvalidParameter(
                 sorted(options)[0],
@@ -204,7 +212,7 @@ def resolve_reconstruction(
         )
     if devices is not None and method != "fourier":
         settings["devices"] = devices
-    cfg = method_config(method, config=config, warm_start=warm_start, **settings)
+    cfg = configured_method(method, config, warm_start, settings)
     scan = scan if grid is None else with_grid(scan, grid)
     axial_index = (
         plane[1] if plane is not None and plane_dimension(scan.grid, *plane) == 0 else None
@@ -231,12 +239,14 @@ def resolve_reconstruction(
     )
 
 
-def _methods_taking(options: dict[str, Any]) -> list[str]:
-    """The explicit methods whose settings take every one of ``options``."""
+def _methods_taking(
+    settings: Mapping[str, object], config: MethodConfig | None, warm_start: bool | None
+) -> list[str]:
+    """The explicit methods whose settings take all supplied options."""
     taking = []
     for name in get_args(ReconMethod.__value__):
         try:
-            _ = method_config(name, **options)
+            _ = configured_method(name, config, warm_start, settings)
         except ValueError:
             continue
         taking.append(name)
@@ -247,7 +257,7 @@ def _methods_taking(options: dict[str, Any]) -> list[str]:
 _SAME_DIRECTION = 1e-3
 
 
-def _select_automatic_method(scan: Scan) -> tuple[Method, str, str | None]:
+def _select_automatic_method(scan: Scan) -> tuple[ReconMethod, str, str | None]:
     """Choose a method with a reason and an optional recommendation."""
     from tomojax.geometry import (
         ConeSegments,
@@ -256,9 +266,7 @@ def _select_automatic_method(scan: Scan) -> tuple[Method, str, str | None]:
         beam_of,
     )
 
-    base: Any = scan.geometry
-    while hasattr(base, "base"):
-        base = base.base
+    base = physical_geometry(scan.geometry)
     method, reason = "fbp", "Filtered backprojection supports the declared acquisition geometry."
     if isinstance(base, ConeSegments):
         # Segments with detector offsets can still belong to one circular orbit.
@@ -287,7 +295,7 @@ def _select_automatic_method(scan: Scan) -> tuple[Method, str, str | None]:
     return method, reason, None
 
 
-def _parallel_method(scan: Scan, recommendation: str | None) -> tuple[Method, str, str | None]:
+def _parallel_method(scan: Scan, recommendation: str | None) -> tuple[ReconMethod, str, str | None]:
     """Choose the axial inverse from the measured directions and any out-of-plane motion."""
     from tomojax.geometry.coverage import axial_trajectory, full_rotation
 
@@ -340,4 +348,4 @@ def _automatic_axial_setup(scan: Scan, *, method: Method, reasons: list[str]) ->
     names = {step.name for step in scan.corrections}
     if method == "fourier" and "log" in names and "rings" not in names:
         reasons.append("Apply Rings() if detector rings appear in the reconstruction.")
-    return status
+    return status if isinstance(status, str) else None

@@ -1,6 +1,21 @@
 """Shared reconstruction types."""
 
-from typing import Literal, NotRequired, TypedDict
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal, NotRequired
+
+from typing_extensions import TypedDict
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    import numpy as np
+
+    from tomojax._parameters import Exterior, Filter, ProjectorBackend
+    from tomojax._typed_arrays import Device, JaxArray
+    from tomojax.core.geometry.base import DetectorDict, GridDict
+
+    from .api import MethodConfig
 
 DataTerm = Literal["absolute", "per_view_contrast"]
 Regularizer = Literal["tv", "huber_tv"]
@@ -43,7 +58,70 @@ class CGLSReport(CGLSStopping):
     slices_per_batch: NotRequired[int]
     bytes_to_device: NotRequired[int]
     bytes_to_host: NotRequired[int]
-    halves: NotRequired[tuple["CGLSReport", "CGLSReport"]]
+    halves: NotRequired[tuple[CGLSReport, CGLSReport]]
+
+
+class MultiresLevel(CGLSReport):
+    """CGLS work at one resolution."""
+
+    factor: int
+    requested_iterations: int
+    grid: GridDict
+    detector: DetectorDict
+
+
+class MultiresReport(CGLSReport):
+    """Fine-grid diagnostics with the work and budgets of all resolutions."""
+
+    factors: list[int]
+    requested_iterations: int
+    fine_effective_iterations: int
+    levels: list[MultiresLevel]
+
+
+class SolverFields(TypedDict, total=False):
+    """Named overrides for the method configs, checked for applicability by method_config."""
+
+    filter: Filter | None
+    scale: float | None
+    backend: ProjectorBackend | Literal["numpy", "cupy"]
+    devices: Device | Sequence[Device] | None
+    exterior: Exterior
+    data_term: DataTerm
+    iterations: int | None
+    tolerance: float | None
+    absolute_tolerance: float
+    damping: float
+    views_per_batch: int | None
+    interpolation: Interpolation
+    gradient_damping: float
+    stream: bool | None
+    tv_weight: float | None
+    regularizer: Regularizer
+    huber_delta: float
+    lipschitz: float | None
+    tv_prox_iterations: int
+    patience: int
+    power_iterations: int
+    support: JaxArray | np.ndarray | None
+    lower_bound: float | None
+    upper_bound: float | None
+    nonnegative: bool | None
+    theta: float
+    views_per_block: int
+    seed: int | None
+    tau: float | None
+    sigma_data: float | None
+    sigma_tv: float | None
+    log_every: int
+    subsets: int
+    relaxation: float | None
+    acceleration: bool | None
+    slices_per_batch: int | None
+
+
+class MethodSettings(SolverFields, closed=True):
+    """Only solver fields are valid keyword arguments to method_config."""
 
 
 class FISTAIterations(TypedDict):
@@ -112,6 +190,25 @@ class SIRTSweep(SIRTStopping, SlabStorage):
     bytes_to_host: NotRequired[int]
 
 
+class CalibratedSweep(SIRTSweep):
+    """A completed SIRT sweep with its measured noise floor."""
+
+    measurement_noise_rms: float | None
+
+
+class SIRTSlab(CalibratedSweep):
+    """Stopping diagnostics of one range of independently solved planes."""
+
+    start: int
+    stop: int
+
+
+class SIRTReport(CalibratedSweep):
+    """Noise calibration and stopping of a complete SIRT reconstruction."""
+
+    slab_stopping: NotRequired[list[SIRTSlab]]
+
+
 class SPDHGReport(TypedDict):
     """Work, objective and step sizes reported by SPDHG."""
 
@@ -132,6 +229,91 @@ class SPDHGReport(TypedDict):
     selection_prob: float
     regularizer: Regularizer
     huber_delta: float
+
+
+type Termination = (
+    CGLSTermination | Literal["projection_discrepancy", "noise_score", "objective_tolerance"]
+)
+
+
+class BandReport(TypedDict):
+    """Iterations and support of an automatic FISTA band."""
+
+    start: int
+    stop: int
+    context: list[int]
+    effective_iterations: int
+    termination: Termination
+    effective_tv_weight: NotRequired[float]
+    resolved_tv_weight: NotRequired[float]
+    noise_score_rms: NotRequired[float | None]
+    lipschitz: NotRequired[float]
+
+
+class ReconstructionReport(SlabStorage, total=False):
+    """Fields shared across reconstruction dispatch, band aggregation and result storage.
+
+    Method-specific reports require their own solver fields. The dispatcher
+    combines them with configuration, truncation and placement when available.
+    """
+
+    config: MethodConfig
+    warm_start: bool
+    backend: Literal["auto", "numpy", "cupy"]
+    truncation: Mapping[str, float | str]
+    placement: Mapping[str, object]
+    temporary_file: str
+    measured_sum: float
+    outside_sum: float | None
+    solved_planes: list[int]
+    background_grid: GridDict
+    slab_stopping: list[BandReport] | list[SIRTSlab]
+    termination: Termination
+    effective_iterations: int
+    early_stop: bool
+    measurement_noise_rms: float | None
+    projection_error_rms: float | None
+    pre_update_residual_rms: float | None
+    subset_updates: int
+    acceleration: bool | None
+    stream: bool
+    bytes_to_device: int
+    bytes_to_host: int
+    projector_backend: Backend
+    interpolation: Interpolation | None
+    views_per_batch: int
+    data_term: DataTerm
+    loss: list[float]
+    lipschitz: float
+    regularizer: Regularizer
+    loss_full_view_interval: int
+    background_profiled: bool
+    tv_weight: float | None
+    effective_tv_weight: float
+    resolved_tv_weight: float
+    noise_score_rms: float | None
+    huber_delta: float | None
+    contrast_scale: float | None
+    length_scale: float | None
+    tau: float
+    sigma_data: float
+    sigma_tv: float
+    num_blocks: int
+    A_norm: float | None
+    grad_norm: float
+    selection_prob: float
+    converged: bool
+    normal_residual_norm: float
+    normal_residual_is_recomputed: bool
+    residual_recomputations: int
+    initial_normal_residual_norm: float
+    normal_residual_tolerance: float
+    formulation: Literal["cgls", "streamed_normal_equations", "host_normal_equations"]
+    background_unresolved: bool
+    damping: float
+    gradient_damping: float
+    execution_backend: Literal["cupy"]
+    halves: tuple[CGLSReport, CGLSReport]
 
 
 __all__ = ["CGLSReport", "DataTerm", "FISTAReport", "MLEMReport", "Regularizer", "SPDHGReport"]

@@ -12,7 +12,6 @@ from tomojax._workflow.planning import ResolvedReconstruction, resolve_reconstru
 from tomojax._workflow.smooth_alignment import CenterSelection, JointSelection, resolve_alignment
 from tomojax.cli import operations as op
 from tomojax.cli._arguments import (
-    Arguments,
     arguments,
     scan_layout,
     scan_source,
@@ -26,6 +25,7 @@ from tomojax.corrections import Step
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from tomojax._workflow.evaluation import AlignmentOptions, ReconstructionOptions
     from tomojax.cli import execution as ex
 
 
@@ -49,13 +49,13 @@ NOT_OPTIONS = (
 )
 
 
-def alignment_plan(scan: tj.Scan, options: Arguments) -> CenterSelection | JointSelection:
+def alignment_plan(scan: tj.Scan, options: AlignmentOptions) -> CenterSelection | JointSelection:
     """Resolve the same alignment against the branch layout or the live scan."""
     return resolve_alignment(scan, **options)
 
 
 def reconstruction_plan(
-    scan: tj.Scan, operation: op.Reconstruct, options: Arguments
+    scan: tj.Scan, operation: op.Reconstruct, options: ReconstructionOptions
 ) -> ResolvedReconstruction:
     """Resolve a file or handle reconstruction on the extent in the command."""
     return resolve_reconstruction(
@@ -155,14 +155,13 @@ def preview_plane(
 
 
 def correction_steps(
-    operation: op.Correct | op.Slice | op.AlignPreview,
+    operation: op.Correct | op.CorrectionPreview | op.Slice | op.AlignPreview,
     context: ex.ExecutionContext,
     *,
     layout_only: bool = False,
 ) -> tuple[Step, ...]:
     """The preview's corrections as library steps, decoded as Correct decodes them."""
     names = tuple(f.name for f in msgspec.structs.fields(operation) if f.name != "corrections")
-    steps: tuple[Step, ...] = arguments(operation, context, omit=names, layout_only=layout_only)[
-        "corrections"
-    ]
+    steps = arguments(operation, context, omit=names, layout_only=layout_only)["corrections"]
+    assert isinstance(steps, tuple)
     return steps

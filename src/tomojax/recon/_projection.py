@@ -27,9 +27,22 @@ from tomojax.recon._volume_storage import Model, is_joseph
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tomojax._parameters import ProjectorBackend
     from tomojax.geometry import Detector, Grid
 
-    from .types import Backend, DataTerm
+    from .types import Backend, DataTerm, Interpolation
+
+    type _Combine = Callable[[jax.Array], jax.Array] | Callable[[jax.Array, jax.Array], jax.Array]
+
+    class _Adjoint(Protocol):
+        def __call__(
+            self,
+            images: jax.Array | tuple[jax.Array, ...],
+            combine: _Combine | None = None,
+            accumulate: jax.Array | None = None,
+        ) -> jax.Array: ...
+
+    type MatchedPair = tuple[Callable[[jax.Array], jax.Array], _Adjoint]
 
     class _ResidualAdjoint(Protocol):
         def __call__(
@@ -49,7 +62,7 @@ type SubsetOperators = tuple[
 
 
 def resolve_projector(
-    backend: str,
+    backend: ProjectorBackend,
     *,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
     detector: Detector | None = None,
@@ -68,7 +81,7 @@ def resolve_projector(
 
 def resolve_geometry_projector(
     geometry: object,
-    backend: str,
+    backend: ProjectorBackend,
     *,
     detector: Detector,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
@@ -93,7 +106,7 @@ def resolve_geometry_projector(
 def _on_devices[T](
     split: ViewSplit,
     ops: ViewBatches,
-    local: Callable[..., T],
+    local: Callable[[ViewBatches, *tuple[jax.Array, ...]], T],
     *,
     shared: tuple[jax.Array, ...] = (),
     views: tuple[jax.Array, ...] = (),
@@ -129,7 +142,7 @@ def _on_devices[T](
 def _summed[T](
     split: ViewSplit | None,
     ops: ViewBatches,
-    local: Callable[..., T],
+    local: Callable[[ViewBatches, *tuple[jax.Array, ...]], T],
     *,
     shared: tuple[jax.Array, ...] = (),
     views: tuple[jax.Array, ...] = (),
@@ -148,7 +161,7 @@ def chunk_operators(
     poses: jax.Array,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model,
     *,
@@ -176,14 +189,14 @@ def projection_operators(
     grid: Grid,
     detector: Detector,
     det_grid: tuple[jax.Array, jax.Array] | None,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model = "joseph",
-    interpolation: str = "linear",
+    interpolation: Interpolation = "linear",
     *,
     absolute_weights: bool = False,
     split: ViewSplit | None = None,
-) -> tuple[Callable[[jax.Array], jax.Array], Callable[..., jax.Array]]:
+) -> MatchedPair:
     """Return matched ``(forward, adjoint)`` over all views in fixed-size batches.
 
     ``absolute_weights`` returns ``abs(A).T`` instead of the adjoint, for
@@ -210,12 +223,16 @@ def projection_operators(
         if split is None:
             return _forward_views(ops, volume)
         return _on_devices(
-            split, ops, _forward_views, shared=(volume,), out_specs=PartitionSpec(VIEWS)
+            split,
+            ops,
+            lambda share, *args: _forward_views(share, *args),
+            shared=(volume,),
+            out_specs=PartitionSpec(VIEWS),
         )
 
     def adjoint(
         images: jax.Array | tuple[jax.Array, ...],
-        combine: Callable[..., jax.Array] | None = None,
+        combine: _Combine | None = None,
         accumulate: jax.Array | None = None,
     ) -> jax.Array:
         stacks = tuple(images) if isinstance(images, tuple | list) else (images,)
@@ -239,7 +256,7 @@ def subset_operators(
     grid: Grid,
     detector: Detector,
     det_grid: tuple[jax.Array, jax.Array] | None,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model,
     subsets: int,
@@ -376,7 +393,7 @@ def _forward_views(ops: ViewBatches, volume: jax.Array) -> jax.Array:
 def _adjoint_views(
     ops: ViewBatches,
     stacks: tuple[jax.Array, ...],
-    combine: Callable[..., jax.Array] | None,
+    combine: _Combine | None,
     initial: jax.Array,
 ) -> jax.Array:
     def body(chunk: jax.Array, output: jax.Array) -> jax.Array:
@@ -432,10 +449,10 @@ def least_squares_operators(
     poses: jax.Array,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model = "joseph",
-    interpolation: str = "linear",
+    interpolation: Interpolation = "linear",
     *,
     data_term: DataTerm = "absolute",
     stream: bool = False,
@@ -484,9 +501,8 @@ def least_squares_operators(
         assert volume is not None
         update = shared_update
 
-        def on_device(
-            share: ViewBatches, x: jax.Array, y: jax.Array
-        ) -> tuple[jax.Array, jax.Array]:
+        def on_device(share: ViewBatches, *arrays: jax.Array) -> tuple[jax.Array, jax.Array]:
+            x, y = arrays
             value, gradient = at(share, x, y)
             return jax.lax.psum(value, VIEWS), update(x, gradient)
 
@@ -502,7 +518,8 @@ def curvature_operator(
 ) -> Callable[[jax.Array], tuple[jax.Array, jax.Array]]:
     """Compute the directional energy and matched normal in one pass over the views."""
 
-    def local(ops: ViewBatches, direction: jax.Array) -> tuple[jax.Array, jax.Array]:
+    def local(ops: ViewBatches, *arrays: jax.Array) -> tuple[jax.Array, jax.Array]:
+        (direction,) = arrays
         value, gradient = _residual_views(ops, direction, None, stream=False, data_term=data_term)
         return 2 * value, gradient
 
@@ -521,10 +538,10 @@ def normal_equation_operators(
     poses: jax.Array,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model = "joseph",
-    interpolation: str = "linear",
+    interpolation: Interpolation = "linear",
     *,
     data_term: DataTerm = "absolute",
     det_grid: tuple[jax.Array, jax.Array] | None = None,
@@ -610,7 +627,7 @@ def poisson_operators(
     grid: Grid,
     detector: Detector,
     det_grid: tuple[jax.Array, jax.Array] | None,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model,
     indices: jax.Array,

@@ -9,6 +9,7 @@ import h5py
 import numpy as np
 
 from tomojax._data import (
+    FrameStack,
     Hdf5Frames,
     LoadedNXTomo,
     LocatedFrames,
@@ -39,7 +40,7 @@ def saved_projection_layout(
         if not layout_only:
             return record, record.projections
         stack = Hdf5Frames.open(str(path), "aligned_phase_sinogram")
-        return record, MatlabFrames(stack)
+        return record, MatlabFrames.from_storage(stack)
     payload = read_nxtomo(str(path), lazy=True, layout_only=layout_only, located=located)
     stack = payload.projections
     if stack is not None:
@@ -48,26 +49,27 @@ def saved_projection_layout(
     return ProjectionDataset.from_nxtomo(payload, source_path=path), stack
 
 
-class MatlabFrames:
+@dataclass(frozen=True, kw_only=True)
+class MatlabFrames(FrameStack):
     """MATLAB stores phase columns before rows. The scan loader exposes float32."""
 
-    ndim = 3
-    dtype = np.dtype(np.float32)
+    stored: Hdf5Frames
 
-    def __init__(self, stored: Hdf5Frames) -> None:
-        self.stored = stored
-        self.shape = (len(stored), stored.cols, stored.rows)
+    @classmethod
+    def from_storage(cls, stored: Hdf5Frames) -> MatlabFrames:
+        """Index logical views relative to the stored stack."""
+        return cls(
+            stored=stored,
+            frames=np.arange(len(stored)),
+            rows=stored.cols,
+            cols=stored.rows,
+            dtype=np.dtype(np.float32),
+        )
 
-    def frames_at(self, which: np.ndarray | slice) -> MatlabFrames:
-        """Select phase images in acquisition order."""
-        return MatlabFrames(self.stored.frames_at(which))
-
-    def window(self, rows: slice, cols: slice) -> MatlabFrames:
-        """Select detector rows and columns in logical image order."""
-        return MatlabFrames(self.stored.window(cols, rows))
-
-    def __getitem__(self, views: int | slice) -> np.ndarray:
-        return self.stored[views].swapaxes(-1, -2).astype(self.dtype, copy=False)
+    def _read(self, indices: np.ndarray, rows: slice, cols: slice) -> np.ndarray:
+        return (
+            self.stored.window(cols, rows)[indices].swapaxes(-1, -2).astype(self.dtype, copy=False)
+        )
 
 
 type ProjectionPixels = Hdf5Frames | PinnedFrames | MatlabFrames | np.ndarray
@@ -160,7 +162,7 @@ def hdf_projection_storage(
     if layout is not None:
         record, stack = saved_projection_layout(path, located=located, layout_only=layout_only)
         return record, stack, layout == "instrument/detector/data" or located.raw
-    meta = {"detector_center_status": "not_recorded"}
+    meta: dict[str, object] = {"detector_center_status": "not_recorded"}
     record = ProjectionDataset(
         np.broadcast_to(np.zeros((), located.stack.dtype), located.stack.shape),
         np.empty(0, np.float32) if located.angles is None else located.angles,

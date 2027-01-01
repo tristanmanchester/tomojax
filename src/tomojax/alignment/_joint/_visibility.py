@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -48,9 +48,10 @@ def _camera(ops: Operators, ids: np.ndarray) -> tuple[_Array, _Array, _Array]:
             )
 
         horizontal, vertical = coordinate(u), coordinate(v)
-    return cast(
-        "tuple[_Array, _Array, _Array]",
-        (horizontal / np.float32(d.du), vertical / np.float32(d.dv), divisor),
+    return (
+        np.asarray(horizontal / np.float32(d.du), np.float32),
+        np.asarray(vertical / np.float32(d.dv), np.float32),
+        divisor,
     )
 
 

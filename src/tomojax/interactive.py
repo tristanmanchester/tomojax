@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, Unpack
 
 import numpy as np
 
@@ -11,6 +11,7 @@ from tomojax import progress
 from tomojax._loading.loader import corrected_source
 from tomojax._parameters import FLAT_WEIGHTS
 from tomojax._scan.model import Scan, bind_step_geometry, binned_geometry, shifted_center
+from tomojax._typed_arrays import has_window
 from tomojax._workflow.operations import reconstruct, reconstruct_resolved
 from tomojax._workflow.planning import (
     ResolvedReconstruction,
@@ -24,14 +25,19 @@ from tomojax.errors import InvalidParameter
 from tomojax.geometry import grid_volume_origin
 from tomojax.recon import FBPConfig
 from tomojax.recon.api import AngularCoverageError, axial_fbp_plane
+from tomojax.recon.types import SolverFields
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
+    import jax
+
     from tomojax._loading.loader import Frames
     from tomojax._parameters import FlatWeighting, Method, RegionName
+    from tomojax._workflow.region import RegionEstimate
     from tomojax.corrections import Step
     from tomojax.geometry import Detector, Grid
+    from tomojax.recon.api import MethodConfig
 
 
 __all__ = [
@@ -48,7 +54,29 @@ __all__ = [
 type Axis = Literal["z", "y", "x"]
 
 
-def _axial_plane(plan: ResolvedReconstruction, axis: Axis, index: int) -> Any:
+class _PreviewFields(SolverFields, total=False):
+    """Solver and geometry overrides accepted for interactive planes."""
+
+    config: MethodConfig | None
+    warm_start: bool | None
+    metadata_only: bool
+    shape: tuple[int, int, int] | None
+
+
+class _SolverOptions(_PreviewFields, closed=True):
+    """Overrides for previews with a grid and region already chosen."""
+
+
+class PreviewOptions(_PreviewFields, total=False, closed=True):
+    """Optional spatial overrides for the preview."""
+
+    grid: Grid | None
+    region: RegionName | RegionEstimate | None
+
+
+def _axial_plane(
+    plan: ResolvedReconstruction, axis: Axis, index: int
+) -> np.ndarray | jax.Array | None:
     """The plane on its own, where axial FBP can make it without the rest of the volume."""
     if axis != "z" or not isinstance(plan.config, FBPConfig):
         return None
@@ -64,13 +92,13 @@ def _axial_plane(plan: ResolvedReconstruction, axis: Axis, index: int) -> Any:
     return value
 
 
-def _cut(volume: Any, axis: Axis, index: int) -> Any:
+def _cut(volume: np.ndarray | jax.Array, axis: Axis, index: int) -> np.ndarray | jax.Array:
     key: list[slice | int] = [slice(None)] * 3
     key["zyx".index(axis)] = index
     return volume[tuple(key)].copy()
 
 
-def resolved_slice(plan: ResolvedReconstruction, axis: Axis, index: int) -> Any:
+def resolved_slice(plan: ResolvedReconstruction, axis: Axis, index: int) -> np.ndarray | jax.Array:
     """Select the plane after resolving options and any volume support on the full grid."""
     _ = plane_dimension(plan.scan.grid, axis, index)
     value = _axial_plane(plan, axis, index)
@@ -80,8 +108,12 @@ def resolved_slice(plan: ResolvedReconstruction, axis: Axis, index: int) -> Any:
 
 
 def reconstruct_slices(
-    scan: Scan, requests: Sequence[tuple[Axis, int]], *, method: Method = "auto", **options: Any
-) -> list[Any]:
+    scan: Scan,
+    requests: Sequence[tuple[Axis, int]],
+    *,
+    method: Method = "auto",
+    **options: Unpack[PreviewOptions],
+) -> list[np.ndarray | jax.Array]:
     """Reconstruct several planes, sharing one full solve when any of them needs one.
 
     Every index is checked before anything runs. Axial FBP planes that take one
@@ -121,8 +153,13 @@ def reconstruct_slices(
 
 
 def reconstruct_slice(
-    scan: Scan, axis: Axis, index: int, *, method: Method = "auto", **options: Any
-) -> Any:
+    scan: Scan,
+    axis: Axis,
+    index: int,
+    *,
+    method: Method = "auto",
+    **options: Unpack[PreviewOptions],
+) -> np.ndarray | jax.Array:
     """Return the indexed plane of the requested public reconstruction on its original grid.
 
     Parameters
@@ -154,8 +191,8 @@ def center_sweep(
     centers: Sequence[float],
     *,
     method: Method = "auto",
-    **options: Any,
-) -> Any:
+    **options: Unpack[PreviewOptions],
+) -> np.ndarray | jax.Array:
     """Reconstruct ordered planes at signed horizontal offsets in input detector pixels.
 
     Resolve the requested region once on the input scan. Every offset uses that fixed
@@ -195,7 +232,7 @@ def resolve_sweep(
     method: Method = "auto",
     grid: Grid | None = None,
     region: RegionName | RegionEstimate | None = None,
-    **options: Any,
+    **options: Unpack[_SolverOptions],
 ) -> tuple[ResolvedReconstruction, ...]:
     """Resolve support on the input and validate the actual acquisition for each candidate."""
     if len(centers) == 0 or not np.isfinite(centers).all():
@@ -218,14 +255,18 @@ def resolve_sweep(
     return tuple(plans)
 
 
-def sweep_planes(plans: Sequence[ResolvedReconstruction], axis: Axis, index: int) -> Iterator[Any]:
+def sweep_planes(
+    plans: Sequence[ResolvedReconstruction], axis: Axis, index: int
+) -> Iterator[np.ndarray | jax.Array]:
     """Each candidate's plane in order, one candidate in memory at a time."""
     for plan in plans:
         progress.check_canceled()
         yield resolved_slice(plan, axis, index)
 
 
-def resolved_sweep(plans: Sequence[ResolvedReconstruction], axis: Axis, index: int) -> Any:
+def resolved_sweep(
+    plans: Sequence[ResolvedReconstruction], axis: Axis, index: int
+) -> np.ndarray | jax.Array:
     """Execute the validated candidates in order and stack their planes."""
     import jax
     import jax.numpy as jnp
@@ -365,7 +406,7 @@ def correction_preview(
     )
     counts = source.counts
     before = (
-        counts.window(native, slice(None))[:] if hasattr(counts, "window") else counts[:, native, :]
+        counts.window(native, slice(None))[:] if has_window(counts) else counts[:][:, native, :]
     )
     return CorrectionBand(
         np.array(before, copy=True), projections.rows(low, high), kept, result_detector

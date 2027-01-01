@@ -29,6 +29,7 @@ from tomojax import corrections
 from tomojax._parameters import Filter, GeometryName, TiltAbout
 from tomojax.cli._parameter_types import option_types
 from tomojax.recon.api import MethodConfig
+from tomojax.wire.progress import canonicalize_json_fields
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -121,6 +122,7 @@ def description() -> dict[str, Any]:
     from tomojax.cli import operations as op
 
     schema = msgspec.json.schema(op.ExecutionInput)
+    canonicalize_json_fields(schema)
     definitions = schema["$defs"]
     describe_models(definitions)
 

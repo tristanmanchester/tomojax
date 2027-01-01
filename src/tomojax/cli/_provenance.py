@@ -5,14 +5,14 @@ from __future__ import annotations
 from contextlib import contextmanager
 import platform
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from tomojax._version import __version__
 from tomojax.io.api import JsonValue, normalize_json
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Generator, Mapping
 
 
 def _normalize_json(value: object) -> JsonValue:
@@ -71,7 +71,7 @@ def _jax_runtime() -> dict[str, JsonValue]:
         errors.append(f"default_backend: {exc}")
     try:
         # jaxlib device objects have no stubs, and the manifest uses only their metadata.
-        list_devices = cast("Callable[[], Sequence[object]]", jax.devices)
+        list_devices = jax.devices
         devices = list_devices()
         report["devices"] = [
             {

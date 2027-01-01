@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 import math
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, TypedDict, Unpack
+from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -26,7 +26,7 @@ from tomojax.errors import InvalidParameter
 from tomojax.recon._axial_slabs import axial_slabs, independent_planes
 from tomojax.recon._chunks import Chunked, fixed_updates, partial_sweep
 from tomojax.recon._cone_slabs import RowReader, host_volumes
-from tomojax.recon._discrepancy import sirt_slab_report, sirt_stopping
+from tomojax.recon._discrepancy import restored_sirt, sirt_slab_report, sirt_stopping
 from tomojax.recon._projection import (
     ConeModel,
     resolve_geometry_projector,
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
     from ._chunks import Drive
     from ._projection import SubsetOperators
-    from .types import Backend, SIRTSweep
+    from .types import Backend, SIRTReport, SIRTSweep
 
     type Select = Callable[[jax.Array | int], SubsetOperators]
 
@@ -282,8 +282,8 @@ def _segment(
     host_columns: jax.Array | None = None,
     column_device: jax.sharding.Sharding | None = None,
     normalizer_device: jax.sharding.Sharding | None = None,
-    target: jax.Array | None = None,
-) -> Any:
+    target: float | jax.Array | None = None,
+) -> _Point | _Sweep | tuple[_Point, tuple[jax.Array | None, jax.Array | None]]:
     initial, support = pack_volume(initial, model), pack_volume(support, model)
     select = subset_operators(
         poses, grid, detector, det_grid, backend, batch, model, subsets,
@@ -360,7 +360,7 @@ def _sweeps(
     first: int,
     end: int,
     subsets: int,
-    target: jax.Array | None,
+    target: float | jax.Array | None,
 ) -> _Point | _Sweep:
     """Advance the point to the budget or first measured discrepancy crossing."""
 
@@ -393,6 +393,7 @@ def _sweeps(
 
 
 def _sirt_program(
+    drive: Drive,
     poses: jax.Array,
     data: jax.Array,
     initial: jax.Array | None,
@@ -403,8 +404,7 @@ def _sirt_program(
     lower: jax.Array,
     upper: jax.Array,
     *,
-    drive: Drive,
-    target: jax.Array | None = None,
+    target: float | jax.Array | None = None,
     host_columns: jax.Array | None = None,
     **options: Unpack[_Static],
 ) -> tuple[jax.Array, int | jax.Array, jax.Array | None]:
@@ -539,7 +539,7 @@ def sirt(
     config: SIRTConfig | None = None,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
     out: np.ndarray | None = None,
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+) -> tuple[jax.Array | np.ndarray, SIRTReport]:
     """Matched FP32 SIRT/OS-SART; each iteration visits every subset once.
 
     This solver fits the supplied data as given, and the workflows ``tj.reconstruct``
@@ -683,7 +683,7 @@ class SIRTCall:
         config: SIRTConfig | None = None,
         det_grid: tuple[jax.Array, jax.Array] | None = None,
         out: np.ndarray | None = None,
-    ) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+    ) -> tuple[jax.Array | np.ndarray, SIRTReport]:
         """Solve this invocation, retaining normalizers across its axial slabs."""
         announce(array=projections)
         cfg = SIRTConfig() if config is None else config
@@ -861,7 +861,7 @@ class SIRTCall:
         projections: jax.Array | np.ndarray,
         init_x: jax.Array | np.ndarray | None,
         cfg: SIRTConfig,
-    ) -> tuple[np.ndarray, dict[str, object]] | None:
+    ) -> tuple[np.ndarray, SIRTReport] | None:
         """Plan translated independent planes while retaining this call's cache."""
 
         def solve_slab(
@@ -870,7 +870,7 @@ class SIRTCall:
             initial: jax.Array | np.ndarray | None,
             support: jax.Array | np.ndarray | None,
             _section: slice,
-        ) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+        ) -> tuple[jax.Array | np.ndarray, SIRTReport]:
             return self.solve(
                 geometry,
                 geometry.grid,
@@ -889,5 +889,6 @@ class SIRTCall:
             support=cfg.support,
             config=cfg,
             solve=solve_slab,
+            restore=restored_sirt,
             summarize=sirt_slab_report if cfg.iterations is None and cfg.subsets == 1 else None,
         )

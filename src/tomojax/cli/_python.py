@@ -9,7 +9,7 @@ from dataclasses import fields, is_dataclass
 from io import BytesIO, StringIO
 import traceback
 from types import FunctionType, ModuleType
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import jax
 import msgspec
@@ -109,7 +109,9 @@ class Registrations:
         self.made[name] = item
         return name
 
-    def registered(self, item: object) -> tuple[Any, Array, Callable[[Storage], np.ndarray]]:
+    def registered(
+        self, item: object
+    ) -> tuple[ex.Readable, Array, Callable[[Storage], np.ndarray]]:
         """An object's primary array or named member, its registration and coordinate reader.
 
         ``item`` is an ID (``ID.member`` selects a member), an object or an array. The
@@ -141,9 +143,9 @@ class Registrations:
 
                 def coordinate(ref: Storage) -> np.ndarray:
                     if isinstance(ref, Member):
-                        return np.asarray(
-                            cast("ex.RegisteredArray", bound.members[ref.member]).data
-                        )
+                        member = bound.members[ref.member]
+                        assert isinstance(member, ex.RegisteredArray)
+                        return np.asarray(member.data)
                     return published(ref)
 
                 return value.data, value.metadata, coordinate
@@ -250,7 +252,7 @@ class Registrations:
             ranges = tuple(range(*w) for w in window)
 
             def flat(
-                values: Any, d: int | None = d, ranges: tuple[range, ...] = ranges
+                values: ex.Readable, d: int | None = d, ranges: tuple[range, ...] = ranges
             ) -> np.ndarray:
                 plane = pixels_of(values, ranges)
                 return plane if d is None else np.take(plane, 0, axis=d)
@@ -321,7 +323,7 @@ class HandleInputs(Mapping):
             raise KeyError(f"{name} is not a live handle; status lists them")
         return self._aliases[name]
 
-    def __getitem__(self, name: str) -> Any:
+    def __getitem__(self, name: str) -> object:
         """The object or array behind an ID, or one of its members with ``ID.member``."""
         base, _, member = name.partition(".")
         if base in self._made:

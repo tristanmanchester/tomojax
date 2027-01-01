@@ -28,7 +28,7 @@ def plan_product(
     if isinstance(work, ResolvedReconstruction):
         return p.ReconPlan(
             work.method,
-            work.info["solver"],
+            str(work.info["solver"]),
             work.reasons,
             work.iteration_budget,
             msgspec.convert(work.output_grid, type=Grid, from_attributes=True),

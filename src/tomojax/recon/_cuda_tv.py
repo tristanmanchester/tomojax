@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from functools import cache, partial
 import math
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -20,6 +20,8 @@ from tomojax.core.cone import xla_stream
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    import cupy as cp
 
     from tomojax.core.cuda_types import CallbackBuffer, CallbackContext, CuPyValue
 
@@ -91,7 +93,7 @@ def _kernels(
     gradient_scale_xyz: tuple[float, float, float],
     huber: bool = False,
     support: bool = False,
-) -> tuple[Any, Any]:
+) -> tuple[cp.RawKernel, cp.RawKernel]:
     import cupy as cp
 
     with cp.cuda.Device(device):
@@ -138,7 +140,7 @@ def _window(array: CuPyValue, axis: int, start: int, stop: int) -> CuPyValue:
 
 
 class _KernelOptions(TypedDict):
-    kernels: tuple[CuPyValue, CuPyValue]
+    kernels: tuple[cp.RawKernel, cp.RawKernel]
     iterations: int
     tau: np.float32
     lower: np.float32
@@ -154,7 +156,7 @@ def _iterate(
     out: CuPyValue,
     lam: CuPyValue,
     *,
-    kernels: tuple[CuPyValue, CuPyValue],
+    kernels: tuple[cp.RawKernel, cp.RawKernel],
     iterations: int,
     tau: np.float32,
     lower: np.float32,
@@ -195,7 +197,7 @@ def _tiles(
     axis: int,
     core: int,
     width: int,
-    kernels: tuple[CuPyValue, CuPyValue],
+    kernels: tuple[cp.RawKernel, cp.RawKernel],
     iterations: int,
     tau: np.float32,
     lower: np.float32,

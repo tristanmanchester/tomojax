@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from importlib import import_module
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from tomojax._loading.files import export, inspect
@@ -135,7 +135,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     module = _SOURCES.get(name)
     if module is None:
         raise AttributeError(f"module 'tomojax' has no attribute {name!r}")

@@ -72,6 +72,8 @@ def test_projection_dataset_roundtrips_nxtomo_with_solver_metadata(tmp_path: Pat
     assert geometry_inputs["tilt"] == pytest.approx(55.0)
     assert geometry_inputs["tilt_about"] == "x"
     assert geometry_inputs["detector_roll"] == pytest.approx(1.25)
+    assert isinstance(geometry_inputs["angle_offset"], np.ndarray)
+    assert isinstance(geometry_inputs["align_params"], np.ndarray)
     np.testing.assert_allclose(geometry_inputs["angle_offset"], [1.0, 2.0])
     np.testing.assert_allclose(geometry_inputs["align_params"], align_params)
     assert geometry_inputs["align_gauge"] == {"mode": "mean_zero"}

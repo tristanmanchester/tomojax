@@ -6,24 +6,26 @@ import copy
 from dataclasses import dataclass, field, replace
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict
 
 import numpy as np
 
 from tomojax._data import (
-    LoadedGeometryMeta,
     LoadedNXTomo,
     LocatedFrames,
     NXTomoMetadata,
     build_geometry_from_meta,
     calibration_issues,
+    copied_object,
     load_nxtomo,
+    loaded_geometry,
     locate_frames,
     native_payload,
     save_nxtomo,
     saved_without_frames,
     validate_nxtomo,
 )
+from tomojax._typed_arrays import object_mapping
 from tomojax.core.geometry import Detector, Grid, ScanGeometry
 from tomojax.core.input_files import InputFiles, current_inputs, reading
 from tomojax.errors import InvalidParameter
@@ -73,7 +75,7 @@ class ValidationReport(TypedDict):
 
 
 def build_geometry_from_dataset_metadata(
-    meta: Mapping[str, Any],
+    meta: Mapping[str, object],
     *,
     grid_override: Grid | tuple[int, int, int] | list[int] | None = None,
     apply_poses: bool = False,
@@ -112,7 +114,7 @@ def build_geometry_from_dataset_metadata(
         If geometry metadata are incomplete or inconsistent.
     """
     return build_geometry_from_meta(
-        cast("LoadedGeometryMeta", dict(meta)),
+        loaded_geometry(meta),
         grid_override=grid_override,
         apply_poses=apply_poses,
         volume_shape=volume_shape,
@@ -176,7 +178,7 @@ class ProjectionDataset:
     detector: Detector | None = None
     grid: Grid | None = None
     geometry_type: str = "parallel"
-    geometry_metadata: dict[str, Any] = field(default_factory=dict)
+    geometry_metadata: dict[str, object] = field(default_factory=dict)
     angle_offset: np.ndarray | None = None
     align_params: np.ndarray | None = None
     align_gauge: dict[str, JsonValue] | None = None
@@ -337,7 +339,7 @@ class ProjectionDataset:
             else self.detector
         )
         metadata.geometry_type = self.geometry_type
-        metadata.geometry_meta = _copied(self.geometry_metadata)
+        metadata.geometry_meta = copied_object(self.geometry_metadata)
         metadata.angle_offset = (
             None if self.angle_offset is None else np.array(self.angle_offset, copy=True)
         )
@@ -349,7 +351,7 @@ class ProjectionDataset:
         metadata.sample_name = self.sample_name or metadata.sample_name or "sample"
         return metadata
 
-    def geometry_inputs(self) -> dict[str, Any]:
+    def geometry_inputs(self) -> dict[str, object]:
         """Return normalized geometry metadata for reconstruction/alignment.
 
         Returns
@@ -375,7 +377,7 @@ class ProjectionDataset:
         views = len(self.angles) if self.projections is None else self.projections.shape[0]
         if not views or self.angles.shape != (views,):
             raise InvalidParameter("angles", "Missing view angles: pass angles=...")
-        payload: dict[str, Any] = {
+        payload: dict[str, object] = {
             "detector": detector.to_dict(),
             "angles": self.angles,
             "geometry_type": self.geometry_type,
@@ -410,10 +412,10 @@ class ProjectionDataset:
         if self.detector is not None:
             return (self.detector.du, self.detector.dv), meta
         for found in (
-            meta.get("acquisition", {}).get("detector_pixel_size"),
+            object_mapping(meta.get("acquisition")).get("detector_pixel_size"),
             meta.get("detector_pixel_size"),
         ):
-            if found is not None and all(p is not None for p in found):
+            if isinstance(found, list | tuple | np.ndarray) and all(p is not None for p in found):
                 return (float(found[0]), float(found[1])), meta
         partial = getattr(self._metadata, "detector", None)
         if isinstance(partial, dict) and {"du", "dv"} <= partial.keys():
@@ -438,6 +440,7 @@ class ProjectionDataset:
         """
         meta = dict(self.geometry_metadata)
         if entries := meta.get("cone_segments"):
+            assert isinstance(entries, list)
             first = Detector.from_dict(entries[0]["detector"])
             du, dv = detector.center[0] - first.center[0], detector.center[1] - first.center[1]
             segments = []
@@ -473,7 +476,8 @@ class ProjectionDataset:
         pitches, meta = self.detector_sampling(allow_pixels=True)
         assert pitches is not None
         meta.setdefault("detector_center_status", "not_recorded")
-        _, nv, nu = cast("np.ndarray", self.projections).shape  # a record without a detector
+        assert self.projections is not None
+        _, nv, nu = self.projections.shape  # a record without a detector
         detector = Detector(nu, nv, *pitches, (0.0, 0.0))
         return replace_dataset(self, detector=detector, geometry_metadata=meta)
 
@@ -580,7 +584,7 @@ def load_tiff_stack(
     detector: Detector | None = None,
     grid: Grid | None = None,
     geometry_type: str = "parallel",
-    geometry_metadata: Mapping[str, Any] | None = None,
+    geometry_metadata: Mapping[str, object] | None = None,
 ) -> ProjectionDataset:
     """Load grayscale TIFF pages with explicit view ``angles``, in degrees.
 
@@ -715,7 +719,7 @@ def _dataset_issues(input_path: Path) -> list[str]:
 
 
 def _merge_dataset_solver_metadata(
-    payload: dict[str, Any],
+    payload: dict[str, object],
     dataset: ProjectionDataset,
 ) -> None:
     if dataset.angle_offset is not None:
@@ -729,8 +733,8 @@ def _merge_dataset_solver_metadata(
 
 
 def _merge_geometry_metadata_dict(
-    payload: dict[str, Any],
-    geometry_metadata: Mapping[str, Any],
+    payload: dict[str, object],
+    geometry_metadata: Mapping[str, object],
 ) -> None:
     for key in (
         "tilt",
@@ -752,7 +756,7 @@ def replace_dataset(
     *,
     metadata: NXTomoMetadata | None = None,
     keep_metadata: bool = True,
-    **changes: Any,
+    **changes: object,
 ) -> ProjectionDataset:
     """Return a copy of ``dataset`` with updated fields while preserving NXtomo metadata.
 
@@ -766,7 +770,7 @@ def replace_dataset(
     keep_metadata : bool, optional
         Retain the source dataset's internal NXtomo metadata when ``metadata``
         is None. Default is True.
-    **changes : Any
+    **changes : object
         Field updates forwarded to :func:`dataclasses.replace`.
 
     Returns
@@ -778,12 +782,12 @@ def replace_dataset(
     if metadata is not None:
         retained: NXTomoMetadata | None = metadata
     elif keep_metadata:
-        retained = cast("NXTomoMetadata | None", object.__getattribute__(dataset, "_metadata"))
+        retained = object.__getattribute__(dataset, "_metadata")
     else:
         retained = None
     object.__setattr__(updated, "_metadata", retained)
     return updated
 
 
-def _copied(value: dict[str, Any] | None) -> dict[str, Any] | None:
-    return None if value is None else copy.deepcopy(value)
+def _copied[T](value: T) -> T:
+    return copy.deepcopy(value)

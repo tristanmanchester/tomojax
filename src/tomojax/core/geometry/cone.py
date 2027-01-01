@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -581,7 +581,9 @@ def cone_parts(
         if beam is None:
             return None
         if detector is None:
-            detector = cast("ScanGeometry", geometry).detector
+            detector = getattr(geometry, "detector", None)
+            if detector is None:
+                raise ValueError("cone geometry requires a detector")
         return ((None, beam, detector),)
     scan = segments.detector if detector is None else detector
     reference = segments.detector

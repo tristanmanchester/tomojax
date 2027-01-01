@@ -18,11 +18,13 @@ if TYPE_CHECKING:
     from tomojax import progress
     from tomojax.geometry import Grid
 
+    from .types import Backend
+
 
 type Model = str | ConeModel | PrivateJoseph
 
 
-def resident_model(model: Model, backend: str) -> Model:
+def resident_model(model: Model, backend: Backend) -> Model:
     """Select z-contiguous internal state for resident CUDA cone and Joseph volumes."""
     if backend != "cuda":
         return model

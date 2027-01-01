@@ -5,7 +5,7 @@ Import this module explicitly; importing :mod:`tomojax` does not load PyTorch.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 import jax
 import jax.dlpack
@@ -43,10 +43,15 @@ def _aligned(item: torch.Tensor) -> torch.Tensor:
     return item.contiguous()
 
 
+class _ProjectionContext(Protocol):
+    forward: Callable[[jax.Array], jax.Array]
+    transpose: Callable[[jax.Array], jax.Array]
+
+
 class _Projection(torch.autograd.Function):
     @staticmethod
     def forward(
-        ctx: Any,
+        ctx: _ProjectionContext,
         values: torch.Tensor,
         forward: Callable[[jax.Array], jax.Array],
         transpose: Callable[[jax.Array], jax.Array],
@@ -62,7 +67,9 @@ class _Projection(torch.autograd.Function):
         return dlpack.from_dlpack(result)
 
     @staticmethod
-    def backward(ctx: Any, gradient: torch.Tensor) -> tuple[torch.Tensor, None, None]:
+    def backward(
+        ctx: _ProjectionContext, gradient: torch.Tensor
+    ) -> tuple[torch.Tensor, None, None]:
         # Autograd can supply strided gradients or unaligned views of a batch.
         result = _Projection.apply(_aligned(gradient), ctx.transpose, ctx.forward)
         return result, None, None

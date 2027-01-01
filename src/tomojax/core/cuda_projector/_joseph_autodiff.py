@@ -19,7 +19,8 @@ class _PlaneProjector(FirstOrderProjector):
     interpolation: str
     z_fast: bool
 
-    def expand(self, coeff: jax.Array, volume: jax.Array) -> jax.Array:
+    def expand(self, *operands: jax.Array) -> jax.Array:
+        coeff, volume = operands
         return forward_cuda(
             coeff,
             volume,

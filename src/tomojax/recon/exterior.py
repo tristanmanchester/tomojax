@@ -35,8 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     import jax
-    from numpy.typing import NDArray
 
+    from tomojax._parameters import ReconMethod
     from tomojax.core.cuda_types import CuPyValue
 
     from .fista_tv import FISTAConfig
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 def _unseen(
     geometry: Geometry, detector: Detector, grid: Grid, poses: Float32Array
-) -> NDArray[np.bool_]:
+) -> np.typing.NDArray[np.bool_]:
     """Extended detector columns whose entire pixel misses the grid in each view."""
     spacing = np.array([grid.vx, grid.vy, grid.vz])
     lower = np.asarray(grid_volume_origin(grid)) - spacing / 2
@@ -220,7 +220,7 @@ class _Sampling:
         self,
         geometry: Geometry,
         data: np.ndarray | jax.Array | CuPyValue,
-        unseen: NDArray[np.bool_],
+        unseen: np.typing.NDArray[np.bool_],
         edge: int | None,
     ) -> CompletedRows | None:
         d = self.detector
@@ -444,7 +444,7 @@ class Treatment(NamedTuple):
         }
 
     @classmethod
-    def from_slabs(cls, method: str, finished: checkpoint.Slabs) -> Treatment:
+    def from_slabs(cls, method: ReconMethod, finished: checkpoint.Slabs) -> Treatment:
         """Combine additive attenuation totals and remove them from the per-slab reports."""
         measured, removed, applied = 0.0, 0.0, False
         for report in finished.reports.values():
@@ -457,7 +457,7 @@ class Treatment(NamedTuple):
         return cls.for_fit(method, removed / measured if measured else 0.0, applied=applied)
 
     @classmethod
-    def record(cls, method: str, share: float, *, applied: bool) -> Treatment:
+    def record(cls, method: ReconMethod, share: float, *, applied: bool) -> Treatment:
         """Save the exterior treatment alongside the fitted background."""
         treatment = cls.for_fit(method, share, applied=applied)
         with checkpoint.loop("projection-model") as model:
@@ -466,7 +466,7 @@ class Treatment(NamedTuple):
         return treatment
 
     @classmethod
-    def for_fit(cls, method: str, share: float, *, applied: bool) -> Treatment:
+    def for_fit(cls, method: ReconMethod, share: float, *, applied: bool) -> Treatment:
         """Describe how the solver used the estimated exterior signal."""
         return (
             cls(

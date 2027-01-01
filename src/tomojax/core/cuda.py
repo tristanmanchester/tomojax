@@ -18,17 +18,18 @@ import os
 from pathlib import Path
 import tempfile
 import threading
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 
 from tomojax import progress
+from tomojax.core.cuda_types import CudaInterface
 
 _OPTIONS = ("--std=c++17",)
 
 
 class _Buffer(Protocol):
-    __cuda_array_interface__: dict[str, Any]
+    __cuda_array_interface__: CudaInterface
 
 
 @cache
@@ -353,7 +354,7 @@ class Offset:
 
     def __init__(self, buffer: _Buffer, elements: int) -> None:
         address = buffer.__cuda_array_interface__["data"][0] + 4 * elements
-        self.__cuda_array_interface__: dict[str, Any] = {"data": (address, False)}
+        self.__cuda_array_interface__: CudaInterface = {"data": (address, False)}
 
 
 def initialize_buffer(buffer: _Buffer, *, stream: int, source: _Buffer | None = None) -> None:

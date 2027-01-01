@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from tomojax.core.cuda_types import CuPyValue
+from types import ModuleType
 
 import jax
 import jax.numpy as jnp
@@ -33,12 +39,12 @@ def gradient_energy(volume: jax.Array, spacing: tuple[float, float, float]) -> j
 
 
 def gradient_normal(
-    volume: Any,
+    volume: jax.Array | np.ndarray | CuPyValue,
     spacing: tuple[float, float, float],
     *,
     absolute_weights: bool = False,
-    xp: Any = jnp,
-) -> Any:
+    xp: ModuleType = jnp,
+) -> jax.Array | np.ndarray | CuPyValue:
     """Apply D.T D, or abs(D.T D) for a componentwise roundoff estimate.
 
     Only edges within the volume contribute. Constant volumes therefore have

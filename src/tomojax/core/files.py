@@ -9,12 +9,13 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
     import h5py
+    from h5py._hl.vds import VDSmap
     import numpy as np
 
     from tomojax.core.host_volume import WorkArray
@@ -49,9 +50,9 @@ def output_dataset(dataset: h5py.Dataset) -> WorkArray | np.memmap:
         return FileMapping(stream, dataset.dtype, "r+", offset=offset, shape=dataset.shape)
 
 
-def virtual_mappings(data: Any) -> Iterator[Any]:
+def virtual_mappings(data: h5py.Dataset) -> Iterator[VDSmap]:
     """Expand HDF5's %b block number in virtual file and dataset names."""
-    import h5py
+    from h5py import h5s
 
     for source in data.virtual_sources():
         names = source.file_name, source.dset_name
@@ -62,7 +63,7 @@ def virtual_mappings(data: Any) -> Iterator[Any]:
         space = source.vspace
         if any("%b" in name.replace("%%", "") for name in names):
             start, stride, count, block = space.get_regular_hyperslab()
-            axis = count.index(cast("Any", h5py).h5s.UNLIMITED)
+            axis = count.index(h5s.UNLIMITED)
             blocks = len(range(start[axis], data.shape[axis], stride[axis]))
             # Each source supplies one block along the unlimited dimension.
             count = list(count)
@@ -98,9 +99,9 @@ def source_file(here: Path, filename: str, variable: str, prefix: str = "") -> P
     return here.parent / name
 
 
-def virtual_source_paths(data: h5py.Dataset) -> dict[Path, list[Any]]:
+def virtual_source_paths(data: h5py.Dataset) -> dict[Path, list[VDSmap]]:
     """Group VDS mappings by the physical file selected by HDF5."""
-    sources: dict[Path, list[Any]] = {}
+    sources: dict[Path, list[VDSmap]] = {}
     here = Path(data.file.filename)
     prefix = os.fsdecode(data.id.get_access_plist().get_virtual_prefix())
     for source in virtual_mappings(data):
@@ -147,11 +148,11 @@ def hdf5_sources(file: h5py.File) -> tuple[set[Path], set[Path]]:
     return linked, raw
 
 
-def validate_mapping(path: Path, source: Any, pixels: Any) -> None:
+def validate_mapping(path: Path, source: VDSmap, pixels: h5py.Dataset) -> None:
     """Check that the mapped source selection fits the physical detector data."""
-    import h5py
+    from h5py import h5s
 
-    if source.src_space.get_select_type() == cast("Any", h5py).h5s.SEL_ALL:
+    if source.src_space.get_select_type() == h5s.SEL_ALL:
         missing = pixels.size < source.vspace.get_select_npoints()
     else:
         bounds = source.src_space.get_select_bounds()[1]
@@ -162,7 +163,7 @@ def validate_mapping(path: Path, source: Any, pixels: Any) -> None:
         raise ValueError(f"{path}:{source.dset_name}: missing virtual detector pixels")
 
 
-def validate_virtual_pixels(data: Any, seen: set[tuple[str, str]] | None = None) -> None:
+def validate_virtual_pixels(data: h5py.Dataset, seen: set[tuple[str, str]] | None = None) -> None:
     """Check every physical source of a virtual detector before accepting the stack."""
     import h5py
 

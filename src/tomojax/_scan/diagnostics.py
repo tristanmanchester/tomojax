@@ -2,6 +2,30 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import TypedDict
+
+    import numpy as np
+
+    from tomojax.core.json_values import JsonValue
+    from tomojax.geometry import Detector, Grid
+
+    class ScanFields(TypedDict):
+        projections: None
+        angles: np.ndarray
+        volume: None
+        detector: Detector
+        grid: Grid
+        geometry_type: str
+        geometry_metadata: dict[str, object]
+        angle_offset: None
+        align_params: np.ndarray | None
+        align_gauge: dict[str, JsonValue] | None
+        sample_name: str | None
+
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 

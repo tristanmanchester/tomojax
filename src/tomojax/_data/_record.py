@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from importlib.metadata import version
 import platform
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import msgspec
 import numpy as np
@@ -68,7 +68,7 @@ def array_record(
     }
 
 
-def metadata_record(meta: NXTomoMetadata) -> dict[str, Any]:
+def metadata_record(meta: NXTomoMetadata) -> dict[str, object]:
     """Build the portable metadata for a TomoJAX object.
 
     Parameters
@@ -142,7 +142,9 @@ def metadata_record(meta: NXTomoMetadata) -> dict[str, Any]:
     }
 
 
-def feature_record(registration: Array, name: str, recipe: dict, history: list) -> dict[str, Any]:
+def feature_record(
+    registration: Array, name: str, recipe: dict, history: list
+) -> dict[str, object]:
     """Describe a feature from its owned registration and processing history."""
     length = next(
         (

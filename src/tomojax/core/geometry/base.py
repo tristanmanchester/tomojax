@@ -11,10 +11,11 @@ from dataclasses import dataclass, field, replace
 import functools
 import math
 import operator
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import numpy as np
 
+from tomojax._typed_arrays import scalar_number
 from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
@@ -58,6 +59,11 @@ class DetectorDict(TypedDict):
     du: float
     dv: float
     det_center: list[float]
+
+
+def _triple(value: object) -> Vec3:
+    x, y, z = np.asarray(value)
+    return x, y, z
 
 
 def _coerce_fixed_tuple(name: str, value: Iterable[float], expected_len: int) -> tuple[float, ...]:
@@ -275,7 +281,7 @@ class Grid:
         return d
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> Grid:
+    def from_dict(cls, data: Mapping[str, object]) -> Grid:
         """Return the grid that a :meth:`to_dict` mapping describes.
 
         Parameters
@@ -297,15 +303,16 @@ class Grid:
         ValueError
             If a placement vector does not have three components.
         """
+        origin, center = data.get("vol_origin"), data.get("vol_center")
         return cls(
-            nx=int(data["nx"]),
-            ny=int(data["ny"]),
-            nz=int(data["nz"]),
-            vx=float(data["vx"]),
-            vy=float(data["vy"]),
-            vz=float(data["vz"]),
-            vol_origin=data.get("vol_origin"),
-            vol_center=data.get("vol_center"),
+            nx=int(scalar_number(data["nx"])),
+            ny=int(scalar_number(data["ny"])),
+            nz=int(scalar_number(data["nz"])),
+            vx=float(scalar_number(data["vx"])),
+            vy=float(scalar_number(data["vy"])),
+            vz=float(scalar_number(data["vz"])),
+            vol_origin=None if origin is None else _triple(origin),
+            vol_center=None if center is None else _triple(center),
         )
 
 
@@ -394,7 +401,7 @@ class Detector:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> Detector:
+    def from_dict(cls, data: Mapping[str, object]) -> Detector:
         """Return the detector that a :meth:`to_dict` mapping describes.
 
         Parameters
@@ -416,12 +423,13 @@ class Detector:
         """
         if "det_center" not in data:
             raise ValueError("Missing detector center: pass detector=... or geometry=...")
+        u, v = np.asarray(data["det_center"])
         return cls(
-            nu=int(data["nu"]),
-            nv=int(data["nv"]),
-            du=float(data["du"]),
-            dv=float(data["dv"]),
-            center=data["det_center"],
+            nu=int(scalar_number(data["nu"])),
+            nv=int(scalar_number(data["nv"])),
+            du=float(scalar_number(data["du"])),
+            dv=float(scalar_number(data["dv"])),
+            center=(u, v),
         )
 
 

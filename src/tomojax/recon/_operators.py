@@ -37,11 +37,13 @@ if TYPE_CHECKING:
 
     import numpy as np
 
+    from tomojax._parameters import ProjectorBackend
     from tomojax._typed_arrays import Device
     from tomojax.core.devices import ViewSplit
     from tomojax.geometry import Detector, Grid, ScanGeometry
 
-    type MatchedPair = tuple[Callable[[jax.Array], jax.Array], Callable[..., jax.Array]]
+    from ._projection import MatchedPair
+    from .types import Interpolation
 
     class _BandForward(Protocol):
         def __call__(self, x: jax.Array, depth: int) -> jax.Array: ...
@@ -76,8 +78,8 @@ def matched_operators(
     context: str,
     devices: Device | Sequence[Device] | None = None,
     *,
-    interpolation: str = "linear",
-    backend: str = "auto",
+    interpolation: Interpolation = "linear",
+    backend: ProjectorBackend = "auto",
 ) -> tuple[Grid, ViewSplit | None, Callable[[], MatchedPair], Callable[[], MatchedPair] | None]:
     """The grid, the split of the views among ``devices`` and builders of their operators.
 

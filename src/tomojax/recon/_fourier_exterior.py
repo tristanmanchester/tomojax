@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache, partial
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,7 +25,7 @@ class FourierExterior:
 
     def __init__(
         self,
-        xp: CuPyValue,
+        xp: ModuleType,
         detector: Detector,
         views: int,
         order: np.ndarray | None,
@@ -101,7 +102,7 @@ class FourierExterior:
 
 
 def _angular_mean(
-    xp: CuPyValue,
+    xp: ModuleType,
     circles: Rows,
     restore: Rows,
     low: np.ndarray | CuPyValue,
@@ -132,7 +133,7 @@ def _angular_mean(
 
 
 def _fit(
-    xp: CuPyValue, fits: Continuation, raw: Rows, sharing: Rows, circles: Rows, restore: Rows
+    xp: ModuleType, fits: Continuation, raw: Rows, sharing: Rows, circles: Rows, restore: Rows
 ) -> tuple[Rows, Rows, Rows]:
     first, last = raw[..., : fits.window], raw[..., -fits.window :]
     place = partial(xp.asarray, dtype=raw.dtype)
@@ -142,7 +143,7 @@ def _fit(
 
 
 def _spectra(
-    xp: CuPyValue,
+    xp: ModuleType,
     fits: Continuation,
     nfft: int,
     raw: Rows,
@@ -174,7 +175,10 @@ def _spectra(
 @lru_cache(maxsize=16)
 def _device_exterior(
     detector: Detector, nfft: int, *, edge: int | None
-) -> Callable[..., tuple[jax.Array, jax.Array, jax.Array]]:
+) -> Callable[
+    [jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array],
+    tuple[jax.Array, jax.Array, jax.Array],
+]:
     """Compile the complete edge fit once for device-resident corrected rows."""
     import jax
     import jax.numpy as jnp

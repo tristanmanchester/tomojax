@@ -6,13 +6,14 @@ from functools import cache
 from importlib.resources import files
 from math import frexp
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 if TYPE_CHECKING:
     import cupy as cp
 
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext
     from tomojax.core.geometry.base import Detector, Grid
 
 # Threads per block of the plane-tile transpose kernels (PLANE_THREADS in the source).
@@ -37,7 +38,7 @@ def use_cuda_cone() -> bool:
 
 
 @cache
-def cuda_module(*, z_fast: bool = False) -> Any:
+def cuda_module(*, z_fast: bool = False) -> cp.RawModule:
     """Shared cone CUDA kernels, compiled lazily on the active device."""
     import cupy as cp
 
@@ -116,3 +117,60 @@ def fan_adjoint(
         (256,),
         (target, sums, np.int32(grid.nx), np.int32(grid.ny), peak, budget),
     )
+
+
+NC = 25
+
+
+def launch_pose_columns(
+    context: CallbackContext,
+    out: CallbackBuffer,
+    coeff: CallbackBuffer,
+    tangent: CallbackBuffer,
+    volume: CallbackBuffer,
+    *,
+    grid: Grid,
+    det: Detector,
+    z_fast: bool = False,
+) -> None:
+    """Launch a batch of cone pose derivatives on the callback stream."""
+    import cupy as cp
+
+    from tomojax.core._cuda_joseph import xla_stream
+
+    with xla_stream(context, out):
+        coeff, tangent, volume, target = (cp.asarray(x) for x in (coeff, tangent, volume, out))
+        batch = np.broadcast_shapes(coeff.shape[:-2], tangent.shape[:-3], volume.shape[:-3])
+        views, width = coeff.shape[-2], tangent.shape[-2]
+        coeff = cp.broadcast_to(coeff, (*batch, views, NC))
+        tangent = cp.broadcast_to(tangent, (*batch, views, width, 12))
+        module = cuda_module(z_fast=True) if z_fast else cuda_module()
+        kernel = module.get_function("cone_pose_columns")
+        shape = (grid.nx, grid.ny, grid.nz) if z_fast else (grid.nz, grid.ny, grid.nx)
+        dimensions = (
+            np.int32(grid.nx), np.int32(grid.ny), np.int32(grid.nz),
+            np.int32(det.nu), np.int32(det.nv), np.int32(width),
+            np.float32(grid.vx), np.float32(grid.vy), np.float32(grid.vz),
+        )  # fmt: skip
+
+        def launch(
+            c: CallbackBuffer, d: CallbackBuffer, x: CallbackBuffer, y: CallbackBuffer
+        ) -> None:
+            kernel(
+                (c.shape[0], -(-det.nu // 16), -(-det.nv // 8)),
+                (128,),
+                (c, d, x, y, *dimensions),
+            )
+
+        if volume.size == grid.nx * grid.ny * grid.nz:
+            # vmap over views or directions shares the volume: concatenate only
+            # the tiny geometry arrays and launch all rays together.
+            launch(
+                coeff.reshape(-1, NC), tangent.reshape(-1, width, 12), volume.reshape(shape), target
+            )
+        else:
+            # Independently mapped volumes must not be broadcast/materialized.
+            # Their batches share a callback, retaining ordinary vmap semantics.
+            volume = cp.broadcast_to(volume, (*batch, *shape))
+            for index in np.ndindex(batch):
+                launch(coeff[index], tangent[index], volume[index], target[index])

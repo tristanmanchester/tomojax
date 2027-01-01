@@ -7,13 +7,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from threading import Lock
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting
+from tomojax._typed_arrays import has_window
 from tomojax.core.devices import current_device
 from tomojax.core.host_transfer import upload_host
 from tomojax.core.host_volume import mapped
@@ -38,7 +39,8 @@ from .calibration import calibration
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
-    from tomojax._data import FrameStack
+    from tomojax._data import FramePixels
+    from tomojax._typed_arrays import FrameReader
 
 
 @dataclass(frozen=True)
@@ -148,7 +150,7 @@ class CorrectedRows:
         return _applied((self.flat,), self.steps, log)
 
 
-def raw_cache_bytes(counts: np.ndarray | FrameStack) -> int:
+def raw_cache_bytes(counts: np.ndarray | FrameReader) -> int:
     """Estimate the bytes held in the raw reader's two cached blocks and its prefetch.
 
     Parameters
@@ -176,7 +178,7 @@ class RowReader:
     The first block is read from the start, while the calibration is computed.
     """
 
-    def __init__(self, counts: np.ndarray | FrameStack) -> None:
+    def __init__(self, counts: np.ndarray | FrameReader) -> None:
         self.counts = counts
         views, rows, cols = counts.shape
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tomojax-raw-rows")
@@ -195,6 +197,7 @@ class RowReader:
             self.counts, np.ndarray
         )  # resident counts occupy a single cached block
         stop = min(first + self.batch, self.counts.shape[1])
+        assert has_window(self.counts)
         return self.counts.window(slice(first, stop), slice(None))[:]
 
     def read(self, first: int, stop: int, views: slice | np.ndarray) -> np.ndarray:
@@ -262,11 +265,11 @@ def slab_steps(steps: Sequence[Step]) -> list[tuple[str, Step]]:
 
 @contextmanager
 def corrected_row_source(
-    counts: np.ndarray | FrameStack,
+    counts: np.ndarray | FrameReader,
     *,
-    flats: Any,
+    flats: FramePixels | None,
     flat_positions: np.ndarray | None,
-    darks: Any,
+    darks: FramePixels | None,
     white_level: float | None,
     steps: Sequence[Step],
     epsilon: float = 1e-6,
@@ -440,7 +443,7 @@ def _applied(
 
 
 def _correct_host_rows(
-    counts: np.ndarray | FrameStack,
+    counts: np.ndarray | FrameReader,
     fields: Fields,
     interpolation: tuple[np.ndarray, ...],
     flat_record: Correction,
@@ -451,7 +454,11 @@ def _correct_host_rows(
     edge: float | None,
 ) -> Corrected:
     """Correct a host band with bounded raw reads and device workspaces."""
-    raw = counts[:, rows] if isinstance(counts, np.ndarray) else counts.window(rows, slice(None))
+    if isinstance(counts, np.ndarray):
+        raw = counts[:, rows]
+    else:
+        assert has_window(counts)
+        raw = counts.window(rows, slice(None))
     selected = fields.window(rows)
     output = np.empty(raw.shape, np.float32)
     batch = frame_batch_size(raw.shape[0], raw.shape[1], raw.shape[2], ())

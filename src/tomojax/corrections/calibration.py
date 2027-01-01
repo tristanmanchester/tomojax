@@ -81,7 +81,7 @@ def row_window(stack: CalibrationFrames, rows: slice) -> CalibrationFrames:
     if window is not None:
         read: Callable[[slice, slice], CalibrationFrames] = window
         return read(rows, slice(None))
-    return stack[:, rows]
+    return stack[:, rows] if isinstance(stack, np.ndarray | jax.Array) else stack[:][:, rows]
 
 
 class Calibration(NamedTuple):

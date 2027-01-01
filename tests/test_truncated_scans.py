@@ -362,9 +362,10 @@ def test_zero_exterior_keeps_the_truncated_cylinders_bright_rim(scan, config) ->
 @pytest.mark.parametrize("method", ["cgls", "sirt", "fista", "spdhg", "mlem"])
 def test_zero_exterior_fits_measured_rays_from_the_zero_padded_warm_start(method) -> None:
     from tomojax import recon
+    from tomojax.recon.api import method_config
 
     scan = _cone()
-    config = recon.api.method_config(method, exterior="zero", iterations=2)
+    config = method_config(method, exterior="zero", iterations=2)
     actual = tj.reconstruct(scan, method, config=config, warm_start=True)
     initial = tj.reconstruct(scan, "fbp", config=FBPConfig(exterior="zero")).volume
     if method == "mlem":

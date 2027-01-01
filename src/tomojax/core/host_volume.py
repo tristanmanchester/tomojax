@@ -18,7 +18,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Literal, overload
 import weakref
 
 import numpy as np
@@ -31,7 +31,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Iterator, Sequence
     from typing import BinaryIO, Protocol
 
+    import jax
     from numpy.typing import ArrayLike, DTypeLike
+
+    from tomojax.core.cuda_types import CuPyValue
 
     class _ViewSource(Protocol):
         @property
@@ -887,7 +890,9 @@ def release_planes(array: np.ndarray, z0: int, z1: int) -> None:
     release(owner, start - base, stop - base)
 
 
-def fill(target: Any, initial: Any, *, depth: int = 32) -> Any:
+def fill[T: (np.ndarray, CuPyValue)](
+    target: T, initial: float | np.ndarray | jax.Array | None, *, depth: int = 32
+) -> T:
     """Copy ``initial`` (a volume, a constant, or zero for None) into ``target`` by slabs.
 
     Memory-mapped pages of both are released after each slab, so a volume
@@ -899,17 +904,21 @@ def fill(target: Any, initial: Any, *, depth: int = 32) -> Any:
     if isinstance(target, np.ndarray) and mapped_storage(target) is not None:
         plane_bytes = math.prod(target.shape[1:]) * target.itemsize
         depth = min(depth, max(1, (64 << 20) // max(1, plane_bytes)))
-    scalar = initial is None or np.ndim(initial) == 0
+    if initial is None:
+        initial = 0.0
     for z0 in range(0, target.shape[0], depth):
         z1 = min(target.shape[0], z0 + depth)
-        values = (initial or 0) if scalar else initial[z0:z1]
+        values = (
+            initial if isinstance(initial, float | int) or initial.ndim == 0 else initial[z0:z1]
+        )
         if isinstance(target, np.ndarray):
             store(target[z0:z1], np.asarray(values))
         else:
             target[z0:z1] = values
-        if not scalar:
+        if isinstance(initial, np.ndarray) and initial.ndim:
             release_planes(initial, z0, z1)
-        release_planes(target, z0, z1)
+        if isinstance(target, np.ndarray):
+            release_planes(target, z0, z1)
     return target
 
 

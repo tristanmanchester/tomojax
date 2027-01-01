@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .types import BandReport, ReconstructionReport
+
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 from functools import partial
@@ -56,7 +61,7 @@ def _noise_metric(
         stack_view_poses(packed, n), packed.grid, packed.detector, None, backend, batch, model
     )
     gradients = adjoint(
-        np.arange(n, dtype=np.int32),
+        jnp.arange(n, dtype=np.int32),
         partial(gaussian_probe, detector_shape=(packed.detector.nv, packed.detector.nu)),
     )
     energy = jnp.square(gradients)
@@ -252,7 +257,7 @@ class BandSolver(Protocol):
         out: None,
         prepared: Calibration,
         reported: slice,
-    ) -> tuple[jax.Array | np.ndarray, dict[str, object]]: ...
+    ) -> tuple[jax.Array | np.ndarray, ReconstructionReport]: ...
 
 
 def prepare(
@@ -336,7 +341,7 @@ def automatic_bands(
     warm_start: bool,
     out: np.ndarray | None,
     solve: BandSolver,
-) -> tuple[np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, ReconstructionReport]:
     """Fit overlapping axial bands with one noise metric and return their disjoint interiors."""
     from tomojax.core.host_volume import fill, host_array
     from tomojax.core.registration import planes as preview_planes
@@ -349,9 +354,9 @@ def automatic_bands(
     result = out if out is not None else host_array((len(planes), grid.ny, grid.nx))
     with first_device(config):
         calibrated = Calibration.measure(geometry, pixels, config)
-    records: list[dict[str, object]] = []
-    info: dict[str, object] = {}
-    loss_sampling: dict[str, object] = {}
+    records: list[BandReport] = []
+    info: ReconstructionReport = {}
+    loss_interval = None
     count = 0
     loss = np.zeros(config.iterations)
     mass = 0.0
@@ -378,19 +383,16 @@ def automatic_bands(
                 )
             fill(result[a:b], volume[reported])
             measured, outside = info.pop("measured_sum"), info.pop("outside_sum")
-            assert isinstance(measured, float)
             mass += measured
             if outside is not None:
-                assert isinstance(outside, float)
                 removed = (removed or 0.0) + outside
             steps = info["effective_iterations"]
-            assert isinstance(steps, int)
             count = max(count, steps)
             loss += np.asarray(info["loss"])
             # A large end band can spill to host storage and measure every loss.
             # The sum still contains estimates if any earlier band sampled angles.
             if "loss_full_view_interval" in info:
-                loss_sampling["loss_full_view_interval"] = info["loss_full_view_interval"]
+                loss_interval = info["loss_full_view_interval"]
             records.append(
                 {
                     "start": core.start,
@@ -411,6 +413,7 @@ def automatic_bands(
     )
     truncation = truncation_record(geometry, geometry.detector, pixels, rows=indices)
     stopped = all(r["termination"] != "iteration_limit" for r in records)
+    assert calibrated.resolved_weight is not None
     info.update(
         config=config,
         host_slabs=True,
@@ -422,6 +425,7 @@ def automatic_bands(
         termination=records[-1]["termination"] if stopped else "iteration_limit",
         truncation={**truncation, **treatment._asdict()},
         solved_planes=[bands[0][1].start, bands[-1][1].stop],
-        **loss_sampling,
     )
+    if loss_interval is not None:
+        info["loss_full_view_interval"] = loss_interval
     return result, info

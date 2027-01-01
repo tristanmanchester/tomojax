@@ -6,31 +6,49 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
 from tomojax import progress
+from tomojax._typed_arrays import has_window
 from tomojax.core.geometry.base import grid_volume_origin
 from tomojax.wire.arrays import Axis, Column, Fixed, PoseColumn, Uniform
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
+    from typing import Protocol
 
-    from tomojax.core.geometry.base import Detector, Grid
+    import jax
+
+    from tomojax._typed_arrays import FrameReader
+    from tomojax.core.cuda_types import CuPyValue
+    from tomojax.core.geometry.base import Detector, Grid, ScanGeometry
     from tomojax.core.projections import ProjectionSource
+
+    class _Metadata(Protocol):
+        @property
+        def geometry_metadata(self) -> Mapping[str, object]: ...
+
+    class _Registered(Protocol):
+        @property
+        def geometry(self) -> ScanGeometry: ...
+        @property
+        def source(self) -> _Metadata | None: ...
 
 
 length_unit = ContextVar("tomojax_preview_length", default="scan_length")
 
 
-source_geometry = ContextVar[Any]("tomojax_preview_geometry", default=None)
+source_geometry: ContextVar[ScanGeometry | None] = ContextVar(
+    "tomojax_preview_geometry", default=None
+)
 output_cylinder = ContextVar[float | None]("tomojax_output_cylinder", default=None)
 image_scale = ContextVar("tomojax_preview_scale", default=1.0)
 
 
 @contextmanager
-def registration(source: Any, *, cylinder_radius: float | None = None) -> Generator[None]:
+def registration(source: _Registered, *, cylinder_radius: float | None = None) -> Generator[None]:
     """Inherit the acquisition's units and coordinates for previews at numerical work boundaries.
 
     With ``cylinder_radius``, every plane is zeroed outside that cylinder about the
@@ -75,9 +93,12 @@ def selected_grid(grid: Grid, planes: range | None) -> Grid:
     )
 
 
-def recorded_length_unit(meta: Mapping[str, Any]) -> str | None:
+def recorded_length_unit(meta: Mapping[str, object]) -> str | None:
     """Read the geometry's calibration unit from current or acquisition metadata."""
-    unit = meta.get("length_unit") or (meta.get("acquisition") or {}).get("length_unit")
+    acquisition = meta.get("acquisition")
+    unit = meta.get("length_unit") or (
+        acquisition.get("length_unit") if isinstance(acquisition, dict) else None
+    )
     return str(unit) if unit else None
 
 
@@ -101,7 +122,7 @@ def scan_axes(det: Detector, view: Axis, unit: str) -> tuple[Axis, Axis, Axis]:
 
 
 def volume_values(
-    dtype: np.dtype, length_unit: str, geometry_meta: Mapping[str, Any]
+    dtype: np.dtype, length_unit: str, geometry_meta: Mapping[str, object]
 ) -> tuple[str, str]:
     """The value unit and physical quantity of a registered volume, on every surface."""
     if np.dtype(dtype).kind in "biu":
@@ -122,14 +143,16 @@ def pose_columns(unit: str) -> tuple[Column, ...]:
 
 
 def planes(
-    volume: Any,
+    volume: np.ndarray | jax.Array | CuPyValue,
     grid: Grid,
     *,
     reversed_axes: bool = False,
-    observed: Any = None,
+    observed: jax.Array | np.ndarray | None = None,
     unit: str | None = None,
 ) -> dict[str, progress.Sample]:
     """Index first so only three planes leave the device, including private xyz storage."""
+    import jax
+
     unit = unit or length_unit.get()
     axes = volume_axes(grid, unit)
     images = {}
@@ -138,7 +161,7 @@ def planes(
         key: list[slice | int] = [slice(None)] * 3
         key[2 - i if reversed_axes else i] = index
         plane = volume[tuple(key)]
-        if hasattr(plane, "get"):  # a CuPy plane copies to the host
+        if not isinstance(plane, np.ndarray | jax.Array):  # a CuPy plane copies to the host
             plane = plane.get()
         plane = np.asarray(plane)
         if observed is not None:
@@ -152,7 +175,7 @@ def planes(
 
 
 def registered_plane(
-    plane: Any,
+    plane: np.ndarray | jax.Array,
     axes: tuple[Axis, ...],
     i: int,
     index: int,
@@ -178,7 +201,9 @@ def registered_plane(
     )
 
 
-def _inside(radius: float, axes: tuple[Axis, ...], i: int, fixed: float, plane: Any) -> np.ndarray:
+def _inside(
+    radius: float, axes: tuple[Axis, ...], i: int, fixed: float, plane: np.ndarray | jax.Array
+) -> np.ndarray:
     """True where ``plane`` (axis ``i`` of zyx fixed at ``fixed``) lies inside the cylinder."""
 
     def centers(k: int, count: int) -> np.ndarray:
@@ -204,7 +229,7 @@ class SlabPlanes:
         self.columns = np.empty((grid.nz, grid.ny), np.float32)
         self.axial = None
 
-    def add(self, start: int, stop: int, volume: Any) -> None:
+    def add(self, start: int, stop: int, volume: np.ndarray | jax.Array | CuPyValue) -> None:
         """Collect the three plane intersections, reading a saved slab in bounded blocks."""
         from tomojax.core.host_volume import WorkArray
 
@@ -232,8 +257,8 @@ class SlabPlanes:
 
 
 def preview_sinograms(
-    before: object,
-    after: np.ndarray | ProjectionSource,
+    before: np.ndarray | jax.Array | FrameReader | ProjectionSource,
+    after: np.ndarray | jax.Array | ProjectionSource,
     kept: np.ndarray,
     factor: int,
     domain: str,
@@ -251,8 +276,8 @@ def preview_sinograms(
 
 
 def correction_images(
-    before: Any,
-    after: np.ndarray | ProjectionSource,
+    before: np.ndarray | jax.Array | FrameReader | ProjectionSource,
+    after: np.ndarray | jax.Array | ProjectionSource,
     kept: np.ndarray,
     factor: int,
     domain: str,
@@ -260,6 +285,10 @@ def correction_images(
     first_output_row: int = 0,
 ) -> dict[str, progress.Sample]:
     """Copy central native and corrected detector rows at their own registered coordinates."""
+    import jax
+
+    from tomojax.core.projections import ProjectionSource
+
     geom = source_geometry.get()
     unit = length_unit.get() if geom is not None else "pixel"
     detector = geom.detector if geom is not None else None
@@ -274,11 +303,14 @@ def correction_images(
         ("after", after, factor, kept, "line_integrals"),
     ):
         row = data.shape[1] // 2
-        window = getattr(data, "window", None)
-        if window is not None:  # a lazy frame source reads only this row
-            pixels = window(slice(row, row + 1), slice(None))[:][:, 0, :]
+        if has_window(data):  # a lazy frame source reads only this row
+            pixels = data.window(slice(row, row + 1), slice(None))[:][:, 0, :]
         else:
-            pixels = data[:, row, :]
+            pixels = (
+                data[:, row, :]
+                if isinstance(data, np.ndarray | jax.Array | ProjectionSource)
+                else data[:][:, row, :]
+            )
         if name == "after":
             row += first_output_row
         angles = None if geom is None else np.asarray(geom.angles)[ids]

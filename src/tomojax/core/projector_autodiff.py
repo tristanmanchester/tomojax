@@ -53,12 +53,11 @@ class FirstOrderProjector(HiPrim):
         """Apply the exact volume transpose of ``expand``."""
         raise NotImplementedError
 
-    def lin(
-        self, nzs_in: tuple[bool, ...], coeff: jax.Array, volume: jax.Array, *cache: jax.Array
-    ) -> tuple[jax.Array, Residuals]:
+    def lin(self, nzs_in: tuple[bool, ...], *primals: jax.Array) -> tuple[jax.Array, Residuals]:
         """Retain only the primal arrays required by active physical derivatives."""
         # Volume-only reverse mode must not retain the primal image or its cache.
-        return self(coeff, volume, *cache), (
+        coeff, volume, *_ = primals
+        return self(*primals), (
             coeff,
             volume if nzs_in[0] else None,
             () if nzs_in[1] else None,
@@ -70,11 +69,10 @@ class FirstOrderProjector(HiPrim):
         self,
         residuals: Residuals,
         cotangent: Tangent,
-        coeff_accum: object,
-        volume_accum: object,
-        *_cache_accum: object,
+        *accums: object,
     ) -> None:
         """Accumulate physical pullbacks, never differentiating derived caches."""
+        coeff_accum, volume_accum, *_ = accums
         coeff, volume, volume_active = residuals
         cotangent = instantiate_zeros(cotangent)
         if volume is not None and isinstance(coeff_accum, GradAccum):
@@ -82,10 +80,9 @@ class FirstOrderProjector(HiPrim):
         if volume_active is not None and isinstance(volume_accum, GradAccum):
             volume_accum.accum(self.adjoint(coeff, cotangent))
 
-    def linearized(
-        self, residuals: Residuals, dcoeff: Tangent, dvolume: Tangent, *_dcache: Tangent
-    ) -> jax.Array:
+    def linearized(self, residuals: Residuals, *tangents: Tangent) -> jax.Array:
         """Bind a linear tangent operator without allocating inactive zero images."""
+        dcoeff, dvolume, *_ = tangents
         coeff, volume, _ = residuals
         has_dcoeff, has_dvolume = not isinstance(dcoeff, Zero), not isinstance(dvolume, Zero)
         assert volume is not None or not has_dcoeff
@@ -111,16 +108,15 @@ class FirstOrderProjector(HiPrim):
 
     def transpose(
         self,
-        cotangent: Tangent,
-        coeff: jax.Array | GradAccum,
-        volume_accum: object,
-        *_cache_accum: object,
+        out_ct: Tangent,
+        *maybe_accums: jax.Array | GradAccum,
     ) -> None:
         """Transpose only the projector's linear volume input."""
+        coeff, volume_accum, *_ = maybe_accums
         if isinstance(coeff, GradAccum):
             raise ValueError("Projection is linear only in volume; use jax.vjp for poses")
         if isinstance(volume_accum, GradAccum):
-            volume_accum.accum(self.adjoint(coeff, instantiate_zeros(cotangent)))
+            volume_accum.accum(self.adjoint(coeff, instantiate_zeros(out_ct)))
 
     def batch_dim_rule(self, _axis_data: object, in_dims: tuple[int | None, ...]) -> int | None:
         """Put mapped results on the leading axis, leaving unmapped calls alone."""
@@ -145,9 +141,8 @@ class _ProjectorTangent(HiPrim):
         self.params = {"projector": projector, "has_dcoeff": has_dcoeff, "has_dvolume": has_dvolume}
         super().__init__()
 
-    def expand(
-        self, coeff: jax.Array, volume: jax.Array, dcoeff: jax.Array, dvolume: jax.Array
-    ) -> jax.Array:
+    def expand(self, *operands: jax.Array) -> jax.Array:
+        coeff, volume, dcoeff, dvolume = operands
         if self.has_dcoeff:
             return self.projector.coefficient_jvp(
                 coeff, volume, dcoeff, dvolume if self.has_dvolume else None
@@ -158,17 +153,15 @@ class _ProjectorTangent(HiPrim):
 
     def transpose(
         self,
-        cotangent: Tangent,
-        coeff: jax.Array | GradAccum,
-        volume: jax.Array | GradAccum,
-        dcoeff_accum: object,
-        dvolume_accum: object,
+        out_ct: Tangent,
+        *maybe_accums: jax.Array | GradAccum,
     ) -> None:
+        coeff, volume, dcoeff_accum, dvolume_accum = maybe_accums
         if isinstance(coeff, GradAccum) or isinstance(volume, GradAccum):
             raise NotImplementedError("Projector derivatives support first-order AD only")
         self.projector.vjp_bwd(
             (coeff, volume if self.has_dcoeff else None, () if self.has_dvolume else None),
-            cotangent,
+            out_ct,
             dcoeff_accum,
             dvolume_accum,
         )

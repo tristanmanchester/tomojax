@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -39,11 +39,11 @@ def view_indices(views: slice | Sequence[int] | np.ndarray, count: int) -> np.nd
     return chosen.astype(np.int64)
 
 
-def _shape_of(value: Any) -> tuple[int, ...]:
+def _shape_of(value: object) -> tuple[int, ...]:
     shape = getattr(value, "shape", None)
     if shape is None:
         try:
-            shape = np.shape(value)
+            shape = np.asarray(value).shape
         except Exception:
             shape = ()
     return tuple(int(s) for s in shape)

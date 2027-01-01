@@ -97,7 +97,7 @@ def test_another_scans_file_supplies_its_flats_and_darks(tmp_path: Path, suffix)
         frames[1], frames[3] = 21.0, 3.0  # the other scan's flat and dark
     expected = -np.log([(5 - 3) / (21 - 3), (9 - 3) / (21 - 3)])
     borrowed = tj.load_frames(tmp_path / "scan.nxs", flats=other, darks=other)
-    assert len(borrowed.flats) == len(borrowed.darks) == 1
+    assert len(required(borrowed.flats)) == len(required(borrowed.darks)) == 1
     np.testing.assert_allclose(
         np.asarray(borrowed.corrected().held().projections)[:, 0, 0], expected, rtol=1e-6
     )

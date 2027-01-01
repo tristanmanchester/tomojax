@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, get_args
+from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
@@ -32,10 +32,21 @@ from tomojax.progress import warn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from dataclasses import Field
+    from typing import ClassVar, Protocol
 
     from tomojax.geometry import ScanGeometry
     from tomojax.io import ProjectionDataset
     from tomojax.io.api import ViewOffsets
+
+    class Located(Protocol):
+        __dataclass_fields__: ClassVar[dict[str, Field[object]]]
+
+        @property
+        def geometry(self) -> ScanGeometry: ...
+        @property
+        def source(self) -> ProjectionDataset | None: ...
+
 
 LOG = logging.getLogger(__name__)
 
@@ -171,7 +182,7 @@ def _declared_geometry(
     assert detector is not None
     if declared.detector_center is not None:
         detector = replace(detector, center=declared.detector_center)
-    angles = cast("Sequence[float]", record.angles)
+    angles = record.angles
     resolved_grid = _declared_grid(declared, detector, grid or record.grid)
     if declared.kind == "parallel":
         geom: ScanGeometry = ParallelGeometry(
@@ -219,7 +230,7 @@ def _updated_geometry_metadata(
     declared: DeclaredGeometry | None,
     detector: Detector | None,
     pixel_size: float | tuple[float, float] | None,
-) -> tuple[Detector | None, dict[str, Any]]:
+) -> tuple[Detector | None, dict[str, object]]:
     """Update detector and provenance flags from explicit caller overrides."""
     declares_geom = declared is not None and declared.kind is not None
     original, meta = record.detector_sampling(
@@ -227,7 +238,8 @@ def _updated_geometry_metadata(
     )
     if pixel_size is not None:  # the shape from the frames, the center from the file or the middle
         du, dv = np.broadcast_to(np.asarray(pixel_size, np.float64), (2,)).tolist()
-        _, nv, nu = cast("np.ndarray", record.projections).shape  # frames: always present
+        assert record.projections is not None
+        _, nv, nu = record.projections.shape  # frames: always present
         center = (0.0, 0.0) if record.detector is None else record.detector.center
         detector = Detector(nu, nv, du, dv, center)
     sampling = geometry.detector if geometry is not None else detector
@@ -334,18 +346,6 @@ def frame_geometry(
     if record.grid is not None and sampling_changed:
         resolved = frame_output_grid(resolved, record)
     return record, resolved
-
-
-class Located(Protocol):
-    """A scan or frames: a geometry and the record it came from."""
-
-    __dataclass_fields__: ClassVar[dict[str, Any]]
-
-    @property
-    def geometry(self) -> ScanGeometry: ...
-
-    @property
-    def source(self) -> ProjectionDataset | None: ...
 
 
 def center_of(

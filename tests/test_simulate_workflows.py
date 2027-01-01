@@ -7,7 +7,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from tests._checks import required
+from tests._checks import mapping, required
+from tomojax.corrections import RejectViews
 from tomojax.datasets import (
     SimConfig,
     SimulationArtifacts,
@@ -132,7 +133,7 @@ def test_workflow_simulate_preserves_placement_unpacks_and_saves_directly(tmp_pa
     assert isinstance(scan.geometry, tj.LaminographyGeometry)
     assert scan.geometry.tilt == 25.0
     assert scan.source is not None
-    sim_info = scan.source.geometry_metadata["simulation_info"]
+    sim_info = mapping(scan.source.geometry_metadata["simulation_info"])
     assert sim_info["phantom"] == "sphere" and sim_info["seed"] == 9
     expected = np.asarray(tj.project(scan.geometry, phantom))
     np.testing.assert_allclose(np.asarray(scan.projections), expected, rtol=1e-5, atol=1e-5)
@@ -233,7 +234,7 @@ def test_selected_views_keep_their_own_true_poses(tmp_path):
     # Rejecting view 4 then keeping four of the rest leaves the original views 1, 9, 13, 18.
     projections = np.array(sim.scan.projections)
     projections[4] = np.nan
-    rejected = replace(sim.scan, projections=projections).corrected(tj.corrections.RejectViews())
+    rejected = replace(sim.scan, projections=projections).corrected(RejectViews())
     assert rejected.projections.shape[0] == 19
     kept = [1, 9, 13, 18]
     selected = tj.Simulation(rejected.selected([1, 8, 12, 17]), sim.phantom)

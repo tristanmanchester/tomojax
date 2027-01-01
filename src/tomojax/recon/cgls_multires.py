@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
     from tomojax.geometry import Detector, Geometry, Grid
 
+    from .types import MultiresLevel, MultiresReport
+
 
 def _projection_data(projections: jnp.ndarray | np.ndarray) -> jnp.ndarray | np.ndarray:
     # Preserve host storage (including strided memmaps) so each level can choose
@@ -70,7 +72,7 @@ def cgls_multires(
     init_x: jnp.ndarray | None = None,
     config: CGLSConfig | None = None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, MultiresReport]:
     """Initialize CGLS on coarser grids, then refine against every measured ray.
 
     ``factors`` must decrease strictly to 1. Each level gets its explicit
@@ -156,7 +158,7 @@ def cgls_multires(
         )
         if not all(bool(jnp.all(jnp.isfinite(v))) for v in det_grid):
             raise ValueError("cgls_multires: detector coordinates must be finite")
-    levels: list[dict[str, object]] = []
+    levels: list[MultiresLevel] = []
     info = None
     total = 0
     for factor, budget in zip(factors, budgets, strict=True):

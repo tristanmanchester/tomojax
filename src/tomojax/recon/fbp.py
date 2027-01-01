@@ -49,6 +49,7 @@ from ._fbp_filter import (
 )
 from ._fbp_weights import fbp_weights
 from ._host_arrays import ProjectionRows
+from .types import Backend
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -230,7 +231,7 @@ def _run_fbp_streamed(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     z_mode: str,
     separable: bool,
@@ -283,7 +284,7 @@ def _backproject_into(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     z_mode: str,
 ) -> jnp.ndarray:
     """Add filtered views to ``accum``; the CUDA kernel adds in place."""
@@ -311,7 +312,7 @@ def _fbp_accumulate_batch(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     separable: bool,
     z_mode: str,
 ) -> jnp.ndarray:
@@ -346,7 +347,7 @@ def _fbp_from_resident(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     separable: bool,
     z_mode: str,
@@ -386,7 +387,7 @@ def fbp_from_host(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     separable: bool,
     z_mode: str = "general",
@@ -464,7 +465,7 @@ def _host_batches(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     separable: bool,
     z_mode: str,
@@ -626,7 +627,7 @@ class _Plan:
     filter: RowFilter
     grid: Grid
     detector: Detector  # the filter's, padded
-    backend: str
+    backend: Backend
     batch: int
     z_mode: str
     check_finite: bool = False
@@ -706,7 +707,7 @@ def _plan(
     projections: jnp.ndarray | np.ndarray | ProjectionSource,
     cfg: FBPConfig,
     *,
-    backend: str,
+    backend: Backend,
     rectangular_full_turn: bool,
 ) -> _Plan:
     """The weights, filter and backprojector for :func:`fbp` of a parallel-beam scan."""

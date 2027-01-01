@@ -5,7 +5,12 @@ Provides jit-agnostic helpers for geometry composition and conversions.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+    import jax
 
 import numpy as np
 
@@ -37,19 +42,19 @@ def invert(T: np.ndarray) -> np.ndarray:
     return Ti
 
 
-def rot_x(angle: Any, *, xp: Any = np) -> Any:
+def rot_x(angle: float | np.floating | jax.Array, *, xp: ModuleType = np) -> np.ndarray | jax.Array:
     """Right-handed rotation about x as a float32 3x3 matrix in array namespace ``xp``."""
     c, s = xp.cos(angle), xp.sin(angle)
     return xp.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]], dtype=xp.float32)
 
 
-def rot_y(angle: Any, *, xp: Any = np) -> Any:
+def rot_y(angle: float | np.floating | jax.Array, *, xp: ModuleType = np) -> np.ndarray | jax.Array:
     """Right-handed rotation about y as a float32 3x3 matrix in array namespace ``xp``."""
     c, s = xp.cos(angle), xp.sin(angle)
     return xp.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=xp.float32)
 
 
-def rot_z(angle: Any, *, xp: Any = np) -> Any:
+def rot_z(angle: float | np.floating | jax.Array, *, xp: ModuleType = np) -> np.ndarray | jax.Array:
     """Right-handed rotation about z as a float32 3x3 matrix in array namespace ``xp``."""
     c, s = xp.cos(angle), xp.sin(angle)
     return xp.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=xp.float32)

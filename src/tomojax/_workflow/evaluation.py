@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 import gc
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 import numpy as np
 
@@ -31,6 +31,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from typing import Literal
 
+    from typing_extensions import TypeIs
+
+    from tomojax._parameters import AlignMethod, Filter, Fit, Method, RegionName
+    from tomojax._typed_arrays import Device
+    from tomojax._workflow.region import RegionEstimate
+    from tomojax.alignment import AlignConfig
     from tomojax.corrections import Step
     from tomojax.recon.api import MethodConfig
 
@@ -50,8 +56,37 @@ if TYPE_CHECKING:
     type SplitSettings = _AngularSplit | _InterleavedSplit
 
 
-# msgspec and the worker's argument resolver produce dynamic keyword dictionaries.
-type WireValue = Any
+class AlignmentOptions(TypedDict):
+    """Decoded worker options for fitting a training scan."""
+
+    fit: Fit | tuple[Fit, ...] | None
+    grid: tj.Grid | None
+    region: RegionName | RegionEstimate | None
+    method: AlignMethod | None
+    motion: Literal["independent", "smooth"] | None
+    iterations: int | None
+    image_iterations: int | None
+    tolerance: float | None
+    interpolation: Literal["linear", "cubic"] | None
+    resolution: int | None
+    config: AlignConfig | None
+
+
+class ReconstructionOptions(TypedDict):
+    """Decoded worker reconstruction options shared by planning and fitting."""
+
+    method: Method
+    grid: tj.Grid | None
+    region: RegionName | RegionEstimate | None
+    config: MethodConfig | None
+    filter: Filter | None
+    iterations: int | None
+    tv_weight: float | None
+    nonnegative: bool | None
+    warm_start: bool | None
+    seed: int | None
+    devices: tuple[Device, ...] | None
+    metadata_only: NotRequired[bool]
 
 
 @dataclass
@@ -224,7 +259,14 @@ def partitions(
     return split, train_part, test_part
 
 
-def local_motion(settings: dict[str, WireValue]) -> bool:
+def alignment_options(
+    options: AlignmentOptions | ReconstructionOptions,
+) -> TypeIs[AlignmentOptions]:
+    """The alignment record always carries fit, including its default None."""
+    return "fit" in options
+
+
+def local_motion(settings: AlignmentOptions) -> bool:
     """Only global and smooth fits define poses for unseen views."""
     fit = method_fit(settings["method"], settings["fit"])
     local = bool({"rotations", "translations"}.intersection(fit))
@@ -245,14 +287,13 @@ def local_motion(settings: dict[str, WireValue]) -> bool:
 def fit_candidate(
     train: Partition,
     test: Partition,
-    kind: str | int | None,
-    settings: dict[str, WireValue],
-    reference: Callable[[], dict[str, WireValue]],
+    settings: AlignmentOptions | ReconstructionOptions,
+    reference: Callable[[], ReconstructionOptions],
 ) -> tuple[tj.Reconstruction, tj.Scan, MethodConfig, dict[str, object]]:
     held = test.scan
     diagnostic = {}
     scan = train.scan
-    if kind == "align":
+    if alignment_options(settings):
         local = local_motion(settings)
         if scan.view_positions is None:
             raise ValueError(
@@ -331,10 +372,9 @@ def prediction_score(
 
 def score_candidate(
     domain: tuple[Split, Partition, Partition],
-    kind: str | int | None,
-    settings: dict[str, WireValue],
+    settings: AlignmentOptions | ReconstructionOptions,
     description: dict[str, object],
-    reference: Callable[[], dict[str, WireValue]],
+    reference: Callable[[], ReconstructionOptions],
 ) -> dict[str, object]:
     """Fit and score one candidate, releasing its volume before the next one starts.
 
@@ -342,7 +382,7 @@ def score_candidate(
     reference cycles would otherwise hold until an arbitrary later collection.
     """
     split, train, test = domain
-    recon, held, config, diagnostics = fit_candidate(train, test, kind, settings, reference)
+    recon, held, config, diagnostics = fit_candidate(train, test, settings, reference)
     score = prediction_score(split, test, held, recon, config)
     del recon, held
     gc.collect()

@@ -2,7 +2,7 @@
 
 from importlib import import_module
 from types import ModuleType
-from typing import Any, Literal, cast, get_args
+from typing import Literal, get_args
 
 from tomojax.errors import InvalidParameter
 
@@ -38,9 +38,9 @@ def normalize_filter(name: str | None) -> Filter:
     """Normalize filter names and preserve the default ramp fallback."""
     normalized = str(name or "").strip().lower()
     normalized = normalized or "ramp"
-    if normalized not in get_args(Filter.__value__):
+    if normalized not in ("ramp", "hann", "shepp-logan"):
         raise InvalidParameter("filter", f"Unknown filter {name}")
-    return cast("Filter", normalized)
+    return normalized
 
 
 def flat_weighting(value: str) -> FlatWeighting:
@@ -57,7 +57,9 @@ def geometry_name(value: str) -> GeometryName:
     raise InvalidParameter("geometry", f"geometry is parallel, lamino or cone, not {value!r}")
 
 
-def method_fit(method: str | None, fit: str | tuple[str, ...] | None) -> tuple[str, ...]:
+def method_fit[T: str](
+    method: AlignMethod | None, fit: T | tuple[T, ...] | None
+) -> tuple[T | Fit, ...]:
     """The fit selection as a tuple of names; None selects the method's own fit.
 
     Direct and opposite-view methods fit the center alone. The joint fit estimates
@@ -89,7 +91,7 @@ class AnnotationModule(ModuleType):
     ``AnnotationModule("tomojax").corrections.Step`` resolves.
     """
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> object:
         module = import_module(self.__name__)
         if hasattr(module, name):
             return getattr(module, name)

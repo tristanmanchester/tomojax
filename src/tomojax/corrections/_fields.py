@@ -23,10 +23,10 @@ if TYPE_CHECKING:
 
     import jax
 
-    from tomojax._data import FrameStack
+    from tomojax._typed_arrays import FrameReader
 
 
-type CalibrationFrames = np.ndarray | jax.Array | FrameStack
+type CalibrationFrames = np.ndarray | jax.Array | FrameReader
 
 LOG = logging.getLogger(__name__)
 

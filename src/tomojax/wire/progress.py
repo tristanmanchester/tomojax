@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Literal, get_args
 
 import msgspec
 
@@ -98,13 +98,29 @@ type Scalar = str | int | float | bool | None
 INFO_BYTES = 65536
 
 
-JsonObject = dict[str, Any]
+# msgspec needs a nonempty schema for object. All JSON values are valid here.
+JSON_VALUE_SCHEMA = {"type": ["object", "array", "string", "number", "boolean", "null"]}
+JsonField = Annotated[object, msgspec.Meta(extra_json_schema=JSON_VALUE_SCHEMA)]
+JsonObject = dict[str, JsonField]
+
+
+def canonicalize_json_fields(schema: object) -> None:
+    """Keep unconstrained values as {} and omit redundant additionalProperties."""
+    if isinstance(schema, list):
+        for item in schema:
+            canonicalize_json_fields(item)
+    elif isinstance(schema, dict):
+        if schema == JSON_VALUE_SCHEMA:
+            schema.clear()
+        for value in schema.values():
+            canonicalize_json_fields(value)
+        if schema.get("additionalProperties") == {}:
+            del schema["additionalProperties"]
 
 
 class Info(Record):
     """Bounded JSON summary, with bulk members referenced separately by JSON Pointer."""
 
-    # msgspec uses Any for an unconstrained JSON value in both decoding and schema generation.
     summary: JsonObject
     arrays: dict[str, Array]
 

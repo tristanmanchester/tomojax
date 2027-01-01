@@ -20,7 +20,10 @@ from tomojax.recon._cone_slabs import window_coefficients
 from tomojax.recon._projection import resolve_geometry_projector
 
 if TYPE_CHECKING:
+    from tomojax._parameters import ProjectorBackend
     from tomojax.geometry import Detector, Grid, ScanGeometry
+
+    from .types import Interpolation
 
 _SLAB_BYTES = 32 << 20
 
@@ -33,8 +36,8 @@ def add_slab(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
-    interpolation: str,
+    backend: ProjectorBackend,
+    interpolation: Interpolation,
     cone: bool,
 ) -> jax.Array:
     coefficients = jnp.asarray(coefficients)
@@ -46,7 +49,12 @@ def add_slab(
 
 
 def host_prediction(
-    geometry: ScanGeometry, volume: np.ndarray, grid: Grid, *, backend: str, interpolation: str
+    geometry: ScanGeometry,
+    volume: np.ndarray,
+    grid: Grid,
+    *,
+    backend: ProjectorBackend,
+    interpolation: Interpolation,
 ) -> jax.Array:
     detector = geometry.detector
     lattice = detector_grid_from_geometry_inputs(detector, geometry)

@@ -6,7 +6,7 @@ import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from tomojax.io._inspection_types import (
+    from tomojax.io.inspection_types import (
         AlignmentReport,
         AnglesReport,
         DetectorMetadataReport,

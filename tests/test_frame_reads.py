@@ -21,6 +21,14 @@ class Delegating:
     def __init__(self, inner: Any) -> None:
         self._inner = inner
 
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self._inner.shape
+
+    @property
+    def dtype(self) -> np.dtype:
+        return self._inner.dtype
+
     def __getattr__(self, name: str) -> object:
         return getattr(self._inner, name)
 

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 import math
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol
 
 import h5py
 import numpy as np
@@ -35,7 +35,8 @@ from tomojax._typed_arrays import (
 from tomojax.core.registration import projection_values
 from tomojax.io._acquisition import read_acquisition
 from tomojax.io._datasets import ProjectionDataset
-from tomojax.io._inspection_types import (
+from tomojax.io.inspection_memory import memory_estimates
+from tomojax.io.inspection_types import (
     AlignmentReport,
     AnglesReport,
     DetectorMetadataReport,
@@ -48,7 +49,6 @@ from tomojax.io._inspection_types import (
     ProjectionStatsReport,
     WorkingSetEstimate,
 )
-from tomojax.io.inspection_memory import memory_estimates
 from tomojax.io.projection_layout import saved_projection_layout
 
 type PathLike = str | Path
@@ -68,7 +68,7 @@ class _ProjectionStack(Protocol):
     def ndim(self) -> int: ...
 
     @property
-    def dtype(self) -> np.dtype[Any]: ...
+    def dtype(self) -> np.dtype[np.generic]: ...
 
     def __getitem__(self, key: int | slice, /) -> object: ...
 
@@ -318,12 +318,8 @@ def recorded_corrections(saved: object) -> list[str]:
         return []
     from tomojax.corrections import Correction
 
-    entries = cast("list[object]", saved)
-    return [
-        str(Correction.from_dict(object_mapping(cast("object", c))))
-        for c in entries
-        if isinstance(c, dict)
-    ]
+    entries = saved
+    return [str(Correction.from_dict(object_mapping(c))) for c in entries if isinstance(c, dict)]
 
 
 def alignment_fields(
@@ -410,6 +406,9 @@ def _record_report(
     angles = record.angles
     detector = record.detector
     acquisition = record.geometry_metadata.get("acquisition", {})
+    assert isinstance(acquisition, dict)
+    method = record.geometry_metadata.get("reconstruction_method")
+    info = record.geometry_metadata.get("reconstruction_info", {})
     has_geometry = acquisition.get("geometry_status") != "not_recorded"
     key_path = acquisition.get("image_key_path")
     key_counts = acquisition.get("image_key_counts", {})
@@ -463,8 +462,8 @@ def _record_report(
             "found": True,
             "shape": list(record.volume.shape),
             "axes": "zyx",
-            "method": record.geometry_metadata.get("reconstruction_method"),
-            "reconstruction_info": record.geometry_metadata.get("reconstruction_info", {}),
+            "method": method if isinstance(method, str) else None,
+            "reconstruction_info": info if isinstance(info, dict) else {},
         },
         "memory_estimates": memory_estimates(grid_shape, projection),
     }

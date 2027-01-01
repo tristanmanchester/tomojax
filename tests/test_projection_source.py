@@ -20,11 +20,18 @@ class LoggedFrames:
     first: int = 0
 
     @property
+    def dtype(self):
+        return self.data.dtype
+
+    @property
     def shape(self):
         return self.data.shape
 
     def window(self, rows, cols):
         return LoggedFrames(data=self.data[:, rows, cols], requests=self.requests, first=rows.start)
+
+    def __len__(self) -> int:
+        return self.shape[0]
 
     def __getitem__(self, views):
         indices = np.arange(len(self.data))[views]

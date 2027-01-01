@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
     from tomojax.geometry import Detector, Grid
 
+    from .types import Backend, Interpolation
+
 
 class ViewBatches:
     """Fixed-size view batches over one pose stack, with matched batch operators."""
@@ -31,10 +33,10 @@ class ViewBatches:
         grid: Grid,
         detector: Detector,
         det_grid: tuple[jax.Array, jax.Array] | None,
-        backend: str,
+        backend: Backend,
         batch_size: int,
         model: Model,
-        interpolation: str,
+        interpolation: Interpolation,
         *,
         absolute_weights: bool,
     ) -> None:

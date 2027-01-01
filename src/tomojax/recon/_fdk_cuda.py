@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from functools import cache, partial
 from threading import Lock
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import jax
 from jax.experimental.buffer_callback import buffer_callback
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     import cupy as cp
     from cupy.cuda.texture import CUDAarray, TextureObject
 
+    from tomojax.core.cuda_types import CallbackBuffer, CallbackContext, CuPyValue
     from tomojax.core.geometry.base import Detector, Grid
 
 _RUN = 8
@@ -160,7 +161,7 @@ extern "C" __global__ void fdk_backproject(
 
 
 @cache
-def _module() -> Any:
+def _module() -> cp.RawModule:
     import cupy as cp
 
     return cp.RawModule(code=_SOURCE)
@@ -169,7 +170,7 @@ def _module() -> Any:
 # Keep resources until their stream event completes, then free them on that
 # GPU's next launch. A stream host callback must not own the last reference:
 # CUDA resource destructors are forbidden on the callback thread.
-_RETIRED: dict[int, list[tuple[Any, ...]]] = {}
+_RETIRED: dict[int, list[tuple[cp.cuda.Event, TextureObject, CUDAarray, CuPyValue]]] = {}
 _RETIRED_LOCK = Lock()
 _ARRAY_LAYERED = 1  # cudaArrayLayered
 
@@ -197,7 +198,9 @@ def _layers(half: cp.ndarray, stream: cp.cuda.Stream) -> tuple[TextureObject, CU
     return texture.TextureObject(resource, sampling), array
 
 
-def _filter_into(stream: Any, images: Any, rows: Any, operator: Any, *, add: bool) -> None:
+def _filter_into(
+    stream: cp.cuda.Stream, images: CuPyValue, rows: CuPyValue, operator: CuPyValue, *, add: bool
+) -> None:
     """``images[k] = operator.T @ rows[k].T``: filtered rows as ``(view, u, v)`` images.
 
     cuBLAS, called directly: XLA would autotune the product for seconds on first use.
@@ -219,7 +222,7 @@ def _filter_into(stream: Any, images: Any, rows: Any, operator: Any, *, add: boo
     )  # fmt: skip
 
 
-def _to_half(images: Any, half: Any) -> Any:
+def _to_half(images: CuPyValue, half: CuPyValue) -> CuPyValue:
     """Convert ``(view, u, v)`` images into ``half``'s texture layout; returns their peak."""
     import cupy as cp
 
@@ -233,7 +236,13 @@ def _to_half(images: Any, half: Any) -> Any:
     return peak
 
 
-def _launch(context: Any, out: Any, *buffers: Any, grid: Grid, scale: float) -> None:
+def _launch(
+    context: CallbackContext,
+    out: tuple[CallbackBuffer, ...],
+    *buffers: CallbackBuffer,
+    grid: Grid,
+    scale: float,
+) -> None:
     import cupy as cp
 
     with xla_stream(context, out[0]) as stream:

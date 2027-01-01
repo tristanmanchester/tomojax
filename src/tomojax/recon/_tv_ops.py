@@ -93,7 +93,7 @@ def div3(
 
 
 def validate_regularizer(
-    regularizer: str,
+    regularizer: Regularizer,
     huber_delta: float,
     *,
     context: str,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from functools import partial
 import math
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -31,15 +31,26 @@ from tomojax.geometry import stack_view_poses
 from tomojax.progress import warn
 
 if TYPE_CHECKING:
-    import jax
+    from typing import Literal, Unpack
 
-    from tomojax._parameters import Fit, RegionName
+    import jax
+    from typing_extensions import TypedDict
+
+    from tomojax._parameters import AlignMethod, Fit, RegionName
     from tomojax._scan.model import Alignment, Scan
     from tomojax._workflow.field_of_view import Cylinder
     from tomojax._workflow.region import RegionEstimate
     from tomojax.alignment import AlignConfig
-    from tomojax.alignment._integration import FitRecord, FitSchedule, FitSupport
+    from tomojax.alignment._integration import AlignmentReport, FitRecord, FitSchedule, FitSupport
     from tomojax.geometry import Grid, ScanGeometry
+
+    class _AlignmentSettings(TypedDict, total=False, closed=True):
+        motion: Literal["independent", "smooth"] | None
+        iterations: int | None
+        image_iterations: int | None
+        tolerance: float | None
+        interpolation: Literal["linear", "cubic"] | None
+        resolution: int | None
 
 
 def retained_views(scan: Scan, ranges: tuple[tuple[int, int], ...]) -> np.ndarray | None:
@@ -194,7 +205,7 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
     if support is not None and "translations" in plan.fit:
         reference = support.reference
         if len(reference.shears):
-            cast("list[str]", record["report"]["advisories"]).append(
+            record["report"]["advisories"].append(
                 "Layer depth and a periodic detector shift can explain the same projections. "
                 "The fit uses motion at other angular frequencies as its shift reference."
             )
@@ -221,7 +232,7 @@ def align_poses(scan: Scan, plan: JointSelection) -> Reconstruction:
     )
 
 
-def _warn_about_views(report: dict) -> None:
+def _warn_about_views(report: AlignmentReport) -> None:
     """Name the views a user should look at before trusting the corrections."""
     isolated, unusual = report["isolated_views"], report["unusual_views"]
     parts = [text.rstrip(".") for text in report["advisories"]]
@@ -251,7 +262,7 @@ class JointSelection:
     grid: Grid | None
     config: AlignConfig
     cylinder: Cylinder | None
-    info: dict[str, Any]
+    info: dict[str, object]
     schedule: FitSchedule
     frames: np.ndarray | None
     kept: np.ndarray | None
@@ -311,13 +322,13 @@ def _survey_geometry(scan: Scan, kept: np.ndarray | None) -> bool:
 def resolve_alignment(
     scan: Scan,
     *,
-    fit: str | tuple[str, ...] | None = None,
-    method: str | None = None,
+    fit: Fit | tuple[Fit, ...] | None = None,
+    method: AlignMethod | None = None,
     grid: Grid | None = None,
     region: RegionName | RegionEstimate | None = None,
     config: AlignConfig | None = None,
     shape: tuple[int, int, int] | None = None,
-    **settings: Any,
+    **settings: Unpack[_AlignmentSettings],
 ) -> JointSelection | CenterSelection:
     """Resolve the method-specific work without sampling projections.
 

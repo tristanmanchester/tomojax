@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from math import ceil, floor
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import msgspec
 import numpy as np
@@ -141,7 +141,7 @@ def shape_mask(
     return np.broadcast_to(mask, [w.stop - w.start for w in window]).copy(), window
 
 
-def seed_statistics(recipe: op.Seeded, data: Any, seeds: np.ndarray) -> dict[str, float]:
+def seed_statistics(recipe: op.Seeded, data: ex.Readable, seeds: np.ndarray) -> dict[str, float]:
     """The level at the seeds and, for a tolerance in noise units, the local noise."""
     shape = data.shape
     near = clipped(seeds.min(0) - 8, seeds.max(0) + 8, shape)
@@ -167,7 +167,11 @@ def seed_statistics(recipe: op.Seeded, data: Any, seeds: np.ndarray) -> dict[str
 
 
 def grow(
-    recipe: op.Seeded, data: Any, seeds: np.ndarray, found: dict[str, float], window: Window
+    recipe: op.Seeded,
+    data: ex.Readable,
+    seeds: np.ndarray,
+    found: dict[str, float],
+    window: Window,
 ) -> np.ndarray:
     """The seeds' connected component of in-band voxels within one window."""
     values = read(data, window)
@@ -185,12 +189,12 @@ def grow(
         del nearest
     for s in local:
         inside[tuple(s)] = True
-    labels = cast("tuple[np.ndarray, int]", ndimage.label(inside))[0]
+    labels = ndimage.label(inside)[0]
     kept = np.unique([labels[tuple(s)] for s in local])
     return np.isin(labels, kept)
 
 
-def seeded(recipe: op.Seeded, data: Any) -> tuple[np.ndarray, Window, dict[str, float]]:
+def seeded(recipe: op.Seeded, data: ex.Readable) -> tuple[np.ndarray, Window, dict[str, float]]:
     """Grow the region in a window that doubles until the region stops at its faces."""
     shape = data.shape
     seeds = np.asarray(recipe.seeds, dtype=float)
@@ -243,7 +247,7 @@ def mask_metadata(registration: Array, storage: Storage) -> Array:
     )
 
 
-def feature_handle(feature: ex.Feature, data: Any | None) -> ex.NewHandle:
+def feature_handle(feature: ex.Feature, data: ex.Readable | None) -> ex.NewHandle:
     """Publish a feature with its mask member and a summary of ``data`` inside it."""
     if len(feature.box) != len(feature.shape) or feature.inside.shape != tuple(
         b.stop - b.start for b in feature.box

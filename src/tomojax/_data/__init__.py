@@ -9,7 +9,7 @@ from tomojax._data._format2 import (
     registered_members,
     saved_volume_grid,
 )
-from tomojax._data._frame_stack import FrameStack
+from tomojax._data._frame_stack import FramePixels, FrameStack
 from tomojax._data._io_acquisition import (
     ROTATION_ANGLE_PATHS,
     angle_scale_degrees,
@@ -37,13 +37,19 @@ from tomojax._data._io_nxtomo import (
     validate_nxtomo,
     volume_entry,
 )
-from tomojax._data._io_types import LoadedNXTomo, NXTomoMetadata
+from tomojax._data._io_types import LoadedNXTomo, NXTomoMetadata, copied_object
 from tomojax._data._record import array_record, feature_record, metadata_record, provenance
-from tomojax._data.geometry_meta import LoadedGeometryMeta, build_geometry_from_meta, views_of
+from tomojax._data.geometry_meta import (
+    LoadedGeometryMeta,
+    build_geometry_from_meta,
+    loaded_geometry,
+    views_of,
+)
 
 __all__ = [
     "NXTOMO_FRAME_PATHS",
     "ROTATION_ANGLE_PATHS",
+    "FramePixels",
     "FrameStack",
     "Hdf5Frames",
     "LoadedGeometryMeta",
@@ -56,9 +62,11 @@ __all__ = [
     "build_geometry_from_meta",
     "calibration_issues",
     "child_dataset",
+    "copied_object",
     "feature_record",
     "hdf5_text",
     "load_nxtomo",
+    "loaded_geometry",
     "locate_frames",
     "metadata_record",
     "native_file",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cache
 import math
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, overload
 
 import numpy as np
 
@@ -15,6 +15,7 @@ from .geometry.base import Detector, Grid, grid_volume_origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from types import ModuleType
 
     import jax.numpy as jnp
     from numpy.typing import NDArray
@@ -101,7 +102,15 @@ def scale_detector(det: Detector, factor: int) -> Detector:
     )
 
 
-def bin_projections[Array: jnp.ndarray | np.ndarray](proj: Array, factor: int) -> Array:
+@overload
+def bin_projections(proj: np.ndarray, factor: int) -> np.ndarray: ...
+
+
+@overload
+def bin_projections(proj: jnp.ndarray, factor: int) -> jnp.ndarray: ...
+
+
+def bin_projections(proj: np.ndarray | jnp.ndarray, factor: int) -> np.ndarray | jnp.ndarray:
     """Decimate projections to uniformly spaced measured rays, without padding.
 
     This is point sampling, not detector-area averaging or an antialias filter.
@@ -115,7 +124,7 @@ def bin_projections[Array: jnp.ndarray | np.ndarray](proj: Array, factor: int) -
         raise ValueError("bin_projections requires a nonempty (view, v, u) array")
     _, v0 = _decimated_axis(proj.shape[1], f)
     _, u0 = _decimated_axis(proj.shape[2], f)
-    return cast("Array", proj[:, v0::f, u0::f])
+    return proj[:, v0::f, u0::f]
 
 
 def bin_volume(vol: jnp.ndarray, factor: int) -> jnp.ndarray:
@@ -132,7 +141,7 @@ def bin_volume(vol: jnp.ndarray, factor: int) -> jnp.ndarray:
 
 
 def _linear_resize[Array: jnp.ndarray | np.ndarray](
-    vol: Array, shape: tuple[int, int, int], *, xp: Any
+    vol: Array, shape: tuple[int, int, int], *, xp: ModuleType
 ) -> Array:
     """Half-pixel linear interpolation without dense, mostly-zero weight matrices."""
     # Keep physical x, y, z interpolation order on a zyx array.
@@ -165,9 +174,21 @@ def _device_linear_resize() -> Callable[[jnp.ndarray, tuple[int, int, int]], jnp
     )
 
 
-def upsample_volume[Array: jnp.ndarray | np.ndarray](
-    vol: Array, factor: int, target_shape: tuple[int, int, int]
-) -> Array:
+@overload
+def upsample_volume(
+    vol: np.ndarray, factor: int, target_shape: tuple[int, int, int]
+) -> np.ndarray: ...
+
+
+@overload
+def upsample_volume(
+    vol: jnp.ndarray, factor: int, target_shape: tuple[int, int, int]
+) -> jnp.ndarray: ...
+
+
+def upsample_volume(
+    vol: np.ndarray | jnp.ndarray, factor: int, target_shape: tuple[int, int, int]
+) -> np.ndarray | jnp.ndarray:
     """Resize to zyx `target_shape`, retaining host/device storage for floating arrays."""
     _ = validate_scale_factor(factor)
     out_shape = tuple(int(s) for s in target_shape)
@@ -177,13 +198,13 @@ def upsample_volume[Array: jnp.ndarray | np.ndarray](
         return vol
     if vol.dtype in (np.float32, np.float64):
         if isinstance(vol, np.ndarray):
-            return cast("Array", _linear_resize(vol, out_shape, xp=np))
-        return cast("Array", _device_linear_resize()(vol, out_shape))
+            return _linear_resize(vol, out_shape, xp=np)
+        return _device_linear_resize()(vol, out_shape)
     import jax.image as jimage
 
     v = jimage.resize(vol, out_shape, method="linear", antialias=False)
     converted = v.astype(vol.dtype)
-    return cast("Array", np.asarray(converted) if isinstance(vol, np.ndarray) else converted)
+    return np.asarray(converted) if isinstance(vol, np.ndarray) else converted
 
 
 @dataclass(frozen=True)

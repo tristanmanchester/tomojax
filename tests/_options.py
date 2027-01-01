@@ -9,6 +9,7 @@ import jax
 import numpy as np
 
 import tomojax as tj
+from tomojax.geometry import ScanGeometry
 from tomojax.recon.api import MethodConfig
 
 
@@ -32,15 +33,22 @@ class Calibration(TypedDict, total=False):
     flat_exposure_times: float
 
 
-class LoadOptions(TypedDict, total=False):
+class _LoadFields(TypedDict, total=False):
     data_path: str | None
     angles_path: str | None
     image_key_path: str | None
     detector: tj.Detector
     angles: Sequence[float] | np.ndarray
-    geometry: tj.geometry.ScanGeometry | tj.DeclaredGeometry
     grid: tj.Grid
     pixel_size: float | tuple[float, float]
+
+
+class LoadOptions(_LoadFields, total=False):
+    geometry: ScanGeometry
+
+
+class DeclaredOptions(_LoadFields, total=False):
+    geometry: ScanGeometry | tj.DeclaredGeometry
 
 
 class GeometryOptions(LoadOptions, total=False):

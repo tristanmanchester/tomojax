@@ -625,7 +625,7 @@ class Slabs:
         start: int,
         stop: int,
         *,
-        info: dict[str, object] | None = None,
+        info: Mapping[str, object] | None = None,
         fingerprint: int | None = None,
     ) -> None:
         """Record planes ``[start, stop)`` as finished, then stop if SIGTERM arrived."""

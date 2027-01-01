@@ -14,11 +14,13 @@ import numpy as np
 from tomojax.errors import InvalidParameter
 
 if TYPE_CHECKING:
+    from tomojax._parameters import ReconMethod
+
     from .fista_tv import FISTAConfig
     from .spdhg_tv import SPDHGConfig
 
 
-def check_subset_count(method: str, subsets: int, views: int) -> None:
+def check_subset_count(method: ReconMethod, subsets: int, views: int) -> None:
     """Each ordered subset must receive at least one acquired view."""
     if subsets > views:
         message = f"{method}: subsets must not exceed the number of views ({views}), got {subsets}"

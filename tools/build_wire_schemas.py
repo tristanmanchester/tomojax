@@ -15,7 +15,7 @@ from tomojax.cli.envelope import Credit, ExecutorEvent, PixelWindow, Request, Re
 from tomojax.cli.operations import ExecutionInput
 from tomojax.cli.products import Output
 from tomojax.wire.arrays import Array, PoseColumn
-from tomojax.wire.progress import ProgressRecord
+from tomojax.wire.progress import ProgressRecord, canonicalize_json_fields
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / "docs" / "protocol"
@@ -68,6 +68,7 @@ def documents() -> dict[str, dict[str, Any]]:
         roots, defs = (
             _worker_components(types) if name == "worker" else msgspec.json.schema_components(types)
         )
+        canonicalize_json_fields(defs)
         # Separate schema_components calls can give unrelated records the same
         # short name. Only share a reference if the original definitions agree.
         for key, definition in defs.items():

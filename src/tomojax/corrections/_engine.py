@@ -16,7 +16,7 @@ from contextlib import closing
 from functools import cache, partial
 import logging
 import threading
-from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, Unpack
+from typing import TYPE_CHECKING, NamedTuple, NotRequired, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 
     from tomojax._typed_arrays import Device
     from tomojax.core.host_volume import HostOutputs
+    from tomojax.core.projections import ProjectionSource
 
 LOG = logging.getLogger(__name__)
 # Correction programs are compiled per detector shape and step; later runs reuse them.
@@ -315,7 +316,10 @@ class Corrected(NamedTuple):
 
 
 def correct_projections(
-    projections: Any, steps: Sequence[Step], *, views_per_batch: int | None = None
+    projections: np.ndarray | jax.Array | ProjectionSource,
+    steps: Sequence[Step],
+    *,
+    views_per_batch: int | None = None,
 ) -> Corrected:
     """Correct a line-integral stack and record the steps applied.
 
