@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import fields, replace
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, assert_never, cast
 
 from tomojax import recon
 from tomojax.core.projections import ProjectionSource
@@ -16,8 +16,6 @@ from tomojax.errors import InvalidParameter
 from tomojax.recon._fbp_storage import fdk_config
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     import jax.numpy as jnp
     import numpy as np
 
@@ -32,6 +30,9 @@ if TYPE_CHECKING:
     from tomojax.recon.mlem import MLEMConfig
     from tomojax.recon.sirt import SIRTConfig
     from tomojax.recon.spdhg_tv import SPDHGConfig
+
+    from ._fista_axial import PreparedFista
+    from .sirt import SIRTCall
 
 type MethodConfig = (
     recon.FBPConfig
@@ -466,14 +467,14 @@ def reconstruct_arrays(
     """
     from tomojax.core.validation import validate_projection_stack
 
-    cfg = method_config(method, config=config, warm_start=warm_start or None)
+    requested = method_config(method, config=config, warm_start=warm_start or None)
     _ = validate_projection_stack(
         projections,
         detector,
         geometry=geometry,
         context="warm_start projections" if warm_start else method,
     )
-    match cfg.method:
+    match requested.method:
         case "fbp" | "fourier":
             from tomojax.recon._direct_bands import direct_volume
 
@@ -482,20 +483,22 @@ def reconstruct_arrays(
                 grid,
                 detector,
                 projections,
-                cfg,
+                requested,
                 out,
                 planes=planes,
                 devices=devices,
             )
-    cfg = cast("CGLSConfig | FISTAConfig | SPDHGConfig | SIRTConfig | MLEMConfig", cfg)
+        case "cgls" | "fista" | "spdhg" | "sirt" | "mlem":
+            cfg = requested
+        case _:
+            assert_never(requested.method)
     from tomojax.core.host_volume import WorkArray
 
     assert not isinstance(out, WorkArray)
     from ._host_arrays import iterative_outputs
 
     out, selected_out = iterative_outputs(projections, geometry, grid, method, out, planes)
-    requested = cfg
-    solver = None
+    prepared = None
     section = slice(0, grid.nz)
     if cfg.method == "fista":
         from ._fista_axial import automatic_bands, prepare, uses_automatic_bands
@@ -526,7 +529,7 @@ def reconstruct_arrays(
                 solve=_solve_band,
             )
 
-        geometry, grid, detector, projections, cfg, solver, section = prepare(
+        geometry, grid, detector, projections, cfg, prepared, section = prepare(
             geometry, grid, detector, projections, cfg, planes
         )
     volume, record = _solve_band(
@@ -537,7 +540,7 @@ def reconstruct_arrays(
         cfg,
         warm_start=warm_start,
         out=out,
-        solver=solver,
+        prepared=prepared,
     )
     if planes is not None and (cfg.method != "fista" or "solved_planes" not in record):
         if cfg.method == "fista":
@@ -560,7 +563,7 @@ def _solve_band(
     *,
     warm_start: bool,
     out: np.ndarray | None,
-    solver: Callable[..., tuple[jnp.ndarray | np.ndarray, dict[str, object]]] | None,
+    prepared: PreparedFista | None,
     reported: slice | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
     """Read, correct the exterior and solve one iterative domain."""
@@ -595,6 +598,8 @@ def _solve_band(
                 background, share = outside_data(geometry, grid, detector, projections, cfg)
                 if background is not None and cfg.method != "mlem":
                     if reported is not None:
+                        import jax
+
                         with jax.enable_x64(True):
                             totals["outside_sum"] = float(
                                 background[:, reported].sum(dtype="float64")
@@ -615,13 +620,13 @@ def _solve_band(
             warm_data=warm_data,
             out=out,
             background=background,
-            solver=solver,
+            prepared=prepared,
         )
         return volume, {**record, **totals, "truncation": {**truncation, **treatment._asdict()}}
 
 
 def _iterative_result(
-    geometry: Geometry,
+    geometry: ScanGeometry,
     grid: Grid,
     detector: Detector,
     projections: jnp.ndarray | np.ndarray,
@@ -632,7 +637,7 @@ def _iterative_result(
     background: np.ndarray | jnp.ndarray | None = None,
     warm_data: np.ndarray | jnp.ndarray | None = None,
     out: np.ndarray | None = None,
-    solver: Callable[..., tuple[jnp.ndarray | np.ndarray, dict[str, object]]] | None = None,
+    prepared: PreparedFista | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
     """Plan independent axial slabs before allocating a full warm initializer."""
     match cfg.method:
@@ -655,12 +660,12 @@ def _iterative_result(
                 # A host broadcast view: each slab uploads only its own rows.
                 support = np.broadcast_to(np.asarray(support, bool), (grid.nz, grid.ny, grid.nx))
 
-            solver = summary = None
+            sirt_call = summary = None
             if algebraic.method == "sirt":
                 from tomojax.recon._discrepancy import sirt_slab_report
                 from tomojax.recon.sirt import SIRTCall
 
-                solver = SIRTCall().solve
+                sirt_call = SIRTCall()
                 if algebraic.iterations is None and algebraic.subsets == 1:
                     summary = sirt_slab_report
 
@@ -674,7 +679,7 @@ def _iterative_result(
                 return _iterative_incore(
                     local, local.grid, local.detector, data,
                     replace(algebraic, support=local_support), None,
-                    warm_start=warm_start, solver=solver,
+                    warm_start=warm_start, sirt_call=sirt_call,
                     background=None if background is None else background[:, section],
                     warm_data=None if warm_data is None else warm_data[:, section],
                 )  # fmt: skip
@@ -698,12 +703,12 @@ def _iterative_result(
         out=out,
         background=background,
         warm_data=warm_data,
-        solver=solver,
+        prepared=prepared,
     )
 
 
 def _iterative_incore(
-    geometry: Geometry,
+    geometry: ScanGeometry,
     grid: Grid,
     detector: Detector,
     projections: jnp.ndarray | np.ndarray,
@@ -713,7 +718,8 @@ def _iterative_incore(
     warm_start: bool,
     background: np.ndarray | jnp.ndarray | None = None,
     warm_data: np.ndarray | jnp.ndarray | None = None,
-    solver: Callable[..., tuple[jnp.ndarray | np.ndarray, dict[str, object]]] | None = None,
+    prepared: PreparedFista | None = None,
+    sirt_call: SIRTCall | None = None,
     out: np.ndarray | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
     """Initialize and dispatch an iterative solve with its method's data model."""
@@ -741,9 +747,36 @@ def _iterative_incore(
 
             start = jnp.maximum(start, float(lower))
     args = (geometry, grid, detector, projections)
-    solve = getattr(recon, cfg.method) if solver is None else solver
-    storage = {} if out is None else {"out": out}
-    volume, record = solve(*args, init_x=start, config=cfg, det_grid=det_grid, **storage)
+    match cfg.method:
+        case "cgls":
+            volume, record = recon.cgls(*args, init_x=start, config=cfg, det_grid=det_grid, out=out)
+        case "sirt":
+            solve = recon.sirt if sirt_call is None else sirt_call.solve
+            volume, record = solve(*args, init_x=start, config=cfg, det_grid=det_grid, out=out)
+        case "spdhg":
+            volume, record = recon.spdhg(*args, init_x=start, config=cfg, det_grid=det_grid)
+        case "fista":
+            from .fista_tv import calibrated_fista, fista_planes
+
+            if isinstance(prepared, range):
+                volume, record = fista_planes(
+                    *args, planes=prepared, init_x=start, config=cfg, det_grid=det_grid
+                )
+            elif prepared is not None:
+                volume, record = calibrated_fista(
+                    *args,
+                    metric=prepared.metric,
+                    init_x=start,
+                    config=cfg,
+                    det_grid=det_grid,
+                    out=out,
+                )
+            else:
+                volume, record = recon.fista(
+                    *args, init_x=start, config=cfg, det_grid=det_grid, out=out
+                )
+        case _:
+            assert_never(cfg.method)
     return volume, {"config": cfg, "warm_start": warm_start, **record}
 
 

@@ -24,8 +24,9 @@ real scans while `tj.load`, `tj.reconstruct` and `tj.align` just work.
 
 ## Checks
 
-- Start with `just fast-check`: Ruff, ty, import contracts and
-  `tests/test_architecture.py`, read-only and in parallel. `just surface-check`
+- Start with `just fast-check`. It runs Ruff, ty, import checks, architecture
+  tests, solver mutations, CPU shard tests and wire drift checks in parallel.
+  Use `just edit-check` for Ruff and ty between edits. `just surface-check`
   exercises the CLI, accelerator smoke checks and public surface tests.
 - Run `just formal-check` when changing Joseph interpolation, pose derivatives,
   detector bounds or clipping, `floor_split`, cone axis/footprint pruning, cone

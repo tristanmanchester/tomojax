@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 import operator
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -47,9 +47,10 @@ from tomojax.recon._volume_storage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from tomojax.geometry import Detector, Geometry, Grid
+
+    from ._chunks import Drive
+    from .types import Backend, MLEMReport, SlabStorage
 
 _SENSITIVITY_CACHE_BYTES = 256 * 2**20
 
@@ -157,7 +158,7 @@ def _normalizer(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model,
     axial: bool,
@@ -172,16 +173,20 @@ def _normalizer(
     return jax.lax.map(sensitivity, jnp.arange(indices.shape[0]))
 
 
-_MLEM_STATIC = (
-    "grid",
-    "detector",
-    "backend",
-    "batch_size",
-    "model",
-    "cache",
-    "stream",
-    "axial",
-)
+class _Static(TypedDict):
+    """Compile-time arguments shared by the full solve and its segments."""
+
+    grid: Grid
+    detector: Detector
+    backend: Backend
+    batch_size: int
+    model: Model
+    cache: bool
+    stream: bool
+    axial: bool
+
+
+_MLEM_STATIC = tuple(_Static.__annotations__)
 
 
 @partial(jax.jit, static_argnames=_MLEM_STATIC, donate_argnames=("state",))
@@ -200,7 +205,7 @@ def _segment(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model,
     cache: bool,
@@ -294,8 +299,8 @@ def _mlem_program(
     *,
     sensitivities: jax.Array | None = None,
     background: jax.Array | None = None,
-    drive: Callable,
-    **options: Any,
+    drive: Drive,
+    **options: Unpack[_Static],
 ) -> tuple[jax.Array, jax.Array]:
     segment = partial(
         _segment,
@@ -333,7 +338,7 @@ def _run_device(
     config: MLEMConfig,
     background: np.ndarray | jax.Array | None = None,
     model: Model,
-    backend: str,
+    backend: Backend,
     initial: jax.Array | np.ndarray | None,
     det_grid: tuple[jax.Array, jax.Array] | None,
 ) -> jax.Array:
@@ -396,8 +401,9 @@ def _run_device(
         volume, good = _solve(
             poses, data, initial, support,
             device_indices, device_valid, iterations, det_grid,
-            grid=grid, detector=detector, backend=backend, batch_size=batch, model=model,
-            cache=cache, stream=stream, axial=axial, sensitivities=norms, background=additive,
+            sensitivities=norms, background=additive,
+            **_Static(grid=grid, detector=detector, backend=backend, batch_size=batch,
+                      model=model, cache=cache, stream=stream, axial=axial),
         )  # fmt: skip
         if stream:
             _ = volume.block_until_ready()  # Host registrations must outlive every callback.
@@ -417,7 +423,7 @@ def mlem(
     config: MLEMConfig | None = None,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
     out: np.ndarray | None = None,
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+) -> tuple[jax.Array | np.ndarray, MLEMReport]:
     """MLEM or OSEM with the exact transpose; see :class:`MLEMConfig`.
 
     This solver fits the supplied data as given, and the workflows ``tj.reconstruct``
@@ -506,7 +512,7 @@ def run_mlem(
     warm_start: bool = False,
     background: np.ndarray | jax.Array | None = None,
     out: np.ndarray | None = None,
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+) -> tuple[jax.Array | np.ndarray, MLEMReport]:
     """Own workflow initialization inside the solver, never copying a private host start."""
     announce(array=projections)
     cfg = config
@@ -520,7 +526,8 @@ def run_mlem(
         geometry, cfg.backend, detector=detector,
         det_grid=det_grid, context="mlem",
     )  # fmt: skip
-    storage, rows = {}, isinstance(projections, RowReader)
+    storage: SlabStorage = {}
+    rows = isinstance(projections, RowReader)
     if isinstance(model, ConeModel) and (
         host_volumes(grid, cfg, backend, required=out is not None or rows)
     ):

@@ -18,6 +18,7 @@ no projection-sized vector is retained. Absolute mode needs no additional sweep.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .cgls import CGLSConfig
+    from .types import Backend, CGLSReport
 
 _EPS = float(np.finfo(np.float32).eps)
 _TINY = np.finfo(np.float32).tiny
@@ -60,7 +62,7 @@ _TINY = np.finfo(np.float32).tiny
 def host_sweep_required(
     cfg: CGLSConfig,
     grid: Grid,
-    backend: str,
+    backend: Backend,
     *,
     shared: bool,
     cone: bool,
@@ -81,18 +83,18 @@ def solve_on_host(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: Any,
+    projections: np.ndarray | jax.Array | RowReader,
     initial: jax.Array | np.ndarray | None,
     cfg: CGLSConfig,
     *,
     model: ConeModel | str,
-    backend: str,
+    backend: Backend,
     poses: jax.Array,
     shared: bool,
     out: np.ndarray | None,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
     held: HeldOut | None = None,
-) -> tuple[np.ndarray, dict[str, object]] | None:
+) -> tuple[np.ndarray, CGLSReport] | None:
     """Solve with host volumes when the device can't hold the solver or ``out`` is given.
 
     Returns None for unsupported projector models or views ``shared`` among
@@ -120,16 +122,16 @@ def solve(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    projections: Any,
+    projections: np.ndarray | jax.Array | RowReader,
     initial: np.ndarray | None,
     cfg: CGLSConfig,
     *,
     model: ConeModel | str,
-    backend: str,
+    backend: Backend,
     poses: jax.Array,
     out: np.ndarray | None = None,
     held: HeldOut | None = None,
-) -> tuple[np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, CGLSReport]:
     """Run validated CGLS settings with host volumes, in ``out`` or a C-ordered volume.
 
     With ``held``, fit its ``fitted`` views and stop on its ``held`` views.
@@ -148,9 +150,9 @@ def solve(
         )
     solver = _HostCGLS(problem, cfg, initial, out, held)
     with problem.using(out, solver.X, solver.G, solver.D, solver.W):
-        info = solver.run()
+        info = solver.run(backend)
     volume = problem.result(solver.x)
-    return volume, {**info, "projector_backend": backend}
+    return volume, info
 
 
 class _NoHeldRows:
@@ -273,6 +275,13 @@ class _Scalars(NamedTuple):
     beta: float | None
     count: int
     recomputations: int
+    failed: bool
+    roundoff: bool
+    verified: bool
+
+
+@dataclass(slots=True)
+class _Flags:
     failed: bool
     roundoff: bool
     verified: bool
@@ -590,14 +599,14 @@ class _HostCGLS:
         volumes = (self.X.contents(), self.G.contents(), self.D.contents())
         saves.save((*volumes, *self.held.saved()), scalars)
 
-    def run(self) -> dict[str, object]:
+    def run(self, backend: Backend) -> CGLSReport:
         """Iterate as the resident streamed solver does; return its record."""
         with checkpoint.loop() as saves:
             cfg = self.cfg
-            gamma, first, beta, count, recomputations, *flags = self.start(saves)
-            state: dict[str, bool] = dict(
-                zip(("failed", "roundoff", "verified"), flags, strict=True)
-            )
+            start = self.start(saves)
+            gamma, first, beta = start.gamma, start.first, start.beta
+            count, recomputations = start.count, start.recomputations
+            state = _Flags(start.failed, start.roundoff, start.verified)
             initial_norm = float(np.sqrt(first))
             assert cfg.tolerance is not None
             assert cfg.iterations is not None
@@ -605,7 +614,7 @@ class _HostCGLS:
             while (
                 count < cfg.iterations
                 and gamma > threshold**2
-                and not (state["failed"] or state["roundoff"])
+                and not (state.failed or state.roundoff)
             ):
                 progress.check_canceled()
                 # The update that spends the budget ends the solve: skip its normal residual.
@@ -617,14 +626,14 @@ class _HostCGLS:
                     + float(self.smooth2) * self.edge_energy
                 )
                 if not np.isfinite(denominator) or denominator <= 0:
-                    state["failed"] = True
+                    state.failed = True
                     break
                 alpha = np.float32(gamma / denominator)
                 if not self.held.accepts(alpha):  # the held-out views would fit worse: stop
                     break
-                gamma_new, state["roundoff"], size = self.update(alpha, gamma, final=final)
+                gamma_new, state.roundoff, size = self.update(alpha, gamma, final=final)
                 verify = not final and (
-                    state["roundoff"]
+                    state.roundoff
                     or float(alpha) ** 2 * direction_norm2 <= _EPS**2 * size
                     or gamma_new <= threshold**2
                     or (((count + 1) % 16 == 0 or beta is None) and gamma_new <= _EPS * first)
@@ -640,29 +649,31 @@ class _HostCGLS:
                     self.problem.completed(task.advance, count, {} if final else norm)
                 progress.preview(lambda: self.X.preview(self.plan.grid))
                 if not np.isfinite(gamma_new):
-                    state["failed"] = True
+                    state.failed = True
                     break
                 beta = None if restart else gamma_new / gamma
                 gamma = gamma_new
                 # The last update keeps the previous norm and its verification.
-                state["verified"] = state["verified"] if final else verify
+                state.verified = state.verified if final else verify
                 if not final and saves.due():
-                    flags = (bool(state[name]) for name in ("failed", "roundoff", "verified"))
+                    flags = (state.failed, bool(state.roundoff), bool(state.verified))
                     self.save(saves, _Scalars(gamma, first, beta, count, recomputations, *flags))
             if count:
                 progress.preview(lambda: self.X.preview(self.plan.grid), final=True)
-            return self.record(gamma, threshold, initial_norm, count, recomputations, state)
+            return self.record(
+                gamma, threshold, initial_norm, count, recomputations, state, backend
+            )
 
     def verify(
-        self, gamma: float, gamma_new: float, threshold: float, state: dict[str, bool]
+        self, gamma: float, gamma_new: float, threshold: float, state: _Flags
     ) -> tuple[bool, float]:
         """Recompute the normal residual; return whether to restart and its norm²."""
         exact, gap = self.gradient()
         limited = self.bounded()
         candidate = gamma_new <= threshold**2
-        restart = candidate or state["roundoff"] or limited or gap > 0.01 * gamma_new
-        stalled = precision_stalled(exact, gamma, state["verified"], limited)
-        state["roundoff"] = state["roundoff"] or bool(stalled)
+        restart = candidate or state.roundoff or limited or gap > 0.01 * gamma_new
+        stalled = precision_stalled(exact, gamma, state.verified, limited)
+        state.roundoff = state.roundoff or bool(stalled)
         return restart, exact
 
     def record(
@@ -672,8 +683,9 @@ class _HostCGLS:
         initial_norm: float,
         count: int,
         recomputations: int,
-        state: dict[str, bool],
-    ) -> dict[str, object]:
+        state: _Flags,
+        backend: Backend,
+    ) -> CGLSReport:
         """The resident solvers' record, plus the slab depth and device traffic."""
         assert self.cfg.iterations is not None
         return {
@@ -683,9 +695,9 @@ class _HostCGLS:
                 gamma=gamma,
                 first_norm=initial_norm,
                 tolerance=threshold,
-                failed=state["failed"],
-                roundoff=state["roundoff"],
-                verified=state["verified"],
+                failed=state.failed,
+                roundoff=state.roundoff,
+                verified=state.verified,
                 recomputations=recomputations,
                 margin=self.held.margin,
             ),
@@ -700,4 +712,5 @@ class _HostCGLS:
             "slices_per_batch": self.plan.depth,
             "bytes_to_device": self.problem.engine.traffic["to_device"],
             "bytes_to_host": self.problem.engine.traffic["to_host"],
+            "projector_backend": backend,
         }

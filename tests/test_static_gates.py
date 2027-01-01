@@ -109,3 +109,34 @@ def test_wire_check_reports_stale_files_without_writing(
     for name in files:
         assert name in result.stderr
         assert (tmp_path / name).read_bytes() == b"stale\n"
+
+
+def test_solver_contracts_reject_mutations(tmp_path: Path) -> None:
+    source = tmp_path / "mutations.py"
+    source.write_text(
+        """from tomojax.recon._cgls_host import _Flags
+from tomojax.recon._cgls_jax import PoseStack, ProjectionStack, Volume, _laid_out
+from tomojax.recon.mlem import _Static
+from tomojax.recon.types import CGLSReport
+def bad(flags: _Flags, report: CGLSReport, poses: PoseStack, data: ProjectionStack, start: Volume) -> None:
+    flags.verifed = True
+    report["termination"] = "convergd"
+    report["effective_iters"] = 4
+    _laid_out(None, data, start, poses)
+
+def configure(settings: _Static) -> None:
+    settings["batchsize"] = 4
+"""
+    )
+    result = _python("-m", "ty", "check", "--output-format", "concise", str(source))
+    assert result.returncode == 1, result.stderr
+    for error, name in (
+        ("missing-attribute", "verifed"),
+        ("invalid-assignment", "convergd"),
+        ("invalid-typed-dict-key", "effective_iters"),
+        ("invalid-argument-type", "PoseStack"),
+        ("invalid-typed-dict-key", "batchsize"),
+    ):
+        assert any(
+            f"error[{error}]" in line and name in line for line in result.stdout.splitlines()
+        ), result.stdout

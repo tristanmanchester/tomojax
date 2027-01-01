@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ._cone_slabs import Batch, ConeProblem, HostVolume
     from ._tv_metric import TVMetric
     from .fista_tv import FISTAConfig, FistaRuntime
+    from .types import FISTAIterations
 
 
 class _Scalars(NamedTuple):
@@ -220,7 +221,7 @@ class HostFista:
                 start = xp.abs(self.G.view(z0, z1)) + np.float32(1e-3 * peak if peak else 1)
                 norm += self.problem.engine.norm2(start)
                 self.X.put(z0, z1, start)
-            del start
+                del start
             power, normal = self.X, self.Z
             engine, iterations = self.problem.engine, max(1, self.cfg.power_iterations)
             steps, upper = 0, math.inf
@@ -237,7 +238,7 @@ class HostFista:
                     part = normal.view(z0, z1)
                     norm += engine.norm2(part)
                     upper = max(upper, engine.max_ratio(part, power.view(z0, z1)))
-                del part
+                    del part
                 power, normal, steps = normal, power, steps + 1
             limit = upper * (1 + 8 * float(np.finfo(np.float32).eps)) or 1e-6
         for k in range(self.plan.count):
@@ -262,7 +263,7 @@ class HostFista:
                 z0, z1 = self.plan.planes(k)
                 step = self.Z.view(z0, z1) - np.float32(1 / limit) * self.G.view(z0, z1)
                 self.G.put(z0, z1, step)
-            del step
+                del step
 
         peak = 0.0
         score = metric.noise_score_rms if cfg.tolerance is None and metric is not None else None
@@ -308,7 +309,7 @@ class HostFista:
             del part, squares
         return value
 
-    def run(self) -> tuple[np.ndarray, dict[str, object]]:
+    def run(self) -> tuple[np.ndarray, FISTAIterations]:
         """Run exactly the same stopping rule and retain the padded objective history."""
         with checkpoint.loop() as saves:
             cfg = self.cfg
@@ -366,7 +367,6 @@ class HostFista:
                 "effective_iterations": count,
                 "early_stop": done,
                 "regularizer": cfg.regularizer,
-                "huber_delta": cfg.huber_delta,
                 "host_slabs": True,
             }
 
@@ -499,7 +499,7 @@ def solve_on_host(
     runtime: FistaRuntime,
     *,
     out: np.ndarray | None = None,
-) -> tuple[np.ndarray, dict[str, object], TVMetric | None] | None:
+) -> tuple[np.ndarray, FISTAIterations, TVMetric | None] | None:
     """Select host state only when requested, or when the resident state cannot fit."""
     from tomojax.backends import device_free_memory_bytes
     from tomojax.core.cone import ConeModel

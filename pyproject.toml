@@ -258,16 +258,7 @@ allowed-unresolved-imports = [
 ]
 
 [[tool.ty.overrides]]
-include = [
-    "src/tomojax/alignment",
-    "src/tomojax/backends",
-    "src/tomojax/datasets",
-    "src/tomojax/forward",
-    "src/tomojax/geometry",
-    "src/tomojax/motion",
-    "src/tomojax/nuisance",
-    "src/tomojax/wire",
-]
+include = ["src/tomojax"]
 
 [tool.ty.overrides.rules]
 possibly-unresolved-reference = "error"

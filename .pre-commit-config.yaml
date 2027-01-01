@@ -45,6 +45,13 @@ repos:
         language: system
         pass_filenames: false
 
+      - id: contracts
+        name: API, solver and wire contracts
+        entry: just contract-check
+        language: system
+        files: ^(src/|studio/|tools/|tests/|docs/|README\.md|pyproject\.toml)
+        pass_filenames: false
+
       - id: studio-lint
         name: Studio format and Clippy
         entry: just studio-lint

@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from tomojax.core.cuda_types import CuPyValue
     from tomojax.geometry import Detector, Geometry, Grid
 
-    from .types import DataTerm
+    from .types import CGLSReport, CGLSStopping, DataTerm
 
 
 def available(
@@ -120,7 +120,7 @@ def solve(
     cfg: CGLSConfig,
     *,
     held: HeldOut | None = None,
-) -> tuple[np.ndarray, dict[str, object]] | None:
+) -> tuple[np.ndarray, CGLSReport] | None:
     """Return None only when CUDA is unavailable or the resident data would not fit.
 
     With ``held``, fit its ``fitted`` views and stop on its ``held`` views.
@@ -310,7 +310,7 @@ class _Scalars(NamedTuple):
         gamma: float,
         tolerance: float,
         failed: bool | np.bool_,
-    ) -> dict[str, object]:
+    ) -> CGLSStopping:
         return stopping_record(
             count=self.count,
             budget=budget,
@@ -351,7 +351,7 @@ def _iterate(
     *,
     zero_start: bool,
     held: _Held | None,
-) -> tuple[CuPyValue, dict[str, object]]:
+) -> tuple[CuPyValue, CGLSReport]:
     k, damp2 = update_kernels(cp), np.float32(cfg.damping) ** 2
     if saves.saved is None:
         residual, gradient, gamma = _initial(cp, ops, data, x, cfg, zero_start=zero_start)
@@ -420,7 +420,7 @@ def _iterate(
         initial_norm, count, recomputations, bool(roundoff), bool(verified), restart,
         None if held is None else held.margin,
     )  # fmt: skip
-    info = {
+    info: CGLSReport = {
         **final.report(cfg.iterations, norm2, float(tolerance), failed),
         "projector_backend": "cuda",
         "execution_backend": "cupy",

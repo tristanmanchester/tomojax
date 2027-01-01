@@ -26,16 +26,20 @@ if TYPE_CHECKING:
         def advance(self, done: int, metrics: Metrics) -> None: ...
 
 
-type Drive[S] = Callable[
-    [
-        S,
-        int,
-        Callable[[S, int], S],
-        Callable[[S], tuple[int, bool, Metrics]],
-        Callable[[S], dict[str, progress.Sample]],
-    ],
-    S,
-]
+class Drive(Protocol):
+    """Run a solver's state transitions, optionally packing arrays for checkpoints."""
+
+    def __call__[S](
+        self,
+        state: S,
+        end: int,
+        advance: Callable[[S, int], S],
+        completed: Callable[[S], tuple[int, bool, Metrics]],
+        sample: Callable[[S], dict[str, progress.Sample]],
+        /,
+        *,
+        checkpoint_array: Callable[[np.ndarray], np.ndarray] | None = None,
+    ) -> S: ...
 
 
 # None outside an axial partition, false in its final slab, true while later slabs remain.
@@ -195,7 +199,7 @@ def fixed_updates[S](
     state: S,
     end: int,
     advance: Callable[[S, int, int], S],
-    drive: Drive[tuple[int, S]],
+    drive: Drive,
     sample: Callable[[S], dict[str, progress.Sample]],
     metrics: Callable[[S, int], Metrics] | None = None,
 ) -> S:

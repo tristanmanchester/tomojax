@@ -1,6 +1,5 @@
 """SPDHG/TV reconstruction routine."""
 
-from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass, field, fields, replace
 import functools
@@ -38,7 +37,7 @@ from tomojax.recon._projection import (
 from tomojax.recon._volume_storage import preview_planes
 from tomojax.wire.metrics import Metric
 
-from ._chunks import Chunked, fixed_updates
+from ._chunks import Chunked, Drive, fixed_updates
 from ._data_term import project_residual
 from ._host_arrays import validate_host_views
 from ._noise import detector_error_scale
@@ -56,7 +55,7 @@ from ._tv_ops import (
     validate_regularizer,
 )
 from ._volume_storage import Model, pack_volume, resident_model, restore_volume, volume_shape
-from .types import DataTerm, Regularizer
+from .types import DataTerm, Regularizer, SPDHGReport
 
 _SINGLE_BLOCK_UPDATES = 600
 
@@ -251,7 +250,7 @@ class _SPDHGResult:
     resolved_tv_weight: float
     effective_tv_weight: float
 
-    def info(self) -> dict[str, object]:
+    def info(self) -> SPDHGReport:
         step_sizes = self.step_sizes
         schedule = self.schedule
         return {
@@ -777,7 +776,7 @@ def _advance_spdhg(
 
 
 def _spdhg_program(
-    grid: Grid, detector: Detector, runtime: _SPDHGRuntime, *, drive: Callable
+    grid: Grid, detector: Detector, runtime: _SPDHGRuntime, *, drive: Drive
 ) -> tuple[jax.Array, jax.Array, tuple[jax.Array, ...], jax.Array]:
     cfg = runtime.config
     initial = _initial_spdhg_state(runtime, volume_shape(runtime.projector[0], grid))
@@ -820,7 +819,7 @@ def spdhg(
     init_x: jnp.ndarray | np.ndarray | None = None,
     config: SPDHGConfig | None = None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
-) -> tuple[jnp.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray, SPDHGReport]:
     """Reconstruct with stochastic primal-dual weighted L2 and TV updates.
 
     This solver fits the supplied data. For a truncated scan, ``tj.reconstruct``

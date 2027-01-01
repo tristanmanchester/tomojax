@@ -346,7 +346,7 @@ def _fit_band(
     info["resolved_tv_weight"] = float(metric.weight_over_contrast) / (
         float(nominal.weight_over_contrast) or 1
     )
-    return np.asarray(volume[selected, my : my + ny, mx : mx + nx]), info
+    return np.asarray(volume[selected, my : my + ny, mx : mx + nx]), dict(info)
 
 
 def oblique_bands(

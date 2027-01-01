@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 import math
 import operator
-from typing import TYPE_CHECKING, ClassVar, Literal, get_args
+from typing import TYPE_CHECKING, ClassVar, Literal, assert_never, get_args
 
 import numpy as np
 
@@ -13,7 +13,7 @@ from tomojax._parameters import check_backend
 from tomojax.errors import InvalidParameter
 from tomojax.geometry import Detector, Geometry, Grid
 
-from .types import DataTerm
+from .types import CGLSReport, CGLSTermination, DataTerm, Interpolation
 
 if TYPE_CHECKING:
     from ._cgls_stopping import HeldOut
@@ -182,7 +182,7 @@ class CGLSConfig:
             object.__setattr__(self, "devices", as_devices(self.devices))
 
 
-def check_cgls_geometry(geometry: Geometry, interpolation: str) -> None:
+def check_cgls_geometry(geometry: Geometry, interpolation: Interpolation) -> None:
     """Require linear interpolation for the cone projector and its matched transpose."""
     from tomojax.core.geometry.cone import is_cone_beam
 
@@ -216,7 +216,7 @@ def cgls(
     config: CGLSConfig | None = None,
     det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None" = None,
     out: np.ndarray | None = None,
-) -> "tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]":
+) -> "tuple[_typed_arrays.JaxArray | np.ndarray, CGLSReport]":
     """Reconstruct with matched CGLS and report convergence diagnostics.
 
     This solver fits the supplied data. For a truncated scan, ``tj.reconstruct``
@@ -328,7 +328,7 @@ def _solve(
     det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",
     out: np.ndarray | None,
     held: "HeldOut | None",
-) -> "tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]":
+) -> "tuple[_typed_arrays.JaxArray | np.ndarray, CGLSReport]":
     """One CGLS solve, on every view or on the half that ``held`` fits."""
     from ._cgls_cuda import available, solve
 
@@ -354,8 +354,22 @@ def _solve(
 # Views of the other half that each half predicts: every 8th, a sixteenth of the scan.
 _HELD_STRIDE = 8
 
-# Precedence of the halves' stop reasons when they differ.
-_REASONS = ("numerical_breakdown", "iteration_limit", "roundoff_limit", "converged")
+
+def _priority(reason: CGLSTermination) -> int:
+    """Precedence when the two held-out halves stop differently."""
+    match reason:
+        case "numerical_breakdown":
+            return 0
+        case "iteration_limit":
+            return 1
+        case "roundoff_limit":
+            return 2
+        case "converged":
+            return 3
+        case "held_out_prediction":
+            return 4
+        case _:
+            assert_never(reason)
 
 
 def held_partitions(cfg: CGLSConfig, count: int) -> tuple[tuple[range, range], ...]:
@@ -381,7 +395,7 @@ def _held_out(
     det_grid: "tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None",
     out: np.ndarray | None,
     partitions: tuple[tuple[range, range], ...],
-) -> "tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]":
+) -> "tuple[_typed_arrays.JaxArray | np.ndarray, CGLSReport]":
     """Solve the even and the odd views apart, each stopped by its prediction of the other's.
 
     The result is the mean of the two halves. The first half waits in host
@@ -391,7 +405,7 @@ def _held_out(
 
     from ._cgls_stopping import HeldOut
 
-    halves: list[tuple[np.ndarray | _typed_arrays.JaxArray, dict[str, object]]] = []
+    halves: list[tuple[np.ndarray | _typed_arrays.JaxArray, CGLSReport]] = []
     for parity, ((fitted, monitored), name) in enumerate(
         zip(partitions, ("even", "odd"), strict=True)
     ):
@@ -409,18 +423,10 @@ def _held_out(
         volume *= np.float32(0.5)
     else:
         volume = (volume + jnp.asarray(first)) * np.float32(0.5)
-    reasons = {first_info["termination"], info["termination"]}
-    total = 0
-    for half in (first_info, info):
-        count = half["effective_iterations"]
-        assert isinstance(count, int)
-        total += count
     return volume, {
         **info,
-        "effective_iterations": total,
-        "termination": reasons.pop()
-        if len(reasons) == 1
-        else next(reason for reason in _REASONS if reason in reasons),
+        "effective_iterations": first_info["effective_iterations"] + info["effective_iterations"],
+        "termination": min(first_info["termination"], info["termination"], key=_priority),
         "early_stop": bool(first_info["early_stop"] and info["early_stop"]),
         "halves": (first_info, info),
     }

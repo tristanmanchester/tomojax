@@ -172,7 +172,19 @@ fast-check:
 
 [private]
 [parallel]
-fast-check-cpu: format-check lint typecheck imports architecture-check
+fast-check-cpu: edit-check imports contract-check
+
+[parallel]
+contract-check: architecture-check wire-check
+
+# Short feedback loop for individual edits. Keep the whole project in ty's view.
+[parallel]
+edit-check: format-check lint typecheck
+
+[private]
+wire-check:
+    JAX_PLATFORMS=cpu uv run --no-sync python tools/build_wire_options.py --check
+    JAX_PLATFORMS=cpu uv run --no-sync python tools/build_wire_schemas.py --check
 
 [private]
 format-check:
@@ -180,7 +192,9 @@ format-check:
 
 [private]
 architecture-check:
-    JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_architecture.py
+    JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests/test_architecture.py tests/test_ci_selection.py \
+        tests/test_static_gates.py::test_solver_contracts_reject_mutations \
+        tests/test_vocabulary.py::test_the_docs_code_uses_one_vocabulary
 
 # The installed wheel runs in a temporary CPU environment. The checkout smoke
 # tests share the selected accelerator and run in sequence.
@@ -219,9 +233,6 @@ merge-checks-cpu: merge-static-cpu ci-cpu merge-studio-cpu lean-check
 
 [private]
 merge-static-cpu: fast-check-cpu docstrings docs
-    uv run --no-sync python tools/guardrails.py
-    uv run --no-sync python tools/build_wire_options.py --check
-    uv run --no-sync python tools/build_wire_schemas.py --check
 
 [private]
 [env("RUSTUP_TOOLCHAIN", studio_toolchain)]

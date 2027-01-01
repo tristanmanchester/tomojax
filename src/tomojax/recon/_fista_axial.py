@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TypeGuard
+from typing import Protocol, TypeGuard
 
 import jax
 from jax.lax import convert_element_type
@@ -28,7 +27,7 @@ from ._projection import normal_equation_operators, projection_operators
 from ._solver_validation import validate_fista_config
 from ._tv_metric import TVMetric, resolve_tv_metric
 from .exterior import outside_data, subtract_background
-from .fista_tv import FISTAConfig, batched_projector, calibrated_fista, fista_planes
+from .fista_tv import FISTAConfig, batched_projector
 
 
 def _panel(geometry: ParallelGeometry, rows: int) -> ParallelGeometry:
@@ -135,15 +134,16 @@ class Calibration:
             checkpoint.scope("axial-calibration"),
         ):
             limit = cfg.lipschitz
-            if weight != 0 or limit is None:
-                sample = np.asarray(pixels[views[:, None], rows, :], np.float32)
-                small = replace(_panel(geometry, nrow), angles=np.asarray(geometry.angles)[views])
-                # Estimate automatic noise on the observed detector. Fitting an exterior
-                # on sparse angles adds interpolation errors to its curvature statistic.
-                if cfg.exterior == "cylinder" and weight is not None:
-                    background, _ = outside_data(small, small.grid, small.detector, sample, cfg)
-                    if background is not None:
-                        sample = np.asarray(subtract_background(sample, background))
+            if weight == 0 and limit is not None:
+                return cls(None, limit, weight)
+            sample = np.asarray(pixels[views[:, None], rows, :], np.float32)
+            small = replace(_panel(geometry, nrow), angles=np.asarray(geometry.angles)[views])
+            # Estimate automatic noise on the observed detector. Fitting an exterior
+            # on sparse angles adds interpolation errors to its curvature statistic.
+            if cfg.exterior == "cylinder" and weight is not None:
+                background, _ = outside_data(small, small.grid, small.detector, sample, cfg)
+                if background is not None:
+                    sample = np.asarray(subtract_background(sample, background))
             if weight != 0:
                 metric = resolve_tv_metric(
                     geometry,
@@ -233,6 +233,28 @@ def supports_window(
     )
 
 
+type PreparedFista = range | Calibration
+
+
+class BandSolver(Protocol):
+    """Solve a calibrated band and measure only its reported interior."""
+
+    def __call__(
+        self,
+        geometry: ParallelGeometry,
+        grid: Grid,
+        detector: Detector,
+        pixels: Data,
+        cfg: FISTAConfig,
+        /,
+        *,
+        warm_start: bool,
+        out: None,
+        prepared: Calibration,
+        reported: slice,
+    ) -> tuple[jax.Array | np.ndarray, dict[str, object]]: ...
+
+
 def prepare(
     geometry: ScanGeometry,
     grid: Grid,
@@ -246,14 +268,13 @@ def prepare(
     Detector,
     Data,
     FISTAConfig,
-    Callable[..., tuple[jax.Array | np.ndarray, dict[str, object]]] | None,
+    PreparedFista | None,
     slice,
 ]:
     """Resolve the calibration and detector-row dependency before holding the measurements."""
     section = slice(0, grid.nz)
     if not supports_window(geometry, grid, detector, config):
-        solve = partial(fista_planes, planes=planes) if planes is not None else None
-        return geometry, grid, detector, pixels, config, solve, section
+        return geometry, grid, detector, pixels, config, planes, section
     geometry = replace(geometry, grid=grid, detector=detector)
     _ = validate_fista_config(config)
     with first_device(config):
@@ -266,7 +287,7 @@ def prepare(
         local.detector,
         pixels,
         cfg,
-        partial(calibrated_fista, metric=calibration.metric),
+        calibration,
         section,
     )
 
@@ -314,7 +335,7 @@ def automatic_bands(
     *,
     warm_start: bool,
     out: np.ndarray | None,
-    solve: Callable[..., tuple[jax.Array | np.ndarray, dict[str, object]]],
+    solve: BandSolver,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Fit overlapping axial bands with one noise metric and return their disjoint interiors."""
     from tomojax.core.host_volume import fill, host_array
@@ -328,8 +349,8 @@ def automatic_bands(
     result = out if out is not None else host_array((len(planes), grid.ny, grid.nx))
     with first_device(config):
         calibrated = Calibration.measure(geometry, pixels, config)
-    solver = partial(calibrated_fista, metric=calibrated.metric)
     records: list[dict[str, object]] = []
+    info: dict[str, object] = {}
     loss_sampling: dict[str, object] = {}
     count = 0
     loss = np.zeros(config.iterations)
@@ -351,7 +372,7 @@ def automatic_bands(
                     data,
                     cfg,
                     warm_start=warm_start,
-                    solver=solver,
+                    prepared=calibrated,
                     out=None,
                     reported=reported,
                 )

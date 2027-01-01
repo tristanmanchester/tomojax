@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from itertools import pairwise
 import operator
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -157,7 +157,8 @@ def cgls_multires(
         if not all(bool(jnp.all(jnp.isfinite(v))) for v in det_grid):
             raise ValueError("cgls_multires: detector coordinates must be finite")
     levels: list[dict[str, object]] = []
-    info: dict[str, object] = {}
+    info = None
+    total = 0
     for factor, budget in zip(factors, budgets, strict=True):
         coarse_grid = scale_grid(grid, factor)
         coarse_detector = scale_detector(detector, factor)
@@ -190,12 +191,14 @@ def cgls_multires(
         )
         if info["termination"] == "numerical_breakdown":
             raise FloatingPointError(f"cgls_multires: numerical breakdown at factor {factor}")
+        total += info["effective_iterations"]
     assert volume is not None
+    assert info is not None
     return volume, {
         **info,
         "factors": list(factors),
         "requested_iterations": sum(budgets),
         "fine_effective_iterations": info["effective_iterations"],
-        "effective_iterations": sum(cast("int", level["effective_iterations"]) for level in levels),
+        "effective_iterations": total,
         "levels": levels,
     }

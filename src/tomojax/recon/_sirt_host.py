@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from tomojax.geometry import Detector, Geometry, Grid
 
     from .sirt import SIRTConfig
+    from .types import Backend, SIRTSweep
 
 
 class _Sweep(NamedTuple):
@@ -50,12 +51,12 @@ def solve(
     cfg: SIRTConfig,
     *,
     model: ConeModel,
-    backend: str,
+    backend: Backend,
     poses: jax.Array,
     bounds: tuple[float, float],
     out: np.ndarray | None = None,
     target: float | None = None,
-) -> tuple[np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, SIRTSweep]:
     """Run validated SIRT settings with a host volume, in ``out`` or a C-ordered volume."""
     data = host_projections(projections, "sirt")
     problem = cone_problem(

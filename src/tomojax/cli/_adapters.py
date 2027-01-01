@@ -132,6 +132,7 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
                 return ex.browse_plane(operation, context)
             ex.plane_source(operation, context)
             item = p.Validated()
+            info = result_info(item)
         else:
             admission = Admission(
                 context,
@@ -163,12 +164,10 @@ def execute(command: op.ExecutionInput, context: ex.ExecutionContext) -> ex.Succ
                 item = (
                     p.Validated(admission.details) if isinstance(command, op.Validate) else work()
                 )
+            info = admission.details if isinstance(item, p.Files) else result_info(item)
         context.control.boundary()
         for snapshot in sample():
             context.snapshot(snapshot)
-        info = result_info(item)
-        if isinstance(item, p.Files):
-            info = admission.details
         summary = ex.summarize(info, store=partial(stage_array, context))
         if isinstance(item, tj.Scan | tj.Frames | tj.Reconstruction | tj.Alignment | tj.Simulation):
             storage = None
@@ -243,12 +242,13 @@ class Admission:
                 else load_raw_frames_with_declaration
             )
             work = partial(loader, operation.path, **options)
-            if self.validating:
-                item, _ = projection_frames(
-                    Path(operation.path),
-                    require_raw=operation.kind == "frames",
-                    **options,
-                )
+            if not self.validating:
+                return work
+            item, _ = projection_frames(
+                Path(operation.path),
+                require_raw=operation.kind == "frames",
+                **options,
+            )
         else:
             for field in msgspec.structs.fields(operation):
                 if (
@@ -274,27 +274,27 @@ class Admission:
                 "simulation": tj.load_simulation,
             }[operation.kind]
             work = partial(load, operation.path)
-            if self.validating:
-                from tomojax.io.projection_layout import saved_projection_layout
+            if not self.validating:
+                return work
+            from tomojax.io.projection_layout import saved_projection_layout
 
-                record, _ = saved_projection_layout(Path(operation.path))
+            record, _ = saved_projection_layout(Path(operation.path))
 
-                def stored_scan(path: str | PathLike[str]) -> tj.Scan:
-                    frames, raw = projection_frames(Path(path))
-                    return scan_layout(frames, raw=raw)
+            def stored_scan(path: str | PathLike[str]) -> tj.Scan:
+                frames, raw = projection_frames(Path(path))
+                return scan_layout(frames, raw=raw)
 
-                build = {
-                    "reconstruction": reconstruction_from_record,
-                    "alignment": alignment_from_record,
-                    "simulation": simulation_from_record,
-                }[operation.kind]
-                item = build(operation.path, record, stored_scan)
-        if self.validating:
-            self.details.update(
-                path=operation.path,
-                kind=operation.kind,
-                geometry=geometry_summary(item, measured_angles=operation.angles is None),
-            )
+            build = {
+                "reconstruction": reconstruction_from_record,
+                "alignment": alignment_from_record,
+                "simulation": simulation_from_record,
+            }[operation.kind]
+            item = build(operation.path, record, stored_scan)
+        self.details.update(
+            path=operation.path,
+            kind=operation.kind,
+            geometry=geometry_summary(item, measured_angles=operation.angles is None),
+        )
         return work
 
     @prepare.register

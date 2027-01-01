@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     from tomojax.geometry import Detector, Grid
 
-    from .types import DataTerm
+    from .types import Backend, DataTerm
 
     class _ResidualAdjoint(Protocol):
         def __call__(
@@ -54,7 +54,7 @@ def resolve_projector(
     det_grid: tuple[jax.Array, jax.Array] | None = None,
     detector: Detector | None = None,
     context: str,
-) -> tuple[str, str]:
+) -> tuple[str, Backend]:
     """Joseph plane sampling, and the backend: ``auto`` is CUDA on CUDA.
 
     The plane coefficients carry an affine detector grid, such as a rolled one, so
@@ -73,7 +73,7 @@ def resolve_geometry_projector(
     detector: Detector,
     det_grid: tuple[jax.Array, jax.Array] | None = None,
     context: str,
-) -> tuple[str | ConeModel, str]:
+) -> tuple[str | ConeModel, Backend]:
     """The projector for a geometry: :class:`ConeModel` for cone beams, else Joseph.
 
     Cone beams use the canonical detector grid; ``detector`` is the one the solver

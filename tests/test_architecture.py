@@ -330,7 +330,7 @@ def _shared():
 def a():
     return _shared() + _shared()
 """
-    debt = _guardrails()._helper_debt([source])
+    debt = _guardrails()._helper_debt([ast.parse(source)])
     assert debt == {"tiny": 3, "forwarders": 2, "chained": 1}
 
 
@@ -358,7 +358,9 @@ except Exception as error:
 except:
     raise
 """
-    debt = _guardrails()._python_debt([source, "from typing import Any, cast\n"])
+    debt = _guardrails()._python_debt(
+        [ast.parse(source), ast.parse("from typing import Any, cast\n")]
+    )
     assert debt == {"explicit_any": 4, "type_casts": 3, "broad_except": 3}
 
 
@@ -470,3 +472,51 @@ def test_studio_long_functions_track_braces_and_thresholds(tmp_path, monkeypatch
     debt = guardrails._studio_debt()
     assert debt["studio_long_files"] == {"crates/app/src/large.rs": 801}
     assert debt["studio_long_functions"] == {"crates/app/src/large.rs::render": 101}
+
+
+def test_solver_ratchets_distinguish_typed_records_from_open_options():
+    guardrails = _guardrails()
+    source = """
+def run(state: dict[str, bool], backend: str, *, solve: Callable[..., int], **settings: object) -> dict[str, object]:
+    state["failed"] = False
+    return {}
+
+def checked(state: Flags, backend: Backend, *, solve: Solve, **settings: Unpack[Options]) -> Report:
+    state.failed = False
+    return solve(**settings)
+
+class Solver:
+    def indirect(self):
+        def step():
+            flags = {}
+            return flags.get("verified")
+        return step()
+
+def indirect(flags):
+    flags["verified"] = True
+"""
+    path = guardrails.SRC / "recon/example.py"
+    assert guardrails._solver_contracts({path: (source, ast.parse(source))}) == {
+        "open_reports": ["example.run"],
+        "state_dicts": ["example.Solver.indirect.step", "example.indirect", "example.run"],
+        "open_choices": ["example.run.backend"],
+        "untyped_callbacks": ["example.run.solve"],
+        "open_settings": ["example.run"],
+    }
+
+
+def test_wire_reconstruction_choices_match_dispatch():
+    from typing import get_args
+
+    from tomojax.cli import operations
+    from tomojax.recon.api import MethodConfig, method_config
+
+    types = get_args(MethodConfig.__value__)
+    methods = {cls.method for cls in types}
+    assert len(types) == len(methods)
+    assert methods | {"auto"} == set(get_args(operations.Method.__value__))
+    assert {cls.__name__ for cls in types} == {
+        cls.__struct_config__.tag for cls in get_args(operations.Config.__value__)
+    }
+    for cls in types:
+        assert type(method_config(cls.method)) is cls

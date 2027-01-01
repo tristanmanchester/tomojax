@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import partial
 import itertools
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -273,7 +274,11 @@ def test_spdhg_partial_steps_match_dense_first_update_and_preserve_each_override
     )
     weights = np.random.default_rng(91).uniform(0.5, 1.5, data.shape).astype(np.float32)
     _, automatic = spdhg(geometry, grid, detector, data, weights=weights, config=config)
-    overrides = {"tau": 0.07, "sigma_data": 0.13, "sigma_tv": 0.19}
+    overrides: dict[Literal["tau", "sigma_data", "sigma_tv"], float] = {
+        "tau": 0.07,
+        "sigma_data": 0.13,
+        "sigma_tv": 0.19,
+    }
     for selected in itertools.product([False, True], repeat=3):
         given = {
             name: value

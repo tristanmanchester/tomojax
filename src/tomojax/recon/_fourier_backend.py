@@ -124,7 +124,7 @@ class _Geometry:
         if self.cuda:
             import cupy as xp
 
-            from ._fourier_cuda import interpolation_kernel, mass_deapod_kernel
+            from ._fourier_cuda import mass_deapod_kernel
 
             self.mass_kernel = mass_deapod_kernel()
         else:
@@ -173,6 +173,8 @@ class _Geometry:
             coordinates = self._coordinates(angles, mirror=True)
             self.y_boundary = (coordinates, stop)
         if self.cuda:
+            from ._fourier_cuda import interpolation_kernel
+
             self.kernel = interpolation_kernel(
                 y_boundary=self.y_boundary is not None,
                 repeats=self.groups is not None,
@@ -563,6 +565,7 @@ class FourierPlan:
         xp = self.xp
         tails = (np.uint64(0), np.uint64(0))
         exterior_mass = None
+        mass = None
         if self.opposites is not None:
             raw = self.opposites.sample(raw)
         if self.exterior is not None:

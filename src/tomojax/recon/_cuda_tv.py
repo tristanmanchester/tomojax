@@ -375,9 +375,8 @@ def proximal_host(
             arena = cp.zeros((4, tile.size), cp.float32)
             _iterate(tile, tuple(arena[i] for i in range(3)), arena[3], arena[3], radius, **options)
             result = arena[3].reshape(tile.shape)
+            del arena
         else:
             result = cp.clip(tile, lower, upper)
         sink(first, last, result[first - start : last - start])
         del tile, result
-        if lam > 0 and iterations > 0:
-            del arena

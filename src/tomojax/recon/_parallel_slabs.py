@@ -27,6 +27,8 @@ from ._slab_engines import CudaEngine
 if TYPE_CHECKING:
     from tomojax.geometry import Detector, Geometry, Grid
 
+    from ._cone_slabs import RowReader
+
 
 @dataclass(frozen=True)
 class SlabCoefficients:
@@ -85,7 +87,7 @@ def parallel_problem(
     geometry: Geometry,
     grid: Grid,
     detector: Detector,
-    data: np.ndarray,
+    data: np.ndarray | RowReader,
     *,
     poses: Any,
     batch: int,

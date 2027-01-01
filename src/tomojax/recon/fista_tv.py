@@ -26,7 +26,7 @@ from tomojax.core.validation import (
 from tomojax.recon._volume_storage import preview_planes
 from tomojax.wire.metrics import Metric
 
-from ._chunks import Chunked
+from ._chunks import Chunked, Drive
 from ._fista_curvature import Anchor, angular_strata, angular_update, quadrature_groups
 from ._fista_initialization import first_gradient as estimate_first_gradient
 from ._fista_owned import FistaResult, FistaScanState, run_owned_fista, store_residuals
@@ -49,7 +49,7 @@ from ._tv_ops import (
     validate_regularizer,
 )
 from ._volume_storage import Model, pack_volume, resident_model, volume_shape
-from .types import DataTerm, Regularizer
+from .types import DataTerm, FISTAIterations, FISTAReport, Regularizer
 
 
 @functools.partial(
@@ -612,7 +612,7 @@ def _fista_program(
     projections: jnp.ndarray,
     runtime: FistaRuntime,
     *,
-    drive: Callable[..., FistaScanState],
+    drive: Drive,
 ) -> tuple[FistaResult, jax.Array, TVMetric | None]:
     """Return the final state, Lipschitz constant and resolved regularization metric."""
     public_model = runtime.projector[0]
@@ -667,7 +667,7 @@ def fista(
     config: FISTAConfig | None = None,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
     out: np.ndarray | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, FISTAReport]:
     """Run FISTA with TV regularization using an explicit solver configuration.
 
     This solver fits the supplied data. For a truncated scan, ``tj.reconstruct``
@@ -754,12 +754,12 @@ def calibrated_fista(
     detector: Detector,
     projections: np.ndarray | jax.Array,
     *,
-    init_x: jax.Array | None,
+    init_x: jax.Array | np.ndarray | None,
     config: FISTAConfig,
-    det_grid: None,
+    det_grid: tuple[jax.Array, jax.Array] | None,
     metric: TVMetric | None,
     out: np.ndarray | None = None,
-) -> tuple[jax.Array | np.ndarray, dict[str, object]]:
+) -> tuple[jax.Array | np.ndarray, FISTAReport]:
     """Use the acquisition's common TV calibration for a full or restricted axial solve."""
     runtime = _prepare_fista_runtime(
         geometry,
@@ -786,10 +786,10 @@ def fista_planes(
     projections: jnp.ndarray | np.ndarray,
     *,
     planes: range,
-    init_x: jnp.ndarray | None,
+    init_x: jnp.ndarray | np.ndarray | None,
     config: FISTAConfig,
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, FISTAReport]:
     """Restrict fixed-budget axial updates to the dependency cone of the requested planes.
 
     The finite TV proximal propagates one plane per inner update. An axial Joseph
@@ -873,7 +873,7 @@ def solve_runtime(
     runtime: FistaRuntime,
     *,
     out: np.ndarray | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, FISTAReport]:
     """Run on the selected domain using the acquisition's calibrated data and TV steps."""
     from ._fista_host import solve_on_host
 
@@ -900,13 +900,12 @@ def solve_runtime(
             final, lipschitz, metric = run(grid, detector, data, runtime)
         volume = final.x
         losses, count = np.asarray(final.loss).tolist(), int(final.iters_done)
-        info = {
+        info: FISTAIterations = {
             "loss": losses,
             "lipschitz": float(lipschitz),
             "effective_iterations": count,
             "early_stop": bool(final.done),
             "regularizer": runtime.regularizer,
-            "huber_delta": runtime.huber_delta,
         }
         if runtime.angular_strata is not None:
             info["loss_full_view_interval"] = quadrature_groups(runtime.config, len(runtime.poses))
@@ -920,33 +919,29 @@ def solve_runtime(
             float(runtime.metric.weight_over_contrast) or 1
         )
     stopped = info["early_stop"] is True
-    info.update(
-        {
-            # The relative-objective test replaces the noise-score stop when tolerance is set.
-            "termination": "iteration_limit"
-            if not stopped
-            else "noise_score"
-            if runtime.config.tolerance is None
-            else "objective_tolerance",
-            "data_term": runtime.config.data_term,
-            "background_profiled": runtime.config.data_term == "per_view_contrast",
-            "tv_weight": runtime.config.tv_weight,
-            "effective_tv_weight": 0.0 if metric is None else float(metric.weight),
-            "resolved_tv_weight": resolved_weight,
-            "noise_score_rms": (
-                float(metric.noise_score_rms)
-                if metric is not None and metric.noise_score_rms is not None
-                else None
-            ),
-            "huber_delta": (
-                float(runtime.metric.delta)
-                if runtime.metric is not None and runtime.regularizer == "huber_tv"
-                else None
-            ),
-            "contrast_scale": None
-            if runtime.metric is None
-            else float(runtime.metric.contrast_scale),
-            "length_scale": None if runtime.metric is None else runtime.metric.length_scale,
-        }
-    )
-    return volume, info
+    return volume, {
+        **info,
+        # The relative-objective test replaces the noise-score stop when tolerance is set.
+        "termination": "iteration_limit"
+        if not stopped
+        else "noise_score"
+        if runtime.config.tolerance is None
+        else "objective_tolerance",
+        "data_term": runtime.config.data_term,
+        "background_profiled": runtime.config.data_term == "per_view_contrast",
+        "tv_weight": runtime.config.tv_weight,
+        "effective_tv_weight": 0.0 if metric is None else float(metric.weight),
+        "resolved_tv_weight": resolved_weight,
+        "noise_score_rms": (
+            float(metric.noise_score_rms)
+            if metric is not None and metric.noise_score_rms is not None
+            else None
+        ),
+        "huber_delta": (
+            float(runtime.metric.delta)
+            if runtime.metric is not None and runtime.regularizer == "huber_tv"
+            else None
+        ),
+        "contrast_scale": None if runtime.metric is None else float(runtime.metric.contrast_scale),
+        "length_scale": None if runtime.metric is None else runtime.metric.length_scale,
+    }

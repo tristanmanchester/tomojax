@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 import math
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -47,7 +47,9 @@ if TYPE_CHECKING:
 
     from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry
 
+    from ._chunks import Drive
     from ._projection import SubsetOperators
+    from .types import Backend, SIRTSweep
 
     type Select = Callable[[jax.Array | int], SubsetOperators]
 
@@ -199,7 +201,7 @@ def _normalization(
     poses: jax.Array,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch: int,
     model: Model,
     subsets: int,
@@ -230,21 +232,25 @@ type _Point = jax.Array | _Momentum
 type _Sweep = tuple[jax.Array, jax.Array, _Point]
 
 
-_SIRT_STATIC = (
-    "grid",
-    "detector",
-    "backend",
-    "batch",
-    "model",
-    "subsets",
-    "cache_columns",
-    "store_rows",
-    "axial",
-    "acceleration",
-    "stream",
-    "column_device",
-    "normalizer_device",
-)
+class _Static(TypedDict):
+    """Compile-time arguments shared by the full solve and its segments."""
+
+    grid: Grid
+    detector: Detector
+    backend: Backend
+    batch: int
+    model: Model
+    subsets: int
+    cache_columns: bool
+    store_rows: bool
+    axial: bool
+    acceleration: bool
+    stream: bool
+    column_device: jax.sharding.Sharding | None
+    normalizer_device: jax.sharding.Sharding | None
+
+
+_SIRT_STATIC = tuple(_Static.__annotations__)
 
 
 @partial(jax.jit, static_argnames=_SIRT_STATIC, donate_argnames=("state",))
@@ -264,7 +270,7 @@ def _segment(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch: int,
     model: Model,
     subsets: int,
@@ -397,9 +403,10 @@ def _sirt_program(
     lower: jax.Array,
     upper: jax.Array,
     *,
-    drive: Callable,
+    drive: Drive,
     target: jax.Array | None = None,
-    **options: Any,
+    host_columns: jax.Array | None = None,
+    **options: Unpack[_Static],
 ) -> tuple[jax.Array, int | jax.Array, jax.Array | None]:
     segment = partial(
         _segment,
@@ -412,10 +419,11 @@ def _sirt_program(
         lower,
         upper,
         target=target,
+        host_columns=host_columns,
         **options,
     )
     state, norms = segment(None, 0, 0, None)
-    if (device := options.get("normalizer_device")) is not None:
+    if (device := options["normalizer_device"]) is not None:
         # Keep these maps with the host partitions between chunks. Their device
         # copies then share the compiled workspace with the projector scratch.
         norms = jax.block_until_ready(jax.device_put(norms, device.with_memory_kind("pinned_host")))
@@ -472,7 +480,7 @@ def _storage(
     detector: Detector,
     cfg: SIRTConfig,
     views: int,
-    backend: str,
+    backend: Backend,
     axial: bool,
 ) -> tuple[jax.Array | None, bool, bool, bool]:
     """Place data and normalizers, reserving the solve's working buffers.
@@ -637,7 +645,7 @@ def _axial_column(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch: int,
     model: Model,
     subsets: int,
@@ -745,8 +753,10 @@ class SIRTCall:
                 axial=axial,
                 target=target,
             )
-        info["measurement_noise_rms"] = None if discrepancy is None else discrepancy.noise
-        return volume, info
+        return volume, {
+            **info,
+            "measurement_noise_rms": None if discrepancy is None else discrepancy.noise,
+        }
 
     def _resident(
         self,
@@ -759,11 +769,11 @@ class SIRTCall:
         poses: jax.Array,
         bounds: tuple[float, float],
         *,
-        backend: str,
+        backend: Backend,
         model: Model,
         axial: bool,
         target: float | None,
-    ) -> tuple[jax.Array, dict[str, object]]:
+    ) -> tuple[jax.Array, SIRTSweep]:
         """Place the normalizers and solve while the iterate fits on the device."""
         lower, upper = bounds
         model = resident_model(model, backend)
@@ -825,12 +835,13 @@ class SIRTCall:
                 poses, data, initial,
                 None if cfg.support is None else jnp.asarray(cfg.support),
                 det_grid, iterations, jnp.float32(cfg.step),
-                jnp.float32(lower), jnp.float32(upper), grid=grid, detector=detector,
-                backend=backend, batch=batch, model=model, subsets=subsets,
-                cache_columns=cache_columns, store_rows=store_rows,
-                axial=axial, acceleration=cfg.acceleration, stream=stream,
-                host_columns=host_columns, column_device=column_device,
-                normalizer_device=normalizer_device, target=target,
+                jnp.float32(lower), jnp.float32(upper), host_columns=host_columns, target=target,
+                **_Static(
+                    grid=grid, detector=detector, backend=backend, batch=batch, model=model,
+                    subsets=subsets, cache_columns=cache_columns, store_rows=store_rows,
+                    axial=axial, acceleration=cfg.accelerated, stream=stream,
+                    column_device=column_device, normalizer_device=normalizer_device,
+                ),
             )  # fmt: skip
             if stream:
                 volume = volume.block_until_ready()  # Finish callbacks before unregistering.

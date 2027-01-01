@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from ._cgls_stopping import CGLSState, HeldOut
     from ._volume_storage import Model
-    from .types import DataTerm
+    from .types import Backend, DataTerm, Interpolation
 
 
 @partial(
@@ -59,7 +59,7 @@ class HeldViews:
         data: jax.Array,
         poses: jax.Array,
         model: Model,
-        backend: str,
+        backend: Backend,
         devices: Device | Sequence[Device] | None,
     ) -> HeldViews:
         """``held``'s views with their ``data``, from the scan's ``poses``, placed as a solve's."""
@@ -102,9 +102,9 @@ def prediction_of(
     grid: Grid,
     detector: Detector,
     det_grid: tuple[jax.Array, jax.Array] | None,
-    backend: str,
+    backend: Backend,
     batch_size: int,
-    interpolation: str,
+    interpolation: Interpolation,
     data_term: DataTerm,
 ) -> Prediction | None:
     """Project a volume into the held-out views, as their residual is compared."""

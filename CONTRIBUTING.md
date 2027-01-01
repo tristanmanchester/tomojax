@@ -30,7 +30,9 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
 | `just merge-gate` | Local CPU merge gate with lockfile sync, ratchets, wire drift, docs, Lean proofs and mutations, `ci-tests` (`not gpu and not slow`), and software-rendered Studio screenshots |
-| `just fast-check` | Read-only format, lint, type-error, and import checks and the architecture tests, in parallel |
+| `just edit-check` | Check formatting, lint and types across the project in parallel |
+| `just contract-check` | Check architecture, API and code-health records, solver mutations, CPU test selection, documentation vocabulary and generated wire files |
+| `just fast-check` | Run both checks above and the import checks in parallel, with GPUs hidden |
 | `just formal-check` | [Lean proofs, Z3 checks and CPU comparisons](formal/README.md) for projectors, pose derivatives, cone pruning and slabs, TV, CGLS, SPDHG, ring correction, alignment and view sharing |
 | `just surface-check` | Read-only format, lint, and public-import checks, CLI and accelerator smoke checks, and surface tests excluding `numerical` and `gpu` (omits `ty`, `lint-imports`, and unconditional architecture tests) |
 | `just test` | Every CPU test, in parallel, including the alignment fits marked `slow` |
@@ -115,6 +117,14 @@ TomoJAX should feel like one small, consistent tool. Check API changes against t
 - The public API matches `tests/guardrails/api_surface.txt`, so API changes appear in diff review.
 - The ratchets in `tests/guardrails/ratchets.json` may decrease but never rise: `*Config` fields, exported names, CLI flags, files over 800 lines, functions over 100 lines (excluding docstrings), explicit `Any`, `cast()` calls, broad `except` handlers, CUDA kernels and compile-time switches, environment-variable reads, lint suppressions, complexity counts, single-use private helpers, `params5_mentions`, `string_normalizers`, `jaxlib_private_imports`, positional options on public APIs, first-device assumptions, private imports in tests, and in Studio's Rust sources, lint `allow` attributes, files over 800 lines, and functions over 100 lines. `python tools/guardrails.py` also prints lines per package, for information.
 - CLI flags map cleanly to Python keywords, and `--help` stays concise.
+
+The reconstruction ratchets name each function with open reports, dictionary
+state, unrestricted choices, unchecked callbacks or untyped keyword options.
+For new solver code, give state named fields, describe fixed diagnostic keys
+with `TypedDict`, and match every method with an `assert_never` fallback.
+Keep free-form input metadata at the boundary. The mutation test checks that
+ty rejects wrong field names, termination values and array roles. Numerical
+references and recovery tests still check the behavior of valid programs.
 
 After an intentional change (or when a ratchet drops), run `just guardrails` and commit the updated records. Do not raise a ratchet to make a change pass; fix the code instead, or explain why the debt is justified in the commit message.
 

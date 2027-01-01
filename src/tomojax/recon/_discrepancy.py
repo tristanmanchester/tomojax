@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from tomojax.geometry import Detector, Geometry, Grid
 
     from ._cone_slabs import RowReader
+    from .types import SIRTStopping
 
 
 PATCHES = 1024
@@ -167,7 +168,7 @@ def estimate(
 
 def sirt_stopping(
     count: int, energy: float | jax.Array | None, target: float | None, size: int
-) -> dict[str, object]:
+) -> SIRTStopping:
     """Discrepancy at the point projected for the last complete SIRT sweep."""
     reached = target is not None and energy is not None and float(energy) <= target
     return {

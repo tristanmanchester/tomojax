@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from ._cone_slabs import Batch, ConeProblem
     from .mlem import MLEMConfig
+    from .types import Backend, SlabStorage
 
 
 def solve(
@@ -40,7 +41,7 @@ def solve(
     projections: jax.Array | np.ndarray,
     *,
     model: ConeModel,
-    backend: str,
+    backend: Backend,
     poses: jax.Array,
     order: np.ndarray,
     cfg: MLEMConfig,
@@ -48,7 +49,7 @@ def solve(
     warm_start: bool = False,
     background: np.ndarray | jax.Array | None = None,
     out: np.ndarray | None = None,
-) -> tuple[Any, dict[str, object]]:
+) -> tuple[Any, SlabStorage]:
     """Run validated EM settings; return the volume (``out`` if given) and its storage record.
 
     Voxels no subset sees are zero; zero initial voxels stay zero.
@@ -92,7 +93,7 @@ def solve(
         z1 = min(grid.nz, z0 + problem.plan.depth)
         x[z0:z1, :, :] *= xp.asarray(np.unpackbits(em.seen[z0:z1, :, :], axis=2, count=grid.nx))
         release_planes(x, z0, z1)
-    record: dict[str, object] = {
+    record: SlabStorage = {
         "host_slabs": not problem.on_device,
         "slices_per_batch": problem.plan.depth,
     }

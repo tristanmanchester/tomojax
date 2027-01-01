@@ -215,7 +215,10 @@ def _count(pattern: str | re.Pattern[str], files: list[Path] | None = None) -> i
     return sum(len(regex.findall(p.read_text(encoding="utf-8"))) for p in paths)
 
 
-def _complex_functions() -> list[str]:
+type Modules = dict[Path, tuple[str, ast.Module]]
+
+
+def _complex_functions(modules: Modules) -> list[str]:
     """Functions over ruff's default complexity limits, as ``path::rule::name``."""
     command = [
         sys.executable,
@@ -236,7 +239,7 @@ def _complex_functions() -> list[str]:
     for item in report:
         path = Path(item["filename"]).resolve()
         if path not in functions:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            _, tree = modules[path]
             functions[path] = {
                 node.lineno: node.name
                 for node in ast.walk(tree)
@@ -270,10 +273,12 @@ def _code_line_count(source: str, node: ast.AST | None = None) -> int:
     return stop - start + 1 - len(prose)
 
 
-def _file_lines() -> dict[str, int]:
+def _file_lines(modules: Modules) -> dict[str, int]:
     """Files over :data:`LONG_FILE_LINES`, excluding docstring spans."""
     lengths = {
-        _relative(p): _code_line_count(p.read_text(encoding="utf-8")) for p in _python_files()
+        _relative(p): _code_line_count(source, tree)
+        for p, (source, tree) in modules.items()
+        if source.count("\n") >= LONG_FILE_LINES
     }
     return {path: n for path, n in lengths.items() if n > LONG_FILE_LINES}
 
@@ -302,11 +307,11 @@ def _typing_reference(node: ast.AST, name: str, aliases: set[str], modules: set[
     )
 
 
-def _python_debt(sources: Iterable[str]) -> dict[str, int]:
+def _python_debt(trees: Iterable[ast.Module]) -> dict[str, int]:
     """Count explicit typing escape hatches and broad handlers in source ASTs."""
     counts = {"explicit_any": 0, "type_casts": 0, "broad_except": 0}
-    for source in sources:
-        nodes = list(ast.walk(ast.parse(source)))
+    for tree in trees:
+        nodes = list(ast.walk(tree))
         typing_modules = {"typing", "typing_extensions"}
         modules = typing_modules.copy()
         names = {"Any": {"Any"}, "cast": {"cast"}}
@@ -332,7 +337,7 @@ def _python_debt(sources: Iterable[str]) -> dict[str, int]:
     return counts
 
 
-def _function_lines() -> dict[str, int]:
+def _function_lines(modules: Modules) -> dict[str, int]:
     """Long functions as ``path::qualified.name``, excluding docstring spans."""
     found: dict[str, int] = {}
 
@@ -340,15 +345,17 @@ def _function_lines() -> dict[str, int]:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 name = f"{prefix}{child.name}"
-                if not isinstance(child, ast.ClassDef):
+                if (
+                    not isinstance(child, ast.ClassDef)
+                    and (child.end_lineno or 0) - child.lineno >= LONG_FUNCTION_LINES
+                ):
                     length = _code_line_count(source, child)
                     if length > LONG_FUNCTION_LINES:
                         found[f"{path}::{name}"] = length
                 visit(child, f"{name}.", path, source)
 
-    for p in _python_files():
-        source = p.read_text(encoding="utf-8")
-        visit(ast.parse(source), "", _relative(p), source)
+    for p, (source, tree) in modules.items():
+        visit(tree, "", _relative(p), source)
     return dict(sorted(found.items()))
 
 
@@ -549,7 +556,7 @@ def _is_forwarder(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return all(isinstance(argument, plain) for argument in arguments)
 
 
-def _helper_debt(sources: Iterable[str]) -> dict[str, int]:
+def _helper_debt(trees: Iterable[ast.Module]) -> dict[str, int]:
     """Count single-use private functions: tiny ones, forwarders and those in chains.
 
     References are matched by name across all sources, so this measures the code's
@@ -573,8 +580,8 @@ def _helper_debt(sources: Iterable[str]) -> dict[str, int]:
                     referrers[name] = owner
             visit(child, inner)
 
-    for source in sources:
-        visit(ast.parse(source), None)
+    for tree in trees:
+        visit(tree, None)
 
     def private(name: str) -> bool:
         return name.startswith("_") and not name.startswith("__")
@@ -655,8 +662,79 @@ def _cli_flags() -> dict[str, int]:
     return counts
 
 
+def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
+    """Record remaining weak contracts by owner so unrelated fixes cannot mask new ones."""
+    debt: dict[str, set[str]] = {
+        "open_reports": set(),
+        "state_dicts": set(),
+        "open_choices": set(),
+        "untyped_callbacks": set(),
+        "open_settings": set(),
+    }
+
+    def signature(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str) -> None:
+        result = ast.unparse(node.returns) if node.returns else ""
+        if "dict[str, object]" in result or "dict[str, Any]" in result:
+            debt["open_reports"].add(owner)
+        args = node.args
+        choices = {"method", "backend", "interpolation", "data_term", "regularizer", "termination"}
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            annotation = ast.unparse(arg.annotation) if arg.annotation else ""
+            if arg.arg in choices and annotation in {"str", "str | None", "None | str"}:
+                debt["open_choices"].add(f"{owner}.{arg.arg}")
+            if annotation == "Callable" or "Callable[...," in annotation:
+                debt["untyped_callbacks"].add(f"{owner}.{arg.arg}")
+            if arg.arg in {"state", "flags"} and annotation.startswith("dict["):
+                debt["state_dicts"].add(owner)
+        if args.kwarg and (
+            not args.kwarg.annotation or ast.unparse(args.kwarg.annotation) in {"Any", "object"}
+        ):
+            debt["open_settings"].add(owner)
+
+    def visit(node: ast.AST, owner: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            owner = f"{owner}.{node.name}"
+            if not isinstance(node, ast.ClassDef):
+                signature(node, owner)
+        elif (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in {"state", "flags"}
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, str)
+        ):
+            debt["state_dicts"].add(owner)
+        elif isinstance(node, ast.AnnAssign | ast.Assign):
+            targets = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
+            if any(isinstance(t, ast.Name) and t.id in {"state", "flags"} for t in targets) and (
+                isinstance(node.value, ast.Dict | ast.DictComp)
+                or (
+                    isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == "dict"
+                )
+                or (
+                    isinstance(node, ast.AnnAssign)
+                    and ast.unparse(node.annotation).startswith("dict[")
+                )
+            ):
+                debt["state_dicts"].add(owner)
+        for child in ast.iter_child_nodes(node):
+            visit(child, owner)
+
+    for path, (_, tree) in modules.items():
+        if path.is_relative_to(SRC / "recon"):
+            visit(tree, ".".join(path.relative_to(SRC / "recon").with_suffix("").parts))
+    return {key: sorted(owners) for key, owners in debt.items()}
+
+
 def ratchets() -> dict[str, object]:
     """Current values of every ratcheted measure."""
+    modules = {}
+    for path in _python_files():
+        source = path.read_text(encoding="utf-8")
+        modules[path] = source, ast.parse(source, filename=str(path))
+    trees = [tree for _, tree in modules.values()]
     return {
         "config_fields": _config_fields(),
         "exported_names": {
@@ -664,9 +742,10 @@ def ratchets() -> dict[str, object]:
             for module in (*PUBLIC_PACKAGES, *EXPERT_MODULES)
         },
         "cli_flags": _cli_flags(),
-        "long_files": _file_lines(),
-        "long_functions": _function_lines(),
-        **_python_debt(p.read_text(encoding="utf-8") for p in _python_files()),
+        "long_files": _file_lines(modules),
+        "long_functions": _function_lines(modules),
+        **_python_debt(trees),
+        "solver_contracts": _solver_contracts(modules),
         **_studio_debt(),
         "cuda_kernels": _count(r"__global__", _source_files()),
         "cuda_switches": _count(CUDA_SWITCH, _source_files()),
@@ -677,8 +756,8 @@ def ratchets() -> dict[str, object]:
             "type: ignore": _count(r"#\s*type:\s*ignore"),
             "ty: ignore": _count(r"#\s*ty:\s*ignore"),
         },
-        "complex_functions": _complex_functions(),
-        "single_use_helpers": _helper_debt(p.read_text(encoding="utf-8") for p in _python_files()),
+        "complex_functions": _complex_functions(modules),
+        "single_use_helpers": _helper_debt(trees),
         "positional_options": _positional_options(),
         # The internal five-column pose array; public poses have six columns.
         "params5_mentions": _count(r"\bparams5\b"),

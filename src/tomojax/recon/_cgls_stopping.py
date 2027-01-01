@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from tomojax.core.cuda_types import CuPyValue
 
-    from .types import DataTerm
+    from .types import CGLSStopping, CGLSTermination, DataTerm
 
     @overload
     def precision_stalled(
@@ -156,7 +156,7 @@ def running(state: CGLSState, *, max_iters: Array, threshold: Array) -> Array:
     )
 
 
-def termination(*, failed: bool, converged: bool, roundoff: bool) -> str:
+def termination(*, failed: bool, converged: bool, roundoff: bool) -> CGLSTermination:
     """The reported reason a CGLS solve stopped."""
     if failed:
         return "numerical_breakdown"
@@ -192,7 +192,7 @@ def stopping_record(
     verified: bool,
     recomputations: int,
     margin: float | Array | None,
-) -> dict[str, object]:
+) -> CGLSStopping:
     """Numerical convergence, the held-out stop and work.
 
     ``margin`` is the held-out gain of the update the solve declined, if any.

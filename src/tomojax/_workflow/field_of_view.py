@@ -77,7 +77,7 @@ def region_grid(
         logging.getLogger(__name__).warning(
             "region='auto' could not be applied; using the scan's grid: %s", exc
         )
-        first = last = None
+        first = last = cylinder = None
     if first is not None and last is not None:
         if region in {"cube", "cyl"}:
             axes = (0, 1, 2) if region == "cube" else (0, 1)

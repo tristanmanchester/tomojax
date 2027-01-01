@@ -832,7 +832,7 @@ def tomojax.recon.cgls(
         config: tomojax.recon.cgls.CGLSConfig | None = None,
         det_grid: 'tuple[_typed_arrays.JaxArray, _typed_arrays.JaxArray] | None' = None,
         out: numpy.ndarray | None = None,
-    ) -> 'tuple[_typed_arrays.JaxArray | np.ndarray, dict[str, object]]'
+    ) -> 'tuple[_typed_arrays.JaxArray | np.ndarray, CGLSReport]'
 def tomojax.recon.cgls_multires(
         geometry: 'Geometry',
         grid: 'Grid',
@@ -890,7 +890,7 @@ def tomojax.recon.fista(
         config: tomojax.recon.fista_tv.FISTAConfig | None = None,
         det_grid: tuple[jax.Array, jax.Array] | None = None,
         out: numpy.ndarray | None = None,
-    ) -> tuple[jax.Array | numpy.ndarray, dict[str, object]]
+    ) -> tuple[jax.Array | numpy.ndarray, tomojax.recon.types.FISTAReport]
 def tomojax.recon.fourier(
         geometry: 'ScanGeometry',
         grid: 'Grid',
@@ -910,7 +910,7 @@ def tomojax.recon.mlem(
         config: 'MLEMConfig | None' = None,
         det_grid: 'tuple[jax.Array, jax.Array] | None' = None,
         out: 'np.ndarray | None' = None,
-    ) -> 'tuple[jax.Array | np.ndarray, dict[str, object]]'
+    ) -> 'tuple[jax.Array | np.ndarray, MLEMReport]'
 def tomojax.recon.sirt(
         geometry: 'Geometry',
         grid: 'Grid',
@@ -932,7 +932,7 @@ def tomojax.recon.spdhg(
         init_x: jax.Array | numpy.ndarray | None = None,
         config: tomojax.recon.spdhg_tv.SPDHGConfig | None = None,
         det_grid: tuple[jax.Array, jax.Array] | None = None,
-    ) -> tuple[jax.Array, dict[str, object]]
+    ) -> tuple[jax.Array, tomojax.recon.types.SPDHGReport]
 
 # tomojax.io
 class tomojax.io.Inspection

@@ -383,7 +383,6 @@ def _measure(
     if host:
         xp = np
     else:
-        import jax
         import jax.numpy as xp
 
     def measure(data: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
@@ -415,4 +414,8 @@ def _measure(
 
         return statistics if by_row else _combine(statistics)
 
-    return measure if host else jax.jit(measure)
+    if host:
+        return measure
+    import jax
+
+    return jax.jit(measure)

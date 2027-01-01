@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NewType, TypedDict
 
 import jax
 import jax.numpy as jnp
@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 
     from ._chunks import Drive, Metrics
     from ._volume_storage import Model
-    from .types import DataTerm
+    from .types import Backend, CGLSReport, CGLSStopping, DataTerm, Interpolation
 
 
 # A streamed step's gradient, gamma, restart, roundoff and whether the gradient
@@ -110,11 +110,11 @@ def _solve_initial(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     zero_start: bool,
-    model: str = "joseph",
-    interpolation: str = "linear",
+    model: Model = "joseph",
+    interpolation: Interpolation = "linear",
     gradient_damping: jax.Array | None = None,
     split: ViewSplit | None = None,
     data_term: DataTerm = "absolute",
@@ -196,10 +196,10 @@ def _solve(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
-    model: str = "joseph",
-    interpolation: str = "linear",
+    model: Model = "joseph",
+    interpolation: Interpolation = "linear",
     gradient_damping: jax.Array | None = None,
     split: ViewSplit | None = None,
     data_term: DataTerm = "absolute",
@@ -328,10 +328,10 @@ def _solve_streamed_initial(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
-    model: str,
-    interpolation: str,
+    model: Model,
+    interpolation: Interpolation,
     gradient_damping: jax.Array | None = None,
     data_term: DataTerm = "absolute",
     held: HeldViews | None = None,
@@ -412,10 +412,10 @@ def _solve_streamed(
     *,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
-    model: str,
-    interpolation: str,
+    model: Model,
+    interpolation: Interpolation,
     gradient_damping: jax.Array | None = None,
     data_term: DataTerm = "absolute",
     held: HeldViews | None = None,
@@ -528,23 +528,45 @@ def _placement(
     return None, needed > free or not block_available(needed)
 
 
+# Nominal types keep the three rank-three inputs distinct across placement
+# and dispatch. NewType returns the array itself, preserving sharding and JIT keys.
+PoseStack = NewType("PoseStack", jax.Array)
+ProjectionStack = NewType("ProjectionStack", jax.Array)
+Volume = NewType("Volume", jax.Array)
+StreamKey = NewType("StreamKey", jax.Array)
+
+
 def _laid_out(
     split: ViewSplit | None,
     projections: jnp.ndarray | np.ndarray,
-    poses: jax.Array,
-    initial: jax.Array | None,
-) -> tuple[jax.Array, jax.Array, jax.Array | None]:
+    poses: PoseStack,
+    initial: Volume | None,
+) -> tuple[ProjectionStack, PoseStack, Volume | None]:
     """The data, poses and start for :func:`_solve`: on one device, or on ``split``'s."""
     if split is None:
-        return device_float32(projections), poses, initial
+        return ProjectionStack(device_float32(projections)), poses, initial
     # Each device's views of the data; the poses and start on all, wherever they were.
-    return split.place(projections), *split.everywhere((poses, initial))
+    return ProjectionStack(split.place(projections)), *split.everywhere((poses, initial))
+
+
+class _Options(TypedDict):
+    """Arguments shared by resident and streamed initialization and updates."""
+
+    grid: Grid
+    detector: Detector
+    backend: Backend
+    batch_size: int
+    model: Model
+    interpolation: Interpolation
+    gradient_damping: jax.Array | None
+    data_term: DataTerm
+    held: HeldViews | None
 
 
 def _cgls_program(
-    poses: jax.Array,
-    data: jax.Array,
-    initial: jax.Array | None,
+    poses: PoseStack,
+    data: ProjectionStack | StreamKey,
+    initial: Volume | None,
     det_grid: tuple[jax.Array, jax.Array] | None,
     iterations: int,
     tolerances: tuple[jax.Array, jax.Array],
@@ -553,17 +575,17 @@ def _cgls_program(
     streamed: bool,
     grid: Grid,
     detector: Detector,
-    backend: str,
+    backend: Backend,
     batch_size: int,
     model: Model,
-    interpolation: str,
+    interpolation: Interpolation,
     gradient_damping: jax.Array | None,
     data_term: DataTerm,
     split: ViewSplit | None,
-    drive: Drive[CGLSState],
+    drive: Drive,
     held: HeldViews | None = None,
 ) -> tuple[CGLSState, jax.Array, jax.Array, jax.Array]:
-    options = {
+    options: _Options = {
         "grid": grid,
         "detector": detector,
         "backend": backend,
@@ -663,7 +685,7 @@ def _solver_info(
     threshold: jax.Array,
     inputs_finite: jax.Array,
     iterations: int,
-) -> dict[str, object]:
+) -> CGLSStopping:
     """Transfer the final scalar diagnostics together while the volume stays on device."""
     finite, count, gamma, failed, roundoff, first_norm, tolerance, verified, recomputations = (
         jax.device_get(
@@ -707,7 +729,7 @@ def cgls(
     det_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
     out: np.ndarray | None = None,
     held: HeldOut | None = None,
-) -> tuple[jnp.ndarray | np.ndarray, dict[str, object]]:
+) -> tuple[jnp.ndarray | np.ndarray, CGLSReport]:
     """Reconstruct with CGLS and return volume plus convergence diagnostics.
 
     Inputs and the solve use FP32. The method supports arbitrary posed parallel
@@ -741,7 +763,7 @@ def cgls(
     if hosted is not None:
         return hosted
     assert not isinstance(projections, RowReader)
-    initial = None if init_x is None else device_float32(init_x)
+    initial = None if init_x is None else Volume(device_float32(init_x))
     if is_joseph(model):
         from tomojax.core.validation import validate_physical_poses
 
@@ -750,9 +772,12 @@ def cgls(
     if held is not None:
         held_data = device_float32(selected(projections, held.held))
         held_views = HeldViews.placed(held, held_data, all_poses, model, backend, cfg.devices)
-    data_in, poses = selected(projections, fitted), all_poses[fitted]
+    data_in, poses = selected(projections, fitted), PoseStack(all_poses[fitted])
     model, n = resident_model(views_model(model, fitted, n), backend), len(fitted)
-    solve = partial(
+    solve: Callable[
+        [PoseStack, ProjectionStack | StreamKey, Volume | None, tuple[jax.Array, jax.Array] | None],
+        tuple[CGLSState, jax.Array, jax.Array, jax.Array],
+    ] = partial(
         _run_cgls,
         grid=grid,
         detector=detector,
@@ -771,13 +796,15 @@ def cgls(
     )
     if stream:
         with host_source(np.asarray(data_in)) as key:
-            result, initial_gamma, threshold, inputs_finite = solve(poses, key, initial, det_grid)
+            result, initial_gamma, threshold, inputs_finite = solve(
+                poses, StreamKey(key), initial, det_grid
+            )
             jax.block_until_ready(result)
     else:
         data, poses, initial = _laid_out(split, data_in, poses, initial)
         result, initial_gamma, threshold, inputs_finite = solve(poses, data, initial, det_grid)
     assert iterations is not None
-    info = {
+    info: CGLSReport = {
         **_solver_info(
             result,
             initial_gamma,
