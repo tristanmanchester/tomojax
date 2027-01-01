@@ -681,11 +681,12 @@ def _iterative_result(
     prepared: PreparedFista | None = None,
 ) -> tuple[jnp.ndarray | np.ndarray, ReconstructionReport]:
     """Plan independent axial slabs before allocating a full warm initializer."""
-    if isinstance(cfg, recon.SIRTConfig | recon.MLEMConfig):
-        algebraic = cfg
-        from tomojax.recon._axial_slabs import axial_slabs, independent_planes
+    from ._axial_slabs import axial_slabs, independent_planes
 
-        if det_grid is None and independent_planes(geometry, grid, detector):
+    # Resolving the solver classes here would import JAX for CuPy-only CGLS.
+    match cfg.method:
+        case "sirt" | "mlem" if det_grid is None and independent_planes(geometry, grid, detector):
+            algebraic = cfg
             support = algebraic.support
             if support is not None:
                 if algebraic.method == "sirt":
