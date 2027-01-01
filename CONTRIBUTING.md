@@ -56,6 +56,13 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 
 `just check` formats files before running checks. Use `just ci` for read-only validation. Mark tests that take more than about 10 seconds on a CPU as `slow`. The parallel runner starts them first, and `just ci` leaves them to `just test-cuda`. Package recipes overwrite `dist/`, so store release artifacts elsewhere.
 
+For changes to the PyTorch bridge, run the checks below with CUDA PyTorch, DeepInverse, and pytest installed in the same environment as TomoJAX. The [RAM 2 setup](docs/learned-reconstruction.md#set-up-the-watch-experiment) lists compatible versions. The bridge tests need no model weights. Point ty at that environment so it checks the actual autograd signatures. Pytest skips the bridge when PyTorch is absent.
+
+```bash
+uv run --no-sync ty check --python "$(command -v python)" src/tomojax/torch.py tests/test_torch.py
+python -m pytest -q -rs tests/test_torch.py
+```
+
 For numerical changes, save a baseline before editing and compare the same cases afterwards. Add `--quick` to the first command for smaller CPU cases.
 
 ```bash

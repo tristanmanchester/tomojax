@@ -216,6 +216,21 @@ def test_pose_validation_and_version_checks():
         z.sum().backward()
 
 
+def test_fixed_pose_table_backward_only_needs_the_table():
+    op = Projector(geometry("slice"))
+    q = torch.randn(3, 6, device="cuda")
+    x = torch.randn(4, 3, device="cuda", requires_grad=True)
+    y = op(x, poses=q)
+    with torch.no_grad():
+        x.zero_()
+    probe = torch.randn_like(y)
+    torch.testing.assert_close(torch.autograd.grad(y, x, probe)[0], op.adjoint(probe, poses=q))
+    y = op(x, poses=q)
+    q.add_(1)
+    with pytest.raises(RuntimeError, match="modified"):
+        y.sum().backward()
+
+
 def test_deepinv_poses_share_gradients_across_batch_and_channels():
     pytest.importorskip("deepinv")
     torch.manual_seed(10)

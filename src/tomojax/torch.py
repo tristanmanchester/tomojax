@@ -32,7 +32,7 @@ if TYPE_CHECKING:
         ops: _PoseOperators
         adjoint: bool
         needs_input_grad: tuple[bool, ...]
-        saved_tensors: tuple[torch.Tensor, torch.Tensor | None]
+        saved_tensors: tuple[torch.Tensor] | tuple[torch.Tensor, torch.Tensor]
 
 
 __all__ = ["Projector"]
@@ -84,8 +84,9 @@ class _Projection(torch.autograd.Function):
 
     @staticmethod
     def backward(
-        ctx: _ProjectionContext, gradient: torch.Tensor
+        ctx: _ProjectionContext, *grad_outputs: torch.Tensor
     ) -> tuple[torch.Tensor, None, None]:
+        (gradient,) = grad_outputs
         # Autograd can supply strided gradients or unaligned views of a batch.
         result = _Projection.apply(_aligned(gradient), ctx.transpose, ctx.forward)
         return result, None, None
@@ -142,24 +143,29 @@ class _PosedProjection(torch.autograd.Function):
         direction: Literal["forward", "adjoint"],
     ) -> torch.Tensor:
         ctx.ops, ctx.adjoint = ops, direction == "adjoint"
-        ctx.save_for_backward(poses, values if ctx.needs_input_grad[1] else None)
+        if ctx.needs_input_grad[1]:
+            ctx.save_for_backward(poses, values)
+        else:
+            ctx.save_for_backward(poses)
         apply = ops.adjoint if ctx.adjoint else ops.forward
         return dlpack.from_dlpack(apply(_array(values), _array(poses)))
 
     @staticmethod
     @once_differentiable
     def backward(
-        ctx: _PoseContext, gradient: torch.Tensor
+        ctx: _PoseContext, *grad_outputs: torch.Tensor
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, None, None]:
-        poses, values = ctx.saved_tensors
-        g, q = _array(_aligned(gradient)), _array(poses)
+        (gradient,) = grad_outputs
+        saved = ctx.saved_tensors
+        g, q = _array(_aligned(gradient)), _array(saved[0])
         dv = dq = None
         if ctx.needs_input_grad[0]:
             transpose = ctx.ops.forward if ctx.adjoint else ctx.ops.adjoint
             dv = dlpack.from_dlpack(transpose(g, q))
-        if values is not None:
+        if len(saved) == 2:
             # d_q <x, A(q)^T y> = d_q <A(q)x, y>.
-            x, y = (g, _array(values)) if ctx.adjoint else (_array(values), g)
+            values = _array(saved[1])
+            x, y = (g, values) if ctx.adjoint else (values, g)
             dq = dlpack.from_dlpack(ctx.ops.pose_grad(x, y, q))
         return dv, dq, None, None
 
