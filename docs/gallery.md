@@ -60,6 +60,8 @@ The [TXJ100 phantom](../bench/phantoms/bga100/README.md) models a 5 mm package w
 
 The first `tj.align` call recovers a center offset of 3.67 px against a simulated 3.65 px. The wire bonds still look blurred. The specimen slipped near 205°, so the second call fits per-view translations. After matching the object origin with one shared 3D translation, the RMS shift errors are 0.028 px horizontally and 0.046 px vertically. Each row uses the same slice and display limits across the three FBP reconstructions.
 
+The [RAM 2 tutorial](learned-reconstruction.md#compare-45-views-of-a-chip) uses the same package meshes to compare sparse views, limited angles and photon counts in individual layers.
+
 ### Measuring voids in the solder balls
 
 ![A reconstructed solder layer with seven affected balls circled, measured diameters against mesh diameters, and the number of enclosed voids at five thresholds.](../images/gallery/chip-voids.png)

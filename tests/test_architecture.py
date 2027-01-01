@@ -60,7 +60,9 @@ def test_optional_torch_surface_needs_no_torch_installation(monkeypatch):
     monkeypatch.setattr(sys, "meta_path", [_NoTorch(), *sys.meta_path])
     surface = _guardrails().api_surface()
     assert "class tomojax.torch.Projector(" in surface
-    assert ".adjoint(self, projections: torch.Tensor) -> torch.Tensor" in surface
+    assert (
+        ".adjoint(self, projections: torch.Tensor, *, poses: torch.Tensor | None=None)" in surface
+    )
 
 
 def _compare(name: str, recorded: object, current: object, problems: list[str]) -> None:

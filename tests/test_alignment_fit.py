@@ -21,10 +21,10 @@ from tomojax.alignment._joint._pose import (  # check-public-imports: allow-priv
 )
 from tomojax.alignment._joint._projection import (  # check-public-imports: allow-private
     fit_gauge,
-    posed,
     rigid_gauge,
     shared_axis_patterns,
 )
+from tomojax.core.poses import posed
 from tomojax.geometry import Detector
 
 from ._options import LoadOptions

@@ -8,19 +8,17 @@ from scipy.spatial.transform import Rotation
 
 # check-public-imports: allow-private
 from tomojax.alignment._joint import _pose, _projection
-
-# check-public-imports: allow-private
-from tomojax.alignment._joint._projection import (
+from tomojax.alignment._joint._projection import (  # check-public-imports: allow-private
     Projection,
     cone_gauge,
     cone_gauge_constraint,
     cone_parameter_scales,
     cropped_frames,
-    posed,
     rigid_gauge,
 )
 from tomojax.core.backend_policy import cuda_backend
 from tomojax.core.cone import beam_frame
+from tomojax.core.poses import posed
 from tomojax.geometry import ConeBeam, ConeGeometry, Detector, Grid, stack_view_poses
 
 pytestmark = pytest.mark.numerical

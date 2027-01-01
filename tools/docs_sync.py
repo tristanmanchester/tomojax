@@ -73,6 +73,12 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str | None, str]]]] = [
                 "Import, calibrate and reconstruct a lab cone-beam scan.",
             ),
             (
+                "docs/learned-reconstruction.md",
+                "learned-reconstruction",
+                None,
+                "Reconstruct a moving watch with RAM 2 and compare sparse and limited-angle scans.",
+            ),
+            (
                 "docs/large-scans.md",
                 "large-scans",
                 None,

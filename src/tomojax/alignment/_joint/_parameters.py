@@ -15,9 +15,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from tomojax._parameters import Fit
+from tomojax.core.poses import posed
 from tomojax.errors import InvalidParameter
-
-from ._projection import posed
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

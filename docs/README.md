@@ -19,6 +19,7 @@ TomoJAX loads, calibrates, aligns, and reconstructs parallel-beam tomography, la
 | Reconstruct on a cluster and view the result on a laptop | [Remote sessions](remote.md) |
 | Export calibrated volumes for ImageJ, Fiji, ITK, VTK, Amira, or OME-Zarr | [Export a reconstruction](export.md) |
 | Differentiate through exact-transpose CUDA projectors in PyTorch | [PyTorch bridge](pytorch.md) |
+| Reconstruct a moving watch and a chip with RAM 2 | [Learned CT reconstruction](learned-reconstruction.md) |
 | Let an AI agent such as Claude Code or Codex drive TomoJAX through MCP | [Use TomoJAX from an AI agent](mcp.md) |
 | Split observations for held-out validation | [Held-out evaluation](held-out-evaluation.md) |
 | Browse reconstructed examples | [Gallery](gallery.md) |

@@ -1191,6 +1191,6 @@ def tomojax.datasets.sphere(
 
 # tomojax.torch
 class tomojax.torch.Projector(geometry: ScanGeometry, *, grid: Grid | None=None)
-    .adjoint(self, projections: torch.Tensor) -> torch.Tensor
-    .as_deepinv(self, *, noise_model: NoiseModel | None=None, device: torch.device | str='cuda') -> LinearPhysics
-    .forward(self, volume: torch.Tensor) -> torch.Tensor
+    .adjoint(self, projections: torch.Tensor, *, poses: torch.Tensor | None=None) -> torch.Tensor
+    .as_deepinv(self, *, poses: torch.Tensor | None=None, noise_model: NoiseModel | None=None, device: torch.device | str='cuda') -> LinearPhysics
+    .forward(self, volume: torch.Tensor, *, poses: torch.Tensor | None=None) -> torch.Tensor

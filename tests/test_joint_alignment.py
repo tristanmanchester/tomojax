@@ -18,10 +18,10 @@ from tomojax.alignment._joint import (  # check-public-imports: allow-private
 )
 from tomojax.alignment._joint._operators import Operators  # check-public-imports: allow-private
 from tomojax.alignment._joint._projection import (  # check-public-imports: allow-private
-    posed,
     rigid_gauge,
 )
 from tomojax.core.joseph import forward_project_planes, plane_coefficients, plane_weighted_diagonal
+from tomojax.core.poses import posed
 from tomojax.geometry import stack_view_poses
 
 from . import _joint_stacks as js

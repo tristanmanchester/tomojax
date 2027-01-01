@@ -133,6 +133,10 @@ def transmission(
     digest = hashlib.sha256()
     for key in sorted(plan):
         digest.update(key.encode() + np.asarray(plan[key]).tobytes())
+    # Regenerating a mesh in place must invalidate its simulated projections.
+    for name in mu:
+        with (mesh_dir / f"{name}.stl").open("rb") as mesh:
+            digest.update(hashlib.file_digest(mesh, "sha256").digest())
     digest.update((PHANTOMS / "gvxr_transmission.py").read_bytes())
     cached = CACHE / f"render-{digest.hexdigest()[:16]}.npz"
     if not cached.exists():
@@ -170,6 +174,21 @@ def truth(
             triangles, shape, (voxel, voxel, voxel), (ox, oy, oz), supersample=supersample
         ).astype(np.float32)
     return volume
+
+
+def remove_origin(angles: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """Remove detector motion explained by a fixed offset of the image origin."""
+    phi = np.deg2rad(angles)
+    basis = np.column_stack((np.cos(phi), np.sin(phi)))
+    return positions - basis @ np.linalg.lstsq(basis, positions, rcond=None)[0]
+
+
+def centroid_shifts(angles: np.ndarray, profiles: np.ndarray) -> np.ndarray:
+    """Estimate shifts in pixels from full-width parallel line integrals (view, u)."""
+    data = np.asarray(profiles, dtype=float)
+    columns = np.arange(data.shape[1]) - (data.shape[1] - 1) / 2
+    centroid = data @ columns / data.sum(axis=1)
+    return remove_origin(angles, centroid)
 
 
 def measure(light: np.ndarray, photons: float, seed: int) -> np.ndarray:

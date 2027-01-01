@@ -130,6 +130,10 @@ The scripts in [gallery/](gallery) generate the figures shown in [docs/gallery.m
 
 [chip_laminography.py](gallery/chip_laminography.py) takes the [TXJ100 generator](../bench/phantoms/bga100/README.md) output and a destination directory. It plots the alignment and solder inspection after `verify.py` finishes. Render the `open` and `stack` views in Blender to include the package illustration.
 
+## Reconstruct a moving watch and a chip with RAM 2
+
+Follow the [RAM 2 tutorial](../docs/learned-reconstruction.md) to set up the simulator and model. [ram2_ct.py](gallery/ram2_ct.py) generates five figures comparing motion correction, view count, angular coverage, intensity scaling, and photon noise against CAD sections.
+
 ## Train a denoiser through the PyTorch projector
 
 With a CUDA build of PyTorch installed, run [train_denoiser.py](train_denoiser.py) on the Diamond I12 NXtomo row cut (Zenodo 3339629):
