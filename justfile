@@ -6,9 +6,9 @@ export TMPDIR := if env("TMPDIR", "") == "" { `./tools/worktree_tmpdir.sh` } els
 benchmark_scripts := "bench"
 studio_toolchain := "1.99.1"
 
-# CPU tests run on one worker per two logical CPUs, each pinned to its share of the cores
-# (tests/conftest.py) and handed one test at a time, the slow ones first.
-parallel := "-n " + `echo $(( ($(nproc) + 1) / 2 ))` + " --maxschedchunk 1"
+# Pin one worker per two available CPUs (tests/conftest.py). OpenMP threads
+# are local to each worker. Let nproc count the CPUs in the affinity mask.
+parallel := "-n " + `echo $(( ($(env -u OMP_NUM_THREADS nproc) + 1) / 2 ))` + " --maxschedchunk 1"
 
 setup *flags:
     ./tools/worktree_setup.sh {{flags}}
