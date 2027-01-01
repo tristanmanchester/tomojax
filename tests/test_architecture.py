@@ -361,7 +361,26 @@ except:
     debt = _guardrails()._python_debt(
         [ast.parse(source), ast.parse("from typing import Any, cast\n")]
     )
-    assert debt == {"explicit_any": 4, "type_casts": 3, "broad_except": 3}
+    assert debt == {"explicit_any": 5, "type_casts": 3, "broad_except": 3}
+
+
+def test_quoted_annotations_count_only_in_type_positions():
+    source = """
+from typing import Annotated, Any as Unknown, Literal
+import typing as t
+
+type Values = dict[str, "Unknown"]
+label: Literal["Unknown"]
+def run(backend: "str", **settings: "object") -> "Annotated[t.Any, 'Unknown']":
+    return "Unknown"
+"""
+    guardrails = _guardrails()
+    tree = ast.parse(source)
+    assert guardrails._python_debt([tree])["explicit_any"] == 2
+    path = guardrails.SRC / "recon/example.py"
+    debt = guardrails._solver_contracts({path: (source, tree)})
+    assert debt["open_choices"] == ["example.run.backend"]
+    assert debt["open_settings"] == ["example.run"]
 
 
 def _locked_closure(lock: dict[str, list[dict[str, object]]], package: str) -> set[str]:

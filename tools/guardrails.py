@@ -307,6 +307,45 @@ def _typing_reference(node: ast.AST, name: str, aliases: set[str], modules: set[
     )
 
 
+def _annotation_of(node: ast.AST) -> ast.expr | None:
+    if isinstance(node, ast.AnnAssign | ast.arg):
+        return node.annotation
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        return node.returns
+    if isinstance(node, ast.TypeAlias):
+        return node.value
+    return None
+
+
+def _unquote(annotation: ast.expr) -> ast.expr:
+    """Parse a forward reference without evaluating project code."""
+    while isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        try:
+            annotation = ast.parse(annotation.value, mode="eval").body
+        except SyntaxError:
+            break
+    return annotation
+
+
+def _forward_references(annotation: ast.expr) -> Iterable[ast.AST]:
+    """Visit types hidden in strings, excluding literal values and metadata."""
+    parsed = _unquote(annotation)
+    if parsed is not annotation:
+        yield from ast.walk(parsed)
+    if isinstance(parsed, ast.Subscript):
+        name = ast.unparse(parsed.value).rsplit(".", 1)[-1]
+        if name == "Literal":
+            return
+        if name == "Annotated" and isinstance(parsed.slice, ast.Tuple) and parsed.slice.elts:
+            yield from _forward_references(parsed.slice.elts[0])
+        else:
+            yield from _forward_references(parsed.slice)
+    elif isinstance(parsed, ast.Tuple | ast.List | ast.BinOp):
+        for child in ast.iter_child_nodes(parsed):
+            if isinstance(child, ast.expr):
+                yield from _forward_references(child)
+
+
 def _python_debt(trees: Iterable[ast.Module]) -> dict[str, int]:
     """Count explicit typing escape hatches and broad handlers in source ASTs."""
     counts = {"explicit_any": 0, "type_casts": 0, "broad_except": 0}
@@ -326,6 +365,11 @@ def _python_debt(trees: Iterable[ast.Module]) -> dict[str, int]:
                         names[alias.name].add(alias.asname or alias.name)
 
         for node in nodes:
+            if (annotation := _annotation_of(node)) is not None:
+                counts["explicit_any"] += sum(
+                    _typing_reference(ref, "Any", names["Any"], modules)
+                    for ref in _forward_references(annotation)
+                )
             counts["explicit_any"] += _typing_reference(node, "Any", names["Any"], modules)
             if isinstance(node, ast.Call):
                 counts["type_casts"] += _typing_reference(node.func, "cast", names["cast"], modules)
@@ -673,13 +717,13 @@ def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
     }
 
     def signature(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str) -> None:
-        result = ast.unparse(node.returns) if node.returns else ""
+        result = ast.unparse(_unquote(node.returns)) if node.returns else ""
         if "dict[str, object]" in result or "dict[str, Any]" in result:
             debt["open_reports"].add(owner)
         args = node.args
         choices = {"method", "backend", "interpolation", "data_term", "regularizer", "termination"}
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
-            annotation = ast.unparse(arg.annotation) if arg.annotation else ""
+            annotation = ast.unparse(_unquote(arg.annotation)) if arg.annotation else ""
             if arg.arg in choices and annotation in {"str", "str | None", "None | str"}:
                 debt["open_choices"].add(f"{owner}.{arg.arg}")
             if annotation == "Callable" or "Callable[...," in annotation:
@@ -687,7 +731,8 @@ def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
             if arg.arg in {"state", "flags"} and annotation.startswith("dict["):
                 debt["state_dicts"].add(owner)
         if args.kwarg and (
-            not args.kwarg.annotation or ast.unparse(args.kwarg.annotation) in {"Any", "object"}
+            not args.kwarg.annotation
+            or ast.unparse(_unquote(args.kwarg.annotation)) in {"Any", "object"}
         ):
             debt["open_settings"].add(owner)
 
@@ -715,7 +760,7 @@ def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
                 )
                 or (
                     isinstance(node, ast.AnnAssign)
-                    and ast.unparse(node.annotation).startswith("dict[")
+                    and ast.unparse(_unquote(node.annotation)).startswith("dict[")
                 )
             ):
                 debt["state_dicts"].add(owner)
